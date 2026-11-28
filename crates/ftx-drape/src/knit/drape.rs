@@ -710,8 +710,10 @@ mod tests {
             arm_deg: ftx_body::Pose::A_POSE_DEG,
             arm_pose: None,
         };
-        let mut drape_opts = DrapeOptions::default();
-        drape_opts.drape_steps = 4;
+        let drape_opts = DrapeOptions {
+            drape_steps: 4,
+            ..Default::default()
+        };
         let opts = KnitDrapeOptions {
             drape_opts,
             material_sha256: "synthetic-material-sha".to_string(),
@@ -820,8 +822,10 @@ mod tests {
             arm_deg: ftx_body::Pose::A_POSE_DEG,
             arm_pose: None,
         };
-        let mut drape_opts = DrapeOptions::default();
-        drape_opts.drape_steps = 4;
+        let drape_opts = DrapeOptions {
+            drape_steps: 4,
+            ..Default::default()
+        };
         // Even if caller passes Evidence::Measured without a measured RVE card, receipt MUST remain Estimate!
         let opts = KnitDrapeOptions {
             drape_opts,
