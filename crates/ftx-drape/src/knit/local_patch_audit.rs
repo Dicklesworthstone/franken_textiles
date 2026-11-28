@@ -448,6 +448,15 @@ pub fn audit_flagged_knit_patch_rung1(
         )
     })?;
     let rung1_converged = out.report.final_residual_norm <= 1e-7;
+    if !rung1_converged {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!(
+                "Rung-1 local patch Cosserat residual {:.3e} exceeded 1e-7 tolerance",
+                out.report.final_residual_norm
+            ),
+        ));
+    }
 
     // 5. Measure max interior yarn displacement discrepancy against the affine Kirchhoff-Love shell.
     let mut max_disp_disc = 0.0_f64;
@@ -456,56 +465,110 @@ pub fn audit_flagged_knit_patch_rung1(
         max_disp_disc = max_disp_disc.max(norm3(sub3(p_r1, kl_pos)));
     }
 
-    // 6. Compute converged Rung-1 boundary reaction resultant [N_11, N_22] in N/m from end segments.
-    let mut f_course_x = 0.0_f64;
-    for ci in 0..2 {
+    // 6. Compute converged Rung-1 boundary reaction resultant [N_11, N_22] in N/m by projecting
+    // both start and end segment nodal reactions onto the local Kirchhoff-Love surface tangents.
+    let mut f_course_t = 0.0_f64;
+    for (ci, &v) in coord_2.iter().enumerate() {
         let rod = &net.cosserat_rods[ci];
-        let seg = 0usize; // pinned -u boundary: reaction = -grad_a (force exerted by boundary on patch)
-        let ev = evaluate_cosserat_segment::<FtxDetMath, _>(
-            rod.positions[seg],
-            rod.quats[seg],
-            rod.positions[seg + 1],
-            rod.quats[seg + 1],
-            rod.rest_lengths_m[seg],
-            rod.rest_gamma[seg],
-            rod.rest_kappa[seg],
-            &rod.sections[seg],
-            &net.cosserat_histories[ci][seg],
+        let (_, t1_start, _, _) =
+            eval_kirchhoff_love_surface(-half, v, e1, e2, gamma12, k11, k22, k12)?;
+        let (_, t1_end, _, _) =
+            eval_kirchhoff_love_surface(half, v, e1, e2, gamma12, k11, k22, k12)?;
+        let ev_start = evaluate_cosserat_segment::<FtxDetMath, _>(
+            rod.positions[0],
+            rod.quats[0],
+            rod.positions[1],
+            rod.quats[1],
+            rod.rest_lengths_m[0],
+            rod.rest_gamma[0],
+            rod.rest_kappa[0],
+            &rod.sections[0],
+            &net.cosserat_histories[ci][0],
         )
         .map_err(|e| {
             Refusal::new(
                 RefusalCode::VerificationMismatch,
-                format!("cannot evaluate Rung-1 course boundary reaction: {e}"),
+                format!("cannot evaluate Rung-1 course start boundary reaction: {e}"),
             )
         })?;
-        // Positive tensile traction pulls outward along -x at left boundary => N_11 = +grad_a.x
-        f_course_x += -ev.grad_12[0];
+        let ev_end = evaluate_cosserat_segment::<FtxDetMath, _>(
+            rod.positions[2],
+            rod.quats[2],
+            rod.positions[3],
+            rod.quats[3],
+            rod.rest_lengths_m[2],
+            rod.rest_gamma[2],
+            rod.rest_kappa[2],
+            &rod.sections[2],
+            &net.cosserat_histories[ci][2],
+        )
+        .map_err(|e| {
+            Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!("cannot evaluate Rung-1 course end boundary reaction: {e}"),
+            )
+        })?;
+        // Positive tensile traction pulls outward along -t1 at left (-u) and +t1 at right (+u):
+        // f_start = -grad_a, f_end = +grad_b.
+        let f_start = [
+            -ev_start.grad_12[0],
+            -ev_start.grad_12[1],
+            -ev_start.grad_12[2],
+        ];
+        let f_end = [ev_end.grad_12[6], ev_end.grad_12[7], ev_end.grad_12[8]];
+        f_course_t += 0.5 * (dot3(f_start, t1_start) + dot3(f_end, t1_end));
     }
-    let mut f_wale_y = 0.0_f64;
-    for wi in 0..2 {
+    let mut f_wale_t = 0.0_f64;
+    for (wi, &u) in coord_2.iter().enumerate() {
         let rod_idx = 2 + wi;
         let rod = &net.cosserat_rods[rod_idx];
-        let seg = 0usize;
-        let ev = evaluate_cosserat_segment::<FtxDetMath, _>(
-            rod.positions[seg],
-            rod.quats[seg],
-            rod.positions[seg + 1],
-            rod.quats[seg + 1],
-            rod.rest_lengths_m[seg],
-            rod.rest_gamma[seg],
-            rod.rest_kappa[seg],
-            &rod.sections[seg],
-            &net.cosserat_histories[rod_idx][seg],
+        let (_, _, t2_start, _) =
+            eval_kirchhoff_love_surface(u, -half, e1, e2, gamma12, k11, k22, k12)?;
+        let (_, _, t2_end, _) =
+            eval_kirchhoff_love_surface(u, half, e1, e2, gamma12, k11, k22, k12)?;
+        let ev_start = evaluate_cosserat_segment::<FtxDetMath, _>(
+            rod.positions[0],
+            rod.quats[0],
+            rod.positions[1],
+            rod.quats[1],
+            rod.rest_lengths_m[0],
+            rod.rest_gamma[0],
+            rod.rest_kappa[0],
+            &rod.sections[0],
+            &net.cosserat_histories[rod_idx][0],
         )
         .map_err(|e| {
             Refusal::new(
                 RefusalCode::VerificationMismatch,
-                format!("cannot evaluate Rung-1 wale boundary reaction: {e}"),
+                format!("cannot evaluate Rung-1 wale start boundary reaction: {e}"),
             )
         })?;
-        f_wale_y += -ev.grad_12[1];
+        let ev_end = evaluate_cosserat_segment::<FtxDetMath, _>(
+            rod.positions[2],
+            rod.quats[2],
+            rod.positions[3],
+            rod.quats[3],
+            rod.rest_lengths_m[2],
+            rod.rest_gamma[2],
+            rod.rest_kappa[2],
+            &rod.sections[2],
+            &net.cosserat_histories[rod_idx][2],
+        )
+        .map_err(|e| {
+            Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!("cannot evaluate Rung-1 wale end boundary reaction: {e}"),
+            )
+        })?;
+        let f_start = [
+            -ev_start.grad_12[0],
+            -ev_start.grad_12[1],
+            -ev_start.grad_12[2],
+        ];
+        let f_end = [ev_end.grad_12[6], ev_end.grad_12[7], ev_end.grad_12[8]];
+        f_wale_t += 0.5 * (dot3(f_start, t2_start) + dot3(f_end, t2_end));
     }
-    let boundary_resultant_r1_n_m = [f_course_x / span, f_wale_y / span];
+    let boundary_resultant_r1_n_m = [f_course_t / span, f_wale_t / span];
     let diff0 = boundary_resultant_r1_n_m[0] - r2_resultant[0];
     let diff1 = boundary_resultant_r1_n_m[1] - r2_resultant[1];
     let r2_norm = det::sqrt(r2_resultant[0] * r2_resultant[0] + r2_resultant[1] * r2_resultant[1]);
@@ -556,6 +619,15 @@ pub fn audit_flagged_knit_patch_rung1(
             format!("Rung-1 tangle topology certification failed: {e}"),
         )
     })?;
+    if !topo.isotopy_valid {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!(
+                "Rung-1 tangle isotopy violated after relaxation (min_clearance_m={:.3e})",
+                topo.min_clearance_m
+            ),
+        ));
+    }
 
     Ok(Rung1PatchAuditResult {
         zone: spec.zone.clone(),
