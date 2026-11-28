@@ -122,14 +122,18 @@ pub struct DriftParameters {
 #[must_use]
 pub fn coherent_open_loop_horizons(drift: DriftParameters) -> (usize, usize) {
     let solve = |a: f64, b: f64| -> usize {
+        if !a.is_finite() || !b.is_finite() {
+            return 1;
+        }
+        let a = a.max(0.0);
+        let b = b.max(0.0);
         if a <= 1e-18 && b <= 1e-18 {
             return usize::MAX;
         }
-        if a <= 1e-18 {
-            return (0.25 / b).floor().max(1.0) as usize;
-        }
-        let disc = (b * b + a).sqrt();
-        let n = (-b + disc) / (2.0 * a);
+        // Cancellation-free rationalized positive root of `a*N^2 + b*N - 0.25 = 0`:
+        // N = (-b + sqrt(b^2 + a)) / (2*a) == 0.5 / (b + sqrt(b^2 + a)).
+        let denom = b + (b * b + a).sqrt();
+        let n = 0.5 / denom;
         n.floor().max(1.0) as usize
     };
     let e2 = drift.systematic_eps * drift.systematic_eps;
@@ -755,6 +759,55 @@ impl PreparedDyeProblem {
             nominal_stitch_xyz,
         })
     }
+
+    /// Evaluates exact Sharma (2005) CIEDE2000 across ALL foreground stitches AND all `K` Sobol
+    /// drift scenarios (plus nominal `k = 0` sRGB preview) so reported `delta_e00_mean/p50/p95`
+    /// never hide drift-induced color error behind the zero-drift baseline.
+    fn eval_drift_ensemble_diagnostics(
+        &self,
+        u: &[f64],
+        stitch_map: &KnitStitchMap,
+        optics: &DyeOpticsModel,
+        transport_cfg: &CapillaryTransportConfig,
+        cfg: &DyeInverseConfig,
+    ) -> Result<(Vec<f64>, Vec<[u8; 3]>), Refusal> {
+        let n_cells = self.n_cells;
+        let n_p = self.n_p;
+        let n_scen = self.scenario_weights.len();
+        let tr = forward_capillary_transport(u, n_cells, transport_cfg)?;
+        let mut cell_xyz = Vec::with_capacity(n_cells);
+        for c in 0..n_cells {
+            let (xyz, _) =
+                optics.concentrations_to_xyz_and_jac(&tr.fixed_conc[c * n_p..(c + 1) * n_p])?;
+            cell_xyz.push(xyz);
+        }
+        let mut de_list = Vec::with_capacity(n_scen * stitch_map.stitches.len());
+        let mut predicted_stitch_srgb = Vec::with_capacity(stitch_map.stitches.len());
+        for k in 0..n_scen {
+            for (si, st) in stitch_map.stitches.iter().enumerate() {
+                let mut mix = CieXyz::default();
+                for &(ci, w_cell) in &self.scenario_weights[k][si] {
+                    mix.x += w_cell * cell_xyz[ci].x;
+                    mix.y += w_cell * cell_xyz[ci].y;
+                    mix.z += w_cell * cell_xyz[ci].z;
+                }
+                let ap = st.pore_open_fraction;
+                let obs = CieXyz {
+                    x: (1.0 - ap) * mix.x + ap * cfg.skin_underlayer_xyz.x,
+                    y: (1.0 - ap) * mix.y + ap * cfg.skin_underlayer_xyz.y,
+                    z: (1.0 - ap) * mix.z + ap * cfg.skin_underlayer_xyz.z,
+                };
+                if k == 0 {
+                    predicted_stitch_srgb.push(super::optics::xyz_d65_to_srgb_u8(obs));
+                }
+                if self.target_alpha[si] > 0.0 {
+                    let (lab, _) = linear_xyz_to_lab(obs);
+                    de_list.push(ciede2000_exact(lab, self.target_lab[si]));
+                }
+            }
+        }
+        Ok((de_list, predicted_stitch_srgb))
+    }
 }
 
 /// Evaluates the full 4-stage radiometric dye forward objective and exact reverse-mode analytical
@@ -1086,18 +1139,10 @@ pub fn optimize_yarn_dye_program_with_context(
         grad = g_next;
     }
 
-    // Final forward diagnostics: exact Sharma CIEDE2000 percentiles, gamut floor, bandwidth residual
-    let final_eval = eval_obj_grad(&x)?;
-    let nominal_xyz = final_eval.nominal_stitch_xyz;
-    let mut de_list = Vec::new();
-    let mut predicted_stitch_srgb = Vec::with_capacity(nominal_xyz.len());
-    for (si, &obs) in nominal_xyz.iter().enumerate() {
-        predicted_stitch_srgb.push(super::optics::xyz_d65_to_srgb_u8(obs));
-        if target_alpha[si] > 0.0 {
-            let (lab, _) = linear_xyz_to_lab(obs);
-            de_list.push(ciede2000_exact(lab, target_lab[si]));
-        }
-    }
+    // Final forward diagnostics: exact Sharma CIEDE2000 percentiles across ALL foreground stitches
+    // and ALL Sobol drift scenarios (nominal k=0 supplies the sRGB preview), gamut floor, bandwidth.
+    let (mut de_list, predicted_stitch_srgb) =
+        prepared.eval_drift_ensemble_diagnostics(&x, stitch_map, optics, transport_cfg, cfg)?;
     de_list.sort_by(f64::total_cmp);
     let pct = |p: f64| -> f64 {
         if de_list.is_empty() {
@@ -1367,9 +1412,9 @@ pub fn rank_five_regime_pareto(
     let topology_mult = if stitch_map.is_circular { 1.0 } else { 2.0 };
     let mean_loop_m = (stitch_map.total_yarn_length_m / (n_st.max(1) as f64)).max(1e-4);
 
-    // Sample non-transparent target CIELAB per stitch in yarn order, plus per-course aggregates.
-    let mut stitch_labs: Vec<(u32, CieLab)> = Vec::with_capacity(n_st);
-    let mut course_sums: BTreeMap<u32, ([f64; 3], usize)> = BTreeMap::new();
+    // Sample non-transparent target linear CIE XYZ & CIELAB per stitch in yarn order, plus per-course aggregates.
+    let mut stitch_samples: Vec<(u32, CieXyz, CieLab)> = Vec::with_capacity(n_st);
+    let mut course_xyz_sums: BTreeMap<u32, ([f64; 3], usize)> = BTreeMap::new();
     for st in &stitch_map.stitches {
         let px = ((st.target_u * f64::from(target.width)).floor() as u32)
             .min(target.width.saturating_sub(1));
@@ -1377,16 +1422,18 @@ pub fn rank_five_regime_pareto(
             .min(target.height.saturating_sub(1));
         let (rgb, a) = target.pixel(px, py).unwrap_or(([255, 255, 255], 0.0));
         if a > 0.0 {
-            let lab = linear_xyz_to_lab(srgb_u8_to_xyz_d65(rgb)).0;
-            stitch_labs.push((st.course, lab));
-            let entry = course_sums.entry(st.course).or_insert(([0.0; 3], 0));
-            entry.0[0] += lab.l;
-            entry.0[1] += lab.a;
-            entry.0[2] += lab.b;
+            let xyz = srgb_u8_to_xyz_d65(rgb);
+            let lab = linear_xyz_to_lab(xyz).0;
+            stitch_samples.push((st.course, xyz, lab));
+            let entry = course_xyz_sums.entry(st.course).or_insert(([0.0; 3], 0));
+            entry.0[0] += xyz.x;
+            entry.0[1] += xyz.y;
+            entry.0[2] += xyz.z;
             entry.1 += 1;
         }
     }
-    let labs: Vec<CieLab> = stitch_labs.iter().map(|&(_, lab)| lab).collect();
+    let xyzs: Vec<CieXyz> = stitch_samples.iter().map(|&(_, xyz, _)| xyz).collect();
+    let labs: Vec<CieLab> = stitch_samples.iter().map(|&(_, _, lab)| lab).collect();
     let p95 = |vals: &mut Vec<f64>| -> f64 {
         if vals.is_empty() {
             return 0.0;
@@ -1396,38 +1443,39 @@ pub fn rank_five_regime_pareto(
         vals[idx]
     };
 
-    // Applicator bath-contact spatial blur contribution on adjacent stitches along yarn.
+    // Applicator bath-contact spatial blur contribution mixed in linear radiometric CIE XYZ.
     let blur_frac = (machine.bath_contact_length_m / (4.0 * mean_loop_m)).clamp(0.0, 0.5);
     let mut adj_blur_errs = Vec::with_capacity(labs.len());
     for i in 0..labs.len() {
-        let prev = labs[i.saturating_sub(1)];
-        let next = labs[(i + 1).min(labs.len().saturating_sub(1))];
-        let avg = CieLab {
-            l: (1.0 - blur_frac) * labs[i].l + 0.5 * blur_frac * (prev.l + next.l),
-            a: (1.0 - blur_frac) * labs[i].a + 0.5 * blur_frac * (prev.a + next.a),
-            b: (1.0 - blur_frac) * labs[i].b + 0.5 * blur_frac * (prev.b + next.b),
+        let prev = xyzs[i.saturating_sub(1)];
+        let next = xyzs[(i + 1).min(xyzs.len().saturating_sub(1))];
+        let avg_xyz = CieXyz {
+            x: (1.0 - blur_frac) * xyzs[i].x + 0.5 * blur_frac * (prev.x + next.x),
+            y: (1.0 - blur_frac) * xyzs[i].y + 0.5 * blur_frac * (prev.y + next.y),
+            z: (1.0 - blur_frac) * xyzs[i].z + 0.5 * blur_frac * (prev.z + next.z),
         };
-        adj_blur_errs.push(ciede2000_exact(labs[i], avg));
+        let avg_lab = linear_xyz_to_lab(avg_xyz).0;
+        adj_blur_errs.push(ciede2000_exact(labs[i], avg_lab));
     }
     let blur_de95 = p95(&mut adj_blur_errs);
 
-    // Regime I-A: 1D horizontal stripe/ombre projects every stitch onto its course mean Lab.
-    let mut reg1a_errs: Vec<f64> = stitch_labs
+    // Regime I-A: 1D horizontal stripe/ombre projects every stitch onto its linear-XYZ course mean.
+    let mut reg1a_errs: Vec<f64> = stitch_samples
         .iter()
-        .map(|&(course, lab)| {
-            let (s, cnt) = course_sums[&course];
+        .map(|&(course, _, lab)| {
+            let (s, cnt) = course_xyz_sums[&course];
             let inv = 1.0 / (cnt as f64);
-            let mean = CieLab {
-                l: s[0] * inv,
-                a: s[1] * inv,
-                b: s[2] * inv,
+            let mean_xyz = CieXyz {
+                x: s[0] * inv,
+                y: s[1] * inv,
+                z: s[2] * inv,
             };
-            ciede2000_exact(lab, mean)
+            ciede2000_exact(lab, linear_xyz_to_lab(mean_xyz).0)
         })
         .collect();
     let reg1a_de95 = p95(&mut reg1a_errs) + 0.25 * blur_de95;
 
-    // Worst-case phase-shift evaluator along yarn order for Regimes I-B, II, and III.
+    // Worst-case phase-shift evaluator along yarn order for Regimes I-B, II, and III (linear XYZ).
     let phase_shift_de95 = |eps: f64, sigma: f64, resync_period: Option<usize>| -> f64 {
         if labs.len() <= 1 {
             return 0.0;
@@ -1455,11 +1503,12 @@ pub fn rank_five_regime_pareto(
                 } else {
                     i.saturating_sub(shift_hi)
                 };
-                CieLab {
-                    l: (1.0 - frac) * labs[idx_lo].l + frac * labs[idx_hi].l,
-                    a: (1.0 - frac) * labs[idx_lo].a + frac * labs[idx_hi].a,
-                    b: (1.0 - frac) * labs[idx_lo].b + frac * labs[idx_hi].b,
-                }
+                let mix_xyz = CieXyz {
+                    x: (1.0 - frac) * xyzs[idx_lo].x + frac * xyzs[idx_hi].x,
+                    y: (1.0 - frac) * xyzs[idx_lo].y + frac * xyzs[idx_hi].y,
+                    z: (1.0 - frac) * xyzs[idx_lo].z + frac * xyzs[idx_hi].z,
+                };
+                linear_xyz_to_lab(mix_xyz).0
             };
             let err_pos = ciede2000_exact(lab, sample(true));
             let err_neg = ciede2000_exact(lab, sample(false));
@@ -1549,23 +1598,113 @@ fn deterministic_k_medoids_de95(labs: &[CieLab], k: usize) -> f64 {
     if labs.is_empty() {
         return 0.0;
     }
-    // Deterministic farthest-point initialization from index 0
-    let mut medoids = vec![labs[0]];
-    while medoids.len() < k && medoids.len() < labs.len() {
+    let k = k.max(1);
+    // Deduplicate bit-identical CIELAB swatches with exact multiplicity weights so dominant colors
+    // anchor the k-medoids seed and PAM updates rather than a single outlier at `labs[0]`.
+    let mut palette: Vec<(CieLab, usize)> = Vec::new();
+    for &c in labs {
+        if let Some((_, cnt)) = palette.iter_mut().find(|(p, _)| {
+            p.l.to_bits() == c.l.to_bits()
+                && p.a.to_bits() == c.a.to_bits()
+                && p.b.to_bits() == c.b.to_bits()
+        }) {
+            *cnt += 1;
+        } else {
+            palette.push((c, 1));
+        }
+    }
+    if palette.len() <= k {
+        return 0.0;
+    }
+
+    // Seed medoid 0 at the highest-multiplicity swatch (deterministic lowest-index tie-break),
+    // then greedily add up to `k` medoids maximizing weighted distance `count * min_dE00`.
+    let mut seed0 = 0usize;
+    for i in 1..palette.len() {
+        if palette[i].1 > palette[seed0].1 {
+            seed0 = i;
+        }
+    }
+    let mut medoids = vec![palette[seed0].0];
+    while medoids.len() < k {
         let mut best_idx = 0usize;
-        let mut best_dist = -1.0_f64;
-        for (i, &c) in labs.iter().enumerate() {
+        let mut best_score = -1.0_f64;
+        for (i, &(c, cnt)) in palette.iter().enumerate() {
             let d = medoids
                 .iter()
                 .map(|&m| ciede2000_exact(c, m))
                 .fold(f64::INFINITY, f64::min);
-            if d > best_dist {
-                best_dist = d;
+            let score = (cnt as f64) * d;
+            if score > best_score {
+                best_score = score;
                 best_idx = i;
             }
         }
-        medoids.push(labs[best_idx]);
+        medoids.push(palette[best_idx].0);
     }
+
+    // Deterministic weighted centroid-medoid refinement (O(palette.len() * k) per pass, up to 8 passes).
+    let mut assign = vec![0usize; palette.len()];
+    for _ in 0..8 {
+        let mut changed = false;
+        for (pi, &(c, _)) in palette.iter().enumerate() {
+            let mut best_m = 0usize;
+            let mut best_d = f64::INFINITY;
+            for (mi, &m) in medoids.iter().enumerate() {
+                let d = ciede2000_exact(c, m);
+                if d < best_d {
+                    best_d = d;
+                    best_m = mi;
+                }
+            }
+            if assign[pi] != best_m {
+                assign[pi] = best_m;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+        for (mi, medoid) in medoids.iter_mut().enumerate() {
+            let mut sum_l = 0.0;
+            let mut sum_a = 0.0;
+            let mut sum_b = 0.0;
+            let mut w_tot = 0usize;
+            for (pi, &(c, cnt)) in palette.iter().enumerate() {
+                if assign[pi] == mi {
+                    let w = cnt as f64;
+                    sum_l += w * c.l;
+                    sum_a += w * c.a;
+                    sum_b += w * c.b;
+                    w_tot += cnt;
+                }
+            }
+            if w_tot == 0 {
+                continue;
+            }
+            let inv_w = 1.0 / (w_tot as f64);
+            let centroid = CieLab {
+                l: sum_l * inv_w,
+                a: sum_a * inv_w,
+                b: sum_b * inv_w,
+            };
+            let mut best_cand = None;
+            let mut best_d = f64::INFINITY;
+            for (pi, &(c, _)) in palette.iter().enumerate() {
+                if assign[pi] == mi {
+                    let d = ciede2000_exact(c, centroid);
+                    if d < best_d {
+                        best_d = d;
+                        best_cand = Some(c);
+                    }
+                }
+            }
+            if let Some(c) = best_cand {
+                *medoid = c;
+            }
+        }
+    }
+
     let mut errs: Vec<f64> = labs
         .iter()
         .map(|&c| {
@@ -2207,6 +2346,125 @@ mod tests {
             "expected low fixation gamut floor ({}) > high fixation ({})",
             res_lo.gamut_floor_delta_e00,
             res_a.gamut_floor_delta_e00
+        );
+    }
+
+    #[test]
+    fn drift_ensemble_p95_reflects_drift_and_kmedoids_resists_leading_outlier_pixel() {
+        // 1. Cancellation-free coherent_open_loop_horizons at tiny systematic_eps matches pure Brownian 0.25 / sigma^2.
+        let (h_c_tiny, h_f_tiny) = coherent_open_loop_horizons(DriftParameters {
+            systematic_eps: 1e-11,
+            stochastic_sigma_eta: 0.015,
+        });
+        let (h_c_zero, h_f_zero) = coherent_open_loop_horizons(DriftParameters {
+            systematic_eps: 0.0,
+            stochastic_sigma_eta: 0.015,
+        });
+        assert_eq!(h_c_tiny, h_c_zero);
+        assert_eq!(h_f_tiny, h_f_zero);
+
+        // 2. Crisp 2-color vertical-stripe motif with 1 outlier pixel at stitch 0 (bottom-left row):
+        //    weighted k-medoids with k=2 must select the two dominant colors (p95 dE00 == 0.0),
+        //    never locking medoid 0 onto the single outlier pixel.
+        let mut pixels = Vec::with_capacity(64);
+        for y in 0..8 {
+            for x in 0..8 {
+                if y == 7 && x == 0 {
+                    pixels.push([230, 30, 190]); // single outlier at course 0, wale 0 (target_v = 15/16 -> py=7)
+                } else if x < 4 {
+                    pixels.push([25, 95, 195]);
+                } else {
+                    pixels.push([230, 185, 35]);
+                }
+            }
+        }
+        let target = TargetRaster::from_opaque_srgb(8, 8, pixels).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 8, 8, 0.010, true, 0.05);
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let pareto = rank_five_regime_pareto(
+            &target,
+            &stitch_map,
+            &machine,
+            DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.015,
+            },
+            2,
+        );
+        assert!(
+            pareto[4].expected_delta_e00_p95 < 1e-6,
+            "weighted k-medoids with k=2 must ignore single outlier at stitch 0, got p95={}",
+            pareto[4].expected_delta_e00_p95
+        );
+
+        // 3. Reported delta_e00_p95 aggregates across ALL Sobol drift scenarios, so strong drift on
+        //    a sharp alternating motif produces strictly higher p95 than zero drift.
+        let mut stripe_px = Vec::with_capacity(64);
+        for _y in 0..8 {
+            for x in 0..8 {
+                stripe_px.push(if x % 2 == 0 {
+                    [20, 60, 190]
+                } else {
+                    [235, 200, 35]
+                });
+            }
+        }
+        let sharp_target = TargetRaster::from_opaque_srgb(8, 8, stripe_px).unwrap();
+        let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+        let tr_cfg = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / (32.0 * 0.98),
+            sigma_wick_m: 0.001,
+            rf_retardations: vec![0.85, 0.80, 0.90, 0.72],
+            fixation_efficiency: vec![0.95; 4],
+            shrinkage_axial_frac: 0.02,
+        };
+        let mut cfg_zero = DyeInverseConfig {
+            name: "drift-p95-zero".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            regime: DyeingRegime::Regime1BCircularPooling,
+            n_cells: 32,
+            n_sobol_scenarios: 8,
+            cvar_alpha: 0.90,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.01,
+            lambda_switch: 0.0,
+            max_iters: 18,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.0,
+                stochastic_sigma_eta: 0.0,
+            },
+        };
+        let res_zero = optimize_yarn_dye_program(
+            &sharp_target,
+            &stitch_map,
+            &machine,
+            &optics,
+            &tr_cfg,
+            &cfg_zero,
+        )
+        .unwrap();
+        cfg_zero.name = "drift-p95-high".to_string();
+        cfg_zero.drift = DriftParameters {
+            systematic_eps: 0.008,
+            stochastic_sigma_eta: 0.04,
+        };
+        let res_drift = optimize_yarn_dye_program(
+            &sharp_target,
+            &stitch_map,
+            &machine,
+            &optics,
+            &tr_cfg,
+            &cfg_zero,
+        )
+        .unwrap();
+        assert!(
+            res_drift.delta_e00_p95 > res_zero.delta_e00_p95 + 1.0,
+            "drift-ensemble p95 ({}) must exceed zero-drift p95 ({})",
+            res_drift.delta_e00_p95,
+            res_zero.delta_e00_p95
         );
     }
 }
