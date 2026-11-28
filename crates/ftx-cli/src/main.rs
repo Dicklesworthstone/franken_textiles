@@ -91,7 +91,7 @@ const USAGE: &str = "usage:
             [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
             [--construction-standard] [--hem-width-mm MM] [--hem-mass-mult F] [--hem-bending-mult F] [--seam-width-mm MM] [--seam-mass-mult F] [--seam-bending-mult F]
             [--start-self-repulsion] [--start-repulsion-mm MM] [--start-repulsion-stiffness F] [--start-repulsion-period N] [--start-repulsion-max-checks N]
-            [--audit-patch all|boundary|selvedge] [--qual SWATCH.json] [--material-sha256 SHA256]
+            [--audit-patch all|boundary|selvedge] [--audit-patch-rung1 all|boundary|selvedge|cable] [--qual SWATCH.json] [--material-sha256 SHA256]
             (ftx-knit/1 requires --fabric with a source-bearing coupled knit material; swatch gauge does not supply a mechanical law)
             [--res 960x540] (size of the pictures a refused drape leaves under DIR/refused)
   ftx drape OUTFIT.json --measurements M --out NEW_DIR --self-contact-mm MM [--model PATH] [--json]
@@ -219,6 +219,7 @@ const USAGE: &str = "usage:
   ftx knit measured --input DESIGN.json --measurements MEAS.json --out NEW_DIR [--body-fit ACCEPTED.json --model FILE] [--qual SWATCH.json --material-sha256 SHA256] [--json]
   ftx knit shell --body-fit ACCEPTED.json --model FILE --region REGION --ease EASE.json --out NEW_DIR [--pose drape|rest|arms-up] [--json]
   ftx knit poincloux [--mu MU] [--dataset published-sliding --fit-min-strain F --fit-max-strain F --check-max-strain F --rmse-limit-n N --max-error-limit-n N] [--json]
+  ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]
   ftx dye swatch --out DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath] [--yarn ID] [--json]
   ftx dye plan [PATTERN.knit.json] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--circular] [--json]
   ftx dye optimize --out DIR [--machine piezo-cmyk|dip-3bath] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--circular] [--image PNG] [--courses N] [--wales N] [--cells N] [--max-iters N] [--dye-qual Q.json] [--json]
@@ -1498,6 +1499,7 @@ fn cmd_drape_bound(
             "spread-clearance-mm",
             "spread-seam-pp",
             "audit-patch",
+            "audit-patch-rung1",
             "qual",
             "material-sha256",
             "res",
@@ -1534,6 +1536,11 @@ fn cmd_drape_bound(
             hands,
             expected_model_sha256,
         );
+    }
+    if args.options.contains_key("audit-patch-rung1") {
+        return Err(bad_input(
+            "--audit-patch-rung1 is only supported for ftx-knit/1 knit drapes",
+        ));
     }
     let outfit = if pat["schema"] == ftx_drape::outfit::SCHEMA {
         if args.options.contains_key("fabric")

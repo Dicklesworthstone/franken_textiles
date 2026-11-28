@@ -694,3 +694,15 @@ They delegate to the production strip/cylinder forward and inverse solvers and c
 Strip and cylinder reactions exclude imposed-node/hardware inertia, cylinder calibration preserves separate
 observation vs output estimate gates without fabricating unloaded `thickness` from `reported_thickness`, and
 sheet vapor totals remain conditional independent-sheet potentials. See `docs/fabric101-materials.md` and the strip and vapor documents for examples and scope.
+
+**Offline knit RVE card import and Rung-1 Kirchhoff–Love patch audits (`FTX-K10`).**
+`ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]` parses and validates an offline
+`fs-homog` `ftx-knit-rve-card/1` card through `ftx_pattern::material_catalog::rve_import::import_rve_card_json`,
+enforcing 64-hex `frankensim_rve_sha256`, Hill–Mandel consistency `<= 1e-5`, and `Evidence::Estimate`
+(refusing `Evidence::Measured` without complete `coupon_provenance` and always keeping optical porosity
+`Evidence::Estimate`). `--out` writes create-only material JSON and refuses overwriting existing files.
+`ftx drape KNIT.knit.json --audit-patch-rung1 all|boundary|selvedge|cable ...` optionally runs the
+Kirchhoff–Love Rung-1 6-DOF Cosserat yarn-network zoom (`audit_flagged_patch`) after a converged Rung-2
+knit drape, writing `patch_audit_rung1.json` and embedding `patch_audit_rung1` in `sim_report.json`
+and `--json` without altering default drapes. Both surfaces emit `hardware_execution_authorized: false`,
+`physical_knitting_validated: false`, and `fit_claimed: false`.

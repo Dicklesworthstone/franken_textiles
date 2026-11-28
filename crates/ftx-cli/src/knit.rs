@@ -21,6 +21,7 @@ use ftx_body::{BodyFrames, clothing_skin_with_hands, skin_mesh};
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::{EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
+use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::dye::{
     CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel,
     DyeUncertaintyContext, KnitStitchMap, StitchArcMapping, optimize_yarn_dye_program_with_context,
@@ -49,7 +50,10 @@ use ftx_pattern::knit::{
     draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_seamed_pullover,
     draft_seamless_raglan_tube, draft_short_row_neckline_panel,
 };
-use ftx_pattern::{material_catalog::ResolvedMaterial, textile_import::resolve_fabric};
+use ftx_pattern::{
+    material_catalog::{ResolvedMaterial, rve_import::import_rve_card_json},
+    textile_import::resolve_fabric,
+};
 use ftx_trace::raster::load_target_raster_with_limit;
 use serde_json::{Value, json};
 
@@ -196,7 +200,7 @@ fn no_extra_positional(args: &Args, expected: usize, usage: &str) -> Result<(), 
     Ok(())
 }
 
-/// Dispatches `ftx knit <swatch|draft|measured|pullover|shape|verify|export|shell|poincloux> ...`.
+/// Dispatches `ftx knit <swatch|draft|measured|pullover|shape|verify|export|shell|poincloux|import-rve> ...`.
 pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
     match args.positional.get(1).map(String::as_str) {
         Some("swatch") => cmd_knit_swatch(args),
@@ -211,8 +215,9 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         Some("export") => cmd_knit_export(args),
         Some("shell") => crate::knit_shell::cmd_knit_shell(args),
         Some("poincloux") => cmd_knit_poincloux(args),
+        Some("import-rve") => cmd_knit_import_rve(args),
         _ => Err(bad_input(
-            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|export|shell|poincloux`",
+            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|export|shell|poincloux|import-rve`",
         )),
     }
 }
@@ -1684,6 +1689,15 @@ pub(super) fn cmd_drape_knit(
             "--audit-patch requires a non-empty supported zone (all, boundary, or selvedge)",
         ));
     }
+    let audit_zone_rung1 = args.options.get("audit-patch-rung1").map(String::as_str);
+    if let Some(zone) = audit_zone_rung1 {
+        let norm = zone.trim().to_ascii_lowercase();
+        if !matches!(norm.as_str(), "all" | "boundary" | "selvedge" | "cable") {
+            return Err(bad_input(format!(
+                "--audit-patch-rung1 '{zone}' must be one of all, boundary, selvedge, or cable"
+            )));
+        }
+    }
 
     // Freeze the existing whole-fabric selection without adding woven fields to KnitDoc.
     // A gauge qualification never supplies or upgrades the constitutive material model.
@@ -1784,6 +1798,16 @@ pub(super) fn cmd_drape_knit(
     } else {
         None
     };
+    let patch_audit_rung1 = if let Some(zone) = audit_zone_rung1 {
+        Some(audit_flagged_patch(
+            &drape_res,
+            &doc,
+            zone,
+            &LocalPatchAuditConfig::reference_worsted_estimate(),
+        )?)
+    } else {
+        None
+    };
 
     let receipt = &drape_res.assessment.receipt;
     let gating = receipt.gating_flags.clone();
@@ -1836,6 +1860,17 @@ pub(super) fn cmd_drape_knit(
     } else {
         None
     };
+    let patch_audit_rung1_val = if let Some(audit) = &patch_audit_rung1 {
+        let bytes = serde_json::to_vec_pretty(audit)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+        files.push(("patch_audit_rung1.json", bytes));
+        Some(
+            serde_json::to_value(audit)
+                .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
+        )
+    } else {
+        None
+    };
 
     let mut report = json!({
         "schema": "ftx-knit-drape/1",
@@ -1874,6 +1909,9 @@ pub(super) fn cmd_drape_knit(
     if let Some(audit) = &patch_audit_val {
         report["patch_audit"] = audit.clone();
     }
+    if let Some(audit) = &patch_audit_rung1_val {
+        report["patch_audit_rung1"] = audit.clone();
+    }
     write_drape_output(&out, &report, &files)?;
 
     let code = if gating.is_empty() && drape_res.settled {
@@ -1909,6 +1947,9 @@ pub(super) fn cmd_drape_knit(
     });
     if let Some(audit) = patch_audit_val {
         result["patch_audit"] = audit;
+    }
+    if let Some(audit) = patch_audit_rung1_val {
+        result["patch_audit_rung1"] = audit;
     }
     let text = format!(
         "knit drape '{}': {} gating flag(s), {} steps, jamming_margin={:.3}, max_strain_ratio={:.3}\nwrote {}",
@@ -2033,6 +2074,117 @@ fn cmd_knit_poincloux(args: &Args) -> Result<(Value, i32, String), Refusal> {
         curve.last().map_or(0.0, |p| p.tension_loading_n_m)
     );
     Ok((result, 0, text))
+}
+
+fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    known_options(args, "knit import-rve", &["out"])?;
+    no_extra_positional(
+        args,
+        3,
+        "ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]",
+    )?;
+    let card_path = PathBuf::from(&args.positional[2]);
+    let txt = read_utf8(&card_path, "offline fs-homog RVE knit card")?;
+    let (card, material) = import_rve_card_json(&txt)?;
+    let material_bytes = serde_json::to_vec_pretty(&material)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let material_sha256 = sha256_hex(&material_bytes);
+    let out_path = if let Some(out) = args.options.get("out") {
+        if out.trim().is_empty() {
+            return Err(bad_input("`ftx knit import-rve` --out must not be empty"));
+        }
+        let p = PathBuf::from(out);
+        if let Some(parent) = p.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", parent.display())))?;
+        }
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&p)
+            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", p.display())))?;
+        f.write_all(&material_bytes)
+            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", p.display())))?;
+        Some(p.display().to_string())
+    } else {
+        None
+    };
+    let rve_claim_basis = material
+        .structure
+        .get("rve_claim_basis")
+        .cloned()
+        .unwrap_or_else(|| "MODEL_FIT_ESTIMATE_ONLY".to_string());
+    let material_val = serde_json::to_value(&material)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let result = json!({
+        "schema": card.schema,
+        "id": card.id,
+        "name": material.name,
+        "evidence": card.evidence,
+        "rve_claim_basis": rve_claim_basis,
+        "hill_mandel_residual": card.hill_mandel_residual,
+        "frankensim_rve_sha256": card.frankensim_rve_sha256,
+        "material_sha256": material_sha256,
+        "out": out_path,
+        "material": material_val,
+        "hardware_execution_authorized": false,
+        "physical_knitting_validated": false,
+        "fit_claimed": false,
+    });
+    let text = match &out_path {
+        Some(p) => format!(
+            "Imported offline fs-homog RVE card '{}' ({:?}, {}, Hill-Mandel {:.2e}) -> {p}",
+            card.id, card.evidence, rve_claim_basis, card.hill_mandel_residual
+        ),
+        None => format!(
+            "Validated offline fs-homog RVE card '{}' ({:?}, {}, Hill-Mandel {:.2e}, sha256={material_sha256})",
+            card.id, card.evidence, rve_claim_basis, card.hill_mandel_residual
+        ),
+    };
+    Ok((result, 0, text))
+}
+
+fn validate_dye_qualification_for_machine(
+    qual: &YarnDyeingQualification,
+    machine: &DyeMachineProfile,
+) -> Result<(), Refusal> {
+    let expected_machine_sha256 = machine.canonical_sha256()?;
+    if qual.dye_machine_sha256 != expected_machine_sha256 {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!(
+                "dyeing qualification dye_machine_sha256 '{}' does not match selected machine '{}' ({expected_machine_sha256})",
+                qual.dye_machine_sha256, machine.id
+            ),
+        )
+        .repair("select the machine matching --qual or supply a qualification for the chosen machine"));
+    }
+    for (k, v) in [
+        ("wick_dispersion_mm", qual.wick_dispersion_mm),
+        ("shrinkage_axial_pct", qual.shrinkage_axial_pct),
+        (
+            "wet_tenacity_retention_ratio",
+            qual.wet_tenacity_retention_ratio,
+        ),
+        ("yarn_breaking_force_n", qual.yarn_breaking_force_n),
+    ] {
+        Refusal::finite(k, v)?;
+    }
+    if qual.wick_dispersion_mm < 0.0
+        || !(-25.0..=50.0).contains(&qual.shrinkage_axial_pct)
+        || qual.wet_tenacity_retention_ratio <= 0.0
+        || qual.wet_tenacity_retention_ratio > 1.5
+        || qual.yarn_breaking_force_n <= 0.0
+    {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "dyeing qualification has out-of-range wick dispersion, axial shrinkage (-25..=50%), wet tenacity retention, or breaking force",
+        ));
+    }
+    Ok(())
 }
 
 fn resolve_dye_machine(args: &Args) -> Result<DyeMachineProfile, Refusal> {
@@ -2480,6 +2632,9 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .unwrap_or("stripes"),
     )?;
     let qual = read_dye_qualification_opt(args)?;
+    if let Some(q) = &qual {
+        validate_dye_qualification_for_machine(q, &machine)?;
+    }
     let knit_pattern_sha256 = knit_doc
         .as_ref()
         .map(KnitDoc::canonical_sha256)
@@ -2737,6 +2892,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "cells",
             "name",
             "yarn",
+            "qual",
             "dye-qual",
             "out",
         ],
@@ -2744,7 +2900,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         2,
-        "ftx dye optimize --out NEW_DIR [--machine ID] [--age-class CLASS] [--regime R] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--dye-qual Q.json]",
+        "ftx dye optimize --out NEW_DIR [--machine ID] [--age-class CLASS] [--regime R] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
     )?;
     let machine_id = args
         .options
@@ -2777,17 +2933,10 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         systematic_eps: opt_f64(args, "drift-eps", 0.002)?,
         stochastic_sigma_eta: opt_f64(args, "drift-sigma", 0.015)?,
     };
-    let qual: Option<YarnDyeingQualification> = match args.options.get("dye-qual") {
-        Some(path) => {
-            let p = PathBuf::from(path);
-            let txt = read_utf8(&p, "yarn dyeing qualification")?;
-            Some(
-                serde_json::from_str(&txt)
-                    .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
-            )
-        }
-        None => None,
-    };
+    let qual = read_dye_qualification_opt(args)?;
+    if let Some(q) = &qual {
+        validate_dye_qualification_for_machine(q, &machine)?;
+    }
     let wick_mm = match args.options.get("wick-mm") {
         Some(_) => opt_f64(args, "wick-mm", 1.5)?,
         None => qual.as_ref().map_or(1.5, |q| q.wick_dispersion_mm),
@@ -4350,5 +4499,240 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tpl.material_sha256, mat_sha);
+    }
+
+    #[test]
+    fn knit_import_rve_validates_estimate_enforces_coupon_provenance_and_writes_create_only() {
+        use ftx_pattern::material_catalog::rve_import::{RVE_CARD_SCHEMA, RveKnitCard};
+        use ftx_pattern::material_knit::{KnitBendingParameters, KnitMembraneParameters};
+
+        let root = fresh_dir("import-rve");
+        let mut card = RveKnitCard {
+            schema: RVE_CARD_SCHEMA.to_string(),
+            id: "rve-cli-jersey-7e".to_string(),
+            name: Some("CLI Jersey RVE Estimate".to_string()),
+            frankensim_rve_sha256: "2".repeat(64),
+            accessed_on: Some("2026-11-28".to_string()),
+            specimen: None,
+            conditioning: None,
+            evidence: Evidence::Estimate,
+            hill_mandel_residual: 2.0e-7,
+            membrane: KnitMembraneParameters {
+                q11: 180.0,
+                q22: 95.0,
+                q12: 32.0,
+                q66: 48.0,
+                c1111: 900.0,
+                c2222: 420.0,
+                c1122: 180.0,
+                e1_jam: 0.45,
+                e2_jam: 0.75,
+                gamma_jam: 0.65,
+                kappa_jam: 1.5,
+            },
+            bending: Some(KnitBendingParameters {
+                d_plus: [1.4e-5, 1.1e-5],
+                d_minus: [0.9e-5, 0.8e-5],
+                d12: 2.0e-6,
+                d66: 5.0e-6,
+                kappa0: [12.0, -8.0, 0.0],
+                delta_kappa: 5.0,
+            }),
+            hysteresis: None,
+            rest_pore_fraction: 0.14,
+            pore_strain_slope: 0.25,
+            areal_density_kg_m2: Some(0.24),
+            thickness_m: Some(0.0018),
+            coupon_provenance: None,
+        };
+
+        let card_path = root.join("rve_card.json");
+        std::fs::write(&card_path, serde_json::to_vec_pretty(&card).unwrap()).unwrap();
+        let out_mat = root.join("material.json");
+        let args = parse(
+            &[
+                "knit",
+                "import-rve",
+                card_path.to_str().unwrap(),
+                "--out",
+                out_mat.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (res, code, _) = cmd_knit(&args).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(res["id"], "rve-cli-jersey-7e");
+        assert_eq!(res["rve_claim_basis"], "MODEL_FIT_ESTIMATE_ONLY");
+        assert_eq!(res["hardware_execution_authorized"], false);
+        assert_eq!(res["physical_knitting_validated"], false);
+        assert_eq!(res["fit_claimed"], false);
+        assert!(out_mat.is_file());
+
+        // Create-only output must refuse overwriting an existing material JSON.
+        assert_eq!(cmd_knit(&args).unwrap_err().code, RefusalCode::Io);
+
+        // Unverified Evidence::Measured without coupon_provenance must refuse fail-closed.
+        card.evidence = Evidence::Measured;
+        let bad_path = root.join("rve_measured_no_coupon.json");
+        std::fs::write(&bad_path, serde_json::to_vec_pretty(&card).unwrap()).unwrap();
+        let bad_args =
+            parse(&["knit", "import-rve", bad_path.to_str().unwrap()].map(String::from)).unwrap();
+        assert_eq!(
+            cmd_knit(&bad_args).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+    }
+
+    #[test]
+    fn dye_plan_and_optimize_refuse_mismatched_machine_or_out_of_range_qualification() {
+        let root = fresh_dir("dye-qual-check");
+        let dip = DyeMachineProfile::multi_bath_dip();
+        let bad_qual = YarnDyeingQualification {
+            id: "mismatch-qual".to_string(),
+            material_sha256: "a".repeat(64),
+            dye_machine_sha256: dip.canonical_sha256().unwrap(),
+            yarn_lot_id: "lot-1".to_string(),
+            dye_lot_id: "dye-1".to_string(),
+            wick_dispersion_mm: 1.5,
+            shrinkage_axial_pct: 2.0,
+            wet_tenacity_retention_ratio: 0.9,
+            yarn_breaking_force_n: 8.0,
+            yarn_tg_c: None,
+            optical_measurement_basis:
+                ftx_pattern::dye::OpticalMeasurementBasis::CalibratedChartScanner,
+            washing_off_validated: true,
+            iso_105_c06_grade: Some(4.5),
+            iso_105_x12_wet_rub_grade: Some(4.5),
+            saliva_fastness_validated: true,
+            evidence: Evidence::Measured,
+            source: ftx_pattern::materials::Source {
+                reference: "synthetic:mismatch".to_string(),
+                accessed_on: "2026-11-28".to_string(),
+                note: "test".to_string(),
+            },
+            method: "test".to_string(),
+            conditioning: std::collections::BTreeMap::new(),
+            allow_estimates: false,
+        };
+        let qual_path = root.join("dip_qual.json");
+        std::fs::write(&qual_path, serde_json::to_vec_pretty(&bad_qual).unwrap()).unwrap();
+
+        // Passing dip qualification to piezo machine must refuse fail-closed before output reservation.
+        let plan_args = parse(
+            &[
+                "dye",
+                "plan",
+                "--applicator",
+                "piezo",
+                "--qual",
+                qual_path.to_str().unwrap(),
+                "--out",
+                root.join("never_plan").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&plan_args).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        assert!(!root.join("never_plan").exists());
+
+        let opt_args = parse(
+            &[
+                "dye",
+                "optimize",
+                "--machine",
+                "piezo-cmyk",
+                "--qual",
+                qual_path.to_str().unwrap(),
+                "--out",
+                root.join("never_opt").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&opt_args).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        assert!(!root.join("never_opt").exists());
+    }
+
+    #[test]
+    fn drape_audit_patch_rung1_refuses_unknown_zone_and_non_knit_patterns_before_io() {
+        let root = fresh_dir("audit-rung1-gate");
+        let pat_path = root.join("woven.pattern.json");
+        std::fs::write(
+            &pat_path,
+            serde_json::to_vec(&json!({
+                "schema": "fabric-pattern/1",
+                "name": "woven-dummy",
+                "units": "mm",
+                "pieces": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let woven_args = parse(
+            &[
+                "drape",
+                pat_path.to_str().unwrap(),
+                "--audit-patch-rung1",
+                "cable",
+                "--measurements",
+                root.join("nonexistent_meas.json").to_str().unwrap(),
+                "--out",
+                root.join("never_out").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = crate::cmd_drape(&woven_args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("ftx-knit/1"));
+        assert!(!root.join("never_out").exists());
+
+        // Knit pattern with unsupported --audit-patch-rung1 zone must refuse before fabric/output I/O.
+        let doc = draft_shaped_panel(&ParametricPanelSpec {
+            name: "rung1-gate".to_string(),
+            wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+            machine: MachineProfile::kniterate_7e(),
+            yarn_id: "merino-200tex".to_string(),
+            gauge: GaugeSpec {
+                wales_per_100mm: 24.0,
+                courses_per_100mm: 32.0,
+                thickness_mm: None,
+                blocked: true,
+                cam_stitch_setting: None,
+            },
+            bottom_width_mm: 80.0,
+            top_width_mm: 80.0,
+            height_mm: 80.0,
+            cam_setting: 5.0,
+            cables: Vec::new(),
+        })
+        .unwrap();
+        let knit_path = root.join("panel.knit.json");
+        std::fs::write(&knit_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+        let bad_zone_args = parse(
+            &[
+                "drape",
+                knit_path.to_str().unwrap(),
+                "--audit-patch-rung1",
+                "collar",
+                "--measurements",
+                root.join("nonexistent_meas.json").to_str().unwrap(),
+                "--out",
+                root.join("never_out_knit").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = crate::cmd_drape(&bad_zone_args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("audit-patch-rung1"));
+        assert!(!root.join("never_out_knit").exists());
     }
 }
