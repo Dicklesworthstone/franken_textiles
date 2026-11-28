@@ -874,7 +874,7 @@ mod tests {
             .map(|p| Vec3::new(p.x * 1.02, p.y * 0.99, p.z * 1.15))
             .collect();
         let local = apex_patch.knit_bending_local(&perturbed, &law).unwrap();
-        let h = 1e-6;
+        let h = 1e-7;
         for a in 0..6 {
             let v = apex_patch.v[a];
             for comp in 0..3 {

@@ -1657,3 +1657,29 @@ damage updates explicitly on step acceptance (`d_n -> d_{n+1}` after Newton), `S
 verifies step-time momentum balance against the exact step-active `(1 - d_n)` reactions in `strip::history`
 and `cylinder` while keeping undamaged laws byte-identical.
 Tests: `tests/membrane_plasticity.rs`, `tests/strip_history.rs`, `cylinder::tests`.
+
+**Non-Euclidean knit shell bending & lifted FrankenSim codim/contact kernels (`FTX-K09`).**
+- `MembraneElement::tri_rest_from_metric_g0`, `from_metric_g0`, and `tri_rest_from_3d` construct
+  per-triangle isometric 2D rest coordinates from arbitrary SPD 2×2 rest metrics `G_0` (via the
+  singularity-free Cayley–Hamilton polar square root `G_0^{1/2}`) or curved 3D rest triangles,
+  refusing non-SPD/non-finite metrics fail-closed (`RefusalCode::OutOfRange` / `NonFinite`).
+- `BendingPatch::build_local_isometric` and `ClothModel::set_non_euclidean_knit_panel_bending`
+  build local isometric 1-ring tangent charts via exact shared-edge hinge unfolding and validate
+  per-triangle `tri_rest` edge-length and area equivalence against `self.membranes`, allowing
+  intrinsically curved shells (non-zero Gaussian curvature) without a global flat `source_rest`.
+- `ClothModel::apply_knit_panel_zone_multipliers` applies opt-in per-triangle positive finite
+  flexural multipliers on bound `AsymmetricKnitBending` patches while re-validating strict global
+  convexity (`min(D11) * min(D22) > D12^2`), leaving legacy scalar construction mechanics untouched.
+- `cloth::lifted_codim` and `cloth::lifted_codim_ipc` lift the pure-kernel leaves from
+  `/dp/frankensim/crates/{fs-codim,fs-contact}/src/kernel/` (`FS-K05` / `FS-K04`,
+  `#![forbid(unsafe_code)]`, zero platform `libm`, zero hot-loop `mul_add`, `FtxDetMath -> ftx_core::det`)
+  with pinned upstream golden digests (`CODIM_KERNEL_GOLDEN_FNV64 = 0x14cb_fef4_d2b6_5e84`,
+  `CONTACT_KERNEL_GOLDEN_FNV64 = 0x3f46_0900_947c_535f`).
+- Verified: `ftx-drape::cloth::knit_hysteresis::tests` (4/4 passing, including `KAT-SHELL-1` and
+  `non_euclidean_spherical_cap_metric_g0_and_local_isometric_bending_are_exact`, with `h = 1e-7`
+  central-FD `Jet<18>` check) and `ftx-conformance::knit_codim_lift` (3/3 passing on `origin/main`
+  `4585ad17`, including pinned digests, elastic IFT adjoint, and strict contact clearance).
+- Pending remote execution under fleet `RCH-E330` disk-budget contention: `exp1_knit_rve_bolero`
+  (`Exp-1` benchmark), workspace `clippy --all-targets`, and `wasm32-unknown-unknown` build.
+  Four-Claims boundary: these numerical laws and lifts never claim empirical yarn qualification,
+  runtime speedup (prior to `Exp-1`), hardware authorization, or physical fit.
