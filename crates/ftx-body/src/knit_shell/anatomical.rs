@@ -70,9 +70,9 @@ pub struct AnatomicalShellSpec {
 
 /// Anatomical shaping from an actual posed Anny model, before collider trim caps are inserted.
 ///
-/// Wrist planes use the independently posed elbow-to-wrist axes; the neck uses `neck01` to
-/// `head`; the waist uses the plane of the model's authored ordered waist loop. Armholes use the
-/// source rig's equal arm-subtree/non-arm influence boundary. That boundary is rig anatomy,
+/// Wrist planes use the independently posed elbow-to-wrist axes; ankle planes use knee-to-foot
+/// axes; the neck uses `neck01` to `head`; the waist uses the model's authored ordered waist loop.
+/// Armholes use the source rig's equal arm-subtree/non-arm influence boundary. That is rig anatomy,
 /// not an independently measured clothing armhole or evidence of physical fit.
 #[derive(Clone, Debug)]
 pub struct AnnyAnatomicalShell<'a> {
@@ -143,31 +143,37 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
             }
             Ok(p)
         };
-        let roots = ["upperarm01.L", "upperarm01.R"].map(|name| {
+        let lower_body = region == KnitShellRegion::FullLowerBody;
+        let root_names = if lower_body {
+            ["upperleg01.L", "upperleg01.R"]
+        } else {
+            ["upperarm01.L", "upperarm01.R"]
+        };
+        let roots = root_names.map(|name| {
             self.model.bone_index(name).ok_or_else(|| {
                 invalid(format!("anatomical knit shell requires source bone {name}"))
             })
         });
         let [left, right] = roots;
         let roots = [left?, right?];
-        let mut arm_bones = vec![[false; 2]; counts.bones];
+        let mut limb_bones = vec![[false; 2]; counts.bones];
         for (side, &root) in roots.iter().enumerate() {
-            arm_bones[root][side] = true;
+            limb_bones[root][side] = true;
             for i in root + 1..counts.bones {
                 if let Ok(parent) = usize::try_from(parents[i]) {
-                    arm_bones[i][side] = arm_bones[parent][side];
+                    limb_bones[i][side] = limb_bones[parent][side];
                 }
             }
         }
-        if arm_bones.iter().any(|sides| sides[0] && sides[1]) {
+        if limb_bones.iter().any(|sides| sides[0] && sides[1]) {
             return Err(invalid(
-                "left and right arm subtrees overlap in the anatomical rig",
+                "left and right limb subtrees overlap in the anatomical rig",
             ));
         }
         let mut weights = Vec::with_capacity(counts.vertices);
         for v in 0..counts.vertices {
             let mut total = 0.0;
-            let mut arms = [0.0; 2];
+            let mut limbs = [0.0; 2];
             for slot in 0..counts.influences {
                 let index = v * counts.influences + slot;
                 let w = data.vertex_bone_weights[index];
@@ -178,8 +184,8 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
                 }
                 total += w;
                 let bone = data.vertex_bone_indices[index] as usize;
-                for (side, influence) in arms.iter_mut().enumerate() {
-                    if arm_bones[bone][side] {
+                for (side, influence) in limbs.iter_mut().enumerate() {
+                    if limb_bones[bone][side] {
                         *influence += w;
                     }
                 }
@@ -189,7 +195,7 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
                     "anatomical source vertex has no positive skinning influence",
                 ));
             }
-            weights.push(arms.map(|w| w / total));
+            weights.push(limbs.map(|w| w / total));
         }
         // Extract the genuine largest closed skin, retaining its source vertex map. Collider
         // trim fans must never be substituted for an anatomical section of the original skin.
@@ -231,17 +237,38 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
                 },
             })
         };
+        let ankle = |side: usize| -> Result<AnatomicalCut, Refusal> {
+            let suffix = if side == 0 { "L" } else { "R" };
+            let foot = head(&format!("foot.{suffix}"))?;
+            let knee = head(&format!("lowerleg01.{suffix}"))?;
+            Ok(AnatomicalCut {
+                name: if side == 0 {
+                    "left_ankle_cuff"
+                } else {
+                    "right_ankle_cuff"
+                }
+                .into(),
+                is_start: true,
+                keep_positive: false,
+                section: AnatomicalSection::Plane {
+                    origin_m: foot.into(),
+                    normal: (foot - knee).into(),
+                },
+            })
+        };
         match region {
             KnitShellRegion::LeftSleeve | KnitShellRegion::RightSleeve => {
                 let side = usize::from(region == KnitShellRegion::RightSleeve);
                 cuts.push(armhole(side, true));
                 cuts.push(wrist(side)?);
             }
-            KnitShellRegion::Torso | KnitShellRegion::FullUpperBody => {
+            KnitShellRegion::Torso
+            | KnitShellRegion::FullUpperBody
+            | KnitShellRegion::FullLowerBody => {
                 let waist = &data.header.waist_loop_final;
                 if waist.len() < 3 || waist.iter().any(|&v| v >= self.posed.vertices.len()) {
                     return Err(invalid(
-                        "an anatomical torso requires the source model's waist loop",
+                        "an anatomical body region requires the source model's waist loop",
                     ));
                 }
                 let origin = waist
@@ -266,29 +293,34 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
                     waist_normal = -waist_normal;
                 }
                 cuts.push(AnatomicalCut {
-                    name: "waist_hem".into(),
-                    is_start: true,
-                    keep_positive: true,
+                    name: if lower_body { "waist" } else { "waist_hem" }.into(),
+                    is_start: !lower_body,
+                    keep_positive: !lower_body,
                     section: AnatomicalSection::Plane {
                         origin_m: origin.into(),
                         normal: waist_normal.into(),
                     },
                 });
-                cuts.push(AnatomicalCut {
-                    name: "neck".into(),
-                    is_start: false,
-                    keep_positive: false,
-                    section: AnatomicalSection::Plane {
-                        origin_m: neck.into(),
-                        normal: (head("head")? - neck).into(),
-                    },
-                });
-                if region == KnitShellRegion::FullUpperBody {
-                    cuts.push(wrist(0)?);
-                    cuts.push(wrist(1)?);
+                if lower_body {
+                    cuts.push(ankle(0)?);
+                    cuts.push(ankle(1)?);
                 } else {
-                    cuts.push(armhole(0, false));
-                    cuts.push(armhole(1, false));
+                    cuts.push(AnatomicalCut {
+                        name: "neck".into(),
+                        is_start: false,
+                        keep_positive: false,
+                        section: AnatomicalSection::Plane {
+                            origin_m: neck.into(),
+                            normal: (head("head")? - neck).into(),
+                        },
+                    });
+                    if region == KnitShellRegion::FullUpperBody {
+                        cuts.push(wrist(0)?);
+                        cuts.push(wrist(1)?);
+                    } else {
+                        cuts.push(armhole(0, false));
+                        cuts.push(armhole(1, false));
+                    }
                 }
             }
             KnitShellRegion::Tube => unreachable!("tube refused above"),
@@ -301,9 +333,9 @@ impl ShapingSurface for AnnyAnatomicalShell<'_> {
                     KnitShellRegion::LeftSleeve | KnitShellRegion::RightSleeve => {
                         ease.limb_radial_mm
                     }
-                    KnitShellRegion::FullUpperBody => {
-                        let arm = weights[v][0] + weights[v][1];
-                        (1.0 - arm) * ease.torso_radial_mm + arm * ease.limb_radial_mm
+                    KnitShellRegion::FullUpperBody | KnitShellRegion::FullLowerBody => {
+                        let limb = weights[v][0] + weights[v][1];
+                        (1.0 - limb) * ease.torso_radial_mm + limb * ease.limb_radial_mm
                     }
                     _ => ease.torso_radial_mm,
                 };
@@ -1012,6 +1044,22 @@ mod tests {
                 }
             }
         }
+        extruded_skin(&xs, &zs, &cells, |x, y, z| {
+            let descent = if x.abs() > 1.0 {
+                0.8 * (x.abs() - 1.0)
+            } else {
+                0.0
+            };
+            Vec3::new(x, y, z - descent)
+        })
+    }
+
+    fn extruded_skin(
+        xs: &[f64],
+        zs: &[f64],
+        cells: &BTreeSet<(usize, usize)>,
+        point: impl Fn(f64, f64, f64) -> Vec3,
+    ) -> (Vec<Vec3>, Vec<[usize; 3]>) {
         let mut vertices = Vec::new();
         let mut triangles = Vec::new();
         let mut indices = BTreeMap::new();
@@ -1019,22 +1067,13 @@ mod tests {
             let ids = corners.map(|key @ (x, y, z)| {
                 *indices.entry(key).or_insert_with(|| {
                     let v = vertices.len();
-                    let descent = if xs[x].abs() > 1.0 {
-                        0.8 * (xs[x].abs() - 1.0)
-                    } else {
-                        0.0
-                    };
-                    vertices.push(Vec3::new(
-                        xs[x],
-                        if y == 0 { -0.4 } else { 0.4 },
-                        zs[z] - descent,
-                    ));
+                    vertices.push(point(xs[x], if y == 0 { -0.4 } else { 0.4 }, zs[z]));
                     v
                 })
             });
             triangles.extend([[ids[0], ids[1], ids[2]], [ids[0], ids[2], ids[3]]]);
         };
-        for &(x, z) in &cells {
+        for &(x, z) in cells {
             if x == 0 || !cells.contains(&(x - 1, z)) {
                 quad([(x, 0, z), (x, 0, z + 1), (x, 1, z + 1), (x, 1, z)]);
             }
@@ -1362,6 +1401,248 @@ mod tests {
             bone_poses,
         };
         (model, posed)
+    }
+
+    fn trouser_rig_fixture() -> (AnnyModel, PosedBody) {
+        // A closed pelvis with two separated legs. The lower legs bend along different
+        // source axes, so neither a shared horizontal ankle cut nor copied side can pass.
+        let xs = [-1.0, -0.25, 0.25, 1.0];
+        let zs = [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0];
+        let mut cells = BTreeSet::new();
+        for x in 0..3 {
+            for z in 0..5 {
+                if z >= 2 || x != 1 {
+                    cells.insert((x, z));
+                }
+            }
+        }
+        let bend = |x: f64, y: f64, z: f64| {
+            let depth = (-z - 1.0).max(0.0);
+            if x > 0.0 {
+                Vec3::new(x + 0.15 * depth, y + 0.4 * depth, z)
+            } else {
+                Vec3::new(x - 0.3 * depth, y - 0.2 * depth, z)
+            }
+        };
+        let (vertices, triangles) = extruded_skin(&xs, &zs, &cells, bend);
+        let (source_model, _) = rig_fixture();
+        let mut data = source_model.data().clone();
+        data.header.labels.bones = [
+            "root",
+            "upperleg01.L",
+            "lowerleg01.L",
+            "foot.L",
+            "upperleg01.R",
+            "lowerleg01.R",
+            "foot.R",
+            "neck01",
+            "head",
+        ]
+        .map(String::from)
+        .to_vec();
+        let heads = vec![
+            Vec3::ZERO,
+            bend(0.625, 0.0, -0.5),
+            bend(0.625, 0.0, -1.5),
+            bend(0.625, 0.0, -2.65),
+            bend(-0.625, 0.0, -0.5),
+            bend(-0.625, 0.0, -1.5),
+            bend(-0.625, 0.0, -2.55),
+            Vec3::new(0.0, 0.0, 1.5),
+            Vec3::new(0.0, 0.0, 1.8),
+        ];
+        let mut waist: Vec<_> = vertices
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (p.z == 1.0).then_some(i))
+            .collect();
+        waist.sort_by(|&a, &b| {
+            vertices[a]
+                .y
+                .atan2(vertices[a].x)
+                .total_cmp(&vertices[b].y.atan2(vertices[b].x))
+        });
+        data.header.waist_loop_final = waist;
+        data.header.counts.vertices = vertices.len();
+        data.header.counts.faces = triangles.len();
+        data.template_vertices = vertices.clone();
+        data.faces = triangles.iter().map(|t| t.map(|v| v as u32)).collect();
+        data.base_mesh_vertex_indices = (0..vertices.len() as u32).collect();
+        data.vertex_bone_indices.clear();
+        data.vertex_bone_weights.clear();
+        for p in &vertices {
+            let leg = if p.z <= -1.0 { 1.0 } else { 0.0 };
+            let left = if p.x > 0.0 { leg } else { 0.0 };
+            let right = if p.x < 0.0 { leg } else { 0.0 };
+            data.vertex_bone_indices.extend([0, 1, 4]);
+            data.vertex_bone_weights.extend([1.0 - leg, left, right]);
+        }
+        data.template_bone_heads = heads.clone();
+        data.template_bone_tails = heads
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, 0.1, 0.0))
+            .collect();
+        let model = AnnyModel::from_data(data).unwrap();
+        let bone_poses: Vec<_> = heads
+            .into_iter()
+            .map(|t| Affine {
+                m: Mat3::IDENTITY,
+                t,
+            })
+            .collect();
+        let posed = PosedBody {
+            vertices,
+            transforms: bone_poses.clone(),
+            bone_poses,
+        };
+        (model, posed)
+    }
+
+    #[test]
+    fn lower_body_keeps_branched_pelvis_and_independent_ankle_planes() {
+        let (model, posed) = trouser_rig_fixture();
+        let ease = EaseProfile {
+            torso_radial_mm: 0.0,
+            limb_radial_mm: 0.0,
+            min_clearance_mm: 0.0,
+            allow_negative_ease: false,
+        };
+        let shell = AnnyAnatomicalShell {
+            model: &model,
+            posed: &posed,
+            source_body_sha256: "synthetic-trousers".into(),
+        }
+        .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+        .unwrap();
+        assert_eq!(shell.boundary_rings.len(), 3);
+        assert_eq!(shell.boundary_rings.iter().filter(|r| r.is_start).count(), 2);
+        let waist = shell
+            .boundary_rings
+            .iter()
+            .find(|r| r.name == "waist")
+            .unwrap();
+        assert!(!waist.is_start);
+        assert!((waist.perimeter_m - 5.6).abs() < 1e-12);
+        for (name, knee, foot, ax, ay) in [
+            ("left_ankle_cuff", 2, 3, 0.15_f64, 0.4_f64),
+            ("right_ankle_cuff", 5, 6, -0.3_f64, -0.2_f64),
+        ] {
+            let ring = shell
+                .boundary_rings
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap();
+            let origin = posed.bone_poses[foot].t;
+            let normal = (origin - posed.bone_poses[knee].t).normalized();
+            for &v in &ring.vertices {
+                assert!(
+                    (Vec3::from(shell.vertices_m[v as usize]) - origin)
+                        .dot(normal)
+                        .abs()
+                        < 1e-13
+                );
+            }
+            // Orthogonal section of the analytically sheared rectangular leg prism.
+            let norm2 = 1.0 + ax * ax + ay * ay;
+            let expected = 2.0
+                * (0.75 * (1.0 - ax * ax / norm2).sqrt() + 0.8 * (1.0 - ay * ay / norm2).sqrt());
+            assert!((ring.perimeter_m - expected).abs() < 1e-12);
+        }
+        assert!(shell.vertices_m.iter().all(|p| p[2] <= 1.0));
+        assert!(shell.vertices_m.iter().any(|p| p[0] > 0.0 && p[2] < -2.4));
+        assert!(shell.vertices_m.iter().any(|p| p[0] < 0.0 && p[2] < -2.4));
+        // This right-ankle plane also crosses the opposite calf. Retaining its global
+        // half-space would amputate the left cuff; the joint-selected contour must not.
+        let mut raised = posed.clone();
+        raised.bone_poses[6].t = Vec3::new(-0.835, -0.14, -1.7);
+        let raised_shell = AnnyAnatomicalShell {
+            model: &model,
+            posed: &raised,
+            source_body_sha256: "synthetic-raised-right-ankle".into(),
+        }
+        .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+        .unwrap();
+        let cuff = |shell: &EaseShellMesh| {
+            shell
+                .boundary_rings
+                .iter()
+                .find(|r| r.name == "left_ankle_cuff")
+                .unwrap()
+                .perimeter_m
+        };
+        assert!((cuff(&shell) - cuff(&raised_shell)).abs() < 1e-12);
+        assert!(
+            raised_shell
+                .vertices_m
+                .iter()
+                .any(|p| p[0] > 0.0 && p[2] < -2.4)
+        );
+        assert_eq!(
+            serde_json::to_string(&KnitShellRegion::FullLowerBody).unwrap(),
+            "\"full_lower_body\""
+        );
+
+        let rotate = |p: Vec3| Vec3::new(p.z, p.y, -p.x);
+        let mut rotated = posed.clone();
+        for p in &mut rotated.vertices {
+            *p = rotate(*p);
+        }
+        for joint in &mut rotated.bone_poses {
+            joint.t = rotate(joint.t);
+        }
+        let rotated_shell = AnnyAnatomicalShell {
+            model: &model,
+            posed: &rotated,
+            source_body_sha256: "synthetic-trousers".into(),
+        }
+        .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+        .unwrap();
+        assert_eq!(shell.triangles, rotated_shell.triangles);
+        for (&p, &q) in shell.vertices_m.iter().zip(&rotated_shell.vertices_m) {
+            assert!((rotate(Vec3::from(p)) - Vec3::from(q)).norm() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn lower_body_refuses_missing_rig_and_invalid_independent_ankles() {
+        let (model, posed) = trouser_rig_fixture();
+        let ease = EaseProfile {
+            torso_radial_mm: 0.0,
+            limb_radial_mm: 0.0,
+            min_clearance_mm: 0.0,
+            allow_negative_ease: false,
+        };
+        let mut altered = posed.clone();
+        altered.bone_poses[6].t = altered.bone_poses[5].t;
+        let error = AnnyAnatomicalShell {
+            model: &model,
+            posed: &altered,
+            source_body_sha256: "invalid-right-ankle".into(),
+        }
+        .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+        .unwrap_err();
+        assert!(error.message.contains("right_ankle_cuff"));
+        altered.bone_poses[6].t = Vec3::new(-30.0, 0.0, -2.55);
+        assert!(
+            AnnyAnatomicalShell {
+                model: &model,
+                posed: &altered,
+                source_body_sha256: "outside-right-ankle".into(),
+            }
+            .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+            .is_err()
+        );
+        let mut data = model.data().clone();
+        data.header.labels.bones[6] = "unrelated_foot".into();
+        let missing = AnnyModel::from_data(data).unwrap();
+        let error = AnnyAnatomicalShell {
+            model: &missing,
+            posed: &posed,
+            source_body_sha256: "missing-foot".into(),
+        }
+        .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
+        .unwrap_err();
+        assert!(error.message.contains("foot.R"));
     }
 
     #[test]

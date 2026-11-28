@@ -59,11 +59,12 @@ impl ShapingSurface for AnnyKnitShell<'_> {
                 (low, high, ease.torso_radial_mm)
             }
             KnitShellRegion::FullUpperBody
+            | KnitShellRegion::FullLowerBody
             | KnitShellRegion::LeftSleeve
             | KnitShellRegion::RightSleeve => {
                 return Err(Refusal::new(
                     RefusalCode::InvalidDocument,
-                    "this segmented-skin adapter lacks the source rig and independently posed joints needed for anatomical sleeve and full-upper-body extraction",
+                    "this segmented-skin adapter lacks the source rig and independently posed joints needed for anatomical sleeve and full-body-region extraction",
                 )
                 .repair("Use AnnyAnatomicalShell with the source AnnyModel and PosedBody, or supply an explicit AnatomicalShellSpec."));
             }
@@ -1059,6 +1060,7 @@ mod tests {
                 KnitShellRegion::LeftSleeve,
                 KnitShellRegion::RightSleeve,
                 KnitShellRegion::FullUpperBody,
+                KnitShellRegion::FullLowerBody,
             ] {
                 assert_eq!(
                     adapter.build_ease_shell(region, &ease).unwrap_err().code,

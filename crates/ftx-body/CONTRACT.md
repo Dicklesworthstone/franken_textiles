@@ -402,10 +402,19 @@ vertices keep their exact heights after offsetting. No requested ease is silentl
 
 `AnnyAnatomicalShell` consumes the original `AnnyModel` and matching `PosedBody` before collider
 trim caps. It extracts a full upper body (waist hem, neck, both wrist cuffs), an independently posed
-left/right sleeve (armhole and cuff), or a torso with both armholes. The source ordered waist loop
+left/right sleeve (armhole and cuff), a torso with both armholes, or a full lower body (waist and
+both ankle cuffs). The source ordered waist loop
 defines its section plane and interior witness; neck and wrist sections use the actual posed joint
 heads and axes. Armholes follow the zero contour of normalized arm-subtree influence minus all
 other influence. This is explicit rig segmentation, not an independently measured garment armhole.
+`full_lower_body` retains the pelvis below the same source waist plane and selects each ankle
+section using its own posed `lowerleg01`-to-`foot` axis and interior foot-joint witness. Its two
+cuffs are start rings and the waist is the end ring. Regional ease interpolates the source leg
+subtree weights, without requiring arm bones or discarding a bent leg when an unrelated cut
+plane crosses it. The synthetic trouser regression checks distinct oblique ankle sections
+against analytic perimeters, rigid rotation, missing source bones and invalid joint witnesses.
+This produces an anatomical shaping target; the annular-only AutoKnit path still refuses its
+branched topology, and neither public Anny asset nor physical trouser qualification is claimed.
 Every cut conformingly splits source triangles, identifies one closed section and removes only its
 opposite connected component. A plane may cross another limb without cropping that limb. The
 explicit `AnatomicalShellSpec` API accepts genuine caller-owned planes or source segmentation fields

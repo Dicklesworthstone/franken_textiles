@@ -17,6 +17,8 @@ pub enum KnitShellRegion {
     RightSleeve,
     /// Full upper-body sweater shell (waist hem, both wrists, neck open).
     FullUpperBody,
+    /// Full lower-body trouser shell (waist and independently posed ankle cuffs open).
+    FullLowerBody,
     /// Generic open topological tube (beanie/sock/cuff).
     Tube,
 }
