@@ -26334,7 +26334,7 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
     adaptive_barrier: { target_gap_fraction: 0.5, min_gap_fraction: 0.05, growth_factor: 2.0, membrane_floor_scale: 1e-5, kappa_min: 1e-3, kappa_max: 1e5 },
     stick_slip: { mu_s: 0.5, mu_k: 0.3, transition_v_m_s: 0.02 },
     self_stick_slip: { mu_s: 0.45, mu_k: 0.25, transition_v_m_s: 0.02 },
-    mesh: { min_spacing_mm: 6, cvt_iterations: 6 },
+    mesh: { min_spacing_mm: 6, cvt_iterations: 6, max_turning_angle_rad: 0.2, gather_refinement: 4 },
     construction: { hem_width_mm: 20, hem_mass_multiplier: 2.5, hem_bending_multiplier: 5, seam_width_mm: 10, seam_mass_multiplier: 2, seam_bending_multiplier: 3 },
     start_self_repulsion: { min_separation_m: 0.004, stiffness: 0.5, period: 5 },
   };
@@ -26364,6 +26364,8 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   p.e.drapeStickSlip.checked = true;
   p.e.drapeSelfStickSlip.checked = true;
   p.e.drapeAdaptiveMesh.checked = true;
+  p.e.drapeMeshTurnRad.value = '0.2';
+  p.e.drapeMeshGather.value = '4';
   p.e.drapeConstruction.checked = true;
   p.e.drapeStartRepulsion.checked = true;
 
@@ -26418,6 +26420,8 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   assert.equal(rev.e.drapeStickSlip.checked, true);
   assert.equal(rev.e.drapeSelfStickSlip.checked, true);
   assert.equal(rev.e.drapeAdaptiveMesh.checked, true);
+  assert.equal(rev.e.drapeMeshTurnRad.value, '0.2');
+  assert.equal(rev.e.drapeMeshGather.value, '4');
   assert.equal(rev.e.drapeConstruction.checked, true);
   assert.equal(rev.e.drapeStartRepulsion.checked, true);
 
@@ -26443,6 +26447,8 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   assert.equal(inbound.e.drapeStickSlip.checked, true);
   assert.equal(inbound.e.drapeSelfStickSlip.checked, true);
   assert.equal(inbound.e.drapeAdaptiveMesh.checked, true);
+  assert.equal(inbound.e.drapeMeshTurnRad.value, '0.2');
+  assert.equal(inbound.e.drapeMeshGather.value, '4');
   assert.equal(inbound.e.drapeConstruction.checked, true);
   assert.equal(inbound.e.drapeStartRepulsion.checked, true);
 
@@ -26475,6 +26481,8 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   gs.e.guidedScenarioStickSlip.checked = true;
   gs.e.guidedScenarioSelfStickSlip.checked = true;
   gs.e.guidedScenarioAdaptiveMesh.checked = true;
+  gs.e.guidedScenarioMeshTurnRad.value = '0.2';
+  gs.e.guidedScenarioMeshGather.value = '4';
   gs.e.guidedScenarioConstruction.checked = true;
   gs.e.guidedScenarioStartRepulsion.checked = true;
   // Fail-closed: guidedScenarioSpacing is 100 mm in helper while MeshMinMm is 6 mm (> 8x refinement).
@@ -26519,7 +26527,7 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   assert.equal((await mw.send({ ...baseFold, request: 3, bytes: new Uint8Array([1]).buffer, selfContactMm: 0, selfStickSlip: realismPayload.self_stick_slip })).type, 'error');
   assert.equal((await mw.send({ ...baseFold, request: 4, bytes: new Uint8Array([1]).buffer, bendingModel: 'invalid' })).type, 'error');
 
-  // 6. Handoff preserves mesh.cvt_iterations = 0 and CVT-only (no min_spacing_mm) losslessly, and refuses non-preset values instead of silently rewriting/dropping them.
+  // 6. Handoff preserves mesh.cvt_iterations = 0 and CVT-only (no min_spacing_mm).
   const cvtZeroToken = 'd'.repeat(32);
   const cvtZeroIn = await pageModule({ roundToken: cvtZeroToken });
   await cvtZeroIn.windowEvents.message({
@@ -26590,12 +26598,14 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
     assert.match(pw.e.foldSummary.innerHTML, /Authored creases: 7 hinge\(s\)/);
   }
 
-  // Non-preset air_drag, non-preset adaptive_barrier, and non-default mesh tuning must refuse on handoff instead of being silently overwritten/dropped.
+  // Unsupported damping/barrier settings, out-of-domain mesh settings, and custom tuning without adaptive spacing refuse.
   for (const [idx, badRealism] of [
     { damping: { air_drag: { rho_air_kg_m3: 1.225, c_normal: 2.0, c_tangent: 0.05, eps_v_m_s: 1e-3 } } },
     { adaptive_barrier: { ...realismPayload.adaptive_barrier, growth_factor: 4.0 } },
-    { mesh: { min_spacing_mm: 6, max_turning_angle_rad: 0.2 } },
-    { mesh: { min_spacing_mm: 6, gather_refinement: 4 } },
+    { mesh: { min_spacing_mm: 6, max_turning_angle_rad: 0.02 } },
+    { mesh: { min_spacing_mm: 6, gather_refinement: 9 } },
+    { mesh: { cvt_iterations: 4, max_turning_angle_rad: 0.2 } },
+    { mesh: { cvt_iterations: 4, gather_refinement: 4 } },
   ].entries()) {
     const tkn = String(idx + 3).repeat(32);
     const rej = await pageModule({ roundToken: tkn });
@@ -26618,6 +26628,11 @@ test('opt-in FTX-27 physics realism options wire fail-closed across Material Wor
   assert.equal(gs.current().messages.length, beforeEmptyMesh);
   assert.match(gs.e.error.textContent, /minimum spacing.*CVT/i);
   gs.e.guidedScenarioMeshCvt.value = '4';
+  await gs.e.scenario.onclick();
+  assert.equal(gs.current().messages.length, beforeEmptyMesh);
+  assert.match(gs.e.error.textContent, /requires min_spacing_mm/);
+  gs.e.guidedScenarioMeshTurnRad.value = '0.12';
+  gs.e.guidedScenarioMeshGather.value = '2';
   await gs.e.scenario.onclick();
   assert.equal(gs.current().messages.length, beforeEmptyMesh + 1, gs.e.error.textContent);
   const cvtScen = JSON.parse(gs.current().messages.at(-1).scenarioRequest);

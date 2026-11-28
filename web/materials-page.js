@@ -301,7 +301,7 @@ function controls() {
     ["drapeAirDrag", ["drapeAirWindX", "drapeAirWindY", "drapeAirWindZ"]],
     ["drapeStickSlip", ["drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV"]],
     ["drapeSelfStickSlip", ["drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV"]],
-    ["drapeAdaptiveMesh", ["drapeMeshMinMm", "drapeMeshCvt"]],
+    ["drapeAdaptiveMesh", ["drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather"]],
     ["drapeConstruction", ["drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult"]],
     ["drapeStartRepulsion", ["drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]],
   ]) {
@@ -361,7 +361,7 @@ function controls() {
     ["guidedScenarioAirDrag", ["guidedScenarioAirWindX", "guidedScenarioAirWindY", "guidedScenarioAirWindZ"]],
     ["guidedScenarioStickSlip", ["guidedScenarioStickSlipMus", "guidedScenarioStickSlipMuk", "guidedScenarioStickSlipV"]],
     ["guidedScenarioSelfStickSlip", ["guidedScenarioSelfStickSlipMus", "guidedScenarioSelfStickSlipMuk", "guidedScenarioSelfStickSlipV"]],
-    ["guidedScenarioAdaptiveMesh", ["guidedScenarioMeshMinMm", "guidedScenarioMeshCvt"]],
+    ["guidedScenarioAdaptiveMesh", ["guidedScenarioMeshMinMm", "guidedScenarioMeshCvt", "guidedScenarioMeshTurnRad", "guidedScenarioMeshGather"]],
     ["guidedScenarioConstruction", ["guidedScenarioHemWidthMm", "guidedScenarioHemMassMult", "guidedScenarioHemBendMult", "guidedScenarioSeamWidthMm", "guidedScenarioSeamMassMult", "guidedScenarioSeamBendMult"]],
     ["guidedScenarioStartRepulsion", ["guidedScenarioRepulsionMm", "guidedScenarioRepulsionStiffness", "guidedScenarioRepulsionPeriod", "guidedScenarioRepulsionMaxChecks"]],
   ]) {
@@ -6059,7 +6059,7 @@ const REALISM_SUFFIXES = [
   "BendingModel", "CompressionModel", "AirDrag", "AirWindX", "AirWindY", "AirWindZ", "RayleighMembraneS", "RayleighBendingS",
   "AdaptiveBarrier", "StickSlip", "StickSlipMus", "StickSlipMuk", "StickSlipV",
   "SelfStickSlip", "SelfStickSlipMus", "SelfStickSlipMuk", "SelfStickSlipV",
-  "AdaptiveMesh", "MeshMinMm", "MeshCvt",
+  "AdaptiveMesh", "MeshMinMm", "MeshCvt", "MeshTurnRad", "MeshGather",
   "Construction", "HemWidthMm", "HemMassMult", "HemBendMult", "SeamWidthMm", "SeamMassMult", "SeamBendMult",
   "StartRepulsion", "RepulsionMm", "RepulsionStiffness", "RepulsionPeriod", "RepulsionMaxChecks",
 ];
@@ -6067,7 +6067,7 @@ const REALISM_NUM_SUFFIXES = [
   "AirWindX", "AirWindY", "AirWindZ", "RayleighMembraneS", "RayleighBendingS",
   "StickSlipMus", "StickSlipMuk", "StickSlipV",
   "SelfStickSlipMus", "SelfStickSlipMuk", "SelfStickSlipV",
-  "MeshMinMm", "MeshCvt",
+  "MeshMinMm", "MeshCvt", "MeshTurnRad", "MeshGather",
   "HemWidthMm", "HemMassMult", "HemBendMult", "SeamWidthMm", "SeamMassMult", "SeamBendMult",
   "RepulsionMm", "RepulsionStiffness", "RepulsionPeriod", "RepulsionMaxChecks",
 ];
@@ -6172,14 +6172,22 @@ function checkedRealismOptions(settings, maxSpacing = 12) {
       if (m.cvt_iterations > 0) mesh.cvt_iterations = m.cvt_iterations;
     }
     if (m.max_turning_angle_rad !== undefined) {
-      if (typeof m.max_turning_angle_rad !== "number" || !Number.isFinite(m.max_turning_angle_rad) || m.max_turning_angle_rad !== 0.12) {
-        throw Error("Adaptive mesh custom max_turning_angle_rad is not supported by the workbench controls.");
+      if (typeof m.max_turning_angle_rad !== "number" || !Number.isFinite(m.max_turning_angle_rad) || m.max_turning_angle_rad < 0.05 || m.max_turning_angle_rad > Math.PI) {
+        throw Error("Mesh max_turning_angle_rad must be in [0.05, π].");
       }
+      if (mesh.min_spacing_mm === undefined && m.max_turning_angle_rad !== 0.12) {
+        throw Error("Mesh max_turning_angle_rad requires min_spacing_mm.");
+      }
+      if (m.max_turning_angle_rad !== 0.12) mesh.max_turning_angle_rad = m.max_turning_angle_rad;
     }
     if (m.gather_refinement !== undefined) {
-      if (typeof m.gather_refinement !== "number" || !Number.isFinite(m.gather_refinement) || m.gather_refinement !== 2) {
-        throw Error("Adaptive mesh custom gather_refinement is not supported by the workbench controls.");
+      if (typeof m.gather_refinement !== "number" || !Number.isFinite(m.gather_refinement) || m.gather_refinement < 1 || m.gather_refinement > 8) {
+        throw Error("Mesh gather_refinement must be in [1, 8].");
       }
+      if (mesh.min_spacing_mm === undefined && m.gather_refinement !== 2) {
+        throw Error("Mesh gather_refinement requires min_spacing_mm.");
+      }
+      if (m.gather_refinement !== 2) mesh.gather_refinement = m.gather_refinement;
     }
     if (Object.keys(mesh).length > 0) out.mesh = mesh;
   }
@@ -6275,7 +6283,11 @@ function readRealismControls(prefix, maxSpacing = 12) {
     if (!minRaw && cvt === 0) {
       throw Error("Supply adaptive mesh minimum spacing (mm) or positive CVT iterations.");
     }
+    const turnRaw = $(prefix + "MeshTurnRad").value.trim();
+    const gatherRaw = $(prefix + "MeshGather").value.trim();
     raw.mesh = {
+      ...(turnRaw ? { max_turning_angle_rad: Number(turnRaw) } : {}),
+      ...(gatherRaw ? { gather_refinement: Number(gatherRaw) } : {}),
       ...(minRaw ? { min_spacing_mm: Number(minRaw) } : {}),
       cvt_iterations: cvt,
     };
@@ -6323,6 +6335,8 @@ function setRealismOptions(settings) {
   $("drapeAdaptiveMesh").checked = r.mesh !== undefined;
   $("drapeMeshMinMm").value = r.mesh !== undefined ? (r.mesh.min_spacing_mm !== undefined ? String(r.mesh.min_spacing_mm) : "") : "6";
   $("drapeMeshCvt").value = String(r.mesh !== undefined ? (r.mesh.cvt_iterations ?? 0) : 6);
+  $("drapeMeshTurnRad").value = r.mesh?.max_turning_angle_rad === undefined ? "" : String(r.mesh.max_turning_angle_rad);
+  $("drapeMeshGather").value = r.mesh?.gather_refinement === undefined ? "" : String(r.mesh.gather_refinement);
   $("drapeConstruction").checked = r.construction !== undefined;
   $("drapeHemWidthMm").value = String(r.construction?.hem_width_mm ?? 20);
   $("drapeHemMassMult").value = String(r.construction?.hem_mass_multiplier ?? 2.5);

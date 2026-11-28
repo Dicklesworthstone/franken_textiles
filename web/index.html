@@ -302,7 +302,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
           <label>Self v<sub>t</sub> (m/s) <input id="drapeSelfStickSlipV" type="number" min="0" step="0.005" value="0.02" disabled></label></p>
         <p class="row"><label><input type="checkbox" id="drapeAdaptiveMesh"> Curvature/gather-adaptive mesh &amp; CVT</label>
           <label>Min spacing (mm) <input id="drapeMeshMinMm" type="number" min="1.5" max="12" step="any" value="6" placeholder="blank = uniform" disabled></label>
-          <label>CVT passes <input id="drapeMeshCvt" type="number" min="0" max="32" step="1" value="6" disabled></label></p>
+          <label>CVT passes <input id="drapeMeshCvt" type="number" min="0" max="32" step="1" value="6" disabled></label>
+          <label>Maximum turning angle (rad) <input id="drapeMeshTurnRad" type="number" min="0.05" max="3.141592653589793" step="any" placeholder="0.12" disabled></label>
+          <label>Gather refinement factor <input id="drapeMeshGather" type="number" min="1" max="8" step="any" placeholder="2" disabled></label></p>
         <p class="row"><label><input type="checkbox" id="drapeConstruction"> Folded-hem &amp; seam-allowance mechanics</label>
           <label>Hem width (mm) <input id="drapeHemWidthMm" type="number" min="0" max="200" step="1" value="20" disabled></label>
           <label>Hem mass× <input id="drapeHemMassMult" type="number" min="1" max="10" step="0.1" value="2.5" disabled></label>
@@ -660,7 +662,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     for (const id of ["drapeAirWindX", "drapeAirWindY", "drapeAirWindZ"]) $(id).disabled = !$("drapeAirDrag").checked;
     for (const id of ["drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV"]) $(id).disabled = !$("drapeStickSlip").checked;
     for (const id of ["drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV"]) $(id).disabled = !$("drapeSelfStickSlip").checked;
-    for (const id of ["drapeMeshMinMm", "drapeMeshCvt"]) $(id).disabled = !$("drapeAdaptiveMesh").checked;
+    for (const id of ["drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather"]) $(id).disabled = !$("drapeAdaptiveMesh").checked;
     for (const id of ["drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult"]) $(id).disabled = !$("drapeConstruction").checked;
     for (const id of ["drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) $(id).disabled = !$("drapeStartRepulsion").checked;
     const available = !dead && !folding && !bodyChecking && bodyLoaded && bodyFitReady
@@ -1051,14 +1053,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         if (m.cvt_iterations > 0) mesh.cvt_iterations = m.cvt_iterations;
       }
       if (m.max_turning_angle_rad !== undefined) {
-        if (typeof m.max_turning_angle_rad !== "number" || !Number.isFinite(m.max_turning_angle_rad) || m.max_turning_angle_rad !== 0.12) {
-          throw Error("Adaptive mesh custom max_turning_angle_rad is not supported by the workbench controls.");
+        if (typeof m.max_turning_angle_rad !== "number" || !Number.isFinite(m.max_turning_angle_rad) || m.max_turning_angle_rad < 0.05 || m.max_turning_angle_rad > Math.PI) {
+          throw Error("Mesh max_turning_angle_rad must be in [0.05, π].");
         }
+        if (mesh.min_spacing_mm === undefined && m.max_turning_angle_rad !== 0.12) {
+          throw Error("Mesh max_turning_angle_rad requires min_spacing_mm.");
+        }
+        if (m.max_turning_angle_rad !== 0.12) mesh.max_turning_angle_rad = m.max_turning_angle_rad;
       }
       if (m.gather_refinement !== undefined) {
-        if (typeof m.gather_refinement !== "number" || !Number.isFinite(m.gather_refinement) || m.gather_refinement !== 2) {
-          throw Error("Adaptive mesh custom gather_refinement is not supported by the workbench controls.");
+        if (typeof m.gather_refinement !== "number" || !Number.isFinite(m.gather_refinement) || m.gather_refinement < 1 || m.gather_refinement > 8) {
+          throw Error("Mesh gather_refinement must be in [1, 8].");
         }
+        if (mesh.min_spacing_mm === undefined && m.gather_refinement !== 2) {
+          throw Error("Mesh gather_refinement requires min_spacing_mm.");
+        }
+        if (m.gather_refinement !== 2) mesh.gather_refinement = m.gather_refinement;
       }
       if (Object.keys(mesh).length > 0) out.mesh = mesh;
     }
@@ -1155,7 +1165,11 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (!minRaw && cvt === 0) {
         throw Error("Supply adaptive mesh minimum spacing (mm) or positive CVT iterations.");
       }
+      const turnRaw = $("drapeMeshTurnRad").value.trim();
+      const gatherRaw = $("drapeMeshGather").value.trim();
       raw.mesh = {
+        ...(turnRaw ? { max_turning_angle_rad: Number(turnRaw) } : {}),
+        ...(gatherRaw ? { gather_refinement: Number(gatherRaw) } : {}),
         ...(minRaw ? { min_spacing_mm: Number(minRaw) } : {}),
         cvt_iterations: cvt,
       };
@@ -1203,6 +1217,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     $("drapeAdaptiveMesh").checked = r.mesh !== undefined;
     $("drapeMeshMinMm").value = r.mesh !== undefined ? (r.mesh.min_spacing_mm !== undefined ? String(r.mesh.min_spacing_mm) : "") : "6";
     $("drapeMeshCvt").value = String(r.mesh !== undefined ? (r.mesh.cvt_iterations ?? 0) : 6);
+    $("drapeMeshTurnRad").value = r.mesh?.max_turning_angle_rad === undefined ? "" : String(r.mesh.max_turning_angle_rad);
+    $("drapeMeshGather").value = r.mesh?.gather_refinement === undefined ? "" : String(r.mesh.gather_refinement);
     $("drapeConstruction").checked = r.construction !== undefined;
     $("drapeHemWidthMm").value = String(r.construction?.hem_width_mm ?? 20);
     $("drapeHemMassMult").value = String(r.construction?.hem_mass_multiplier ?? 2.5);
@@ -1799,7 +1815,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       armPoseControls(); cancelMaterialImport(); invalidateFold();
     });
   }
-  for (const id of ["drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeThumbPose", "drapeNewtonStrategy", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
+  for (const id of ["drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeThumbPose", "drapeNewtonStrategy", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
     for (const event of ["input", "change"]) $(id).addEventListener(event,()=>{cancelMaterialImport();invalidateFold();});
   }
   $("applyRealismPreset").addEventListener("click", () => {
