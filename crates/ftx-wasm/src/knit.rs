@@ -20,7 +20,7 @@ use ftx_pattern::dye::{DyeMachineProfile, DyeingRegime};
 use ftx_pattern::knit::{
     CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, SeamedPulloverSpec, WearerAgeClass,
-    compile_knit_doc, draft_seamed_pullover, draft_short_row_neckline_panel,
+    compile_knit_doc, draft_connected_panel, draft_seamed_pullover, draft_short_row_neckline_panel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -61,6 +61,9 @@ pub struct KnitPanelPreviewRequest {
     pub machine: String,
     /// Panel specification (`ftx-knit/1` measured drafting inputs).
     pub panel: ParametricPanelSpec,
+    /// Use connected split increases on widening edges of a double-bed panel.
+    #[serde(default)]
+    pub connected_increases: bool,
     /// Gauge specification.
     pub gauge: GaugeSpec,
     /// Optional tuck-and-return shoulder wedges inside the requested neck depth.
@@ -320,12 +323,22 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
     let req: KnitPanelPreviewRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let profile = resolve_knit_machine(&req.machine)?;
-    let doc = draft_short_row_neckline_panel(
-        &req.panel,
-        &req.gauge,
-        &profile,
-        req.shoulder_short_row_pairs,
-    )?;
+    let doc = if req.connected_increases {
+        if req.shoulder_short_row_pairs != 0 {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "connected increases require a panel without shoulder short-row pairs",
+            ));
+        }
+        draft_connected_panel(&req.panel, &req.gauge, &profile)?
+    } else {
+        draft_short_row_neckline_panel(
+            &req.panel,
+            &req.gauge,
+            &profile,
+            req.shoulder_short_row_pairs,
+        )?
+    };
     let hand = export_hand_knit_document(&doc, &req.created)?;
     let svg_checks = check_hand_knit_svg(&hand.svg_text, "panel.svg");
     let payload = json!({
@@ -1098,6 +1111,50 @@ mod tests {
         assert_eq!(panel_out["svg_checks_passed"], true);
         assert_eq!(panel_out["fit_claimed"], false);
         assert_eq!(panel_out["hardware_execution_authorized"], false);
+        let mut connected: Value = serde_json::from_str(&panel_req).unwrap();
+        connected["connected_increases"] = json!(true);
+        assert_eq!(
+            knit_panel_preview_json(&connected.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
+        connected["machine"] = json!("kniterate-7e");
+        connected["gauge"]["needle_pitch_mm"] = json!(25.4 / 7.0);
+        connected["panel"]["carrier_id"] = json!("1");
+        let result: Value =
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
+        let saved: KnitDoc = serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
+        let request: KnitPanelPreviewRequest = serde_json::from_value(connected.clone()).unwrap();
+        let native = draft_connected_panel(
+            &request.panel,
+            &request.gauge,
+            &resolve_knit_machine(&request.machine).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            saved.canonical_sha256().unwrap(),
+            native.canonical_sha256().unwrap()
+        );
+        assert!(
+            saved.stitches
+                .iter()
+                .any(|stitch| stitch.split_to.is_some())
+        );
+        assert!(
+            result["instructions_text"]
+                .as_str()
+                .unwrap()
+                .contains("retained loops")
+        );
+        connected["shoulder_short_row_pairs"] = json!(1);
+        assert_eq!(
+            knit_panel_preview_json(&connected.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+
         let mut shaped_neck: Value = serde_json::from_str(&panel_req).unwrap();
         shaped_neck["panel"]["neck_width_mm"] = json!(105.0);
         shaped_neck["panel"]["neck_depth_mm"] = json!(24.0);

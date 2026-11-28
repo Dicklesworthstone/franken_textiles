@@ -602,6 +602,35 @@ assert.equal(elMap.panelDownloads.children.length, 4, "panel preview must includ
 const panelPatternLink = elMap.panelDownloads.children.find((a) => a.download === "panel.knit.json");
 assert.equal(await blobByUrl.get(panelPatternLink.href).text(), '{ "stitches": 120, "measure": 1.0000000000000001 }\n', "saved panel JSON must retain exact numeric text");
 
+// A changed construction withdraws the old saved graph, including late worker replies.
+elMap.panelIncreases.value = "connected";
+elMap.panelIncreases.handlers.input();
+assert.equal(elMap.panelOut.hidden, true);
+assert.equal(elMap.panelDownloads.children.length, 0);
+workerInstance.onmessage({ data: { type: "result", kind: "panel", request: smallPanelReq.request, result: {} } });
+assert.equal(elMap.panelDownloads.children.length, 0);
+assert.equal(elMap.error.hidden, true);
+elMap.runPanel.handlers.click();
+const splitPanel = posted.at(-1);
+assert.equal(splitPanel.payload.connected_increases, true);
+workerInstance.onmessage({ data: {
+  type: "result", kind: "panel", request: splitPanel.request, result: {
+    stitch_count: 30, pattern_json: '{"split_to":{"wale":1}}', doc_sha256: "abcdef0123456789",
+    chart_svg: "<svg></svg>", instructions_text: "Retain parent loop.", svg_checks_passed: true,
+    fit_claimed: false, metadata: { increase_construction: "connected_split_increases", connected_split_count: "2" },
+  },
+} });
+assert.match(elMap.panelSummary.textContent, /2 connected split increases/);
+elMap.panelShoulderPairs.value = "1";
+const beforeCombined = posted.length;
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeCombined);
+assert.match(elMap.error.textContent, /zero shoulder short-row pairs/);
+elMap.panelShoulderPairs.value = "0";
+elMap.panelIncreases.value = "cast_on";
+elMap.runPanel.handlers.click();
+assert.equal("connected_increases" in posted.at(-1).payload, false);
+
 // Saved documents and their sealed evidence cross the browser boundary as original text.
 const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615,"name":"écharpe"}\r\n';
 const rawQualification = '{\n  "sample": 0.123456789012345678901, "sealed": true\n}\n';

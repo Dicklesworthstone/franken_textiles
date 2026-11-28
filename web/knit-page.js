@@ -273,6 +273,13 @@ function renderSwatch(res) {
   out.hidden = false;
 }
 
+function invalidatePanel() {
+  latestRequestByKind.panel = ++reqId;
+  clearDownloads(document.getElementById("panelDownloads"));
+  document.getElementById("panelSvgBox").replaceChildren();
+  document.getElementById("panelOut").hidden = true;
+}
+
 function renderPanel(res) {
   const out = document.getElementById("panelOut");
   const dl = document.getElementById("panelDownloads");
@@ -293,8 +300,11 @@ function renderPanel(res) {
     : res.metadata?.neckline_construction === "center_loops_held_separate_shoulder_carriers"
       ? "a panel with held center neckline loops and separate shoulder carriers; manual finishing required"
       : "a straight-top panel";
+  const shaping = res.metadata?.increase_construction === "connected_split_increases"
+    ? ` · ${res.metadata.connected_split_count} connected split increases`
+    : "";
   document.getElementById("panelSummary").textContent =
-    `Drafted ${res.stitch_count} stitches for ${construction} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
+    `Drafted ${res.stitch_count} stitches for ${construction}${shaping} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
   document.getElementById("panelPre").textContent =
     JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
   out.hidden = false;
@@ -669,10 +679,9 @@ runSwatchBtn.addEventListener("click", () => {
 
 runPanelBtn.addEventListener("click", () => {
   clearError();
-  const request = ++reqId;
-  latestRequestByKind.panel = request;
-  clearDownloads(document.getElementById("panelDownloads"));
-  document.getElementById("panelOut").hidden = true;
+  invalidatePanel();
+  const request = latestRequestByKind.panel;
+  const connectedIncreases = document.getElementById("panelIncreases").value === "connected";
   let hem;
   let chest;
   let length;
@@ -696,6 +705,9 @@ runPanelBtn.addEventListener("click", () => {
     }
     if ((neckWidth > 0) !== (neckDepth > 0)) {
       throw new Error("Set both neckline dimensions to zero for a straight top, or supply both a positive width and drop.");
+    }
+    if (connectedIncreases && shoulderPairs > 0) {
+      throw new Error("Connected split increases require zero shoulder short-row pairs.");
     }
     if (shoulderPairs > 0 && neckWidth === 0) {
       throw new Error("Shoulder short rows require a positive neck opening width and drop.");
@@ -721,6 +733,7 @@ runPanelBtn.addEventListener("click", () => {
     payload: {
       machine,
       shoulder_short_row_pairs: shoulderPairs,
+      ...(connectedIncreases ? { connected_increases: true } : {}),
       panel: {
         name: "workbench_panel",
         wearer_age_class: document.getElementById("panelAgeClass").value,
@@ -747,6 +760,11 @@ runPanelBtn.addEventListener("click", () => {
     },
   });
 });
+
+for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
+  "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases"]) {
+  document.getElementById(id).addEventListener("input", invalidatePanel);
+}
 
 runPulloverBtn.addEventListener("click", async () => {
   clearError();
