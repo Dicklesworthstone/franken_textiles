@@ -385,8 +385,31 @@ Measured FE clamped-strip equilibrium results (`6 × 4` mesh, `tol = 1e-8`, `wal
 | Bias (45°) | **Held out** | 0.2301 | 0.27 | 0.9874 | 1.12 | −0.1326 (−11.8%) |
 
 Residuals remain reported explicitly: the low-strain weft 10% over-prediction (`0.1325 N` vs `0.04 N`)
-reflects `SJ1`'s 21× weft toe nonlinearity relative to the synthetic stockinette prior. Unobserved
-biaxial jamming, transverse width contraction, out-of-plane bending, and skin friction remain
+reflects `SJ1`'s 21× weft toe nonlinearity relative to the synthetic stockinette prior.
+
+The same suite also runs deterministic IFT adjoint calibration (`ftx_drape::strip::fit::calibrate`
+with `SensitivityMode::Adjoint`, `scale_n = 0.10 N`) on Sperl `SJ1` using strictly Warp + Weft
+loading rows (`10%`, `20%`, `30%`) as `Partition::Fit` and holding out 45° Bias (`10%`, `20%`,
+`30%`) as `Partition::Check` (`forward_solves = 230`, `adjoint_solves = 192`, `excitation_pivot =
+1.925e-2`):
+
+| Cut direction | Partition | 10% pred / res (N) | 20% pred / res (N) | 30% pred / res (N) | Scaled RMS / Peak |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Warp (0°) | FIT | `0.4552` (`+0.0552`) | `1.1589` (`+0.0989`) | `2.2034` (`+0.2634`) | FIT `1.2937` / `2.6337` |
+| Weft (90°) | FIT | `0.0608` (`+0.0208`) | `0.3148` (`−0.0552`) | `0.9615` (`+0.1215`) | *(6 FIT rows)* |
+| Bias (45°) | **Held-out CHECK** | `0.2059` (`−0.0641`) | `0.5370` (`−0.0830`) | `0.9922` (`−0.1278`) | CHECK `0.9548` / `1.2784` |
+
+Publication remains honestly gated (`accepted = false`): the calibrator refuses promotion because
+held-out 45° bias states escape the 2-axis FIT-only shear strain domain (and CHECK data cannot
+enlarge the fitted law's domain). Companion RVE-prior FE checks on `SJ3` (`wale_scale = 0.5206`,
+`course_scale = 1.4075`, 30% FE Warp `2.4856` vs `2.11 N`, Weft `3.0394` vs `2.48 N`, held-out Bias
+`2.0582` vs `1.78 N`) and `DKIN8` (`wale_scale = 0.8735`, `course_scale = 2.7726`, 30% FE Warp
+`4.1731` vs `3.39 N`, Weft `5.9906` vs `5.00 N`, held-out Bias `3.7496` vs `3.39 N`) remain strictly
+`Evidence::Estimate`. Across all 25 Zagreb Shima Seiki sportswear knit constructions
+(`zagreb/sportswear-2022/y{1..5}-{sp,sm,st,dp,dm}`), `m.mechanics(true)` refuses fail-closed because
+the Zagreb source reports yarn tenacity and fabric mass/thermal/vapor/airflow without sheet tensile
+strip curves; no sheet modulus is fabricated from yarn tenacity. Unobserved biaxial jamming,
+transverse width contraction, out-of-plane bending, and `friction_skin` remain
 `Evidence::Estimate` / `UNCERTAIN`; the primary catalog records stay unfitted, and empirical
 production-knit qualification (`ftx-ki1` / `ftx-ki4`) remains open until matched physical coupon and
 transverse-operator qualification is completed.
