@@ -79,13 +79,14 @@ assert(!page.includes("tr.innerHTML"), "knit-page.js must build table rows with 
 assert(html.includes('id="panelLength" type="number" min="120"'), "panelLength min must stay >= 120 mm");
 
 // 5. Worker enforces WASM interface stamp, cache-busting revision, & local-only execution (no fetch/XMLHttpRequest)
-assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-27.4"'), "worker missing updated stamp check");
-assert(worker.includes('ftx_wasm.js?v=2026-11-27.4') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-27.4'), "worker missing matching ?v=2026-11-27.4 cache buster");
+assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-28.1"'), "worker missing updated stamp check");
+assert(worker.includes('ftx_wasm.js?v=2026-11-28.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-28.1'), "worker missing matching ?v=2026-11-28.1 cache buster");
 assert(worker.includes("ftx.knit_swatch_json"), "worker missing knit_swatch_json call");
 assert(worker.includes("ftx.knit_panel_preview_json"), "worker missing knit_panel_preview_json call");
 assert(worker.includes("ftx.knit_export_json"), "worker missing knit_export_json call");
 assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json call");
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
+assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
 assert(worker.includes("ftx.dye_optimize_json"), "worker missing dye_optimize_json call");
 assert(!/\bfetch\s*\(/.test(worker), "worker must not perform network fetch calls");
@@ -113,7 +114,7 @@ class MockEl {
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = [...nodes]; }
   getContext() {
-    return { clearRect() {}, fillRect() {}, fillStyle: "" };
+    return { clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, fillStyle: "" };
   }
 }
 
@@ -910,15 +911,123 @@ assert.match(elMap.error.textContent, /unqualified pullover claim/);
 assert.equal(elMap.pulloverDownloads.children.length, 0);
 assert(!activeUrls.has(pulloverUrl));
 
+// The drape boundary preserves selected sources, actual geometry and cancellable local work.
+elMap.drapePattern.files = [localFile(rawPattern)];
+elMap.drapeMaterial.files = [localFile(rawQualification)];
+elMap.drapeMeasurements.files = [localFile(rawMeasurements)];
+elMap.drapeBodyFit.files = [localFile(rawBodyFit)];
+elMap.drapeModel.files = [new Blob([new Uint8Array([0, 128, 255, 1])])];
+elMap.drapeArm.value = "35";
+elMap.drapeSewSteps.value = "2";
+elMap.drapeGravitySteps.value = "4";
+elMap.drapeSettleSteps.value = "0";
+elMap.drapeStep.value = "0.01";
+elMap.drapeTolerance.value = "0.0001";
+elMap.drapeSelfContact.value = "true";
+elMap.drapeView.value = "0";
+await elMap.runDrape.handlers.click();
+const drapeReq = posted.at(-1);
+assert.equal(drapeReq.type, "drape");
+assert.equal(drapeReq.payload.pattern_json, rawPattern);
+assert.equal(drapeReq.payload.material_json, rawQualification);
+assert.equal(drapeReq.payload.measurements_json, rawMeasurements);
+assert.equal(drapeReq.payload.body_fit_json, rawBodyFit);
+assert.deepEqual(Array.from(drapeReq.model_bytes), [0, 128, 255, 1]);
+assert.equal(drapeReq.payload.settings.self_contact, true);
+assert.equal(drapeReq.payload.use_priors, false);
+const points = [[0, 0, 0], [0.1, 0, 0], [0, 0, 0.1]];
+const drapeResult = {
+  report: { settled: false, gating: ["Unsettled"] },
+  report_json: '{ "settled": false, "source_value":1.0000000000000001 }\n',
+  receipt_json: '{ "payload_sha256":"original-seal", "residual":1.234567890123456789e-12 }\n',
+  mesh: { body: { vertices_m: points, triangles: [[0, 1, 2]] },
+    garment: { triangles: [[0, 1, 2]], frames_m: [points, points], stitch_ids: [0, 1, 2] } },
+  files: [], archive_base64: zipBytes.toString("base64"), archive_sha256: "d".repeat(64),
+  hardware_execution_authorized: false, physical_knitting_validated: false, fit_claimed: false,
+};
+const replyDrape = (request, result = drapeResult) => workerInstance.onmessage({
+  data: { type: "result", kind: "drape", request, result },
+});
+replyDrape(drapeReq.request);
+assert.equal(elMap.drapeOut.hidden, false);
+assert.equal(elMap.cancelDrape.disabled, true, "completed work no longer needs cancellation");
+assert.match(elMap.drapeSummary.textContent, /settled: false · flags: Unsettled/);
+assert.equal(elMap.drapeFrame.value, "1");
+assert.match(elMap.drapeFrameLabel.textContent, /State 1 of 1/);
+elMap.drapeFrame.value = "0";
+elMap.drapeFrame.handlers.input();
+assert.match(elMap.drapeFrameLabel.textContent, /State 0 of 1/);
+const drapeReportLink = elMap.drapeDownloads.children.find((a) => a.download === "sim_report.json");
+assert.equal(await blobByUrl.get(drapeReportLink.href).text(), drapeResult.report_json);
+const drapeReceiptLink = elMap.drapeDownloads.children.find((a) => a.download === "knit_drape_receipt.json");
+assert.equal(await blobByUrl.get(drapeReceiptLink.href).text(), drapeResult.receipt_json);
+elMap.drapeMaterial.handlers.change();
+assert.equal(elMap.drapeOut.hidden, true);
+assert(!activeUrls.has(drapeReceiptLink.href));
+replyDrape(drapeReq.request);
+assert.equal(elMap.drapeDownloads.children.length, 0);
+
+// Invalidating a result does not stop its synchronous WASM solve. Keep cancellation
+// available until every outstanding request completes or its worker is terminated.
+await elMap.runDrape.handlers.click();
+const supersededDrape = posted.at(-1);
+elMap.drapeMaterial.handlers.change();
+assert.equal(elMap.cancelDrape.disabled, false, "input edits must not disable cancellation of a running solve");
+assert.equal(elMap.drapeOut.hidden, true);
+elMap.drapeMaterial.files = [{ size: 2, text: async () => { throw new Error("Drape material could not be read"); } }];
+const beforeDrapeReadFailure = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeDrapeReadFailure);
+assert.match(elMap.error.textContent, /Drape material could not be read/);
+assert.equal(elMap.cancelDrape.disabled, false, "a failed replacement read leaves the earlier solve cancellable");
+elMap.drapeMaterial.files = [localFile(rawQualification)];
+await elMap.runDrape.handlers.click();
+const replacementDrape = posted.at(-1);
+replyDrape(supersededDrape.request);
+assert.equal(elMap.drapeOut.hidden, true, "an invalidated solve must not restore stale geometry or downloads");
+assert.equal(elMap.cancelDrape.disabled, false, "an old completion must not disable cancellation of the replacement solve");
+replyDrape(replacementDrape.request);
+assert.equal(elMap.drapeOut.hidden, false);
+assert.equal(elMap.cancelDrape.disabled, true, "all completed or failed requests must release cancellation state");
+
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, { ...drapeResult, fit_claimed: true });
+assert.match(elMap.error.textContent, /unsupported drape claim/);
+assert.equal(elMap.drapeOut.hidden, true);
+elMap.drapeGravitySteps.value = "512";
+const beforeDrapeLimit = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeDrapeLimit);
+assert.match(elMap.error.textContent, /complete drape schedule/);
+elMap.drapeGravitySteps.value = "4";
+const beforeDrapeOversize = oversizedReadCount;
+elMap.drapeMaterial.files = [oversizedFile(16 * 1024 * 1024 + 1)];
+await elMap.runDrape.handlers.click();
+assert.equal(oversizedReadCount, beforeDrapeOversize);
+elMap.drapeMaterial.files = [localFile(rawQualification)];
+await elMap.runDrape.handlers.click();
+const cancelledDrape = posted.at(-1);
+const drapeWorker = workerInstance;
+elMap.drapeGravitySteps.handlers.input();
+assert.equal(elMap.cancelDrape.disabled, false, "an edited request remains explicitly cancellable");
+elMap.cancelDrape.handlers.click();
+assert(drapeWorker.terminated);
+assert(elMap.cancelDrape.disabled);
+assert(elMap.runDrape.disabled);
+assert(elMap.runPullover.disabled);
+drapeWorker.onmessage({ data: { type: "result", kind: "drape", request: cancelledDrape.request, result: drapeResult } });
+assert.equal(elMap.drapeDownloads.children.length, 0);
+workerInstance.onmessage({ data: { type: "ready" } });
+
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
-  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-27.4";', "")
+  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-28.1";', "")
   .replace("import.meta.url", '"https://local.invalid/knit-worker.js"');
 let forwardedRequest;
 let forwardedModel;
 let forwardedPullover;
 const workerApi = {
-  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-27.4",
+  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-28.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
   knit_panel_preview_json: () => '{"ok":true,"result":{}}',
   knit_pullover_json: (raw) => {
@@ -938,6 +1047,11 @@ const workerApi = {
     forwardedRequest = JSON.parse(raw);
     forwardedModel = model;
     return JSON.stringify({ ok: true, result: exportResult });
+  },
+  knit_drape_json: (raw, model) => {
+    forwardedRequest = JSON.parse(raw);
+    forwardedModel = model;
+    return JSON.stringify({ ok: true, result: drapeResult });
   },
 };
 async function loadWorker(api) {
@@ -972,6 +1086,12 @@ assert.equal(forwardedRequest.measurements_json, rawMeasurements);
 assert.equal(forwardedRequest.body_fit_json, rawBodyFit);
 assert.deepEqual(Array.from(forwardedModel), [0, 128, 255, 1]);
 assert.equal(loadedWorker.messages.at(-1).kind, "export");
+await loadedWorker.scope.self.onmessage({ data: drapeReq });
+assert.equal(forwardedRequest.pattern_json, rawPattern);
+assert.equal(forwardedRequest.material_json, rawQualification);
+assert.deepEqual(Array.from(forwardedModel), [0, 128, 255, 1]);
+assert.equal(loadedWorker.messages.at(-1).kind, "drape");
+assert.equal(loadedWorker.messages.at(-1).result.receipt_json, drapeResult.receipt_json);
 workerApi.knit_export_json = () => JSON.stringify({ ok: false, refusal: {
   code: "unqualified_process", message: "Evidence mismatch", repairs: ["Select matching measured evidence"],
 } });
@@ -983,7 +1103,7 @@ const missingExportWorker = await loadWorker({ ...workerApi, knit_export_json: u
 assert.equal(missingExportWorker.messages[0].type, "loadError", "old bundle without saved-document export must refuse readiness");
 await missingExportWorker.scope.self.onmessage({ data: firstExport });
 assert.equal(missingExportWorker.messages.at(-1).type, "error");
-for (const binding of ["knit_shape_json", "knit_body_json"]) {
+for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json"]) {
   const missing = await loadWorker({ ...workerApi, [binding]: undefined });
   assert.equal(missing.messages[0].type, "loadError", `old bundle without ${binding} must refuse readiness`);
 }

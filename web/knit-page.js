@@ -6,16 +6,21 @@ const runPanelBtn = document.getElementById("runPanel");
 const runPulloverBtn = document.getElementById("runPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
+const runDrapeBtn = document.getElementById("runDrape");
+const cancelDrapeBtn = document.getElementById("cancelDrape");
 const runDyeBtn = document.getElementById("runDye");
 
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, dye: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0 };
+const pendingDrapeRequests = new Set();
 const targetByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
 const MAX_EXPORT_INPUT_BYTES = 4 * 1024 * 1024;
 const MAX_DRAFT_INPUT_BYTES = 24 * 1024 * 1024;
+const MAX_DRAPE_INPUT_BYTES = 32 * 1024 * 1024;
+let drapeMesh = null;
 
 const PANEL_MACHINE_DEFAULTS = {
   "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, carrier_id: "1", cam_setting: 7.0, yarn_tex: 200.0 },
@@ -89,6 +94,21 @@ function clearExportResult() {
 function invalidateExport() {
   latestRequestByKind.export = ++reqId;
   clearExportResult();
+}
+
+function clearDrapeResult() {
+  cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+  drapeMesh = null;
+  clearDownloads(document.getElementById("drapeDownloads"));
+  document.getElementById("drapeOut").hidden = true;
+  document.getElementById("drapeSummary").textContent = "";
+  document.getElementById("drapePre").textContent = "";
+  document.getElementById("drapeFrameLabel").textContent = "";
+}
+
+function invalidateDrape() {
+  latestRequestByKind.drape = ++reqId;
+  clearDrapeResult();
 }
 
 function selectExportMode() {
@@ -349,6 +369,102 @@ function renderExport(res) {
   document.getElementById("exportOut").hidden = false;
 }
 
+function drawDrapeMesh() {
+  if (!drapeMesh) return;
+  const frame = Number(document.getElementById("drapeFrame").value);
+  const positions = drapeMesh.garment.frames_m[frame];
+  if (!positions) return;
+  const canvas = document.getElementById("drapeCanvas");
+  const ctx = canvas.getContext("2d");
+  const angle = Number(document.getElementById("drapeView").value) * Math.PI / 180;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const project = ([x, y, z]) => [cosine * x + sine * y, z, -sine * x + cosine * y];
+  const body = drapeMesh.body.vertices_m.map(project);
+  const garment = positions.map(project);
+  let xmin = Infinity, xmax = -Infinity, zmin = Infinity, zmax = -Infinity;
+  for (const points of [body, garment]) {
+    for (const [x, z] of points) {
+      xmin = Math.min(xmin, x); xmax = Math.max(xmax, x);
+      zmin = Math.min(zmin, z); zmax = Math.max(zmax, z);
+    }
+  }
+  const scale = Math.min((canvas.width - 48) / Math.max(xmax - xmin, 0.001),
+    (canvas.height - 48) / Math.max(zmax - zmin, 0.001));
+  const screen = ([x, z]) => [canvas.width / 2 + (x - (xmin + xmax) / 2) * scale,
+    canvas.height / 2 - (z - (zmin + zmax) / 2) * scale];
+  const faces = [];
+  for (const [points, triangles, isGarment] of [
+    [body, drapeMesh.body.triangles, false],
+    [garment, drapeMesh.garment.triangles, true],
+  ]) {
+    for (const triangle of triangles) {
+      const p = triangle.map((id) => points[id]);
+      faces.push({ p, depth: (p[0][2] + p[1][2] + p[2][2]) / 3, isGarment });
+    }
+  }
+  faces.sort((a, b) => b.depth - a.depth);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (const { p, isGarment } of faces) {
+    const a = p[1].map((x, i) => x - p[0][i]);
+    const b = p[2].map((x, i) => x - p[0][i]);
+    const normal = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const magnitude = Math.hypot(...normal);
+    const light = magnitude > 0 ? 0.45 + 0.55 * Math.abs(normal[2]) / magnitude : 0.7;
+    const color = isGarment ? [43, 137, 195] : [205, 209, 216];
+    ctx.fillStyle = `rgb(${color.map((channel) => Math.round(channel * light)).join(",")})`;
+    ctx.beginPath();
+    p.forEach((point, i) => {
+      const [x, y] = screen(point);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
+  document.getElementById("drapeFrameLabel").textContent =
+    `State ${frame} of ${drapeMesh.garment.frames_m.length - 1} · blue: knit surface · gray: body · metres`;
+}
+
+function renderDrape(res) {
+  clearDrapeResult();
+  for (const flag of ["hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
+    if (res[flag] !== false) throw new Error("The engine returned an unsupported drape claim.");
+  }
+  if (typeof res.report_json !== "string" || typeof res.receipt_json !== "string" ||
+      typeof res.archive_base64 !== "string" || !Array.isArray(res.files)) {
+    throw new Error("The engine omitted the source-bound drape artifacts.");
+  }
+  const mesh = res.mesh;
+  const validPoints = (points) => Array.isArray(points) && points.length > 0 && points.every((p) =>
+    Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
+  const validTriangles = (triangles, count) => Array.isArray(triangles) && triangles.length > 0 &&
+    triangles.every((t) => Array.isArray(t) && t.length === 3 &&
+      t.every((index) => Number.isInteger(index) && index >= 0 && index < count));
+  const frames = mesh?.garment?.frames_m;
+  if (!validPoints(mesh?.body?.vertices_m) || !Array.isArray(frames) || frames.length === 0 ||
+      !frames.every((points) => validPoints(points) && points.length === frames[0].length) ||
+      !validTriangles(mesh.body.triangles, mesh.body.vertices_m.length) ||
+      !validTriangles(mesh.garment.triangles, frames[0].length)) {
+    throw new Error("The engine returned incomplete drape geometry.");
+  }
+  const archive = decodeBase64Bytes(res.archive_base64);
+  if (archive.length < 22) throw new Error("The engine returned an incomplete drape ZIP.");
+  drapeMesh = mesh;
+  const frameInput = document.getElementById("drapeFrame");
+  frameInput.max = String(frames.length - 1);
+  frameInput.value = String(frames.length - 1);
+  const report = res.report || JSON.parse(res.report_json);
+  document.getElementById("drapeSummary").textContent =
+    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"} · physical knitting and wearer fit remain unqualified.`;
+  document.getElementById("drapePre").textContent = res.report_json;
+  const downloads = document.getElementById("drapeDownloads");
+  makeDownload(downloads, "knit-drape.zip", archive, "application/zip");
+  makeDownload(downloads, "sim_report.json", res.report_json, "application/json");
+  makeDownload(downloads, "knit_drape_receipt.json", res.receipt_json, "application/json");
+  document.getElementById("drapeOut").hidden = false;
+  drawDrapeMesh();
+}
+
 function renderDye(res, targetPixels, targetW, targetH) {
   const out = document.getElementById("dyeOut");
   const [courses, wales] = res.grid;
@@ -421,13 +537,16 @@ function renderDye(res, targetPixels, targetW, targetH) {
 
 function failEngine(message) {
   engineReady = false;
+  pendingDrapeRequests.clear();
   invalidatePullover();
   invalidateExport();
+  invalidateDrape();
   statusEl.textContent = "Engine unavailable.";
   runSwatchBtn.disabled = true;
   runPanelBtn.disabled = true;
   runPulloverBtn.disabled = true;
   runExportBtn.disabled = true;
+  runDrapeBtn.disabled = true;
   runDyeBtn.disabled = true;
   showError(message);
 }
@@ -454,6 +573,10 @@ function startWorker() {
   };
   activeWorker.onmessage = ({ data: msg }) => {
     if (worker !== activeWorker) return;
+    if (msg.kind === "drape" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingDrapeRequests.delete(msg.request);
+      cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+    }
     if (msg.type === "ready") {
       engineReady = true;
       statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
@@ -461,6 +584,7 @@ function startWorker() {
       runPanelBtn.disabled = false;
       runPulloverBtn.disabled = false;
       runExportBtn.disabled = false;
+      runDrapeBtn.disabled = false;
       runDyeBtn.disabled = false;
     } else if (msg.type === "loadError") {
       failEngine(msg.message);
@@ -469,6 +593,7 @@ function startWorker() {
       if (isStaleReply(msg)) return;
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
+      if (msg.kind === "drape") clearDrapeResult();
       statusEl.textContent = `Refused (${msg.code}).`;
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
@@ -476,6 +601,7 @@ function startWorker() {
       if (isStaleReply(msg)) return;
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
+      if (msg.kind === "drape") clearDrapeResult();
       statusEl.textContent = "Error.";
       showError(msg.message);
     } else if (msg.type === "result") {
@@ -489,10 +615,12 @@ function startWorker() {
         else if (msg.kind === "panel") renderPanel(msg.result);
         else if (msg.kind === "pullover") renderPullover(msg.result);
         else if (msg.kind === "export") renderExport(msg.result);
+        else if (msg.kind === "drape") renderDrape(msg.result);
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h);
       } catch (err) {
         if (msg.kind === "export") clearExportResult();
         if (msg.kind === "pullover") clearPulloverResult();
+        if (msg.kind === "drape") clearDrapeResult();
         statusEl.textContent = "Render refused.";
         showError(String(err?.message || err));
       }
@@ -863,18 +991,113 @@ for (const id of [
   input.addEventListener("change", changed);
 }
 
-cancelExportBtn.addEventListener("click", () => {
+function cancelCurrentWork() {
+  pendingDrapeRequests.clear();
   invalidateExport();
+  invalidatePullover();
+  invalidateDrape();
   for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
   targetByRequest.clear();
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runExportBtn, runDyeBtn]) button.disabled = true;
+  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn]) button.disabled = true;
   clearError();
   statusEl.textContent = "Cancelled. Restarting the local engine…";
   startWorker();
+}
+
+cancelExportBtn.addEventListener("click", cancelCurrentWork);
+cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
+
+runDrapeBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateDrape();
+  const request = latestRequestByKind.drape;
+  let dispatched = false;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const requiredFile = (id, label) => {
+      const file = document.getElementById(id).files[0];
+      if (!file) throw new Error(`Choose ${label}.`);
+      return file;
+    };
+    const sources = {
+      pattern_json: requiredFile("drapePattern", "a saved knit pattern"),
+      material_json: requiredFile("drapeMaterial", "a material selection"),
+      measurements_json: requiredFile("drapeMeasurements", "original measurements"),
+    };
+    const fit = document.getElementById("drapeBodyFit").files[0];
+    if (fit) sources.body_fit_json = fit;
+    const model = requiredFile("drapeModel", "a body model");
+    if (!Number.isSafeInteger(model.size) || model.size <= 0 || model.size > 256 * 1024 * 1024) {
+      throw new Error("The body model must be a nonempty file no larger than 256 MiB.");
+    }
+    const files = Object.values(sources);
+    if (files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 16 * 1024 * 1024) ||
+        files.reduce((total, file) => total + file.size, 0) > MAX_DRAPE_INPUT_BYTES) {
+      throw new Error("Drape sources must each fit 16 MiB and together fit 32 MiB.");
+    }
+    const settings = {
+      sew_steps: parseIntRange("drapeSewSteps", "Preparation Steps", 0, 512),
+      drape_steps: parseIntRange("drapeGravitySteps", "Gravity Steps", 0, 512),
+      max_settle_steps: parseIntRange("drapeSettleSteps", "Extra Settling Steps", 0, 256),
+      step_s: parseFiniteInput("drapeStep", "Seconds per Step"),
+      newton_tolerance_m_s: parseFiniteInput("drapeTolerance", "Newton Correction Tolerance"),
+      self_contact: document.getElementById("drapeSelfContact").value === "true",
+    };
+    const steps = settings.sew_steps + settings.drape_steps + settings.max_settle_steps;
+    if (settings.sew_steps + settings.drape_steps < 6 || steps > 512) {
+      throw new Error("The complete drape schedule needs at least six preparation-plus-gravity steps and at most 512 steps altogether.");
+    }
+    if (settings.step_s <= 0 || settings.step_s > 0.1 || settings.newton_tolerance_m_s <= 0) {
+      throw new Error("Step duration must be positive and at most 0.1 s; Newton tolerance must be positive.");
+    }
+    const arm = parseFiniteInput("drapeArm", "Arm Abduction");
+    if (arm < 0 || arm > 90) throw new Error("Arm abduction must be between 0 and 90 degrees.");
+    const patch = document.getElementById("drapePatch").value;
+    if (!["", "all", "boundary", "selvedge"].includes(patch)) throw new Error("Choose a supported patch report.");
+    pendingDrapeRequests.add(request);
+    cancelDrapeBtn.disabled = false;
+    statusEl.textContent = "Reading local knitting, material and body sources…";
+    const texts = Object.fromEntries(await Promise.all(
+      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+    ));
+    if (request !== latestRequestByKind.drape || !engineReady) return;
+    const payload = { ...texts, arm_abduction_deg: arm, settings,
+      use_priors: document.getElementById("drapePriors").value === "true",
+      ...(patch ? { audit_patch: patch } : {}) };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_DRAPE_INPUT_BYTES) {
+      throw new Error("The encoded drape request exceeds 32 MiB.");
+    }
+    const modelBytes = new Uint8Array(await model.arrayBuffer());
+    if (request !== latestRequestByKind.drape || !engineReady) return;
+    statusEl.textContent = "Simulating the source stitch surface with the selected material…";
+    worker.postMessage({ type: "drape", request, payload, model_bytes: modelBytes }, [modelBytes.buffer]);
+    dispatched = true;
+  } catch (err) {
+    if (request !== latestRequestByKind.drape) return;
+    clearDrapeResult();
+    statusEl.textContent = "Drape refused.";
+    showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingDrapeRequests.delete(request);
+    cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+  }
 });
+
+for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
+  "drapeArm", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapePatch"]) {
+  const changed = () => {
+    invalidateDrape();
+    clearError();
+    statusEl.textContent = engineReady ? "Drape inputs changed. Simulate again for current results." : "Waiting for the local engine…";
+  };
+  document.getElementById(id).addEventListener("input", changed);
+  document.getElementById(id).addEventListener("change", changed);
+}
+document.getElementById("drapeFrame").addEventListener("input", drawDrapeMesh);
+document.getElementById("drapeView").addEventListener("input", drawDrapeMesh);
 
 runDyeBtn.addEventListener("click", () => {
   clearError();
@@ -934,6 +1157,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("pagehide", () => {
     invalidatePullover();
     invalidateExport();
+    invalidateDrape();
     for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
     targetByRequest.clear();
     for (const id of ["swatchDownloads", "panelDownloads", "dyeDownloads"]) {

@@ -664,6 +664,36 @@ Rust JSON text; the escaped combined response is bounded to 64 MiB using the sam
 The current material worker uses this combined adapter and keeps the earlier exports for older
 bundles. This removes a repeated planning call, without a measured latency or optimality claim.
 
+**Source-bound knit draping.** `knit_drape::knit_drape_json(request_json, model_bytes)` and the same
+wasm32 export run the shared `FittedBody` and `drape_knit_doc` consumers locally. The request retains
+original `pattern_json`, material `Selection` in `material_json`, `measurements_json`, and optional
+`body_fit_json` as raw strings. Original measurement records are re-fused with the explicit
+`use_priors` policy (false by default); target-only inputs retain their authored values and
+provenance unchanged, matching the native drape's source policy. An accepted shape must
+match the exact loaded model and is never replaced by a tape fit. Its image-frame poses are not
+drape poses. `arm_abduction_deg` selects an independent pose. Source panels and explicitly placed
+torso tubes retain their actual loop vertices, parent-derived faces and intrinsic gauge charts;
+branched garments, anchored short rows, cable cells and unplaced annuli retain the shared refusal.
+
+`settings` contains `sew_steps`, `drape_steps`, `max_settle_steps`, `step_s`,
+`newton_tolerance_m_s`, and `self_contact`. Thickness, mass, friction, nonlinear response, bending
+and optional history come from the selected material, never gauge defaults. The optional
+`audit_patch` (`all`, `boundary`, `selvedge`) samples that same continuum law and is not an
+independent yarn-level audit. Request/model inputs are bounded to 32/256 MiB, individual source
+documents to 16 MiB, source vertices to 12,000, the complete schedule to 512 intervals and retained
+vertex-frames to 500,000. These are refusal budgets, not measured peak-memory or runtime claims.
+Artifact and escaped response budgets are 64/96 MiB. Work limits are checked before model decode.
+Browser execution uses `tools/build_web.sh` and the repository's `wasm-release` profile. The
+unoptimized curvature AD frames exceed the default 1 MiB WASM stack; the optimized browser profile
+is verified against native geometry, full trajectory, receipt and artifact bytes.
+
+The result includes exact `report_json`, sealed `receipt_json`, and `surface_json`, plus the actual
+body mesh and every nominal cloth frame for local viewing. The ZIP retains raw sources, the frozen
+material, final OBJ meshes and all reported trajectories and diagnostics. Sources and final geometry
+are hashed without JavaScript reserialization. The complete assessment, swatch qualification,
+physical knitting and fit remain unclaimed; ordinary exports still enforce their own qualification
+gates. A changed, refused or cancelled request must withdraw the old viewer and downloads.
+
 **Finite-strip characterization.** `materials::strip_experiment` and `calibrate_strip` expose
 the shared `strip::evaluate` and `strip::fit` authorities without filesystem access. Their wasm32
 exports are `material_strip_experiment(input)` and `material_calibrate_strip(input, allow_estimates)`.

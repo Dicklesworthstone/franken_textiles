@@ -9,6 +9,8 @@ mod consumer_adaptive;
 mod drafting;
 #[path = "accepted_body_workflow/knit_drafting.rs"]
 mod knit_drafting;
+#[path = "accepted_body_workflow/knit_draping.rs"]
+mod knit_draping;
 #[path = "accepted_body_workflow/outfit.rs"]
 mod outfit;
 #[path = "accepted_body_workflow/surface_water.rs"]

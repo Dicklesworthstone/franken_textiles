@@ -233,13 +233,13 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="exportSection">
   <h2>4. Draft &amp; Export a Knit Garment</h2>
-  <p>Verify a saved knit pattern, draft a branched pullover from body measurements and explicit ease, or shape a sleeve or tube from an extracted 3D shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
+  <p>Verify a saved knit pattern, draft a pullover or beanie from body measurements and explicit ease, or shape a sleeve or tube from an extracted 3D shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
   <p>Download the complete program, charts, source inputs, residuals and certificate as a ZIP. Kniterate exports include KCode when the program is representable; otherwise the result explains the conversion refusal. Export does not authorize hardware execution or establish physical knitting or fit validation.</p>
   <div class="row">
     <label>Starting Point
       <select id="exportKind">
         <option value="saved">Saved knit pattern</option>
-        <option value="measured">Body measurements → branched pullover</option>
+        <option value="measured">Body measurements → pullover or beanie</option>
         <option value="shape">3D sleeve or tube shell → shaped knitting</option>
       </select>
     </label>
@@ -282,7 +282,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </div>
   </div>
   <div id="exportMeasuredInputs" hidden>
-    <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Measurements supply chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
+    <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Set <code>garment: "beanie"</code> to use head circumference, a ribbed brim and a shaped crown with permanent sewn finishing. The default pullover uses chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
     <div class="row">
       <label>Garment Design JSON <input id="exportBodyDesign" type="file" accept=".json,application/json"></label>
       <label>Measurements JSON <input id="exportMeasurements" type="file" accept=".json,application/json"></label>
@@ -300,8 +300,53 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   </div>
 </section>
 
+<section id="drapeSection">
+  <h2>5. Drape Knitting on a Body</h2>
+  <p>Simulate a saved knit pattern using its stitch topology, relaxed gauge and an explicitly selected material. Choose your local body model and original measurements; an accepted body report reuses that exact shape. The material selection must supply the required membrane, mass and contact properties, with explicit permission for any estimates.</p>
+  <p>This drape route currently places supported panels and torso tubes. Branched pullovers, beanies, unplaced shell tubes, cables and short-row surfaces require additional placement or surface support and will be refused.</p>
+  <div class="row">
+    <label>Knit Pattern JSON <input id="drapePattern" type="file" accept=".json,application/json"></label>
+    <label>Material Selection JSON <input id="drapeMaterial" type="file" accept=".json,application/json"></label>
+    <label>Measurements JSON <input id="drapeMeasurements" type="file" accept=".json,application/json"></label>
+    <label>Body Model <input id="drapeModel" type="file"></label>
+    <label>Accepted Body Report (optional) <input id="drapeBodyFit" type="file" accept=".json,application/json"></label>
+    <label>Measurement Chart Priors
+      <select id="drapePriors"><option value="false">Use supplied evidence only</option><option value="true">Allow ordinary chart priors (retained as priors)</option></select>
+    </label>
+  </div>
+  <div class="row">
+    <label>Arm Abduction (degrees) <input id="drapeArm" type="number" min="0" max="90" step="1" value="35"></label>
+    <label>Preparation Steps <input id="drapeSewSteps" type="number" min="0" max="512" step="1" value="12"></label>
+    <label>Gravity Steps <input id="drapeGravitySteps" type="number" min="0" max="512" step="1" value="36"></label>
+    <label>Extra Settling Steps <input id="drapeSettleSteps" type="number" min="0" max="256" step="1" value="0"></label>
+    <label>Seconds per Step <input id="drapeStep" type="number" min="0.000001" max="0.1" step="any" value="0.041666666666666664"></label>
+    <label>Newton Correction Tolerance (m/s) <input id="drapeTolerance" type="number" min="0.000000001" max="0.1" step="any" value="0.001"></label>
+    <label>Cloth Self-Contact
+      <select id="drapeSelfContact"><option value="true">Enabled</option><option value="false">Disabled (report retains limitation)</option></select>
+    </label>
+    <label>Continuum Patch Report
+      <select id="drapePatch"><option value="">None</option><option value="all">Whole surface</option><option value="boundary">Boundary</option><option value="selvedge">Selvedge</option></select>
+    </label>
+    <button id="runDrape" class="primary" type="button" disabled>Simulate Knit Drape</button>
+    <button id="cancelDrape" type="button" disabled>Cancel current work</button>
+  </div>
+  <p>Preparation relaxes the represented stitch surface without gravity; it does not sew missing construction. The solver reports unresolved contact, motion and knit-model limitations. A completed simulation does not establish wearer fit or physical knitting quality. JSON requests are limited to 32 MiB and the body model to 256 MiB. Supply at least six preparation-plus-gravity steps, at most 256 extra settling steps, and at most 512 steps altogether.</p>
+  <div id="drapeOut" hidden>
+    <h3>Simulated Stitch Surface</h3>
+    <p id="drapeSummary"></p>
+    <div class="row">
+      <label>Retained State <input id="drapeFrame" type="range" min="0" max="0" value="0" step="1"></label>
+      <label>View Angle <input id="drapeView" type="range" min="0" max="360" value="0" step="5"></label>
+      <span id="drapeFrameLabel" aria-live="polite"></span>
+    </div>
+    <canvas id="drapeCanvas" width="900" height="540" style="width:100%;max-width:900px;height:auto" aria-label="Body and simulated knit triangle geometry; use retained state and view angle controls"></canvas>
+    <div id="drapeDownloads" class="downloads"></div>
+    <pre id="drapePre"></pre>
+  </div>
+</section>
+
 <section id="dyeSection">
-  <h2>5. Programmed Continuous Yarn Dyeing Optimizer</h2>
+  <h2>6. Programmed Continuous Yarn Dyeing Optimizer</h2>
   <p>Inverse-solve a 1D yarn dye profile so that after knitting (flatbed boustrophedon or circular tube), capillary wicking, Kubelka–Munk optical absorption, and Brownian stitch-length drift, the knitted surface reproduces a target motif. Compares all 5 dyeing regimes on the Pareto frontier.</p>
   <div class="row">
     <label>Dye Rig Profile

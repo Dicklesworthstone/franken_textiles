@@ -1,11 +1,11 @@
 // Local-only worker for Knitting & Programmed Continuous Yarn Dyeing (FTX-K18).
 // No pattern, image, or yarn data ever leaves the browser.
-import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-27.4";
+import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-28.1";
 
-const EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-27.4";
+const EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-28.1";
 let loadFailure = null;
 
-const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-27.4", import.meta.url) }).then(() => {
+const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-28.1", import.meta.url) }).then(() => {
   if ((typeof ftx.initSync === "function" || "wasm_interface_stamp" in ftx) &&
       (typeof ftx.wasm_interface_stamp !== "function" || ftx.wasm_interface_stamp() !== EXPECTED_WASM_STAMP)) {
     throw new Error("Stale web/pkg bundle: rebuild web/pkg via ./tools/build_web.sh");
@@ -15,6 +15,7 @@ const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-2
       typeof ftx.knit_export_json !== "function" ||
       typeof ftx.knit_shape_json !== "function" ||
       typeof ftx.knit_body_json !== "function" ||
+      typeof ftx.knit_drape_json !== "function" ||
       typeof ftx.knit_pullover_json !== "function" ||
       typeof ftx.dye_optimize_json !== "function") {
     throw new Error("Knitting & dyeing WASM exports missing from web/pkg: rebuild via ./tools/build_web.sh");
@@ -41,6 +42,8 @@ self.onmessage = async ({ data: msg }) => {
       raw = ftx.knit_shape_json(JSON.stringify(msg.payload));
     } else if (msg.type === "measured") {
       raw = ftx.knit_body_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
+    } else if (msg.type === "drape") {
+      raw = ftx.knit_drape_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
     } else if (msg.type === "pullover") {
       raw = ftx.knit_pullover_json(JSON.stringify(msg.payload));
     } else if (msg.type === "dye") {
