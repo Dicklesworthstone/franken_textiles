@@ -239,7 +239,54 @@ pub fn draft_autoknit_from_shell(
         let csr = coo.assemble();
         let sol = csr.solve_spd(&rhs, 1e-10, 6000)?;
         for (idx, &v) in free_verts.iter().enumerate() {
-            time_field[v] = sol[idx].clamp(0.0, 1.0);
+            let val = sol[idx];
+            if !val.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    format!("harmonic time field produced non-finite value at vertex {v}"),
+                ));
+            }
+            if !(-1e-6..=1.0 + 1e-6).contains(&val) {
+                return Err(Refusal::new(
+                    RefusalCode::DegenerateGeometry,
+                    format!(
+                        "harmonic time field violated discrete maximum principle at interior vertex {v} (t = {val:.6})"
+                    ),
+                )
+                .repair("repair degenerate or poorly triangulated shell faces and increase max_idt_flips"));
+            }
+            time_field[v] = val.clamp(0.0, 1.0);
+        }
+        // Verify discrete maximum principle explicitly: no interior vertex may be disconnected
+        // or form a strict local extremum relative to its 1-ring neighbors.
+        let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
+        for &(a, b) in edge_weights.keys() {
+            adj[a].push(b);
+            adj[b].push(a);
+        }
+        for &v in &free_verts {
+            if adj[v].is_empty() {
+                return Err(Refusal::new(
+                    RefusalCode::DegenerateGeometry,
+                    format!("EaseShellMesh interior vertex {v} is disconnected"),
+                ));
+            }
+            let tv = time_field[v];
+            let mut min_nbr = f64::INFINITY;
+            let mut max_nbr = f64::NEG_INFINITY;
+            for &u in &adj[v] {
+                min_nbr = min_nbr.min(time_field[u]);
+                max_nbr = max_nbr.max(time_field[u]);
+            }
+            if tv < min_nbr - 1e-6 || tv > max_nbr + 1e-6 {
+                return Err(Refusal::new(
+                    RefusalCode::DegenerateGeometry,
+                    format!(
+                        "harmonic time field has a spurious interior extremum at vertex {v} (t={tv:.6}, neighbors=[{min_nbr:.6}, {max_nbr:.6}])"
+                    ),
+                )
+                .repair("increase max_idt_flips or remesh obtuse triangles in the input shell"));
+            }
         }
     }
 
@@ -275,62 +322,83 @@ pub fn draft_autoknit_from_shell(
     }
     let course_count = raw_courses.max(4.0) as u32;
 
-    // Step 3: Slice iso-time contours t_c = c / course_count and compute per-course girth
+    // Step 3: Slice iso-time contours across body/shaping courses `0..course_count`, then finish
+    // with a matching-width terminal bind-off course at `c == course_count` so every loop has
+    // parent-preserving topology (`compile_knit_doc` + V-bed VM verified).
     let mut stitches = Vec::new();
     let mut prev_front: BTreeMap<i32, u32> = BTreeMap::new();
     let mut prev_back: BTreeMap<i32, u32> = BTreeMap::new();
+    let mut prev_per_bed: Option<i32> = None;
     let mut next_id = 0u32;
     let mut max_abs_girth_residual_mm = 0.0_f64;
     let est_loop_mm = 2.6 * wale_pitch_mm;
     let max_total_st_f64 =
         f64::from(profile.needle_count) * if profile.has_back_bed { 2.0 } else { 1.0 };
+    let shaping_denom = f64::from(course_count.saturating_sub(1).max(1));
 
     for c in 0..=course_count {
-        let t_iso = f64::from(c) / f64::from(course_count);
-        let girth_mm = iso_contour_perimeter_m(&verts, &tris, &time_field, t_iso) * 1000.0;
-        let girth_mm = if girth_mm > 1.0 {
-            girth_mm
+        let is_final = c == course_count;
+        let per_bed = if is_final {
+            prev_per_bed.expect("course_count >= 4 ensures previous course exists")
         } else {
-            shell
-                .boundary_rings
-                .first()
-                .map_or(200.0, |r| r.perimeter_m * 1000.0)
-        };
-        if !girth_mm.is_finite() {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                format!("AutoKnit course {c} produced non-finite girth"),
-            ));
-        }
-        let raw_st_f64 = (girth_mm / wale_pitch_mm).round().max(8.0);
-        if raw_st_f64 > max_total_st_f64 + 2.0 {
-            return Err(Refusal::new(
-                RefusalCode::MachineStateInfeasible,
-                format!(
-                    "AutoKnit course {c} girth {girth_mm:.1} mm ({raw_st_f64:.0} stitches) exceeds machine '{}' capacity",
-                    profile.id
-                ),
-            ));
-        }
-        let raw_st = raw_st_f64 as i32;
-        let total_st = if raw_st % 2 == 0 { raw_st } else { raw_st + 1 };
-        let residual = (f64::from(total_st) * wale_pitch_mm - girth_mm).abs();
-        max_abs_girth_residual_mm = max_abs_girth_residual_mm.max(residual);
+            let t_iso = f64::from(c) / shaping_denom;
+            let girth_mm = iso_contour_perimeter_m(&verts, &tris, &time_field, t_iso) * 1000.0;
+            let girth_mm = if girth_mm > 1.0 {
+                girth_mm
+            } else {
+                shell
+                    .boundary_rings
+                    .first()
+                    .map_or(200.0, |r| r.perimeter_m * 1000.0)
+            };
+            if !girth_mm.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    format!("AutoKnit course {c} produced non-finite girth"),
+                ));
+            }
+            let raw_st_f64 = (girth_mm / wale_pitch_mm).round().max(8.0);
+            if raw_st_f64 > max_total_st_f64 + 2.0 {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "AutoKnit course {c} girth {girth_mm:.1} mm ({raw_st_f64:.0} stitches) exceeds machine '{}' capacity",
+                        profile.id
+                    ),
+                ));
+            }
+            let raw_st = raw_st_f64 as i32;
+            let total_st = if raw_st % 2 == 0 { raw_st } else { raw_st + 1 };
+            let residual = (f64::from(total_st) * wale_pitch_mm - girth_mm).abs();
+            max_abs_girth_residual_mm = max_abs_girth_residual_mm.max(residual);
 
-        let per_bed = if profile.has_back_bed {
-            total_st / 2
-        } else {
-            total_st
+            let per_bed = if profile.has_back_bed {
+                total_st / 2
+            } else {
+                total_st
+            };
+            if per_bed as u32 > profile.needle_count {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "AutoKnit course {c} requires {per_bed} needles/bed, exceeding machine '{}' limit {}",
+                        profile.id, profile.needle_count
+                    ),
+                ));
+            }
+            if let Some(prev) = prev_per_bed
+                && (per_bed > prev.saturating_mul(3) || prev > per_bed.saturating_mul(3))
+            {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "AutoKnit course {c} shaping step ({prev} -> {per_bed} needles/bed) exceeds the 3:1 single-course expansion/contraction limit"
+                    ),
+                )
+                .repair("smooth the shell taper or increase course resolution before drafting"));
+            }
+            per_bed
         };
-        if per_bed as u32 > profile.needle_count {
-            return Err(Refusal::new(
-                RefusalCode::MachineStateInfeasible,
-                format!(
-                    "AutoKnit course {c} requires {per_bed} needles/bed, exceeding machine '{}' limit {}",
-                    profile.id, profile.needle_count
-                ),
-            ));
-        }
 
         let left = -(per_bed / 2);
         let right = left + per_bed - 1;
@@ -341,6 +409,7 @@ pub fn draft_autoknit_from_shell(
         } else {
             &[Bed::Front]
         };
+        let mut bind_chain: Option<u32> = None;
 
         for &bed in beds {
             let (prev_bed, cur_bed) = if bed == Bed::Front {
@@ -348,23 +417,47 @@ pub fn draft_autoknit_from_shell(
             } else {
                 (&prev_back, &mut cur_back)
             };
-            for w in left..=right {
+            let reverse_wales =
+                is_final && (bed == Bed::Back || (!profile.has_back_bed && !c.is_multiple_of(2)));
+            let wales: Vec<i32> = if reverse_wales {
+                (left..=right).rev().collect()
+            } else {
+                (left..=right).collect()
+            };
+            for w in wales {
                 let mut parents = Vec::new();
-                if c > 0
-                    && let Some(&pid) = prev_bed
-                        .get(&w)
-                        .or_else(|| prev_bed.get(&(w - 1)))
-                        .or_else(|| prev_bed.get(&(w + 1)))
-                {
-                    parents.push(ParentRef {
-                        stitch_id: pid,
-                        stack_pos: 0,
-                    });
+                if c > 0 {
+                    if let Some(&pid) = prev_bed.get(&w) {
+                        append_autoknit_parent(&mut parents, pid, profile, c, w)?;
+                    }
+                    if !is_final {
+                        // Fold disappearing edge loops into the retained edge decrease so no
+                        // live loop is ever stranded on the bed.
+                        if w == left {
+                            for (&old_w, &pid) in prev_bed.range(..left).rev() {
+                                check_decrease_rack(old_w, w, profile, c)?;
+                                append_autoknit_parent(&mut parents, pid, profile, c, w)?;
+                            }
+                        } else if w == right {
+                            for (&old_w, &pid) in prev_bed.range((right + 1)..) {
+                                check_decrease_rack(old_w, w, profile, c)?;
+                                append_autoknit_parent(&mut parents, pid, profile, c, w)?;
+                            }
+                        }
+                    }
                 }
-                let kind = if c == 0 {
-                    LoopKind::CastOn
-                } else if c == course_count {
+                let kind = if is_final && profile.has_back_bed {
+                    if let Some(prev_bind) = bind_chain {
+                        append_autoknit_parent(&mut parents, prev_bind, profile, c, w)?;
+                    }
+                    bind_chain = Some(next_id);
                     LoopKind::BindOff
+                } else if c == 0 || parents.is_empty() {
+                    // Course 0 and widening edge needles cast on a fresh loop without stealing
+                    // a neighbor's parent.
+                    LoopKind::CastOn
+                } else if parents.len() >= 2 {
+                    LoopKind::Decrease
                 } else if bed == Bed::Back {
                     LoopKind::Purl
                 } else {
@@ -391,6 +484,7 @@ pub fn draft_autoknit_from_shell(
         }
         prev_front = cur_front;
         prev_back = cur_back;
+        prev_per_bed = Some(per_bed);
     }
 
     let total_yarn_m = stitches.len() as f64 * est_loop_mm / 1000.0;
@@ -447,6 +541,55 @@ pub fn draft_autoknit_from_shell(
         course_count,
         max_abs_girth_residual_mm,
     })
+}
+
+fn append_autoknit_parent(
+    parents: &mut Vec<ParentRef>,
+    stitch_id: u32,
+    profile: &MachineProfile,
+    course: u32,
+    wale: i32,
+) -> Result<(), Refusal> {
+    if parents.len() >= usize::from(profile.max_loops_per_hook) {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "AutoKnit course {course} wale {wale} decrease requires {} loops on one hook, exceeding machine '{}' limit {}",
+                parents.len() + 1,
+                profile.id,
+                profile.max_loops_per_hook
+            ),
+        )
+        .repair("spread the shell taper over more courses or use a finer gauge"));
+    }
+    parents.push(ParentRef {
+        stitch_id,
+        stack_pos: parents.len() as u8,
+    });
+    Ok(())
+}
+
+fn check_decrease_rack(
+    from_wale: i32,
+    to_wale: i32,
+    profile: &MachineProfile,
+    course: u32,
+) -> Result<(), Refusal> {
+    if !profile.has_back_bed {
+        return Ok(());
+    }
+    let rack_qp = i64::from(from_wale - to_wale).abs() * 4;
+    if rack_qp > i64::from(profile.max_racking_quarter_pitches) {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "AutoKnit course {course} decrease transfer ({from_wale} -> {to_wale}, {rack_qp} quarter-pitches) exceeds machine '{}' racking limit {}",
+                profile.id, profile.max_racking_quarter_pitches
+            ),
+        )
+        .repair("smooth the shell taper or increase course resolution before drafting"));
+    }
+    Ok(())
 }
 
 fn safe_cotangent(u: Vec3, v: Vec3) -> f64 {
@@ -546,21 +689,63 @@ fn iso_contour_perimeter_m(verts: &[Vec3], tris: &[[usize; 3]], t: &[f64], t_iso
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::knit::compile::compile_knit_doc;
+    use crate::knit::receipts::KnitSwatchQualification;
+    use crate::materials::{Evidence, Source};
     use ftx_core::det;
     use ftx_core::shaping::BoundaryRing;
 
-    #[test]
-    fn autoknit_solves_harmonic_field_and_recovers_tapered_cylinder_girth() {
-        // Tapered open frustum cylinder: bottom radius 0.10m (girth 628.3mm), top radius 0.07m (439.8mm), height 0.25m
-        let n_theta = 24usize;
-        let n_z = 8usize;
+    fn autoknit_test_qual(
+        profile: &MachineProfile,
+        gauge: &GaugeSpec,
+        cam: f64,
+    ) -> KnitSwatchQualification {
+        KnitSwatchQualification {
+            id: "sw-autoknit-test".to_string(),
+            material_sha256: "mat-autoknit".to_string(),
+            machine_sha256: profile.canonical_sha256().unwrap(),
+            yarn_lot_id: "lot-autoknit".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: gauge.wales_per_100mm,
+            courses_per_100mm: gauge.courses_per_100mm,
+            thickness_mm: gauge.thickness_mm.unwrap_or(2.0),
+            cam_stitch_setting: cam,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: Some(0.002),
+            yarn_intake_drift_sigma_eta: Some(0.015),
+            evidence: Evidence::Measured,
+            source: Source {
+                reference: "test:synthetic-autoknit-swatch".to_string(),
+                accessed_on: "2026-11-27".to_string(),
+                note: "synthetic qualification fixture only".to_string(),
+            },
+            method: "synthetic test values".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: false,
+        }
+    }
+
+    fn build_frustum_shell(
+        r_bot: f64,
+        r_top: f64,
+        height: f64,
+        n_theta: usize,
+        n_z: usize,
+        skew_steps: usize,
+    ) -> EaseShellMesh {
         let mut vertices_m = Vec::new();
         for iz in 0..=n_z {
             let u = iz as f64 / n_z as f64;
-            let r = 0.10 * (1.0 - u) + 0.07 * u;
-            let z = 0.25 * u;
+            let r = r_bot * (1.0 - u) + r_top * u;
+            let z = height * u;
+            let twist = if skew_steps > 0 {
+                2.0 * std::f64::consts::PI * ((iz * skew_steps) as f64) / (n_theta as f64)
+            } else {
+                0.0
+            };
             for it in 0..n_theta {
-                let ang = 2.0 * std::f64::consts::PI * (it as f64) / (n_theta as f64);
+                let ang = 2.0 * std::f64::consts::PI * (it as f64) / (n_theta as f64) + twist;
                 vertices_m.push([r * det::cos(ang), r * det::sin(ang), z]);
             }
         }
@@ -578,7 +763,7 @@ mod tests {
         }
         let bot_ring: Vec<u32> = (0..n_theta as u32).collect();
         let top_ring: Vec<u32> = ((n_z * n_theta) as u32..((n_z + 1) * n_theta) as u32).collect();
-        let shell = EaseShellMesh {
+        EaseShellMesh {
             vertices_m,
             triangles,
             boundary_rings: vec![
@@ -586,17 +771,23 @@ mod tests {
                     name: "hem".to_string(),
                     is_start: true,
                     vertices: bot_ring,
-                    perimeter_m: 2.0 * std::f64::consts::PI * 0.10,
+                    perimeter_m: 2.0 * std::f64::consts::PI * r_bot,
                 },
                 BoundaryRing {
                     name: "neck".to_string(),
                     is_start: false,
                     vertices: top_ring,
-                    perimeter_m: 2.0 * std::f64::consts::PI * 0.07,
+                    perimeter_m: 2.0 * std::f64::consts::PI * r_top,
                 },
             ],
             source_body_sha256: "synthetic-frustum".to_string(),
-        };
+        }
+    }
+
+    #[test]
+    fn autoknit_solves_harmonic_field_and_recovers_tapered_cylinder_girth() {
+        // Tapered open frustum cylinder: bottom radius 0.10m (girth 628.3mm), top radius 0.07m (439.8mm), height 0.25m
+        let shell = build_frustum_shell(0.10, 0.07, 0.25, 24, 8, 0);
         let prof = MachineProfile::kniterate_7e();
         let gauge = GaugeSpec {
             wales_per_100mm: 24.0,
@@ -620,6 +811,90 @@ mod tests {
         assert!(rep.course_count >= 60);
         assert!(rep.max_abs_girth_residual_mm < 10.0);
         assert!(rep.doc.stitches.len() > 2000);
+        assert!(
+            rep.doc
+                .stitches
+                .iter()
+                .any(|s| s.kind == LoopKind::Decrease && s.parents.len() >= 2),
+            "narrowing frustum must emit real multi-parent Decrease stitches"
+        );
+        // End-to-end compilation through FTX-K04 compiler + FTX-K03 V-bed VM must pass cleanly!
+        let qual = autoknit_test_qual(&prof, &gauge, cfg.cam_setting);
+        let bundle =
+            compile_knit_doc(&rep.doc, &prof, Some(&qual), Some("mat-autoknit"), None).unwrap();
+        assert!(bundle.vm_report.total_transfers > 0);
+        bundle.cert.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn autoknit_flared_widening_shell_and_obtuse_idt_compile_through_vbed_vm() {
+        let prof = MachineProfile::generic_vbed_12e();
+        let gauge = GaugeSpec {
+            wales_per_100mm: 28.0,
+            courses_per_100mm: 36.0,
+            needle_pitch_mm: prof.needle_pitch_mm,
+            yarn_tex: Some(120.0),
+            thickness_mm: Some(1.6),
+            relaxed_after_wash: true,
+        };
+        let cfg = AutoKnitConfig {
+            name: "flared_tube".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            yarn_id: "merino-120tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            cam_setting: 12.0,
+            max_idt_flips: 400,
+            has_hood_or_neck_drawstring: false,
+        };
+        // Flared (widening) cone with obtuse sheared diagonals requiring intrinsic Delaunay flips.
+        let shell = build_frustum_shell(0.06, 0.085, 0.16, 20, 6, 2);
+        let rep = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap();
+        assert!(
+            rep.idt_flips_applied > 0,
+            "sheared obtuse shell should trigger intrinsic Delaunay edge flips"
+        );
+        assert!(rep.min_cotangent_weight >= -1e-6);
+        assert!(
+            rep.doc
+                .stitches
+                .iter()
+                .any(|s| s.course > 0 && s.kind == LoopKind::CastOn && s.parents.is_empty()),
+            "widening shell must cast on new edge needles without duplicating neighbor parents"
+        );
+        let qual = autoknit_test_qual(&prof, &gauge, cfg.cam_setting);
+        let bundle =
+            compile_knit_doc(&rep.doc, &prof, Some(&qual), Some("mat-autoknit"), None).unwrap();
+        assert!(bundle.vm_report.total_transfers > 0);
+        bundle.cert.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn autoknit_refuses_abrupt_over_three_to_one_single_course_expansion() {
+        let prof = MachineProfile::kniterate_7e();
+        let gauge = GaugeSpec {
+            wales_per_100mm: 24.0,
+            courses_per_100mm: 4.0,
+            needle_pitch_mm: prof.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let cfg = AutoKnitConfig {
+            name: "extreme_flare".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            yarn_id: "merino-180tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            cam_setting: 8.0,
+            max_idt_flips: 100,
+            has_hood_or_neck_drawstring: false,
+        };
+        // 2-ring frustum jumping from r=0.010m (girth 62.8mm -> 8/bed) to r=0.095m (597mm -> 72/bed)
+        // across 4 coarse courses (t_iso = 0, 1/3, 2/3, 1 -> c=1 jumps 8 -> 29 needles/bed > 3:1).
+        let shell = build_frustum_shell(0.010, 0.095, 0.010, 16, 1, 0);
+        let err = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("3:1"));
+        assert!(!err.repairs.is_empty());
     }
 
     #[test]
