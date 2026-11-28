@@ -195,6 +195,7 @@ impl Pass {
 enum Entry {
     Pass(Pass),
     Pause(Option<String>),
+    Rack(i32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -338,7 +339,7 @@ impl Scheduler {
         }
         if let Some(previous) = self.entries.iter_mut().rev().find_map(|entry| match entry {
             Entry::Pass(p) => Some(p),
-            Entry::Pause(_) => None,
+            Entry::Pause(_) | Entry::Rack(_) => None,
         }) {
             previous.carriage[starting_side] = pass.carriage[starting_side];
         }
@@ -551,13 +552,17 @@ fn schedule(program: &KnitoutProgram, profile: &MachineProfile) -> Result<Vec<En
                 s.cam = dial(*leading, *trailing)?;
             }
             KnitoutOp::Rack { quarter_pitches } => {
-                s.flush()?;
                 if quarter_pitches % 4 != 0 || !(-16..=16).contains(quarter_pitches) {
                     return Err(unsupported(
                         "Kniterate KCode supports whole-pitch racking within -4..4",
                     ));
                 }
-                s.rack = quarter_pitches / 4;
+                let rack = quarter_pitches / 4;
+                if rack != s.rack {
+                    s.flush()?;
+                    s.rack = rack;
+                    s.entries.push(Entry::Rack(rack));
+                }
             }
             KnitoutOp::Knit {
                 dir,
@@ -731,6 +736,10 @@ fn render(entries: &[Entry]) -> Result<String, Refusal> {
     let mut rack = 0;
     for entry in entries {
         match entry {
+            Entry::Rack(value) => {
+                let _ = writeln!(out, "RACK:{value}");
+                rack = *value;
+            }
             Entry::Pause(note) => {
                 // Official Kniterate support, 2026-04-07: an uncommented word pauses.
                 if let Some(note) = note {
@@ -743,8 +752,9 @@ fn render(entries: &[Entry]) -> Result<String, Refusal> {
             }
             Entry::Pass(pass) => {
                 if pass.rack != rack {
-                    let _ = writeln!(out, "RACK:{}", pass.rack);
-                    rack = pass.rack;
+                    return Err(unsupported(
+                        "scheduled KCode pass disagrees with its explicit rack state",
+                    ));
                 }
                 out.push_str("//\n//\n//\n//\n");
                 let _ = writeln!(

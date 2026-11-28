@@ -37,8 +37,10 @@ pub struct KCodeReadback {
     pub amiss_count: usize,
     /// Executable pauses; commented instructions do not count.
     pub operator_pause_count: usize,
-    /// Largest absolute whole-pitch rack value encountered.
+    /// Largest absolute whole-pitch rack value encountered, including between passes.
     pub max_abs_rack: i32,
+    /// Final whole-pitch rack state, including changes after the last carriage pass.
+    pub final_rack: i32,
 }
 
 /// Reads the actual upstream KCode grammar, independently of the FTX emitter.
@@ -88,6 +90,7 @@ pub(super) struct ReadPass {
 enum Record {
     Pass(ReadPass),
     Pause(Option<String>),
+    Rack(i32),
 }
 
 #[derive(Debug)]
@@ -117,10 +120,15 @@ impl Decoded {
             amiss_count: 0,
             operator_pause_count: 0,
             max_abs_rack: 0,
+            final_rack: 0,
         };
         for record in &self.entries {
             match record {
                 Record::Pause(_) => r.operator_pause_count += 1,
+                Record::Rack(value) => {
+                    r.max_abs_rack = r.max_abs_rack.max(value.abs());
+                    r.final_rack = *value;
+                }
                 Record::Pass(pass) => {
                     r.pass_count += 1;
                     r.max_abs_rack = r.max_abs_rack.max(pass.rack.abs());
@@ -412,11 +420,17 @@ pub(super) fn decode(text: &str) -> Result<Decoded, Refusal> {
             continue;
         }
         if let Some(value) = line.strip_prefix("RACK:") {
-            rack = value
+            let value = value
                 .parse::<i32>()
                 .map_err(|_| bad("KCode racking must be an integer"))?;
-            if !(-4..=4).contains(&rack) {
+            if !(-4..=4).contains(&value) {
                 return Err(bad("KCode racking exceeds four pitches"));
+            }
+            // A repeated setting is harmless. Preserve every actual change, even
+            // when no needle operation follows it or a pause separates changes.
+            if value != rack {
+                rack = value;
+                entries.push(Record::Rack(rack));
             }
             i += 1;
             continue;
@@ -468,12 +482,13 @@ pub(super) fn compare_schedule(
 ) -> Result<(), Refusal> {
     if decoded.entries.len() != expected.len() {
         return Err(bad(
-            "KCode pass/pause count differs from the scheduled source",
+            "KCode pass/pause/rack count differs from the scheduled source",
         ));
     }
     for (index, (actual, wanted)) in decoded.entries.iter().zip(expected).enumerate() {
         let equal = match (actual, wanted) {
             (Record::Pause(actual), super::Entry::Pause(wanted)) => actual == wanted,
+            (Record::Rack(actual), super::Entry::Rack(wanted)) => actual == wanted,
             (Record::Pass(a), super::Entry::Pass(b)) => {
                 a.mode == b.mode()
                     && a.dir == b.dir
@@ -500,6 +515,7 @@ pub(super) fn compare_schedule(
 pub(super) fn compare_program(decoded: &Decoded, program: &KnitoutProgram) -> Result<(), Refusal> {
     let mut expected = Vec::<Option<Action>>::new();
     let mut expected_notes = Vec::new();
+    let mut expected_racks = Vec::new();
     let mut rack = 0;
     let mut speed = 100;
     let mut cam = 5;
@@ -529,7 +545,14 @@ pub(super) fn compare_program(decoded: &Decoded, program: &KnitoutProgram) -> Re
                 None
             }
             KnitoutOp::Rack { quarter_pitches } => {
-                rack = *quarter_pitches / 4;
+                if quarter_pitches % 4 != 0 || !(-16..=16).contains(quarter_pitches) {
+                    return Err(bad("source rack is not an exact Kniterate whole pitch"));
+                }
+                let value = *quarter_pitches / 4;
+                if value != rack {
+                    rack = value;
+                    expected_racks.push((expected.len(), rack));
+                }
                 None
             }
             KnitoutOp::SpeedNumber { speed: value } => {
@@ -620,6 +643,7 @@ pub(super) fn compare_program(decoded: &Decoded, program: &KnitoutProgram) -> Re
         .iter()
         .flat_map(|entry| match entry {
             Record::Pause(_) => vec![None],
+            Record::Rack(_) => Vec::new(),
             Record::Pass(p) => p.actions.iter().cloned().map(Some).collect(),
         })
         .collect();
@@ -628,11 +652,27 @@ pub(super) fn compare_program(decoded: &Decoded, program: &KnitoutProgram) -> Re
         .iter()
         .filter_map(|entry| match entry {
             Record::Pause(note) => Some(note.as_ref()),
-            Record::Pass(_) => None,
+            Record::Pass(_) | Record::Rack(_) => None,
         })
         .collect();
     if actual_notes != expected_notes {
         return Err(bad("KCode operator instructions differ from source pauses"));
+    }
+    // Compare rack positions against the source action/pause stream independently
+    // of the scheduler. Empty lowering passes do not change this semantic position.
+    let mut actual_racks = Vec::new();
+    let mut position = 0usize;
+    for record in &decoded.entries {
+        match record {
+            Record::Rack(value) => actual_racks.push((position, *value)),
+            Record::Pause(_) => position += 1,
+            Record::Pass(pass) => position += pass.actions.len(),
+        }
+    }
+    if actual_racks != expected_racks {
+        return Err(bad(
+            "KCode rack changes differ from source actions, pauses, or final state",
+        ));
     }
     if actual != expected {
         let first = actual
@@ -664,7 +704,7 @@ mod fixture_addresses {
             .iter()
             .filter_map(|record| match record {
                 Record::Pass(pass) => Some(pass.actions.as_slice()),
-                Record::Pause(_) => None,
+                Record::Pause(_) | Record::Rack(_) => None,
             })
             .flatten()
             .collect();
