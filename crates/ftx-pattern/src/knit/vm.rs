@@ -1559,11 +1559,13 @@ pub fn synthesize_regime3_intake_timeline(
                     &mut last_completed_dir,
                 );
                 if !in_xfer_batch {
-                    events.push(IntakeEvent {
-                        duration_s: kin.xfer_cycle_s,
-                        yarn_intake_speed_m_s: 0.0,
-                        kind: IntakeEventKind::TransferPause,
-                    });
+                    if kin.xfer_cycle_s > 0.0 {
+                        events.push(IntakeEvent {
+                            duration_s: kin.xfer_cycle_s,
+                            yarn_intake_speed_m_s: 0.0,
+                            kind: IntakeEventKind::TransferPause,
+                        });
+                    }
                     in_xfer_batch = true;
                 }
             }
@@ -1577,11 +1579,13 @@ pub fn synthesize_regime3_intake_timeline(
                     &mut pass_loops,
                     &mut last_completed_dir,
                 );
-                events.push(IntakeEvent {
-                    duration_s: kin.rack_cycle_s,
-                    yarn_intake_speed_m_s: 0.0,
-                    kind: IntakeEventKind::RackPause,
-                });
+                if kin.rack_cycle_s > 0.0 {
+                    events.push(IntakeEvent {
+                        duration_s: kin.rack_cycle_s,
+                        yarn_intake_speed_m_s: 0.0,
+                        kind: IntakeEventKind::RackPause,
+                    });
+                }
             }
             KnitoutOp::Pause { .. } => {
                 in_xfer_batch = false;

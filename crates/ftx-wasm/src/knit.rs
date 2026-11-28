@@ -576,8 +576,9 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     optics_matched.primaries.truncate(machine.primaries.len());
     let n_p = optics_matched.primaries.len();
     let n_cells = ((courses * wales) as usize / 2).clamp(8, 128);
+    let shrinkage_axial_frac = 0.02;
     let tr_cfg = CapillaryTransportConfig {
-        ds_m: stitch_map.total_yarn_length_m / (n_cells as f64),
+        ds_m: stitch_map.total_yarn_length_m / ((n_cells as f64) * (1.0 - shrinkage_axial_frac)),
         sigma_wick_m: req.wick_mm * 0.001,
         rf_retardations: machine
             .primaries
@@ -586,7 +587,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             .map(|p| p.rf_retardation)
             .collect(),
         fixation_efficiency: vec![0.94; n_p],
-        shrinkage_axial_frac: 0.02,
+        shrinkage_axial_frac,
     };
     let drift = DriftParameters {
         systematic_eps: req.drift_eps,
@@ -1319,6 +1320,18 @@ mod tests {
         assert_eq!(
             out["cert"]["uncertainty_receipt_sha256"].as_str(),
             out["uncertainty_receipt"]["payload_sha256"].as_str()
+        );
+        // Emitted wet dye program must pre-compensate 2% axial shrinkage so dry length equals 24 * 0.010 m.
+        let wet_end_m = out["program"]["segments"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["s_end_m"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            ((wet_end_m * 0.98) - 0.24).abs() < 1e-6,
+            "shrunk dry yarn length must match 0.24 m, got wet={wet_end_m}"
         );
         let grid = out["predicted_stitch_srgb"].as_array().unwrap();
         assert_eq!(grid.len(), 24);

@@ -435,6 +435,15 @@ pub fn verify_and_export_dye_program_with_receipt(
         let lo_m = acc.min_fill_fraction * acc.capacity_m;
         let hi_m = acc.max_fill_fraction * acc.capacity_m;
         let mut buf = acc.initial_buffer_preload_m;
+        if buf < lo_m || buf > hi_m {
+            return Err(Refusal::new(
+                RefusalCode::MaterialProcessHazard,
+                format!(
+                    "Regime III initial dancer preload {buf:.3} m lies outside safe buffer bounds [{lo_m:.3}, {hi_m:.3}] m"
+                ),
+            )
+            .repair("adjust initial_buffer_preload_m within the safe accumulator fill fraction"));
+        }
         let mut v_dye = 0.5 * (machine.min_line_speed_m_s + machine.max_line_speed_m_s);
         let mut min_buf = buf;
         let mut max_buf = buf;
@@ -702,7 +711,19 @@ pub fn verify_dye_export_readback(
     program: &YarnDyeProgram,
     machine: &DyeMachineProfile,
 ) -> Result<(), Refusal> {
-    // 1. Parse and verify CSV schedule
+    if program.segments.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            "dye read-back failed: program has no segments",
+        ));
+    }
+    let req_fix_dwell = machine
+        .primaries
+        .iter()
+        .map(|p| p.min_fixation_dwell_s)
+        .fold(0.0_f64, f64::max);
+
+    // 1. Parse and verify CSV schedule (exact per-segment fidelity and thermal dwell envelope)
     let mut csv_lines = schedule_csv.lines();
     let Some(header) = csv_lines.next() else {
         return Err(Refusal::new(
@@ -727,6 +748,15 @@ pub fn verify_dye_export_readback(
         if line.trim().is_empty() {
             continue;
         }
+        let Some(expected_seg) = program.segments.get(parsed_rows) else {
+            return Err(Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!(
+                    "dye CSV row {row_idx} exceeds program segment count {}",
+                    program.segments.len()
+                ),
+            ));
+        };
         let cols: Vec<&str> = line.split(',').collect();
         if cols.len() != expected_cols {
             return Err(Refusal::new(
@@ -755,10 +785,15 @@ pub fn verify_dye_export_readback(
                 format!("dye CSV row {row_idx} invalid target_speed_m_s"),
             )
         })?;
-        if !s_start.is_finite() || !s_end.is_finite() || s_end <= s_start {
+        if !s_start.is_finite()
+            || !s_end.is_finite()
+            || s_end <= s_start
+            || (s_start - expected_seg.s_start_m).abs() > 1e-5
+            || (s_end - expected_seg.s_end_m).abs() > 1e-5
+        {
             return Err(Refusal::new(
                 RefusalCode::VerificationMismatch,
-                format!("dye CSV row {row_idx} has invalid arc range"),
+                format!("dye CSV row {row_idx} arc range disagrees with program segment"),
             ));
         }
         if let Some(pe) = prev_end
@@ -772,19 +807,34 @@ pub fn verify_dye_export_readback(
             ));
         }
         prev_end = Some(s_end);
+        let dwell = machine.oven_length_m / speed;
         if !speed.is_finite()
+            || speed <= 0.0
             || speed + 1e-5 < machine.min_line_speed_m_s
             || speed - 1e-5 > machine.max_line_speed_m_s
+            || (speed - expected_seg.target_speed_m_s).abs() > 1e-4
+            || dwell + 1e-2 < req_fix_dwell
+            || dwell > machine.scorch_max_dwell_s + 1e-2
         {
             return Err(Refusal::new(
                 RefusalCode::VerificationMismatch,
-                format!("dye CSV row {row_idx} speed {speed} outside machine envelope"),
+                format!("dye CSV row {row_idx} speed {speed} violates envelope or segment target"),
             ));
         }
-        if !matches!(cols[3], "0" | "1") {
+        let fiducial = match cols[3] {
+            "0" => false,
+            "1" => true,
+            other => {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye CSV row {row_idx} invalid fiducial flag '{other}'"),
+                ));
+            }
+        };
+        if fiducial != expected_seg.fiducial_mark {
             return Err(Refusal::new(
                 RefusalCode::VerificationMismatch,
-                format!("dye CSV row {row_idx} invalid fiducial flag '{}'", cols[3]),
+                format!("dye CSV row {row_idx} fiducial flag disagrees with program segment"),
             ));
         }
         for (p_idx, tok) in cols[4..].iter().enumerate() {
@@ -797,10 +847,13 @@ pub fn verify_dye_export_readback(
             if !dose.is_finite()
                 || dose < -1e-6
                 || dose > machine.primaries[p_idx].max_dose_per_m + 1e-4
+                || (dose - expected_seg.doses[p_idx]).abs() > 1e-4
             {
                 return Err(Refusal::new(
                     RefusalCode::VerificationMismatch,
-                    format!("dye CSV row {row_idx} primary {p_idx} dose {dose} out of range"),
+                    format!(
+                        "dye CSV row {row_idx} primary {p_idx} dose {dose} out of range or disagrees with program"
+                    ),
                 ));
             }
         }
@@ -816,13 +869,31 @@ pub fn verify_dye_export_readback(
         ));
     }
 
-    // 2. Parse and verify G-code monotonicity and safety envelope
+    // 2. Parse and verify G-code ordering, monotonicity, dosing, feed/dwell, and end position
+    let leader_mm = program.startup_leader_m * 1000.0;
+    let first_seg = &program.segments[0];
+    let has_pre_offset = first_seg.s_start_m > 1e-12;
+    let seg_g1_start = 1 + usize::from(has_pre_offset);
+    let expected_g1 = seg_g1_start + program.segments.len() + 1;
+    let last_end_m = program.segments.last().map_or(0.0, |s| s.s_end_m);
+    let expected_total_e_mm = leader_mm + last_end_m * 1000.0 + program.shutdown_trailer_m * 1000.0;
+    let expected_fiducials = program
+        .segments
+        .iter()
+        .filter(|seg| seg.fiducial_mark)
+        .count();
+
     let mut seen_no_hw = false;
     let mut seen_g21 = false;
     let mut seen_g90 = false;
     let mut seen_oven_set = false;
     let mut seen_oven_off = false;
     let mut seen_m2 = false;
+    let mut valves_off = true;
+    let mut pending_fiducial = false;
+    let mut pending_m400_for_seg: Option<usize> = None;
+    let mut seg_m400_seen = 0usize;
+    let mut fiducials_seen = 0usize;
     let mut prev_e_mm = -1.0_f64;
     let mut g1_count = 0usize;
     let expected_oven_set = format!("M104 S{:.1}", machine.oven_temp_c);
@@ -848,23 +919,169 @@ pub fn verify_dye_export_readback(
         }
         let code = trimmed.split(';').next().unwrap_or("").trim();
         if code == "G21" {
+            if seen_g21 || g1_count > 0 {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: duplicate or late G21"),
+                ));
+            }
             seen_g21 = true;
         } else if code == "G90" {
+            if seen_g90 || g1_count > 0 {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: duplicate or late G90"),
+                ));
+            }
             seen_g90 = true;
         } else if code == expected_oven_set {
+            if seen_oven_set || seen_oven_off || g1_count > 0 {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: misplaced oven setpoint '{code}'"),
+                ));
+            }
             seen_oven_set = true;
         } else if code == "M104 S0" {
+            if !seen_oven_set || seen_oven_off || g1_count != expected_g1 || !valves_off {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: premature or duplicate oven shutoff"),
+                ));
+            }
             seen_oven_off = true;
         } else if code == "M2" {
             seen_m2 = true;
+        } else if code == "M401" {
+            if !machine.has_optical_fiducial_sensor
+                || !seen_oven_set
+                || seen_oven_off
+                || pending_fiducial
+                || pending_m400_for_seg.is_some()
+                || program
+                    .segments
+                    .get(seg_m400_seen)
+                    .is_none_or(|seg| !seg.fiducial_mark)
+            {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: unexpected or unsupported M401 fiducial"),
+                ));
+            }
+            pending_fiducial = true;
+            fiducials_seen += 1;
+        } else if code.starts_with("M400 ") {
+            if !seen_oven_set || seen_oven_off {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: M400 outside active oven window"),
+                ));
+            }
+            if code == "M400 ALL=0" {
+                if pending_fiducial || pending_m400_for_seg.is_some() {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: misplaced M400 ALL=0"),
+                    ));
+                }
+                valves_off = true;
+            } else {
+                if pending_m400_for_seg.is_some() {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: back-to-back M400 without G1 move"),
+                    ));
+                }
+                let Some(seg) = program.segments.get(seg_m400_seen) else {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: excess M400 dosing command"),
+                    ));
+                };
+                if seg.fiducial_mark != pending_fiducial {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!(
+                            "dye G-code line {line_no}: fiducial mark mismatch for segment {seg_m400_seen}"
+                        ),
+                    ));
+                }
+                let tokens: Vec<&str> = code.split_whitespace().skip(1).collect();
+                if tokens.len() != machine.primaries.len() {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!(
+                            "dye G-code line {line_no}: M400 primary count {} != expected {}",
+                            tokens.len(),
+                            machine.primaries.len()
+                        ),
+                    ));
+                }
+                for (p_idx, tok) in tokens.iter().enumerate() {
+                    let prefix = format!("P{p_idx}=");
+                    let Some(val_str) = tok.strip_prefix(&prefix) else {
+                        return Err(Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!(
+                                "dye G-code line {line_no}: expected '{prefix}<dose>', got '{tok}'"
+                            ),
+                        ));
+                    };
+                    let dose: f64 = val_str.parse().map_err(|_| {
+                        Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!("dye G-code line {line_no}: malformed dose token '{tok}'"),
+                        )
+                    })?;
+                    if !dose.is_finite()
+                        || dose < -1e-6
+                        || dose > machine.primaries[p_idx].max_dose_per_m + 1e-3
+                        || (dose - seg.doses[p_idx]).abs() > 1e-3
+                    {
+                        return Err(Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!(
+                                "dye G-code line {line_no}: primary {p_idx} dose {dose} out of range or disagrees with segment {seg_m400_seen}"
+                            ),
+                        ));
+                    }
+                }
+                pending_fiducial = false;
+                pending_m400_for_seg = Some(seg_m400_seen);
+                seg_m400_seen += 1;
+                valves_off = false;
+            }
         } else if code.starts_with("G1 ") {
+            if !seen_g21 || !seen_g90 || !seen_oven_set || seen_oven_off {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: G1 move outside initialized oven window"),
+                ));
+            }
             let mut e_val: Option<f64> = None;
             let mut f_val: Option<f64> = None;
             for tok in code.split_whitespace().skip(1) {
                 if let Some(rest) = tok.strip_prefix('E') {
+                    if e_val.is_some() {
+                        return Err(Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!("dye G-code line {line_no}: duplicate E parameter"),
+                        ));
+                    }
                     e_val = rest.parse().ok();
                 } else if let Some(rest) = tok.strip_prefix('F') {
+                    if f_val.is_some() {
+                        return Err(Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!("dye G-code line {line_no}: duplicate F parameter"),
+                        ));
+                    }
                     f_val = rest.parse().ok();
+                } else {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: unexpected G1 token '{tok}'"),
+                    ));
                 }
             }
             let (Some(e_mm), Some(feed)) = (e_val, f_val) else {
@@ -886,10 +1103,77 @@ pub fn verify_dye_export_readback(
                     ),
                 ));
             }
+            let speed_m_s = feed / 60_000.0;
+            let dwell = machine.oven_length_m / speed_m_s;
+            if speed_m_s + 1e-4 < machine.min_line_speed_m_s
+                || speed_m_s - 1e-4 > machine.max_line_speed_m_s
+                || dwell + 1e-2 < req_fix_dwell
+                || dwell > machine.scorch_max_dwell_s + 1e-2
+            {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!(
+                        "dye G-code line {line_no}: feed F={feed} ({speed_m_s:.4} m/s, dwell {dwell:.2}s) violates speed or oven dwell bounds"
+                    ),
+                ));
+            }
+            if g1_count == 0 {
+                if !valves_off || (e_mm - leader_mm).abs() > 0.01 {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: startup leader move mismatch"),
+                    ));
+                }
+            } else if has_pre_offset && g1_count == 1 {
+                let expected_pre = leader_mm + first_seg.s_start_m * 1000.0;
+                if !valves_off || (e_mm - expected_pre).abs() > 0.01 {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!("dye G-code line {line_no}: undyed pre-offset move mismatch"),
+                    ));
+                }
+            } else if g1_count >= seg_g1_start && g1_count < seg_g1_start + program.segments.len() {
+                let seg_idx = g1_count - seg_g1_start;
+                if pending_m400_for_seg != Some(seg_idx) {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!(
+                            "dye G-code line {line_no}: missing M400 dosing command for segment {seg_idx}"
+                        ),
+                    ));
+                }
+                pending_m400_for_seg = None;
+                let seg = &program.segments[seg_idx];
+                let expected_e = leader_mm + seg.s_end_m * 1000.0;
+                let expected_f = seg.target_speed_m_s * 60_000.0;
+                if (e_mm - expected_e).abs() > 0.01 || (feed - expected_f).abs() > 0.5 {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!(
+                            "dye G-code line {line_no}: segment {seg_idx} G1 E/F disagrees with program"
+                        ),
+                    ));
+                }
+            } else if g1_count == seg_g1_start + program.segments.len() {
+                if !valves_off
+                    || pending_m400_for_seg.is_some()
+                    || (e_mm - expected_total_e_mm).abs() > 0.01
+                {
+                    return Err(Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        format!(
+                            "dye G-code line {line_no}: shutdown trailer move mismatch or valves still open"
+                        ),
+                    ));
+                }
+            } else {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!("dye G-code line {line_no}: excess G1 move"),
+                ));
+            }
             prev_e_mm = e_mm;
             g1_count += 1;
-        } else if code.starts_with("M400 ") || code == "M401" {
-            // Valve dosing / optical fiducial command
         } else {
             return Err(Refusal::new(
                 RefusalCode::VerificationMismatch,
@@ -897,8 +1181,6 @@ pub fn verify_dye_export_readback(
             ));
         }
     }
-    let expected_g1 =
-        2 + program.segments.len() + usize::from(program.segments[0].s_start_m > 1e-12);
     if !seen_no_hw
         || !seen_g21
         || !seen_g90
@@ -906,10 +1188,15 @@ pub fn verify_dye_export_readback(
         || !seen_oven_off
         || !seen_m2
         || g1_count != expected_g1
+        || seg_m400_seen != program.segments.len()
+        || pending_m400_for_seg.is_some()
+        || pending_fiducial
+        || !valves_off
+        || fiducials_seen != expected_fiducials
     {
         return Err(Refusal::new(
             RefusalCode::VerificationMismatch,
-            "dye G-code read-back failed: missing mandatory setup/oven/M2 commands or G1 count mismatch",
+            "dye G-code read-back failed: missing mandatory setup/dosing/oven/M2 commands or G1 count mismatch",
         ));
     }
     Ok(())
@@ -950,7 +1237,7 @@ pub fn export_exp4_bleed_swatch_kit(
     } else {
         machine.max_line_speed_m_s
     };
-    if v_lo > v_hi + 1e-12 {
+    if v_lo > v_hi {
         return Err(Refusal::new(
             RefusalCode::MaterialProcessHazard,
             format!(
@@ -1489,6 +1776,88 @@ mod tests {
             )
             .unwrap_err()
             .code,
+            RefusalCode::VerificationMismatch
+        );
+    }
+
+    #[test]
+    fn dye_readback_rejects_tampered_m400_doses_scorch_feed_extra_tokens_and_swapped_csv() {
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let kit = export_exp4_bleed_swatch_kit(&machine, "cotton-120tex", "mat-cotton").unwrap();
+        let csv = &kit.export.schedule_csv;
+        let gcode = &kit.export.controller_gcode;
+
+        // Clean export passes strict read-back.
+        verify_dye_export_readback(csv, gcode, &kit.program, &machine).unwrap();
+
+        // 1. Tampered M400 over-dose and shifted in-range dose must fail read-back.
+        let seg0 = &kit.program.segments[0];
+        let overdose_gcode = gcode.replacen(&format!("P0={:.4}", seg0.doses[0]), "P0=999.0000", 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &overdose_gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+        let orig_m400 = format!(
+            "M400 P0={:.4} P1={:.4} P2={:.4} P3={:.4}",
+            seg0.doses[0], seg0.doses[1], seg0.doses[2], seg0.doses[3]
+        );
+        let shifted_m400 = format!(
+            "M400 P0={:.4} P1={:.4} P2={:.4} P3={:.4}",
+            (seg0.doses[0] + 0.2).min(machine.primaries[0].max_dose_per_m),
+            seg0.doses[1],
+            seg0.doses[2],
+            seg0.doses[3]
+        );
+        let swapped_dose_gcode = gcode.replacen(&orig_m400, &shifted_m400, 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &swapped_dose_gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 2. Scorch-inducing slow feed F=60.0 (0.001 m/s) must fail read-back.
+        let orig_feed = format!("F{:.1}", seg0.target_speed_m_s * 60_000.0);
+        let scorch_gcode = gcode.replacen(&orig_feed, "F60.0", 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &scorch_gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 3. Unknown extra token on a G1 move must fail read-back.
+        let extra_tok_gcode = gcode.replacen(&orig_feed, &format!("{orig_feed} X-99"), 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &extra_tok_gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 4. M401 optical fiducial on sensorless machine must fail read-back.
+        let bad_fiducial_gcode = gcode.replacen(&orig_m400, &format!("M401\n{orig_m400}"), 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &bad_fiducial_gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 5. Swapped dose in CSV schedule must fail read-back.
+        let mut bad_csv_lines: Vec<String> = csv.lines().map(String::from).collect();
+        bad_csv_lines[1] = bad_csv_lines[1].replacen(
+            &format!("{:.5}", seg0.doses[0]),
+            &format!("{:.5}", seg0.doses[0] + 0.1),
+            1,
+        );
+        let bad_csv = format!("{}\n", bad_csv_lines.join("\n"));
+        assert_eq!(
+            verify_dye_export_readback(&bad_csv, gcode, &kit.program, &machine)
+                .unwrap_err()
+                .code,
             RefusalCode::VerificationMismatch
         );
     }

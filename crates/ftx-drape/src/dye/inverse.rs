@@ -9,7 +9,8 @@ use ftx_core::{Refusal, RefusalCode, TargetRaster, det};
 use ftx_pattern::dye::{
     DYE_PROGRAM_SCHEMA, DressedAppearanceSummary, DyeDriftLedger, DyeFeatureFloorSummary,
     DyeMachineProfile, DyePlanUncertaintyInput, DyePlanUncertaintyReceipt, DyeSegment,
-    DyeingRegime, OpticalMeasurementBasis, YarnDyeProgram, YarnDyeingQualification,
+    DyeingRegime, OpticalMeasurementBasis, Regime3IntakeTimeline, YarnDyeProgram,
+    YarnDyeingQualification,
 };
 use ftx_pattern::knit::WearerAgeClass;
 use ftx_pattern::materials::Evidence;
@@ -168,8 +169,8 @@ pub struct DyeInverseConfig {
     pub drift: DriftParameters,
 }
 
-/// Context supplying calibration provenance and dressed stretch bounds when sealing
-/// [`DyePlanUncertaintyReceipt`] alongside inverse yarn-dyeing optimization (`FTX-K13`).
+/// Context supplying calibration provenance, dressed stretch bounds, and optional Regime III
+/// intake timeline when sealing [`DyePlanUncertaintyReceipt`] alongside inverse optimization (`FTX-K13`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DyeUncertaintyContext {
     /// Optical measurement basis behind the Kubelka–Munk colorimetry curve.
@@ -182,6 +183,8 @@ pub struct DyeUncertaintyContext {
     pub aspect_ratio_stretch_bound: f64,
     /// Axial shrinkage fraction threshold above which differential shrinkage stretch perturbation is flagged (`> 0`, default `0.03`).
     pub differential_shrinkage_threshold_frac: f64,
+    /// Explicit Knitout-derived intake timeline required when `cfg.regime == DyeingRegime::Regime3InlineDancer`.
+    pub regime3_intake_timeline: Option<Regime3IntakeTimeline>,
 }
 
 impl Default for DyeUncertaintyContext {
@@ -192,6 +195,7 @@ impl Default for DyeUncertaintyContext {
             evidence: Evidence::Estimate,
             aspect_ratio_stretch_bound: 1.0,
             differential_shrinkage_threshold_frac: 0.03,
+            regime3_intake_timeline: None,
         }
     }
 }
@@ -208,6 +212,7 @@ impl DyeUncertaintyContext {
             evidence: qual.evidence,
             aspect_ratio_stretch_bound: 1.0,
             differential_shrinkage_threshold_frac: 0.03,
+            regime3_intake_timeline: None,
         })
     }
 }
@@ -499,6 +504,85 @@ pub fn optimize_yarn_dye_program_with_context(
             RefusalCode::DegenerateGeometry,
             "inverse dye solver requires >= 4 yarn cells and >= 1 stitch mapping",
         ));
+    }
+    Refusal::finite("total_yarn_length_m", stitch_map.total_yarn_length_m)?;
+    if stitch_map.total_yarn_length_m <= 0.0 {
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "stitch_map total_yarn_length_m must be strictly positive",
+        ));
+    }
+    for (si, st) in stitch_map.stitches.iter().enumerate() {
+        for (name, val) in [
+            ("s_start_m", st.s_start_m),
+            ("s_end_m", st.s_end_m),
+            ("target_u", st.target_u),
+            ("target_v", st.target_v),
+            ("pore_open_fraction", st.pore_open_fraction),
+        ] {
+            Refusal::finite(name, val)?;
+        }
+        if st.s_start_m < 0.0
+            || st.s_end_m <= st.s_start_m
+            || !(0.0..=1.0).contains(&st.target_u)
+            || !(0.0..=1.0).contains(&st.target_v)
+            || !(0.0..=0.95).contains(&st.pore_open_fraction)
+        {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("stitch_map stitch[{si}] has invalid arc range, UV, or pore_open_fraction"),
+            ));
+        }
+    }
+    for (name, val) in [
+        ("cvar_alpha", cfg.cvar_alpha),
+        ("cvar_tau", cfg.cvar_tau),
+        ("lambda_smooth", cfg.lambda_smooth),
+        ("lambda_switch", cfg.lambda_switch),
+        ("ciede_eps_c", cfg.ciede_eps_c),
+        ("drift.systematic_eps", cfg.drift.systematic_eps),
+        ("drift.stochastic_sigma_eta", cfg.drift.stochastic_sigma_eta),
+        ("skin_underlayer_xyz.x", cfg.skin_underlayer_xyz.x),
+        ("skin_underlayer_xyz.y", cfg.skin_underlayer_xyz.y),
+        ("skin_underlayer_xyz.z", cfg.skin_underlayer_xyz.z),
+    ] {
+        Refusal::finite(name, val)?;
+    }
+    if !(0.0 < cfg.cvar_alpha && cfg.cvar_alpha < 1.0)
+        || cfg.cvar_tau <= 0.0
+        || cfg.lambda_smooth < 0.0
+        || cfg.lambda_switch < 0.0
+        || cfg.ciede_eps_c <= 0.0
+        || cfg.drift.stochastic_sigma_eta < 0.0
+        || cfg.skin_underlayer_xyz.x < 0.0
+        || cfg.skin_underlayer_xyz.y < 0.0
+        || cfg.skin_underlayer_xyz.z < 0.0
+    {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "invalid inverse dye solver CVaR, regularization, drift, or underlayer parameters",
+        ));
+    }
+
+    if cfg.name.trim().is_empty() || cfg.yarn_id.trim().is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "inverse dye solver requires non-empty program name and yarn_id",
+        ));
+    }
+    if cfg.regime == DyeingRegime::Regime3InlineDancer {
+        if machine.accumulator.is_none() {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                "Regime III inline dyeing refused: machine profile lacks dancer-arm accumulator",
+            ));
+        }
+        if uncertainty_ctx.regime3_intake_timeline.is_none() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "Regime III inline dancer dyeing requires explicit regime3_intake_timeline",
+            ));
+        }
     }
 
     // Sample target raster in CIE Lab + alpha_weight for every stitch
@@ -894,25 +978,39 @@ pub fn optimize_yarn_dye_program_with_context(
     let delta_e00_p50 = pct(0.50);
     let delta_e00_p95 = pct(0.95);
 
-    // Estimate irreducible gamut floor by nearest discrete corner/mid sample in dye gamut
+    // Estimate irreducible gamut floor by nearest discrete corner/mid sample across all primaries
+    // (including 4th black primary in CMYK and full-dose samples for any additional spot primaries).
     let mut gamut_samples = Vec::new();
+    let c3_grid: &[f64] = if n_p >= 4 { &[0.0, 0.35, 1.0] } else { &[0.0] };
     for &c0 in &[0.0, 0.35, 1.0] {
         for &c1 in &[0.0, 0.35, 1.0] {
             for &c2 in &[0.0, 0.35, 1.0] {
-                let mut vec_c = vec![0.0; n_p];
-                if n_p >= 1 {
-                    vec_c[0] = c0 * u_max[0];
-                }
-                if n_p >= 2 {
-                    vec_c[1] = c1 * u_max[1];
-                }
-                if n_p >= 3 {
-                    vec_c[2] = c2 * u_max[2];
-                }
-                if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
-                    gamut_samples.push(linear_xyz_to_lab(xyz).0);
+                for &c3 in c3_grid {
+                    let mut vec_c = vec![0.0; n_p];
+                    if n_p >= 1 {
+                        vec_c[0] = c0 * u_max[0];
+                    }
+                    if n_p >= 2 {
+                        vec_c[1] = c1 * u_max[1];
+                    }
+                    if n_p >= 3 {
+                        vec_c[2] = c2 * u_max[2];
+                    }
+                    if n_p >= 4 {
+                        vec_c[3] = c3 * u_max[3];
+                    }
+                    if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
+                        gamut_samples.push(linear_xyz_to_lab(xyz).0);
+                    }
                 }
             }
+        }
+    }
+    for (p, &u_hi) in u_max.iter().enumerate().skip(4) {
+        let mut vec_c = vec![0.0; n_p];
+        vec_c[p] = u_hi;
+        if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
+            gamut_samples.push(linear_xyz_to_lab(xyz).0);
         }
     }
     let mut gamut_sum = 0.0;
@@ -957,7 +1055,7 @@ pub fn optimize_yarn_dye_program_with_context(
     let mut segments = Vec::with_capacity(n_cells);
     for c in 0..n_cells {
         let s0 = (c as f64) * transport_cfg.ds_m;
-        let s1 = s0 + transport_cfg.ds_m;
+        let s1 = ((c + 1) as f64) * transport_cfg.ds_m;
         let doses: Vec<f64> = (0..n_p).map(|p| x[c * n_p + p]).collect();
         segments.push(DyeSegment {
             s_start_m: s0,
@@ -990,7 +1088,7 @@ pub fn optimize_yarn_dye_program_with_context(
         startup_leader_m: leader,
         shutdown_trailer_m: ramp_dist + 0.1,
         segments,
-        regime3_intake_timeline: None,
+        regime3_intake_timeline: uncertainty_ctx.regime3_intake_timeline.clone(),
         expected_delta_e00_p50: Some(delta_e00_p50),
         expected_delta_e00_p95: Some(delta_e00_p95),
         gamut_floor_delta_e00: Some(gamut_floor_delta_e00),
@@ -998,6 +1096,7 @@ pub fn optimize_yarn_dye_program_with_context(
         not_for_garment_wear: cfg.wearer_age_class == WearerAgeClass::CalibrationSwatchOnly,
         metadata,
     };
+    program.validate()?;
     let program_sha256 = program.canonical_sha256()?;
     let coherent_horizons = coherent_open_loop_horizons(cfg.drift);
     let topology_multiplier = if stitch_map.is_circular { 1.0 } else { 2.0 };
@@ -1299,6 +1398,7 @@ mod tests {
             evidence: Evidence::Measured,
             aspect_ratio_stretch_bound: 1.25,
             differential_shrinkage_threshold_frac: 0.03,
+            regime3_intake_timeline: None,
         };
         let res_flat = optimize_yarn_dye_program_with_context(
             &target,
@@ -1383,5 +1483,102 @@ mod tests {
                 weights[i]
             );
         }
+    }
+
+    #[test]
+    fn inverse_dye_rejects_invalid_inputs_and_uses_fourth_primary_for_dark_gamut_floor() {
+        let dark_pixels = vec![[15u8, 15, 15]; 16];
+        let target = TargetRaster::from_opaque_srgb(4, 4, dark_pixels).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 4, 4, 0.010, true, 0.05);
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+        let tr_cfg = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / (8.0 * 0.98),
+            sigma_wick_m: 0.002,
+            rf_retardations: vec![0.85, 0.80, 0.90, 0.72],
+            fixation_efficiency: vec![0.95, 0.95, 0.95, 0.95],
+            shrinkage_axial_frac: 0.02,
+        };
+        let cfg = DyeInverseConfig {
+            name: "dark-gamut".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            regime: DyeingRegime::Regime1AStripes,
+            n_cells: 8,
+            n_sobol_scenarios: 4,
+            cvar_alpha: 0.90,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.05,
+            lambda_switch: 0.02,
+            max_iters: 8,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.015,
+            },
+        };
+
+        // 4-primary CMYK gamut floor must include the 4th black primary (low dE00 on near-black).
+        let res = optimize_yarn_dye_program(&target, &stitch_map, &machine, &optics, &tr_cfg, &cfg)
+            .unwrap();
+        assert!(
+            res.gamut_floor_delta_e00 < 12.0,
+            "4th black primary should achieve a tight dark gamut floor, got {}",
+            res.gamut_floor_delta_e00
+        );
+
+        // Non-finite drift and out-of-range stitch_map / CVaR inputs must refuse fail-closed.
+        let mut nan_drift = cfg.clone();
+        nan_drift.drift.systematic_eps = f64::NAN;
+        assert_eq!(
+            optimize_yarn_dye_program(&target, &stitch_map, &machine, &optics, &tr_cfg, &nan_drift)
+                .unwrap_err()
+                .code,
+            RefusalCode::NonFinite
+        );
+
+        let mut bad_alpha = cfg.clone();
+        bad_alpha.cvar_alpha = 1.0;
+        assert_eq!(
+            optimize_yarn_dye_program(&target, &stitch_map, &machine, &optics, &tr_cfg, &bad_alpha)
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
+        );
+
+        let mut bad_map = stitch_map.clone();
+        bad_map.stitches[0].s_end_m = bad_map.stitches[0].s_start_m;
+        assert_eq!(
+            optimize_yarn_dye_program(&target, &bad_map, &machine, &optics, &tr_cfg, &cfg)
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
+        );
+
+        let mut r3_cfg = cfg;
+        r3_cfg.regime = DyeingRegime::Regime3InlineDancer;
+        assert_eq!(
+            optimize_yarn_dye_program(&target, &stitch_map, &machine, &optics, &tr_cfg, &r3_cfg)
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        let dip = DyeMachineProfile::multi_bath_dip_rig();
+        let mut dip_optics = DyeOpticsModel::synthetic_cmyk_cotton();
+        dip_optics.primaries.truncate(dip.primaries.len());
+        let dip_tr = CapillaryTransportConfig {
+            ds_m: tr_cfg.ds_m,
+            sigma_wick_m: tr_cfg.sigma_wick_m,
+            rf_retardations: vec![0.78, 0.75, 0.86],
+            fixation_efficiency: vec![0.95, 0.95, 0.95],
+            shrinkage_axial_frac: 0.02,
+        };
+        assert_eq!(
+            optimize_yarn_dye_program(&target, &stitch_map, &dip, &dip_optics, &dip_tr, &r3_cfg)
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
     }
 }

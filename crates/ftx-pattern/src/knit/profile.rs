@@ -560,6 +560,11 @@ impl MachineProfile {
         for (name, val) in [
             ("gauge_e", self.gauge_e),
             ("needle_pitch_mm", self.needle_pitch_mm),
+            ("bed_gap_mm", self.bed_gap_mm),
+            (
+                "racking_yarn_breaking_elongation",
+                self.racking_yarn_breaking_elongation,
+            ),
             ("cam_setting_range[0]", self.cam_setting_range[0]),
             ("cam_setting_range[1]", self.cam_setting_range[1]),
             ("recommended_tex_range[0]", self.recommended_tex_range[0]),
@@ -570,10 +575,14 @@ impl MachineProfile {
         ] {
             Refusal::finite(name, val)?;
         }
-        if self.gauge_e <= 0.0 || self.needle_pitch_mm <= 0.0 {
+        if self.gauge_e <= 0.0
+            || self.needle_pitch_mm <= 0.0
+            || self.bed_gap_mm <= 0.0
+            || self.racking_yarn_breaking_elongation <= 0.0
+        {
             return Err(Refusal::new(
                 RefusalCode::OutOfRange,
-                "machine gauge_e and needle_pitch_mm must be positive",
+                "machine gauge_e, needle_pitch_mm, bed_gap_mm, and racking_yarn_breaking_elongation must be positive",
             ));
         }
         if self.max_loops_per_hook == 0
@@ -597,6 +606,7 @@ impl MachineProfile {
                 "invalid cam_setting_range or recommended_tex_range",
             ));
         }
+        self.timing.validate()?;
         Ok(())
     }
 
@@ -606,5 +616,48 @@ impl MachineProfile {
     /// Same as [`canonical_json_sha256`].
     pub fn canonical_sha256(&self) -> Result<String, Refusal> {
         canonical_json_sha256(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_profile_validate_rejects_invalid_racking_geometry_and_timing() {
+        let base = MachineProfile::kniterate_7e();
+        base.validate().unwrap();
+
+        let mut nan_gap = base.clone();
+        nan_gap.bed_gap_mm = f64::NAN;
+        assert_eq!(nan_gap.validate().unwrap_err().code, RefusalCode::NonFinite);
+
+        let mut zero_gap = base.clone();
+        zero_gap.bed_gap_mm = 0.0;
+        assert_eq!(
+            zero_gap.validate().unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+
+        let mut nan_elong = base.clone();
+        nan_elong.racking_yarn_breaking_elongation = f64::NAN;
+        assert_eq!(
+            nan_elong.validate().unwrap_err().code,
+            RefusalCode::NonFinite
+        );
+
+        let mut zero_elong = base.clone();
+        zero_elong.racking_yarn_breaking_elongation = 0.0;
+        assert_eq!(
+            zero_elong.validate().unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+
+        let mut bad_timing = base;
+        bad_timing.timing.carriage_speed_m_s = 0.0;
+        assert_eq!(
+            bad_timing.validate().unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
     }
 }
