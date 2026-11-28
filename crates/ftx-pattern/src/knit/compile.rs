@@ -107,9 +107,10 @@ impl LoopCompiler<'_> {
             return self.cross(from, to);
         }
 
-        // A same-bed move uses one empty opposite-bed hook. Prefer the source-aligned
-        // hook, then nearby hooks inside both racking ranges. Searching occupied hooks
-        // is bounded by the input's live-loop count rather than a fixed-size bed allocation.
+        // A same-bed move uses one empty opposite-bed hook. Prefer the smallest racking
+        // distance within the profile's cross-bed yarn-strain envelope before temporarily
+        // parking an opposite-bed loop on a nearby spare hook, and only fall back beyond
+        // the strain envelope if no safer hook exists.
         let reach = self.profile.max_racking_quarter_pitches / 4;
         let lo = (i64::from(from.index) - i64::from(reach))
             .max(i64::from(to.index) - i64::from(reach))
@@ -118,8 +119,27 @@ impl LoopCompiler<'_> {
             .min(i64::from(to.index) + i64::from(reach))
             .min(i64::from(self.profile.needle_count) - 1);
         if lo <= hi {
-            let pivot = i64::from(from.index).max(lo).min(hi);
-            for index in (pivot..=hi).chain((lo..pivot).rev()) {
+            let l0 = self.profile.bed_gap_mm + 2.2 * self.profile.needle_pitch_mm;
+            let max_span = l0 * (1.0 + self.profile.racking_yarn_breaking_elongation * 0.5);
+            let max_dx_sq =
+                (max_span * max_span - self.profile.bed_gap_mm * self.profile.bed_gap_mm).max(0.0);
+            let strain_safe = |a: i64, b: i64| -> bool {
+                let dx = ((a - b).abs() as f64) * self.profile.needle_pitch_mm;
+                dx * dx <= max_dx_sq + 1e-12
+            };
+
+            let from_idx = i64::from(from.index);
+            let to_idx = i64::from(to.index);
+            let mut candidates: Vec<i64> = (lo..=hi).collect();
+            candidates.sort_by_key(|&idx| {
+                let worst = (idx - from_idx).abs().max((idx - to_idx).abs());
+                (worst, (idx - from_idx).abs(), idx)
+            });
+
+            for &index in &candidates {
+                if !strain_safe(from_idx, index) || !strain_safe(index, to_idx) {
+                    continue;
+                }
                 let middle = Needle::new(from.bed.opposite(), index as i32);
                 if !self.live.contains_key(&middle) {
                     self.cross(from, middle)?;
@@ -130,20 +150,44 @@ impl LoopCompiler<'_> {
             // Full-gauge tubes occupy both beds. Temporarily park the opposite
             // loop on a free nearby hook, move the requested stack, then restore
             // that unrelated loop before the next stitch is formed.
-            for index in (pivot..=hi).chain((lo..pivot).rev()) {
-                let middle = Needle::new(from.bed.opposite(), index as i32);
-                let spare_lo = (index - i64::from(reach)).max(0);
-                let spare_hi =
-                    (index + i64::from(reach)).min(i64::from(self.profile.needle_count) - 1);
-                for spare_index in spare_lo..=spare_hi {
-                    let spare = Needle::new(from.bed, spare_index as i32);
-                    if spare == from || spare == to || self.live.contains_key(&spare) {
+            for require_safe in [true, false] {
+                if !require_safe {
+                    for &index in &candidates {
+                        if strain_safe(from_idx, index) && strain_safe(index, to_idx) {
+                            continue;
+                        }
+                        let middle = Needle::new(from.bed.opposite(), index as i32);
+                        if !self.live.contains_key(&middle) {
+                            self.cross(from, middle)?;
+                            return self.cross(middle, to);
+                        }
+                    }
+                }
+                for &index in &candidates {
+                    if require_safe
+                        && (!strain_safe(from_idx, index) || !strain_safe(index, to_idx))
+                    {
                         continue;
                     }
-                    self.cross(middle, spare)?;
-                    self.cross(from, middle)?;
-                    self.cross(middle, to)?;
-                    return self.cross(spare, middle);
+                    let middle = Needle::new(from.bed.opposite(), index as i32);
+                    let spare_lo = (index - i64::from(reach)).max(0);
+                    let spare_hi =
+                        (index + i64::from(reach)).min(i64::from(self.profile.needle_count) - 1);
+                    let mut spares: Vec<i64> = (spare_lo..=spare_hi).collect();
+                    spares.sort_by_key(|&s| ((s - index).abs(), s));
+                    for spare_index in spares {
+                        if require_safe && !strain_safe(index, spare_index) {
+                            continue;
+                        }
+                        let spare = Needle::new(from.bed, spare_index as i32);
+                        if spare == from || spare == to || self.live.contains_key(&spare) {
+                            continue;
+                        }
+                        self.cross(middle, spare)?;
+                        self.cross(from, middle)?;
+                        self.cross(middle, to)?;
+                        return self.cross(spare, middle);
+                    }
                 }
             }
         }
