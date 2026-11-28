@@ -23,7 +23,7 @@ use crate::xml::parse;
 pub struct HandKnitExportBundle {
     /// Pure-vector mm-unit SVG chart (`svg.no_transform`, 100 mm calibration square, CYC symbols).
     pub svg_text: String,
-    /// Printable vector PDF document (built with deterministic `created` timestamp).
+    /// A4 vector chart tiles (built with deterministic `created` timestamp).
     pub pdf_bytes: Vec<u8>,
     /// Row-by-row written ASCII knitting instructions.
     pub instructions_text: String,
@@ -113,10 +113,22 @@ pub fn export_hand_knit_document(
     let all_charts_h = chart_h * beds.len() as f64 + panel_gap * (beds.len() - 1) as f64;
     let cal_block_w = 112.0; // holds 100 mm calibration square + legend
     let page_w = (margin * 2.0 + chart_w.max(cal_block_w) + 18.0).max(210.0);
-    let page_h = (margin * 2.0 + header_h + chart_h + 125.0).max(297.0);
     let svg_h = (margin * 2.0 + header_h + all_charts_h + 125.0).max(297.0);
     let chart_x = margin + 10.0;
     let chart_y = margin + header_h;
+    // Tile only at cell boundaries: a stitch is never clipped, duplicated or scaled to fit.
+    // Reserve room for row labels, the 100 mm square, legend and print instructions on every page.
+    let pdf_cols = (160.0 / cell).floor() as usize;
+    let pdf_rows = (118.0 / cell).floor() as usize;
+    let tile_cols = cols.div_ceil(pdf_cols);
+    let tile_rows = rows.div_ceil(pdf_rows);
+    let pdf_pages = tile_cols * tile_rows * beds.len();
+    if pdf_pages > 512 {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            format!("hand-knit chart needs {pdf_pages} A4 pages, exceeding the 512-page limit"),
+        ));
+    }
 
     // 1. Build pure-vector SVG (NO transform attributes!)
     let mut svg = String::new();
@@ -257,139 +269,190 @@ pub fn export_hand_knit_document(
         &[],
         title.clone(),
     );
+    let mut page = 0;
     for &bed in &beds {
-        let mut cv = pdf.canvas();
-        cv.fill_gray(0.0);
-        cv.stroke_gray(0.15);
-        cv.text(
-            margin,
-            margin + 5.0,
-            &title,
-            5.0,
-            TextAnchor::Start,
-            true,
-            None,
-        );
-
-        cv.text(
-            chart_x,
-            chart_y - 4.0,
-            &format!("{} - wales {min_w} to {max_w}", bed_label(bed)),
-            3.5,
-            TextAnchor::Start,
-            true,
-            None,
-        );
-        cv.text(
-            margin,
-            margin + 12.0,
-            &gauge_line,
-            3.0,
-            TextAnchor::Start,
-            false,
-            None,
-        );
-
-        cv.width(0.22);
-        for r in 0..rows {
-            let course = (rows - 1 - r) as u32;
-            let y0 = chart_y + r as f64 * cell;
-            for c in 0..cols {
-                let wale = min_w + c as i32;
-                let x0 = chart_x + c as f64 * cell;
-                let box_pts = [
-                    Vec2::new(x0, y0),
-                    Vec2::new(x0 + cell, y0),
-                    Vec2::new(x0 + cell, y0 + cell),
-                    Vec2::new(x0, y0 + cell),
-                ];
-                if let Some(stitch) = grid.get(&(bed, course, wale)) {
-                    cv.stroke_gray(0.25);
-                    cv.path(&box_pts, true);
-                    cv.raw("S");
-                    emit_cyc_symbol_pdf(&mut cv, stitch.kind, x0, y0, cell);
-                } else {
-                    cv.fill_gray(0.85);
-                    cv.path(&box_pts, true);
-                    cv.raw("f");
-                }
-            }
-            let row_num = course + 1;
-            if row_num == 1 || row_num.is_multiple_of(5) {
+        for (tile_row, first_row) in (0..rows).step_by(pdf_rows).enumerate() {
+            let last_row = (first_row + pdf_rows).min(rows);
+            let first_course = (rows - last_row) as u32;
+            let last_course = (rows - 1 - first_row) as u32;
+            for (tile_col, first_col) in (0..cols).step_by(pdf_cols).enumerate() {
+                let last_col = (first_col + pdf_cols).min(cols);
+                let first_wale = min_w + first_col as i32;
+                let last_wale = min_w + last_col as i32 - 1;
+                let tile_w = (last_col - first_col) as f64 * cell;
+                let tile_h = (last_row - first_row) as f64 * cell;
+                page += 1;
+                let mut cv = pdf.canvas();
                 cv.fill_gray(0.0);
+                cv.stroke_gray(0.15);
                 cv.text(
-                    chart_x + chart_w + 2.0,
-                    y0 + cell * 0.72,
-                    &row_num.to_string(),
-                    2.4,
+                    margin,
+                    margin + 5.0,
+                    &title,
+                    5.0,
+                    TextAnchor::Start,
+                    true,
+                    None,
+                );
+
+                cv.text(
+                    chart_x,
+                    chart_y - 4.0,
+                    &format!(
+                        "{} - wales {first_wale} to {last_wale} - courses {} to {}",
+                        bed_label(bed),
+                        first_course + 1,
+                        last_course + 1
+                    ),
+                    3.5,
+                    TextAnchor::Start,
+                    true,
+                    None,
+                );
+                cv.text(
+                    margin,
+                    margin + 12.0,
+                    &gauge_line,
+                    3.0,
                     TextAnchor::Start,
                     false,
                     None,
                 );
+                let tile_label = format!(
+                    "A4 tile row {} / {tile_rows}, column {} / {tile_cols} | page {page} / {pdf_pages}",
+                    tile_row + 1,
+                    tile_col + 1
+                );
+                cv.text(
+                    margin,
+                    margin + 19.0,
+                    &tile_label,
+                    3.0,
+                    TextAnchor::Start,
+                    false,
+                    None,
+                );
+
+                cv.width(0.22);
+                for r in first_row..last_row {
+                    let course = (rows - 1 - r) as u32;
+                    let y0 = chart_y + (r - first_row) as f64 * cell;
+                    for c in first_col..last_col {
+                        let wale = min_w + c as i32;
+                        let x0 = chart_x + (c - first_col) as f64 * cell;
+                        let box_pts = [
+                            Vec2::new(x0, y0),
+                            Vec2::new(x0 + cell, y0),
+                            Vec2::new(x0 + cell, y0 + cell),
+                            Vec2::new(x0, y0 + cell),
+                        ];
+                        if let Some(stitch) = grid.get(&(bed, course, wale)) {
+                            cv.stroke_gray(0.25);
+                            cv.path(&box_pts, true);
+                            cv.raw("S");
+                            emit_cyc_symbol_pdf(&mut cv, stitch.kind, x0, y0, cell);
+                        } else {
+                            cv.fill_gray(0.85);
+                            cv.path(&box_pts, true);
+                            cv.raw("f");
+                        }
+                    }
+                    let row_num = course + 1;
+                    if r == first_row || r + 1 == last_row || row_num.is_multiple_of(5) {
+                        cv.fill_gray(0.0);
+                        cv.text(
+                            chart_x + tile_w + 2.0,
+                            y0 + cell * 0.72,
+                            &row_num.to_string(),
+                            2.4,
+                            TextAnchor::Start,
+                            false,
+                            None,
+                        );
+                    }
+                }
+                // 100 mm calibration square + pure-vector CYC legend in PDF
+                let cal_y = chart_y + tile_h + 12.0;
+                cv.width(0.4);
+                cv.stroke_gray(0.0);
+                cv.path(
+                    &[
+                        Vec2::new(cal_x, cal_y),
+                        Vec2::new(cal_x + 100.0, cal_y),
+                        Vec2::new(cal_x + 100.0, cal_y + 100.0),
+                        Vec2::new(cal_x, cal_y + 100.0),
+                    ],
+                    true,
+                );
+                cv.raw("S");
+                cv.fill_gray(0.0);
+                cv.text(
+                    cal_x + 4.0,
+                    cal_y + 8.0,
+                    "100 mm x 100 mm Print Scale Verification Square",
+                    3.2,
+                    TextAnchor::Start,
+                    true,
+                    None,
+                );
+                for (idx, (kind, label)) in [
+                    (LoopKind::Knit, "Knit (RS) / Purl (WS)"),
+                    (LoopKind::Purl, "Purl (RS) / Knit (WS)"),
+                    (LoopKind::Decrease, "K2tog / Decrease"),
+                    (LoopKind::Increase, "M1 / Increase"),
+                    (LoopKind::Tuck, "Tuck / Yarn Over"),
+                    (LoopKind::Slip, "Slip stitch"),
+                    (LoopKind::Cable, "Cable crossing"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let ly = cal_y + idx as f64 * 8.0;
+                    cv.width(0.25);
+                    cv.stroke_gray(0.2);
+                    cv.path(
+                        &[
+                            Vec2::new(leg_x, ly),
+                            Vec2::new(leg_x + 5.0, ly),
+                            Vec2::new(leg_x + 5.0, ly + 5.0),
+                            Vec2::new(leg_x, ly + 5.0),
+                        ],
+                        true,
+                    );
+                    cv.raw("S");
+                    emit_cyc_symbol_pdf(&mut cv, *kind, leg_x, ly, 5.0);
+                    cv.fill_gray(0.0);
+                    cv.text(
+                        leg_x + 7.0,
+                        ly + 3.8,
+                        label,
+                        3.0,
+                        TextAnchor::Start,
+                        false,
+                        None,
+                    );
+                }
+                cv.fill_gray(0.0);
+                let print_instruction = "Print A4 at 100% / Actual size. Join chart edges in tile order; no overlapping cells.";
+                cv.text(
+                    margin,
+                    282.0,
+                    print_instruction,
+                    2.8,
+                    TextAnchor::Start,
+                    false,
+                    None,
+                );
+                let tile_metadata = format!(
+                    "/FTXKnitTile << /Bed /{} /Column {} /Row {} /Wales [{first_wale} {last_wale}] /Courses [{first_course} {last_course}] /CellSizeMm {} >> ",
+                    bed.knitout_prefix(),
+                    tile_col + 1,
+                    tile_row + 1,
+                    fnum(cell, 4)
+                );
+                pdf.add_page(210.0, 297.0, cv, tile_metadata);
             }
         }
-        // 100 mm calibration square + pure-vector CYC legend in PDF
-        let cal_y = chart_y + chart_h + 12.0;
-        cv.width(0.4);
-        cv.stroke_gray(0.0);
-        cv.path(
-            &[
-                Vec2::new(cal_x, cal_y),
-                Vec2::new(cal_x + 100.0, cal_y),
-                Vec2::new(cal_x + 100.0, cal_y + 100.0),
-                Vec2::new(cal_x, cal_y + 100.0),
-            ],
-            true,
-        );
-        cv.raw("S");
-        cv.fill_gray(0.0);
-        cv.text(
-            cal_x + 4.0,
-            cal_y + 8.0,
-            "100 mm x 100 mm Print Scale Verification Square",
-            3.2,
-            TextAnchor::Start,
-            true,
-            None,
-        );
-        for (idx, (kind, label)) in [
-            (LoopKind::Knit, "Knit (RS) / Purl (WS)"),
-            (LoopKind::Purl, "Purl (RS) / Knit (WS)"),
-            (LoopKind::Decrease, "K2tog / Decrease"),
-            (LoopKind::Increase, "M1 / Increase"),
-            (LoopKind::Tuck, "Tuck / Yarn Over"),
-            (LoopKind::Slip, "Slip stitch"),
-            (LoopKind::Cable, "Cable crossing"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let ly = cal_y + idx as f64 * 8.0;
-            cv.width(0.25);
-            cv.stroke_gray(0.2);
-            cv.path(
-                &[
-                    Vec2::new(leg_x, ly),
-                    Vec2::new(leg_x + 5.0, ly),
-                    Vec2::new(leg_x + 5.0, ly + 5.0),
-                    Vec2::new(leg_x, ly + 5.0),
-                ],
-                true,
-            );
-            cv.raw("S");
-            emit_cyc_symbol_pdf(&mut cv, *kind, leg_x, ly, 5.0);
-            cv.fill_gray(0.0);
-            cv.text(
-                leg_x + 7.0,
-                ly + 3.8,
-                label,
-                3.0,
-                TextAnchor::Start,
-                false,
-                None,
-            );
-        }
-        pdf.add_page(page_w, page_h, cv, String::new());
     }
     let pdf_bytes = pdf.write(created);
 
@@ -399,7 +462,12 @@ pub fn export_hand_knit_document(
     let _ = writeln!(instr, "{gauge_line}\n");
     let _ = writeln!(
         instr,
-        "Each bed has a separate chart panel and PDF page. The same course number on different beds belongs to the same source course, not successive rows."
+        "Each bed has a separate SVG chart panel and A4 PDF tile grid. The same course number on different beds belongs to the same source course, not successive rows."
+    );
+    let _ = writeln!(
+        instr,
+        "PDF: {pdf_pages} pages, {tile_rows} tile rows x {tile_cols} tile columns per bed. Tile rows run top to bottom (highest courses first); columns run left to right (increasing wales). Join chart edges without overlapping cells. Print A4 at 100% / Actual size and check the 100 mm square on each page. Chart cells are {} mm diagram symbols, not actual fabric dimensions.\n",
+        fnum(cell, 2)
     );
     let _ = writeln!(
         instr,
@@ -987,6 +1055,157 @@ mod tests {
         assert_eq!(exported.svg_text, reordered.svg_text);
         assert_eq!(exported.pdf_bytes, reordered.pdf_bytes);
         assert_eq!(exported.instructions_text, reordered.instructions_text);
+    }
+
+    #[test]
+    fn a4_tiles_preserve_every_cell_and_bed_across_both_page_boundaries() {
+        let profile = MachineProfile::kniterate_7e();
+        let mut doc = draft_calibration_swatch(&profile, "test-yarn", 4, 2, &[6.0]).unwrap();
+        let seed = doc.stitches[0].clone();
+        doc.stitches.clear();
+        // Sparse, signed-wale geometry straddles both tile boundaries. The last tile is
+        // partial in both directions, so missed or duplicated edge cells are observable.
+        for bed in [Bed::Front, Bed::Back] {
+            for course in [0, 3, 4, 42] {
+                for wale in [-5, 47, 48, 51] {
+                    let mut stitch = seed.clone();
+                    stitch.id = doc.stitches.len() as u32;
+                    stitch.bed = bed;
+                    stitch.course = course;
+                    stitch.wale = wale;
+                    doc.stitches.push(stitch);
+                }
+            }
+        }
+        let exported = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+        let objects = pdf_objects(&exported.pdf_bytes);
+        let mut cells = BTreeSet::new();
+        let mut stitched = BTreeSet::new();
+        let mut pages = 0;
+        for (dict, _) in objects.values() {
+            let dict = String::from_utf8_lossy(dict);
+            if !dict.contains("/FTXKnitTile") {
+                continue;
+            }
+            pages += 1;
+            let tokens: Vec<_> = dict.split_whitespace().collect();
+            let field = |name: &str| tokens.iter().position(|token| *token == name).unwrap() + 1;
+            let media = field("/MediaBox");
+            let width: f64 = tokens[media + 2].parse().unwrap();
+            let height: f64 = tokens[media + 3].trim_end_matches(']').parse().unwrap();
+            assert!((width / crate::pdf::PT_PER_MM - 210.0).abs() < 0.001);
+            assert!((height / crate::pdf::PT_PER_MM - 297.0).abs() < 0.001);
+            let bed = tokens[field("/Bed")].trim_start_matches('/');
+            let wale_field = field("/Wales");
+            let first_wale: i32 = tokens[wale_field].trim_start_matches('[').parse().unwrap();
+            let last_wale: i32 = tokens[wale_field + 1]
+                .trim_end_matches(']')
+                .parse()
+                .unwrap();
+            let course_field = field("/Courses");
+            let first_course: u32 = tokens[course_field]
+                .trim_start_matches('[')
+                .parse()
+                .unwrap();
+            let last_course: u32 = tokens[course_field + 1]
+                .trim_end_matches(']')
+                .parse()
+                .unwrap();
+            assert_eq!(tokens[field("/CellSizeMm")], "3");
+            let content_id: u32 = tokens[field("/Contents")].parse().unwrap();
+            let stream = String::from_utf8_lossy(objects[&content_id].1.as_ref().unwrap());
+            assert!(stream.contains("100 mm x 100 mm Print Scale Verification Square"));
+            assert!(stream.contains("Print A4 at 100% / Actual size"));
+            let lines: Vec<_> = stream.lines().collect();
+            let mut page_cells = 0;
+            let mut calibration_squares = 0;
+            for pair in lines.windows(2) {
+                let coordinates: Vec<_> = pair[0].split_whitespace().collect();
+                if coordinates.len() != 13 || coordinates[12] != "h" {
+                    continue;
+                }
+                let x: f64 = coordinates[0].parse().unwrap();
+                let y: f64 = coordinates[1].parse().unwrap();
+                let right: f64 = coordinates[3].parse().unwrap();
+                let bottom: f64 = coordinates[7].parse().unwrap();
+                if (right - x - 100.0).abs() < 1e-6 && (bottom - y - 100.0).abs() < 1e-6 {
+                    calibration_squares += 1;
+                    assert!(x >= 15.0 && right <= 195.0 && y >= 15.0 && bottom <= 282.0);
+                }
+                if (right - x - 3.0).abs() > 1e-6 || (bottom - y - 3.0).abs() > 1e-6 {
+                    continue;
+                }
+                assert!(x >= 25.0 && right <= 185.0 && y >= 43.0 && bottom <= 161.0);
+                let wale = first_wale + ((x - 25.0) / 3.0).round() as i32;
+                let course = last_course - ((y - 43.0) / 3.0).round() as u32;
+                assert!((first_wale..=last_wale).contains(&wale));
+                assert!((first_course..=last_course).contains(&course));
+                let address = (bed.to_string(), course, wale);
+                assert!(
+                    cells.insert(address.clone()),
+                    "duplicated chart cell {address:?}"
+                );
+                if pair[1] == "S" {
+                    stitched.insert(address);
+                } else {
+                    assert_eq!(pair[1], "f", "no-stitch cells remain shaded");
+                }
+                page_cells += 1;
+            }
+            assert_eq!(calibration_squares, 1);
+            assert_eq!(
+                page_cells,
+                (last_wale - first_wale + 1) as u32 * (last_course - first_course + 1)
+            );
+        }
+        assert_eq!(pages, 8);
+        assert_eq!(cells.len(), 57 * 43 * 2);
+        let expected = doc
+            .stitches
+            .iter()
+            .map(|stitch| {
+                (
+                    stitch.bed.knitout_prefix().to_string(),
+                    stitch.course,
+                    stitch.wale,
+                )
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(stitched, expected);
+        assert!(
+            exported
+                .instructions_text
+                .contains("8 pages, 2 tile rows x 2 tile columns per bed")
+        );
+        assert!(
+            exported
+                .instructions_text
+                .contains("not actual fabric dimensions")
+        );
+        doc.stitches.reverse();
+        let reordered = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+        assert_eq!(exported.pdf_bytes, reordered.pdf_bytes);
+    }
+
+    #[test]
+    fn excessive_a4_page_counts_refuse_before_rendering() {
+        let profile = MachineProfile::kniterate_7e();
+        let mut doc = draft_calibration_swatch(&profile, "test-yarn", 4, 2, &[6.0]).unwrap();
+        let seed = doc.stitches[0].clone();
+        doc.stitches.clear();
+        for bed in [Bed::Front, Bed::Back] {
+            for course in [0, 4999] {
+                let mut stitch = seed.clone();
+                stitch.id = doc.stitches.len() as u32;
+                stitch.bed = bed;
+                stitch.course = course;
+                stitch.wale = 0;
+                doc.stitches.push(stitch);
+            }
+        }
+        let refusal = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::BudgetExceeded);
+        assert!(refusal.message.contains("512-page limit"));
     }
 
     #[test]

@@ -1389,13 +1389,17 @@ on a missing file.
 ## Knitting charts across needle beds (`FTX-K07`)
 
 `knit::hand_knit::export_hand_knit_document` preserves the complete `(bed, course, wale)` address.
-Front and back stitches at the same course/wale occupy separate labeled SVG panels and PDF pages,
-with a 100 mm test square on each PDF page. Written guides keep each bed within its source course
-without inventing alternating right/wrong-side rows. Repeated addresses on the same bed refuse, and
-the vector budget counts every rendered bed panel. Focused tests inspect every SVG cell and symbol,
-actual PDF pages, source-order invariance, collisions and the combined budget. Pages are not yet
-tiled and source-operation guides do not establish a complete physically qualified hand-knitting
-procedure. These chart guarantees do not imply that an AYAB raster represents both beds.
+Front and back stitches at the same course/wale occupy separate labeled SVG panels and A4 PDF tile
+grids, with a 100 mm test square and vector legend on each PDF page. Whole-cell tiles retain the
+SVG's 3–6 mm diagram cells, explicit bed/wale/course ranges, top-to-bottom/left-to-right tile order,
+and a 512-page bound; no stitch is clipped, duplicated or shrunk to fit. Small charts still use one
+page per bed. Written guides explain actual-size printing and separate diagram scale from fabric
+gauge, keeping each bed within its source course without inventing alternating right/wrong-side
+rows. Repeated addresses on the same bed refuse, and the vector budget counts every rendered bed
+panel. Focused tests inspect every SVG cell and symbol, read back actual PDF page dimensions and
+cell geometry across both tile boundaries, preserve source-order invariance and reject excessive
+grids/page counts. Source-operation guides do not establish a complete physically qualified
+hand-knitting procedure. These chart guarantees do not imply that an AYAB raster represents both beds.
 
 ## Saved knitting documents (`FTX-K17`, `FTX-K18`)
 
