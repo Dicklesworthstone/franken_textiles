@@ -687,7 +687,10 @@ branched garments, anchored short rows, cable cells and unplaced annuli retain t
 `newton_tolerance_m_s`, and `self_contact`. Thickness, mass, friction, nonlinear response, bending
 and optional history come from the selected material, never gauge defaults. The optional
 `audit_patch` (`all`, `boundary`, `selvedge`) samples that same continuum law and is not an
-independent yarn-level audit. Request/model inputs are bounded to 32/256 MiB, individual source
+independent yarn-level audit. The optional `audit_patch_rung1` (`all`, `boundary`, `selvedge`,
+`cable`) invokes the shared Kirchhoff–Love Rung-1 local Cosserat patch zoom (`Evidence::Estimate`
+reference worsted yarn mechanics), writing `patch_audit_rung1.json` in the ZIP and embedding
+`patch_audit_rung1` in `sim_report.json` without claiming empirical validation or wearer fit. Request/model inputs are bounded to 32/256 MiB, individual source
 documents to 16 MiB, source vertices to 12,000, the complete schedule to 512 intervals and retained
 vertex-frames to 500,000. These are refusal budgets, not measured peak-memory or runtime claims.
 Artifact and escaped response budgets are 64/96 MiB. Work limits are checked before model decode.

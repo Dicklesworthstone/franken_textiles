@@ -19,7 +19,7 @@ use super::ir::{
     Bed, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA, KnitDoc, KnitPass,
     LoopKind, ParentRef, StitchNode, YarnRun,
 };
-use super::profile::{MachineProfile, WearerAgeClass};
+use super::profile::{MachineBackendKind, MachineProfile, WearerAgeClass};
 
 /// Configuration for 3D-to-knit harmonic AutoKnit drafting.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -134,10 +134,13 @@ pub fn draft_autoknit_from_shell(
             ),
         ));
     }
-    if !profile.has_back_bed {
+    if !profile.has_back_bed
+        || (profile.backend_kind == MachineBackendKind::BrotherAyab
+            && !profile.automated_carriage_control)
+    {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "an annular AutoKnit shell requires two beds; it cannot be silently flattened",
+            "an annular AutoKnit shell requires two addressable main beds with automated transfer/racking support (or hand-knit); it cannot be silently flattened",
         ));
     }
     if cfg.wearer_age_class == WearerAgeClass::CalibrationSwatchOnly {
@@ -952,6 +955,18 @@ mod tests {
         one_bed.has_back_bed = false;
         assert_eq!(
             draft_autoknit_from_shell(&source, &gauge, &one_bed, &cfg)
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mut ayab_gauge = gauge.clone();
+        ayab_gauge.needle_pitch_mm = kh930.needle_pitch_mm;
+        let mut ayab_cfg = cfg.clone();
+        ayab_cfg.carrier_id = CarrierId("A".into());
+        ayab_cfg.cam_setting = 6.0;
+        assert_eq!(
+            draft_autoknit_from_shell(&source, &ayab_gauge, &kh930, &ayab_cfg)
                 .unwrap_err()
                 .code,
             RefusalCode::MachineStateInfeasible

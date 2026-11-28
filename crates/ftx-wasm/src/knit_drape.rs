@@ -2,6 +2,7 @@
 
 use ftx_body::{AnnyData, AnnyModel, Pose};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
+use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc};
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::study::fitted::{BodyRequest, FittedBody};
@@ -107,6 +108,10 @@ pub struct KnitDrapeRequest {
     pub settings: KnitDrapeSettings,
     /// Optional continuum diagnostic on `all`, `boundary`, or `selvedge` triangles.
     pub audit_patch: Option<String>,
+    /// Optional Kirchhoff–Love Rung-1 Cosserat local yarn patch zoom (`all`, `boundary`,
+    /// `selvedge`, or `cable`; `Evidence::Estimate` reference worsted yarn mechanics).
+    #[serde(default)]
+    pub audit_patch_rung1: Option<String>,
     /// Deterministic ZIP timestamp, matching the ordinary knitting export default.
     #[serde(default = "crate::knit::default_created")]
     pub created: String,
@@ -215,6 +220,13 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     {
         return Err(invalid("audit_patch must be all, boundary, or selvedge"));
     }
+    if let Some(zone) = request.audit_patch_rung1.as_deref()
+        && !matches!(zone, "all" | "boundary" | "selvedge" | "cable")
+    {
+        return Err(invalid(
+            "audit_patch_rung1 must be all, boundary, selvedge, or cable",
+        ));
+    }
     let doc: KnitDoc = parse(&request.pattern_json, "knit pattern")?;
     let options = request.settings.options(doc.stitches.len())?;
     // Fail on unsupported branch/short-row/cable topology before loading the large body model.
@@ -275,6 +287,18 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
             )
         })
         .transpose()?;
+    let patch_rung1 = request
+        .audit_patch_rung1
+        .as_deref()
+        .map(|zone| {
+            audit_flagged_patch(
+                &result,
+                &doc,
+                zone,
+                &LocalPatchAuditConfig::reference_worsted_estimate(),
+            )
+        })
+        .transpose()?;
     let receipt = &result.assessment.receipt;
     let receipt_json = pretty(receipt)?;
     let surface_json = pretty(&result.surface)?;
@@ -287,7 +311,12 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
         "body_fit_source_sha256":request.body_fit_json.as_ref().map(|text|sha256_hex(text.as_bytes())),
         "model_sha256":model_sha256,
     });
-    let report = json!({
+    let scope = if patch_rung1.is_some() {
+        "Source-loop continuum mechanics on the selected model body plus an Evidence::Estimate local Kirchhoff-Love Rung-1 yarn patch zoom; the exact gauge is authored, not independently swatch-qualified by this consumer. No empirical validation, physical dressing or wearer-fit claim."
+    } else {
+        "Source-loop continuum mechanics on the selected model body; the exact gauge is authored, not independently swatch-qualified by this consumer. No yarn-resolved audit, empirical validation, physical dressing or wearer-fit claim."
+    };
+    let mut report = json!({
         "schema":"ftx-knit-drape/1", "pattern_schema":ftx_pattern::knit::KNIT_SCHEMA,
         "pattern_name":doc.name, "pattern_sha256":receipt.pattern_sha256,
         "wearer_age_class":doc.wearer_age_class,
@@ -308,9 +337,12 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
         "drape_uncertainty_receipt":receipt,"receipt_sha256":receipt.payload_sha256,
         "patch_audit":patch,"complete_knit_assessment":false,
         "swatch_qualification_checked":false,
-        "scope":"Source-loop continuum mechanics on the selected model body; the exact gauge is authored, not independently swatch-qualified by this consumer. No yarn-resolved audit, empirical validation, physical dressing or wearer-fit claim.",
+        "scope":scope,
         "hardware_execution_authorized":false,"physical_knitting_validated":false,"fit_claimed":false,
     });
+    if let Some(audit) = &patch_rung1 {
+        report["patch_audit_rung1"] = json!(audit);
+    }
     let report_json = pretty(&report)?;
     let mesh = Mesh {
         body: BodyMesh {
@@ -377,6 +409,12 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     }
     if let Some(patch) = patch {
         files.push(("patch_audit.json".into(), pretty(&patch)?.into_bytes()));
+    }
+    if let Some(audit) = patch_rung1 {
+        files.push((
+            "patch_audit_rung1.json".into(),
+            pretty(&audit)?.into_bytes(),
+        ));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     if files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > MAX_ARTIFACT_BYTES {
@@ -460,5 +498,12 @@ mod tests {
         let error = knit_drape_json(r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","audit_patch":"cable"}"#, &[]).unwrap_err();
         assert_eq!(error.code, RefusalCode::InvalidDocument);
         assert!(error.message.contains("audit_patch"));
+        let rung1_err = knit_drape_json(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","audit_patch_rung1":"collar"}"#,
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(rung1_err.code, RefusalCode::InvalidDocument);
+        assert!(rung1_err.message.contains("audit_patch_rung1"));
     }
 }

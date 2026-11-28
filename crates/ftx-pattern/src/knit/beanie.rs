@@ -12,7 +12,8 @@ use crate::BodyMeasure;
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
 use super::draft::HalfGaugeRounds;
 use super::{
-    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineProfile, WearerAgeClass, YarnRun,
+    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineBackendKind, MachineProfile,
+    WearerAgeClass, YarnRun,
 };
 
 /// The head tape is the only body dimension consumed; no hat height is inferred from it.
@@ -167,12 +168,14 @@ pub fn draft_beanie_from_body(
     }
     CarrierId::new(design.carrier_id.as_str())?;
     if !profile.has_back_bed
+        || (profile.backend_kind == MachineBackendKind::BrotherAyab
+            && !profile.automated_carriage_control)
         || profile.needle_count > i32::MAX as u32
         || !profile.carrier_ids.contains(&design.carrier_id)
     {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "tubular beanie requires two addressable main beds and an available yarn carrier",
+            "tubular beanie requires two addressable main beds with automated transfer/racking support (or hand-knit) and an available yarn carrier",
         ));
     }
     let head = body
@@ -734,6 +737,25 @@ mod tests {
         assert_eq!(
             draft(&body, &design).unwrap_err().code,
             RefusalCode::MaterialProcessHazard
+        );
+        design.wearer_age_class = WearerAgeClass::InfantUnder3;
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mut ayab_design = design;
+        ayab_design.carrier_id = CarrierId("A".into());
+        ayab_design.cam_setting = 6.0;
+        let mut ayab_gauge = gauge;
+        ayab_gauge.needle_pitch_mm = kh930.needle_pitch_mm;
+        assert_eq!(
+            draft_beanie_from_body(
+                &body,
+                BodySizingBasis::FusedMeasurements,
+                &ayab_design,
+                &ayab_gauge,
+                &kh930,
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::MachineStateInfeasible
         );
     }
 }

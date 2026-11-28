@@ -110,6 +110,8 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
             "0.000001",
             "--audit-patch",
             "all",
+            "--audit-patch-rung1",
+            "selvedge",
             "--out",
             "knit-drape",
             "--json",
@@ -127,7 +129,7 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
         "pattern_json":pattern_text,"material_json":material_text,
         "measurements_json":measurements_text,"body_fit_json":fit_text,
         "settings":{"sew_steps":2,"drape_steps":6,"step_s":0.000001,"self_contact":true},
-        "audit_patch":"all","created":"2026-11-28T12:00",
+        "audit_patch":"all","audit_patch_rung1":"selvedge","created":"2026-11-28T12:00",
     });
     let request_text = source_text(&request);
     std::fs::write(dir.join("portable-knit-drape-request.json"), &request_text).unwrap();
@@ -152,9 +154,25 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
         "drape_uncertainty_receipt",
         "receipt_sha256",
         "patch_audit",
+        "patch_audit_rung1",
     ] {
         assert_eq!(native["result"][key], report[key], "{key}");
     }
+    assert_eq!(report["patch_audit_rung1"]["zone_id"], "selvedge");
+    assert_eq!(
+        report["patch_audit_rung1"]["free_selvedge_edge_released"],
+        true
+    );
+    assert_eq!(report["patch_audit_rung1"]["evidence"], "estimate");
+    assert_eq!(
+        report["patch_audit_rung1"]["hardware_execution_authorized"],
+        false
+    );
+    assert_eq!(
+        report["patch_audit_rung1"]["physical_knitting_validated"],
+        false
+    );
+    assert_eq!(report["patch_audit_rung1"]["fit_claimed"], false);
     assert_eq!(
         serde_json::from_str::<Value>(portable["report_json"].as_str().unwrap()).unwrap(),
         *report
@@ -168,7 +186,12 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
             portable[field].as_str().unwrap()
         );
     }
-    for file in ["garment.obj", "body.obj", "patch_audit.json"] {
+    for file in [
+        "garment.obj",
+        "body.obj",
+        "patch_audit.json",
+        "patch_audit_rung1.json",
+    ] {
         let native_bytes = std::fs::read(dir.join("knit-drape").join(file)).unwrap();
         let item = portable["files"]
             .as_array()
