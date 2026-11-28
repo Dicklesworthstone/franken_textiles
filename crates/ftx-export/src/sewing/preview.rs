@@ -4,6 +4,7 @@ use ftx_core::{Refusal, RefusalCode, Vec2, curve::EDGE_DENSE};
 use ftx_pattern::Pattern;
 use serde_json::json;
 
+use super::path::obstacles::Obstacles;
 use super::{SewOptions, SewPlan, bad, pressure::PressureForceBasis, production::workholding};
 use crate::{Ctx, ExportOptions, fnum, outline::cut_outline, xml_escape};
 
@@ -23,14 +24,38 @@ fn path(points: &[Vec2], closed: bool) -> String {
     d
 }
 
+fn opening_marks(obstacles: &Obstacles) -> String {
+    let mut marks = String::new();
+    for (points, closed) in &obstacles.cuts {
+        let (class, fill) = if *closed {
+            ("cutout", "#f3e8ff")
+        } else {
+            ("slit", "none")
+        };
+        marks.push_str(&format!(
+            "<path class=\"{class}\" d=\"{}\" stroke=\"#70278b\" fill=\"{fill}\"/>\n",
+            path(points, *closed)
+        ));
+    }
+    for (center, diameter) in &obstacles.drills {
+        marks.push_str(&format!(
+            "<circle class=\"drill-rim\" cx=\"{}\" cy=\"{}\" r=\"{}\" stroke=\"#70278b\" fill=\"#f3e8ff\"/>\n",
+            fnum(center.x, 6),
+            fnum(center.y, 6),
+            fnum(diameter * 0.5, 6)
+        ));
+    }
+    marks
+}
+
 /// Render one operation only after rebuilding and validating the entire material-aware job.
 /// Exterior cuts, original seam lines, offset paths and every needle station are distinguished.
 /// The two views are in millimetres; their independent display translations do not join the pieces.
 /// No scripts, links, external fonts, device paths or hardware permission are generated.
 ///
 /// # Errors
-/// Any planning refusal; unknown operation; excessive preview size; non-finite geometry; internal
-/// cuts/drills without explicit obstacle support; control characters in displayed labels; a
+/// Any planning refusal; unknown operation; excessive preview size; invalid source cut/drill
+/// geometry; control characters in displayed labels; a
 /// configured-cell job without an explicit cell. Use [`svg_cell`] for its actual source geometry.
 pub fn svg(pattern: &Pattern, options: &SewOptions, operation: &str) -> Result<String, Refusal> {
     let plan = SewPlan::build(pattern, options)?;
@@ -177,6 +202,8 @@ fn render(
         },
     )?;
     let mut cuts = Vec::with_capacity(2);
+    let mut openings = Vec::with_capacity(2);
+    let mut obstacle_work = 0;
     let mut sources = Vec::with_capacity(2);
     let mut bounds = Vec::with_capacity(2);
     for side in 0..2 {
@@ -191,17 +218,18 @@ fn render(
         {
             return Err(budget());
         }
-        if piece
+        let (cut, _) = cut_outline(instance, piece, None, ctx.sa, ctx.opts.mitre_limit)?;
+        let obstacles = if piece
             .internal
             .as_ref()
             .is_some_and(|m| m.iter().any(|m| m.kind.as_deref() == Some("cut")))
             || piece.drills.as_ref().is_some_and(|m| !m.is_empty())
         {
-            return Err(bad(
-                "sewing preview requires explicit internal cut/drill obstacle support",
-            ));
-        }
-        let (cut, _) = cut_outline(instance, piece, None, ctx.sa, ctx.opts.mitre_limit)?;
+            Obstacles::load(pattern, instance, &cut, &mut obstacle_work)?
+        } else {
+            Obstacles::default()
+        };
+        openings.push(obstacles);
         let (source, _) = pattern
             .side_polyline(reference)
             .map_err(|e| bad(e.to_string()))?;
@@ -306,6 +334,17 @@ fn render(
         xml_escape(operation),
         xml_escape(&metadata.to_string())
     );
+    if openings
+        .iter()
+        .any(|o| !o.cuts.is_empty() || !o.drills.is_empty())
+    {
+        let clearance = if seam.path.is_none() && seam.assembly.is_none() {
+            "This recipe specifies no clearance check."
+        } else {
+            "Clearance follows the selected recipe."
+        };
+        out.push_str(&format!("<text x=\"5\" y=\"23\">Purple: cutouts, open slits and drill rims in source material. {clearance}</text>\n"));
+    }
     let mut x = 0.0;
     for side in 0..2 {
         let (lo, hi) = bounds[side];
@@ -323,9 +362,9 @@ fn render(
         if !seam.pass.direction.is_forward() {
             trace.reverse();
         }
-        out.push_str(&format!("<text x=\"{}\" y=\"27\">{}: {}</text>\n<g id=\"side-{side}\" transform=\"translate({} {}) scale(1 -1)\" fill=\"none\" stroke-width=\"0.25\">\n<path class=\"cut-exterior\" d=\"{}\" stroke=\"black\"/>\n<path class=\"source-seam\" d=\"{}\" stroke=\"gray\" stroke-dasharray=\"2 1\"/>\n<path class=\"stitch-path\" d=\"{}\" stroke=\"#087f8c\" marker-end=\"url(#travel)\"/>\n<path class=\"stitch-chords\" d=\"{}\" stroke=\"#bb3344\" stroke-dasharray=\"0.7 0.7\" stroke-width=\"0.12\"/>\n",
+        out.push_str(&format!("<text x=\"{}\" y=\"27\">{}: {}</text>\n<g id=\"side-{side}\" transform=\"translate({} {}) scale(1 -1)\" fill=\"none\" stroke-width=\"0.25\">\n<path class=\"cut-exterior\" d=\"{}\" stroke=\"black\"/>\n{}<path class=\"source-seam\" d=\"{}\" stroke=\"gray\" stroke-dasharray=\"2 1\"/>\n<path class=\"stitch-path\" d=\"{}\" stroke=\"#087f8c\" marker-end=\"url(#travel)\"/>\n<path class=\"stitch-chords\" d=\"{}\" stroke=\"#bb3344\" stroke-dasharray=\"0.7 0.7\" stroke-width=\"0.12\"/>\n",
             fnum(x+5.0,6), if side == 0 { "A" } else { "B" }, xml_escape(&seam.sides[side].reference),
-            fnum(tx,6),fnum(ty,6),path(&cuts[side],true),path(&sources[side],false),path(&trace,false),path(stations,false)));
+            fnum(tx,6),fnum(ty,6),path(&cuts[side],true),opening_marks(&openings[side]),path(&sources[side],false),path(&trace,false),path(stations,false)));
         for (i, p) in stations.iter().enumerate() {
             out.push_str(&format!("<circle class=\"needle\" data-station=\"{i}\" cx=\"{}\" cy=\"{}\" r=\"0.35\" fill=\"#bb3344\"><title>Station {i}</title></circle>\n", fnum(p.x,6), fnum(p.y,6)));
         }
@@ -419,6 +458,42 @@ mod tests {
         assert!(s.contains("Run 0: stations 40 to 0, 40 intervals"));
         assert!(s.contains("NOT machine instructions"));
         assert!(!s.contains("<script") && !s.contains("href="));
+    }
+
+    #[test]
+    fn preview_shows_closed_cutouts_open_slits_and_sized_drills_in_source_frames() {
+        let (p, o) = inputs();
+        let mut raw = p.raw().clone();
+        raw["pieces"][0]["internal"] = json!([
+            {"kind":"cut","closed":true,"pts":[[5,30],[9,30],[9,40],[5,40]]},
+            {"kind":"cut","closed":false,"pts":[[13,20],[13,30]]}
+        ]);
+        raw["pieces"][1]["drills"] = json!([{"p":[12,70],"d":3}]);
+        let p = Pattern::new(raw);
+        let svg = svg(&p, &o, "topstitch").unwrap();
+        let (a, b) = svg.split_once("id=\"side-1\"").unwrap();
+        assert!(a.contains("class=\"cutout\" d=\"M5 30 L9 30 L9 40 L5 40 Z\""));
+        assert!(a.contains("class=\"slit\" d=\"M13 20 L13 30 \""));
+        assert!(!a.contains("class=\"drill-rim\""));
+        assert!(b.contains("class=\"drill-rim\" cx=\"12\" cy=\"70\" r=\"1.5\""));
+        assert!(!b.contains("class=\"cutout\""));
+        assert!(svg.contains("Clearance follows the selected recipe."));
+    }
+
+    #[test]
+    fn preview_rechecks_obstacles_and_identifies_nominal_ply_jobs() {
+        let (p, mut o) = inputs();
+        o.passes.truncate(1);
+        let mut raw = p.raw().clone();
+        raw["pieces"][0]["drills"] = json!([{"p":[5,50],"d":2}]);
+        let p = Pattern::new(raw.clone());
+        assert!(
+            svg(&p, &o, "join")
+                .unwrap()
+                .contains("This recipe specifies no clearance check.")
+        );
+        raw["pieces"][0]["drills"][0]["d"] = json!(null);
+        assert!(svg(&Pattern::new(raw), &o, "join").is_err());
     }
 
     #[test]

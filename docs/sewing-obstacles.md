@@ -58,11 +58,12 @@ cargo run -p ftx-cli --bin ftx-materials -- sew-plan pattern.json sewing-options
 cargo run -p ftx-cli --bin ftx-materials -- sew-stitches pattern.json sewing-options.json
 ```
 
-The shared file-free Rust planner is also the browser boundary's authority. Native binary replay is
-tested; this change does not claim a live-browser replay. The separate sewing SVG preview still has
-its pre-existing internal-obstacle restriction; plan and stitch-program JSON retain the checked
-source identities and coordinates. Legacy `plies` jobs without offsets or a flat assembly do not
-acquire an implicit geometric-clearance policy.
+The native and browser sewing SVG previews draw each closed cutout, open slit and drill rim in
+its expanded source-side frame. The same geometry decoder used by the planner checks each
+opening before rendering. Closed holes and disks are shaded and open slits are drawn as lines.
+The selected recipe determines which clearance checks apply. For a nominal-ply recipe without
+an offset or a flat assembly, the preview labels the openings as geometry without a clearance
+check. Configured-cell review uses the selected cell's operation and station table.
 
 ## Bounds and claims
 
