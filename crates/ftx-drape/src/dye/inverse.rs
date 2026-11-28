@@ -121,24 +121,25 @@ pub struct DriftParameters {
 ///   `(2 * N * eps)^2 + 4 * N * sigma_eta^2 <= 0.25`.
 #[must_use]
 pub fn coherent_open_loop_horizons(drift: DriftParameters) -> (usize, usize) {
-    let solve = |a: f64, b: f64| -> usize {
-        if !a.is_finite() || !b.is_finite() {
-            return 1;
-        }
-        let a = a.max(0.0);
-        let b = b.max(0.0);
-        if a <= 1e-18 && b <= 1e-18 {
+    if !drift.systematic_eps.is_finite()
+        || !drift.stochastic_sigma_eta.is_finite()
+        || drift.stochastic_sigma_eta < 0.0
+    {
+        return (0, 0);
+    }
+    let solve = |topology: f64| -> usize {
+        let bias = topology * drift.systematic_eps.abs();
+        let jitter = topology * drift.stochastic_sigma_eta;
+        if bias == 0.0 && jitter == 0.0 {
             return usize::MAX;
         }
-        // Cancellation-free rationalized positive root of `a*N^2 + b*N - 0.25 = 0`:
-        // N = (-b + sqrt(b^2 + a)) / (2*a) == 0.5 / (b + sqrt(b^2 + a)).
-        let denom = b + (b * b + a).sqrt();
-        let n = 0.5 / denom;
-        n.floor().max(1.0) as usize
+        // Rationalized root of (N*bias)^2 + N*jitter^2 = 1/4. Keeping bias
+        // unsquared preserves finite horizons for small nonzero systematic drift.
+        let variance = jitter * jitter;
+        let root = 0.5 / (variance + det::hypot(variance, bias));
+        root.floor() as usize
     };
-    let e2 = drift.systematic_eps * drift.systematic_eps;
-    let s2 = drift.stochastic_sigma_eta * drift.stochastic_sigma_eta;
-    (solve(e2, s2), solve(4.0 * e2, 4.0 * s2))
+    (solve(1.0), solve(2.0))
 }
 
 /// Solver configuration for CVaR-robust inverse yarn dyeing optimization (`FTX-K15`).
@@ -2347,6 +2348,28 @@ mod tests {
             res_lo.gamut_floor_delta_e00,
             res_a.gamut_floor_delta_e00
         );
+    }
+
+    #[test]
+    fn coherent_horizons_include_only_whole_stitches_within_the_half_stitch_limit() {
+        for (systematic_eps, stochastic_sigma_eta, expected) in [
+            (0.0, 0.0, (usize::MAX, usize::MAX)),
+            (0.5, 0.0, (1, 0)),
+            (-0.25, 0.0, (2, 1)),
+            (0.0, 0.25, (4, 1)),
+            (0.0, 0.75, (0, 0)),
+            (1.0 / 1_073_741_824.0, 0.0, (536_870_912, 268_435_456)),
+            (0.0, -1.0, (0, 0)),
+            (f64::INFINITY, 0.0, (0, 0)),
+        ] {
+            assert_eq!(
+                coherent_open_loop_horizons(DriftParameters {
+                    systematic_eps,
+                    stochastic_sigma_eta,
+                }),
+                expected,
+            );
+        }
     }
 
     #[test]
