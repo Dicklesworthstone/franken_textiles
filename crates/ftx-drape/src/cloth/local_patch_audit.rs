@@ -697,45 +697,60 @@ fn build_rung1_kirchhoff_love_patch(
             };
             let phase = std::f64::consts::PI * ((nc as f64) * frac + (w as f64));
             // Opposite sign from course filament at intersection centers so yarns weave over/under cleanly.
-            let mut z = -z_amp * det::sin(phase);
-            if cable_crossing_mode && nw >= 2 && w < 2 {
-                // Separate crossing cable strands in z at the braid midpoint frac = 0.5.
-                let bell = det::sin(std::f64::consts::PI * frac);
+            // In cable crossing mode, elevate the braided pair above/below the course layer (`|z_course| <= z_amp`)
+            // so both odd and even `patch_courses` retain guaranteed > 2*r_y clearance across all crossings.
+            let z = if cable_crossing_mode && nw >= 2 && w < 2 {
                 let braid_sign = if w == 0 { 1.0 } else { -1.0 };
-                z += braid_sign * 0.95 * z_amp * bell;
-            }
+                braid_sign * 2.5 * z_amp
+            } else {
+                -z_amp * det::sin(phase)
+            };
             flat.push((xi_base + cable_dx, eta, z));
         }
         let _ = add_filament(&flat, (nc + w + 1) as u32, true, true)?;
     }
 
-    // Register certified crossing specs between course and wale filaments where |z_diff| > 2 r_y.
-    if !cable_crossing_mode {
-        for c in 0..nc {
-            for w in 0..nw {
-                let c_seg = w * sps + sps / 2;
-                let w_seg = c * sps + sps / 2;
-                if c_seg < n_course_segs && w_seg < n_wale_segs {
-                    let over_course = ((c + w) % 2) == 0;
-                    let (over_curve, over_segment, under_curve, under_segment) = if over_course {
-                        (c, c_seg, nc + w, w_seg)
+    // Register certified crossing specs: in cable mode certify the braided strand crossing plus
+    // any unbraided wale-course intersections; in standard mode certify all wale-course crossings.
+    if cable_crossing_mode && nw >= 2 {
+        let mid_seg = n_wale_segs / 2;
+        if mid_seg < n_wale_segs {
+            crossings.push(CrossingSpec {
+                over_curve: nc,
+                over_segment: mid_seg,
+                under_curve: nc + 1,
+                under_segment: mid_seg,
+                under_image_shift: [0, 0, 0],
+                view_dir,
+                expected_sign: CrossingSign::Positive,
+            });
+        }
+    }
+    let wale_start = if cable_crossing_mode && nw >= 2 { 2 } else { 0 };
+    for c in 0..nc {
+        for w in wale_start..nw {
+            let c_seg = w * sps + sps / 2;
+            let w_seg = c * sps + sps / 2;
+            if c_seg < n_course_segs && w_seg < n_wale_segs {
+                let over_course = ((c + w) % 2) == 0;
+                let (over_curve, over_segment, under_curve, under_segment) = if over_course {
+                    (c, c_seg, nc + w, w_seg)
+                } else {
+                    (nc + w, w_seg, c, c_seg)
+                };
+                crossings.push(CrossingSpec {
+                    over_curve,
+                    over_segment,
+                    under_curve,
+                    under_segment,
+                    under_image_shift: [0, 0, 0],
+                    view_dir,
+                    expected_sign: if over_course {
+                        CrossingSign::Positive
                     } else {
-                        (nc + w, w_seg, c, c_seg)
-                    };
-                    crossings.push(CrossingSpec {
-                        over_curve,
-                        over_segment,
-                        under_curve,
-                        under_segment,
-                        under_image_shift: [0, 0, 0],
-                        view_dir,
-                        expected_sign: if over_course {
-                            CrossingSign::Positive
-                        } else {
-                            CrossingSign::Negative
-                        },
-                    });
-                }
+                        CrossingSign::Negative
+                    },
+                });
             }
         }
     }
@@ -956,7 +971,9 @@ pub fn audit_solver_flagged_patch(
         ));
     }
 
-    // Gather unique vertices from selected triangles; expand by one topological ring if < 6 vertices.
+    // Deduplicate triangle indices in deterministic sorted order and gather unique vertices;
+    // expand by one topological ring if < 6 vertices.
+    let mut unique_tris = BTreeSet::new();
     let mut vert_set = BTreeSet::new();
     for &ti in selected_triangles {
         let e = solver.model.membranes.get(ti).ok_or_else(|| {
@@ -965,10 +982,12 @@ pub fn audit_solver_flagged_patch(
                 format!("selected triangle index {ti} out of bounds"),
             )
         })?;
+        unique_tris.insert(ti);
         for &vi in &e.v {
             vert_set.insert(vi);
         }
     }
+    let unique_tri_vec: Vec<usize> = unique_tris.into_iter().collect();
     if vert_set.len() < 6 {
         let seed = vert_set.clone();
         for e in &solver.model.membranes {
@@ -1068,7 +1087,7 @@ pub fn audit_solver_flagged_patch(
         built.width_m,
         built.height_m,
     )?;
-    let rung2_res = compute_rung2_continuum_resultant(solver, selected_triangles)?;
+    let rung2_res = compute_rung2_continuum_resultant(solver, &unique_tri_vec)?;
     let diff_norm = det::sqrt(
         (rung1_res[0] - rung2_res[0]) * (rung1_res[0] - rung2_res[0])
             + (rung1_res[1] - rung2_res[1]) * (rung1_res[1] - rung2_res[1])
@@ -1081,7 +1100,7 @@ pub fn audit_solver_flagged_patch(
 
     Ok(KirchhoffLovePatchAudit {
         zone_id: zone_id.to_string(),
-        selected_triangles: selected_triangles.len(),
+        selected_triangles: unique_tri_vec.len(),
         rung1_stitches: cfg.patch_courses * cfg.patch_wales,
         free_selvedge_edge_released: free_selvedge_edge,
         cable_crossing_mode,
@@ -1156,7 +1175,7 @@ pub fn audit_flagged_patch(
         let take = match zone.as_str() {
             "all" => true,
             "boundary" | "selvedge" => is_boundary,
-            "cable" => is_cable || (!cable_stitch_ids.is_empty() && !is_boundary),
+            "cable" => is_cable,
             _ => false,
         };
         if take {
@@ -1275,5 +1294,36 @@ mod tests {
         assert!(cable_a.bishop_frame_count > 0);
         assert!(cable_a.max_nodal_displacement_discrepancy_m.is_finite());
         assert!(cable_a.boundary_resultant_mismatch.is_finite());
+
+        // Odd patch_courses (3x2) in cable mode must keep positive braid clearance and valid isotopy.
+        let odd_cable_cfg = LocalPatchAuditConfig {
+            patch_courses: 3,
+            patch_wales: 2,
+            ..cfg
+        };
+        let odd_cable = audit_solver_flagged_patch(
+            &solver,
+            &all_tris,
+            "cable",
+            0.0045,
+            0.0035,
+            false,
+            true,
+            &odd_cable_cfg,
+        )
+        .expect("odd-course cable audit");
+        assert!(odd_cable.pre_relax_isotopy_valid);
+        assert!(odd_cable.post_relax_isotopy_valid);
+        assert!(odd_cable.post_relax_min_clearance_m > 0.0);
+
+        // Duplicate triangle indices must deduplicate deterministically to identical Rung-2 resultants.
+        let mut dup_tris = all_tris.clone();
+        dup_tris.push(all_tris[0]);
+        dup_tris.push(all_tris[0]);
+        let cable_dup = audit_solver_flagged_patch(
+            &solver, &dup_tris, "cable", 0.0045, 0.0035, false, true, &cfg,
+        )
+        .expect("deduplicated cable audit");
+        assert_eq!(cable_dup, cable_a);
     }
 }
