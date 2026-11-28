@@ -245,9 +245,9 @@ pub fn build_yarn_porous_problem(
         let eta = cfg.fixation_efficiency[p].min(0.999_999);
         k_fix_ref_s_inv.push(-ftx_core::det::ln(1.0 - eta) / total_time_s);
     }
-    let max_cell_dose = (0..n_cells)
-        .map(|i| doses[i * n_sp..(i + 1) * n_sp].iter().sum::<f64>())
-        .fold(0.0_f64, f64::max);
+    /// Fixed dilute sorbent capacity (`mol/m^3_bulk`) independent of `doses`, so
+    /// `vjp_yarn_porous_transport` matches finite differences cleanly at every dose level.
+    const DILUTE_SORBENT_CAPACITY: f64 = 1.0e6;
     let sol_cfg = SoluteSorptionConfig {
         n_species: n_sp,
         rf_retardation: cfg.rf_retardations.clone(),
@@ -255,7 +255,7 @@ pub fn build_yarn_porous_problem(
         k_fix_ref_s_inv,
         ea_fix_j_mol: vec![0.0; n_sp],
         t_ref_k: 298.15,
-        s_max: (max_cell_dose * 100.0).max(100.0),
+        s_max: DILUTE_SORBENT_CAPACITY,
         theta_irr: 0.05,
         theta_perc: 0.25,
         eps_theta: 1.0e-12,
@@ -1120,6 +1120,28 @@ mod tests {
                 (adj[idx] - fd).abs() < 1e-7,
                 "porous VJP[{idx}] mismatch: analytic={} fd={fd}",
                 adj[idx]
+            );
+        }
+
+        // Large doses (> 1.0) must also satisfy exact VJP vs central FD without dose-dependent s_max kinks.
+        let large_doses: Vec<f64> = doses.iter().map(|&u| u * 4.0 + 1.5).collect();
+        let out_hi = run_yarn_porous_transport(&large_doses, n_cells, &cfg, 4, 2.0).unwrap();
+        let adj_hi =
+            vjp_yarn_porous_transport(&large_doses, &w, n_cells, &cfg, 4, 2.0, &out_hi).unwrap();
+        for idx in [0, 6, 11] {
+            let mut up = large_doses.clone();
+            let mut um = large_doses.clone();
+            up[idx] += h;
+            um[idx] -= h;
+            let op = run_yarn_porous_transport(&up, n_cells, &cfg, 4, 2.0).unwrap();
+            let om = run_yarn_porous_transport(&um, n_cells, &cfg, 4, 2.0).unwrap();
+            let lp: f64 = op.c_dry_fix.iter().zip(&w).map(|(a, b)| a * b).sum();
+            let lm: f64 = om.c_dry_fix.iter().zip(&w).map(|(a, b)| a * b).sum();
+            let fd = (lp - lm) / (2.0 * h);
+            assert!(
+                (adj_hi[idx] - fd).abs() < 1e-7,
+                "large-dose porous VJP[{idx}] mismatch: analytic={} fd={fd}",
+                adj_hi[idx]
             );
         }
     }
