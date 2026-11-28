@@ -2005,30 +2005,31 @@ pub fn apply_cable_crossings(doc: &KnitDoc, groups: &[CableGroup]) -> Result<Kni
             .filter(|(_, node)| node.course == cable.course && node.bed == Bed::Front)
             .map(|(index, node)| (node.wale, index))
             .collect();
-        for (&left, &right) in cable.left_wales.iter().zip(&cable.right_wales) {
-            let index = |wale: i32| -> Result<usize, Refusal> {
-                positions.get(&wale).copied().ok_or_else(|| Refusal::new(
+        // Capture all incoming identities before applying the block permutation.
+        // Unequal block widths form cycles longer than a pairwise swap.
+        let index = |wale: i32| {
+            positions.get(&wale).copied().ok_or_else(|| {
+                Refusal::new(
                     RefusalCode::MachineStateInfeasible,
                     "cable drafting requires an existing front-bed stitch at every crossing wale",
-                ))
-            };
-            let left_index = index(left)?;
-            let right_index = index(right)?;
-            for position in [left_index, right_index] {
-                let node = &result.stitches[position];
-                if node.kind != LoopKind::Knit || node.parents.len() != 1 {
-                    return Err(Refusal::new(
-                        RefusalCode::MachineStateInfeasible,
-                        "cable drafting requires ordinary single-parent front-bed stockinette stitches",
-                    ));
-                }
+                )
+            })
+        };
+        let mut assignments = Vec::new();
+        for (from, to) in cable.transfers() {
+            let source = &result.stitches[index(from)?];
+            if source.kind != LoopKind::Knit || source.parents.len() != 1 {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    "cable drafting requires ordinary single-parent front-bed stockinette stitches",
+                ));
             }
-            let left_parent = result.stitches[left_index].parents.clone();
-            let right_parent = result.stitches[right_index].parents.clone();
-            result.stitches[left_index].parents = right_parent;
-            result.stitches[right_index].parents = left_parent;
-            result.stitches[left_index].kind = LoopKind::Cable;
-            result.stitches[right_index].kind = LoopKind::Cable;
+            assignments.push((index(to)?, source.parents[0]));
+        }
+        for (position, parent) in assignments {
+            let node = &mut result.stitches[position];
+            node.parents[0] = parent;
+            node.kind = LoopKind::Cable;
         }
         result.cable_groups.push(cable.clone());
     }

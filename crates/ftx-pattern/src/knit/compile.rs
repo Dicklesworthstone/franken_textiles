@@ -360,33 +360,37 @@ impl LoopCompiler<'_> {
     ) -> Result<(), Refusal> {
         let mut left_moves = Vec::new();
         let mut right_moves = Vec::new();
-        for (&left, &right) in cable.left_wales.iter().zip(&cable.right_wales) {
-            for (from_wale, to_wale, moves) in [
-                (left, right, &mut left_moves),
-                (right, left, &mut right_moves),
-            ] {
-                let from = map_needle(Bed::Front, from_wale);
-                let to = map_needle(Bed::Front, to_wale);
-                let back = map_needle(Bed::Back, from_wale);
-                let node = nodes.iter().copied().find(|node| node.bed == Bed::Front && node.wale == to_wale)
-                    .ok_or_else(|| Refusal::new(
+        for (from_wale, to_wale) in cable.transfers() {
+            let from = map_needle(Bed::Front, from_wale);
+            let to = map_needle(Bed::Front, to_wale);
+            let back = map_needle(Bed::Back, from_wale);
+            let node = nodes
+                .iter()
+                .copied()
+                .find(|node| node.bed == Bed::Front && node.wale == to_wale)
+                .ok_or_else(|| {
+                    Refusal::new(
                         RefusalCode::MachineStateInfeasible,
                         "cable crossing target must be a front-bed stitch in its declared course",
-                    ))?;
-                let source = self.live.get(&from).map_or(&[][..], Vec::as_slice);
-                if node.kind != LoopKind::Cable
-                    || source.len() != 1
-                    || node.parents.len() != 1
-                    || node.parents[0].stack_pos != 0
-                    || node.parents[0].stitch_id != source[0]
-                    || self.live.contains_key(&back)
-                {
-                    return Err(topology_refusal(
-                        node,
-                        "cable target must consume the opposite block's single live loop and have an empty backing hook",
-                    ));
-                }
-                moves.push((from, back, to));
+                    )
+                })?;
+            let source = self.live.get(&from).map_or(&[][..], Vec::as_slice);
+            if node.kind != LoopKind::Cable
+                || source.len() != 1
+                || node.parents.len() != 1
+                || node.parents[0].stack_pos != 0
+                || node.parents[0].stitch_id != source[0]
+                || self.live.contains_key(&back)
+            {
+                return Err(topology_refusal(
+                    node,
+                    "cable target must consume the opposite block's single live loop and have an empty backing hook",
+                ));
+            }
+            if from_wale < to_wale {
+                left_moves.push((from, back, to));
+            } else {
+                right_moves.push((from, back, to));
             }
         }
         for &(front, back, _) in left_moves.iter().chain(&right_moves) {
@@ -3105,6 +3109,67 @@ mod tests {
             programs.push(bundle.program);
         }
         assert_ne!(programs[0].ops, programs[1].ops);
+    }
+
+    #[test]
+    fn unequal_cable_blocks_preserve_every_loop_and_both_crossing_directions() {
+        use crate::knit::draft::apply_cable_crossings;
+        use Bed::Front;
+        use LoopKind::{CastOn, Knit};
+
+        let mut stitches = Vec::new();
+        for id in 0..3 {
+            stitches.push(topology_node(id, 0, id as i32, Front, CastOn, &[]));
+            stitches.push(topology_node(id + 3, 1, id as i32, Front, Knit, &[id]));
+        }
+        let plain = topology_doc(stitches);
+        let profile = MachineProfile::hand_knit(4.0);
+        for (left, right, expected) in [
+            (vec![0, 1], vec![2], [2, 0, 1]),
+            (vec![0], vec![1, 2], [1, 2, 0]),
+        ] {
+            for left_in_front in [false, true] {
+                let group = CableGroup {
+                    course: 1,
+                    left_wales: left.clone(),
+                    right_wales: right.clone(),
+                    left_in_front,
+                };
+                let doc = apply_cable_crossings(&plain, &[group]).unwrap();
+                let mut row: Vec<_> = doc.stitches.iter().filter(|n| n.course == 1).collect();
+                row.sort_by_key(|node| node.wale);
+                for (node, parent) in row.into_iter().zip(expected) {
+                    assert_eq!(node.kind, LoopKind::Cable);
+                    assert_eq!(node.parents[0].stitch_id, parent);
+                }
+                let compiled = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+                let text = compiled.program.to_knitout_text().unwrap();
+                let readback = crate::knit::parse_knitout(&text).unwrap();
+                let live = replay_parentage(&doc, &readback, &[0, 1, 2, 5, 4, 3]);
+                assert_eq!(
+                    live.values().flatten().copied().collect::<BTreeSet<_>>(),
+                    BTreeSet::from([3, 4, 5])
+                );
+                let returns: Vec<_> = readback
+                    .ops
+                    .iter()
+                    .filter_map(|op| match op {
+                        KnitoutOp::Xfer { from, to } if from.bed == Bed::Back => {
+                            Some(to.index - from.index)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let left_moves = vec![right.len() as i32; left.len()];
+                let right_moves = vec![-(left.len() as i32); right.len()];
+                let order = if left_in_front {
+                    [left_moves, right_moves]
+                } else {
+                    [right_moves, left_moves]
+                };
+                assert_eq!(returns, order.concat());
+            }
+        }
     }
 
     #[test]
