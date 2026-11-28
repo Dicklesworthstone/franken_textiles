@@ -279,69 +279,76 @@ pub struct DyeRegimeScore {
     pub rationale: String,
 }
 
-/// Generates `k` deterministic 16-D Sobol drift scenarios (1 systematic `eps_k` + 15 Karhunen–Loève
-/// Brownian **sine** modes `phi_m(t) = sqrt(2) * sin((m - 0.5) * pi * t) / ((m - 0.5) * pi)` with
-/// `W(0) = 0`) mapped via Box–Muller using strictly `ftx_core::det`.
-fn generate_sobol_drift_scenarios(
-    n_scenarios: usize,
-    n_stitches: usize,
-    mean_loop_m: f64,
-    drift: DriftParameters,
-) -> Vec<(f64, Vec<f64>)> {
-    let k = n_scenarios.clamp(1, 64);
-    let mut out = Vec::with_capacity(k);
-    // Scenario 0 is always the exact nominal (zero-drift) trajectory for baseline diagnostics
-    out.push((0.0, vec![0.0; n_stitches]));
-    if k == 1 {
-        return out;
-    }
+/// Gray-code direction vectors in units of 1/64. The solver admits at most 64
+/// scenarios, so only the first six columns of the Joe–Kuo D6 construction
+/// (new-joe-kuo-6.21201, dimensions 1..=16) enter any point.
+#[rustfmt::skip]
+const SOBOL_DIRECTIONS: [[u8; 16]; 6] = [
+    [32; 16],
+    [16, 48, 48, 48, 16, 16, 48, 16, 16, 16, 16, 16, 48, 48, 16, 48],
+    [8, 40, 24, 8, 8, 24, 40, 40, 40, 56, 40, 8, 40, 24, 8, 8],
+    [4, 60, 36, 20, 44, 12, 52, 20, 20, 44, 4, 12, 20, 36, 60, 52],
+    [2, 34, 58, 62, 62, 50, 22, 34, 10, 38, 2, 22, 62, 14, 42, 54],
+    [1, 51, 23, 29, 55, 9, 37, 9, 53, 37, 27, 43, 35, 49, 21, 49],
+];
 
-    // Standard deterministic low-discrepancy Halton/Sobol-grade prime-base radical inverse in 16D
-    // mapped through Box-Muller (det::ln, det::sqrt, det::cos, det::sin) clamping U in [1e-12, 1-1e-12].
-    const PRIMES: [u32; 16] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53];
-    let total_t = (n_stitches.max(1) as f64).sqrt();
-
-    for sc in 1..k {
-        let mut z = [0.0_f64; 16];
-        for pair in 0..8 {
-            let u1 = radical_inverse(sc as u32, PRIMES[2 * pair]).clamp(1e-12, 1.0 - 1e-12);
-            let u2 = radical_inverse(sc as u32, PRIMES[2 * pair + 1]).clamp(1e-12, 1.0 - 1e-12);
-            let r = (-2.0 * det::ln(u1)).sqrt();
-            let theta = 2.0 * std::f64::consts::PI * u2;
-            z[2 * pair] = r * det::cos(theta);
-            z[2 * pair + 1] = r * det::sin(theta);
-        }
-        let eps_k = drift.systematic_eps * z[0];
-        let mut walk_m = vec![0.0_f64; n_stitches];
-        if drift.stochastic_sigma_eta > 0.0 && n_stitches > 0 {
-            for (idx, slot) in walk_m.iter_mut().enumerate() {
-                let t = (idx as f64) / (n_stitches as f64);
-                let mut b_t = 0.0;
-                for (m, &zm) in z.iter().enumerate().skip(1) {
-                    let freq = (m as f64 - 0.5) * std::f64::consts::PI;
-                    let phi = std::f64::consts::SQRT_2 * det::sin(freq * t) / freq;
-                    b_t += zm * phi;
-                }
-                // Brownian motion scaled to stitch count `sqrt(N)` and converted to metres
-                *slot = drift.stochastic_sigma_eta * total_t * b_t * mean_loop_m;
+fn sobol_point(index: usize) -> [f64; 16] {
+    debug_assert!(index < 64);
+    let gray = index ^ (index >> 1);
+    let mut point = [0_u8; 16];
+    for (bit, direction) in SOBOL_DIRECTIONS.iter().enumerate() {
+        if gray & (1 << bit) != 0 {
+            for (coordinate, &digit) in point.iter_mut().zip(direction) {
+                *coordinate ^= digit;
             }
         }
-        out.push((eps_k, walk_m));
     }
-    out
+    point.map(|digit| f64::from(digit) / 64.0)
 }
 
-fn radical_inverse(mut n: u32, base: u32) -> f64 {
-    let mut inv_base = 1.0 / f64::from(base);
-    let mut f = inv_base;
-    let mut r = 0.0;
-    while n > 0 {
-        r += f64::from(n % base) * f;
-        n /= base;
-        inv_base = 1.0 / f64::from(base);
-        f *= inv_base;
+/// The odd fifteenth normal uses its own uniform coordinate. Reusing an angle
+/// from a Box–Muller pair would correlate independent modes. All nonzero Sobol
+/// coordinates here lie in [1/64, 63/64], inside the normal CDF at ±3.
+fn last_mode_normal(uniform: f64) -> f64 {
+    if uniform == 0.5 {
+        return 0.0;
     }
-    r
+    let (mut lo, mut hi) = (-3.0, 3.0);
+    for _ in 0..48 {
+        let mid = 0.5 * (lo + hi);
+        if 0.5 * det::erfc(-mid / std::f64::consts::SQRT_2) < uniform {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Scenario zero remains the nominal preview. The first Sobol coordinate bounds
+/// systematic slip, independent of the fifteen standard-normal Brownian modes.
+fn drift_scenario(index: usize, max_bias: f64) -> (f64, [f64; 15]) {
+    let mut modes = [0.0; 15];
+    if index == 0 {
+        return (0.0, modes);
+    }
+    let point = sobol_point(index);
+    let uniforms = point[1..15].chunks_exact(2);
+    for (pair, uv) in modes[..14].chunks_exact_mut(2).zip(uniforms) {
+        let radius = det::sqrt(-2.0 * det::ln(uv[0]));
+        let (sin, cos) = det::sin_cos(std::f64::consts::TAU * uv[1]);
+        pair[0] = radius * cos;
+        pair[1] = radius * sin;
+    }
+    modes[14] = last_mode_normal(point[15]);
+    ((2.0 * point[0] - 1.0) * max_bias.abs(), modes)
+}
+
+fn brownian_basis(t: f64) -> [f64; 15] {
+    std::array::from_fn(|m| {
+        let frequency = (m as f64 + 0.5) * std::f64::consts::PI;
+        std::f64::consts::SQRT_2 * det::sin(frequency * t) / frequency
+    })
 }
 
 /// Computes exact piecewise-linear box-kernel cell weights for an arc interval `[a, b]` on grid `ds`.
@@ -594,27 +601,36 @@ impl PreparedDyeProblem {
         let n_cells = cfg.n_cells;
         let ds_dry = transport_cfg.ds_m * (1.0 - transport_cfg.shrinkage_axial_frac);
         let mean_loop_m = stitch_map.total_yarn_length_m / (stitch_map.stitches.len() as f64);
-        let scenarios = generate_sobol_drift_scenarios(
-            cfg.n_sobol_scenarios,
-            stitch_map.stitches.len(),
-            mean_loop_m,
-            cfg.drift,
-        );
-        let scenario_weights: Vec<Vec<Vec<(usize, f64)>>> = scenarios
-            .iter()
-            .map(|(eps_k, walk)| {
-                stitch_map
-                    .stitches
-                    .iter()
-                    .enumerate()
-                    .map(|(si, st)| {
-                        let s0 = (st.s_start_m * (1.0 + eps_k) + walk[si]).max(0.0);
-                        let s1 = (st.s_end_m * (1.0 + eps_k) + walk[si]).max(s0 + 1e-6);
-                        box_kernel_weights(s0, s1, ds_dry, n_cells)
-                    })
-                    .collect()
-            })
+        let scenarios: Vec<_> = (0..cfg.n_sobol_scenarios)
+            .map(|index| drift_scenario(index, cfg.drift.systematic_eps))
             .collect();
+        let walk_scale = cfg.drift.stochastic_sigma_eta
+            * det::sqrt(stitch_map.stitches.len() as f64)
+            * mean_loop_m;
+        let mut scenario_weights: Vec<_> = (0..scenarios.len())
+            .map(|_| Vec::with_capacity(stitch_map.stitches.len()))
+            .collect();
+        for st in &stitch_map.stitches {
+            // Use the same material-coordinate field at both endpoints. Adjacent
+            // intervals then share an endpoint even on a variable-length run.
+            let start_basis = brownian_basis(st.s_start_m / stitch_map.total_yarn_length_m);
+            let end_basis = brownian_basis(st.s_end_m / stitch_map.total_yarn_length_m);
+            for ((bias, modes), weights) in scenarios.iter().zip(&mut scenario_weights) {
+                let warp = |s: f64, basis: &[f64; 15]| {
+                    let walk: f64 = basis.iter().zip(modes).map(|(phi, z)| phi * z).sum();
+                    s * (1.0 + bias) + walk_scale * walk
+                };
+                let start = warp(st.s_start_m, &start_basis);
+                let end = warp(st.s_end_m, &end_basis);
+                if !start.is_finite() || !end.is_finite() || end <= start {
+                    return Err(Refusal::new(
+                        RefusalCode::DegenerateGeometry,
+                        "yarn drift folds a stitch interval or gives it a non-finite endpoint",
+                    ));
+                }
+                weights.push(box_kernel_weights(start, end, ds_dry, n_cells));
+            }
+        }
         let u_max: Vec<f64> = machine.primaries.iter().map(|p| p.max_dose_per_m).collect();
         Ok(Self {
             n_cells,
@@ -2140,6 +2156,26 @@ mod tests {
             },
         };
 
+        // Changing the segmentation on either side of an unchanged material
+        // interval must preserve its forward and adjoint overlap weights.
+        let resegment = |boundaries: [f64; 5]| {
+            let mut map = KnitStitchMap::regular_grid(0, 1, 4, 0.04, true, 0.15);
+            for (st, edge) in map.stitches.iter_mut().zip(boundaries.windows(2)) {
+                st.s_start_m = edge[0] * map.total_yarn_length_m;
+                st.s_end_m = edge[1] * map.total_yarn_length_m;
+            }
+            PreparedDyeProblem::prepare(&target, &map, &machine, &optics, &tr_cfg, &cfg).unwrap()
+        };
+        let split_before = resegment([0.0, 0.1, 0.3, 0.7, 1.0]);
+        let split_after = resegment([0.0, 0.3, 0.7, 0.8, 1.0]);
+        for (before, after) in split_before
+            .scenario_weights
+            .iter()
+            .zip(&split_after.scenario_weights)
+        {
+            assert_eq!(before[2], after[1]);
+        }
+
         // 1. Right-sided FD check starting AT exact undyed white yarn (u == 0)
         let u_zero = vec![0.0; 8 * 4];
         let ev0 = evaluate_dye_objective_and_grad(
@@ -2348,6 +2384,32 @@ mod tests {
             res_lo.gamut_floor_delta_e00,
             res_a.gamut_floor_delta_e00
         );
+    }
+
+    #[test]
+    fn sobol_drift_uses_a_bounded_bias_and_independent_normal_modes() {
+        // Joe–Kuo D6 point 37, scaled by 64. This checks all six direction
+        // columns via the stratification check and all sixteen coordinates here.
+        let expected = [59, 41, 37, 59, 49, 19, 11, 51, 39, 11, 1, 5, 37, 55, 7, 31];
+        assert_eq!(sobol_point(37), expected.map(|n| f64::from(n) / 64.0));
+        let mut strata = [0_u64; 16];
+        for index in 0..64 {
+            let point = sobol_point(index);
+            for (mask, u) in strata.iter_mut().zip(point) {
+                *mask |= 1 << ((u * 64.0) as u32);
+            }
+            let (bias, modes) = drift_scenario(index, 0.125);
+            assert!(bias.abs() <= 0.125);
+            if index == 0 {
+                assert_eq!((bias, modes), (0.0, [0.0; 15]));
+            } else {
+                assert_eq!(bias, (2.0 * point[0] - 1.0) * 0.125);
+                let quantile = 0.5 * det::erfc(-modes[14] / std::f64::consts::SQRT_2);
+                assert!((quantile - point[15]).abs() < 1e-13);
+            }
+        }
+        assert_eq!(strata, [u64::MAX; 16]);
+        assert_eq!(brownian_basis(0.0), [0.0; 15]);
     }
 
     #[test]
