@@ -717,9 +717,6 @@ runPanelBtn.addEventListener("click", async () => {
     if ((neckWidth > 0) !== (neckDepth > 0)) {
       throw new Error("Set both neckline dimensions to zero for a straight top, or supply both a positive width and drop.");
     }
-    if (connectedIncreases && shoulderPairs > 0) {
-      throw new Error("Connected split increases require zero shoulder short-row pairs.");
-    }
     if (shoulderPairs > 0 && neckWidth === 0) {
       throw new Error("Shoulder short rows require a positive neck opening width and drop.");
     }

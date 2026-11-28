@@ -821,13 +821,28 @@ pub fn draft_connected_panel(
     gauge: &GaugeSpec,
     profile: &MachineProfile,
 ) -> Result<KnitDoc, Refusal> {
+    draft_connected_neckline_panel(spec, gauge, profile, 0)
+}
+
+/// Drafts a connected-edge panel with optional tuck-anchored shoulder short rows.
+/// The shoulder schedule is built first, so the edge splits refer to final stitch
+/// identities and leave the held neckline, turn anchors, and pass order intact.
+///
+/// # Errors
+/// Propagates panel, shoulder and connected-edge feasibility refusals.
+pub fn draft_connected_neckline_panel(
+    spec: &ParametricPanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    shoulder_short_row_pairs: u32,
+) -> Result<KnitDoc, Refusal> {
     if !profile.has_back_bed {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
             "connected panel increases require a second main bed for split transfers",
         ));
     }
-    let mut doc = draft_shaped_panel(spec, gauge, profile)?;
+    let mut doc = draft_short_row_neckline_panel(spec, gauge, profile, shoulder_short_row_pairs)?;
     let locations: BTreeMap<_, _> = doc
         .stitches
         .iter()

@@ -20,7 +20,8 @@ use ftx_pattern::dye::{DyeMachineProfile, DyeingRegime};
 use ftx_pattern::knit::{
     CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, SeamedPulloverSpec, WearerAgeClass,
-    compile_knit_doc, draft_connected_panel, draft_seamed_pullover, draft_short_row_neckline_panel,
+    compile_knit_doc, draft_connected_neckline_panel, draft_seamed_pullover,
+    draft_short_row_neckline_panel,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -369,13 +370,7 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
         }
     };
     let mut doc = if req.connected_increases {
-        if req.shoulder_short_row_pairs != 0 {
-            return Err(Refusal::new(
-                RefusalCode::InvalidDocument,
-                "connected increases require a panel without shoulder short-row pairs",
-            ));
-        }
-        draft_connected_panel(&panel, &gauge, &profile)?
+        draft_connected_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
     } else {
         draft_short_row_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
     };
@@ -1267,7 +1262,7 @@ mod tests {
             serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
         let saved: KnitDoc = serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
         let request: KnitPanelPreviewRequest = serde_json::from_value(connected.clone()).unwrap();
-        let native = draft_connected_panel(
+        let native = ftx_pattern::knit::draft_connected_panel(
             &request.panel,
             request.gauge.as_ref().unwrap(),
             &resolve_knit_machine(&request.machine).unwrap(),
@@ -1288,13 +1283,25 @@ mod tests {
                 .unwrap()
                 .contains("retained loops")
         );
-        connected["shoulder_short_row_pairs"] = json!(1);
+        connected["shoulder_short_row_pairs"] = json!(2);
         assert_eq!(
             knit_panel_preview_json(&connected.to_string())
                 .unwrap_err()
                 .code,
-            RefusalCode::InvalidDocument
+            RefusalCode::OutOfRange
         );
+        connected["panel"]["neck_width_mm"] = json!(105.0);
+        connected["panel"]["neck_depth_mm"] = json!(24.0);
+        let combined: Value =
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
+        let saved: KnitDoc =
+            serde_json::from_str(combined["pattern_json"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.short_row_turns.len(), 4);
+        assert!(saved.stitches.iter().any(|stitch| stitch.split_to.is_some()));
+        let guide = combined["instructions_text"].as_str().unwrap();
+        assert!(guide.contains("Split increases and retained loops"));
+        assert!(guide.contains("Short-row turns"));
+        assert!(guide.contains("Held neckline source stitch IDs"));
 
         let mut shaped_neck: Value = serde_json::from_str(&panel_req).unwrap();
         shaped_neck["panel"]["neck_width_mm"] = json!(105.0);

@@ -48,7 +48,7 @@ use ftx_pattern::knit::{
     DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSafetyContext, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, RaglanPulloverSpec,
     SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings, compile_knit_doc,
-    draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_connected_panel,
+    draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_connected_neckline_panel,
     draft_seamed_pullover, draft_seamless_raglan_tube, draft_short_row_neckline_panel,
 };
 use ftx_pattern::{
@@ -569,10 +569,8 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let has_drawstring = args.options.contains_key("has-drawstring");
     let shoulder_short_row_pairs = opt_u32(args, "shoulder-short-row-pairs", 0)?;
     let connected_increases = args.options.contains_key("connected-increases");
-    if connected_increases && (style != "panel" || shoulder_short_row_pairs != 0) {
-        return Err(bad_input(
-            "--connected-increases requires --style panel without shoulder short-row pairs",
-        ));
+    if connected_increases && style != "panel" {
+        return Err(bad_input("--connected-increases requires --style panel"));
     }
     if shoulder_short_row_pairs != 0 && style != "panel" {
         return Err(bad_input(
@@ -661,7 +659,7 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 has_hood_or_neck_drawstring: has_drawstring,
             };
             if connected_increases {
-                draft_connected_panel(&spec, &gauge, &profile)?
+                draft_connected_neckline_panel(&spec, &gauge, &profile, shoulder_short_row_pairs)?
             } else {
                 draft_short_row_neckline_panel(&spec, &gauge, &profile, shoulder_short_row_pairs)?
             }
@@ -4353,10 +4351,61 @@ mod tests {
     }
 
     #[test]
+    fn combined_panel_command_saves_connected_edges_and_anchored_shoulders() {
+        let out = fresh_dir("combined-panel").join("panel");
+        let args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "adult",
+                "--machine",
+                "hand-knit",
+                "--connected-increases",
+                "--shoulder-short-row-pairs",
+                "2",
+                "--width-mm",
+                "96",
+                "--chest-mm",
+                "120",
+                "--length-mm",
+                "160",
+                "--armhole-mm",
+                "48",
+                "--armhole-inset-mm",
+                "16",
+                "--neck-mm",
+                "40",
+                "--neck-depth-mm",
+                "40",
+                "--rib-courses",
+                "2",
+                "--wales",
+                "25",
+                "--courses",
+                "25",
+                "--out",
+                out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (result, exit, _) = cmd_knit(&args).unwrap();
+        assert_eq!(exit, 0);
+        assert_eq!(result["metadata"]["connected_split_count"], "6");
+        let saved: KnitDoc =
+            serde_json::from_slice(&std::fs::read(out.join("pattern.knit.json")).unwrap()).unwrap();
+        assert_eq!(saved.short_row_turns.len(), 4);
+        assert!(saved.short_row_turns.iter().all(|turn| turn.anchored));
+    }
+
+    #[test]
     fn connected_increase_flag_rejects_incompatible_drafting_options() {
         for extra in [
             vec!["--style", "tube"],
-            vec!["--style", "panel", "--shoulder-short-row-pairs", "1"],
+            vec!["--style", "pullover", "--shoulder-short-row-pairs", "1"],
         ] {
             let mut argv: Vec<_> = [
                 "knit",

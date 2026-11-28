@@ -3723,6 +3723,65 @@ mod tests {
     }
 
     #[test]
+    fn connected_edges_compile_with_short_row_turns_and_retain_the_exact_neck_loops() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = topology_doc(Vec::new()).gauge;
+        for length_mm in [160.0, 164.0] {
+            let spec = ParametricPanelSpec {
+                name: "connected edges and anchored neckline".into(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                hem_width_mm: 96.0,
+                chest_width_mm: 120.0,
+                length_mm,
+                armhole_depth_mm: 48.0,
+                armhole_inset_total_mm: 16.0,
+                neck_width_mm: 40.0,
+                neck_depth_mm: 40.0,
+                rib_hem_courses: 2,
+                cam_setting: 4.0,
+                yarn_id: "synthetic".into(),
+                carrier_id: CarrierId("1".into()),
+                has_hood_or_neck_drawstring: false,
+            };
+            let original =
+                crate::knit::draft_short_row_neckline_panel(&spec, &gauge, &profile, 2).unwrap();
+            let doc =
+                crate::knit::draft_connected_neckline_panel(&spec, &gauge, &profile, 2).unwrap();
+            assert_eq!(doc.passes, original.passes);
+            assert_eq!(doc.short_row_turns, original.short_row_turns);
+            assert_eq!(doc.yarn_runs, original.yarn_runs);
+            assert_eq!(doc.short_row_turns.len(), 4);
+            assert_eq!(doc.metadata["connected_split_count"], "6");
+            assert!(
+                doc.stitches
+                    .iter()
+                    .all(|node| node.course == 0 || node.kind != LoopKind::CastOn)
+            );
+            let expected_held: BTreeSet<u32> = original.metadata["held_neck_stitch_ids"]
+                .split(',')
+                .map(|id| id.parse().unwrap())
+                .collect();
+            let compiled = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+            let text = compiled.program.to_knitout_text().unwrap();
+            let readback = crate::knit::parse_knitout(&text).unwrap();
+            let order: Vec<_> = doc
+                .passes
+                .iter()
+                .flat_map(|pass| pass.stitch_ids.iter().copied())
+                .collect();
+            let remaining = replay_parentage(&doc, &readback, &order);
+            assert_eq!(
+                remaining
+                    .values()
+                    .flatten()
+                    .copied()
+                    .collect::<BTreeSet<_>>(),
+                expected_held
+            );
+        }
+    }
+
+    #[test]
     fn drafted_necklines_compile_with_both_primary_carrier_sides() {
         let profile = MachineProfile::hand_knit(4.0);
         let gauge = topology_doc(Vec::new()).gauge;
