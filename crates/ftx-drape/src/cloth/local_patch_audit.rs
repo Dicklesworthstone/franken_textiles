@@ -259,8 +259,8 @@ fn solve_6x6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Result<[f64; 6], Refusal>
     for col in 0..6 {
         let mut piv_row = col;
         let mut piv_val = a[col][col].abs();
-        for row in (col + 1)..6 {
-            let v = a[row][col].abs();
+        for (row, r_vals) in a.iter().enumerate().skip(col + 1) {
+            let v = r_vals[col].abs();
             if v > piv_val {
                 piv_val = v;
                 piv_row = row;
@@ -371,8 +371,8 @@ pub fn fit_quadratic_shell_patch(
     }
     // Tiny curvature-only ridge (1e-12) guarantees invertibility on collinear/planar 6-node subsets
     // without perturbing non-degenerate fits beyond ~1e-11.
-    for d in 3..6 {
-        ata[d][d] += 1e-12;
+    for (d, row) in ata.iter_mut().enumerate().skip(3) {
+        row[d] += 1e-12;
     }
 
     let mut c0 = [0.0; 3];
@@ -850,7 +850,7 @@ fn compute_rung1_boundary_resultant(
             eval_end.grad_12[7],
             eval_end.grad_12[8],
         );
-        f_x_total = f_x_total + (f_start + f_end) * 0.5;
+        f_x_total += (f_start + f_end) * 0.5;
     }
 
     let mut f_y_total = Vec3::ZERO;
@@ -892,7 +892,7 @@ fn compute_rung1_boundary_resultant(
             eval_end.grad_12[7],
             eval_end.grad_12[8],
         );
-        f_y_total = f_y_total + (f_start + f_end) * 0.5;
+        f_y_total += (f_start + f_end) * 0.5;
     }
 
     let n11 = f_x_total.dot(e1) / height_m;
@@ -1048,6 +1048,18 @@ pub fn audit_solver_flagged_patch(
                 format!("Rung-1 local Kirchhoff-Love patch relaxation failed: {e}"),
             )
         })?;
+    let res_tol = cfg.newton_tol.max(1e-7);
+    if !solve_out.report.final_residual_norm.is_finite()
+        || solve_out.report.final_residual_norm > res_tol
+    {
+        return Err(Refusal::new(
+            RefusalCode::NotConverged,
+            format!(
+                "Rung-1 local Kirchhoff-Love patch residual {:.3e} exceeded tolerance {:.3e}",
+                solve_out.report.final_residual_norm, res_tol
+            ),
+        ));
+    }
 
     // Compute max interior nodal displacement discrepancy ||x_R1 - x_KL|| and sync relaxed complex.
     let mut max_disp = 0.0_f64;
@@ -1078,6 +1090,15 @@ pub fn audit_solver_flagged_patch(
             format!("post-relaxation Rung-1 filament topology certification failed: {e}"),
         )
     })?;
+    if !post_cert.isotopy_valid {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!(
+                "post-relaxation Rung-1 patch violated filament isotopy (min_clearance_m={:.3e})",
+                post_cert.min_clearance_m
+            ),
+        ));
+    }
 
     let rung1_res = compute_rung1_boundary_resultant(
         &built.network,
@@ -1183,20 +1204,11 @@ pub fn audit_flagged_patch(
         }
     }
     if zone == "cable" && selected.is_empty() {
-        // If the pattern encodes cable groups on interior stitches without CableLeft/CableRight
-        // loop kinds, select interior triangles so the caller gets an explicit braided Rung-1 zoom.
-        for (ti, e) in drape.solver.model.membranes.iter().enumerate() {
-            let is_boundary = (0..3).any(|k| {
-                let (a, b) = (e.v[k], e.v[(k + 1) % 3]);
-                edge_counts.get(&(a.min(b), a.max(b))).copied().unwrap_or(0) == 1
-            });
-            if !is_boundary {
-                selected.push(ti);
-            }
-        }
-        if selected.is_empty() {
-            selected.extend(0..drape.solver.model.membranes.len());
-        }
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "cannot audit 'cable' zone: draped knit surface has no triangles referencing cable stitches",
+        )
+        .repair("audit 'all', 'boundary', or 'selvedge' on non-cable knit panels, or include cable stitches in the pattern"));
     }
 
     let free_selvedge_edge = matches!(zone.as_str(), "selvedge" | "boundary");

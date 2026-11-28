@@ -624,7 +624,8 @@ fn audit_surface(
     vertex_count: usize,
     topology: KnitSurfaceTopology,
 ) -> Result<Vec<Vec<usize>>, Refusal> {
-    let mut edges: BTreeMap<(usize, usize), Vec<(usize, usize, f64)>> = BTreeMap::new();
+    type EdgeIncidence = Vec<(usize, usize, f64)>;
+    let mut edges: BTreeMap<(usize, usize), EdgeIncidence> = BTreeMap::new();
     let mut used = BTreeSet::new();
     let mut neighbors = vec![BTreeSet::new(); vertex_count];
     for (triangle, chart) in triangles.iter().zip(charts) {
@@ -660,15 +661,15 @@ fn audit_surface(
     let mut boundary_next = BTreeMap::new();
     let mut boundary_incoming = BTreeSet::new();
     for incident in edges.values() {
-        match incident.as_slice() {
-            &[(from, to, _)] => {
+        match *incident.as_slice() {
+            [(from, to, _)] => {
                 if boundary_next.insert(from, to).is_some() || !boundary_incoming.insert(to) {
                     return Err(unsupported(
                         "source surface has a non-manifold boundary vertex",
                     ));
                 }
             }
-            &[(a, b, length_a), (c, d, length_b)]
+            [(a, b, length_a), (c, d, length_b)]
                 if a == d
                     && b == c
                     && (length_a - length_b).abs() <= 1e-10 * length_a.max(1e-9) => {}

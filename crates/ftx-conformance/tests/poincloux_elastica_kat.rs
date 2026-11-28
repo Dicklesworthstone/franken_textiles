@@ -47,16 +47,25 @@ use ftx_pattern::materials::Evidence;
 #[derive(Clone, Copy, Debug)]
 struct ElasticaShot {
     theta_end: f64,
+    kappa_end: f64,
     x_end: f64,
     y_end: f64,
+    max_abs_theta: f64,
 }
 
-fn integrate_planar_elastica_rk4(kappa0: f64, fx: f64, fy: f64, steps: usize) -> ElasticaShot {
-    let h = 1.0 / (steps as f64);
+fn integrate_planar_elastica_rk4(
+    kappa0: f64,
+    fx: f64,
+    fy: f64,
+    u_end: f64,
+    steps: usize,
+) -> ElasticaShot {
+    let h = u_end / (steps as f64);
     let mut theta = 0.0_f64;
     let mut kappa = kappa0;
     let mut x = 0.0_f64;
     let mut y = 0.0_f64;
+    let mut max_abs_theta = 0.0_f64;
 
     let rhs = |th: f64, kp: f64| -> (f64, f64, f64, f64) {
         let (s, c) = det::sin_cos(th);
@@ -72,11 +81,14 @@ fn integrate_planar_elastica_rk4(kappa0: f64, fx: f64, fy: f64, steps: usize) ->
         kappa += (h / 6.0) * (dk1 + 2.0 * dk2 + 2.0 * dk3 + dk4);
         x += (h / 6.0) * (dx1 + 2.0 * dx2 + 2.0 * dx3 + dx4);
         y += (h / 6.0) * (dy1 + 2.0 * dy2 + 2.0 * dy3 + dy4);
+        max_abs_theta = max_abs_theta.max(theta.abs());
     }
     ElasticaShot {
         theta_end: theta,
+        kappa_end: kappa,
         x_end: x,
         y_end: y,
+        max_abs_theta,
     }
 }
 
@@ -109,21 +121,28 @@ fn solve_3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> [f64; 3] {
     x
 }
 
-/// Solves the exact dimensionless Poincloux planar elastica BVP for clamped-clamped target end
-/// `(x_bar, y_bar)` with `x_bar^2 + y_bar^2 < 1`, returning dimensionless `(kappa0, fx, fy)`.
+/// Solves the exact dimensionless Poincloux planar elastica BVP on the fundamental symmetric
+/// S-curve branch (`kappa(0.5) = 0`, `theta(1) = 0`, `x(1) = x_bar`, `y(1) = y_bar`,
+/// `0 < theta(0.5) < pi`) with damped homotopy continuation, returning `(kappa0, fx, fy)`.
 fn solve_poincloux_elastica_bvp(x_bar: f64, y_bar: f64) -> (f64, f64, f64) {
-    // Homotopy continuation from a gentle small-deflection beam to the target large deflection.
-    let mut q = [6.0 * 0.15, 0.0, 12.0 * 0.15];
-    let stages = 8usize;
+    // Homotopy continuation from the exact small-deflection zero-axial-force S-curve.
+    let y0 = 0.05_f64;
+    let x0 = 1.0 - 0.6 * y0 * y0;
+    let mut q = [6.0 * y0, 0.0, 12.0 * y0];
+    let stages = 30usize;
     for stage in 1..=stages {
         let t = (stage as f64) / (stages as f64);
-        let cur_x = (1.0 - t) * 0.985 + t * x_bar;
-        let cur_y = (1.0 - t) * 0.15 + t * y_bar;
-        for _ in 0..25 {
-            let shot = integrate_planar_elastica_rk4(q[0], q[1], q[2], 128);
-            let res = [shot.theta_end, shot.x_end - cur_x, shot.y_end - cur_y];
+        let cur_x = (1.0 - t) * x0 + t * x_bar;
+        let cur_y = (1.0 - t) * y0 + t * y_bar;
+        for _ in 0..30 {
+            let shot = integrate_planar_elastica_rk4(q[0], q[1], q[2], 0.5, 256);
+            let res = [
+                shot.kappa_end,
+                shot.x_end - 0.5 * cur_x,
+                shot.y_end - 0.5 * cur_y,
+            ];
             let err = det::sqrt(res[0] * res[0] + res[1] * res[1] + res[2] * res[2]);
-            if err < 1e-12 {
+            if err < 1e-13 {
                 break;
             }
             let eps = 1e-7;
@@ -133,27 +152,80 @@ fn solve_poincloux_elastica_bvp(x_bar: f64, y_bar: f64) -> (f64, f64, f64) {
                 let mut qm = q;
                 qp[col] += eps;
                 qm[col] -= eps;
-                let sp = integrate_planar_elastica_rk4(qp[0], qp[1], qp[2], 128);
-                let sm = integrate_planar_elastica_rk4(qm[0], qm[1], qm[2], 128);
-                jac[0][col] = (sp.theta_end - sm.theta_end) / (2.0 * eps);
+                let sp = integrate_planar_elastica_rk4(qp[0], qp[1], qp[2], 0.5, 256);
+                let sm = integrate_planar_elastica_rk4(qm[0], qm[1], qm[2], 0.5, 256);
+                jac[0][col] = (sp.kappa_end - sm.kappa_end) / (2.0 * eps);
                 jac[1][col] = (sp.x_end - sm.x_end) / (2.0 * eps);
                 jac[2][col] = (sp.y_end - sm.y_end) / (2.0 * eps);
             }
-            let step = solve_3x3(jac, [-res[0], -res[1], -res[2]]);
-            for i in 0..3 {
-                q[i] += step[i];
+            let mut step = solve_3x3(jac, [-res[0], -res[1], -res[2]]);
+            let step_norm = det::sqrt(step[0] * step[0] + step[1] * step[1] + step[2] * step[2]);
+            if step_norm > 8.0 {
+                let s = 8.0 / step_norm;
+                for v in &mut step {
+                    *v *= s;
+                }
+            }
+            let mut alpha = 1.0_f64;
+            while alpha > 1e-5 {
+                let qt = [
+                    q[0] + alpha * step[0],
+                    q[1] + alpha * step[1],
+                    q[2] + alpha * step[2],
+                ];
+                let st = integrate_planar_elastica_rk4(qt[0], qt[1], qt[2], 0.5, 256);
+                let rt = [st.kappa_end, st.x_end - 0.5 * cur_x, st.y_end - 0.5 * cur_y];
+                let err_t = det::sqrt(rt[0] * rt[0] + rt[1] * rt[1] + rt[2] * rt[2]);
+                if st.theta_end > 0.0 && st.max_abs_theta < std::f64::consts::PI && err_t < err {
+                    q = qt;
+                    break;
+                }
+                alpha *= 0.5;
             }
         }
     }
-    let check = integrate_planar_elastica_rk4(q[0], q[1], q[2], 128);
+    // Polish directly on the full interval [0, 1] starting from the converged fundamental branch
+    // so full-interval boundary residuals reach ~1e-14.
+    for _ in 0..8 {
+        let shot = integrate_planar_elastica_rk4(q[0], q[1], q[2], 1.0, 512);
+        let res = [shot.theta_end, shot.x_end - x_bar, shot.y_end - y_bar];
+        let err = det::sqrt(res[0] * res[0] + res[1] * res[1] + res[2] * res[2]);
+        if err < 1e-13 {
+            break;
+        }
+        let eps = 1e-7;
+        let mut jac = [[0.0; 3]; 3];
+        for col in 0..3 {
+            let mut qp = q;
+            let mut qm = q;
+            qp[col] += eps;
+            qm[col] -= eps;
+            let sp = integrate_planar_elastica_rk4(qp[0], qp[1], qp[2], 1.0, 512);
+            let sm = integrate_planar_elastica_rk4(qm[0], qm[1], qm[2], 1.0, 512);
+            jac[0][col] = (sp.theta_end - sm.theta_end) / (2.0 * eps);
+            jac[1][col] = (sp.x_end - sm.x_end) / (2.0 * eps);
+            jac[2][col] = (sp.y_end - sm.y_end) / (2.0 * eps);
+        }
+        let step = solve_3x3(jac, [-res[0], -res[1], -res[2]]);
+        for i in 0..3 {
+            q[i] += step[i];
+        }
+    }
+    // Independently verify full-interval [0, 1] boundary conditions on the converged branch.
+    let check_full = integrate_planar_elastica_rk4(q[0], q[1], q[2], 1.0, 512);
     let final_err = det::sqrt(
-        check.theta_end * check.theta_end
-            + (check.x_end - x_bar) * (check.x_end - x_bar)
-            + (check.y_end - y_bar) * (check.y_end - y_bar),
+        check_full.theta_end * check_full.theta_end
+            + (check_full.x_end - x_bar) * (check_full.x_end - x_bar)
+            + (check_full.y_end - y_bar) * (check_full.y_end - y_bar),
+    );
+    assert!(
+        check_full.max_abs_theta < std::f64::consts::PI,
+        "planar elastica shooting oracle left fundamental branch: max_abs_theta={:.3}",
+        check_full.max_abs_theta
     );
     assert!(
         final_err < 1e-10,
-        "planar elastica shooting oracle failed to converge: err={final_err:.3e}"
+        "planar elastica shooting oracle failed full-interval verification: err={final_err:.3e}"
     );
     (q[0], q[1], q[2])
 }

@@ -204,8 +204,11 @@ fn basis_cols_to_quat(c0: [f64; 3], c1: [f64; 3], c2: [f64; 3]) -> [f64; 4] {
     ]
 }
 
+type SurfaceFrame = ([f64; 3], [f64; 3], [f64; 3], [f64; 3]);
+
 /// Evaluates the smooth quadratic Kirchhoff–Love mid-surface `(x_shell, a1_hat, a2_hat, n_shell)`
 /// at patch coordinates `(u, v)`.
+#[allow(clippy::too_many_arguments)]
 fn eval_kirchhoff_love_surface(
     u: f64,
     v: f64,
@@ -215,7 +218,7 @@ fn eval_kirchhoff_love_surface(
     k11: f64,
     k22: f64,
     k12: f64,
-) -> Result<([f64; 3], [f64; 3], [f64; 3], [f64; 3]), Refusal> {
+) -> Result<SurfaceFrame, Refusal> {
     let x = (1.0 + e1) * u + 0.5 * gamma12 * v;
     let y = 0.5 * gamma12 * u + (1.0 + e2) * v;
     let z = 0.5 * (k11 * u * u + 2.0 * k12 * u * v + k22 * v * v);

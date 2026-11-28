@@ -1677,9 +1677,12 @@ Tests: `tests/membrane_plasticity.rs`, `tests/strip_history.rs`, `cylinder::test
   `CONTACT_KERNEL_GOLDEN_FNV64 = 0x3f46_0900_947c_535f`).
 - Verified: `ftx-drape::cloth::knit_hysteresis::tests` (4/4 passing, including `KAT-SHELL-1` and
   `non_euclidean_spherical_cap_metric_g0_and_local_isometric_bending_are_exact`, with `h = 1e-7`
-  central-FD `Jet<18>` check) and `ftx-conformance::knit_codim_lift` (3/3 passing on `origin/main`
-  `4585ad17`, including pinned digests, elastic IFT adjoint, and strict contact clearance).
-- Pending remote execution under fleet `RCH-E330` disk-budget contention: `exp1_knit_rve_bolero`
-  (`Exp-1` benchmark), workspace `clippy --all-targets`, and `wasm32-unknown-unknown` build.
-  Four-Claims boundary: these numerical laws and lifts never claim empirical yarn qualification,
-  runtime speedup (prior to `Exp-1`), hardware authorization, or physical fit.
+  central-FD `Jet<18>` check), `ftx-conformance::knit_codim_lift` (3/3 passing, including pinned
+  upstream digests, elastic IFT adjoint, and strict contact clearance), `cargo build --target
+  wasm32-unknown-unknown -p ftx-wasm` (0 errors/warnings), and the fingerprinted `Exp-1` benchmark
+  (`cargo bench -p ftx-drape --bench exp1_knit_rve_bolero` on `ovh-a`; verbatim report in
+  `docs/exp1-knit-rve-bolero-bench.md`: `EXP1_RVE_4ST` `82.49 ms` / `282 DOFs` / `0` PSD
+  projections / `isotopy_valid=true`; `EXP1_BOLERO` `base_ms=16735.93` vs `knit_ms=144426.31`,
+  `ratio=8.630`, `404/342` Newton iters).
+  Four-Claims boundary: these numerical laws, lifts, and timings never claim empirical yarn
+  qualification, cross-tool speedup, hardware authorization, or physical fit.

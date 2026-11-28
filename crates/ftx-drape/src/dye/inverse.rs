@@ -1116,7 +1116,12 @@ pub fn optimize_yarn_dye_program_with_context(
     let delta_e00_p95 = pct(0.95);
 
     // Estimate irreducible gamut floor by nearest discrete corner/mid sample across all primaries
+    // at physically reachable dry fixed concentrations `u_max * fixation_efficiency / (1 - shrink)`
     // (including 4th black primary in CMYK and full-dose samples for any additional spot primaries).
+    let densify = 1.0 / (1.0 - transport_cfg.shrinkage_axial_frac);
+    let c_dry_max: Vec<f64> = (0..n_p)
+        .map(|p| u_max[p] * transport_cfg.fixation_efficiency[p] * densify)
+        .collect();
     let mut gamut_samples = Vec::new();
     let c3_grid: &[f64] = if n_p >= 4 { &[0.0, 0.35, 1.0] } else { &[0.0] };
     for &c0 in &[0.0, 0.35, 1.0] {
@@ -1125,16 +1130,16 @@ pub fn optimize_yarn_dye_program_with_context(
                 for &c3 in c3_grid {
                     let mut vec_c = vec![0.0; n_p];
                     if n_p >= 1 {
-                        vec_c[0] = c0 * u_max[0];
+                        vec_c[0] = c0 * c_dry_max[0];
                     }
                     if n_p >= 2 {
-                        vec_c[1] = c1 * u_max[1];
+                        vec_c[1] = c1 * c_dry_max[1];
                     }
                     if n_p >= 3 {
-                        vec_c[2] = c2 * u_max[2];
+                        vec_c[2] = c2 * c_dry_max[2];
                     }
                     if n_p >= 4 {
-                        vec_c[3] = c3 * u_max[3];
+                        vec_c[3] = c3 * c_dry_max[3];
                     }
                     if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
                         gamut_samples.push(linear_xyz_to_lab(xyz).0);
@@ -1143,9 +1148,9 @@ pub fn optimize_yarn_dye_program_with_context(
             }
         }
     }
-    for (p, &u_hi) in u_max.iter().enumerate().skip(4) {
+    for (p, &c_hi) in c_dry_max.iter().enumerate().skip(4) {
         let mut vec_c = vec![0.0; n_p];
-        vec_c[p] = u_hi;
+        vec_c[p] = c_hi;
         if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
             gamut_samples.push(linear_xyz_to_lab(xyz).0);
         }
@@ -1169,9 +1174,13 @@ pub fn optimize_yarn_dye_program_with_context(
     };
 
     // High-frequency spatial energy above applicator blur cutoff (`sigma_wick / mean_loop_m`)
+    // restricted strictly to foreground stitches (`target_alpha > 0`).
     let mut total_var = 0.0;
     let mut hi_freq_var = 0.0;
     for i in 1..target_lab.len() {
+        if target_alpha[i] <= 0.0 || target_alpha[i - 1] <= 0.0 {
+            continue;
+        }
         let dl = target_lab[i].l - target_lab[i - 1].l;
         let da = target_lab[i].a - target_lab[i - 1].a;
         let db = target_lab[i].b - target_lab[i - 1].b;
@@ -2077,8 +2086,8 @@ mod tests {
 
         // 3. Changing transparent-pixel RGB (alpha == 0) leaves objective and gradient bit-identical
         let mut target_bg_mut = target.clone();
-        for x in 0..4 {
-            target_bg_mut.srgb_u8[x] = [10, 240, 15];
+        for px in target_bg_mut.srgb_u8.iter_mut().take(4) {
+            *px = [10, 240, 15];
         }
         let ev_bg = evaluate_dye_objective_and_grad(
             &u_int,
@@ -2119,6 +2128,85 @@ mod tests {
             .unwrap_err()
             .code,
             RefusalCode::OutOfRange
+        );
+    }
+
+    #[test]
+    fn gamut_floor_accounts_for_fixation_and_unreproducible_energy_ignores_masked_background() {
+        // Row 0 is transparent background (alpha = 0); rows 1..4 are solid dark foreground.
+        let mut pixels_a = Vec::with_capacity(16);
+        let mut alpha = Vec::with_capacity(16);
+        for y in 0..4 {
+            for _x in 0..4 {
+                if y == 0 {
+                    pixels_a.push([250, 10, 10]);
+                    alpha.push(0.0);
+                } else {
+                    pixels_a.push([18, 18, 18]);
+                    alpha.push(1.0);
+                }
+            }
+        }
+        let mut pixels_b = pixels_a.clone();
+        for p in pixels_b.iter_mut().take(4) {
+            *p = [10, 250, 240];
+        }
+        let target_a = TargetRaster::new(4, 4, pixels_a, alpha.clone(), [0u8; 32]).unwrap();
+        let target_b = TargetRaster::new(4, 4, pixels_b, alpha, [0u8; 32]).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 4, 4, 0.010, true, 0.05);
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+        let tr_hi = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / 8.0,
+            sigma_wick_m: 0.008,
+            rf_retardations: vec![0.85, 0.80, 0.90, 0.72],
+            fixation_efficiency: vec![0.95, 0.95, 0.95, 0.95],
+            shrinkage_axial_frac: 0.02,
+        };
+        let mut tr_lo = tr_hi.clone();
+        tr_lo.fixation_efficiency = vec![0.15, 0.15, 0.15, 0.15];
+        let cfg = DyeInverseConfig {
+            name: "mask-fixation-test".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            regime: DyeingRegime::Regime1AStripes,
+            n_cells: 8,
+            n_sobol_scenarios: 4,
+            cvar_alpha: 0.90,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.05,
+            lambda_switch: 0.02,
+            max_iters: 6,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.015,
+            },
+        };
+        let res_a =
+            optimize_yarn_dye_program(&target_a, &stitch_map, &machine, &optics, &tr_hi, &cfg)
+                .unwrap();
+        let res_b =
+            optimize_yarn_dye_program(&target_b, &stitch_map, &machine, &optics, &tr_hi, &cfg)
+                .unwrap();
+        let res_lo =
+            optimize_yarn_dye_program(&target_a, &stitch_map, &machine, &optics, &tr_lo, &cfg)
+                .unwrap();
+
+        // Masked background RGB changes must leave unreproducible_energy_fraction bit-identical (0.0 on uniform foreground).
+        assert_eq!(
+            res_a.unreproducible_energy_fraction.to_bits(),
+            res_b.unreproducible_energy_fraction.to_bits()
+        );
+        assert_eq!(res_a.unreproducible_energy_fraction, 0.0);
+
+        // Low fixation efficiency reduces reachable dry fixed concentration and must increase dark gamut floor.
+        assert!(
+            res_lo.gamut_floor_delta_e00 > res_a.gamut_floor_delta_e00 + 5.0,
+            "expected low fixation gamut floor ({}) > high fixation ({})",
+            res_lo.gamut_floor_delta_e00,
+            res_a.gamut_floor_delta_e00
         );
     }
 }
