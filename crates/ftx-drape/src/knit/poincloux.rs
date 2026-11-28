@@ -196,10 +196,16 @@ impl RveHomogenizedKnitCard {
                 format!("unexpected RVE card schema '{}'", self.schema),
             ));
         }
-        if self.evidence == Evidence::Measured {
+        if self.id.trim().is_empty() || self.frankensim_rve_sha256.trim().is_empty() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "RVE card requires non-empty id and frankensim_rve_sha256",
+            ));
+        }
+        if self.evidence != Evidence::Estimate {
             return Err(Refusal::new(
                 RefusalCode::VerificationMismatch,
-                "an RVE-homogenized card cannot claim Evidence::Measured (must be Evidence::Estimate)",
+                "an offline RVE-homogenized card must be tagged Evidence::Estimate (never Measured or Published)",
             ));
         }
         Refusal::finite("hill_mandel_residual", self.hill_mandel_residual)?;
@@ -489,6 +495,17 @@ mod tests {
         assert_eq!(
             card.validate().unwrap_err().code,
             RefusalCode::VerificationMismatch
+        );
+        card.evidence = Evidence::Published;
+        assert_eq!(
+            card.validate().unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        card.evidence = Evidence::Estimate;
+        card.id = "   ".to_string();
+        assert_eq!(
+            card.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
         );
     }
 

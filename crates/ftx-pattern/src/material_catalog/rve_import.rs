@@ -162,10 +162,10 @@ impl RveKnitCard {
                 "RVE knit card requires a non-empty id",
             ));
         }
-        if self.frankensim_rve_sha256.trim().is_empty() {
+        if !is_hex_sha256(&self.frankensim_rve_sha256) {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
-                "RVE knit card requires a non-empty frankensim_rve_sha256 provenance digest",
+                "RVE knit card requires a 64-character lowercase hexadecimal frankensim_rve_sha256 provenance digest",
             ));
         }
         match self.evidence {
@@ -560,6 +560,14 @@ mod tests {
         assert_eq!(
             bad_hm.to_material().unwrap_err().code,
             RefusalCode::VerificationMismatch
+        );
+
+        // Malformed non-64-hex frankensim_rve_sha256 must refuse fail-closed.
+        let mut bad_sha = sample_estimate_card();
+        bad_sha.frankensim_rve_sha256 = "not-a-sha256".to_string();
+        assert_eq!(
+            bad_sha.to_material().unwrap_err().code,
+            RefusalCode::InvalidDocument
         );
     }
 
