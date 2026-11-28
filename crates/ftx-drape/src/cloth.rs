@@ -36,6 +36,7 @@ mod bending;
 mod knit_hysteresis;
 pub mod lifted_codim;
 pub mod lifted_codim_ipc;
+pub mod local_patch_audit;
 mod membrane_plasticity;
 mod plasticity;
 mod relaxation;
