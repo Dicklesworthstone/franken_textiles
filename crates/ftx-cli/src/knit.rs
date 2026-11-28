@@ -12,6 +12,7 @@
 mod body_draft;
 mod shape;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::knit_shell::{
@@ -2319,19 +2320,87 @@ fn cmd_dye_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
     Ok((result, 0, text))
 }
 
+fn select_dye_yarn_run(
+    doc: &KnitDoc,
+    run_id: Option<u32>,
+) -> Result<&ftx_pattern::knit::YarnRun, Refusal> {
+    if let Some(id) = run_id {
+        return doc
+            .yarn_runs
+            .iter()
+            .find(|run| run.run_id == id)
+            .ok_or_else(|| bad_input(format!("knit document has no yarn run {id}")));
+    }
+    match doc.yarn_runs.as_slice() {
+        [run] => Ok(run),
+        [] => Err(bad_input("dye planning requires an explicit source yarn run")),
+        _ => Err(bad_input(
+            "this garment has multiple independent yarn paths; select one with --yarn-run ID",
+        )),
+    }
+}
+
 fn knit_doc_to_stitch_map(
     doc: &KnitDoc,
+    run_id: Option<u32>,
     force_circular: bool,
     pore_open_fraction: f64,
 ) -> Result<(KnitStitchMap, i32), Refusal> {
     doc.validate()?;
+    Refusal::finite("pore_open_fraction", pore_open_fraction)?;
+    if !(0.0..=0.95).contains(&pore_open_fraction) {
+        return Err(bad_input("pore_open_fraction must be within 0..=0.95"));
+    }
+    let run = select_dye_yarn_run(doc, run_id)?;
+    let selected: Vec<_> = doc
+        .stitches
+        .iter()
+        .filter(|node| {
+            (run.start_course..=run.end_course).contains(&node.course)
+                && node.carrier_ids.contains(&run.carrier_id)
+        })
+        .collect();
+    if selected.is_empty() {
+        return Err(bad_input(format!(
+            "yarn run {} has no stitches for its declared carrier and course range",
+            run.run_id
+        )));
+    }
+    for node in &selected {
+        if node.carrier_ids.len() != 1 || node.yarn_id != run.yarn_id {
+            return Err(Refusal::new(
+                RefusalCode::UnqualifiedProcess,
+                "dye planning requires one unplated yarn identity per selected run",
+            ));
+        }
+        if doc.yarn_runs.iter().any(|other| {
+            other.run_id != run.run_id
+                && other.carrier_id == run.carrier_id
+                && (other.start_course..=other.end_course).contains(&node.course)
+        }) {
+            return Err(bad_input(
+                "overlapping yarn runs assign the same carrier stitch to multiple paths",
+            ));
+        }
+    }
+    if doc.passes.is_empty()
+        && doc
+            .stitches
+            .iter()
+            .any(|node| node.carrier_ids.as_slice() != std::slice::from_ref(&run.carrier_id))
+    {
+        return Err(Refusal::new(
+            RefusalCode::UnqualifiedProcess,
+            "multi-carrier dye planning requires explicit knitting passes to preserve each yarn path",
+        )
+        .repair("retain the drafting program's complete passes or supply a separately scheduled panel"));
+    }
     let mut c_min = u32::MAX;
     let mut c_max = u32::MIN;
     let mut w_min = i32::MAX;
     let mut w_max = i32::MIN;
     let mut front_cells = std::collections::BTreeSet::new();
-    let mut has_tubular_overlap = false;
-    for st in &doc.stitches {
+    for st in &selected {
         c_min = c_min.min(st.course);
         c_max = c_max.max(st.course);
         w_min = w_min.min(st.wale);
@@ -2340,87 +2409,98 @@ fn knit_doc_to_stitch_map(
             front_cells.insert((st.course, st.wale));
         }
     }
-    for st in &doc.stitches {
-        if matches!(st.bed, Bed::Back | Bed::BackSlider)
+    let has_tubular_overlap = selected.iter().any(|st| {
+        matches!(st.bed, Bed::Back | Bed::BackSlider)
             && front_cells.contains(&(st.course, st.wale))
-        {
-            has_tubular_overlap = true;
-            break;
-        }
-    }
-    let courses_raw = c_max.saturating_sub(c_min).saturating_add(1);
+    });
+    let courses = c_max.saturating_sub(c_min).saturating_add(1);
     let wales_i64 = i64::from(w_max) - i64::from(w_min) + 1;
     if wales_i64 <= 0
         || wales_i64 > 2_048
-        || courses_raw > 4_096
-        || (wales_i64 as u64).saturating_mul(u64::from(courses_raw)) > 4_000_000
+        || courses > 4_096
+        || (wales_i64 as u64).saturating_mul(u64::from(courses)) > 4_000_000
     {
         return Err(Refusal::new(
             RefusalCode::BudgetExceeded,
             format!(
-                "knit dye stitch map {wales_i64} wales x {courses_raw} courses exceeds export preview budget (max 2048 wales, 4096 courses, 4000000 cells)"
+                "knit dye stitch map {wales_i64} wales x {courses} courses exceeds export preview budget (max 2048 wales, 4096 courses, 4000000 cells)"
             ),
         ));
     }
-    let courses = courses_raw.max(1);
-    let wales = (wales_i64 as u32).max(1);
-    // Infer circular topology ONLY when both beds occupy the same `(course, wale)` (a real tube),
-    // never on a flat panel with a 1x1 rib hem!
+    let wales = wales_i64 as u32;
+    // Interleaved flat rib is not a tube. Explicit passes remain the authority for
+    // formation order, including half-gauge rib, held shoulders and short rows.
     let is_circular = force_circular || has_tubular_overlap;
     let default_loop_m = (2.6 * doc.gauge.blocked_wale_pitch_mm()) * 0.001;
-
-    let mut ordered: Vec<&ftx_pattern::knit::StitchNode> = doc.stitches.iter().collect();
-    ordered.sort_by_key(|s| {
-        let is_back = matches!(s.bed, Bed::Back | Bed::BackSlider);
-        // Flatbed traverses interleaved front/back rib wales monotonically in one pass per course
-        // (alternating + / - on even/odd courses); circular tubes traverse the front bed ascending
-        // then the back bed descending around the cylinder (matching compile.rs).
-        let rev = if is_circular {
-            is_back
-        } else {
-            (s.course - c_min) % 2 == 1
-        };
-        let w_key = if rev {
-            -i64::from(s.wale)
-        } else {
-            i64::from(s.wale)
-        };
-        let bed_pass = if is_circular { u8::from(is_back) } else { 0 };
-        (s.course, bed_pass, w_key, is_back, s.id)
-    });
-
+    let mut ordered = selected;
+    if doc.passes.is_empty() {
+        let course_order: BTreeMap<_, _> = doc
+            .stitches
+            .iter()
+            .map(|node| node.course)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .enumerate()
+            .map(|(index, course)| (course, index))
+            .collect();
+        ordered.sort_by_key(|node| {
+            let is_back = matches!(node.bed, Bed::Back | Bed::BackSlider);
+            let reverse = if is_circular {
+                is_back
+            } else {
+                course_order[&node.course] % 2 == 1
+            };
+            let wale = if reverse {
+                -i64::from(node.wale)
+            } else {
+                i64::from(node.wale)
+            };
+            let bed_pass = if is_circular { u8::from(is_back) } else { 0 };
+            (node.course, bed_pass, wale, is_back, node.id)
+        });
+    } else {
+        let execution_order: BTreeMap<_, _> = doc
+            .passes
+            .iter()
+            .flat_map(|pass| &pass.stitch_ids)
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        ordered.sort_by_key(|node| execution_order[&node.id]);
+    }
     let mut stitches = Vec::with_capacity(ordered.len());
-    let mut s = 0.0_f64;
-    let clamped_pore = pore_open_fraction.clamp(0.0, 0.95);
-    for st in ordered {
-        let len_m = st
+    let mut arc = 0.0_f64;
+    for node in ordered {
+        let length = node
             .yarn_length_mm
-            .map_or(default_loop_m, |mm| (mm * 0.001).max(1e-4));
-        let s0 = s;
-        let s1 = s + len_m;
-        s = s1;
-        let wale_offset = (i64::from(st.wale) - i64::from(w_min)) as f64;
-        let target_u = ((wale_offset + 0.5) / f64::from(wales)).clamp(0.0, 1.0);
-        let target_v =
-            (1.0 - (f64::from(st.course - c_min) + 0.5) / f64::from(courses)).clamp(0.0, 1.0);
+            .map_or(default_loop_m, |mm| mm * 0.001);
+        if length <= 0.0 {
+            return Err(bad_input(format!(
+                "stitch {} needs a positive yarn length for dye mapping",
+                node.id
+            )));
+        }
+        let start = arc;
+        arc += length;
+        let wale_offset = (i64::from(node.wale) - i64::from(w_min)) as f64;
         stitches.push(StitchArcMapping {
-            course: st.course - c_min,
-            wale: st.wale,
-            s_start_m: s0,
-            s_end_m: s1,
-            target_u,
-            target_v,
-            pore_open_fraction: clamped_pore,
+            course: node.course - c_min,
+            wale: node.wale,
+            s_start_m: start,
+            s_end_m: arc,
+            target_u: (wale_offset + 0.5) / f64::from(wales),
+            target_v: 1.0 - (f64::from(node.course - c_min) + 0.5) / f64::from(courses),
+            pore_open_fraction,
         });
     }
-    let run_id = doc.yarn_runs.first().map_or(0, |r| r.run_id);
+    Refusal::finite("selected run mapped yarn length", arc)?;
     Ok((
         KnitStitchMap {
-            run_id,
+            run_id: run.run_id,
             is_circular,
             courses,
             stitches_per_course: wales,
-            total_yarn_length_m: s,
+            total_yarn_length_m: arc,
             stitches,
         },
         w_min,
@@ -2586,12 +2666,13 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "cells",
             "name",
             "yarn",
+            "yarn-run",
             "out",
         ],
     )?;
     if args.positional.len() != 2 && args.positional.len() != 3 {
         return Err(bad_input(
-            "usage: ftx dye plan [PATTERN.knit.json] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--regime stripes|pooling|fiducial|inline|jacquard] [--knitout PROGRAM.k [--knit-machine ID]]",
+            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--regime stripes|pooling|fiducial|inline|jacquard] [--knitout PROGRAM.k [--knit-machine ID]]",
         ));
     }
     let knit_doc: Option<KnitDoc> = match args.positional.get(2) {
@@ -2604,6 +2685,30 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
         None => None,
     };
+    let yarn_run_id = args
+        .options
+        .get("yarn-run")
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .map_err(|_| bad_input("--yarn-run must be an unsigned run identifier"))
+        })
+        .transpose()?;
+    if yarn_run_id.is_some() && knit_doc.is_none() {
+        return Err(bad_input("--yarn-run requires a source knit document"));
+    }
+    let source_run = knit_doc
+        .as_ref()
+        .map(|doc| select_dye_yarn_run(doc, yarn_run_id))
+        .transpose()?;
+    if let (Some(run), Some(yarn)) = (source_run, args.options.get("yarn"))
+        && yarn != &run.yarn_id
+    {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            "--yarn disagrees with the selected source yarn run",
+        ));
+    }
 
     let machine = resolve_dye_machine(args)?;
     let wearer_age_class = match (args.options.get("age-class"), &knit_doc) {
@@ -2631,6 +2736,14 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .map(String::as_str)
             .unwrap_or("stripes"),
     )?;
+    if regime == DyeingRegime::Regime3InlineDancer
+        && knit_doc.as_ref().is_some_and(|doc| doc.yarn_runs.len() != 1)
+    {
+        return Err(Refusal::new(
+            RefusalCode::UnqualifiedProcess,
+            "inline dyeing requires a single-run knitting intake schedule; a whole multi-run garment cannot stand in for the selected carrier",
+        ));
+    }
     let qual = read_dye_qualification_opt(args)?;
     if let Some(q) = &qual {
         validate_dye_qualification_for_machine(q, &machine)?;
@@ -2692,6 +2805,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let (stitch_map, w_min) = if let Some(doc) = &knit_doc {
         knit_doc_to_stitch_map(
             doc,
+            yarn_run_id,
             args.options.contains_key("circular"),
             pore_open_fraction,
         )?
@@ -2758,12 +2872,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .options
         .get("yarn")
         .cloned()
-        .or_else(|| {
-            knit_doc
-                .as_ref()
-                .and_then(|d| d.yarn_runs.first())
-                .map(|r| r.yarn_id.clone())
-        })
+        .or_else(|| source_run.map(|run| run.yarn_id.clone()))
         .unwrap_or_else(|| "cotton-120tex".to_string());
     let inv_cfg = DyeInverseConfig {
         name: args
@@ -2841,6 +2950,9 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "regime": regime,
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
         "knit_pattern_sha256": knit_pattern_sha256,
+        "source_yarn_run": source_run,
+        "mapped_stitches": stitch_map.stitches.len(),
+        "mapped_stitch_yarn_length_m": stitch_map.total_yarn_length_m,
         "aspect_ratio_stretch_bound": aspect_ratio_stretch_bound,
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
@@ -4222,6 +4334,179 @@ mod tests {
         }
     }
 
+    fn multi_run_dye_doc() -> KnitDoc {
+        use ftx_pattern::knit::{CarrierId, CourseDir, KnitPass};
+
+        let profile = MachineProfile::kniterate_7e();
+        let mut doc = ftx_pattern::knit::draft_calibration_swatch(
+            &profile,
+            "first-yarn",
+            4,
+            2,
+            &[7.0],
+        )
+        .unwrap();
+        let first = doc.yarn_runs[0].clone();
+        let mut second = first.clone();
+        second.run_id = 17;
+        second.carrier_id = CarrierId("2".into());
+        second.yarn_id = "second-yarn".into();
+        let count = doc.stitches.len() as u32;
+        let copies: Vec<_> = doc
+            .stitches
+            .iter()
+            .map(|node| {
+                let mut copy = node.clone();
+                copy.id += count;
+                copy.wale += 20;
+                copy.carrier_ids = vec![second.carrier_id.clone()];
+                copy.yarn_id = second.yarn_id.clone();
+                copy.yarn_length_mm = Some(3.0 + f64::from(copy.id));
+                for parent in &mut copy.parents {
+                    parent.stitch_id += count;
+                }
+                copy
+            })
+            .collect();
+        second.total_yarn_length_m = copies
+            .iter()
+            .map(|node| node.yarn_length_mm.unwrap() * 0.001)
+            .sum();
+        doc.stitches.extend(copies);
+        doc.yarn_runs.push(second);
+        // Complete alternating carriage passes intentionally differ from sorting every
+        // carrier by course parity. The selected second yarn always travels left to right.
+        for course in first.start_course..=first.end_course {
+            for carrier in ["1", "2"] {
+                let mut ids: Vec<_> = doc
+                    .stitches
+                    .iter()
+                    .filter(|node| {
+                        node.course == course && node.carrier_ids[0].as_str() == carrier
+                    })
+                    .map(|node| (node.wale, node.id))
+                    .collect();
+                ids.sort_by_key(|&(wale, _)| wale);
+                let direction = if carrier == "1" {
+                    CourseDir::Minus
+                } else {
+                    CourseDir::Plus
+                };
+                if direction == CourseDir::Minus {
+                    ids.reverse();
+                }
+                doc.passes.push(KnitPass {
+                    direction,
+                    stitch_ids: ids.into_iter().map(|(_, id)| id).collect(),
+                });
+            }
+        }
+        doc.validate().unwrap();
+        doc
+    }
+
+    #[test]
+    fn dye_mapping_selects_independent_runs_and_preserves_explicit_pass_order() {
+        let mut doc = multi_run_dye_doc();
+        assert!(knit_doc_to_stitch_map(&doc, None, false, 0.05).is_err());
+        assert!(knit_doc_to_stitch_map(&doc, Some(999), false, 0.05).is_err());
+        let (map, minimum_wale) =
+            knit_doc_to_stitch_map(&doc, Some(17), false, 0.05).unwrap();
+        assert_eq!(map.run_id, 17);
+        assert_eq!(map.stitches.len() * 2, doc.stitches.len());
+        assert!(minimum_wale >= 20);
+        let expected: Vec<_> = doc
+            .passes
+            .iter()
+            .flat_map(|pass| &pass.stitch_ids)
+            .filter_map(|id| {
+                doc.stitches.iter().find(|node| {
+                    node.id == *id && node.carrier_ids[0].as_str() == "2"
+                })
+            })
+            .collect();
+        let mut arc = 0.0;
+        for (mapped, source) in map.stitches.iter().zip(expected) {
+            assert_eq!(mapped.wale, source.wale);
+            assert_eq!(mapped.s_start_m, arc);
+            arc += source.yarn_length_mm.unwrap() * 0.001;
+            assert_eq!(mapped.s_end_m, arc);
+        }
+        assert_eq!(map.total_yarn_length_m, arc);
+        let mut ambiguous = doc.clone();
+        let mut overlapping = ambiguous.yarn_runs[1].clone();
+        overlapping.run_id = 18;
+        ambiguous.yarn_runs.push(overlapping);
+        assert!(knit_doc_to_stitch_map(&ambiguous, Some(17), false, 0.05).is_err());
+        let mut zero_length = doc.clone();
+        zero_length
+            .stitches
+            .iter_mut()
+            .find(|node| node.carrier_ids[0].as_str() == "2")
+            .unwrap()
+            .yarn_length_mm = Some(0.0);
+        assert!(knit_doc_to_stitch_map(&zero_length, Some(17), false, 0.05).is_err());
+        assert!(knit_doc_to_stitch_map(&doc, Some(17), false, 0.96).is_err());
+        doc.passes.clear();
+        assert_eq!(
+            knit_doc_to_stitch_map(&doc, Some(17), false, 0.05)
+                .unwrap_err()
+                .code,
+            RefusalCode::UnqualifiedProcess
+        );
+    }
+
+    #[test]
+    fn dye_plan_selected_run_is_bound_and_refusals_leave_no_output() {
+        let root = fresh_dir("dye-runs");
+        let doc = multi_run_dye_doc();
+        let input = root.join("source.json");
+        std::fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
+        for (label, extra) in [
+            ("ambiguous", Vec::<&str>::new()),
+            ("missing", vec!["--yarn-run", "999"]),
+            ("changed-yarn", vec!["--yarn-run", "17", "--yarn", "unrelated-yarn"]),
+            ("wrong-intake", vec!["--yarn-run", "17", "--regime", "inline"]),
+        ] {
+            let output = root.join(label);
+            let mut argv = vec![
+                "dye".to_string(),
+                "plan".to_string(),
+                input.display().to_string(),
+                "--out".to_string(),
+                output.display().to_string(),
+            ];
+            argv.extend(extra.into_iter().map(String::from));
+            assert!(cmd_dye(&parse(&argv).unwrap()).is_err());
+            assert!(!output.exists());
+        }
+        let output = root.join("selected");
+        let argv = [
+            "dye".to_string(),
+            "plan".to_string(),
+            input.display().to_string(),
+            "--yarn-run".to_string(),
+            "17".to_string(),
+            "--max-iters".to_string(),
+            "1".to_string(),
+            "--cells".to_string(),
+            "8".to_string(),
+            "--out".to_string(),
+            output.display().to_string(),
+        ];
+        let (result, code, _) = cmd_dye(&parse(&argv).unwrap()).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(result["source_yarn_run"]["run_id"], 17);
+        assert_eq!(result["source_yarn_run"]["yarn_id"], "second-yarn");
+        assert_eq!(result["mapped_stitches"], doc.stitches.len() / 2);
+        let program: Value = serde_json::from_slice(
+            &std::fs::read(output.join("dye_program.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(program["yarn_id"], "second-yarn");
+        assert_eq!(program["run_id"], 17);
+    }
+
     #[test]
     fn dye_stitch_map_preserves_flat_rib_parity_and_drape_receipt_binding() {
         let profile = MachineProfile::kniterate_7e();
@@ -4254,7 +4539,7 @@ mod tests {
             &profile,
         )
         .unwrap();
-        let (panel_map, _) = knit_doc_to_stitch_map(&panel, false, 0.05).unwrap();
+        let (panel_map, _) = knit_doc_to_stitch_map(&panel, None, false, 0.05).unwrap();
         assert!(
             !panel_map.is_circular,
             "flat panel with 1x1 rib hem must stay flatbed boustrophedon"
@@ -4289,7 +4574,7 @@ mod tests {
             &profile,
         )
         .unwrap();
-        let (tube_map, _) = knit_doc_to_stitch_map(&tube, false, 0.05).unwrap();
+        let (tube_map, _) = knit_doc_to_stitch_map(&tube, None, false, 0.05).unwrap();
         assert!(tube_map.is_circular);
         let c0: Vec<i32> = tube_map
             .stitches

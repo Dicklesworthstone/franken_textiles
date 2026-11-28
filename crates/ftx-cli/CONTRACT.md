@@ -706,3 +706,16 @@ Kirchhoff–Love Rung-1 6-DOF Cosserat yarn-network zoom (`audit_flagged_patch`)
 knit drape, writing `patch_audit_rung1.json` and embedding `patch_audit_rung1` in `sim_report.json`
 and `--json` without altering default drapes. Both surfaces emit `hardware_execution_authorized: false`,
 `physical_knitting_validated: false`, and `fit_claimed: false`.
+
+## Source-bound yarn dye planning
+
+`ftx dye plan PATTERN.knit.json --yarn-run ID` selects one independent source yarn
+path. A single declared run may omit the selector; multiple runs require it.
+Only that run's carrier and course interval enter the dye map, and explicit knit
+passes determine feed order. Overlapping run ownership, plating, mismatched yarn
+identities, zero stitch lengths and unavailable multi-carrier schedules refuse.
+A whole multi-run Knitout timeline cannot qualify a selected inline dye feed.
+The result retains the selected source run and separately reports modeled stitch
+yarn consumption; undeclared leaders, inter-stitch travel and tail allocation are
+not inferred. Gauge-based lengths remain estimates, and no physical dyeing or
+hardware authorization follows from successful software planning.
