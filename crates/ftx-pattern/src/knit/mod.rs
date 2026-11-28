@@ -16,6 +16,7 @@ pub mod lifted_tangle;
 pub mod profile;
 pub mod receipts;
 pub mod shaping;
+pub mod trousers;
 pub mod vm;
 
 pub use autoknit::{AutoKnitConfig, AutoKnitCourse, AutoKnitReport, draft_autoknit_from_shell};
@@ -38,6 +39,10 @@ pub use garment::{
     AssemblySeam, GarmentEdge, GarmentEdgeKind, GarmentOpening, PulloverPiece, PulloverPieceRole,
     SEAMED_PULLOVER_SCHEMA, SeamJoinGroup, SeamedPulloverDraft, SeamedPulloverSpec,
     draft_seamed_pullover,
+};
+pub use trousers::{
+    BodyTrousersDraft, BodyTrousersReport, BodyTrousersSpec, BranchedTrousersSpec,
+    TROUSERS_BODY_MEASUREMENTS, draft_branched_trousers, draft_trousers_from_body,
 };
 pub use vm::{
     KnitSafetyContext, RackingStrainReport, RackingStrainSpec, VBedVmReport,

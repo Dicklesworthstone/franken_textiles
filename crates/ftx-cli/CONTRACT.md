@@ -1,5 +1,14 @@
 # ftx-cli contract
 
+**Measured connected trousers.** `ftx knit measured --input DESIGN.json
+--measurements MEASUREMENTS.json --out NEW_DIR` accepts `garment: "trousers"`.
+The shared design consumes exactly waist, hip, thigh and ankle girths, their
+explicit signed ease, two leg carriers and three authored garment lengths.
+The output retains both source yarn runs, the real crotch join and exact
+stitch/course quantization residuals. Trouser and closed-ankle-cuff measurement
+readiness accompany the source evidence; neither a successful draft nor an
+accepted model establishes passage, stretch under load or physical fit.
+
 `ftx inspect-pixel ROUND_DIR --view VIEW --pixel X,Y --json` casts the saved still's ray through
 the body and garment endpoint. Pixels are zero-based from the original PNG's upper left. A cloth
 hit names the physical instance, authored piece, nearest sampled boundary in posed 3D, its distance

@@ -100,15 +100,21 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
     let readiness_options = ftx_measure::ReadinessOptions {
         use_priors: input.use_priors,
         closed_cuff: true,
+        cuff_level: "ankle",
         ..Default::default()
     };
-    let readiness = if input.garment_name() == "beanie" {
-        json!({"hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?})
-    } else {
-        json!({
+    let readiness = match input.garment_name() {
+        "beanie" => json!({
+            "hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?,
+        }),
+        "trousers" => json!({
+            "trousers":ftx_measure::readiness(&original,"trousers",&readiness_options,as_of)?,
+            "closed_ankle_cuff":ftx_measure::readiness(&original,"full_trousers_gathered",&readiness_options,as_of)?,
+        }),
+        _ => json!({
             "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
             "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
-        })
+        }),
     };
     let mut body_fit_text = None;
     let ((mut doc, sizing), mut source) = if args.options.contains_key("body-fit") {

@@ -1,5 +1,13 @@
 # ftx-wasm
 
+**Measured connected trousers.** `knit_body_json` shares the native
+`garment: "trousers"` design, body-source admission and bounded two-leg compiler
+path. Original source documents, exact girth/length residuals, both independent
+yarn runs, trouser readiness and closed-ankle-cuff readiness remain in the download.
+Model values retain `MODEL_FIT`; garment lengths remain explicit design inputs.
+The workbench's measured route accepts this design locally. Branched trousers
+still require a dedicated drape surface and placement.
+
 **Continuous baked-body posing.** A live session splits an arm move at every crossed
 baked sample of either arm. Each resulting body-vertex chord is the same piecewise
 path displayed by the posing room; crossing a sample no longer shortcuts that path.

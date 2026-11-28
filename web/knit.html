@@ -246,13 +246,13 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="exportSection">
   <h2>4. Draft &amp; Export a Knit Garment</h2>
-  <p>Verify a saved knit pattern, draft a pullover or beanie from body measurements and explicit ease, or shape a sleeve or tube from an extracted 3D shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
+  <p>Verify a saved knit pattern, draft a pullover, beanie or trousers from body measurements and explicit ease, or shape a sleeve or tube from an extracted 3D shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
   <p>Download the complete program, charts, source inputs, residuals and certificate as a ZIP. Kniterate exports include KCode when the program is representable; otherwise the result explains the conversion refusal. Export does not authorize hardware execution or establish physical knitting or fit validation.</p>
   <div class="row">
     <label>Starting Point
       <select id="exportKind">
         <option value="saved">Saved knit pattern</option>
-        <option value="measured">Body measurements → pullover or beanie</option>
+        <option value="measured">Body measurements → pullover, beanie or trousers</option>
         <option value="shape">3D sleeve or tube shell → shaped knitting</option>
       </select>
     </label>
@@ -295,7 +295,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </div>
   </div>
   <div id="exportMeasuredInputs" hidden>
-    <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Set <code>garment: "beanie"</code> to use head circumference, a ribbed brim and a shaped crown with permanent sewn finishing. The default pullover uses chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
+    <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Set <code>garment: "beanie"</code> to use head circumference, a ribbed brim and a shaped crown with permanent sewn finishing. Set <code>garment: "trousers"</code> to use waist, hip, thigh and ankle girths with signed ease, two leg carriers, and explicit leg, crotch-to-hip and hip-to-waist lengths. This bounded design joins two connected legs, then narrows through hip and waist stations; it uses symmetric legs. The default pullover uses chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
     <div class="row">
       <label>Garment Design JSON <input id="exportBodyDesign" type="file" accept=".json,application/json"></label>
       <label>Measurements JSON <input id="exportMeasurements" type="file" accept=".json,application/json"></label>
@@ -316,7 +316,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 <section id="drapeSection">
   <h2>5. Drape Knitting on a Body</h2>
   <p>Simulate a saved knit pattern using its stitch topology, relaxed gauge and an explicitly selected material. Choose your local body model and original measurements; an accepted body report reuses that exact shape. The material selection must supply the required membrane, mass and contact properties, with explicit permission for any estimates.</p>
-  <p>This drape route currently places supported panels and torso tubes. Branched pullovers, beanies, unplaced shell tubes, cables and short-row surfaces require additional placement or surface support and will be refused.</p>
+  <p>This drape route currently places supported panels and torso tubes. Branched pullovers and trousers, beanies, unplaced shell tubes, cables and short-row surfaces require additional placement or surface support and will be refused.</p>
   <div class="row">
     <label>Knit Pattern JSON <input id="drapePattern" type="file" accept=".json,application/json"></label>
     <label>Material Selection JSON <input id="drapeMaterial" type="file" accept=".json,application/json"></label>

@@ -1,7 +1,7 @@
 //! Shared body-interface sizing and dispatch for measured knitting garments.
 //!
-//! Only four equivalent girths come from the body. Underarm lengths and yoke depth remain
-//! explicit garment design choices: a shoulder-to-wrist tape is not an underarm sleeve length.
+//! Each garment consumes only its declared equivalent body girths. Construction lengths
+//! remain explicit design choices; non-equivalent body tapes are never substituted.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::BodyMeasure;
 
 use super::beanie::{BEANIE_BODY_MEASUREMENTS, BodyBeanieSpec, draft_beanie_from_body};
+use super::trousers::{BodyTrousersSpec, TROUSERS_BODY_MEASUREMENTS, draft_trousers_from_body};
 use super::{
     BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, MachineProfile, RaglanPulloverSpec,
     WearerAgeClass, draft_branched_raglan_pullover,
@@ -52,6 +53,7 @@ enum BodyKnitGarment {
     #[default]
     Pullover,
     Beanie,
+    Trousers,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -69,6 +71,7 @@ struct BodyKnitInputFile {
 enum BodyKnitDesign {
     Pullover(BodyPulloverSpec),
     Beanie(BodyBeanieSpec),
+    Trousers(BodyTrousersSpec),
 }
 
 impl TryFrom<BodyKnitInputFile> for BodyKnitInput {
@@ -81,6 +84,9 @@ impl TryFrom<BodyKnitInputFile> for BodyKnitInput {
             }
             BodyKnitGarment::Beanie => {
                 BodyKnitDesign::Beanie(serde_json::from_value(input.design)?)
+            }
+            BodyKnitGarment::Trousers => {
+                BodyKnitDesign::Trousers(serde_json::from_value(input.design)?)
             }
         };
         Ok(Self {
@@ -108,6 +114,7 @@ impl BodyKnitInput {
         match &self.design {
             BodyKnitDesign::Pullover(_) => "pullover",
             BodyKnitDesign::Beanie(_) => "beanie",
+            BodyKnitDesign::Trousers(_) => "trousers",
         }
     }
 
@@ -117,6 +124,7 @@ impl BodyKnitInput {
         match &self.design {
             BodyKnitDesign::Pullover(_) => &PULLOVER_BODY_MEASUREMENTS,
             BodyKnitDesign::Beanie(_) => &BEANIE_BODY_MEASUREMENTS,
+            BodyKnitDesign::Trousers(_) => &TROUSERS_BODY_MEASUREMENTS,
         }
     }
 
@@ -128,6 +136,7 @@ impl BodyKnitInput {
         match &self.design {
             BodyKnitDesign::Pullover(design) => design.check_wearer_age(age_months),
             BodyKnitDesign::Beanie(design) => design.check_wearer_age(age_months),
+            BodyKnitDesign::Trousers(design) => design.check_wearer_age(age_months),
         }
     }
 
@@ -148,6 +157,10 @@ impl BodyKnitInput {
             }
             BodyKnitDesign::Beanie(design) => {
                 let draft = draft_beanie_from_body(body, basis, design, &self.gauge, profile)?;
+                (draft.doc, serde_json::to_value(draft.report))
+            }
+            BodyKnitDesign::Trousers(design) => {
+                let draft = draft_trousers_from_body(body, basis, design, &self.gauge, profile)?;
                 (draft.doc, serde_json::to_value(draft.report))
             }
         };

@@ -219,6 +219,112 @@ fn measured_beanie_reaches_native_and_portable_artifacts_with_only_head_evidence
 }
 
 #[test]
+fn measured_trousers_share_native_portable_sources_and_exact_connected_garment() {
+    let dir = setup();
+    let mut design = input();
+    design["garment"] = json!("trousers");
+    design["design"] = json!({
+        "name":"synthetic-measured-trousers","wearer_age_class":"adult",
+        "waist_ease_mm":0.0,"hip_ease_mm":0.0,"thigh_ease_mm":0.0,"ankle_ease_mm":0.0,
+        "leg_length_below_crotch_mm":80.0,"crotch_to_hip_mm":40.0,"hip_to_waist_mm":40.0,
+        "cuff_rib_courses":2,"waist_rib_courses":2,"cam_setting":13.0,
+        "yarn_id":"synthetic-yarn","left_leg_carrier":"1","right_leg_carrier":"2"
+    });
+    let records: Vec<_> = [
+        ("waist", 160.0),
+        ("hip", 200.0),
+        ("thigh", 120.0),
+        ("ankle", 80.0),
+    ]
+    .into_iter()
+    .map(|(name, value)| {
+        ftx_measure::make_record(
+            name,
+            value,
+            1.0,
+            "MEASURED_TAPE",
+            "synthetic numerical test only",
+            None,
+            "",
+        )
+        .unwrap()
+    })
+    .collect();
+    let evidence = json!({
+        "schema":"fabric-measurements/1","wearer":{},"records":records,
+        "fused":{"waist":{"value_mm":999.0}}
+    });
+    let design_text = text(&design);
+    let evidence_text = text(&evidence);
+    std::fs::write(dir.join("design.json"), &design_text).unwrap();
+    std::fs::write(dir.join("measurements.json"), &evidence_text).unwrap();
+    let native = run(&dir, "trousers", false, 0);
+    let request =
+        json!({"input_json":design_text,"measurements_json":evidence_text,"created":CREATED});
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit_body::knit_body_json(&request.to_string(), &[]).unwrap(),
+    )
+    .unwrap();
+    check_artifacts(&dir.join("trousers"), &native, &portable);
+    assert_eq!(native["result"]["garment"], "trousers");
+    assert_eq!(portable["garment"], "trousers");
+    for (dimension, expected) in [
+        ("waist_girth_mm", 160.0),
+        ("hip_girth_mm", 200.0),
+        ("thigh_girth_mm", 120.0),
+        ("cuff_girth_mm", 80.0),
+    ] {
+        let report = &portable["drafting"]["dimensions"][dimension];
+        assert_eq!(report["body_value_mm"], expected);
+        assert_eq!(report["actual_mm"], expected);
+        assert_eq!(report["residual_mm"], 0.0);
+        assert_eq!(report["basis"], "FUSED_MEASUREMENTS");
+    }
+    assert_eq!(portable["drafting"]["crotch_join_girth_mm"], 230.0);
+    assert_eq!(portable["drafting"]["total_length_with_waist_rib_mm"], 168.0);
+    assert_eq!(portable["drafting"]["bind_off_height_mm"], 4.0);
+    assert_eq!(
+        portable["body_source"]["body_values"]["ankle"]["readiness"]["status"],
+        "OK"
+    );
+    assert_eq!(
+        portable["body_source"]["measurement_readiness"]["closed_ankle_cuff"]["status"],
+        "NOT_READY"
+    );
+    let doc: ftx_pattern::knit::KnitDoc =
+        serde_json::from_str(portable["pattern_json"].as_str().unwrap()).unwrap();
+    assert_eq!(doc.yarn_runs.len(), 2);
+    let instructions = std::fs::read_to_string(dir.join("trousers/instructions.txt")).unwrap();
+    for phrase in ["left-leg carrier 1", "crotch join at course 21", "hip at course 30"] {
+        assert!(instructions.contains(phrase), "{phrase}");
+    }
+    assert!(doc.stitches.iter().any(|node| node.split_to.is_some()));
+    assert!(doc.stitches.iter().all(|node| {
+        node.kind != ftx_pattern::knit::LoopKind::CastOn || node.course == 0
+    }));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("trousers/input.source.json")).unwrap(),
+        design_text
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("trousers/measurements.source.json")).unwrap(),
+        evidence_text
+    );
+
+    let mut missing = evidence;
+    missing["records"].as_array_mut().unwrap().pop();
+    std::fs::write(dir.join("measurements.json"), text(&missing)).unwrap();
+    let refused = run(&dir, "missing-ankle", false, 3);
+    assert!(refused["refusal"]["message"].as_str().unwrap().contains("ankle"));
+    assert!(!dir.join("missing-ankle").exists());
+    std::fs::write(dir.join("measurements.json"), &evidence_text).unwrap();
+    design["design"]["hip_ease_mm"] = json!(200.0);
+    std::fs::write(dir.join("design.json"), text(&design)).unwrap();
+    run(&dir, "unsupported-hip-expansion", false, 3);
+    assert!(!dir.join("unsupported-hip-expansion").exists());
+}
+
+#[test]
 fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_readiness() {
     let dir = setup();
     let bytes = model_bytes_with_locals(true, &[SHAPE]);

@@ -46,7 +46,7 @@ fn json_bytes(value: &Value) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// Draft and export a pullover or beanie from measurement or accepted-model girths.
+/// Draft and export a pullover, beanie or trousers from measurement or accepted-model girths.
 /// Empty model bytes select original measurement evidence. A supplied model and accepted report
 /// must be paired; their ordinary source-bound authority is reused without a new tape fit.
 ///
@@ -124,15 +124,21 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
     let readiness_options = ftx_measure::ReadinessOptions {
         use_priors: input.use_priors,
         closed_cuff: true,
+        cuff_level: "ankle",
         ..Default::default()
     };
-    let readiness = if input.garment_name() == "beanie" {
-        json!({"hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?})
-    } else {
-        json!({
+    let readiness = match input.garment_name() {
+        "beanie" => json!({
+            "hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?,
+        }),
+        "trousers" => json!({
+            "trousers":ftx_measure::readiness(&original,"trousers",&readiness_options,as_of)?,
+            "closed_ankle_cuff":ftx_measure::readiness(&original,"full_trousers_gathered",&readiness_options,as_of)?,
+        }),
+        _ => json!({
             "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
             "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
-        })
+        }),
     };
     let ((mut doc, sizing), mut source) = if let Some(report) = &req.body_fit_json {
         let model_sha256 = sha256_hex(model_bytes);

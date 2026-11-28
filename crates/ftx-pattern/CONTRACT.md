@@ -563,6 +563,21 @@ acyclic DAG and a mechanical extraction boundary).
   splits, arbitrary cable beds/permutations and arbitrary mesh-to-branched-garment synthesis refuse. Single-bed rib requests refuse without changing the
   requested rib count. The independently added four-piece seamed pullover remains separate from
   the three-branch machine schedule.
+- Measured trousers use the shared native/portable `BodyKnitInput` selector `garment: "trousers"`.
+  Only canonical waist/hip/thigh/ankle girths plus explicit signed ease determine circumference;
+  cuff-to-crotch, crotch-to-hip and hip-to-waist lengths remain authored garment dimensions.
+  Two distinct carriers form independent half-gauge leg tubes. Plain-round split increases
+  preserve old parent identities at the new edges; only the initial cuffs cast on. One plain
+  round after cuff rib and at most one new logical wale per edge/round are mandatory.
+  One same-bed parent pair on each bed joins the crotch, leaving exactly `2*thigh_count-2`
+  stitches before bounded narrowing through independently quantized hip and waist stations.
+  Every decrease consumes all removed loops; the continuous waist chain binds off the final
+  opening. Missing carriers/back bed, total half-gauge width, unsupported hip expansion,
+  insufficient shaping depth/hook capacity and the 5000-course/1000000-stitch budget refuse.
+  Exact source basis, uncertainties, requested/actual dimensions and residuals survive in
+  the sizing report. Cuff rib is inside leg length; waist rib and the terminal bind-off have
+  separately stated added heights. No crotch gusset, asymmetric seat rise, elastic insert,
+  drawstring, anatomical-shell-to-branched AutoKnit, physical knitability or fit is inferred.
 - No-claim boundary: discrete VM verification and parametric/autoknit shaping establish software kinematics
   and declared constraint checks only — never physical knitability, yarn-lot equivalence, unattended machine
   safety, or real-body fit.
