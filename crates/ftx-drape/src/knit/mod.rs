@@ -9,6 +9,7 @@
 
 pub mod constitutive;
 pub mod drape;
+pub mod local_patch_audit;
 pub mod poincloux;
 pub mod poincloux_measured;
 pub mod surface;
@@ -21,6 +22,10 @@ pub use constitutive::{
 pub use drape::{
     KnitDrapeOptions, KnitDrapeResult, KnitPatchAuditReport, audit_solver_knit_patch,
     drape_knit_doc,
+};
+pub use local_patch_audit::{
+    Rung1PatchAuditResult, Rung1PatchAuditSpec, audit_flagged_knit_patch_rung1,
+    parse_rve_homogenized_knit_card_json,
 };
 pub use poincloux::{
     KnitPriorCalibrationResult, LocalAuditPatchInput, LocalAuditPatchResult, PoinclouxParams,
