@@ -150,8 +150,15 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Short-Row Pairs per Shoulder
       <input id="panelShoulderPairs" type="number" min="0" max="30" step="1" value="0">
     </label>
+    <label>Swatch qualification (optional)
+      <input id="panelQualification" type="file" accept=".json,application/json">
+    </label>
+    <label>Source material SHA-256 for swatch
+      <input id="panelMaterialSha256" type="text" spellcheck="false">
+    </label>
     <button id="runPanel" class="primary" type="button" disabled>Draft &amp; Chart Panel</button>
   </div>
+  <p>Choose a washed swatch qualification and its material digest to size the panel with that lot’s stitch count, row count, thickness, and cam setting. The draft records the swatch used for subsequent export. With both fields empty, preview gauge is 22 stitches and 30 rows per 100 mm.</p>
   <div id="panelOut" hidden>
     <p id="panelSummary"></p>
     <div id="panelDownloads" class="downloads"></div>

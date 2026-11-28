@@ -288,12 +288,19 @@ function renderPanel(res) {
   if (typeof res.pattern_json !== "string") {
     throw new Error("This engine omitted the saved pattern. Rebuild and reload the current WASM bundle.");
   }
+  if ((res.cert || res.metadata?.qualification_sha256) && (
+    !res.metadata?.qualification_sha256 || res.cert?.qualification_sha256 !== res.metadata.qualification_sha256 ||
+    res.cert?.hardware_execution_authorized !== false || res.cert?.physical_knitting_validated !== false
+  )) {
+    throw new Error("The panel certificate does not match its retained swatch qualification.");
+  }
   renderSvg(document.getElementById("panelSvgBox"), res.chart_svg);
   if (dl) {
     makeDownload(dl, "panel.knit.json", res.pattern_json, "application/json");
     makeDownload(dl, "panel_chart.svg", res.chart_svg, "image/svg+xml");
     makeDownload(dl, "panel_instructions.txt", res.instructions_text, "text/plain");
     makeDownload(dl, "panel_metadata.json", JSON.stringify(res.metadata, null, 2), "application/json");
+    if (res.cert) makeDownload(dl, "panel_cert.json", JSON.stringify(res.cert, null, 2), "application/json");
   }
   const construction = res.metadata?.neckline_construction === "held_center_tuck_anchored_shoulders"
     ? "a panel with tuck-anchored shoulder short rows and held center neckline loops; manual finishing required"
@@ -303,8 +310,11 @@ function renderPanel(res) {
   const shaping = res.metadata?.increase_construction === "connected_split_increases"
     ? ` · ${res.metadata.connected_split_count} connected split increases`
     : "";
+  const swatch = res.metadata?.qualification_sha256
+    ? ` · swatch lot ${res.metadata.yarn_lot_id} · machine program verified for this qualification`
+    : "";
   document.getElementById("panelSummary").textContent =
-    `Drafted ${res.stitch_count} stitches for ${construction}${shaping} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
+    `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
   document.getElementById("panelPre").textContent =
     JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
   out.hidden = false;
@@ -548,6 +558,7 @@ function renderDye(res, targetPixels, targetW, targetH) {
 function failEngine(message) {
   engineReady = false;
   pendingDrapeRequests.clear();
+  invalidatePanel();
   invalidatePullover();
   invalidateExport();
   invalidateDrape();
@@ -677,7 +688,7 @@ runSwatchBtn.addEventListener("click", () => {
   });
 });
 
-runPanelBtn.addEventListener("click", () => {
+runPanelBtn.addEventListener("click", async () => {
   clearError();
   invalidatePanel();
   const request = latestRequestByKind.panel;
@@ -726,12 +737,32 @@ runPanelBtn.addEventListener("click", () => {
   }
   const armholeDepth = Math.min(95, Math.max(10, Math.round(length * 0.31)));
   const armholeInset = Math.min(36, Math.max(0, Math.round(chest * 0.13)));
-  statusEl.textContent = "Drafting measured shaped panel…";
-  worker.postMessage({
-    type: "panel",
-    request,
-    payload: {
+  let source;
+  try {
+    const file = document.getElementById("panelQualification").files[0];
+    const digest = document.getElementById("panelMaterialSha256").value.trim();
+    if (file || digest) {
+      if (!file || !/^[0-9a-fA-F]{64}$/.test(digest)) {
+        throw new Error("Select the swatch file and supply its independent 64-character source material SHA-256.");
+      }
+      if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) {
+        throw new Error("Swatch qualification must be a nonempty JSON file within 4 MiB.");
+      }
+      const qualificationJson = await file.text();
+      if (request !== latestRequestByKind.panel || !engineReady) return;
+      source = { swatch: { qualification_json: qualificationJson, material_sha256: digest } };
+    } else {
+      source = { gauge: {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: defaults.needle_pitch_mm,
+        yarn_tex: defaults.yarn_tex,
+        relaxed_after_wash: false,
+      } };
+    }
+    const payload = {
       machine,
+      ...source,
       shoulder_short_row_pairs: shoulderPairs,
       ...(connectedIncreases ? { connected_increases: true } : {}),
       panel: {
@@ -750,20 +781,25 @@ runPanelBtn.addEventListener("click", () => {
         carrier_id: defaults.carrier_id,
         has_hood_or_neck_drawstring: false,
       },
-      gauge: {
-        wales_per_100mm: 22.0,
-        courses_per_100mm: 30.0,
-        needle_pitch_mm: defaults.needle_pitch_mm,
-        yarn_tex: defaults.yarn_tex,
-        relaxed_after_wash: false,
-      },
-    },
-  });
+    };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("The encoded panel request exceeds the 4 MiB budget.");
+    }
+    statusEl.textContent = "Drafting shaped panel…";
+    worker.postMessage({ type: "panel", request, payload });
+  } catch (err) {
+    if (request !== latestRequestByKind.panel) return;
+    statusEl.textContent = "Panel draft refused.";
+    showError(String(err?.message || err));
+  }
 });
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
-  "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases"]) {
-  document.getElementById(id).addEventListener("input", invalidatePanel);
+  "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
+  "panelQualification", "panelMaterialSha256"]) {
+  const control = document.getElementById(id);
+  control.addEventListener("input", invalidatePanel);
+  control.addEventListener("change", invalidatePanel);
 }
 
 runPulloverBtn.addEventListener("click", async () => {

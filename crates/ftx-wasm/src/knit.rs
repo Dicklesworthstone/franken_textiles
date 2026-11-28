@@ -53,6 +53,16 @@ pub struct KnitSwatchRequest {
     pub created: String,
 }
 
+/// Swatch-backed alternative to an authored preview gauge.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelSwatch {
+    /// Original qualification JSON text; its gauge, cam setting and lot drive the draft.
+    pub qualification_json: String,
+    /// Independently selected material digest to check against the qualification.
+    pub material_sha256: String,
+}
+
 /// Request payload for [`knit_panel_preview_json`].
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -64,8 +74,10 @@ pub struct KnitPanelPreviewRequest {
     /// Use connected split increases on widening edges of a double-bed panel.
     #[serde(default)]
     pub connected_increases: bool,
-    /// Gauge specification.
-    pub gauge: GaugeSpec,
+    /// Authored preview gauge. Supply exactly one of `gauge` and `swatch`.
+    pub gauge: Option<GaugeSpec>,
+    /// Draft using the selected swatch and retain its identity for later machine export.
+    pub swatch: Option<PanelSwatch>,
     /// Optional tuck-and-return shoulder wedges inside the requested neck depth.
     #[serde(default)]
     pub shoulder_short_row_pairs: u32,
@@ -323,26 +335,66 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
     let req: KnitPanelPreviewRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let profile = resolve_knit_machine(&req.machine)?;
-    let doc = if req.connected_increases {
+    let mut panel = req.panel;
+    let (gauge, evidence) = match (req.gauge, req.swatch) {
+        (Some(gauge), None) => (gauge, None),
+        (None, Some(source)) => {
+            let material = source.material_sha256;
+            if material.len() != 64 || !material.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(Refusal::new(
+                    RefusalCode::UnqualifiedProcess,
+                    "swatch-backed drafting requires an independently selected material SHA-256",
+                ));
+            }
+            let q: KnitSwatchQualification = serde_json::from_str(&source.qualification_json)
+                .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+            q.validate_for_production(&material, &profile.canonical_sha256()?)?;
+            panel.cam_setting = q.cam_stitch_setting;
+            panel.yarn_id.clone_from(&q.yarn_lot_id);
+            let gauge = GaugeSpec {
+                wales_per_100mm: q.wales_per_100mm,
+                courses_per_100mm: q.courses_per_100mm,
+                needle_pitch_mm: profile.needle_pitch_mm,
+                thickness_mm: Some(q.thickness_mm),
+                yarn_tex: None,
+                relaxed_after_wash: q.was_washed_and_blocked,
+            };
+            (gauge, Some((material, q)))
+        }
+        _ => {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "panel drafting requires exactly one gauge source: gauge or swatch",
+            ));
+        }
+    };
+    let mut doc = if req.connected_increases {
         if req.shoulder_short_row_pairs != 0 {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
                 "connected increases require a panel without shoulder short-row pairs",
             ));
         }
-        draft_connected_panel(&req.panel, &req.gauge, &profile)?
+        draft_connected_panel(&panel, &gauge, &profile)?
     } else {
-        draft_short_row_neckline_panel(
-            &req.panel,
-            &req.gauge,
-            &profile,
-            req.shoulder_short_row_pairs,
-        )?
+        draft_short_row_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
+    };
+    let cert = if let Some((material, q)) = evidence {
+        doc.metadata
+            .insert("material_sha256".into(), material.clone());
+        doc.metadata
+            .insert("yarn_lot_id".into(), q.yarn_lot_id.clone());
+        doc.metadata
+            .insert("qualification_sha256".into(), q.canonical_sha256()?);
+        Some(compile_knit_doc(&doc, &profile, Some(&q), Some(&material), None)?.cert)
+    } else {
+        None
     };
     let hand = export_hand_knit_document(&doc, &req.created)?;
     let svg_checks = check_hand_knit_svg(&hand.svg_text, "panel.svg");
     let payload = json!({
         "doc_sha256": doc.canonical_sha256()?,
+        "cert": cert,
         "pattern_json": serde_json::to_string_pretty(&doc)
             .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
         "stitch_count": doc.stitches.len(),
@@ -899,6 +951,90 @@ mod tests {
     }
 
     #[test]
+    fn swatch_sized_panel_replays_through_saved_export() {
+        use ftx_pattern::materials::Evidence;
+
+        let profile = MachineProfile::kniterate_7e();
+        let material = "a".repeat(64);
+        let mut q = export_calibration_swatch_kit(&profile, "test-lot", &material, 8, 4, &[7.0])
+            .unwrap()
+            .qualification_template;
+        let mut request = json!({
+            "machine": "kniterate-7e",
+            "panel": {
+                "name": "swatch-panel", "wearer_age_class": "adult",
+                "hem_width_mm": 60.0, "chest_width_mm": 60.0, "length_mm": 50.0,
+                "armhole_depth_mm": 10.0, "armhole_inset_total_mm": 0.0,
+                "neck_width_mm": 0.0, "neck_depth_mm": 0.0, "rib_hem_courses": 0,
+                "cam_setting": 2.0, "yarn_id": "preview-yarn", "carrier_id": "1",
+                "has_hood_or_neck_drawstring": false
+            },
+            "swatch": {
+                "qualification_json": serde_json::to_string(&q).unwrap(),
+                "material_sha256": material
+            }
+        });
+        assert_eq!(
+            knit_panel_preview_json(&request.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::UnqualifiedProcess
+        );
+        q.evidence = Evidence::Measured;
+        q.was_washed_and_blocked = true;
+        q.yarn_lot_id = "synthetic-lot".into();
+        q.source.reference = "synthetic:panel-gauge".into();
+        q.wales_per_100mm = 23.5;
+        q.courses_per_100mm = 31.5;
+        q.thickness_mm = 1.25;
+        let qualification = serde_json::to_string_pretty(&q).unwrap();
+        request["swatch"]["qualification_json"] = json!(qualification);
+        let result: Value =
+            serde_json::from_str(&knit_panel_preview_json(&request.to_string()).unwrap()).unwrap();
+        let saved: KnitDoc =
+            serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
+        assert_eq!(saved.gauge.wales_per_100mm, q.wales_per_100mm);
+        assert_eq!(saved.gauge.courses_per_100mm, q.courses_per_100mm);
+        assert_eq!(saved.gauge.thickness_mm, Some(q.thickness_mm));
+        assert_eq!(saved.gauge.yarn_tex, None);
+        assert!(saved.gauge.relaxed_after_wash);
+        assert_eq!(saved.metadata["yarn_lot_id"], q.yarn_lot_id);
+        assert_eq!(
+            saved.metadata["qualification_sha256"],
+            q.canonical_sha256().unwrap()
+        );
+        assert_eq!(saved.metadata["material_sha256"], material);
+        let mut replay = json!({
+            "machine": "kniterate-7e", "pattern_json": result["pattern_json"],
+            "qualification_json": qualification, "material_sha256": material
+        });
+        let exported: Value =
+            serde_json::from_str(&knit_export_json(&replay.to_string()).unwrap()).unwrap();
+        assert_eq!(exported["cert"], result["cert"]);
+        assert_eq!(exported["cert"]["hardware_execution_authorized"], false);
+        q.source.note.push_str(" changed observation");
+        replay["qualification_json"] = json!(serde_json::to_string(&q).unwrap());
+        assert_eq!(
+            knit_export_json(&replay.to_string()).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        request["swatch"]["material_sha256"] = json!("b".repeat(64));
+        assert_eq!(
+            knit_panel_preview_json(&request.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+        request["gauge"] = serde_json::to_value(&saved.gauge).unwrap();
+        assert_eq!(
+            knit_panel_preview_json(&request.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+    }
+
+    #[test]
     fn saved_export_zip_contains_exact_native_files_and_binds_raw_receipt() {
         use ftx_pattern::knit::draft_calibration_swatch;
         use ftx_pattern::materials::Evidence;
@@ -1133,7 +1269,7 @@ mod tests {
         let request: KnitPanelPreviewRequest = serde_json::from_value(connected.clone()).unwrap();
         let native = draft_connected_panel(
             &request.panel,
-            &request.gauge,
+            request.gauge.as_ref().unwrap(),
             &resolve_knit_machine(&request.machine).unwrap(),
         )
         .unwrap();

@@ -636,6 +636,45 @@ const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615
 const rawQualification = '{\n  "sample": 0.123456789012345678901, "sealed": true\n}\n';
 const rawReceipt = '{"residual":1.234567890123456789e-12,"sealed_sha256":"abc"}\r\n';
 const localFile = (text) => new Blob([text], { type: "application/json" });
+// Swatch-backed panel sizing keeps the exact source file and independent digest together.
+const panelRawSwatch = ' \r\n{"yarn_lot_id":"test-lot","value":1.0000000000000001}\r\n';
+const panelDigest = "c".repeat(64);
+elMap.panelQualification.files = [localFile(panelRawSwatch)];
+const beforeMissingDigest = posted.length;
+await elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeMissingDigest);
+assert.match(elMap.error.textContent, /independent 64-character/);
+elMap.panelMaterialSha256.value = panelDigest;
+await elMap.runPanel.handlers.click();
+const qualifiedPanel = posted.at(-1);
+assert.equal(qualifiedPanel.payload.swatch.qualification_json, panelRawSwatch);
+assert.equal(qualifiedPanel.payload.swatch.material_sha256, panelDigest);
+assert.equal("gauge" in qualifiedPanel.payload, false);
+const qualifiedReply = {
+  pattern_json: '{"name":"swatch panel"}\n', doc_sha256: "abcdef0123456789",
+  chart_svg: "<svg></svg>", stitch_count: 33, instructions_text: "Knit across.", fit_claimed: false,
+  svg_checks_passed: true, metadata: { yarn_lot_id: "test-lot", qualification_sha256: "f".repeat(64) },
+  cert: { qualification_sha256: "f".repeat(64), hardware_execution_authorized: false, physical_knitting_validated: false },
+};
+workerInstance.onmessage({ data: { type: "result", kind: "panel", request: qualifiedPanel.request, result: qualifiedReply } });
+assert.match(elMap.panelSummary.textContent, /swatch lot test-lot/);
+assert(elMap.panelDownloads.children.some(a => a.download === "panel_cert.json"));
+let releasePanelRead;
+elMap.panelQualification.files = [{ size: 32, text: () => new Promise(resolve => { releasePanelRead = resolve; }) }];
+const pendingPanel = elMap.runPanel.handlers.click();
+elMap.panelMaterialSha256.handlers.change();
+releasePanelRead(panelRawSwatch);
+await pendingPanel;
+assert.equal(posted.at(-1), qualifiedPanel);
+assert.equal(elMap.panelDownloads.children.length, 0);
+elMap.panelQualification.files = [{ size: 4 * 1024 * 1024 + 1, text: () => { throw Error("oversized panel evidence read"); } }];
+await elMap.runPanel.handlers.click();
+assert.match(elMap.error.textContent, /within 4 MiB/);
+elMap.panelQualification.files = [localFile("\n".repeat(3 * 1024 * 1024))];
+await elMap.runPanel.handlers.click();
+assert.match(elMap.error.textContent, /encoded panel request/);
+elMap.panelQualification.files = [];
+elMap.panelMaterialSha256.value = "";
 const beforeMissingFile = posted.length;
 await elMap.runExport.handlers.click();
 assert.equal(posted.length, beforeMissingFile);
