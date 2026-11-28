@@ -89,6 +89,67 @@ fn internal_openings_slits_and_explicit_drills_constrain_the_same_offset_paths()
 }
 
 #[test]
+fn edge_slit_clearance_uses_the_full_incision_and_between_stitch_chords() {
+    let mut p = pattern();
+    p["pieces"][0]["internal"] = json!([
+        {"kind":"cut","closed":false,"from_cut_edge":true,"pts":[[30,48.75],[23,48.75]]}
+    ]);
+    let o = offset(3.0, 4.0);
+    let plan = build(p.clone(), o.clone()).unwrap();
+    near(
+        plan.seams[0].path.as_ref().unwrap().minimum_cut_clearance_mm[0],
+        6.,
+    );
+    let options: SewOptions = serde_json::from_value(o.clone()).unwrap();
+    let source = Pattern::new(p.clone());
+    let program = SewProgram::build(&source, &options).unwrap();
+    assert_eq!(program.stitches.len(), plan.stitch_intervals);
+    let svg = ftx_export::sewing::preview::svg(&source, &options, "side").unwrap();
+    assert!(svg.contains("class=\"slit\" d=\"M30 48.75 L23 48.75 \""));
+    p["pieces"][0]["internal"][0]["pts"][1][0] = json!(16);
+    // The slit crosses x=17 between y=47.5 and 50, missing both nearest needle stations.
+    assert!(
+        build(p, o)
+            .unwrap_err()
+            .message
+            .contains("internal cut/slit clearance")
+    );
+}
+
+#[test]
+fn edge_slits_need_a_single_exact_entry_and_cannot_follow_or_recross_the_exterior() {
+    let mut p = pattern();
+    let o = offset(3.0, 4.0);
+    for points in [
+        json!([[29.9,30],[23,30]]),
+        json!([[30.1,30],[23,30]]),
+        json!([[30,30],[31,35]]),
+        json!([[30,30],[30,35],[23,35]]),
+        json!([[30,30],[25,30],[30,40]]),
+        json!([[30,30],[25,30],[32,40]]),
+    ] {
+        p["pieces"][0]["internal"] =
+            json!([{"kind":"cut","closed":false,"from_cut_edge":true,"pts":points}]);
+        assert!(build(p.clone(), o.clone()).is_err());
+    }
+    // An inward polyline from a shared corner is one physical entry on its two incident edges.
+    p["pieces"][0]["internal"][0]["pts"] = json!([[30,110],[25,105],[24,100]]);
+    assert!(build(p.clone(), o.clone()).is_ok());
+    p["pieces"][0]["internal"][0]["from_cut_edge"] = json!(false);
+    assert!(build(p.clone(), o.clone()).is_err());
+    p["pieces"][0]["internal"][0]["from_cut_edge"] = json!("true");
+    assert!(
+        build(p.clone(), o.clone())
+            .unwrap_err()
+            .message
+            .contains("boolean")
+    );
+    p["pieces"][0]["internal"][0]["from_cut_edge"] = json!(true);
+    p["pieces"][0]["internal"][0]["closed"] = json!(true);
+    assert!(build(p, o).unwrap_err().message.contains("requires an open"));
+}
+
+#[test]
 fn obstacles_between_valid_needle_stations_cannot_be_skipped() {
     for feature in [
         json!({"internal":[{"kind":"cut","closed":false,"pts":[[16,1.25],[18,1.25]]}]}),

@@ -21,9 +21,17 @@ These are synthetic millimetre examples, not machining recommendations. Sewing r
 boolean `closed` on each cut and positive numeric `d` on each drill. A drill's `d` is its full diameter;
 clearance is measured from its rim. It never borrows the general exporter's display-default diameter.
 An explicitly closed path may repeat its first point once at the end. Self-crossing/degenerate cuts,
-conflicting drill diameters at the same exact centre, missing dimensions and obstacles reaching the
-exterior refuse. Exterior-connected cuts must instead be represented in the outer outline. Open
-slits have no inferred kerf or removed area; closed cutouts and drill disks contain no cloth.
+conflicting drill diameters at the same exact centre and missing dimensions refuse. Closed cutouts,
+drills and ordinary internal slits must stay strictly inside the cut outline.
+
+For a relief clip entering from the cut edge, set `"from_cut_edge": true` on an open cut and list
+the entry point first. For example, with a rectangular exterior at x = 30 mm, the cut
+`{"kind":"cut","closed":false,"from_cut_edge":true,"pts":[[30,48.75],[23,48.75]]}`
+is a 7 mm slit. Its first point must lie exactly on the expanded exterior including seam allowance.
+All remaining segments must run inside the piece. Following the edge, exiting and reentering,
+or clipping from a fold line inside the unfolded piece refuses. Sewing measures clearance to the
+whole incision, including between needle stations. A slit removes no area. Use the exterior
+outline for an edge cut that removes a wedge of material.
 
 ## Offset paths
 

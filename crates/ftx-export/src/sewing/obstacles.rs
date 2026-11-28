@@ -60,6 +60,37 @@ fn budget() -> Refusal {
     )
 }
 
+/// A zero-width clip may start on one cut edge (or its corner) and enter the material.
+/// Collinear travel along the rim, a second crossing and exterior-to-exterior slits all refuse.
+fn check_edge_slit(points: &[Vec2], exterior: &[Vec2], work: &mut usize) -> Result<(), Refusal> {
+    let (entry, next) = (points[0], points[1]);
+    path::charge(work, exterior.len().saturating_mul(4))?;
+    if !point_in_polygon(next, exterior) {
+        return Err(bad("edge slit must enter the material at its first point"));
+    }
+    let mut on_rim = false;
+    for (a, b) in edges(exterior, true) {
+        if !segments_touch(entry, next, a, b) {
+            continue;
+        }
+        if !segments_touch(a, b, entry, entry)
+            || segments_touch(a, b, next, next)
+            || (a != entry && segments_touch(entry, next, a, a))
+            || (b != entry && segments_touch(entry, next, b, b))
+        {
+            return Err(bad("edge slit touches the exterior beyond its entry"));
+        }
+        on_rim = true;
+    }
+    if !on_rim {
+        return Err(bad("edge slit must start on the actual cut outline"));
+    }
+    if points.len() > 2 {
+        path::clearance(&points[1..], exterior, EPS, work)?;
+    }
+    Ok(())
+}
+
 impl Obstacles {
     /// Removed source material, not a nominal ply. Open slits have no inferred kerf area.
     pub(in crate::sewing) fn removed(&self, p: Vec2, work: &mut usize) -> Result<bool, Refusal> {
@@ -106,8 +137,7 @@ impl Obstacles {
         Ok(best)
     }
 
-    /// Consume strict source geometry, while sharing the cutter's instance transforms. A slit that
-    /// reaches the exterior changes the outline/topology and must be represented there instead.
+    /// Consume strict source geometry in the cutter's expanded instance frame.
     pub(in crate::sewing) fn load(
         pattern: &Pattern,
         instance: &Instance,
@@ -142,6 +172,18 @@ impl Obstacles {
                 .ok_or_else(|| {
                     bad("sewing internal cuts require an explicit boolean closed flag")
                 })?;
+            let from_edge = m
+                .extra
+                .get("from_cut_edge")
+                .map(|v| {
+                    v.as_bool()
+                        .ok_or_else(|| bad("from_cut_edge must be a boolean"))
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if from_edge && closed {
+                return Err(bad("from_cut_edge requires an open, zero-width slit"));
+            }
             if m.pts.iter().any(|&p| !bounded(p)) {
                 return Err(bad(
                     "sewing internal cuts require bounded finite coordinates",
@@ -164,8 +206,11 @@ impl Obstacles {
                     line.push(points[0]);
                 }
                 path::simple(&line, work)?;
-                // The same full-segment test used for stitches checks the obstacle's containment.
-                path::clearance(&line, exterior, EPS, work)?;
+                if from_edge {
+                    check_edge_slit(&line, exterior, work)?;
+                } else {
+                    path::clearance(&line, exterior, EPS, work)?;
+                }
                 out.cuts.push((points, closed));
             }
         }
@@ -255,6 +300,27 @@ mod tests {
     use super::*;
     use crate::{Ctx, ExportOptions, Source};
     use serde_json::{Value, json};
+
+    #[test]
+    fn interior_tip_cannot_hide_a_crossing_of_a_concave_exterior() {
+        let ring = [
+            (0., 0.),
+            (10., 0.),
+            (10., 10.),
+            (6., 10.),
+            (6., 2.),
+            (4., 2.),
+            (4., 10.),
+            (0., 10.),
+        ]
+        .map(|(x, y)| Vec2::new(x, y));
+        let entry = Vec2::new(0., 5.);
+        let tip = Vec2::new(8., 5.);
+        assert!(check_edge_slit(&[entry, tip], &ring, &mut 0).is_err());
+        assert!(check_edge_slit(&[entry, Vec2::new(3., 5.), tip], &ring, &mut 0).is_err());
+        let inside = [entry, Vec2::new(3., 1.), Vec2::new(8., 1.)];
+        assert!(check_edge_slit(&inside, &ring, &mut 0).is_ok());
+    }
 
     #[test]
     fn obstacles_share_the_exporters_mirror_and_on_fold_maps() {
