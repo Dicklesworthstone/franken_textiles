@@ -386,7 +386,24 @@ fn autoknit_pathway2_drafts_harmonic_frustum_shell() {
         }
     }
     let start_ring: Vec<u32> = (0..segs as u32).collect();
-    let end_ring: Vec<u32> = ((rings * segs) as u32..((rings + 1) * segs) as u32).collect();
+    let end_ring: Vec<u32> = ((rings * segs) as u32..((rings + 1) * segs) as u32)
+        .rev()
+        .collect();
+    let ring_perimeter = |ring: &[u32]| -> f64 {
+        (0..ring.len())
+            .map(|i| {
+                let a = vertices_m[ring[i] as usize];
+                let b = vertices_m[ring[(i + 1) % ring.len()] as usize];
+                det::sqrt(
+                    (b[0] - a[0]) * (b[0] - a[0])
+                        + (b[1] - a[1]) * (b[1] - a[1])
+                        + (b[2] - a[2]) * (b[2] - a[2]),
+                )
+            })
+            .sum()
+    };
+    let start_perimeter_m = ring_perimeter(&start_ring);
+    let end_perimeter_m = ring_perimeter(&end_ring);
     let shell = EaseShellMesh {
         vertices_m,
         triangles,
@@ -395,13 +412,13 @@ fn autoknit_pathway2_drafts_harmonic_frustum_shell() {
                 name: "hem".to_string(),
                 is_start: true,
                 vertices: start_ring,
-                perimeter_m: 2.0 * std::f64::consts::PI * 0.085,
+                perimeter_m: start_perimeter_m,
             },
             BoundaryRing {
                 name: "neck".to_string(),
                 is_start: false,
                 vertices: end_ring,
-                perimeter_m: 2.0 * std::f64::consts::PI * 0.070,
+                perimeter_m: end_perimeter_m,
             },
         ],
         source_body_sha256: "synthetic-frustum-sha256".to_string(),
