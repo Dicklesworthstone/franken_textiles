@@ -1103,16 +1103,17 @@ pub fn draft_seamless_raglan_tube(
     Ok(doc)
 }
 
-struct HalfGaugeRounds<'a> {
-    torso: &'a RaglanPulloverSpec,
-    profile: &'a MachineProfile,
-    loop_length_mm: f64,
-    stitches: Vec<StitchNode>,
-    passes: Vec<KnitPass>,
+pub(crate) struct HalfGaugeRounds<'a> {
+    pub(crate) yarn_id: &'a str,
+    pub(crate) cam_setting: f64,
+    pub(crate) profile: &'a MachineProfile,
+    pub(crate) loop_length_mm: f64,
+    pub(crate) stitches: Vec<StitchNode>,
+    pub(crate) passes: Vec<KnitPass>,
 }
 
 impl HalfGaugeRounds<'_> {
-    fn push(
+    pub(crate) fn push(
         &mut self,
         course: u32,
         carrier: &CarrierId,
@@ -1135,7 +1136,7 @@ impl HalfGaugeRounds<'_> {
                 let id = u32::try_from(self.stitches.len()).map_err(|_| {
                     Refusal::new(
                         RefusalCode::BudgetExceeded,
-                        "branched pullover exceeds the stitch identity range",
+                        "tubular draft exceeds the stitch identity range",
                     )
                 })?;
                 let mut parent_refs = Vec::new();
@@ -1176,9 +1177,9 @@ impl HalfGaugeRounds<'_> {
                     kind,
                     parents: parent_refs,
                     carrier_ids: vec![carrier.clone()],
-                    yarn_id: self.torso.yarn_id.clone(),
+                    yarn_id: self.yarn_id.into(),
                     cam_stitch_setting: CamStitchSetting {
-                        setting: self.torso.cam_setting,
+                        setting: self.cam_setting,
                         machine_family: self.profile.id.clone(),
                     },
                     yarn_length_mm: Some(self.loop_length_mm),
@@ -1389,7 +1390,8 @@ pub fn draft_branched_raglan_pullover(
         },
     ];
     let mut builder = HalfGaugeRounds {
-        torso,
+        yarn_id: &torso.yarn_id,
+        cam_setting: torso.cam_setting,
         profile,
         loop_length_mm: 2.6 * pitch,
         stitches: Vec::new(),

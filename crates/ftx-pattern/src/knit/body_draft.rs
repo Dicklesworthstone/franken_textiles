@@ -1,4 +1,4 @@
-//! Body-interface sizing for the existing three-branch pullover drafter.
+//! Shared body-interface sizing and dispatch for measured knitting garments.
 //!
 //! Only four equivalent girths come from the body. Underarm lengths and yoke depth remain
 //! explicit garment design choices: a shoulder-to-wrist tape is not an underarm sleeve length.
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::BodyMeasure;
 
+use super::beanie::{BEANIE_BODY_MEASUREMENTS, BodyBeanieSpec, draft_beanie_from_body};
 use super::{
     BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, MachineProfile, RaglanPulloverSpec,
     WearerAgeClass, draft_branched_raglan_pullover,
@@ -30,6 +31,128 @@ pub struct BodyPulloverInput {
     pub design: BodyPulloverSpec,
     /// Whether the ordinary measurement fusion may use automatic chart priors.
     pub use_priors: bool,
+}
+
+/// Strict shared measured-garment file. Omitted `garment` preserves the original pullover format.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "BodyKnitInputFile")]
+pub struct BodyKnitInput {
+    /// Explicit built-in knitting machine identifier.
+    pub machine: String,
+    /// Stated blocked gauge; production qualification remains a separate requirement.
+    pub gauge: GaugeSpec,
+    /// Whether ordinary source fusion may use chart priors.
+    pub use_priors: bool,
+    design: BodyKnitDesign,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BodyKnitGarment {
+    #[default]
+    Pullover,
+    Beanie,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyKnitInputFile {
+    #[serde(default)]
+    garment: BodyKnitGarment,
+    machine: String,
+    gauge: GaugeSpec,
+    design: serde_json::Value,
+    use_priors: bool,
+}
+
+#[derive(Clone, Debug)]
+enum BodyKnitDesign {
+    Pullover(BodyPulloverSpec),
+    Beanie(BodyBeanieSpec),
+}
+
+impl TryFrom<BodyKnitInputFile> for BodyKnitInput {
+    type Error = serde_json::Error;
+
+    fn try_from(input: BodyKnitInputFile) -> Result<Self, Self::Error> {
+        let design = match input.garment {
+            BodyKnitGarment::Pullover => {
+                BodyKnitDesign::Pullover(serde_json::from_value(input.design)?)
+            }
+            BodyKnitGarment::Beanie => {
+                BodyKnitDesign::Beanie(serde_json::from_value(input.design)?)
+            }
+        };
+        Ok(Self {
+            machine: input.machine,
+            gauge: input.gauge,
+            use_priors: input.use_priors,
+            design,
+        })
+    }
+}
+
+impl BodyKnitInput {
+    /// Parse the original design file without defaulting garment-specific design values.
+    ///
+    /// # Errors
+    /// Unknown fields, unsupported garment family, or missing/malformed design members.
+    pub fn from_json(text: &str) -> Result<Self, Refusal> {
+        serde_json::from_str(text)
+            .map_err(|error| invalid(format!("measured knit design: {error}")))
+    }
+
+    /// Exact supported family name, independent of whether the selector was explicitly written.
+    #[must_use]
+    pub const fn garment_name(&self) -> &'static str {
+        match &self.design {
+            BodyKnitDesign::Pullover(_) => "pullover",
+            BodyKnitDesign::Beanie(_) => "beanie",
+        }
+    }
+
+    /// Canonical body quantities consumed by the selected family.
+    #[must_use]
+    pub const fn measurement_names(&self) -> &'static [&'static str] {
+        match &self.design {
+            BodyKnitDesign::Pullover(_) => &PULLOVER_BODY_MEASUREMENTS,
+            BodyKnitDesign::Beanie(_) => &BEANIE_BODY_MEASUREMENTS,
+        }
+    }
+
+    /// Check explicit safety class against the original source age.
+    ///
+    /// # Errors
+    /// Nonfinite/negative age or a classification disagreement.
+    pub fn check_wearer_age(&self, age_months: Option<f64>) -> Result<(), Refusal> {
+        match &self.design {
+            BodyKnitDesign::Pullover(design) => design.check_wearer_age(age_months),
+            BodyKnitDesign::Beanie(design) => design.check_wearer_age(age_months),
+        }
+    }
+
+    /// Draft the chosen garment using the caller's admitted source body without another fit.
+    ///
+    /// # Errors
+    /// Any selected-drafter refusal; serialization never discards a sizing report.
+    pub fn draft(
+        &self,
+        body: &dyn BodyMeasure,
+        basis: BodySizingBasis,
+        profile: &MachineProfile,
+    ) -> Result<(KnitDoc, serde_json::Value), Refusal> {
+        let (doc, report) = match &self.design {
+            BodyKnitDesign::Pullover(design) => {
+                let draft = draft_pullover_from_body(body, basis, design, &self.gauge, profile)?;
+                (draft.doc, serde_json::to_value(draft.report))
+            }
+            BodyKnitDesign::Beanie(design) => {
+                let draft = draft_beanie_from_body(body, basis, design, &self.gauge, profile)?;
+                (draft.doc, serde_json::to_value(draft.report))
+            }
+        };
+        Ok((doc, report.map_err(|error| invalid(error.to_string()))?))
+    }
 }
 
 /// Body-relative girths and independently authored garment dimensions; no dimension defaults.
@@ -81,28 +204,35 @@ impl BodyPulloverSpec {
     /// # Errors
     /// Invalid age or an explicit classification inconsistent with the source wearer.
     pub fn check_wearer_age(&self, age_months: Option<f64>) -> Result<(), Refusal> {
-        let Some(age) = age_months else {
-            return Ok(());
-        };
-        Refusal::finite("wearer.age_months", age)?;
-        if age < 0.0 {
-            return Err(invalid("wearer age cannot be negative"));
-        }
-        let expected = if age < 36.0 {
-            WearerAgeClass::InfantUnder3
-        } else if age < 180.0 {
-            WearerAgeClass::Child3To14
-        } else {
-            WearerAgeClass::Adult
-        };
-        if self.wearer_age_class != expected {
-            return Err(Refusal::new(
-                RefusalCode::MaterialProcessHazard,
-                "explicit wearer_age_class disagrees with the supplied source age",
-            ));
-        }
-        Ok(())
+        check_wearer_age(self.wearer_age_class, age_months)
     }
+}
+
+pub(crate) fn check_wearer_age(
+    class: WearerAgeClass,
+    age_months: Option<f64>,
+) -> Result<(), Refusal> {
+    let Some(age) = age_months else {
+        return Ok(());
+    };
+    Refusal::finite("wearer.age_months", age)?;
+    if age < 0.0 {
+        return Err(invalid("wearer age cannot be negative"));
+    }
+    let expected = if age < 36.0 {
+        WearerAgeClass::InfantUnder3
+    } else if age < 180.0 {
+        WearerAgeClass::Child3To14
+    } else {
+        WearerAgeClass::Adult
+    };
+    if class != expected {
+        return Err(Refusal::new(
+            RefusalCode::MaterialProcessHazard,
+            "explicit wearer_age_class disagrees with the supplied source age",
+        ));
+    }
+    Ok(())
 }
 
 /// Source class selected by the caller that owns the body interface.

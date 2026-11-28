@@ -5,6 +5,7 @@
 //! `ftx-drape`, `ftx-trace`, or `ftx-export`, preserving the 10-crate acyclic DAG.
 
 pub mod autoknit;
+pub mod beanie;
 pub mod body_draft;
 pub mod compile;
 pub mod draft;
@@ -18,9 +19,13 @@ pub mod shaping;
 pub mod vm;
 
 pub use autoknit::{AutoKnitConfig, AutoKnitCourse, AutoKnitReport, draft_autoknit_from_shell};
+pub use beanie::{
+    BEANIE_BODY_MEASUREMENTS, BeanieCourse, BeanieZone, BodyBeanieDraft, BodyBeanieReport,
+    BodyBeanieSpec, draft_beanie_from_body,
+};
 pub use body_draft::{
-    BodyDimension, BodyPulloverDraft, BodyPulloverInput, BodyPulloverReport, BodyPulloverSpec,
-    BodySizingBasis, PULLOVER_BODY_MEASUREMENTS, draft_pullover_from_body,
+    BodyDimension, BodyKnitInput, BodyPulloverDraft, BodyPulloverInput, BodyPulloverReport,
+    BodyPulloverSpec, BodySizingBasis, PULLOVER_BODY_MEASUREMENTS, draft_pullover_from_body,
 };
 pub use compile::{CompiledKnitBundle, compile_knit_doc};
 pub use draft::{
