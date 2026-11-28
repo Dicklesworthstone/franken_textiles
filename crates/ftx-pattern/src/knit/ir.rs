@@ -190,6 +190,17 @@ pub struct CamStitchSetting {
     pub machine_family: String,
 }
 
+/// Destination of the old loop retained by a split stitch, in document coordinates.
+/// The newly formed loop stays at the source [`StitchNode::bed`] and wale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplitDestination {
+    /// Main bed on which the unchanged parent loop remains after the operation.
+    pub bed: Bed,
+    /// Signed document wale; centered on the machine together with source stitches.
+    pub wale: i32,
+}
+
 /// One node in a topological knit stitch graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -208,6 +219,12 @@ pub struct StitchNode {
     /// consume them; a tuck retains them and appends its own loop identity.
     #[serde(default)]
     pub parents: Vec<ParentRef>,
+    /// Required for `Split`/`Increase`: form this node's new loop at its source
+    /// while retaining its single parent's identity at this otherwise empty hook.
+    /// A later course must consume the retained parent as well as the new loop.
+    /// Other stitch kinds must omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_to: Option<SplitDestination>,
     /// Active yarn carrier set knitting this stitch (supports plating/multiple carriers).
     pub carrier_ids: Vec<CarrierId>,
     /// Catalog yarn identifier.
@@ -449,6 +466,11 @@ impl KnitDoc {
 
         let mut seen_ids = BTreeSet::new();
         let mut course_of = BTreeMap::new();
+        let occupied: BTreeSet<_> = self
+            .stitches
+            .iter()
+            .map(|node| (node.course, node.bed, node.wale))
+            .collect();
         for node in &self.stitches {
             if !seen_ids.insert(node.id) {
                 return Err(Refusal::new(
@@ -474,6 +496,32 @@ impl KnitDoc {
                 return Err(Refusal::new(
                     RefusalCode::InvalidDocument,
                     format!("stitch {} must declare at least one carrier", node.id),
+                ));
+            }
+            let is_split = matches!(node.kind, LoopKind::Split | LoopKind::Increase);
+            if is_split != node.split_to.is_some() {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!(
+                        "stitch {} must declare split_to exactly when its kind is split or increase",
+                        node.id
+                    ),
+                ));
+            }
+            if let Some(destination) = node.split_to
+                && (node.bed.is_slider()
+                    || destination.bed.is_slider()
+                    || (destination.bed == node.bed && destination.wale == node.wale)
+                    || occupied.contains(&(node.course, destination.bed, destination.wale))
+                    || node.parents.len() != 1
+                    || node.parents[0].stack_pos != 0)
+            {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!(
+                        "stitch {} split requires one parent and distinct main-bed hooks; its destination must not be formed in the same course",
+                        node.id
+                    ),
                 ));
             }
             for cid in &node.carrier_ids {

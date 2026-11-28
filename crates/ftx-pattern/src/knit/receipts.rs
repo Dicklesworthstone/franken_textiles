@@ -522,6 +522,7 @@ mod tests {
                     bed: Bed::Front,
                     kind: LoopKind::CastOn,
                     parents: vec![],
+                    split_to: None,
                     carrier_ids: vec![CarrierId("1".to_string())],
                     yarn_id: "test-yarn".to_string(),
                     cam_stitch_setting: CamStitchSetting {
@@ -540,6 +541,7 @@ mod tests {
                         stitch_id: 0,
                         stack_pos: 0,
                     }],
+                    split_to: None,
                     carrier_ids: vec![CarrierId("1".to_string())],
                     yarn_id: "test-yarn".to_string(),
                     cam_stitch_setting: CamStitchSetting {

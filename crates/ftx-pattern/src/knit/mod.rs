@@ -30,8 +30,8 @@ pub use body_draft::{
 pub use compile::{CompiledKnitBundle, compile_knit_doc};
 pub use draft::{
     BranchedPulloverSpec, ParametricPanelSpec, RaglanPulloverSpec, apply_cable_crossings,
-    draft_branched_raglan_pullover, draft_calibration_swatch, draft_seamless_raglan_tube,
-    draft_shaped_panel, draft_short_row_neckline_panel,
+    draft_branched_raglan_pullover, draft_calibration_swatch, draft_connected_panel,
+    draft_seamless_raglan_tube, draft_shaped_panel, draft_short_row_neckline_panel,
 };
 pub use garment::{
     AssemblySeam, GarmentEdge, GarmentEdgeKind, GarmentOpening, PulloverPiece, PulloverPieceRole,
@@ -47,7 +47,8 @@ pub use vm::{
 pub use ir::{
     Bed, CableGroup, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA,
     KNITOUT_SCHEMA, KnitDoc, KnitPass, KnitoutHeader, KnitoutOp, KnitoutProgram, LoopKind, Needle,
-    ParentRef, ShortRowTurn, StitchNode, YarnRun, format_quarter_pitches, parse_knitout,
+    ParentRef, ShortRowTurn, SplitDestination, StitchNode, YarnRun, format_quarter_pitches,
+    parse_knitout,
 };
 pub use profile::{
     CalibrationSwatchCaps, MachineBackendKind, MachineProfile, MachineTimingKinematics,

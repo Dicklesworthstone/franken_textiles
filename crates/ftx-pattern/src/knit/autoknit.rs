@@ -329,6 +329,7 @@ pub fn draft_autoknit_from_shell(
                     bed,
                     kind,
                     parents,
+                    split_to: None,
                     carrier_ids: vec![cfg.carrier_id.clone()],
                     yarn_id: cfg.yarn_id.clone(),
                     cam_stitch_setting: CamStitchSetting {

@@ -234,7 +234,7 @@ pub fn export_hand_knit_document(
         (LoopKind::Knit, "Knit (RS) / Purl (WS)"),
         (LoopKind::Purl, "Purl (RS) / Knit (WS)"),
         (LoopKind::Decrease, "K2tog / Decrease"),
-        (LoopKind::Increase, "M1 / Increase"),
+        (LoopKind::Increase, "Increase / split: see guide"),
         (LoopKind::Tuck, "Tuck / Yarn Over"),
         (LoopKind::Slip, "Slip stitch"),
         (LoopKind::Cable, "Cable crossing"),
@@ -399,7 +399,7 @@ pub fn export_hand_knit_document(
                     (LoopKind::Knit, "Knit (RS) / Purl (WS)"),
                     (LoopKind::Purl, "Purl (RS) / Knit (WS)"),
                     (LoopKind::Decrease, "K2tog / Decrease"),
-                    (LoopKind::Increase, "M1 / Increase"),
+                    (LoopKind::Increase, "Increase / split: see guide"),
                     (LoopKind::Tuck, "Tuck / Yarn Over"),
                     (LoopKind::Slip, "Slip stitch"),
                     (LoopKind::Cable, "Cable crossing"),
@@ -528,6 +528,38 @@ pub fn export_hand_knit_document(
                 turn.turn_wale,
                 turn.dir_after,
                 turn.anchored
+            );
+        }
+        instr.push('\n');
+    }
+    let mut splits: Vec<_> = doc
+        .stitches
+        .iter()
+        .filter(|stitch| stitch.split_to.is_some())
+        .collect();
+    splits.sort_by_key(|stitch| (stitch.course, stitch.bed, stitch.wale, stitch.id));
+    if !splits.is_empty() {
+        instr.push_str("## Split increases and retained loops\n\n");
+        instr.push_str(
+            "Charts show newly formed source stitches. An increase/split also retains its original parent loop at the stated destination, without adding a new chart cell there in that course. The inc and split symbols denote this exact topology; choose a hand technique that preserves both loops and their later parent references.\n\n",
+        );
+        for stitch in splits {
+            let target = stitch.split_to.expect("selected split destination");
+            let parent = stitch.parents[0].stitch_id;
+            let _ = writeln!(
+                instr,
+                "- Course {}, source stitch {} ({}): form new loop {} at {} wale {} through parent loop {}; retain parent loop {} unchanged at {} wale {}. Later references to loop {} follow that retained loop.",
+                stitch.course + 1,
+                stitch.id,
+                cyc_abbrev(stitch.kind),
+                stitch.id,
+                bed_label(stitch.bed),
+                stitch.wale,
+                parent,
+                parent,
+                bed_label(target.bed),
+                target.wale,
+                parent
             );
         }
         instr.push('\n');
@@ -867,8 +899,8 @@ mod tests {
     };
     use ftx_core::RefusalCode;
     use ftx_pattern::knit::{
-        CarrierId, GaugeSpec, MachineProfile, ParametricPanelSpec, WearerAgeClass,
-        compile_knit_doc, draft_calibration_swatch, draft_shaped_panel,
+        CarrierId, GaugeSpec, MachineProfile, ParametricPanelSpec, ParentRef, SplitDestination,
+        WearerAgeClass, compile_knit_doc, draft_calibration_swatch, draft_shaped_panel,
     };
 
     #[test]
@@ -1055,6 +1087,85 @@ mod tests {
         assert_eq!(exported.svg_text, reordered.svg_text);
         assert_eq!(exported.pdf_bytes, reordered.pdf_bytes);
         assert_eq!(exported.instructions_text, reordered.instructions_text);
+    }
+
+    #[test]
+    fn split_guide_preserves_new_and_retained_loop_addresses_and_source_order() {
+        let profile = MachineProfile::kniterate_7e();
+        let mut doc = draft_calibration_swatch(&profile, "test-yarn", 4, 2, &[6.0]).unwrap();
+        let seed = doc.stitches[0].clone();
+        doc.name = "split guide regression".into();
+        doc.stitches.clear();
+        doc.yarn_runs.clear();
+        let entries = [
+            (0, Bed::Front, 2, LoopKind::CastOn, None, None),
+            (0, Bed::Back, 8, LoopKind::CastOn, None, None),
+            (
+                1,
+                Bed::Front,
+                2,
+                LoopKind::Increase,
+                Some(0),
+                Some(SplitDestination {
+                    bed: Bed::Back,
+                    wale: 2,
+                }),
+            ),
+            (
+                1,
+                Bed::Back,
+                8,
+                LoopKind::Split,
+                Some(1),
+                Some(SplitDestination {
+                    bed: Bed::Front,
+                    wale: 8,
+                }),
+            ),
+            (2, Bed::Front, 2, LoopKind::Knit, Some(2), None),
+            (2, Bed::Back, 2, LoopKind::Knit, Some(0), None),
+            (2, Bed::Back, 8, LoopKind::Knit, Some(3), None),
+            (2, Bed::Front, 8, LoopKind::Knit, Some(1), None),
+        ];
+        for (id, (course, bed, wale, kind, parent, split_to)) in entries.into_iter().enumerate() {
+            let mut stitch = seed.clone();
+            stitch.id = id as u32;
+            stitch.course = course;
+            stitch.bed = bed;
+            stitch.wale = wale;
+            stitch.kind = kind;
+            stitch.parents = parent
+                .map(|stitch_id| ParentRef {
+                    stitch_id,
+                    stack_pos: 0,
+                })
+                .into_iter()
+                .collect();
+            stitch.split_to = split_to;
+            doc.stitches.push(stitch);
+        }
+        let exported = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+        let guide = &exported.instructions_text;
+        let increase = "Course 2, source stitch 2 (inc): form new loop 2 at Front bed wale 2 through parent loop 0; retain parent loop 0 unchanged at Back bed wale 2.";
+        let split = "Course 2, source stitch 3 (split): form new loop 3 at Back bed wale 8 through parent loop 1; retain parent loop 1 unchanged at Front bed wale 8.";
+        assert!(guide.contains(increase));
+        assert!(guide.contains(split));
+        assert!(guide.contains("Later references to loop 0 follow that retained loop."));
+        assert!(guide.contains("Later references to loop 1 follow that retained loop."));
+        assert!(exported.svg_text.contains("Increase / split: see guide"));
+        assert!(!exported.svg_text.contains("M1 / Increase"));
+        let streams: String = pdf_objects(&exported.pdf_bytes)
+            .values()
+            .filter_map(|(_, stream)| stream.as_ref())
+            .map(|stream| String::from_utf8_lossy(stream).into_owned())
+            .collect();
+        assert!(streams.contains("Increase / split: see guide"));
+        assert!(!streams.contains("M1 / Increase"));
+        doc.stitches.reverse();
+        let reordered = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+        assert_eq!(exported.instructions_text, reordered.instructions_text);
+        assert_eq!(exported.svg_text, reordered.svg_text);
+        assert_eq!(exported.pdf_bytes, reordered.pdf_bytes);
     }
 
     #[test]

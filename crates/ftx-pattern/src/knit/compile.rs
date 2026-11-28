@@ -481,6 +481,59 @@ impl LoopCompiler<'_> {
         }
         Ok(())
     }
+    /// A split forms the new loop at the source and keeps the old loop alive.
+    /// Split at zero rack onto an empty opposing hook; a same-bed increase then
+    /// transfers that retained loop outward without borrowing another live hook.
+    fn split(
+        &mut self,
+        node: &StitchNode,
+        source: Needle,
+        destination: Needle,
+        direction: CourseDir,
+    ) -> Result<(), Refusal> {
+        if !self.profile.has_back_bed {
+            return Err(topology_refusal(
+                node,
+                "split increases require two main beds",
+            ));
+        }
+        let parking = Needle::new(source.bed.opposite(), source.index);
+        if destination.bed != source.bed && destination != parking {
+            return Err(topology_refusal(
+                node,
+                "opposite-bed split destinations must align with the source at rack zero",
+            ));
+        }
+        if self.live.contains_key(&parking) || self.live.contains_key(&destination) {
+            return Err(topology_refusal(
+                node,
+                "split destination and opposing transfer hook must be empty",
+            ));
+        }
+        let mut retained = self.live.get(&source).cloned().ok_or_else(|| {
+            topology_refusal(node, "split source must contain its declared live parent")
+        })?;
+        if retained.len() != 1 || retained[0] != node.parents[0].stitch_id {
+            return Err(topology_refusal(
+                node,
+                "split source must contain exactly its one declared parent",
+            ));
+        }
+        self.ops.push(KnitoutOp::Split {
+            dir: direction,
+            from: source,
+            to: parking,
+            carriers: node.carrier_ids.clone(),
+        });
+        retained.reverse();
+        self.live.insert(parking, retained);
+        self.live.insert(source, vec![node.id]);
+        self.bridge_racks.insert(0);
+        if destination != parking {
+            self.cross(parking, destination)?;
+        }
+        Ok(())
+    }
 }
 
 /// A bounded flat neckline: the center stays on hold while two independently carried
@@ -858,6 +911,8 @@ pub fn compile_knit_doc(
                     | LoopKind::Knit
                     | LoopKind::Purl
                     | LoopKind::Cable
+                    | LoopKind::Split
+                    | LoopKind::Increase
                     | LoopKind::Decrease
                     | LoopKind::BindOff
             )
@@ -886,6 +941,10 @@ pub fn compile_knit_doc(
         by_course.entry(st.course).or_default().push(st);
         min_wale = min_wale.min(st.wale);
         max_wale = max_wale.max(st.wale);
+        if let Some(destination) = st.split_to {
+            min_wale = min_wale.min(destination.wale);
+            max_wale = max_wale.max(destination.wale);
+        }
         for c in &st.carrier_ids {
             used_carriers.insert(c.clone());
             last_carrier_course
@@ -984,7 +1043,7 @@ pub fn compile_knit_doc(
     let source_nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
     let mut last_infant_pass: BTreeMap<Vec<CarrierId>, (&StitchNode, CourseDir, BTreeSet<u32>)> =
         BTreeMap::new();
-    let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, bool, i32)> = None;
+    let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, u8, i32)> = None;
 
     for (&course_idx, nodes) in &by_course {
         let explicit = explicit_schedule.get(&course_idx);
@@ -1244,40 +1303,56 @@ pub fn compile_knit_doc(
                 last_cam_int = Some(cam_int);
             }
             let is_tuck = matches!(node.kind, LoopKind::CastOn | LoopKind::Tuck);
+            let is_split = node.split_to.is_some();
+            let operation_kind = if is_split { 2 } else { u8::from(is_tuck) };
             if profile.backend_kind == super::profile::MachineBackendKind::KniterateKc
                 && last_forming_segment.as_ref().is_some_and(
-                    |(previous_dir, carriers, tucked, cam)| {
+                    |(previous_dir, carriers, previous_kind, cam)| {
                         *previous_dir == dir
                             && carriers == &node.carrier_ids
-                            && (*tucked != is_tuck || *cam != cam_int || binding_off)
+                            && (*previous_kind != operation_kind
+                                || is_split
+                                || *previous_kind == 2
+                                || *cam != cam_int
+                                || binding_off)
                     },
                 )
             {
                 // Kniterate's default is 100 roller units per physical forming
-                // segment. Extra tuck/knit or transferred bind-off segments in this
-                // logical pass must not repeatedly pull held fabric down.
+                // segment. Extra tuck/knit/split or transferred bind-off segments
+                // in this logical pass must not repeatedly pull held fabric down.
                 compiler
                     .ops
                     .push(KnitoutOp::AddRollerAdvance { units: -100 });
             }
-            last_forming_segment = Some((dir, node.carrier_ids.clone(), is_tuck, cam_int));
-            compiler.ops.push(if is_tuck {
-                KnitoutOp::Tuck {
-                    dir,
+            last_forming_segment =
+                Some((dir, node.carrier_ids.clone(), operation_kind, cam_int));
+            if let Some(destination) = node.split_to {
+                compiler.split(
+                    node,
                     needle,
-                    carriers: node.carrier_ids.clone(),
-                }
-            } else {
-                KnitoutOp::Knit {
+                    map_needle(destination.bed, destination.wale),
                     dir,
-                    needle,
-                    carriers: node.carrier_ids.clone(),
-                }
-            });
-            if node.kind == LoopKind::Tuck {
-                compiler.live.entry(needle).or_default().push(node.id);
+                )?;
             } else {
-                compiler.live.insert(needle, vec![node.id]);
+                compiler.ops.push(if is_tuck {
+                    KnitoutOp::Tuck {
+                        dir,
+                        needle,
+                        carriers: node.carrier_ids.clone(),
+                    }
+                } else {
+                    KnitoutOp::Knit {
+                        dir,
+                        needle,
+                        carriers: node.carrier_ids.clone(),
+                    }
+                });
+                if node.kind == LoopKind::Tuck {
+                    compiler.live.entry(needle).or_default().push(node.id);
+                } else {
+                    compiler.live.insert(needle, vec![node.id]);
+                }
             }
             if !compiler.live_bed_counts().contains(&0) {
                 compiler.bridge_racks.insert(0);
@@ -1824,6 +1899,7 @@ mod tests {
                     stack_pos: position as u8,
                 })
                 .collect(),
+            split_to: None,
             carrier_ids: vec![CarrierId("1".to_string())],
             yarn_id: "synthetic".to_string(),
             cam_stitch_setting: crate::knit::CamStitchSetting {
@@ -1894,6 +1970,17 @@ mod tests {
                     let mut stack = hooks.remove(from).expect("transfer must move live loops");
                     stack.reverse();
                     hooks.entry(*to).or_default().extend(stack);
+                }
+                KnitoutOp::Split { from, to, .. } => {
+                    let node = nodes[&order[formed]];
+                    let mut old = hooks.remove(from).expect("split needs a live parent");
+                    assert_eq!(old, vec![node.parents[0].stitch_id]);
+                    assert!(matches!(node.kind, LoopKind::Split | LoopKind::Increase));
+                    assert!(!hooks.contains_key(to), "split cannot overwrite a live loop");
+                    old.reverse();
+                    hooks.insert(*to, old);
+                    hooks.insert(*from, vec![node.id]);
+                    formed += 1;
                 }
                 KnitoutOp::Drop { needle } => {
                     assert!(hooks.remove(needle).is_some());
@@ -2530,6 +2617,263 @@ mod tests {
             conditioning: BTreeMap::new(),
             allow_estimates: false,
         }
+    }
+
+    fn split_doc(source_bed: Bed, destination_bed: Bed) -> KnitDoc {
+        let destination_wale = i32::from(source_bed == destination_bed);
+        let mut split = topology_node(1, 1, 0, source_bed, LoopKind::Split, &[0]);
+        split.split_to = Some(crate::knit::SplitDestination {
+            bed: destination_bed,
+            wale: destination_wale,
+        });
+        let mut doc = topology_doc(vec![
+            topology_node(0, 0, 0, source_bed, LoopKind::CastOn, &[]),
+            split,
+            topology_node(2, 2, 0, source_bed, LoopKind::Knit, &[1]),
+            topology_node(
+                3,
+                2,
+                destination_wale,
+                destination_bed,
+                LoopKind::Knit,
+                &[0],
+            ),
+        ]);
+        if source_bed != destination_bed {
+            let (front, back) = if source_bed == Bed::Front { (2, 3) } else { (3, 2) };
+            doc.passes = [
+                (CourseDir::Plus, vec![0]),
+                (CourseDir::Minus, vec![1]),
+                (CourseDir::Plus, vec![front]),
+                (CourseDir::Minus, vec![back]),
+            ]
+            .into_iter()
+            .map(|(direction, stitch_ids)| crate::knit::KnitPass {
+                direction,
+                stitch_ids,
+            })
+            .collect();
+        }
+        doc
+    }
+
+    #[test]
+    fn split_increases_preserve_new_and_retained_loop_identities_after_readback() {
+        for profile in [
+            MachineProfile::kniterate_7e(),
+            MachineProfile::generic_vbed_12e(),
+        ] {
+            let qualification = topology_qualification(&profile);
+            for source in [Bed::Front, Bed::Back] {
+                for destination in [source, source.opposite()] {
+                    let mut doc = split_doc(source, destination);
+                    doc.gauge.needle_pitch_mm = profile.needle_pitch_mm;
+                    for node in &mut doc.stitches {
+                        node.cam_stitch_setting.machine_family = profile.id.clone();
+                    }
+                    let bundle = compile_knit_doc(
+                        &doc,
+                        &profile,
+                        Some(&qualification),
+                        Some("synthetic-topology-material"),
+                        None,
+                    )
+                    .unwrap();
+                    let read_back =
+                        crate::knit::parse_knitout(&bundle.program.to_knitout_text().unwrap())
+                            .unwrap();
+                    assert_eq!(read_back, bundle.program);
+                    let order = if source == Bed::Back && destination == Bed::Front {
+                        [0, 1, 3, 2]
+                    } else {
+                        [0, 1, 2, 3]
+                    };
+                    let live = replay_parentage(&doc, &read_back, &order);
+                    assert_eq!(
+                        live.values().flatten().copied().collect::<BTreeSet<_>>(),
+                        BTreeSet::from([2, 3])
+                    );
+                    assert_eq!(
+                        read_back
+                            .ops
+                            .iter()
+                            .filter(|op| matches!(op, KnitoutOp::Split { .. }))
+                            .count(),
+                        1
+                    );
+                    assert!(!bundle.cert.physical_knitting_validated);
+                    assert!(!bundle.cert.hardware_execution_authorized);
+                    let again = compile_knit_doc(
+                        &doc,
+                        &profile,
+                        Some(&qualification),
+                        Some("synthetic-topology-material"),
+                        None,
+                    )
+                    .unwrap();
+                    assert_eq!(again.program, bundle.program);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn split_increases_refuse_ambiguous_occupied_unreachable_or_stranded_loops() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let valid = split_doc(Bed::Front, Bed::Front);
+        let mut implicit_transition = split_doc(Bed::Front, Bed::Back);
+        implicit_transition.passes.clear();
+        assert!(
+            compile_knit_doc(&implicit_transition, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("tube-to-panel")
+        );
+        let mut missing = valid.clone();
+        missing.stitches[1].split_to = None;
+        assert_eq!(
+            missing.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        let mut ordinary = valid.clone();
+        ordinary.stitches[1].kind = LoopKind::Knit;
+        assert_eq!(
+            ordinary.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        let mut colliding = valid.clone();
+        colliding.stitches[3].course = 1;
+        assert!(
+            colliding
+                .validate()
+                .unwrap_err()
+                .message
+                .contains("same course")
+        );
+        let mut occupied = valid.clone();
+        occupied.stitches.push(topology_node(
+            10,
+            0,
+            0,
+            Bed::Back,
+            LoopKind::CastOn,
+            &[],
+        ));
+        occupied.passes = [
+            (CourseDir::Plus, vec![0]),
+            (CourseDir::Minus, vec![10]),
+            (CourseDir::Plus, vec![1]),
+            (CourseDir::Minus, vec![3, 2]),
+        ]
+        .into_iter()
+        .map(|(direction, stitch_ids)| crate::knit::KnitPass {
+            direction,
+            stitch_ids,
+        })
+        .collect();
+        assert!(
+            compile_knit_doc(&occupied, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("empty")
+        );
+        let mut reused = valid.clone();
+        reused.stitches[3].parents[0].stitch_id = 1;
+        assert!(
+            compile_knit_doc(&reused, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("same live parent")
+        );
+        let mut stranded = valid.clone();
+        stranded.stitches.pop();
+        assert!(
+            compile_knit_doc(&stranded, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("strands")
+        );
+        let mut unreachable = valid.clone();
+        unreachable.stitches[1].split_to.as_mut().unwrap().wale = 100;
+        unreachable.stitches[3].wale = 100;
+        assert!(compile_knit_doc(&unreachable, &profile, None, None, None).is_err());
+        let mut outside = valid.clone();
+        outside.stitches[1].split_to.as_mut().unwrap().wale = i32::MAX;
+        assert!(
+            compile_knit_doc(&outside, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("needles")
+        );
+        let mut single_bed = profile;
+        single_bed.has_back_bed = false;
+        assert!(compile_knit_doc(&valid, &single_bed, None, None, None).is_err());
+    }
+
+    #[test]
+    fn measured_connected_panel_widens_without_unattached_edge_cast_ons() {
+        let profile = MachineProfile::kniterate_7e();
+        let mut gauge = topology_doc(Vec::new()).gauge;
+        gauge.needle_pitch_mm = profile.needle_pitch_mm;
+        let spec = ParametricPanelSpec {
+            name: "synthetic connected sleeve panel".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            hem_width_mm: 80.0,
+            chest_width_mm: 112.0,
+            length_mm: 160.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 4.0,
+            yarn_id: "synthetic".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let plain = draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+        let doc = crate::knit::draft_connected_panel(&spec, &gauge, &profile).unwrap();
+        assert_eq!(doc.stitches.len(), plain.stitches.len());
+        assert_eq!(doc.yarn_runs, plain.yarn_runs);
+        assert_eq!(doc.metadata["connected_split_count"], "8");
+        assert!(
+            doc.stitches
+                .iter()
+                .all(|node| node.course == 0 || node.kind != LoopKind::CastOn)
+        );
+        let qualification = topology_qualification(&profile);
+        let bundle = compile_knit_doc(
+            &doc,
+            &profile,
+            Some(&qualification),
+            Some("synthetic-topology-material"),
+            None,
+        )
+        .unwrap();
+        let mut order: Vec<_> = doc.stitches.iter().collect();
+        order.sort_by(|a, b| {
+            a.course.cmp(&b.course).then_with(|| {
+                if a.course % 2 == 0 {
+                    a.wale.cmp(&b.wale)
+                } else {
+                    b.wale.cmp(&a.wale)
+                }
+            })
+        });
+        let order: Vec<_> = order.iter().map(|node| node.id).collect();
+        assert!(replay_parentage(&doc, &bundle.program, &order).is_empty());
+        assert_eq!(
+            bundle
+                .program
+                .ops
+                .iter()
+                .filter(|op| matches!(op, KnitoutOp::Split { .. }))
+                .count(),
+            8
+        );
+        let mut too_fast = spec;
+        too_fast.length_mm = 16.0;
+        assert!(crate::knit::draft_connected_panel(&too_fast, &gauge, &profile).is_err());
     }
 
     #[test]

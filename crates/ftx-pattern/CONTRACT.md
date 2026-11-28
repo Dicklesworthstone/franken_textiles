@@ -535,6 +535,12 @@ acyclic DAG and a mechanical extraction boundary).
   interior returns are derived from live loops, so omitting turn metadata cannot bypass anchoring.
   Earlier-course transfers are dependency ordered before formation. Declared front-bed cable
   blocks use empty back hooks and preserve their crossed parents and over/under order.
+  Explicit `Split`/`Increase` nodes require a structured `split_to` main-bed/wale destination
+  and one exact parent. They form a new source loop while retaining the old parent's identity
+  at an otherwise empty destination. The bounded lowering splits at zero rack onto the
+  opposing hook and optionally returns that retained loop to a same-bed destination using
+  the existing racking/strain checks. Same-course destination formation, occupied transfer
+  hooks, missing/reused/stranded parents and out-of-bed destinations refuse.
   Kniterate source controls explicitly suppress extra take-down for segmented logical passes
   and manual final drops; the exporter independently checks actual pass exposure.
 - Qualified production requires an independently supplied material digest and exact agreement with
@@ -549,8 +555,12 @@ acyclic DAG and a mechanical extraction boundary).
   rib, with actual counts and quantization residuals retained. Every removed outer edge
   loop is consumed once; widening uses explicit edge cast-ons. Neckline dimensions and their
   quantization residuals describe the actual omitted center stitches and shortened center height.
-  Arbitrary cable beds/permutations, arbitrary mesh-to-branched-garment synthesis and unsupported
-  split/increase constructions refuse. Single-bed rib requests refuse without changing the
+  `draft_connected_panel` optionally replaces edge cast-ons with connected split increases:
+  an established prior-course stockinette edge retains its old parent at the new wale,
+  then the next course knits both loop identities. Existing row counts, residuals and
+  per-loop yarn estimates remain; growth before established plain knitting or by more
+  than one wale per edge/course refuses. Opposite-bed nonaligned splits, stacked-parent
+  splits, arbitrary cable beds/permutations and arbitrary mesh-to-branched-garment synthesis refuse. Single-bed rib requests refuse without changing the
   requested rib count. The independently added four-piece seamed pullover remains separate from
   the three-branch machine schedule.
 - No-claim boundary: discrete VM verification and parametric/autoknit shaping establish software kinematics

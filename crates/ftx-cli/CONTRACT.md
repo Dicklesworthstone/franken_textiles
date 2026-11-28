@@ -719,3 +719,14 @@ The result retains the selected source run and separately reports modeled stitch
 yarn consumption; undeclared leaders, inter-stitch travel and tail allocation are
 not inferred. Gauge-based lengths remain estimates, and no physical dyeing or
 hardware authorization follows from successful software planning.
+
+## Connected panel increases
+
+`ftx knit draft --style panel --connected-increases` uses the connected split
+drafter. Each admitted widening retains an existing parent loop at the new edge
+while forming a new loop at its original hook; fresh edge cast-ons are not used.
+The ordinary qualification, machine, child, live-loop and transfer checks remain.
+Growth before established stockinette, more than one added wale per edge/course,
+non-panel styles and simultaneous shoulder short-row pairs refuse. Saved
+documents retain exact split destinations for verified export and the hand-knit
+guide. Continuum draping still refuses split cells until its mesh models them.

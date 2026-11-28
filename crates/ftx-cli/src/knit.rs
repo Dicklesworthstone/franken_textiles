@@ -48,7 +48,8 @@ use ftx_pattern::knit::{
     DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSafetyContext, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, RaglanPulloverSpec,
     SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings, compile_knit_doc,
-    draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_seamed_pullover,
+    draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_connected_panel,
+    draft_seamed_pullover,
     draft_seamless_raglan_tube, draft_short_row_neckline_panel,
 };
 use ftx_pattern::{
@@ -74,6 +75,7 @@ pub(super) const BOOLEAN_OPTIONS: &[&str] = &[
     "allow-proprietary-binary",
     "strict-knitout",
     "allow-negative-ease",
+    "connected-increases",
 ];
 
 fn parse_machine(id: &str) -> Result<MachineProfile, Refusal> {
@@ -475,6 +477,7 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "neck-mm",
             "neck-depth-mm",
             "shoulder-short-row-pairs",
+            "connected-increases",
             "rib-courses",
             "yoke-mm",
             "collar-rib",
@@ -566,6 +569,12 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     let has_drawstring = args.options.contains_key("has-drawstring");
     let shoulder_short_row_pairs = opt_u32(args, "shoulder-short-row-pairs", 0)?;
+    let connected_increases = args.options.contains_key("connected-increases");
+    if connected_increases && (style != "panel" || shoulder_short_row_pairs != 0) {
+        return Err(bad_input(
+            "--connected-increases requires --style panel without shoulder short-row pairs",
+        ));
+    }
     if shoulder_short_row_pairs != 0 && style != "panel" {
         return Err(bad_input(
             "--shoulder-short-row-pairs requires --style panel",
@@ -628,35 +637,40 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
             } else {
                 320.0
             };
-            draft_short_row_neckline_panel(
-                &ParametricPanelSpec {
-                    name: args
-                        .options
-                        .get("name")
-                        .cloned()
-                        .unwrap_or_else(|| "knitted_panel".to_string()),
-                    wearer_age_class,
-                    hem_width_mm: opt_f64(args, "width-mm", panel_hem_default)?,
-                    chest_width_mm: opt_f64(args, "chest-mm", panel_chest_default)?,
-                    length_mm: opt_f64(args, "length-mm", panel_len_default)?,
-                    armhole_depth_mm: opt_f64(args, "armhole-mm", 110.0)?,
-                    armhole_inset_total_mm: opt_f64(args, "armhole-inset-mm", 35.0)?,
-                    neck_width_mm: opt_f64(args, "neck-mm", 0.0)?,
-                    neck_depth_mm: opt_f64(args, "neck-depth-mm", 0.0)?,
-                    rib_hem_courses: opt_u32(
-                        args,
-                        "rib-courses",
-                        if profile.has_back_bed { 8 } else { 0 },
-                    )?,
-                    cam_setting: cam,
-                    yarn_id,
-                    carrier_id: profile.carrier_ids[0].clone(),
-                    has_hood_or_neck_drawstring: has_drawstring,
-                },
-                &gauge,
-                &profile,
-                shoulder_short_row_pairs,
-            )?
+            let spec = ParametricPanelSpec {
+                name: args
+                    .options
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| "knitted_panel".to_string()),
+                wearer_age_class,
+                hem_width_mm: opt_f64(args, "width-mm", panel_hem_default)?,
+                chest_width_mm: opt_f64(args, "chest-mm", panel_chest_default)?,
+                length_mm: opt_f64(args, "length-mm", panel_len_default)?,
+                armhole_depth_mm: opt_f64(args, "armhole-mm", 110.0)?,
+                armhole_inset_total_mm: opt_f64(args, "armhole-inset-mm", 35.0)?,
+                neck_width_mm: opt_f64(args, "neck-mm", 0.0)?,
+                neck_depth_mm: opt_f64(args, "neck-depth-mm", 0.0)?,
+                rib_hem_courses: opt_u32(
+                    args,
+                    "rib-courses",
+                    if profile.has_back_bed { 8 } else { 0 },
+                )?,
+                cam_setting: cam,
+                yarn_id,
+                carrier_id: profile.carrier_ids[0].clone(),
+                has_hood_or_neck_drawstring: has_drawstring,
+            };
+            if connected_increases {
+                draft_connected_panel(&spec, &gauge, &profile)?
+            } else {
+                draft_short_row_neckline_panel(
+                    &spec,
+                    &gauge,
+                    &profile,
+                    shoulder_short_row_pairs,
+                )?
+            }
         }
         "tube" | "raglan" | "pullover" | "rib" => {
             let chest_default = if readings.is_some() {
@@ -856,9 +870,10 @@ fn parse_shell_region(raw: &str) -> Result<KnitShellRegion, Refusal> {
         "left_sleeve" | "left-sleeve" => Ok(KnitShellRegion::LeftSleeve),
         "right_sleeve" | "right-sleeve" => Ok(KnitShellRegion::RightSleeve),
         "full_upper_body" | "full-upper-body" => Ok(KnitShellRegion::FullUpperBody),
+        "full_lower_body" | "full-lower-body" => Ok(KnitShellRegion::FullLowerBody),
         "tube" => Ok(KnitShellRegion::Tube),
         _ => Err(bad_input(format!(
-            "invalid --region '{raw}' (expected torso, left_sleeve, right_sleeve, full_upper_body, or tube)"
+            "invalid --region '{raw}' (expected torso, left_sleeve, right_sleeve, full_upper_body, full_lower_body, or tube)"
         ))),
     }
 }
@@ -4332,6 +4347,36 @@ mod tests {
                 RefusalCode::InvalidDocument
             );
         }
+    }
+
+    #[test]
+    fn connected_increase_flag_rejects_incompatible_drafting_options() {
+        for extra in [
+            vec!["--style", "tube"],
+            vec!["--style", "panel", "--shoulder-short-row-pairs", "1"],
+        ] {
+            let mut argv: Vec<_> = [
+                "knit",
+                "draft",
+                "--age-class",
+                "adult",
+                "--connected-increases",
+                "--out",
+                "unused-connected-output",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect();
+            argv.extend(extra.into_iter().map(String::from));
+            let args = parse(&argv).unwrap();
+            assert!(args.options.contains_key("connected-increases"));
+            let refusal = cmd_knit(&args).unwrap_err();
+            assert!(refusal.message.contains("--connected-increases"));
+        }
+        assert_eq!(
+            parse_shell_region("full-lower-body").unwrap(),
+            KnitShellRegion::FullLowerBody
+        );
     }
 
     fn multi_run_dye_doc() -> KnitDoc {

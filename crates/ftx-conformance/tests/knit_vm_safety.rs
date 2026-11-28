@@ -78,6 +78,7 @@ fn base_knit_doc(age: WearerAgeClass, yarn_tex: Option<f64>) -> KnitDoc {
             bed: Bed::Front,
             kind: LoopKind::CastOn,
             parents: Vec::new(),
+            split_to: None,
             carrier_ids: vec![CarrierId("1".to_string())],
             yarn_id: "merino-200tex".to_string(),
             cam_stitch_setting: CamStitchSetting {

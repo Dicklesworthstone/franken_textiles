@@ -195,6 +195,7 @@ pub fn draft_calibration_swatch(
             bed: Bed::Front,
             kind: LoopKind::CastOn,
             parents: vec![],
+            split_to: None,
             carrier_ids: vec![carrier.clone()],
             yarn_id: yarn_id.to_string(),
             cam_stitch_setting: CamStitchSetting {
@@ -224,6 +225,7 @@ pub fn draft_calibration_swatch(
                         stitch_id: pid,
                         stack_pos: 0,
                     }],
+                    split_to: None,
                     carrier_ids: vec![carrier.clone()],
                     yarn_id: yarn_id.to_string(),
                     cam_stitch_setting: CamStitchSetting {
@@ -254,6 +256,7 @@ pub fn draft_calibration_swatch(
                 stitch_id: pid,
                 stack_pos: 0,
             }],
+            split_to: None,
             carrier_ids: vec![carrier.clone()],
             yarn_id: yarn_id.to_string(),
             cam_stitch_setting: CamStitchSetting {
@@ -653,6 +656,7 @@ pub fn draft_shaped_panel(
                 bed,
                 kind,
                 parents,
+                split_to: None,
                 carrier_ids: vec![carrier.clone()],
                 yarn_id: spec.yarn_id.clone(),
                 cam_stitch_setting: CamStitchSetting {
@@ -796,6 +800,97 @@ pub fn draft_shaped_panel(
         has_hood_or_neck_drawstring: spec.has_hood_or_neck_drawstring,
         metadata,
     };
+    doc.validate()?;
+    Ok(doc)
+}
+
+/// Drafts the same measured panel with connected split increases at widening edges.
+///
+/// An established edge loop is split in the preceding course: its new loop stays
+/// on the original wale and its retained parent moves to the new edge wale. The
+/// next course knits both separately. Existing course counts, gauge residuals and
+/// per-formed-loop yarn estimates are preserved; no extra cast-on substitutes for
+/// a connected increase. A split needs an empty opposing hook during compilation.
+///
+/// # Errors
+/// The ordinary panel refusals apply. Refuses growth before an established plain
+/// course, across rib/decrease/cable/tuck stitches, or by more than one wale per
+/// edge in one course. The ordinary compiler still checks actual machine feasibility.
+pub fn draft_connected_panel(
+    spec: &ParametricPanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+) -> Result<KnitDoc, Refusal> {
+    if !profile.has_back_bed {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "connected panel increases require a second main bed for split transfers",
+        ));
+    }
+    let mut doc = draft_shaped_panel(spec, gauge, profile)?;
+    let locations: BTreeMap<_, _> = doc
+        .stitches
+        .iter()
+        .enumerate()
+        .map(|(index, node)| ((node.course, node.bed, node.wale), index))
+        .collect();
+    let mut new_edges: Vec<_> = doc
+        .stitches
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.course > 0 && node.kind == LoopKind::CastOn)
+        .map(|(index, node)| ((node.course, node.wale), index))
+        .collect();
+    new_edges.sort_unstable();
+    for &(_, index) in &new_edges {
+        let edge = &doc.stitches[index];
+        let course = edge.course;
+        let bed = edge.bed;
+        let wale = edge.wale;
+        let previous = [wale.checked_sub(1), wale.checked_add(1)]
+            .into_iter()
+            .flatten()
+            .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
+            .collect::<Vec<_>>();
+        let invalid = || {
+            Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "connected increase at course {course}, wale {wale} requires one adjacent established stockinette edge in the preceding course"
+                ),
+            )
+            .repair("lengthen the shaping interval so each edge grows by at most one wale per course, and leave a plain course after cast-on or rib")
+        };
+        if previous.len() != 1 {
+            return Err(invalid());
+        }
+        let source_index = previous[0];
+        let source = &doc.stitches[source_index];
+        if source.course <= spec.rib_hem_courses
+            || !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
+            || source.parents.len() != 1
+            || source.split_to.is_some()
+        {
+            return Err(invalid());
+        }
+        let retained = source.parents[0];
+        doc.stitches[source_index].kind = LoopKind::Increase;
+        doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
+        doc.stitches[index].kind = if bed == Bed::Front {
+            LoopKind::Knit
+        } else {
+            LoopKind::Purl
+        };
+        doc.stitches[index].parents = vec![retained];
+    }
+    doc.metadata.insert(
+        "increase_construction".to_string(),
+        "connected_split_increases".to_string(),
+    );
+    doc.metadata.insert(
+        "connected_split_count".to_string(),
+        new_edges.len().to_string(),
+    );
     doc.validate()?;
     Ok(doc)
 }
@@ -1016,6 +1111,7 @@ pub fn draft_seamless_raglan_tube(
                     bed,
                     kind,
                     parents,
+                    split_to: None,
                     carrier_ids: vec![spec.carrier_id.clone()],
                     yarn_id: spec.yarn_id.clone(),
                     cam_stitch_setting: CamStitchSetting {
@@ -1176,6 +1272,7 @@ impl HalfGaugeRounds<'_> {
                     bed,
                     kind,
                     parents: parent_refs,
+                    split_to: None,
                     carrier_ids: vec![carrier.clone()],
                     yarn_id: self.yarn_id.into(),
                     cam_stitch_setting: CamStitchSetting {
