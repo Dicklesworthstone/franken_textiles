@@ -12,8 +12,8 @@ use crate::BodyMeasure;
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
 use super::draft::HalfGaugeRounds;
 use super::{
-    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, LoopKind, MachineProfile, SplitDestination,
-    WearerAgeClass, YarnRun,
+    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, LoopKind, MachineBackendKind, MachineProfile,
+    SplitDestination, WearerAgeClass, YarnRun,
 };
 
 /// The exact body definitions consumed; garment rise and leg length remain authored.
@@ -274,9 +274,13 @@ pub fn draft_branched_trousers(
             "trousers are wearable and cannot use calibration-swatch exemptions",
         ));
     }
-    if !profile.has_back_bed || profile.needle_count > i32::MAX as u32 {
+    if !profile.has_back_bed
+        || (profile.backend_kind == MachineBackendKind::BrotherAyab
+            && !profile.automated_carriage_control)
+        || profile.needle_count > i32::MAX as u32
+    {
         return Err(machine(
-            "branched trousers require two addressable main needle beds",
+            "branched trousers require two addressable main needle beds with automated split/racking support (or hand-knit)",
         ));
     }
     let carriers = [&spec.left_leg_carrier, &spec.right_leg_carrier];
@@ -991,6 +995,7 @@ mod tests {
         hooked.has_sliders = false;
         for profile in [MachineProfile::kniterate_7e(), hooked] {
             gauge.needle_pitch_mm = profile.needle_pitch_mm;
+            gauge.yarn_tex = Some(100.0);
             let qualification = KnitSwatchQualification {
                 id: "synthetic-trousers-qualification".into(),
                 material_sha256: "synthetic-trousers-material".into(),
@@ -1135,6 +1140,16 @@ mod tests {
         let mut single = profile.clone();
         single.has_back_bed = false;
         assert!(draft_branched_trousers(&spec, &gauge, &single).is_err());
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mut kh930_spec = spec.clone();
+        kh930_spec.left_leg_carrier = CarrierId("A".into());
+        kh930_spec.right_leg_carrier = CarrierId("B".into());
+        assert_eq!(
+            draft_branched_trousers(&kh930_spec, &gauge, &kh930)
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
         let mut hooks = profile.clone();
         hooks.max_loops_per_hook = 1;
         assert!(draft_branched_trousers(&spec, &gauge, &hooks).is_err());

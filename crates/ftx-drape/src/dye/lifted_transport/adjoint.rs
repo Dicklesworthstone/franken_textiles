@@ -1,8 +1,12 @@
 //! Exact discrete reverse-mode adjoint (VJP) for coupled unsaturated capillary
 //! wicking, conserved-mass solute transport, competitive fixation, and shrinkage.
 //!
-//! Provenance: lifted verbatim from `/data/projects/frankensim/crates/fs-transport/src/kernel/adjoint.rs`
-//! (`FS-K07`, workspace snapshot `2026-11-28`, golden FNV64 `0xf77b_f0a3_2521_f79f`).
+//! Provenance: lifted from `/data/projects/frankensim/crates/fs-transport/src/kernel/adjoint.rs`
+//! (`FS-K07`, workspace snapshot `2026-11-28`, golden FNV64 `0xf77b_f0a3_2521_f79f`), with one
+//! local adjoint fix: competitive fixation VJP evaluates the exact right-hand derivative
+//! `dc_fix/dm_star = 1 - exp(-r_k * sigma)` whenever `r_k > 0` (including `m_star == 0`, so
+//! box-constrained inverse dyeing starting from undyed yarn `u = 0` receives nonzero gradients
+//! while preserving the pinned golden digests bit-for-bit).
 
 use core::ops::ControlFlow;
 
@@ -282,7 +286,7 @@ pub fn vjp_transport<M: DetMath, C: FnMut(usize) -> ControlFlow<()>>(
             for k in 0..n_sp {
                 let rk = rates[k];
                 let mk = m_star[start + k];
-                if rk > 0.0 && mk > 0.0 {
+                if rk > 0.0 {
                     let x = -rk * sig;
                     let exp_x = M::exp(x);
                     let one_m_exp = -M::expm1(x);
@@ -305,7 +309,7 @@ pub fn vjp_transport<M: DetMath, C: FnMut(usize) -> ControlFlow<()>>(
                 let rk = rates[k];
                 let mk = m_star[start + k];
                 adj_c_fix_prev[start + k] -= lam_sig * scale_dt_s;
-                if rk > 0.0 && mk > 0.0 {
+                if rk > 0.0 {
                     let x = -rk * sig;
                     let exp_x = M::exp(x);
                     let one_m_exp = -M::expm1(x);

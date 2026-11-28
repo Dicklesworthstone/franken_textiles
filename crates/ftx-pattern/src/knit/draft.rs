@@ -14,7 +14,7 @@ use super::ir::{
     Bed, CableGroup, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA, KnitDoc,
     KnitPass, LoopKind, ParentRef, StitchNode, YarnRun,
 };
-use super::profile::{CalibrationSwatchCaps, MachineProfile, WearerAgeClass};
+use super::profile::{CalibrationSwatchCaps, MachineBackendKind, MachineProfile, WearerAgeClass};
 
 /// Hard upper bound on drafted courses to prevent unbounded allocation on extreme dimensions.
 const MAX_DRAFT_COURSES: u32 = 5_000;
@@ -836,10 +836,13 @@ pub fn draft_connected_neckline_panel(
     profile: &MachineProfile,
     shoulder_short_row_pairs: u32,
 ) -> Result<KnitDoc, Refusal> {
-    if !profile.has_back_bed {
+    if !profile.has_back_bed
+        || (profile.backend_kind == MachineBackendKind::BrotherAyab
+            && !profile.automated_carriage_control)
+    {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "connected panel increases require a second main bed for split transfers",
+            "connected panel increases require a second main bed with automated split/racking support (or hand-knit)",
         ));
     }
     let mut doc = draft_short_row_neckline_panel(spec, gauge, profile, shoulder_short_row_pairs)?;
@@ -2569,5 +2572,46 @@ mod tests {
                 .code,
             RefusalCode::BudgetExceeded
         );
+    }
+
+    #[test]
+    fn connected_panel_refuses_single_bed_and_manual_brother_ayab() {
+        for profile in [
+            MachineProfile::brother_kh930_ayab(),
+            MachineProfile::brother_kh270_ayab(),
+        ] {
+            let gauge = GaugeSpec {
+                wales_per_100mm: 20.0,
+                courses_per_100mm: 25.0,
+                needle_pitch_mm: profile.needle_pitch_mm,
+                yarn_tex: Some(150.0),
+                thickness_mm: Some(2.0),
+                relaxed_after_wash: true,
+            };
+            let spec = ParametricPanelSpec {
+                name: "ayab_connected".to_string(),
+                wearer_age_class: WearerAgeClass::Adult,
+                hem_width_mm: 160.0,
+                chest_width_mm: 200.0,
+                length_mm: 200.0,
+                armhole_depth_mm: 50.0,
+                armhole_inset_total_mm: 20.0,
+                neck_width_mm: 0.0,
+                neck_depth_mm: 0.0,
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-150tex".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                has_hood_or_neck_drawstring: false,
+            };
+            assert_eq!(
+                draft_connected_panel(&spec, &gauge, &profile)
+                    .unwrap_err()
+                    .code,
+                RefusalCode::MachineStateInfeasible,
+                "{} must refuse connected split increases",
+                profile.id
+            );
+        }
     }
 }

@@ -25,8 +25,8 @@ use ftx_core::{Refusal, RefusalCode, TargetRaster};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::dye::{
     CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel,
-    DyeUncertaintyContext, KnitStitchMap, StitchArcMapping, optimize_yarn_dye_program_with_context,
-    rank_five_regime_pareto, srgb_u8_to_xyz_d65,
+    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchArcMapping,
+    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
 };
 use ftx_drape::knit::{
     KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc,
@@ -52,7 +52,9 @@ use ftx_pattern::knit::{
     draft_seamed_pullover, draft_seamless_raglan_tube, draft_short_row_neckline_panel,
 };
 use ftx_pattern::{
-    material_catalog::{ResolvedMaterial, rve_import::import_rve_card_json},
+    material_catalog::{
+        ResolvedMaterial, Selection as MaterialSelection, rve_import::import_rve_card_json,
+    },
     textile_import::resolve_fabric,
 };
 use ftx_trace::raster::load_target_raster_with_limit;
@@ -2098,7 +2100,22 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let (card, material) = import_rve_card_json(&txt)?;
     let material_bytes = serde_json::to_vec_pretty(&material)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
-    let material_sha256 = sha256_hex(&material_bytes);
+    let material_record_sha256 = sha256_hex(&material_bytes);
+    let selection = MaterialSelection {
+        id: material.id.clone(),
+        record: Some(material.clone()),
+        allow_estimates: false,
+        ..MaterialSelection::default()
+    };
+    let resolved = resolve_fabric(&json!({ "material": selection }))?.ok_or_else(|| {
+        Refusal::new(
+            RefusalCode::InvalidDocument,
+            "failed to resolve imported RVE material record into a canonical selection",
+        )
+    })?;
+    let material_sha256 = resolved.sha256().to_string();
+    let frozen_selection = serde_json::to_value(resolved.frozen_selection())
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let out_path = if let Some(out) = args.options.get("out") {
         if out.trim().is_empty() {
             return Err(bad_input("`ftx knit import-rve` --out must not be empty"));
@@ -2138,6 +2155,8 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "hill_mandel_residual": card.hill_mandel_residual,
         "frankensim_rve_sha256": card.frankensim_rve_sha256,
         "material_sha256": material_sha256,
+        "material_record_sha256": material_record_sha256,
+        "selection": frozen_selection,
         "out": out_path,
         "material": material_val,
         "hardware_execution_authorized": false,
@@ -2667,6 +2686,20 @@ fn resolve_regime3_intake_timeline(
     }
 }
 
+fn parse_dye_transport_model(args: &Args) -> Result<Stage1TransportModel, Refusal> {
+    match args.options.get("transport-model").map(String::as_str) {
+        None | Some("gaussian" | "gaussian_capillary") => {
+            Ok(Stage1TransportModel::GaussianCapillary)
+        }
+        Some("porous" | "porous_pde" | "fs_transport") => {
+            Ok(Stage1TransportModel::porous_default())
+        }
+        Some(other) => Err(bad_input(format!(
+            "unknown --transport-model '{other}' (expected gaussian or porous)"
+        ))),
+    }
+}
+
 fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     known_options(
         args,
@@ -2676,6 +2709,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "applicator",
             "age-class",
             "regime",
+            "transport-model",
             "knitout",
             "knit-machine",
             "drape",
@@ -2698,9 +2732,10 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     if args.positional.len() != 2 && args.positional.len() != 3 {
         return Err(bad_input(
-            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--regime stripes|pooling|fiducial|inline|jacquard] [--knitout PROGRAM.k [--knit-machine ID]]",
+            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous] [--knitout PROGRAM.k [--knit-machine ID]]",
         ));
     }
+    let transport_model = parse_dye_transport_model(args)?;
     let knit_doc: Option<KnitDoc> = match args.positional.get(2) {
         Some(path) => {
             let txt = read_utf8(Path::new(path), "knit pattern document")?;
@@ -2933,7 +2968,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         regime3_intake_timeline,
         ..DyeUncertaintyContext::default()
     };
-    let opt = optimize_yarn_dye_program_with_context(
+    let opt = optimize_yarn_dye_program_with_transport(
         &target,
         &stitch_map,
         &machine,
@@ -2941,6 +2976,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &tr_cfg,
         &inv_cfg,
         &uncertainty_ctx,
+        transport_model,
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
 
@@ -2976,6 +3012,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let result = json!({
         "machine": machine.id,
         "regime": regime,
+        "stage1_transport_model": transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
         "knit_pattern_sha256": knit_pattern_sha256,
         "source_yarn_run": source_run,
@@ -3020,6 +3057,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "applicator",
             "age-class",
             "regime",
+            "transport-model",
             "knitout",
             "knit-machine",
             "courses",
@@ -3041,8 +3079,9 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         2,
-        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID] [--age-class CLASS] [--regime R] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
+        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID] [--age-class CLASS] [--regime R] [--transport-model gaussian|porous] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
     )?;
+    let transport_model = parse_dye_transport_model(args)?;
     let machine = resolve_dye_machine(args)?;
     let age_str = args
         .options
@@ -3184,7 +3223,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         regime3_intake_timeline,
         ..DyeUncertaintyContext::default()
     };
-    let opt = optimize_yarn_dye_program_with_context(
+    let opt = optimize_yarn_dye_program_with_transport(
         &target,
         &stitch_map,
         &machine,
@@ -3192,6 +3231,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &tr_cfg,
         &inv_cfg,
         &uncertainty_ctx,
+        transport_model,
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
 
@@ -3244,6 +3284,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let result = json!({
         "machine": machine.id,
         "regime": regime,
+        "stage1_transport_model": transport_model.metadata_tag(),
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -4513,7 +4554,10 @@ mod tests {
         assert!(knit_doc_to_stitch_map(&doc, None, false, 0.05).is_err());
         assert!(knit_doc_to_stitch_map(&doc, Some(999), false, 0.05).is_err());
         let (map, minimum_wale) = knit_doc_to_stitch_map(&doc, Some(17), false, 0.05).unwrap();
-        assert!(!map.is_circular, "independent flat passes do not imply a tube");
+        assert!(
+            !map.is_circular,
+            "independent flat passes do not imply a tube"
+        );
         assert_eq!(map.run_id, 17);
         assert_eq!(map.stitches.len() * 2, doc.stitches.len());
         assert!(minimum_wale >= 20);
@@ -4707,11 +4751,8 @@ mod tests {
                 rib_map.is_circular,
                 "collar={collar_rib_courses}, hem={hem_rib_courses} retain circular topology"
             );
-            let nodes: BTreeMap<_, _> = ribbed
-                .stitches
-                .iter()
-                .map(|node| (node.id, node))
-                .collect();
+            let nodes: BTreeMap<_, _> =
+                ribbed.stitches.iter().map(|node| (node.id, node)).collect();
             let ordered: Vec<_> = ribbed
                 .passes
                 .iter()
@@ -5087,6 +5128,12 @@ mod tests {
         assert_eq!(res["physical_knitting_validated"], false);
         assert_eq!(res["fit_claimed"], false);
         assert!(out_mat.is_file());
+        // Emitted `selection` must resolve through the exact production fabric path with matching `material_sha256`.
+        let resolved_back = resolve_fabric(&json!({ "material": res["selection"] }))
+            .unwrap()
+            .unwrap();
+        assert_eq!(res["material_sha256"], resolved_back.sha256());
+        assert_eq!(res["selection"]["allow_estimates"], false);
 
         // Create-only output must refuse overwriting an existing material JSON.
         assert_eq!(cmd_knit(&args).unwrap_err().code, RefusalCode::Io);
@@ -5268,5 +5315,66 @@ mod tests {
         assert_eq!(err.code, RefusalCode::InvalidDocument);
         assert!(err.message.contains("audit-patch-rung1"));
         assert!(!root.join("never_out_knit").exists());
+    }
+
+    #[test]
+    fn dye_plan_supports_lifted_porous_transport_model_and_refuses_unknown_model() {
+        let root = fresh_dir("dye-porous-model");
+        let out_dir = root.join("porous_plan");
+        let args = parse(
+            &[
+                "dye",
+                "plan",
+                "--transport-model",
+                "porous",
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--cells",
+                "8",
+                "--max-iters",
+                "8",
+                "--circular",
+                "--out",
+                out_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (res, code, _) = cmd_dye(&args).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            res["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+        let prog: YarnDyeProgram =
+            serde_json::from_slice(&std::fs::read(out_dir.join("dye_program.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            prog.metadata["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+        assert_eq!(prog.metadata["transport_pde_steps"], "4");
+
+        // Unknown --transport-model must refuse fail-closed before reserving output.
+        let bad_out = root.join("never_bad_model");
+        let bad_args = parse(
+            &[
+                "dye",
+                "plan",
+                "--transport-model",
+                "bogus",
+                "--out",
+                bad_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&bad_args).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert!(!bad_out.exists());
     }
 }

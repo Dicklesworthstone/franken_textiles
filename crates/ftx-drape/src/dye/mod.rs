@@ -13,9 +13,11 @@ pub mod transport;
 
 pub use inverse::{
     DriftParameters, DyeInverseConfig, DyeInverseResult, DyeObjectiveEval, DyeRegimeScore,
-    DyeUncertaintyContext, KnitStitchMap, StitchArcMapping, coherent_open_loop_horizons,
-    evaluate_dye_objective_and_grad, optimize_yarn_dye_program,
-    optimize_yarn_dye_program_with_context, rank_five_regime_pareto,
+    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchArcMapping,
+    coherent_open_loop_horizons, evaluate_dye_objective_and_grad,
+    evaluate_dye_objective_and_grad_with_transport, optimize_yarn_dye_program,
+    optimize_yarn_dye_program_with_context, optimize_yarn_dye_program_with_transport,
+    rank_five_regime_pareto,
 };
 pub use lifted_transport::{
     FtxDetMath, TRANSPORT_KERNEL_GOLDEN_FNV64, TRANSPORT_KERNEL_GOLDEN_SHA256,

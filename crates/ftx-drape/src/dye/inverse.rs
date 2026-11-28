@@ -16,6 +16,9 @@ use ftx_pattern::knit::WearerAgeClass;
 use ftx_pattern::materials::Evidence;
 use serde::{Deserialize, Serialize};
 
+use super::lifted_transport::{
+    TransportOutput, run_yarn_porous_transport, vjp_yarn_porous_transport,
+};
 use super::optics::{
     CieLab, CieXyz, DyeOpticsModel, ciede2000_exact, ciede2000_sq_smooth_grad, linear_xyz_to_lab,
     srgb_u8_to_xyz_d65,
@@ -178,6 +181,81 @@ pub struct DyeInverseConfig {
 impl DyeInverseConfig {
     /// Drift ensemble used by the native and browser planners, including the nominal preview.
     pub const DEFAULT_SOBOL_SCENARIOS: usize = 16;
+}
+
+/// Stage 1 capillary/fixation transport backend for the 4-stage inverse yarn dyeing pipeline
+/// (`FTX-K14`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "model", rename_all = "snake_case")]
+pub enum Stage1TransportModel {
+    /// Fast closed-form zero-flux Neumann Gaussian wicking surrogate (`transport.rs`).
+    #[default]
+    GaussianCapillary,
+    /// Lifted `fs-transport::kernel` coupled porous capillary, competitive sorption, and drying
+    /// shrinkage PDE solver (`lifted_transport`).
+    PorousYarnPde {
+        /// Implicit time steps over `total_time_s` (`1..=64`).
+        n_steps: usize,
+        /// Total wet dwell / fixation duration in seconds (`> 0`).
+        total_time_s: f64,
+    },
+}
+
+impl Stage1TransportModel {
+    /// Default calibrated 4-step, 1.0 s lifted `fs-transport::kernel` porous yarn PDE configuration.
+    #[must_use]
+    pub const fn porous_default() -> Self {
+        Self::PorousYarnPde {
+            n_steps: 4,
+            total_time_s: 1.0,
+        }
+    }
+
+    /// Canonical program metadata tag for this Stage 1 transport model.
+    #[must_use]
+    pub const fn metadata_tag(&self) -> &'static str {
+        match self {
+            Self::GaussianCapillary => "gaussian_capillary_surrogate",
+            Self::PorousYarnPde { .. } => "lifted_fs_transport_porous_pde",
+        }
+    }
+
+    /// Validates transport-model discretization parameters fail-closed.
+    ///
+    /// # Errors
+    /// [`RefusalCode::OutOfRange`] or [`RefusalCode::NonFinite`].
+    pub fn validate(&self) -> Result<(), Refusal> {
+        if let Self::PorousYarnPde {
+            n_steps,
+            total_time_s,
+        } = *self
+        {
+            Refusal::finite("transport_model.total_time_s", total_time_s)?;
+            if !(1..=64).contains(&n_steps) || total_time_s <= 0.0 {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!(
+                        "PorousYarnPde requires n_steps in 1..=64 and total_time_s > 0 (got n_steps={n_steps}, total_time_s={total_time_s})"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Stage1Forward {
+    Gaussian(Vec<f64>),
+    Porous(Box<TransportOutput>),
+}
+
+impl Stage1Forward {
+    fn fixed_conc(&self) -> &[f64] {
+        match self {
+            Self::Gaussian(conc) => conc,
+            Self::Porous(out) => &out.c_dry_fix,
+        }
+    }
 }
 
 /// Context supplying calibration provenance, dressed stretch bounds, and optional Regime III
@@ -660,6 +738,7 @@ impl PreparedDyeProblem {
         stitch_map: &KnitStitchMap,
         optics: &DyeOpticsModel,
         transport_cfg: &CapillaryTransportConfig,
+        transport_model: Stage1TransportModel,
         cfg: &DyeInverseConfig,
     ) -> Result<DyeObjectiveEval, Refusal> {
         let n_cells = self.n_cells;
@@ -668,14 +747,28 @@ impl PreparedDyeProblem {
         let n_scen = self.scenario_weights.len();
 
         // Stage 1 factored OUTSIDE the K-scenario drift loop!
-        let tr = forward_capillary_transport(u, n_cells, transport_cfg)?;
+        let stage1 = match transport_model {
+            Stage1TransportModel::GaussianCapillary => {
+                let tr = forward_capillary_transport(u, n_cells, transport_cfg)?;
+                Stage1Forward::Gaussian(tr.fixed_conc)
+            }
+            Stage1TransportModel::PorousYarnPde {
+                n_steps,
+                total_time_s,
+            } => {
+                let tr =
+                    run_yarn_porous_transport(u, n_cells, transport_cfg, n_steps, total_time_s)?;
+                Stage1Forward::Porous(Box::new(tr))
+            }
+        };
+        let fixed_conc = stage1.fixed_conc();
 
         // Stage 2: per-cell linear CIE XYZ + Jacobian dXYZ/dc (also factored outside K-loop!)
         let mut cell_xyz = Vec::with_capacity(n_cells);
         let mut cell_jac = Vec::with_capacity(n_cells);
         for c in 0..n_cells {
             let (xyz, jac) =
-                optics.concentrations_to_xyz_and_jac(&tr.fixed_conc[c * n_p..(c + 1) * n_p])?;
+                optics.concentrations_to_xyz_and_jac(&fixed_conc[c * n_p..(c + 1) * n_p])?;
             cell_xyz.push(xyz);
             cell_jac.push(jac);
         }
@@ -752,7 +845,27 @@ impl PreparedDyeProblem {
                     + j[2] * adj_cell_xyz[c][2];
             }
         }
-        let mut grad_u = vjp_capillary_transport(&adj_conc, n_cells, transport_cfg)?;
+        let mut grad_u = match (&stage1, transport_model) {
+            (Stage1Forward::Gaussian(_), Stage1TransportModel::GaussianCapillary) => {
+                vjp_capillary_transport(&adj_conc, n_cells, transport_cfg)?
+            }
+            (
+                Stage1Forward::Porous(tr),
+                Stage1TransportModel::PorousYarnPde {
+                    n_steps,
+                    total_time_s,
+                },
+            ) => vjp_yarn_porous_transport(
+                u,
+                &adj_conc,
+                n_cells,
+                transport_cfg,
+                n_steps,
+                total_time_s,
+                tr,
+            )?,
+            _ => unreachable!("Stage1Forward variant always matches transport_model"),
+        };
 
         // Add Sobolev H^1 smoothness + Huberized changeover penalty on u
         let huber_d = 0.05;
@@ -796,16 +909,31 @@ impl PreparedDyeProblem {
         stitch_map: &KnitStitchMap,
         optics: &DyeOpticsModel,
         transport_cfg: &CapillaryTransportConfig,
+        transport_model: Stage1TransportModel,
         cfg: &DyeInverseConfig,
     ) -> Result<(Vec<f64>, Vec<[u8; 3]>), Refusal> {
         let n_cells = self.n_cells;
         let n_p = self.n_p;
         let n_scen = self.scenario_weights.len();
-        let tr = forward_capillary_transport(u, n_cells, transport_cfg)?;
+        let stage1 = match transport_model {
+            Stage1TransportModel::GaussianCapillary => {
+                let tr = forward_capillary_transport(u, n_cells, transport_cfg)?;
+                Stage1Forward::Gaussian(tr.fixed_conc)
+            }
+            Stage1TransportModel::PorousYarnPde {
+                n_steps,
+                total_time_s,
+            } => {
+                let tr =
+                    run_yarn_porous_transport(u, n_cells, transport_cfg, n_steps, total_time_s)?;
+                Stage1Forward::Porous(Box::new(tr))
+            }
+        };
+        let fixed_conc = stage1.fixed_conc();
         let mut cell_xyz = Vec::with_capacity(n_cells);
         for c in 0..n_cells {
             let (xyz, _) =
-                optics.concentrations_to_xyz_and_jac(&tr.fixed_conc[c * n_p..(c + 1) * n_p])?;
+                optics.concentrations_to_xyz_and_jac(&fixed_conc[c * n_p..(c + 1) * n_p])?;
             cell_xyz.push(xyz);
         }
         let mut de_list = Vec::with_capacity(n_scen * stitch_map.stitches.len());
@@ -853,9 +981,47 @@ pub fn evaluate_dye_objective_and_grad(
     transport_cfg: &CapillaryTransportConfig,
     cfg: &DyeInverseConfig,
 ) -> Result<DyeObjectiveEval, Refusal> {
+    evaluate_dye_objective_and_grad_with_transport(
+        doses,
+        target,
+        stitch_map,
+        machine,
+        optics,
+        transport_cfg,
+        Stage1TransportModel::GaussianCapillary,
+        cfg,
+    )
+}
+
+/// Evaluates the full 4-stage radiometric dye forward objective and exact reverse-mode analytical
+/// gradient `d(objective) / d(doses)` using an explicit [`Stage1TransportModel`] (either the
+/// Gaussian capillary surrogate or the lifted `fs-transport::kernel` porous yarn PDE, `FTX-K14`).
+///
+/// # Errors
+/// [`RefusalCode::InvalidDocument`], [`RefusalCode::NonFinite`], [`RefusalCode::OutOfRange`], or
+/// [`RefusalCode::DegenerateGeometry`] on invalid inputs.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_dye_objective_and_grad_with_transport(
+    doses: &[f64],
+    target: &TargetRaster,
+    stitch_map: &KnitStitchMap,
+    machine: &DyeMachineProfile,
+    optics: &DyeOpticsModel,
+    transport_cfg: &CapillaryTransportConfig,
+    transport_model: Stage1TransportModel,
+    cfg: &DyeInverseConfig,
+) -> Result<DyeObjectiveEval, Refusal> {
+    transport_model.validate()?;
     let prepared =
         PreparedDyeProblem::prepare(target, stitch_map, machine, optics, transport_cfg, cfg)?;
-    prepared.eval(doses, stitch_map, optics, transport_cfg, cfg)
+    prepared.eval(
+        doses,
+        stitch_map,
+        optics,
+        transport_cfg,
+        transport_model,
+        cfg,
+    )
 }
 
 /// Runs CVaR-robust inverse yarn dyeing optimization (`FTX-K15`) via pure-Rust Bertsekas Two-Metric
@@ -900,6 +1066,39 @@ pub fn optimize_yarn_dye_program_with_context(
     cfg: &DyeInverseConfig,
     uncertainty_ctx: &DyeUncertaintyContext,
 ) -> Result<DyeInverseResult, Refusal> {
+    optimize_yarn_dye_program_with_transport(
+        target,
+        stitch_map,
+        machine,
+        optics,
+        transport_cfg,
+        cfg,
+        uncertainty_ctx,
+        Stage1TransportModel::GaussianCapillary,
+    )
+}
+
+/// Runs CVaR-robust inverse yarn dyeing optimization (`FTX-K14`, `FTX-K15`) with explicit
+/// calibration context and Stage 1 transport backend (`GaussianCapillary` surrogate or lifted
+/// `fs-transport::kernel` `PorousYarnPde`), sealing a standalone Seam-4
+/// [`DyePlanUncertaintyReceipt`].
+///
+/// # Errors
+/// [`RefusalCode::InvalidDocument`], [`RefusalCode::NonFinite`], [`RefusalCode::OutOfRange`],
+/// [`RefusalCode::MachineStateInfeasible`], or [`RefusalCode::MaterialProcessHazard`] on malformed
+/// inputs, unsupported regime hardware, or open-loop flatbed comb-tearing beyond `N_max^flat`.
+#[allow(clippy::too_many_arguments)]
+pub fn optimize_yarn_dye_program_with_transport(
+    target: &TargetRaster,
+    stitch_map: &KnitStitchMap,
+    machine: &DyeMachineProfile,
+    optics: &DyeOpticsModel,
+    transport_cfg: &CapillaryTransportConfig,
+    cfg: &DyeInverseConfig,
+    uncertainty_ctx: &DyeUncertaintyContext,
+    transport_model: Stage1TransportModel,
+) -> Result<DyeInverseResult, Refusal> {
+    transport_model.validate()?;
     Refusal::finite(
         "uncertainty_ctx.aspect_ratio_stretch_bound",
         uncertainty_ctx.aspect_ratio_stretch_bound,
@@ -968,7 +1167,7 @@ pub fn optimize_yarn_dye_program_with_context(
     let n_u = n_cells * n_p;
 
     let eval_obj_grad = |u: &[f64]| -> Result<DyeObjectiveEval, Refusal> {
-        prepared.eval(u, stitch_map, optics, transport_cfg, cfg)
+        prepared.eval(u, stitch_map, optics, transport_cfg, transport_model, cfg)
     };
 
     // Projection operator onto `[0, u_max]^n_u`
@@ -1168,8 +1367,14 @@ pub fn optimize_yarn_dye_program_with_context(
 
     // Final forward diagnostics: exact Sharma CIEDE2000 percentiles across ALL foreground stitches
     // and ALL Sobol drift scenarios (nominal k=0 supplies the sRGB preview), gamut floor, bandwidth.
-    let (mut de_list, predicted_stitch_srgb) =
-        prepared.eval_drift_ensemble_diagnostics(&x, stitch_map, optics, transport_cfg, cfg)?;
+    let (mut de_list, predicted_stitch_srgb) = prepared.eval_drift_ensemble_diagnostics(
+        &x,
+        stitch_map,
+        optics,
+        transport_cfg,
+        transport_model,
+        cfg,
+    )?;
     de_list.sort_by(f64::total_cmp);
     let pct = |p: f64| -> f64 {
         if de_list.is_empty() {
@@ -1192,7 +1397,18 @@ pub fn optimize_yarn_dye_program_with_context(
     // (including 4th black primary in CMYK and full-dose samples for any additional spot primaries).
     let densify = 1.0 / (1.0 - transport_cfg.shrinkage_axial_frac);
     let c_dry_max: Vec<f64> = (0..n_p)
-        .map(|p| u_max[p] * transport_cfg.fixation_efficiency[p] * densify)
+        .map(|p| {
+            // `solve_competitive_fixation_cell` uses exact warped-time exponential integration
+            // over `total_time_s` with `k_fix = -ln(1 - min(eta, 0.999999)) / total_time_s`,
+            // so dilute-limit total uptake over `n_steps` matches `min(eta, 0.999999)` exactly.
+            let eta_eff = match transport_model {
+                Stage1TransportModel::GaussianCapillary => transport_cfg.fixation_efficiency[p],
+                Stage1TransportModel::PorousYarnPde { .. } => {
+                    transport_cfg.fixation_efficiency[p].min(0.999_999)
+                }
+            };
+            u_max[p] * eta_eff * densify
+        })
         .collect();
     let mut gamut_samples = Vec::new();
     let c3_grid: &[f64] = if n_p >= 4 { &[0.0, 0.35, 1.0] } else { &[0.0] };
@@ -1302,6 +1518,13 @@ pub fn optimize_yarn_dye_program_with_context(
         "flatbed"
     };
     metadata.insert("knit_topology".to_string(), topology.to_string());
+    metadata.insert(
+        "stage1_transport_model".to_string(),
+        transport_model.metadata_tag().to_string(),
+    );
+    if let Stage1TransportModel::PorousYarnPde { n_steps, .. } = transport_model {
+        metadata.insert("transport_pde_steps".to_string(), n_steps.to_string());
+    }
 
     let machine_sha256 = machine.canonical_sha256()?;
     let program = YarnDyeProgram {
@@ -2634,6 +2857,221 @@ mod tests {
             "drift-ensemble p95 ({}) must exceed zero-drift p95 ({})",
             res_drift.delta_e00_p95,
             res_zero.delta_e00_p95
+        );
+    }
+
+    #[test]
+    fn lifted_porous_pde_four_stage_adjoint_matches_fd_and_converges_from_undyed_yarn() {
+        let mut pixels = Vec::with_capacity(16);
+        for y in 0..4 {
+            for _x in 0..4 {
+                pixels.push(if y < 2 {
+                    [35, 130, 185]
+                } else {
+                    [215, 165, 45]
+                });
+            }
+        }
+        let target = TargetRaster::from_opaque_srgb(4, 4, pixels).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 4, 4, 0.010, true, 0.05);
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+        let tr_cfg = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / (8.0 * 0.98),
+            sigma_wick_m: 0.002,
+            rf_retardations: vec![0.85, 0.80, 0.90, 0.72],
+            fixation_efficiency: vec![0.92, 0.94, 0.95, 0.90],
+            shrinkage_axial_frac: 0.02,
+        };
+        let cfg = DyeInverseConfig {
+            name: "porous-pde-opt".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            regime: DyeingRegime::Regime1AStripes,
+            n_cells: 8,
+            n_sobol_scenarios: 4,
+            cvar_alpha: 0.85,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.05,
+            lambda_switch: 0.02,
+            max_iters: 18,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.015,
+            },
+        };
+        let porous = Stage1TransportModel::porous_default();
+
+        // 1a. One-sided forward FD check at undyed yarn (u = 0) verifying nonzero right-hand
+        // fixation gradient at m_star = 0^+.
+        let u_zero = vec![0.0; 32];
+        let ev_zero = evaluate_dye_objective_and_grad_with_transport(
+            &u_zero,
+            &target,
+            &stitch_map,
+            &machine,
+            &optics,
+            &tr_cfg,
+            porous,
+            &cfg,
+        )
+        .unwrap();
+        let h_zero = 1e-7;
+        for idx in [0, 9, 18, 31] {
+            let mut up1 = u_zero.clone();
+            let mut up2 = u_zero.clone();
+            up1[idx] = h_zero;
+            up2[idx] = 2.0 * h_zero;
+            let ep1 = evaluate_dye_objective_and_grad_with_transport(
+                &up1,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                porous,
+                &cfg,
+            )
+            .unwrap();
+            let ep2 = evaluate_dye_objective_and_grad_with_transport(
+                &up2,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                porous,
+                &cfg,
+            )
+            .unwrap();
+            // 2nd-order one-sided forward FD cancels O(h) neutral-chroma curvature at u = 0.
+            let fd =
+                (-3.0 * ev_zero.objective + 4.0 * ep1.objective - ep2.objective) / (2.0 * h_zero);
+            let scale = 1.0 + fd.abs();
+            assert!(
+                ev_zero.grad_u[idx].abs() > 1e-6,
+                "expected nonzero lifted porous PDE right-hand gradient at u=0 for idx={idx}"
+            );
+            assert!(
+                (ev_zero.grad_u[idx] - fd).abs() < 1e-5 * scale,
+                "lifted porous PDE u=0 adjoint[{idx}] mismatch: analytic={} fd={fd}",
+                ev_zero.grad_u[idx]
+            );
+        }
+
+        // 1b. Central FD check at interior doses across the full lifted fs-transport::kernel -> KM -> Sobol -> CVaR adjoint.
+        let u_int: Vec<f64> = (0..32).map(|i| 0.08 + 0.02 * ((i % 7) as f64)).collect();
+        let ev_int = evaluate_dye_objective_and_grad_with_transport(
+            &u_int,
+            &target,
+            &stitch_map,
+            &machine,
+            &optics,
+            &tr_cfg,
+            porous,
+            &cfg,
+        )
+        .unwrap();
+        let h = 1e-6;
+        for idx in [0, 7, 13, 21, 31] {
+            let mut up = u_int.clone();
+            let mut um = u_int.clone();
+            up[idx] += h;
+            um[idx] -= h;
+            let ep = evaluate_dye_objective_and_grad_with_transport(
+                &up,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                porous,
+                &cfg,
+            )
+            .unwrap();
+            let em = evaluate_dye_objective_and_grad_with_transport(
+                &um,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                porous,
+                &cfg,
+            )
+            .unwrap();
+            let fd = (ep.objective - em.objective) / (2.0 * h);
+            let scale = 1.0 + fd.abs();
+            assert!(
+                (ev_int.grad_u[idx] - fd).abs() < 1e-6 * scale,
+                "lifted porous PDE interior adjoint[{idx}] mismatch: analytic={} fd={fd}",
+                ev_int.grad_u[idx]
+            );
+        }
+
+        // 2. End-to-end Bertsekas L-BFGS convergence from undyed yarn (u = 0) through the lifted PDE.
+        let res = optimize_yarn_dye_program_with_transport(
+            &target,
+            &stitch_map,
+            &machine,
+            &optics,
+            &tr_cfg,
+            &cfg,
+            &DyeUncertaintyContext::default(),
+            porous,
+        )
+        .unwrap();
+        assert!(
+            res.delta_e00_p50 < 15.0,
+            "expected strong lifted-PDE color convergence, got p50={}",
+            res.delta_e00_p50
+        );
+        assert_eq!(
+            res.program.metadata["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+        assert_eq!(res.program.metadata["transport_pde_steps"], "4");
+        res.program.validate().unwrap();
+        res.uncertainty_receipt.verify_integrity().unwrap();
+
+        // 3. Invalid porous discretization parameters refuse fail-closed.
+        assert_eq!(
+            evaluate_dye_objective_and_grad_with_transport(
+                &u_int,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                Stage1TransportModel::PorousYarnPde {
+                    n_steps: 0,
+                    total_time_s: 1.0,
+                },
+                &cfg,
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::OutOfRange
+        );
+        assert_eq!(
+            evaluate_dye_objective_and_grad_with_transport(
+                &u_int,
+                &target,
+                &stitch_map,
+                &machine,
+                &optics,
+                &tr_cfg,
+                Stage1TransportModel::PorousYarnPde {
+                    n_steps: 4,
+                    total_time_s: f64::NAN,
+                },
+                &cfg,
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::NonFinite
         );
     }
 }

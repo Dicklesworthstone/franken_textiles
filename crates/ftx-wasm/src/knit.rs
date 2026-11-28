@@ -7,8 +7,9 @@
 use ftx_core::receipt::sha256_hex;
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
 use ftx_drape::dye::{
-    CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel, KnitStitchMap,
-    optimize_yarn_dye_program, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
+    CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel,
+    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel,
+    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
 };
 use ftx_export::dye::verify_and_export_dye_program_with_receipt;
 use ftx_export::knit::{
@@ -162,6 +163,9 @@ pub struct DyeOptimizeRequest {
     /// Maximum optimizer iterations (`1..=40`).
     #[serde(default = "default_iters")]
     pub max_iters: usize,
+    /// Stage 1 capillary/fixation transport backend (defaults to `GaussianCapillary`).
+    #[serde(default)]
+    pub transport_model: Stage1TransportModel,
 }
 
 /// Structured browser output envelope.
@@ -573,6 +577,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     }
     let req: DyeOptimizeRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    req.transport_model.validate()?;
     if req.width == 0 || req.height == 0 || req.width > 64 || req.height > 64 {
         return Err(Refusal::new(
             RefusalCode::BudgetExceeded,
@@ -669,13 +674,15 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         ciede_eps_c: 1e-4,
         drift,
     };
-    let opt = optimize_yarn_dye_program(
+    let opt = optimize_yarn_dye_program_with_transport(
         &target,
         &stitch_map,
         &machine,
         &optics_matched,
         &tr_cfg,
         &inv_cfg,
+        &DyeUncertaintyContext::default(),
+        req.transport_model,
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
 
@@ -712,6 +719,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     }
 
     let payload = json!({
+        "stage1_transport_model": req.transport_model.metadata_tag(),
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -1259,8 +1267,10 @@ mod tests {
         connected["gauge"]["needle_pitch_mm"] = json!(25.4 / 7.0);
         connected["panel"]["carrier_id"] = json!("1");
         let result: Value =
-            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
-        let saved: KnitDoc = serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap())
+                .unwrap();
+        let saved: KnitDoc =
+            serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
         let request: KnitPanelPreviewRequest = serde_json::from_value(connected.clone()).unwrap();
         let native = ftx_pattern::knit::draft_connected_panel(
             &request.panel,
@@ -1273,7 +1283,8 @@ mod tests {
             native.canonical_sha256().unwrap()
         );
         assert!(
-            saved.stitches
+            saved
+                .stitches
                 .iter()
                 .any(|stitch| stitch.split_to.is_some())
         );
@@ -1293,11 +1304,17 @@ mod tests {
         connected["panel"]["neck_width_mm"] = json!(105.0);
         connected["panel"]["neck_depth_mm"] = json!(24.0);
         let combined: Value =
-            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap())
+                .unwrap();
         let saved: KnitDoc =
             serde_json::from_str(combined["pattern_json"].as_str().unwrap()).unwrap();
         assert_eq!(saved.short_row_turns.len(), 4);
-        assert!(saved.stitches.iter().any(|stitch| stitch.split_to.is_some()));
+        assert!(
+            saved
+                .stitches
+                .iter()
+                .any(|stitch| stitch.split_to.is_some())
+        );
         let guide = combined["instructions_text"].as_str().unwrap();
         assert!(guide.contains("Split increases and retained loops"));
         assert!(guide.contains("Short-row turns"));
@@ -1551,7 +1568,7 @@ mod tests {
             );
         }
 
-        // Requesting Regime II optical fiducial sync on sensorless piezo-cmyk must refuse controller export explicitly.
+        // Requesting Regime II optical fiducial sync on sensorless piezo-cmyk must fail fast before L-BFGS.
         let sensorless_req = json!({
             "machine": "piezo-cmyk",
             "wearer_age_class": "calibration_swatch_only",
@@ -1567,12 +1584,61 @@ mod tests {
             "max_iters": 8
         })
         .to_string();
-        let sensorless_out: Value =
-            serde_json::from_str(&dye_optimize_json(&sensorless_req).unwrap()).unwrap();
-        assert!(sensorless_out["cert"].is_null());
+        let sensorless_err = dye_optimize_json(&sensorless_req).unwrap_err();
+        assert_eq!(sensorless_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            sensorless_err.message.contains("optical fiducial sensor"),
+            "unexpected sensorless refusal: {}",
+            sensorless_err.message
+        );
+
+        // Requesting the lifted `fs-transport::kernel` porous PDE works deterministically in WASM
+        // and rejects invalid step counts fail-closed.
+        let porous_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 8,
+            "transport_model": { "model": "porous_yarn_pde", "n_steps": 4, "total_time_s": 1.0 }
+        })
+        .to_string();
+        let porous_out: Value =
+            serde_json::from_str(&dye_optimize_json(&porous_req).unwrap()).unwrap();
         assert_eq!(
-            sensorless_out["controller_export_refusal"]["code"],
-            "machine_state_infeasible"
+            porous_out["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+        assert_eq!(
+            porous_out["program"]["metadata"]["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+        let bad_porous_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4,
+            "transport_model": { "model": "porous_yarn_pde", "n_steps": 0, "total_time_s": 1.0 }
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&bad_porous_req).unwrap_err().code,
+            RefusalCode::OutOfRange
         );
     }
 }
