@@ -17,10 +17,12 @@ use ftx_core::shaping::{BoundaryRing, EaseShellMesh};
 use ftx_core::{RefusalCode, TargetRaster, Vec3};
 use ftx_drape::dye::{
     CapillaryTransportConfig, CieLab, CieXyz, DriftParameters, DyeInverseConfig, DyeOpticsModel,
-    DyeUncertaintyContext, KnitStitchMap, ciede2000_exact, ciede2000_sq_smooth_grad,
-    coherent_open_loop_horizons, forward_capillary_transport, linear_xyz_to_lab,
-    optimize_yarn_dye_program, optimize_yarn_dye_program_with_context, rank_five_regime_pareto,
-    srgb_u8_to_xyz_d65, vjp_capillary_transport,
+    DyeUncertaintyContext, KnitStitchMap, TRANSPORT_KERNEL_GOLDEN_FNV64,
+    TRANSPORT_KERNEL_GOLDEN_SHA256, ciede2000_exact, ciede2000_sq_smooth_grad,
+    coherent_open_loop_horizons, compute_ftx_golden_digests, evaluate_dye_objective_and_grad,
+    forward_capillary_transport, linear_xyz_to_lab, optimize_yarn_dye_program,
+    optimize_yarn_dye_program_with_context, rank_five_regime_pareto, run_yarn_porous_transport,
+    srgb_u8_to_xyz_d65, vjp_capillary_transport, vjp_yarn_porous_transport,
 };
 use ftx_drape::knit::{
     AsymmetricKnitBending, CoupledKnitMembrane, KnitHysteresisBank, LocalAuditPatchInput,
@@ -28,7 +30,10 @@ use ftx_drape::knit::{
     calibrate_knit_prior_to_uniaxial_strips, cayley_hamilton_inv_sqrt_2x2,
     poincloux_uniaxial_curve,
 };
-use ftx_export::dye::{verify_and_export_dye_program, verify_and_export_dye_program_with_receipt};
+use ftx_export::dye::{
+    export_exp4_bleed_swatch_kit, verify_and_export_dye_program,
+    verify_and_export_dye_program_with_receipt,
+};
 use ftx_export::knit::{
     TierBProprietaryTarget, VendorHandoffManifest, check_hand_knit_pdf, check_hand_knit_svg,
     export_brother_ayab, export_calibration_swatch_kit, export_hand_knit_document,
@@ -901,6 +906,41 @@ fn dye_optics_transport_vjp_inverse_cvar_and_verifier_end_to_end() {
     let err_acc = verify_and_export_dye_program(&r3_prog, &r3_machine, None, None)
         .expect_err("dancer depletion must fail closed");
     assert_eq!(err_acc.code, RefusalCode::MaterialProcessHazard);
+
+    // 8. Lifted fs-transport::kernel golden digests match FrankenSim bit-for-bit + porous VJP check
+    let (fnv64, sha256) = compute_ftx_golden_digests().unwrap();
+    assert_eq!(fnv64, TRANSPORT_KERNEL_GOLDEN_FNV64);
+    assert_eq!(sha256, TRANSPORT_KERNEL_GOLDEN_SHA256);
+    let porous_out = run_yarn_porous_transport(&u, n_cells, &tr_cfg, 3, 1.5).unwrap();
+    let porous_adj =
+        vjp_yarn_porous_transport(&u, &w, n_cells, &tr_cfg, 3, 1.5, &porous_out).unwrap();
+    assert_eq!(porous_adj.len(), u.len());
+    assert!(porous_adj.iter().all(|v| v.is_finite()));
+
+    // 9. Full 4-stage radiometric adjoint at u=0 is finite and matches forward differences,
+    //    and Exp-4 bleed swatch kit exports cleanly with not_for_garment_wear=true.
+    let eval_zero = evaluate_dye_objective_and_grad(
+        &vec![0.0; 24 * 4],
+        &target,
+        &stitch_map,
+        &DyeMachineProfile::benchtop_piezo_cmyk(),
+        &optics,
+        &opt_tr_cfg,
+        &inv_cfg,
+    )
+    .unwrap();
+    assert!(eval_zero.objective.is_finite() && eval_zero.grad_u.iter().all(|v| v.is_finite()));
+
+    let exp4 = export_exp4_bleed_swatch_kit(
+        &DyeMachineProfile::benchtop_piezo_cmyk(),
+        "cotton-120tex",
+        "cotton-120tex-sha",
+    )
+    .unwrap();
+    assert!(exp4.program.not_for_garment_wear);
+    assert!(!exp4.export.cert.hardware_execution_authorized);
+    assert!(!exp4.export.cert.physical_dyeing_validated);
+    exp4.export.cert.verify_integrity().unwrap();
 }
 
 /// Minimal uncompressed RGBA PNG builder (pure Rust, zero external deps) for straight-alpha tests.

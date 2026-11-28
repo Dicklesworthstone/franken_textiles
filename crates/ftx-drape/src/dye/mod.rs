@@ -6,13 +6,20 @@
 //! grin-through) BEFORE nonlinear CIE `L*a*b*` / `C^infty` smooth CIEDE2000 perceptual loss.
 
 pub mod inverse;
+#[path = "lifted_transport/mod.rs"]
+pub mod lifted_transport;
 pub mod optics;
 pub mod transport;
 
 pub use inverse::{
-    DriftParameters, DyeInverseConfig, DyeInverseResult, DyeRegimeScore, DyeUncertaintyContext,
-    KnitStitchMap, StitchArcMapping, coherent_open_loop_horizons, optimize_yarn_dye_program,
+    DriftParameters, DyeInverseConfig, DyeInverseResult, DyeObjectiveEval, DyeRegimeScore,
+    DyeUncertaintyContext, KnitStitchMap, StitchArcMapping, coherent_open_loop_horizons,
+    evaluate_dye_objective_and_grad, optimize_yarn_dye_program,
     optimize_yarn_dye_program_with_context, rank_five_regime_pareto,
+};
+pub use lifted_transport::{
+    FtxDetMath, TRANSPORT_KERNEL_GOLDEN_FNV64, TRANSPORT_KERNEL_GOLDEN_SHA256,
+    compute_ftx_golden_digests, run_yarn_porous_transport, vjp_yarn_porous_transport,
 };
 pub use optics::{
     CieLab, CieXyz, DyeOpticsModel, PrimarySpectralCard, ciede2000_exact, ciede2000_sq_smooth,

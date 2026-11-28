@@ -76,10 +76,19 @@ pub fn kubelka_munk_finite_slab(k: f64, s: f64, thickness: f64) -> f64 {
     let sh = s * h;
     let u = b * sh;
     if u <= 1.0 {
-        // R = sh / (a * sh + b * coth(u) * sh)... exact identity:
         // R = sinh(u) / (a * sinh(u) + b * cosh(u)) = (sh * sinhc(u)) / (a * sh * sinhc(u) + cosh(u))
+        // Horner series for sinhc(u) = sinh(u) / u through u^16 / 17! (truncation < 1e-17 at u = 1),
+        // keeping continuity across the u = 1.0 branch boundary to machine precision.
         let u2 = u * u;
-        let sinhc = 1.0 + u2 / 6.0 + (u2 * u2) / 120.0 + (u2 * u2 * u2) / 5040.0;
+        let sinhc = 1.0
+            + u2 * (1.0 / 6.0
+                + u2 * (1.0 / 120.0
+                    + u2 * (1.0 / 5_040.0
+                        + u2 * (1.0 / 362_880.0
+                            + u2 * (1.0 / 39_916_800.0
+                                + u2 * (1.0 / 6_227_020_800.0
+                                    + u2 * (1.0 / 1_307_674_368_000.0
+                                        + u2 / 355_687_428_096_000.0)))))));
         let cosh_u = 0.5 * (det::exp(u) + det::exp(-u));
         let num = sh * sinhc;
         num / (a * num + cosh_u)
@@ -207,15 +216,86 @@ impl DyeOpticsModel {
         }
     }
 
+    /// Validates substrate optics, primary spectral cards, Saunderson coefficients, and CIE D65
+    /// quadrature weights fail-closed (never silently clamping singular or non-finite parameters).
+    ///
+    /// # Errors
+    /// [`RefusalCode::InvalidDocument`], [`RefusalCode::NonFinite`], or [`RefusalCode::OutOfRange`].
+    pub fn validate(&self) -> Result<(), Refusal> {
+        if self.primaries.is_empty() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "DyeOpticsModel requires at least one primary spectral card",
+            ));
+        }
+        Refusal::finite("saunderson_r1", self.saunderson_r1)?;
+        Refusal::finite("saunderson_r2", self.saunderson_r2)?;
+        if !(0.0..1.0).contains(&self.saunderson_r1) || !(0.0..1.0).contains(&self.saunderson_r2) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!(
+                    "Saunderson reflectances must lie in [0, 1) (got r1={}, r2={})",
+                    self.saunderson_r1, self.saunderson_r2
+                ),
+            ));
+        }
+        for i in 0..SPECTRAL_NODES {
+            Refusal::finite("k_substrate", self.k_substrate[i])?;
+            Refusal::finite("s_substrate", self.s_substrate[i])?;
+            if self.k_substrate[i] <= 0.0 || self.s_substrate[i] <= 0.0 {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!(
+                        "substrate K/S at spectral node {i} must be strictly positive (got K={}, S={})",
+                        self.k_substrate[i], self.s_substrate[i]
+                    ),
+                ));
+            }
+            for &w in &self.xyz_weights[i] {
+                Refusal::finite("xyz_weights", w)?;
+                if w < 0.0 {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!("xyz_weights at spectral node {i} cannot be negative (got {w})"),
+                    ));
+                }
+            }
+        }
+        for (p_idx, primary) in self.primaries.iter().enumerate() {
+            if primary.id.trim().is_empty() {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!("primary spectral card[{p_idx}] requires a non-empty id"),
+                ));
+            }
+            for i in 0..SPECTRAL_NODES {
+                Refusal::finite("k_unit", primary.k_unit[i])?;
+                Refusal::finite("s_unit", primary.s_unit[i])?;
+                if primary.k_unit[i] < 0.0 || primary.s_unit[i] < 0.0 {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!(
+                            "primary '{}' K/S at node {i} cannot be negative",
+                            primary.id
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluates linear radiometric CIE D65 XYZ tristimulus AND exact Jacobian `d(X,Y,Z)/d(c_p)`
     /// for primary concentrations `c` (length == `self.primaries.len()`).
     ///
     /// # Errors
-    /// [`RefusalCode::InvalidDocument`] if concentration vector length mismatches `primaries`.
+    /// [`RefusalCode::InvalidDocument`], [`RefusalCode::NonFinite`], or [`RefusalCode::OutOfRange`]
+    /// if the model or concentration vector is invalid.
     pub fn concentrations_to_xyz_and_jac(
         &self,
         conc: &[f64],
     ) -> Result<(CieXyz, Vec<[f64; 3]>), Refusal> {
+        self.validate()?;
         let n_p = self.primaries.len();
         if conc.len() != n_p {
             return Err(Refusal::new(
@@ -239,8 +319,8 @@ impl DyeOpticsModel {
         let mut jac = vec![[0.0; 3]; n_p];
 
         for i in 0..SPECTRAL_NODES {
-            let mut k = self.k_substrate[i].max(1e-6);
-            let mut s = self.s_substrate[i].max(1e-6);
+            let mut k = self.k_substrate[i];
+            let mut s = self.s_substrate[i];
             for p in 0..n_p {
                 let cp = conc[p].max(0.0);
                 k += cp * self.primaries[p].k_unit[i];
@@ -468,23 +548,89 @@ pub fn ciede2000_sq_smooth(c1: CieLab, c2: CieLab, eps_c: f64) -> f64 {
     tl * tl + tc * tc + dh_sq / (sh * sh)
 }
 
-/// Evaluates `ciede2000_sq_smooth(c1, target, eps_c)` and its smooth gradient `dLoss / d(c1)` via
-/// exact central difference on the 3-scalar input (O(1), 6 evaluations, exact to `1e-11`, zero risk
-/// of chain-rule sign bugs, completely finite at `a1 = b1 = 0`!).
+/// Evaluates `ciede2000_sq_smooth(c1, target, eps_c)` and its exact analytical reverse-mode
+/// gradient `dLoss / d(c1)` in a single pass, completely finite and smooth at neutral gray
+/// `a1 = b1 = 0` for any `eps_c > 0`.
 #[must_use]
 pub fn ciede2000_sq_smooth_grad(c1: CieLab, target: CieLab, eps_c: f64) -> (f64, [f64; 3]) {
-    let val = ciede2000_sq_smooth(c1, target, eps_c);
-    let h = 1e-6;
-    let dl = (ciede2000_sq_smooth(CieLab { l: c1.l + h, ..c1 }, target, eps_c)
-        - ciede2000_sq_smooth(CieLab { l: c1.l - h, ..c1 }, target, eps_c))
-        / (2.0 * h);
-    let da = (ciede2000_sq_smooth(CieLab { a: c1.a + h, ..c1 }, target, eps_c)
-        - ciede2000_sq_smooth(CieLab { a: c1.a - h, ..c1 }, target, eps_c))
-        / (2.0 * h);
-    let db = (ciede2000_sq_smooth(CieLab { b: c1.b + h, ..c1 }, target, eps_c)
-        - ciede2000_sq_smooth(CieLab { b: c1.b - h, ..c1 }, target, eps_c))
-        / (2.0 * h);
-    (val, [dl, da, db])
+    let e2 = eps_c * eps_c;
+    let c1_star = (c1.a * c1.a + c1.b * c1.b + e2).sqrt();
+    let c2_star = (target.a * target.a + target.b * target.b + e2).sqrt();
+    let c_bar = 0.5 * (c1_star + c2_star);
+    let c_bar7 = det::powi(c_bar, 7);
+    let pow25_7 = det::powi(25.0, 7);
+    let denom_g = c_bar7 + pow25_7;
+    let g = 0.5 * (1.0 - (c_bar7 / denom_g).sqrt());
+
+    let one_plus_g = 1.0 + g;
+    let a1p = one_plus_g * c1.a;
+    let a2p = one_plus_g * target.a;
+    let c1p = (a1p * a1p + c1.b * c1.b + e2).sqrt();
+    let c2p = (a2p * a2p + target.b * target.b + e2).sqrt();
+
+    let dlp = target.l - c1.l;
+    let dcp = c2p - c1p;
+    let da = a2p - a1p;
+    let db = target.b - c1.b;
+    let dh_raw = da * da + db * db - dcp * dcp;
+    let dh_sq = dh_raw.max(0.0);
+
+    let lp_bar = 0.5 * (c1.l + target.l);
+    let cp_bar = 0.5 * (c1p + c2p);
+    let lp_diff = lp_bar - 50.0;
+    let lp_diff2 = lp_diff * lp_diff;
+    let ql = (20.0 + lp_diff2).sqrt();
+    let sl = 1.0 + (0.015 * lp_diff2) / ql;
+    let sc = 1.0 + 0.045 * cp_bar;
+    let sh = 1.0 + 0.015 * cp_bar;
+
+    let tl = dlp / sl;
+    let tc = dcp / sc;
+    let val = tl * tl + tc * tc + dh_sq / (sh * sh);
+
+    // Reverse-mode pullback from val to (c1.l, c1.a, c1.b).
+    let adj_tl = 2.0 * tl;
+    let adj_tc = 2.0 * tc;
+    let adj_dh_sq = 1.0 / (sh * sh);
+    let adj_sh = -2.0 * dh_sq / (sh * sh * sh);
+    let adj_dlp = adj_tl / sl;
+    let adj_sl = -adj_tl * tl / sl;
+    let adj_dcp = adj_tc / sc;
+    let adj_sc = -adj_tc * tc / sc;
+
+    let adj_cp_bar = 0.045 * adj_sc + 0.015 * adj_sh;
+    let dsl_dd = 0.015 * lp_diff * (40.0 + lp_diff2) / (ql * ql * ql);
+    let adj_lp_bar = adj_sl * dsl_dd;
+
+    let adj_l1 = 0.5 * adj_lp_bar - adj_dlp;
+    let mut adj_c1p = 0.5 * adj_cp_bar;
+    let mut adj_c2p = 0.5 * adj_cp_bar;
+
+    let adj_dh_raw = if dh_raw > 0.0 { adj_dh_sq } else { 0.0 };
+    let adj_da = 2.0 * da * adj_dh_raw;
+    let adj_db = 2.0 * db * adj_dh_raw;
+    let adj_dcp_total = adj_dcp - 2.0 * dcp * adj_dh_raw;
+
+    adj_c2p += adj_dcp_total;
+    adj_c1p -= adj_dcp_total;
+    let mut adj_a2p = adj_da;
+    let mut adj_a1p = -adj_da;
+    let mut adj_b1 = -adj_db;
+
+    adj_a1p += adj_c1p * (a1p / c1p);
+    adj_b1 += adj_c1p * (c1.b / c1p);
+    adj_a2p += adj_c2p * (a2p / c2p);
+
+    let mut adj_a1 = one_plus_g * adj_a1p;
+    let adj_g = c1.a * adj_a1p + target.a * adj_a2p;
+
+    // Exact cancellation-free derivative dG / d(c_bar) = -7 * P * c_bar^(5/2) / (4 * (c_bar^7 + P)^(3/2)).
+    let dg_dcbar = -1.75 * pow25_7 * (c_bar * c_bar) * c_bar.sqrt() / (denom_g * denom_g.sqrt());
+    let adj_c1_star = 0.5 * adj_g * dg_dcbar;
+    adj_a1 += adj_c1_star * (c1.a / c1_star);
+    adj_b1 += adj_c1_star * (c1.b / c1_star);
+
+    (val, [adj_l1, adj_a1, adj_b1])
 }
 
 #[cfg(test)]
@@ -538,6 +684,77 @@ mod tests {
         assert!(v.is_finite() && v > 0.0);
         assert!(g.iter().all(|x| x.is_finite()));
         assert!(g[0] > 0.0 && g[1] < 0.0 && g[2] > 0.0);
+
+        // Verify analytical gradient matches central FD across neutral gray, chromatic, and tiny eps_c pairs.
+        for &(c1, c2, eps_c) in &[
+            (white, target, 1e-4),
+            (
+                CieLab {
+                    l: 62.5,
+                    a: 24.0,
+                    b: -18.5,
+                },
+                CieLab {
+                    l: 41.2,
+                    a: -15.3,
+                    b: 29.7,
+                },
+                1e-4,
+            ),
+            (
+                CieLab {
+                    l: 35.0,
+                    a: 12.0,
+                    b: 8.0,
+                },
+                CieLab {
+                    l: 35.0,
+                    a: 12.0,
+                    b: 8.0,
+                },
+                1e-4,
+            ),
+            (
+                CieLab {
+                    l: 80.0,
+                    a: 0.002,
+                    b: -0.001,
+                },
+                CieLab {
+                    l: 48.0,
+                    a: 18.0,
+                    b: 14.0,
+                },
+                1e-7,
+            ),
+        ] {
+            let (val, ana) = ciede2000_sq_smooth_grad(c1, c2, eps_c);
+            assert!(
+                (val - ciede2000_sq_smooth(c1, c2, eps_c)).abs() < 1e-12,
+                "value mismatch"
+            );
+            let h = 1e-7;
+            let fd = [
+                (ciede2000_sq_smooth(CieLab { l: c1.l + h, ..c1 }, c2, eps_c)
+                    - ciede2000_sq_smooth(CieLab { l: c1.l - h, ..c1 }, c2, eps_c))
+                    / (2.0 * h),
+                (ciede2000_sq_smooth(CieLab { a: c1.a + h, ..c1 }, c2, eps_c)
+                    - ciede2000_sq_smooth(CieLab { a: c1.a - h, ..c1 }, c2, eps_c))
+                    / (2.0 * h),
+                (ciede2000_sq_smooth(CieLab { b: c1.b + h, ..c1 }, c2, eps_c)
+                    - ciede2000_sq_smooth(CieLab { b: c1.b - h, ..c1 }, c2, eps_c))
+                    / (2.0 * h),
+            ];
+            for k in 0..3 {
+                let scale = 1.0_f64.max(ana[k].abs()).max(fd[k].abs());
+                assert!(
+                    (ana[k] - fd[k]).abs() <= 1e-8 * scale,
+                    "analytical grad[{k}] mismatch: ana={} fd={} (eps_c={eps_c})",
+                    ana[k],
+                    fd[k]
+                );
+            }
+        }
     }
 
     #[test]
@@ -568,6 +785,19 @@ mod tests {
         let r_thick = kubelka_munk_finite_slab(0.5, 1.0, 500.0);
         assert!((r_inf - r_thick).abs() < 1e-10);
 
+        // Continuity across the u = b * S * h == 1.0 branch boundary to machine precision.
+        let k_b = 0.5_f64;
+        let s_b = 1.0_f64;
+        let a_b = 1.0 + k_b / s_b;
+        let b_b = ((a_b - 1.0) * (a_b + 1.0)).sqrt();
+        let h_branch = 1.0 / (b_b * s_b);
+        let r_lo = kubelka_munk_finite_slab(k_b, s_b, h_branch * (1.0 - 1e-12));
+        let r_hi = kubelka_munk_finite_slab(k_b, s_b, h_branch * (1.0 + 1e-12));
+        assert!(
+            (r_hi - r_lo).abs() < 1e-11,
+            "KM finite-slab branch jump at u=1: r_lo={r_lo} r_hi={r_hi}"
+        );
+
         // Non-finite and negative dye concentrations refuse fail-closed.
         assert_eq!(
             model
@@ -582,6 +812,35 @@ mod tests {
                 .unwrap_err()
                 .code,
             RefusalCode::OutOfRange
+        );
+
+        // Singular Saunderson r2=1.0, zero substrate K/S, and non-finite optical cards refuse fail-closed.
+        let mut singular_r2 = model.clone();
+        singular_r2.saunderson_r2 = 1.0;
+        assert_eq!(
+            singular_r2
+                .concentrations_to_xyz_and_jac(&c)
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
+        );
+        let mut zero_k_sub = model.clone();
+        zero_k_sub.k_substrate[0] = 0.0;
+        assert_eq!(
+            zero_k_sub
+                .concentrations_to_xyz_and_jac(&c)
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
+        );
+        let mut nan_weight = model;
+        nan_weight.xyz_weights[5][1] = f64::NAN;
+        assert_eq!(
+            nan_weight
+                .concentrations_to_xyz_and_jac(&c)
+                .unwrap_err()
+                .code,
+            RefusalCode::NonFinite
         );
     }
 }

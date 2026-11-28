@@ -285,7 +285,10 @@ pub fn verify_and_export_dye_program_with_receipt(
     let mut peak_dry = tension;
     let mut peak_wet = 0.0_f64;
     for pin in &machine.guide_capstan_pins {
-        tension *= det::exp(pin.mu_friction * pin.wrap_angle_rad);
+        let factor = det::exp(pin.mu_friction * pin.wrap_angle_rad);
+        Refusal::finite("capstan_exponential_factor", factor)?;
+        tension *= factor;
+        Refusal::finite("capstan_tension_n", tension)?;
         if pin.wet_zone {
             peak_wet = peak_wet.max(tension);
         } else {
@@ -412,12 +415,15 @@ pub fn verify_and_export_dye_program_with_receipt(
     }
 
     // 5. Regime II hardware sensor gate & Regime III P-trimmed dancer-arm accumulator ODE verification
-    if program.regime == DyeingRegime::Regime2FiducialSynced && !machine.has_optical_fiducial_sensor
+    if !machine.has_optical_fiducial_sensor
+        && (program.regime == DyeingRegime::Regime2FiducialSynced
+            || program.segments.iter().any(|seg| seg.fiducial_mark))
     {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "Regime II fiducial-synced dyeing refused: machine lacks optical fiducial sensor",
-        ));
+            "optical fiducial mark or Regime II fiducial-synced dyeing refused: machine lacks optical fiducial sensor",
+        )
+        .repair("disable fiducial_mark flags or select a dye machine equipped with an optical fiducial sensor"));
     }
     let accumulator_buffer_range_m = if program.regime == DyeingRegime::Regime3InlineDancer {
         let Some(acc) = &machine.accumulator else {
@@ -447,10 +453,12 @@ pub fn verify_and_export_dye_program_with_receipt(
         let mut v_dye = 0.5 * (machine.min_line_speed_m_s + machine.max_line_speed_m_s);
         let mut min_buf = buf;
         let mut max_buf = buf;
+        let mut total_intake_m = 0.0_f64;
 
         const MAX_TOTAL_ACCUMULATOR_STEPS: usize = 5_000_000;
         let mut total_steps: usize = 0;
         for (ev_idx, ev) in tl.events.iter().enumerate() {
+            total_intake_m += ev.yarn_intake_speed_m_s * ev.duration_s;
             let raw_steps = (ev.duration_s / tl.dt_verify_s).ceil().max(1.0);
             if !raw_steps.is_finite() || raw_steps > 1_000_000.0 {
                 return Err(Refusal::new(
@@ -493,6 +501,17 @@ pub fn verify_and_export_dye_program_with_receipt(
                     .repair("increase dancer capacity, shorten zero-feed pause/transfer dwells, or switch to offline Regime I/II/IV"));
                 }
             }
+        }
+        let available_yarn_m =
+            program.segments.last().map_or(0.0, |s| s.s_end_m) + acc.initial_buffer_preload_m;
+        if total_intake_m > available_yarn_m + 1e-6 {
+            return Err(Refusal::new(
+                RefusalCode::MaterialProcessHazard,
+                format!(
+                    "Regime III Knitout intake timeline consumes {total_intake_m:.3} m, exceeding available programmed + preloaded yarn ({available_yarn_m:.3} m)"
+                ),
+            )
+            .repair("plan the dye program against the full matching KnitDoc/Knitout yarn length before inline export"));
         }
         Some([min_buf, max_buf])
     } else {
@@ -958,6 +977,7 @@ pub fn verify_dye_export_readback(
                 || seen_oven_off
                 || pending_fiducial
                 || pending_m400_for_seg.is_some()
+                || g1_count != seg_g1_start + seg_m400_seen
                 || program
                     .segments
                     .get(seg_m400_seen)
@@ -978,7 +998,12 @@ pub fn verify_dye_export_readback(
                 ));
             }
             if code == "M400 ALL=0" {
-                if pending_fiducial || pending_m400_for_seg.is_some() {
+                let valid_pre_offset = has_pre_offset && g1_count == 1;
+                let valid_shutdown = g1_count == seg_g1_start + program.segments.len();
+                if pending_fiducial
+                    || pending_m400_for_seg.is_some()
+                    || (!valid_pre_offset && !valid_shutdown)
+                {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
                         format!("dye G-code line {line_no}: misplaced M400 ALL=0"),
@@ -986,10 +1011,12 @@ pub fn verify_dye_export_readback(
                 }
                 valves_off = true;
             } else {
-                if pending_m400_for_seg.is_some() {
+                if pending_m400_for_seg.is_some() || g1_count != seg_g1_start + seg_m400_seen {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
-                        format!("dye G-code line {line_no}: back-to-back M400 without G1 move"),
+                        format!(
+                            "dye G-code line {line_no}: misplaced or back-to-back M400 without aligned G1 move"
+                        ),
                     ));
                 }
                 let Some(seg) = program.segments.get(seg_m400_seen) else {
@@ -1251,7 +1278,7 @@ pub fn export_exp4_bleed_swatch_kit(
     let startup_leader_m = ramp_len.max(machine.applicator_to_feeder_path_m) + 0.05;
     let shutdown_trailer_m = ramp_len + 0.10;
 
-    // Emit sharp 0.5 m stepped pulses per primary (25%, 50%, 100% of max_dose) separated by 0.25 m undyed gaps
+    // Emit sharp 0.40 m stepped pulses per primary (25%, 50%, 100% of max_dose) separated by 0.20 m undyed gaps
     // so the operator can directly measure capillary bleed sigma_wick, shrinkage, and K/S curves.
     let mut segments = Vec::new();
     let mut cursor = 0.0_f64;
@@ -1859,6 +1886,254 @@ mod tests {
                 .unwrap_err()
                 .code,
             RefusalCode::VerificationMismatch
+        );
+
+        // 6. Premature M401 before startup leader on a sensor-equipped machine must fail read-back.
+        let mut fid_machine = machine.clone();
+        fid_machine.has_optical_fiducial_sensor = true;
+        let mut fid_prog = kit.program.clone();
+        fid_prog.machine_sha256 = fid_machine.canonical_sha256().unwrap();
+        fid_prog.regime = DyeingRegime::Regime2FiducialSynced;
+        fid_prog.segments[0].fiducial_mark = true;
+        let fid_bundle =
+            verify_and_export_dye_program(&fid_prog, &fid_machine, None, None).unwrap();
+        let leader_tok = format!("G1 E{:.3}", fid_prog.startup_leader_m * 1000.0);
+        assert!(fid_bundle.controller_gcode.contains(&leader_tok));
+        let early_m401 = fid_bundle
+            .controller_gcode
+            .replacen("M401 ; emit optical fiducial mark\n", "", 1)
+            .replacen(
+                &leader_tok,
+                &format!("M401 ; moved before startup leader\n{leader_tok}"),
+                1,
+            );
+        assert_eq!(
+            verify_dye_export_readback(
+                &fid_bundle.schedule_csv,
+                &early_m401,
+                &fid_prog,
+                &fid_machine,
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::VerificationMismatch
+        );
+    }
+
+    #[test]
+    fn adversarial_ten_fixture_dye_hazard_suite_refuses_every_physical_and_child_violation() {
+        let machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        let mhash = machine.canonical_sha256().unwrap();
+        let base_qual = YarnDyeingQualification {
+            id: "dq-adv-base".to_string(),
+            material_sha256: "mat-adv".to_string(),
+            dye_machine_sha256: mhash.clone(),
+            yarn_lot_id: "lot-1".to_string(),
+            dye_lot_id: "dye-1".to_string(),
+            wick_dispersion_mm: 1.5,
+            shrinkage_axial_pct: 2.0,
+            wet_tenacity_retention_ratio: 0.90,
+            yarn_breaking_force_n: 8.5,
+            yarn_tg_c: Some(150.0),
+            optical_measurement_basis: OpticalMeasurementBasis::SpectrophotometerD65_10Deg,
+            washing_off_validated: true,
+            iso_105_c06_grade: Some(4.5),
+            iso_105_x12_wet_rub_grade: Some(4.5),
+            saliva_fastness_validated: true,
+            evidence: Evidence::Measured,
+            source: Source {
+                reference: "local:adv-exp4".to_string(),
+                accessed_on: "2026-11-28".to_string(),
+                note: "synthetic adversarial baseline".to_string(),
+            },
+            method: "Exp-4".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: false,
+        };
+        let base_prog = YarnDyeProgram {
+            schema: DYE_PROGRAM_SCHEMA.to_string(),
+            name: "adv-base".to_string(),
+            run_id: 0,
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            regime: DyeingRegime::Regime1AStripes,
+            machine_sha256: mhash,
+            qualification_sha256: None,
+            startup_leader_m: 1.4,
+            shutdown_trailer_m: 0.3,
+            segments: vec![DyeSegment {
+                s_start_m: 0.0,
+                s_end_m: 3.0,
+                target_speed_m_s: 0.08,
+                doses: vec![0.3, 0.2, 0.1, 0.0],
+                fiducial_mark: false,
+            }],
+            regime3_intake_timeline: None,
+            expected_delta_e00_p50: Some(1.5),
+            expected_delta_e00_p95: Some(3.0),
+            gamut_floor_delta_e00: Some(0.5),
+            unreproducible_energy_fraction: Some(0.02),
+            not_for_garment_wear: false,
+            metadata: BTreeMap::new(),
+        };
+        verify_and_export_dye_program(&base_prog, &machine, Some(&base_qual), Some("mat-adv"))
+            .unwrap();
+
+        // Fixture 1: Wet-tenacity Capstan breach
+        let mut q_wet = base_qual.clone();
+        q_wet.wet_tenacity_retention_ratio = 0.05;
+        assert_eq!(
+            verify_and_export_dye_program(&base_prog, &machine, Some(&q_wet), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 2: Dry-tenacity Capstan breach
+        let mut q_dry = base_qual.clone();
+        q_dry.yarn_breaking_force_n = 0.8;
+        assert_eq!(
+            verify_and_export_dye_program(&base_prog, &machine, Some(&q_dry), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 3: Thermoplastic T_g creep violation (oven 115 C > 120 - 15 = 105 C)
+        let mut q_tg = base_qual.clone();
+        q_tg.yarn_tg_c = Some(120.0);
+        assert_eq!(
+            verify_and_export_dye_program(&base_prog, &machine, Some(&q_tg), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 4: Slow-speed upper-dwell scorch violation
+        let mut p_scorch = base_prog.clone();
+        p_scorch.segments[0].target_speed_m_s = 0.02;
+        assert_eq!(
+            verify_and_export_dye_program(&p_scorch, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 5: Fast-speed insufficient fixation dwell violation (0.60 / 0.15 = 4.0s < 4.5s)
+        let mut m_fast = machine.clone();
+        m_fast.max_line_speed_m_s = 0.15;
+        let mut p_fast = base_prog.clone();
+        p_fast.machine_sha256 = m_fast.canonical_sha256().unwrap();
+        p_fast.segments[0].target_speed_m_s = 0.15;
+        let mut q_fast = base_qual.clone();
+        q_fast.dye_machine_sha256 = p_fast.machine_sha256.clone();
+        assert_eq!(
+            verify_and_export_dye_program(&p_fast, &m_fast, Some(&q_fast), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 6: Sacrificial startup leader violation
+        let mut p_leader = base_prog.clone();
+        p_leader.startup_leader_m = 0.2;
+        assert_eq!(
+            verify_and_export_dye_program(&p_leader, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 7: Regime II fiducial-synced on sensorless machine
+        let mut p_fid = base_prog.clone();
+        p_fid.regime = DyeingRegime::Regime2FiducialSynced;
+        assert_eq!(
+            verify_and_export_dye_program(&p_fid, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
+
+        // Fixture 8: Regime III TransferPause dancer overflow
+        let mut p_xfer = base_prog.clone();
+        p_xfer.regime = DyeingRegime::Regime3InlineDancer;
+        p_xfer.regime3_intake_timeline = Some(Regime3IntakeTimeline {
+            events: vec![IntakeEvent {
+                duration_s: 35.0,
+                yarn_intake_speed_m_s: 0.0,
+                kind: IntakeEventKind::TransferPause,
+            }],
+            dt_verify_s: 0.1,
+        });
+        assert_eq!(
+            verify_and_export_dye_program(&p_xfer, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 9: Regime III yarn-length exhaustion (timeline pulls more yarn than dyed + preload)
+        let mut p_exhaust = base_prog.clone();
+        p_exhaust.regime = DyeingRegime::Regime3InlineDancer;
+        p_exhaust.regime3_intake_timeline = Some(Regime3IntakeTimeline {
+            events: vec![IntakeEvent {
+                duration_s: 80.0,
+                yarn_intake_speed_m_s: 0.08, // 6.4 m > 3.0 m dyed + 0.75 m preload
+                kind: IntakeEventKind::KnitPass,
+            }],
+            dt_verify_s: 0.1,
+        });
+        assert_eq!(
+            verify_and_export_dye_program(&p_exhaust, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Fixture 10: Child garment missing wash-off validation and missing ISO 105-C06 fastness
+        let mut q_unwashed = base_qual.clone();
+        q_unwashed.washing_off_validated = false;
+        assert_eq!(
+            verify_and_export_dye_program(&base_prog, &machine, Some(&q_unwashed), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+        let mut q_low_c06 = base_qual.clone();
+        q_low_c06.iso_105_c06_grade = Some(2.5);
+        assert_eq!(
+            verify_and_export_dye_program(&base_prog, &machine, Some(&q_low_c06), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MaterialProcessHazard
+        );
+
+        // Extra edge cases: 0.0 * exp(huge) Capstan NaN/Inf overflow guard + stray fiducial_mark on sensorless rig
+        let mut inf_cap_machine = machine.clone();
+        inf_cap_machine.entry_tension_n = 0.0;
+        inf_cap_machine.guide_capstan_pins[0].wrap_angle_rad = 10_000.0;
+        let mut inf_cap_prog = base_prog.clone();
+        inf_cap_prog.machine_sha256 = inf_cap_machine.canonical_sha256().unwrap();
+        let mut inf_cap_qual = base_qual.clone();
+        inf_cap_qual.dye_machine_sha256 = inf_cap_prog.machine_sha256.clone();
+        assert_eq!(
+            verify_and_export_dye_program(
+                &inf_cap_prog,
+                &inf_cap_machine,
+                Some(&inf_cap_qual),
+                Some("mat-adv")
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::NonFinite
+        );
+        let mut stray_fid = base_prog;
+        stray_fid.segments[0].fiducial_mark = true;
+        assert_eq!(
+            verify_and_export_dye_program(&stray_fid, &machine, Some(&base_qual), Some("mat-adv"))
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
         );
     }
 }
