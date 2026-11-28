@@ -2795,6 +2795,8 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "pareto_regimes": pareto,
         "out_dir": out_dir.display().to_string(),
         "hardware_execution_authorized": false,
+        "physical_dyeing_validated": false,
+        "fit_claimed": false,
     });
     let text = format!(
         "Optimized yarn dye program ({} cells, {} iters): p50 dE00={:.2}, p95 dE00={:.2}, horizon circ/flat={}/{} st -> {}",
