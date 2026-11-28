@@ -298,7 +298,7 @@ impl CableGroup {
 
     /// Source and destination wale of each loop, in destination order. The right
     /// block moves ahead of the left block, preserving order within each block.
-    pub(crate) fn transfers(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+    pub fn transfers(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         let source = self.right_wales.iter().chain(&self.left_wales).copied();
         let target = self.left_wales.iter().chain(&self.right_wales).copied();
         source.zip(target)

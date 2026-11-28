@@ -103,6 +103,40 @@ pub fn export_hand_knit_document(
     let cols = cols_i64 as usize;
     let rows = rows_u64 as usize;
 
+    let mut cable_marks = BTreeMap::new();
+    for cable in &doc.cable_groups {
+        for (from, to) in cable.transfers() {
+            let address = (Bed::Front, cable.course, to);
+            if !grid.get(&address).is_some_and(|node| {
+                node.kind == LoopKind::Cable
+                    && node.parents.len() == 1
+                    && node.parents[0].stack_pos == 0
+            }) {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    "each cable crossing destination needs one single-parent front-bed cable stitch",
+                ));
+            }
+            let moves_right = from < to;
+            let mark = match (moves_right, moves_right == cable.left_in_front) {
+                (true, true) => "RF",
+                (true, false) => "RB",
+                (false, true) => "LF",
+                (false, false) => "LB",
+            };
+            cable_marks.insert(address, mark);
+        }
+    }
+    if doc.stitches.iter().any(|node| {
+        node.kind == LoopKind::Cable
+            && !cable_marks.contains_key(&(node.bed, node.course, node.wale))
+    }) {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "a hand-knit cable stitch needs a crossing group to specify its direction and layer",
+        ));
+    }
+
     // Layout geometry in mm (y down on page)
     let margin = 15.0;
     let header_h = 28.0;
@@ -188,7 +222,17 @@ pub fn export_hand_knit_document(
                         y = fnum(y0, 2),
                         s = fnum(cell, 2)
                     );
-                    emit_cyc_symbol_svg(&mut svg, stitch.kind, x0, y0, cell);
+                    if let Some(mark) = cable_marks.get(&(bed, course, wale)) {
+                        let _ = write!(
+                            svg,
+                            r#"<text x="{x}" y="{y}" font-family="Helvetica, sans-serif" font-size="{size}" text-anchor="middle">{mark}</text>"#,
+                            x = fnum(x0 + 0.5 * cell, 2),
+                            y = fnum(y0 + 0.68 * cell, 2),
+                            size = fnum(0.48 * cell, 2),
+                        );
+                    } else {
+                        emit_cyc_symbol_svg(&mut svg, stitch.kind, x0, y0, cell);
+                    }
                     svg.push_str("</g>");
                 } else {
                     // No-stitch placeholder (shaded gray cell per CYC standard)
@@ -237,7 +281,7 @@ pub fn export_hand_knit_document(
         (LoopKind::Increase, "Increase / split: see guide"),
         (LoopKind::Tuck, "Tuck / Yarn Over"),
         (LoopKind::Slip, "Slip stitch"),
-        (LoopKind::Cable, "Cable crossing"),
+        (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
     ]
     .iter()
     .enumerate()
@@ -350,7 +394,20 @@ pub fn export_hand_knit_document(
                             cv.stroke_gray(0.25);
                             cv.path(&box_pts, true);
                             cv.raw("S");
-                            emit_cyc_symbol_pdf(&mut cv, stitch.kind, x0, y0, cell);
+                            if let Some(mark) = cable_marks.get(&(bed, course, wale)) {
+                                cv.fill_gray(0.0);
+                                cv.text(
+                                    x0 + 0.5 * cell,
+                                    y0 + 0.68 * cell,
+                                    mark,
+                                    0.48 * cell,
+                                    TextAnchor::Middle,
+                                    false,
+                                    None,
+                                );
+                            } else {
+                                emit_cyc_symbol_pdf(&mut cv, stitch.kind, x0, y0, cell);
+                            }
                         } else {
                             cv.fill_gray(0.85);
                             cv.path(&box_pts, true);
@@ -402,7 +459,7 @@ pub fn export_hand_knit_document(
                     (LoopKind::Increase, "Increase / split: see guide"),
                     (LoopKind::Tuck, "Tuck / Yarn Over"),
                     (LoopKind::Slip, "Slip stitch"),
-                    (LoopKind::Cable, "Cable crossing"),
+                    (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
                 ]
                 .iter()
                 .enumerate()
@@ -528,6 +585,27 @@ pub fn export_hand_knit_document(
                 turn.turn_wale,
                 turn.dir_after,
                 turn.anchored
+            );
+        }
+        instr.push('\n');
+    }
+    if !doc.cable_groups.is_empty() {
+        instr.push_str("## Cable crossings\n\n");
+        instr.push_str("Read each crossing from the front of the chart. L/R indicates the loop's move toward lower/higher wales; F/B indicates whether it crosses in front or behind. Each mark is printed in the destination cell. Keep the loops in each group in their original order.\n\n");
+        let mut groups: Vec<_> = doc.cable_groups.iter().collect();
+        groups.sort_by_key(|g| (g.course, g.left_wales[0]));
+        for group in groups {
+            let layer = if group.left_in_front {
+                "in front of"
+            } else {
+                "behind"
+            };
+            let _ = writeln!(
+                instr,
+                "- Course {}, Front bed: move the loops on wales {:?} to the right, {layer} the loops on wales {:?}, which move to the left.",
+                group.course + 1,
+                group.left_wales,
+                group.right_wales,
             );
         }
         instr.push('\n');
@@ -1087,6 +1165,59 @@ mod tests {
         assert_eq!(exported.svg_text, reordered.svg_text);
         assert_eq!(exported.pdf_bytes, reordered.pdf_bytes);
         assert_eq!(exported.instructions_text, reordered.instructions_text);
+    }
+
+    #[test]
+    fn cable_group_width_and_layer_survive_svg_pdf_and_written_instructions() {
+        use ftx_pattern::knit::{CableGroup, apply_cable_crossings};
+
+        let profile = MachineProfile::kniterate_7e();
+        let plain = draft_calibration_swatch(&profile, "test-yarn", 4, 2, &[6.0]).unwrap();
+        for (left_in_front, marks, layer) in [
+            (true, ["LB", "RF", "RF"], "in front of"),
+            (false, ["LF", "RB", "RB"], "behind"),
+        ] {
+            let group = CableGroup {
+                course: 1,
+                left_wales: vec![0, 1],
+                right_wales: vec![2],
+                left_in_front,
+            };
+            let mut doc = apply_cable_crossings(&plain, &[group]).unwrap();
+            let bundle = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+            let streams: String = pdf_objects(&bundle.pdf_bytes)
+                .values()
+                .filter_map(|(_, stream)| stream.as_ref())
+                .map(|stream| String::from_utf8_lossy(stream).into_owned())
+                .collect();
+            for (wale, mark) in marks.into_iter().enumerate() {
+                let cell_start = format!("data-course=\"1\" data-wale=\"{wale}\"");
+                let (_, cell) = bundle.svg_text.split_once(&cell_start).unwrap();
+                let (cell, _) = cell.split_once("</g>").unwrap();
+                assert!(cell.contains(&format!(">{mark}</text>")));
+                assert!(streams.contains(&format!("({mark})")));
+            }
+            assert!(bundle.instructions_text.contains(&format!(
+                "Course 2, Front bed: move the loops on wales [0, 1] to the right, {layer} the loops on wales [2], which move to the left."
+            )));
+            doc.stitches.reverse();
+            let reordered = export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap();
+            assert_eq!(bundle.instructions_text, reordered.instructions_text);
+            assert_eq!(bundle.pdf_bytes, reordered.pdf_bytes);
+            assert_eq!(bundle.svg_text, reordered.svg_text);
+
+            let mut ungrouped = doc.clone();
+            ungrouped.cable_groups.clear();
+            assert_eq!(
+                export_hand_knit_document(&ungrouped, "2026-11-28T12:00").unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+            doc.cable_groups[0].course = 0;
+            assert_eq!(
+                export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+        }
     }
 
     #[test]
