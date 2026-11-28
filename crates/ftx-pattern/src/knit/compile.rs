@@ -457,7 +457,7 @@ impl LoopCompiler<'_> {
         let mut placed = present.len();
         while placed < expected.len() {
             let parent = expected[placed];
-            let (source, stack) = self
+            let (source, mut stack) = self
                 .live
                 .iter()
                 .find(|(_, stack)| stack.contains(&parent))
@@ -468,6 +468,11 @@ impl LoopCompiler<'_> {
                         format!("parent {parent} was consumed already or has not been formed"),
                     )
                 })?;
+            // A single bed crossing reverses the entire transferred stack. Its
+            // declared positions belong to the receiving hook, after that move.
+            if source.bed != target.bed {
+                stack.reverse();
+            }
             if source == target || !expected[placed..].starts_with(&stack) {
                 return Err(topology_refusal(
                     node,
@@ -3279,6 +3284,40 @@ mod tests {
             .unwrap();
         assert_eq!(compiler.live[&Needle::new(Bed::Front, 11)], vec![0, 1]);
         assert_eq!(compiler.live[&back], vec![2]);
+    }
+
+    #[test]
+    fn tuck_stack_parent_order_follows_the_receiving_bed() {
+        use LoopKind::{CastOn, Decrease, Tuck};
+
+        let profile = MachineProfile::hand_knit(4.0);
+        for source in [Bed::Front, Bed::Back] {
+            for target in [source, source.opposite()] {
+                let parents = if source == target { [0, 1] } else { [1, 0] };
+                let wale = i32::from(source == target);
+                let mut doc = topology_doc(vec![
+                    topology_node(0, 0, 0, source, CastOn, &[]),
+                    topology_node(1, 1, 0, source, Tuck, &[0]),
+                    topology_node(2, 2, wale, target, Decrease, &parents),
+                ]);
+                let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+                let text = bundle.program.to_knitout_text().unwrap();
+                let readback = crate::knit::parse_knitout(&text).unwrap();
+                let live = replay_parentage(&doc, &readback, &[0, 1, 2]);
+                assert_eq!(live.len(), 1);
+                let (needle, stack) = live.first_key_value().unwrap();
+                assert_eq!(needle.bed, target);
+                assert_eq!(stack.as_slice(), &[2]);
+
+                let node = &mut doc.stitches[2];
+                node.parents[0].stack_pos = 1;
+                node.parents[1].stack_pos = 0;
+                assert_eq!(
+                    compile_knit_doc(&doc, &profile, None, None, None).unwrap_err().code,
+                    RefusalCode::MachineStateInfeasible
+                );
+            }
+        }
     }
 
     #[test]
