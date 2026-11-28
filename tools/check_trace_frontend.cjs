@@ -366,6 +366,7 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
         knit_swatch_json: () => '{"ok":true,"result":{}}',
         knit_panel_preview_json: () => '{"ok":true,"result":{}}',
         knit_export_json: () => '{"ok":true,"result":{}}',
+        knit_pullover_json: () => '{"ok":true,"result":{}}',
         dye_optimize_json: () => '{"ok":true,"result":{}}',
         ...stampExport,
       };
