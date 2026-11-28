@@ -20,6 +20,7 @@ mod mit;
 mod neoprene;
 mod nist;
 pub mod poincloux;
+pub mod rve_import;
 mod sportswear;
 mod thermal_apparel;
 mod wang2011;
