@@ -1,4 +1,4 @@
-//! Local measured or accepted-body pullover drafting through ordinary qualification/export.
+//! Local measured or accepted-body garment drafting through ordinary qualification/export.
 
 use ftx_body::{AnnyData, AnnyModel};
 use ftx_core::{Refusal, RefusalCode, receipt::sha256_hex};
@@ -6,8 +6,7 @@ use ftx_drape::drafting::PreparedPatternBody;
 use ftx_export::knit::export_knit_document;
 use ftx_pattern::Measurements;
 use ftx_pattern::knit::{
-    BodyPulloverInput, BodySizingBasis, DrapeUncertaintyReceipt, KnitSwatchQualification,
-    PULLOVER_BODY_MEASUREMENTS, draft_pullover_from_body,
+    BodyKnitInput, BodySizingBasis, DrapeUncertaintyReceipt, KnitSwatchQualification,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -47,7 +46,7 @@ fn json_bytes(value: &Value) -> Result<Vec<u8>, Refusal> {
     Ok(bytes)
 }
 
-/// Draft and export a complete three-branch pullover from measurement or accepted-model girths.
+/// Draft and export a pullover or beanie from measurement or accepted-model girths.
 /// Empty model bytes select original measurement evidence. A supplied model and accepted report
 /// must be paired; their ordinary source-bound authority is reused without a new tape fit.
 ///
@@ -85,7 +84,7 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
             "model bytes and body_fit_json must be supplied together; measured knitting never starts a new body fit",
         ));
     }
-    let input: BodyPulloverInput = parse(&req.input_json, "measured knit design")?;
+    let input: BodyKnitInput = parse(&req.input_json, "measured knit design")?;
     let original: Value = parse(&req.measurements_json, "measurements")?;
     if original["records"]
         .as_array()
@@ -97,9 +96,7 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
         ));
     }
     let measurements = ftx_measure::fuse(&original, input.use_priors)?;
-    input
-        .design
-        .check_wearer_age(measurements["wearer"]["age_months"].as_f64())?;
+    input.check_wearer_age(measurements["wearer"]["age_months"].as_f64())?;
     let profile = crate::knit::resolve_knit_machine(&input.machine)?;
     let qualification: Option<KnitSwatchQualification> = req
         .qualification_json
@@ -129,28 +126,26 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
         closed_cuff: true,
         ..Default::default()
     };
-    let readiness = json!({
-        "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
-        "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
-    });
-    let (mut draft, mut source) = if let Some(report) = &req.body_fit_json {
+    let readiness = if input.garment_name() == "beanie" {
+        json!({"hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?})
+    } else {
+        json!({
+            "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
+            "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
+        })
+    };
+    let ((mut doc, sizing), mut source) = if let Some(report) = &req.body_fit_json {
         let model_sha256 = sha256_hex(model_bytes);
         let model = AnnyModel::from_data(AnnyData::from_bytes(model_bytes, true)?)?;
         let body =
             PreparedPatternBody::prepare(&model, &model_sha256, &measurements, Some(report), &[])?;
         let evidence = body.evidence();
-        input.design.check_wearer_age(
+        input.check_wearer_age(
             evidence["body_fit"]["source_fit"]["anny_configuration"]["age_years"]
                 .as_f64()
                 .map(|years| years * 12.0),
         )?;
-        let draft = draft_pullover_from_body(
-            &body,
-            BodySizingBasis::ModelFit,
-            &input.design,
-            &input.gauge,
-            &profile,
-        )?;
+        let draft = input.draft(&body, BodySizingBasis::ModelFit, &profile)?;
         let source = json!({
             "kind":"accepted_body", "model_sha256":model_sha256,
             "body_fit_sha256":sha256_hex(report.as_bytes()), "identity":body.identity(),
@@ -160,7 +155,7 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
         (draft, source)
     } else {
         let mut sources = Map::new();
-        for name in PULLOVER_BODY_MEASUREMENTS {
+        for &name in input.measurement_names() {
             let entry = &measurements["fused"][name];
             if entry["flags"]
                 .as_array()
@@ -181,11 +176,9 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
                 .unwrap_or(Value::Null);
             sources.insert(name.into(), json!({"evidence":entry,"readiness":status}));
         }
-        let draft = draft_pullover_from_body(
+        let draft = input.draft(
             &Measurements(measurements.clone()),
             BodySizingBasis::FusedMeasurements,
-            &input.design,
-            &input.gauge,
             &profile,
         )?;
         (
@@ -198,19 +191,19 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
     source["input_sha256"] = json!(sha256_hex(req.input_json.as_bytes()));
     source["use_priors"] = json!(input.use_priors);
     source["measurement_readiness"] = readiness;
-    draft.doc.metadata.insert(
+    doc.metadata.insert(
         "body_sizing_source".into(),
         serde_json::to_string(&source).map_err(|error| invalid(error.to_string()))?,
     );
     let mut bundle = export_knit_document(
-        &draft.doc,
+        &doc,
         &profile,
         qualification.as_ref(),
         req.material_sha256.as_deref(),
         receipt.as_ref(),
         &req.created,
     )?;
-    let report = json!({"source":source,"sizing":draft.report,
+    let report = json!({"source":source,"sizing":sizing,
         "measurement_readiness_established":false,"fit_claimed":false});
     bundle
         .files
@@ -260,7 +253,8 @@ pub fn knit_body_json(request_json: &str, model_bytes: &[u8]) -> Result<String, 
         .collect();
     let archive = crate::zip::zip(&files, &req.created);
     let output = serde_json::to_string(&json!({
-        "machine":profile.id,"pattern_sha256":draft.doc.canonical_sha256()?,
+        "machine":profile.id,"pattern_sha256":doc.canonical_sha256()?,
+        "garment":input.garment_name(),
         "pattern_json":pattern_json,"files":manifest,
         "archive_base64":crate::knit::encode_base64(&archive),"archive_sha256":sha256_hex(&archive),
         "drafting":report["sizing"],"body_source":report["source"],

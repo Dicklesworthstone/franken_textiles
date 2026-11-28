@@ -148,6 +148,77 @@ fn original_measurements_reach_identical_native_and_portable_pullover_artifacts(
 }
 
 #[test]
+fn measured_beanie_reaches_native_and_portable_artifacts_with_only_head_evidence() {
+    let dir = setup();
+    let mut design = input();
+    design["garment"] = json!("beanie");
+    design["design"] = json!({
+        "name":"synthetic-measured-beanie","wearer_age_class":"infant_under3",
+        "head_ease_mm":-21.0,"body_height_mm":101.0,"crown_depth_mm":91.0,
+        "brim_rib_courses":8,"cam_setting":13.0,"yarn_id":"synthetic-yarn","carrier_id":"1"
+    });
+    let record = ftx_measure::make_record(
+        "head",
+        480.0,
+        1.0,
+        "MEASURED_TAPE",
+        "synthetic numerical test only",
+        None,
+        "",
+    )
+    .unwrap();
+    let evidence = json!({"schema":"fabric-measurements/1","wearer":{"age_months":30.0},
+        "records":[record],"fused":{"head":{"value_mm":999.0}}});
+    let design_text = text(&design);
+    let evidence_text = text(&evidence);
+    std::fs::write(dir.join("design.json"), &design_text).unwrap();
+    std::fs::write(dir.join("measurements.json"), &evidence_text).unwrap();
+    let native = run(&dir, "beanie", false, 0);
+    let request =
+        json!({"input_json":design_text,"measurements_json":evidence_text,"created":CREATED});
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit_body::knit_body_json(&request.to_string(), &[]).unwrap(),
+    )
+    .unwrap();
+    check_artifacts(&dir.join("beanie"), &native, &portable);
+    assert_eq!(native["result"]["garment"], "beanie");
+    assert_eq!(portable["garment"], "beanie");
+    assert_eq!(
+        portable["drafting"]["dimensions"]["head_girth_mm"]["body_value_mm"],
+        480.0
+    );
+    assert_eq!(
+        portable["drafting"]["dimensions"]["head_girth_mm"]["residual_mm"],
+        1.0
+    );
+    assert_eq!(portable["drafting"]["crown_requires_sewing"], true);
+    assert_eq!(
+        portable["body_source"]["body_values"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        portable["body_source"]["body_values"]["head"]["readiness"]["status"],
+        "OK"
+    );
+    let instructions = std::fs::read_to_string(dir.join("beanie/instructions.txt")).unwrap();
+    assert!(instructions.contains("permanently sew"));
+    let mut missing = evidence;
+    missing["records"] = json!([]);
+    std::fs::write(dir.join("measurements.json"), text(&missing)).unwrap();
+    let refused = run(&dir, "missing-head", false, 3);
+    assert!(
+        refused["refusal"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("head")
+    );
+    assert!(!dir.join("missing-head").exists());
+}
+
+#[test]
 fn accepted_shape_supplies_model_girths_without_refitting_or_promoting_tape_readiness() {
     let dir = setup();
     let bytes = model_bytes_with_locals(true, &[SHAPE]);

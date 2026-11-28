@@ -1,4 +1,4 @@
-//! Measured or explicitly accepted-body sizing through the existing branched garment/export path.
+//! Measured or explicitly accepted-body sizing through the shared garment/export path.
 
 use std::path::{Path, PathBuf};
 
@@ -7,8 +7,7 @@ use ftx_drape::drafting::PreparedPatternBody;
 use ftx_export::knit::export_knit_document;
 use ftx_pattern::Measurements;
 use ftx_pattern::knit::{
-    BodyPulloverInput, BodySizingBasis, DrapeUncertaintyReceipt, KnitSwatchQualification,
-    PULLOVER_BODY_MEASUREMENTS, draft_pullover_from_body,
+    BodyKnitInput, BodySizingBasis, DrapeUncertaintyReceipt, KnitSwatchQualification,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -60,7 +59,7 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
     }
     let out = PathBuf::from(required(args, "out")?);
     let input_text = text(required(args, "input")?, 256 * 1024, "measured knit design")?;
-    let input: BodyPulloverInput = parse(&input_text, "measured knit design")?;
+    let input: BodyKnitInput = parse(&input_text, "measured knit design")?;
     let measurements_text = text(
         required(args, "measurements")?,
         16 * 1024 * 1024,
@@ -77,9 +76,7 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         ));
     }
     let measurements = ftx_measure::fuse(&original, input.use_priors)?;
-    input
-        .design
-        .check_wearer_age(measurements["wearer"]["age_months"].as_f64())?;
+    input.check_wearer_age(measurements["wearer"]["age_months"].as_f64())?;
     let profile = super::parse_machine(&input.machine)?;
     let qualification_text = optional_text(args, "qual")?;
     let receipt_text = optional_text(args, "drape-receipt")?;
@@ -105,29 +102,27 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         closed_cuff: true,
         ..Default::default()
     };
-    let readiness = json!({
-        "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
-        "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
-    });
+    let readiness = if input.garment_name() == "beanie" {
+        json!({"hat":ftx_measure::readiness(&original,"hat_fez",&readiness_options,as_of)?})
+    } else {
+        json!({
+            "bodice":ftx_measure::readiness(&original,"bodice",&readiness_options,as_of)?,
+            "closed_cuff_sleeve":ftx_measure::readiness(&original,"set_in_sleeve",&readiness_options,as_of)?,
+        })
+    };
     let mut body_fit_text = None;
-    let (mut draft, mut source) = if args.options.contains_key("body-fit") {
+    let ((mut doc, sizing), mut source) = if args.options.contains_key("body-fit") {
         let (model, model_sha256, bytes) = crate::body_source::accepted_inputs(args)?;
         let report = String::from_utf8(bytes).map_err(|error| bad_input(error.to_string()))?;
         let body =
             PreparedPatternBody::prepare(&model, &model_sha256, &measurements, Some(&report), &[])?;
         let evidence = body.evidence();
-        input.design.check_wearer_age(
+        input.check_wearer_age(
             evidence["body_fit"]["source_fit"]["anny_configuration"]["age_years"]
                 .as_f64()
                 .map(|years| years * 12.0),
         )?;
-        let draft = draft_pullover_from_body(
-            &body,
-            BodySizingBasis::ModelFit,
-            &input.design,
-            &input.gauge,
-            &profile,
-        )?;
+        let draft = input.draft(&body, BodySizingBasis::ModelFit, &profile)?;
         let source = json!({
             "kind":"accepted_body", "model_sha256":model_sha256,
             "body_fit_sha256":sha256_hex(report.as_bytes()), "identity":body.identity(),
@@ -138,7 +133,7 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         (draft, source)
     } else {
         let mut sources = Map::new();
-        for name in PULLOVER_BODY_MEASUREMENTS {
+        for &name in input.measurement_names() {
             let entry = &measurements["fused"][name];
             if entry["flags"]
                 .as_array()
@@ -159,11 +154,9 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
                 .unwrap_or(Value::Null);
             sources.insert(name.into(), json!({"evidence":entry,"readiness":status}));
         }
-        let draft = draft_pullover_from_body(
+        let draft = input.draft(
             &Measurements(measurements.clone()),
             BodySizingBasis::FusedMeasurements,
-            &input.design,
-            &input.gauge,
             &profile,
         )?;
         (
@@ -187,19 +180,19 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
     source["input_sha256"] = json!(sha256_hex(input_text.as_bytes()));
     source["use_priors"] = json!(input.use_priors);
     source["measurement_readiness"] = readiness;
-    draft.doc.metadata.insert(
+    doc.metadata.insert(
         "body_sizing_source".into(),
         serde_json::to_string(&source).map_err(|error| bad_input(error.to_string()))?,
     );
     let mut bundle = export_knit_document(
-        &draft.doc,
+        &doc,
         &profile,
         qualification.as_ref(),
         material_sha256,
         receipt.as_ref(),
         &created,
     )?;
-    let report = json!({"source":source, "sizing":draft.report,
+    let report = json!({"source":source, "sizing":sizing,
         "measurement_readiness_established":false, "fit_claimed":false});
     bundle
         .files
@@ -247,7 +240,8 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         })
         .collect();
     let result = json!({
-        "machine":profile.id, "pattern_sha256":draft.doc.canonical_sha256()?,
+        "machine":profile.id, "pattern_sha256":doc.canonical_sha256()?,
+        "garment":input.garment_name(),
         "drafting":report["sizing"], "body_source":report["source"],
         "files":files, "vm_report":bundle.compiled.vm_report,
         "cert":bundle.compiled.cert, "backend_export_refusal":bundle.backend_export_refusal,
@@ -263,7 +257,8 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         result,
         0,
         format!(
-            "Drafted and verified body-sized three-branch pullover for {} -> {}. Body/design sources and exact gauge residuals are retained; physical fit remains unqualified.",
+            "Drafted and verified body-sized {} for {} -> {}. Body/design sources and exact gauge residuals are retained; physical fit remains unqualified.",
+            input.garment_name(),
             profile.id,
             out.display()
         ),

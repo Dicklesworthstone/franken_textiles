@@ -1,9 +1,12 @@
-# Draft a pullover from body measurements
+# Draft knitting from body measurements
 
 `ftx knit measured` turns the four canonical girths `chest`, `neck_base`, `upper_arm` and
 `wrist` into a complete three-branch pullover stitch graph. The existing branched drafter forms
 the body and both sleeves, joins them at the underarm, and reduces the joined yoke to the neck.
 The same graph then passes through the ordinary knitting compiler, VM and export gates.
+An explicit `"garment":"beanie"` selects a ribbed tubular hat from the canonical `head`
+measurement. Omission selects the original pullover format; `"garment":"pullover"` is equivalent.
+Both families retain original source documents and use the same native and portable entry points.
 
 Choose either original measurement records or an explicitly accepted body-fit report with its
 matching model. The accepted route uses `PreparedPatternBody`, so it reuses that exact shape
@@ -62,7 +65,7 @@ To reuse an accepted fitted shape, add both `--body-fit accepted.json` and `--mo
 Supplying only one refuses. The original report must be accepted and match the exact model bytes.
 When a measurement document or accepted report supplies age, the explicit design class must
 agree: younger than 36 months uses `infant_under3`, ages three through fourteen use
-`child3_to14`, and older wearers use `adult`. A wearable pullover cannot use
+`child3_to14`, and older wearers use `adult`. A wearable garment cannot use
 `calibration_swatch_only` exemptions.
 
 Production machine profiles retain the ordinary measured-swatch requirement. Supply
@@ -91,6 +94,68 @@ and signed residual. It also reports total cuff-inclusive sleeve length and coll
 height. Sleeves are symmetric. Shoulder-to-wrist `arm_length` is not an underarm sleeve length,
 so it is never substituted for the explicit garment length.
 
+## Ribbed beanie with a shaped crown
+
+Use the same command and source-measurement format, with `"garment":"beanie"` and this design
+object. This is a **synthetic software example** for a 480 mm head record, not a physically
+qualified yarn or hat:
+
+```json
+{
+  "garment": "beanie",
+  "machine": "hand-knit",
+  "use_priors": false,
+  "gauge": {
+    "wales_per_100mm": 20.0,
+    "courses_per_100mm": 25.0,
+    "needle_pitch_mm": 4.0,
+    "yarn_tex": 100.0,
+    "thickness_mm": 1.0,
+    "relaxed_after_wash": true
+  },
+  "design": {
+    "name": "synthetic-ribbed-beanie",
+    "wearer_age_class": "infant_under3",
+    "head_ease_mm": -21.0,
+    "body_height_mm": 101.0,
+    "crown_depth_mm": 91.0,
+    "brim_rib_courses": 8,
+    "cam_setting": 7.0,
+    "yarn_id": "synthetic-100tex",
+    "carrier_id": "1"
+  }
+}
+```
+
+The requested relaxed head circumference is 459 mm. Nearest-four-stitch quantization gives
+92 stitches and 460 mm, retaining a +1 mm residual. Twenty-five body rounds give 100 mm
+(−1 mm); 23 crown rounds give 92 mm (+1 mm). Eight rib rounds are included within the body.
+The head measurement does not determine either height, and no separate rib contraction or
+folded-brim allowance is inferred from the single supplied gauge.
+
+The crown decreases one loop at each edge of both logical sides, merging each removed loop
+into its adjacent retained loop. Every live parent is consumed exactly once. A deterministic
+integer schedule distributes four-decrease rounds among plain crown rounds until eight
+stitches remain. The requested crown must contain at least `(initial_stitches − 8) / 4`
+rounds; a shallower crown refuses instead of silently changing its depth or overloading a hook.
+Both sides use half-gauge addresses, so the total initial stitch count cannot exceed the
+selected machine's needle count. Course and stitch allocation are bounded before drafting.
+
+**The crown still needs a permanent sewn seam.** The eight final stitches receive one linked
+bind-off chain, leaving a small opening. Join the four bound stitches on its front edge to the
+four on its back edge, then secure and weave in the final chain and seam ends. In this example
+each edge is 20 mm at the stated gauge; the remaining circumference before sewing is 40 mm.
+`body_draft.json` retains `crown_requires_sewing`, exact edge length and every course's stitch
+count, zone and decrease count. `instructions.txt` includes this finishing step. The graph does
+not represent a closed crown or authorize a machine to sew it. Cast-on, bind-off and seam take-up
+are excluded from the reported formed body/crown heights.
+
+The ordinary compiler and VM admit the graph on hand-knit, generic V-bed and Kniterate profiles,
+with the same qualification, hook-stack, racking and infant rules as other garments. A sewn crown,
+rib stretch, yarn consumption and real wearer fit still require independent physical checking.
+Per-stitch yarn length remains the existing geometric estimate `2.6 × blocked_wale_pitch_mm`;
+it is not a measured cam-to-yarn calibration.
+
 ## Output and evidence
 
 The new output directory contains the ordinary `pattern.knit.json`, `program.k`, `cert.json`,
@@ -104,6 +169,8 @@ conflict flags and ordinary measurement readiness. Allowing priors does not make
 or ready. The accepted route retains its model/report identity and original tape-versus-model
 comparisons, with `used_to_refit:false`; absent model uncertainty remains absent. The existing
 bodice and closed-cuff sleeve readiness reports remain separate from knitting compilation.
+The beanie uses the existing `hat_fez` head-measurement readiness report instead of requiring
+unrelated torso or sleeve tapes; the readiness result does not certify a knitted hat's stretch.
 
 Relaxed girths do not establish head or hand passage, stretch under load, physical knitting
 quality or fit on a wearer. Those limits and the compiler's ordinary finishing requirements
