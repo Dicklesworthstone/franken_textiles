@@ -461,10 +461,9 @@ fn evaluate_network<M: DetMath, B: CodimContactBridge>(
             energy_j += eval.energy_j;
             seg_hists.push(eval.next_history);
             let d0 = base + 6 * seg;
-            for i in 0..12 {
-                internal_grad_full[d0 + i] += eval.grad_12[i];
-                for j in 0..12 {
-                    let v = eval.hess_12[i][j];
+            for (i, &g_i) in eval.grad_12.iter().enumerate() {
+                internal_grad_full[d0 + i] += g_i;
+                for (j, &v) in eval.hess_12[i].iter().enumerate() {
                     if v != 0.0 {
                         hess_triplets.push((d0 + i, d0 + j, v));
                     }
@@ -642,8 +641,8 @@ fn collect_rot_blocks(network: &RodNetwork, layout: &NetworkDofLayout) -> Vec<us
             rot_starts.push(base + 6 * n + 3);
         }
     }
-    for idx in 0..network.junctions.len() {
-        rot_starts.push(layout.junction_offsets[idx] + 3);
+    for &j_off in &layout.junction_offsets {
+        rot_starts.push(j_off + 3);
     }
     rot_starts
 }

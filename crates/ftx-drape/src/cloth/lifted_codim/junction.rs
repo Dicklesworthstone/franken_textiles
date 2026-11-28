@@ -243,8 +243,8 @@ pub fn evaluate_junctions<M: DetMath>(
                 for i in 0..9 {
                     for j_col in i..9 {
                         let mut acc = 0.0;
-                        for r in 0..3 {
-                            acc += kt * bt[r][i] * bt[r][j_col];
+                        for row in &bt {
+                            acc += kt * row[i] * row[j_col];
                         }
                         if acc != 0.0 {
                             hess_triplets.push((dofs9[i], dofs9[j_col], acc));
@@ -477,8 +477,8 @@ fn so3_log_energy_derivs<M: DetMath>(psi: [f64; 3], k_rot: f64) -> ([f64; 6], [[
     for i in 0..6 {
         for j in i..6 {
             let mut acc = 0.0;
-            for r in 0..3 {
-                acc += k_rot * b6[r][i] * b6[r][j];
+            for row in &b6 {
+                acc += k_rot * row[i] * row[j];
             }
             hess[i][j] = acc;
             hess[j][i] = acc;

@@ -6,6 +6,9 @@
 use super::section_laws::{RodSectionLaw, RodSectionModel, SectionHistory};
 use super::{CodimError, DetMath, all_finite3, cross3, dot3, norm3, scale3, sub3};
 
+/// Edge unit tangent and transported material frame `(t_e, m1_e, m2_e)`.
+pub type EdgeMaterialFrame = ([f64; 3], [f64; 3], [f64; 3]);
+
 /// 4-DOF Discrete Elastic Rod curve state and constitutive specification.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DerCurve {
@@ -320,13 +323,13 @@ impl DerCurve {
             new_u.push(u);
         }
         let j_count = self.joint_count();
-        for j in 0..j_count {
+        for (j, ref_twist) in self.ref_joint_twists_rad[..j_count].iter_mut().enumerate() {
             let e0 = j;
             let e1 = (j + 1) % e_count;
             let u_tr = parallel_transport_vec::<M>(new_u[e0], new_t[e0], new_t[e1], j)?;
             let sin_m = dot3(cross3(u_tr, new_u[e1]), new_t[e1]);
             let cos_m = dot3(u_tr, new_u[e1]);
-            self.ref_joint_twists_rad[j] += M::atan2(sin_m, cos_m);
+            *ref_twist += M::atan2(sin_m, cos_m);
         }
         self.ref_tangents = new_t;
         self.ref_normals_u = new_u;
@@ -338,7 +341,7 @@ impl DerCurve {
     pub fn edge_material_frame<M: DetMath>(
         &self,
         e: usize,
-    ) -> Result<([f64; 3], [f64; 3], [f64; 3]), CodimError> {
+    ) -> Result<EdgeMaterialFrame, CodimError> {
         let n = self.positions.len();
         let e_count = self.edge_count();
         if e >= e_count {

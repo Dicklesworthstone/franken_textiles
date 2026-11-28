@@ -105,8 +105,8 @@ impl SymCsr {
         let mut col_idx = Vec::with_capacity(sorted.len());
         let mut vals = Vec::with_capacity(sorted.len());
         let mut idx = 0usize;
-        for r in 0..n {
-            row_ptr[r] = col_idx.len();
+        for (r, ptr) in row_ptr[..n].iter_mut().enumerate() {
+            *ptr = col_idx.len();
             while idx < sorted.len() && sorted[idx].0 == r {
                 let c = sorted[idx].1;
                 let mut sum = sorted[idx].2;
