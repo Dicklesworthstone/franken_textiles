@@ -353,15 +353,20 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
         serde_json::to_vec_pretty(&synthetic_body_fit(&model_sha)).unwrap(),
     )
     .unwrap();
-    fs::write(
-        root.join("measurements.json"),
-        serde_json::to_vec_pretty(&json!({
-            "schema": "fabric-measurements/1",
-            "wearer": {"age_months": 30, "sex": "F", "stature_mm": 960.0}
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    run_json_expect(
+        &root,
+        &[
+            "measure",
+            "reference",
+            "--stature-mm",
+            "960",
+            "--age-months",
+            "30",
+            "--out",
+            "measurements.json",
+        ],
+        0,
+    );
     fs::write(
         root.join("anatomy.json"),
         serde_json::to_vec_pretty(&synthetic_anatomy_request()).unwrap(),
@@ -411,7 +416,39 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
     );
     assert_eq!(reused["refusal"]["code"], "invalid_document");
 
-    // 2. `ftx knit shape` from accepted Anny body (`--body-fit` + `--region tube`) and from `--input`
+    // 2. `ftx knit shape` from accepted Anny body (`--body-fit` + `--region tube` + washed `--qual`) and from `--input` (unqualified)
+    let kniterate = MachineProfile::kniterate_7e();
+    let mat_sha = "c".repeat(64);
+    let knit_qual = KnitSwatchQualification {
+        id: "synthetic-round-swatch".to_string(),
+        material_sha256: mat_sha.clone(),
+        machine_sha256: kniterate.canonical_sha256().unwrap(),
+        yarn_lot_id: "lot-round".to_string(),
+        was_washed_and_blocked: true,
+        wales_per_100mm: 24.0,
+        courses_per_100mm: 32.0,
+        thickness_mm: 2.0,
+        cam_stitch_setting: 7.0,
+        wick_dispersion_mm: None,
+        shrinkage_axial_pct: None,
+        yarn_intake_drift_eps: Some(0.001),
+        yarn_intake_drift_sigma_eta: Some(0.01),
+        evidence: Evidence::Estimate,
+        source: Source {
+            reference: "synthetic:knit_round_workflow".to_string(),
+            accessed_on: "2026-11-27".to_string(),
+            note: "synthetic test qualification".to_string(),
+        },
+        method: "synthetic".to_string(),
+        conditioning: BTreeMap::new(),
+        allow_estimates: true,
+    };
+    fs::write(
+        root.join("knit_qual.json"),
+        serde_json::to_vec_pretty(&knit_qual).unwrap(),
+    )
+    .unwrap();
+
     let shape_body = run_json_expect(
         &root,
         &[
@@ -427,10 +464,10 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
             "child",
             "--machine",
             "kniterate-7e",
-            "--wales",
-            "24",
-            "--courses",
-            "32",
+            "--qual",
+            "knit_qual.json",
+            "--material-sha256",
+            &mat_sha,
             "--out",
             "shape_body",
         ],
@@ -494,7 +531,38 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
     assert_eq!(draft_rib["result"]["style"], "rib");
     assert!(draft_rib["result"]["body"].is_object());
 
-    // 4. `ftx knit verify --strict-knitout` + invalid knit refusal (exit 3)
+    // 4. `ftx knit verify --strict-knitout` (refuses unqualified kniterate-7e or missing material binding, succeeds with washed swatch qual) + invalid knit refusal (exit 3)
+    let unqual_verify = run_json_expect(
+        &root,
+        &[
+            "knit",
+            "verify",
+            "shape_input/pattern.knit.json",
+            "--machine",
+            "kniterate-7e",
+            "--strict-knitout",
+        ],
+        3,
+    );
+    assert_eq!(unqual_verify["refusal"]["code"], "unqualified_process");
+
+    let missing_qual_binding = run_json_expect(
+        &root,
+        &[
+            "knit",
+            "verify",
+            "shape_body/pattern.knit.json",
+            "--machine",
+            "kniterate-7e",
+            "--strict-knitout",
+        ],
+        3,
+    );
+    assert_eq!(
+        missing_qual_binding["refusal"]["code"],
+        "verification_mismatch"
+    );
+
     let verify_strict = run_json_expect(
         &root,
         &[
@@ -503,6 +571,10 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
             "shape_body/pattern.knit.json",
             "--machine",
             "kniterate-7e",
+            "--qual",
+            "knit_qual.json",
+            "--material-sha256",
+            &mat_sha,
             "--strict-knitout",
         ],
         0,
@@ -520,7 +592,7 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
         &[
             "knit",
             "export",
-            "shape_body/pattern.knit.json",
+            "draft_rib/pattern.knit.json",
             "--target",
             "hand-pdf",
             "--created",
@@ -535,7 +607,7 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
         &[
             "knit",
             "export",
-            "shape_body/pattern.knit.json",
+            "draft_rib/pattern.knit.json",
             "--target",
             "hand-pdf",
             "--created",
@@ -631,39 +703,7 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
     assert!(root.join("drape_knit_out/garment.obj").is_file());
     assert!(root.join("drape_knit_out/sim_report.json").is_file());
 
-    // 7. Build a qualified KnitSwatchQualification & export `shape_body` with `kniterate` + `drape_uncertainty_receipt`
-    //    (if gating flags are empty) or verify `export_knit_document` refuses when gating flags are non-empty.
-    let kniterate = MachineProfile::kniterate_7e();
-    let mat_sha = "c".repeat(64);
-    let knit_qual = KnitSwatchQualification {
-        id: "synthetic-round-swatch".to_string(),
-        material_sha256: mat_sha.clone(),
-        machine_sha256: kniterate.canonical_sha256().unwrap(),
-        yarn_lot_id: "lot-round".to_string(),
-        was_washed_and_blocked: true,
-        wales_per_100mm: 24.0,
-        courses_per_100mm: 32.0,
-        thickness_mm: 2.0,
-        cam_stitch_setting: 7.5,
-        wick_dispersion_mm: None,
-        shrinkage_axial_pct: None,
-        yarn_intake_drift_eps: Some(0.001),
-        yarn_intake_drift_sigma_eta: Some(0.01),
-        evidence: Evidence::Estimate,
-        source: Source {
-            reference: "synthetic:knit_round_workflow".to_string(),
-            accessed_on: "2026-11-27".to_string(),
-            note: "synthetic test qualification".to_string(),
-        },
-        method: "synthetic".to_string(),
-        conditioning: BTreeMap::new(),
-        allow_estimates: true,
-    };
-    fs::write(
-        root.join("knit_qual.json"),
-        serde_json::to_vec_pretty(&knit_qual).unwrap(),
-    )
-    .unwrap();
+    // 7. Export `shape_body` with `kniterate` + the qualified `KnitSwatchQualification` (`knit_qual.json`).
     let export_kniterate = run_json_expect(
         &root,
         &[
