@@ -783,7 +783,7 @@ mod tests {
             wales_per_100mm: 20.0,
             courses_per_100mm: 25.0,
             needle_pitch_mm: profile.needle_pitch_mm,
-            yarn_tex: Some(180.0),
+            yarn_tex: Some(120.0), // Admitted by both Kniterate and the hooked 12E profile.
             thickness_mm: Some(2.0),
             relaxed_after_wash: true,
         };
