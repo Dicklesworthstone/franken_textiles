@@ -93,6 +93,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         experiments,
         parameter_bounds: vec![[200.0, 400.0], [100.0, 260.0], [0.05, 0.35], [40.0, 100.0]],
         response_family: None,
+        coupled_knit: None,
         nonlinear: None,
         area_response: None,
         admit_planar_elastic_model: true,

@@ -203,7 +203,7 @@ pub(super) fn solve_law_with_solver(
     )
 }
 
-fn solve_selected_law_with_solver(
+pub(super) fn solve_selected_law_with_solver(
     fixture: &Fixture,
     membrane: Membrane,
     response: Option<&CompiledMembrane>,

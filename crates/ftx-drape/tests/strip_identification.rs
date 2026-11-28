@@ -99,6 +99,7 @@ fn input() -> Input {
         response_family: None,
         nonlinear: None,
         area_response: None,
+        coupled_knit: None,
         admit_planar_elastic_model: true,
         allow_estimated_observations: true,
         replace_existing: false,

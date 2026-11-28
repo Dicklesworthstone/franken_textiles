@@ -1540,17 +1540,7 @@ impl Solver {
             }
         };
         for (i, e) in self.model.membranes.iter().enumerate() {
-            let l = self.model.membrane_response(i).map_or_else(
-                || self.model.membrane_local(i, &self.x),
-                |law| {
-                    e.response_local_with_model(
-                        &self.x,
-                        law,
-                        &self.model.material(i),
-                        self.model.compression_model,
-                    )
-                },
-            );
+            let l = self.model.membrane_elastic_local(i, &self.x);
             accum(&e.v, &l.hess);
         }
         for (i, h) in self.model.hinges.iter().enumerate() {

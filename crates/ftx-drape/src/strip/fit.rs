@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::experiment::{
     Controls, Fixture, SCOPE, State, invalid, solve_law, solve_law_with_solver,
+    solve_selected_law_with_solver,
 };
 use super::measurement::{self, Extensometer, ExtensometerPrediction};
 use crate::{Membrane, Solver};
@@ -28,6 +29,9 @@ pub mod area;
 /// Independently fitted signed tangent intervals through the same strip experiment.
 pub mod nonlinear;
 use nonlinear::Nonlinear;
+
+/// Conditional identification with an explicitly sourced coupled-knit prior and fixed jamming hull.
+pub mod coupled;
 
 const KEYS: [&str; 4] = [
     "warp_stiffness",
@@ -94,7 +98,7 @@ pub enum SensitivityMode {
     FiniteDifference,
     /// Exact implicit-function-theorem (IFT) adjoint pullback reusing the converged static LDLᵀ
     /// factor across scalar orthotropic, `response_family`, `nonlinear`, and `area_response`
-    /// models.
+    /// and fixed-hull `coupled_knit` models.
     Adjoint,
 }
 
@@ -163,6 +167,10 @@ pub struct Input {
     /// Omission never permits an existing area law to be discarded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_response: Option<area::Area>,
+    /// Identify selected coefficients of an explicit coupled-knit prior, preserving every fixed
+    /// coefficient and its jamming limits. Mutually exclusive with the other membrane families.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coupled_knit: Option<coupled::Coupled>,
     /// Acknowledge the planar ideal-grip elastic model; this does not assert it fits a real knit.
     pub admit_planar_elastic_model: bool,
     /// Explicit permission for estimated input observations, independently of fitted outputs.
@@ -255,6 +263,10 @@ pub struct Report {
     /// Independent interval or joint area-family bounds in parameter order; legacy bounds stay in input.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parameter_bounds: Vec<[f64; 2]>,
+    /// Complete coupled candidate, including fixed prior coefficients and unchanged jamming limits.
+    /// Only the coordinates named by parameter_descriptors were identified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coupled_knit_parameters: Option<ftx_pattern::material_knit::KnitMembraneParameters>,
     /// Whether every publication gate passed.
     pub accepted: bool,
     /// Specific remaining numerical, identifiability or model-adequacy gates.
@@ -306,6 +318,7 @@ struct Budget<'a> {
     // Replacing coefficients does not erase the original specimen's characterized support.
     inherited_domain: Option<StrainDomain>,
     family: Option<family::Prepared>,
+    coupled: Option<coupled::Prepared>,
     input: &'a Input,
     recovery: SearchRecovery,
 }
@@ -329,6 +342,12 @@ impl From<Refusal> for ForwardFailure {
     fn from(refusal: Refusal) -> Self {
         Self::Fatal(refusal)
     }
+}
+
+#[derive(Clone, Copy)]
+struct ReplayLaw<'a> {
+    tabulated: Option<&'a CompiledMembrane>,
+    coupled: Option<&'a crate::knit::CoupledKnitMembrane>,
 }
 
 fn intersect(a: StrainDomain, b: StrainDomain) -> Result<StrainDomain, Refusal> {
@@ -381,6 +400,35 @@ impl Budget<'_> {
         controls: &Controls,
     ) -> Result<(State, Solver), ForwardFailure> {
         self.admit()?;
+        if let Some(coupled) = &self.coupled {
+            let kernel = coupled.kernel(parameters)?;
+            let [warp, weft, nu, shear] = self
+                .input
+                .coupled_knit
+                .as_ref()
+                .unwrap()
+                .parameters(
+                    self.input
+                        .material
+                        .knit_response
+                        .as_ref()
+                        .unwrap()
+                        .membrane
+                        .parameters,
+                    parameters,
+                )?
+                .reference_moduli()?;
+            return solve_selected_law_with_solver(
+                fixture,
+                Membrane::orthotropic(warp, weft, nu, shear, 1.0),
+                None,
+                self.inherited_domain,
+                Some(&kernel),
+                extension,
+                controls,
+            )
+            .map_err(classify_trial);
+        }
         let base = base_parameters(self.input, parameters);
         let mut response = if let Some(family) = &self.family {
             Some(family.response(four(base)?))
@@ -459,12 +507,7 @@ impl Budget<'_> {
                     self.used, fixture.cells, fixture.warp_axis, refusal.message,
                 );
             }
-            match refusal.code {
-                RefusalCode::OutOfRange | RefusalCode::NotConverged => {
-                    ForwardFailure::Trial(refusal)
-                }
-                _ => ForwardFailure::Fatal(refusal),
-            }
+            classify_trial(refusal)
         })
     }
 
@@ -480,23 +523,58 @@ impl Budget<'_> {
         fixture: &Fixture,
         parameters: &[f64],
         domain: StrainDomain,
-        response: Option<&CompiledMembrane>,
+        law: ReplayLaw<'_>,
         extension: f64,
         controls: &Controls,
     ) -> Result<State, Refusal> {
         self.admit()?;
-        let [warp, weft, nu, shear] = match response {
+        if let Some(knit) = law.coupled {
+            let [warp, weft, nu, shear] = self
+                .input
+                .coupled_knit
+                .as_ref()
+                .unwrap()
+                .parameters(
+                    self.input
+                        .material
+                        .knit_response
+                        .as_ref()
+                        .unwrap()
+                        .membrane
+                        .parameters,
+                    parameters,
+                )?
+                .reference_moduli()?;
+            return solve_selected_law_with_solver(
+                fixture,
+                Membrane::orthotropic(warp, weft, nu, shear, 1.0),
+                None,
+                Some(self.within_inherited_domain(domain)?),
+                Some(knit),
+                extension,
+                controls,
+            )
+            .map(|(state, _)| state);
+        }
+        let [warp, weft, nu, shear] = match law.tabulated {
             Some(response) => response.reference_moduli()?,
             None => four(parameters)?,
         };
         solve_law(
             fixture,
             Membrane::orthotropic(warp, weft, nu, shear, 1.0),
-            response,
+            law.tabulated,
             Some(self.within_inherited_domain(domain)?),
             extension,
             controls,
         )
+    }
+}
+
+fn classify_trial(refusal: Refusal) -> ForwardFailure {
+    match refusal.code {
+        RefusalCode::OutOfRange | RefusalCode::NotConverged => ForwardFailure::Trial(refusal),
+        _ => ForwardFailure::Fatal(refusal),
     }
 }
 
@@ -507,6 +585,9 @@ fn four(parameters: &[f64]) -> Result<[f64; 4], Refusal> {
 }
 
 fn bounds(input: &Input) -> Vec<[f64; 2]> {
+    if let Some(coupled) = &input.coupled_knit {
+        return coupled.bounds();
+    }
     let mut bounds = input
         .nonlinear
         .as_ref()
@@ -544,6 +625,24 @@ fn physical(bounds: &[[f64; 2]], p: &[f64]) -> Vec<f64> {
 fn validate(input: &Input) -> Result<(), Refusal> {
     input.material.validate()?;
     input.controls.validate()?;
+    if input.coupled_knit.is_some()
+        && (input.response_family.is_some()
+            || input.nonlinear.is_some()
+            || input.area_response.is_some()
+            || !input.parameter_bounds.is_empty())
+    {
+        return Err(invalid(
+            "coupled_knit is exclusive with scalar bounds, response_family, nonlinear and area_response",
+        ));
+    }
+    if input.material.knit_response.is_some() && input.coupled_knit.is_none() {
+        return Err(invalid(
+            "an existing coupled knit law requires explicit coupled_knit identification; it cannot be replaced by scalar or separable coefficients",
+        ));
+    }
+    if let Some(policy) = &input.coupled_knit {
+        coupled::Prepared::new(input, policy)?;
+    }
     if input
         .material
         .membrane_response
@@ -609,6 +708,7 @@ fn validate(input: &Input) -> Result<(), Refusal> {
     }
     if !input.replace_existing
         && (input.material.membrane_response.is_some()
+            || input.material.knit_response.is_some()
             || KEYS
                 .iter()
                 .any(|key| input.material.properties.contains_key(*key)))
@@ -656,7 +756,7 @@ fn validate(input: &Input) -> Result<(), Refusal> {
                 "nonlinear strip conditions leave room for fitted-domain and model metadata",
             ));
         }
-    } else {
+    } else if input.coupled_knit.is_none() {
         if input.parameter_bounds.len() != 4 {
             return Err(invalid(
                 "scalar/declared-shape strip identification needs exactly four parameter bounds",
@@ -1053,8 +1153,9 @@ fn adjoint_jacobian(
         ));
     }
     let family = budget.family.as_ref();
+    let coupled = budget.coupled.as_ref();
     let nonlinear = input.nonlinear.as_ref();
-    let scalar_base = if family.is_none() && nonlinear.is_none() {
+    let scalar_base = if family.is_none() && nonlinear.is_none() && coupled.is_none() {
         Some(four(base)?)
     } else {
         None
@@ -1073,7 +1174,9 @@ fn adjoint_jacobian(
             reaction_weights,
             &zeros_p,
             |kin, pull| {
-                if let Some(family) = family {
+                if let Some(coupled) = coupled {
+                    coupled.accumulate_pullback(kin.eff_strain, kin.w_sep, kin.area, pull)?;
+                } else if let Some(family) = family {
                     family.accumulate_pullback(
                         kin.eff_strain,
                         kin.w_sep,
@@ -1483,6 +1586,11 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
             )
         })
         .transpose()?;
+    let coupled = input
+        .coupled_knit
+        .as_ref()
+        .map(|policy| coupled::Prepared::new(input, policy))
+        .transpose()?;
     let mut inherited_domain = fitted_domain(&input.material)?;
     for domain in [
         prior_response
@@ -1500,6 +1608,11 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
             .as_ref()
             .and_then(area::Area::scalar_range)
             .map(StrainDomain::new)
+            .transpose()?,
+        input
+            .coupled_knit
+            .as_ref()
+            .map(coupled::Coupled::domain)
             .transpose()?,
     ]
     .into_iter()
@@ -1521,6 +1634,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
         limit: input.policy.max_forward_solves,
         inherited_domain,
         family,
+        coupled,
         input,
         recovery: SearchRecovery::default(),
     };
@@ -1565,6 +1679,8 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
     if pivot < input.policy.min_excitation_pivot {
         reasons.push(if input.area_response.is_some() {
             format!("FIT forces/widths do not independently identify all {} fitted directional/area coefficients", parameters.len())
+        } else if input.coupled_knit.is_some() {
+            "FIT observations do not independently identify all selected coupled knit coefficients".into()
         } else if input.nonlinear.is_some() {
             "FIT forces/widths do not independently identify every signed tangent and coupling coefficient".into()
         } else {
@@ -1598,7 +1714,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
         let mut refined = experiment.fixture.clone();
         refined.cells.iter_mut().for_each(|n| *n *= 2);
         if experiment.partition == Partition::Fit {
-            if area_range.is_some() {
+            if area_range.is_some() || input.coupled_knit.is_some() {
                 let zero = budget.solve(&experiment.fixture, &parameters, 0.0, &input.controls)?;
                 observe_area(&mut area_range, &zero);
                 for (range, actual) in ranges.iter_mut().zip(zero.green_strain_range) {
@@ -1653,7 +1769,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
             if experiment.partition == Partition::Fit {
                 observe_area(&mut area_range, &coarse);
                 observe_area(&mut area_range, &state);
-                if area_range.is_some() {
+                if area_range.is_some() || input.coupled_knit.is_some() {
                     for (range, actual) in ranges.iter_mut().zip(coarse.green_strain_range) {
                         range[0] = range[0].min(actual[0]);
                         range[1] = range[1].max(actual[1]);
@@ -1749,7 +1865,10 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
     let digest = sha256_hex(&serde_json::to_vec(input).map_err(invalid)?);
     let mut nonlinear_material = None;
     if reasons.is_empty()
-        && (budget.family.is_some() || input.nonlinear.is_some() || input.area_response.is_some())
+        && (budget.family.is_some()
+            || input.nonlinear.is_some()
+            || input.area_response.is_some()
+            || input.coupled_knit.is_some())
     {
         match publish(input, &digest, &parameters, ranges, area_range, budget.family.as_ref()) {
             Ok(material) => nonlinear_material = Some(material),
@@ -1763,14 +1882,28 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
     // Its reference moduli are initialization/reporting values, never a replacement scalar law.
     let replay_response = nonlinear_material
         .as_ref()
-        .map(|material| {
+        .and_then(|material| {
             material
                 .membrane_response
                 .as_ref()
-                .ok_or_else(|| invalid("nonlinear strip publication lacks its response"))?
-                .compile(&material.sources, true)
+                .map(|response| response.compile(&material.sources, true))
         })
         .transpose()?;
+    let replay_knit = nonlinear_material
+        .as_ref()
+        .map(|material| {
+            material
+                .compiled_knit(true)?
+                .map(|law| coupled::kernel(law.membrane))
+                .transpose()
+        })
+        .transpose()?
+        .flatten();
+    let replay_law = ReplayLaw {
+        tabulated: replay_response.as_ref(),
+        coupled: replay_knit.as_ref(),
+    };
+    let nonlinear_replay = replay_response.is_some() || replay_knit.is_some();
     // A converged unconstrained state alone does not prove that ordinary initialization and
     // Newton trials can reproduce it inside the fitted domain. Exercise the real domain gate;
     // never enlarge the authority with CHECK states, trial states or a numerical tolerance.
@@ -1788,7 +1921,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
                         &fixture,
                         &parameters,
                         domain,
-                        replay_response.as_ref(),
+                        replay_law,
                         observation.extension_fraction,
                         &input.controls,
                     ) {
@@ -1804,7 +1937,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
                             break 'replay;
                         }
                     };
-                    if replay_response.is_some() {
+                    if nonlinear_replay {
                         if factor == 1 {
                             coarse_states.push(state);
                         } else {
@@ -1814,7 +1947,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
                 }
             }
         }
-        if reasons.is_empty() && replay_response.is_some() {
+        if reasons.is_empty() && nonlinear_replay {
             fit_errors.clear();
             check_errors.clear();
             mesh_peak = 0.0;
@@ -1904,6 +2037,22 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(invalid)?;
+    let coupled_knit_parameters = input
+        .coupled_knit
+        .as_ref()
+        .map(|policy| {
+            policy.parameters(
+                input
+                    .material
+                    .knit_response
+                    .as_ref()
+                    .unwrap()
+                    .membrane
+                    .parameters,
+                &parameters,
+            )
+        })
+        .transpose()?;
     Ok(Report {
         schema: "ftx-strip-calibration-report/1".into(),
         input: input.clone(),
@@ -1916,6 +2065,12 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
             .or_else(|| input.nonlinear.as_ref().map(Nonlinear::descriptors))
             .or_else(|| {
                 input
+                    .coupled_knit
+                    .as_ref()
+                    .map(coupled::Coupled::descriptors)
+            })
+            .or_else(|| {
+                input
                     .area_response
                     .as_ref()
                     .map(|_| area::scalar_descriptors())
@@ -1926,7 +2081,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
                 }
                 descriptors
             }),
-        parameter_bounds: if input.area_response.is_some() {
+        parameter_bounds: if input.area_response.is_some() || input.coupled_knit.is_some() {
             param_bounds
         } else {
             input
@@ -1934,6 +2089,7 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
                 .as_ref()
                 .map_or_else(Vec::new, Nonlinear::bounds)
         },
+        coupled_knit_parameters,
         accepted: material.is_some(),
         reasons,
         material,
@@ -1953,7 +2109,11 @@ pub fn calibrate(input: &Input) -> Result<Report, Refusal> {
         fitted_area_ratio_range: area_range,
         predictions,
         model_scope: {
-            let mut scope = if input.area_response.is_some() {
+            let mut scope = if input.coupled_knit.is_some() {
+                format!(
+                    "{SCOPE} Conditional identification of selected coefficients of the production coupled quartic knit energy and ellipsoidal jamming barrier. Every unselected coefficient and all jamming limits remain the explicit source-bearing prior. No spline, missing biaxial response, independent prior qualification, hysteresis, bending or friction is identified; all fitted membrane coefficients remain model estimates."
+                )
+            } else if input.area_response.is_some() {
                 if input.nonlinear.is_some() {
                     format!(
                         "{SCOPE} Independent signed piecewise-linear interval tangents and constant normal coupling are identified at declared fixed Green-strain knots. Knot positions, symmetry, missing branches and history are not identified."
@@ -1999,7 +2159,9 @@ fn publish(
     if material.sources.contains_key(&source) {
         return Err(invalid("strip receipt source identity already exists"));
     }
-    let source_family = if area_range.is_some() {
+    let source_family = if input.coupled_knit.is_some() {
+        "local:ftx-strip-coupled-knit-calibration"
+    } else if area_range.is_some() {
         "local:ftx-strip-area-calibration"
     } else {
         "local:ftx-strip-calibration"
@@ -2018,7 +2180,9 @@ fn publish(
             serde_json::to_string(&range).map_err(invalid)?,
         );
     }
-    if let Some(family) = family {
+    if input.coupled_knit.is_some() {
+        coupled::publish(input, &mut material, parameters, &source, &conditions)?;
+    } else if let Some(family) = family {
         material.membrane_response = Some(family.publish(
             four(base_parameters(input, parameters))?,
             StrainDomain::new(ranges)?,
@@ -2189,6 +2353,7 @@ mod tests {
             response_family: None,
             nonlinear: None,
             area_response: None,
+            coupled_knit: None,
             admit_planar_elastic_model: true,
             allow_estimated_observations: true,
             replace_existing: false,
@@ -2212,6 +2377,7 @@ mod tests {
             limit: 1000,
             inherited_domain: None,
             family: None,
+            coupled: None,
             input: &input,
             recovery: SearchRecovery::default(),
         };
@@ -2230,6 +2396,7 @@ mod tests {
             limit: 1000,
             inherited_domain: None,
             family: None,
+            coupled: None,
             input: &input,
             recovery: SearchRecovery::default(),
         };
@@ -2271,6 +2438,10 @@ mod tests {
             limit: 2000,
             inherited_domain: None,
             family: prepare_family(),
+            coupled: input
+                .coupled_knit
+                .as_ref()
+                .map(|p| coupled::Prepared::new(input, p).unwrap()),
             input: &adj_in,
             recovery: SearchRecovery::default(),
         };
@@ -2289,6 +2460,10 @@ mod tests {
             limit: 4000,
             inherited_domain: None,
             family: prepare_family(),
+            coupled: input
+                .coupled_knit
+                .as_ref()
+                .map(|p| coupled::Prepared::new(input, p).unwrap()),
             input: &fd_in,
             recovery: SearchRecovery::default(),
         };
@@ -2357,6 +2532,92 @@ mod tests {
         for (a, b) in ref2.iter().zip(&dyn2) {
             assert_eq!(a.to_bits(), b.to_bits());
         }
+    }
+
+    #[test]
+    fn coupled_knit_adjoint_matches_all_eight_coefficient_derivatives_at_actual_grips() {
+        let selection: Selection = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/materials/synthetic-coupled-knit.json"
+        ))
+        .unwrap();
+        let mut material = selection.record.unwrap();
+        material.knit_response.as_mut().unwrap().hysteresis = None;
+        let conditions = material
+            .knit_response
+            .as_ref()
+            .unwrap()
+            .membrane
+            .conditions
+            .clone();
+        let mut input: Input = serde_json::from_value(serde_json::json!({
+            "schema": "ftx-strip-calibration/1", "material": material,
+            "method": "Synthetic exact IFT derivative check on nonuniform finite-grip strips",
+            "conditions": conditions, "fitted_on": "2026-11-28", "experiments": [],
+            "coupled_knit": {
+                "model": coupled::MODEL, "allow_estimated_prior": true,
+                "green_strain_range": [[-0.2, 0.4], [-0.2, 0.4], [-0.5, 0.5]],
+                "parameters": [
+                    {"coefficient": "q11", "bounds": [140.0, 220.0]},
+                    {"coefficient": "q22", "bounds": [70.0, 120.0]},
+                    {"coefficient": "q12", "bounds": [20.0, 40.0]},
+                    {"coefficient": "q66", "bounds": [32.0, 64.0]},
+                    {"coefficient": "c1111", "bounds": [600.0, 1200.0]},
+                    {"coefficient": "c2222", "bounds": [250.0, 600.0]},
+                    {"coefficient": "c1122", "bounds": [100.0, 260.0]},
+                    {"coefficient": "kappa_jam", "bounds": [0.8, 2.5]}
+                ]
+            },
+            "admit_planar_elastic_model": true, "allow_estimated_observations": true,
+            "replace_existing": true, "allow_estimates": true,
+            "controls": {"tolerance_m": 1e-12, "force_tolerance_n": 1e-8, "max_newton": 100},
+            "policy": {"max_rms_scaled": 1.0, "max_peak_scaled": 1.0,
+                "max_mesh_scaled": 1.0, "min_excitation_pivot": 1e-7,
+                "max_iterations": 40, "max_forward_solves": 4000, "sensitivity": "adjoint"}
+        }))
+        .unwrap();
+        let bias = std::f64::consts::FRAC_1_SQRT_2;
+        for (i, axis) in [[0.0, 1.0], [1.0, 0.0], [bias, bias]]
+            .into_iter()
+            .enumerate()
+        {
+            input.experiments.push(Experiment {
+                id: format!("synthetic-{i}"),
+                source: "synthetic".into(),
+                evidence: Evidence::Estimate,
+                partition: Partition::Fit,
+                fixture: Fixture {
+                    gauge_length_m: 0.1,
+                    width_m: 0.06,
+                    warp_axis: axis,
+                    cells: [4, 4],
+                },
+                observations: vec![Observation {
+                    id: format!("force-{i}"),
+                    extension_fraction: 0.12,
+                    force_n: 0.0,
+                    scale_n: 0.1,
+                    mid_width: Some(Width {
+                        value_m: 0.06,
+                        scale_m: 0.001,
+                    }),
+                    extensometers: vec![Extensometer {
+                        id: format!("chord-{i}"),
+                        operator: Operator::MaterialChord {
+                            start_fraction: [0.2, 0.3],
+                            end_fraction: [0.8, 0.7],
+                        },
+                        value_m: 0.05,
+                        scale_m: 0.001,
+                    }],
+                }],
+            });
+        }
+        assert_adjoint_matches_fd(
+            &input,
+            &[0.37, 0.61, 0.43, 0.52, 0.41, 0.53, 0.49, 0.38],
+            1e-6,
+            "coupled_knit_eight_coefficients",
+        );
     }
 
     #[test]
@@ -2604,6 +2865,7 @@ mod tests {
                 area_ratio_range: Some([0.6, 1.8]),
                 scalar_green_strain_range: None,
             }),
+            coupled_knit: None,
             admit_planar_elastic_model: true,
             allow_estimated_observations: false,
             replace_existing: false,

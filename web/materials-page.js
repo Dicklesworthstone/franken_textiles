@@ -4677,7 +4677,8 @@ function stripExtensometerColumns(operator) {
     operator.axis?.map(metric).join(", ") || "Not applicable"];
 }
 function stripCalibrationResult(parent, r) {
-  const c = r.calibration, family = c.input.response_family, nonlinear = c.input.nonlinear;
+  const c = r.calibration, family = c.input.response_family, nonlinear = c.input.nonlinear,
+    coupled = c.input.coupled_knit;
   const quality = table(parent, "Clamped strip observations — independent partitions",
     ["Partition", "Observed channels", "Scaled RMS", "Scaled peak"]);
   for (const [name, q] of [["FIT", c.fit], ["CHECK", c.check]]) {
@@ -4688,7 +4689,8 @@ function stripCalibrationResult(parent, r) {
     "directional and physical-area coefficients" :
     scalarArea ? "scalar orthotropic base coefficients" :
     nonlinear ? "nonlinear sheet tangents and coupling" :
-    family ? "nonlinear shape scales and coupling" : "orthotropic sheet coefficients";
+    family ? "nonlinear shape scales and coupling" :
+    coupled ? "selected coupled knit coefficients" : "orthotropic sheet coefficients";
   const parameters = table(parent, `${c.accepted ? "Identified" : "Candidate"} ${parameterTitle}`,
     ["Coefficient", "Value", "Unit", "Search minimum", "Search maximum"]);
   const descriptors = c.parameter_descriptors ?? [
@@ -4701,6 +4703,29 @@ function stripCalibrationResult(parent, r) {
   for (const [i, descriptor] of descriptors.entries()) {
     cells(parameters, [descriptor.label, metric(c.parameters[i]), descriptor.unit,
       ...parameterBounds[i].map(metric)]);
+  }
+  if (coupled) {
+    const selected = new Set(descriptors.map(d => d.id));
+    const complete = table(parent, "Complete coupled knit candidate — fitted and fixed prior values",
+      ["Coefficient", "Value", "Unit", "Basis"]);
+    for (const id of ["q11", "q22", "q12", "q66", "c1111", "c2222", "c1122", "kappa_jam",
+      "e1_jam", "e2_jam", "gamma_jam"]) {
+      const hull = ["e1_jam", "e2_jam", "gamma_jam"].includes(id);
+      cells(complete, [id, metric(c.coupled_knit_parameters?.[id]), hull ? "1" : "N/m",
+        selected.has(id) ? "Fitted coordinate" : hull ? "Fixed prior jamming limit" : "Fixed prior coefficient"]);
+    }
+    const support = table(parent, "Coupled knit — declared trial strain support",
+      ["Material direction", "Minimum Green strain", "Maximum Green strain"]);
+    for (const [i, axis] of ["Wale (E11)", "Course (E22)", "Engineering shear (2 E12)"].entries()) {
+      cells(support, [axis, ...coupled.green_strain_range[i].map(metric)]);
+    }
+    const scope = document.createElement("p");
+    scope.textContent = "This conditional fit identifies only the named coefficients of the production quartic and jamming-barrier law. " +
+      "Every other coefficient and the entire jamming hull remain the supplied prior. " +
+      "Prior estimates need separate consent. CHECK never selects coefficients or enlarges FIT support. " +
+      "An accepted membrane remains an estimate; missing biaxial evidence, bending, friction and yarn-slip history are not identified.";
+    parent.append(scope);
+    detail(parent, "Declared coupled knit prior and source conditions", c.input.material?.knit_response?.membrane);
   }
   if (scalarArea) {
     const support = table(parent, "Scalar base — declared trial strain support",
@@ -4818,7 +4843,7 @@ function stripCalibrationResult(parent, r) {
     "Search bounds, force scales and local sensitivity are not confidence intervals or a global uniqueness proof.";
   parent.append(note);
   detail(parent, "Decision, complete source acquisitions, physical grip reactions, deformed widths and residuals", c);
-  return { response: nonlinear ? "Nonlinear interval clamped strip" : "Finite clamped strip", status: c.accepted ? "ACCEPTED" : "NOT ACCEPTED",
+  return { response: coupled ? "Conditional coupled knit clamped strip" : nonlinear ? "Nonlinear interval clamped strip" : "Finite clamped strip", status: c.accepted ? "ACCEPTED" : "NOT ACCEPTED",
     held_out: c.check ? "Evaluated; inspect independent residuals and acceptance reasons" : "Not supplied",
     input_sha256: c.input_sha256, material_id: r.selection?.id,
     allow_estimates: r.selection?.allow_estimates,

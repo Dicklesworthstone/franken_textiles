@@ -5537,6 +5537,45 @@ test('declared strip extensometers retain material points, station, signed axis 
   }
 });
 
+test('coupled strip coefficients separate identified values from fixed jamming and prior inputs', async () => {
+  for (const dedicated of [false,true]) {
+    const p=await pageModule();await p.load();
+    const operation=dedicated?'stripFit':'calibrate';
+    p.e.calibrationMode.value='clamped_strip';p.e.calibrationEstimates.checked=true;
+    p.select(dedicated?'stripFitRequest':'calibrationRequest');await p.e[operation].onclick();
+    const report=stripCalibration('ACCEPTED',true),c=report.calibration;
+    c.input.coupled_knit={model:'fixed_hull_coupled_knit/1',allow_estimated_prior:true,
+      green_strain_range:[[-0.2,0.4],[-0.3,0.5],[-0.4,0.4]],
+      parameters:[{coefficient:'q11',bounds:[120,240]},{coefficient:'c1111',bounds:[500,1400]}]};
+    c.parameters=[180,900];c.parameter_bounds=[[120,240],[500,1400]];
+    c.parameter_descriptors=[{id:'q11',label:'Coupled knit q11',unit:'N/m'},
+      {id:'c1111',label:'Coupled knit c1111',unit:'N/m'}];
+    c.coupled_knit_parameters={q11:180,q22:95,q12:32,q66:48,c1111:900,c2222:420,c1122:180,
+      kappa_jam:1.5,e1_jam:0.45,e2_jam:0.75,gamma_jam:0.65};
+    c.input.material={knit_response:{membrane:{source:'<literal prior>',evidence:'estimate'}}};
+    p.emit(report);
+    const s=section(p,dedicated?'Clamped-strip identification':'Identified material behavior');
+    assert.match(visibleText(s),/Identified selected coupled knit coefficients/);
+    const complete=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent.startsWith('Complete coupled knit'));
+    const rows=plain(complete.children.slice(2).map(n=>n.children.map(v=>v.textContent)));
+    assert.deepEqual(rows[0],['q11','180','N/m','Fitted coordinate']);
+    assert.deepEqual(rows[1],['q22','95','N/m','Fixed prior coefficient']);
+    assert.deepEqual(rows[8],['e1_jam','0.45','1','Fixed prior jamming limit']);
+    assert.equal(rows.filter(r=>r[3]==='Fitted coordinate').length,2);
+    assert.match(visibleText(s),/entire jamming hull remain the supplied prior/);
+    assert.match(visibleText(s),/missing biaxial evidence, bending, friction and yarn-slip history are not identified/);
+    const prior=descendants(s).find(n=>n.tag==='details'&&n.children[0].textContent==='Declared coupled knit prior and source conditions');
+    prior.open=true;prior.handlers.toggle();assert.match(visibleText(prior),/<literal prior>/);
+    assert.equal(descendants(s).some(n=>'innerHTML' in n),false);
+    assert.equal(p.e.selection.value,report.selection_json);
+    await p.e[operation].onclick();
+    const rejected=plain(report);rejected.calibration.accepted=false;rejected.calibration.reasons=['CHECK residual exceeded its budget'];
+    Object.assign(rejected,{selection:null,selection_json:null,material:null});p.emit(rejected);
+    assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
+    assert.match(visibleText(s),/Candidate selected coupled knit coefficients/);
+  }
+});
+
 test('nonlinear strip coefficients retain declared shape assumptions, physical units and rejection gates in both controls', async () => {
   for (const dedicated of [false,true]) {
     const p=await pageModule();await p.load();

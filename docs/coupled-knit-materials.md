@@ -110,7 +110,7 @@ converting grip extension into a homogeneous strain.
 | --- | --- | --- | --- |
 | `strip::simulate`, `ftx materials strip-experiment` | Supported, including quartic coupling and jamming | Refused; use the timed path | Declared geometry and wale axis; no mass, bending or contact properties required |
 | `ftx materials strip-history` | Supported through the same production solver | Retained across accepted loading, holds and unloading | Qualified reference areal mass and an explicit clock required; planar backward-Euler dynamics |
-| Existing finite-grip coefficient identification | Coupled parameter identification remains unimplemented | Unimplemented | Forward simulation does not establish measured FIT/CHECK acceptance |
+| `ftx materials calibrate-strip` with `coupled_knit` | Bounded selected coefficients of the production quartic/barrier law; exact adjoints or finite differences | Refused | Fixed source-bearing prior and jamming limits; independent CHECK and FIT-only domain replay required |
 
 Use the existing request schemas and commands:
 
@@ -140,6 +140,10 @@ refuses the request without a successful partial report.
 These are planar membrane experiments. Optional knit bending is outside their
 scope; they do not measure curl, buckling, grip slip, thermal conversion, or
 garment fit. Numerical dissipation is not counted as physical yarn-slip work.
+
+See [coupled coefficient identification](clamped-strip-calibration.md#identify-selected-coupled-knit-coefficients)
+for the explicit fitting policy, prior consent and exact limits. Conditional inverse recovery does
+not establish measured FIT/CHECK agreement or identify the omitted physical quantities.
 
 ## Read the result
 

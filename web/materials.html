@@ -237,6 +237,12 @@ Curve shapes and strain knots are supplied assumptions, not learned from these s
 Estimated shapes require <code>response_family.allow_estimated_shapes</code> independently of observation and fitted-output consent.
 Both scalar and nonlinear laws are reversible; optional <code>policy.sensitivity: "adjoint"</code> computes exact implicit-function-theorem sensitivities (omitted for default finite differences);
 failed acceptance gates retain diagnostics without an assignable selection.</p>
+<p class="note">Coupled knit strips use <code>coupled_knit.model: "fixed_hull_coupled_knit/1"</code> with
+an explicit source-bearing <code>material.knit_response</code>, selected coefficient bounds and signed
+<code>green_strain_range</code>. All unselected coefficients and jamming limits remain the supplied prior;
+<code>coupled_knit.allow_estimated_prior</code> grants separate prior consent. Omit the scalar, nonlinear
+and area model fields in this mode. Accepted membranes remain estimates, and static fitting refuses
+selected yarn-slip history.</p>
 <p class="note">To identify physical-area response jointly with the directional law, add
 <code>area_response: {"mode":"identify","parameter_bounds":[[10,50],[5,35]],"area_ratio_range":[0.65,1.45]}</code>.
 These illustrative search bounds are not textile measurements. A fresh fit needs the explicit positive J interval containing one;

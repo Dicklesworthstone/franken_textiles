@@ -10,6 +10,7 @@ use ftx_core::{Refusal, RefusalCode, Vec3, det};
 use ftx_pattern::knit::KnitDoc;
 use ftx_pattern::material_bending::BendingTensor;
 use ftx_pattern::material_catalog::ResolvedMaterial;
+use ftx_pattern::material_response::StrainDomain;
 use ftx_pattern::materials::{Evidence, Mechanics};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -119,6 +120,7 @@ pub struct KnitPatchAuditReport {
 
 struct KnitMaterialInputs {
     law: KnitMaterial,
+    domain: Option<StrainDomain>,
     tensor: Option<BendingTensor>,
     mechanics: Mechanics,
     options: DrapeOptions,
@@ -185,6 +187,7 @@ fn resolve_material(
             .repair("select a material record with knit_response and independently sourced sheet mass/contact properties")
     })?;
     let law = KnitMaterial::from_compiled(&compiled)?;
+    let domain = ftx_pattern::material_calibration::fitted_domain(record.material())?;
     let mechanics = record.mechanics_for_contacts(options.self_contact.is_some())?;
     let tensor = record.bending_response()?;
     if record
@@ -262,6 +265,7 @@ fn resolve_material(
         "basis":"characterized_record", "record":record, "record_sha256":record.sha256(),
         "mechanics":mechanics, "knit_law_sha256":compiled.fingerprint(), "evidence":evidence,
         "knit_response":compiled, "body_offset_m":effective.contact.thickness,
+        "fitted_strain_range":domain.map(StrainDomain::ranges),
         "self_contact_enabled":effective.self_contact.is_some(),
         "contact_policy":"source material owns thickness and friction; caller owns numerical tolerances",
         "material_axes":"u: course growth (wale); v: negative ordered course contour",
@@ -272,6 +276,7 @@ fn resolve_material(
     });
     Ok(KnitMaterialInputs {
         law,
+        domain,
         tensor,
         mechanics,
         options: effective,
@@ -506,6 +511,7 @@ pub fn drape_knit_doc(
     model.bending_model = options.bending_model;
     model
         .set_coupled_knit_membranes(&vec![Some(material.law.membrane); surface.triangles.len()])?;
+    model.set_membrane_domains(&vec![material.domain; surface.triangles.len()])?;
     let weld: Vec<_> = (0..surface.vertices.len()).collect();
     model.set_intrinsic_panel_bending(
         &surface.triangles,

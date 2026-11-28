@@ -153,6 +153,49 @@ fn preparation(material: ResolvedMaterial) -> KnitDrapeOptions {
 }
 
 #[test]
+fn fitted_coupled_support_reaches_every_source_triangle_and_solver_step() {
+    let mut selection = material_selection();
+    let response = &mut selection["record"]["knit_response"];
+    response.as_object_mut().unwrap().remove("hysteresis");
+    response["bending"]["parameters"]["kappa0"] = json!([0.0, 0.0, 0.0]);
+    let ranges = [[-0.01, 0.01]; 3];
+    response["membrane"]["conditions"]["fitted_green_strain_range"] =
+        json!(serde_json::to_string(&ranges).unwrap());
+    response["membrane"]["source"] = json!("synthetic-fit");
+    selection["record"]["sources"]["synthetic-fit"] = json!({
+        "reference":"local:ftx-strip-coupled-knit-calibration/synthetic-support-regression",
+        "accessed_on":"2026-11-28",
+        "note":"Authored synthetic support for propagation testing only; no measured fit."
+    });
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    let mut result =
+        drape_knit_doc(&doc, &body, &preparation(selected_material(selection))).unwrap();
+    assert_eq!(result.material_report["fitted_strain_range"], json!(ranges));
+    for triangle in 0..result.triangles.len() {
+        assert_eq!(
+            result
+                .solver
+                .model
+                .membrane_domain(triangle)
+                .unwrap()
+                .ranges(),
+            ranges
+        );
+    }
+    // Ten percent course stretch remains well inside the production jamming hull, but is
+    // outside this source's fitted support. The ordinary solver must refuse extrapolation.
+    for point in &mut result.solver.x {
+        point.x *= 1.1;
+    }
+    let refusal = result.solver.step(1e-6).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::OutOfRange);
+    assert!(refusal.message.contains("outside fitted ranges"));
+}
+
+#[test]
 fn actual_panel_uses_source_mass_contacts_and_all_requested_intervals() {
     let doc = panel(40.0, 32.0, 2);
     let (vertices, triangles) = cylinder(0.08, 0.55);

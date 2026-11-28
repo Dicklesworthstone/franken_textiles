@@ -183,6 +183,38 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
             });
         }
     }
+    if let Some(response) = &material.knit_response {
+        let law = &response.membrane;
+        let fitted = law.conditions.contains_key(KEY)
+            || material.sources.get(&law.source).is_some_and(|source| {
+                source
+                    .reference
+                    .starts_with("local:ftx-strip-coupled-knit-calibration/")
+            });
+        if fitted {
+            let ranges = law.conditions.get(KEY).ok_or_else(|| {
+                invalid("fitted coupled knit membrane is missing its Green-strain domain")
+            })?;
+            let domain = StrainDomain::new(serde_json::from_str(ranges).map_err(|error| {
+                invalid(format!("fitted coupled knit membrane domain: {error}"))
+            })?)?;
+            if !domain.contains([0.0; 3]) {
+                return Err(invalid(
+                    "fitted coupled knit support must include the undeformed reference",
+                ));
+            }
+            result = Some(if let Some(prior) = result {
+                StrainDomain::new(std::array::from_fn(|axis| {
+                    [
+                        prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
+                        prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
+                    ]
+                }))?
+            } else {
+                domain
+            });
+        }
+    }
     if let Some(law) = &material.membrane_relaxation {
         let quantities = law
             .branches

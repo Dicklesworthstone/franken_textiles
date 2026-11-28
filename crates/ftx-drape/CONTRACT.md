@@ -1564,9 +1564,19 @@ measured coupon qualification, inferred heat or actual garment fit.
 force/energy answers in wale and course directions, finite-grip nonuniform contraction and virtual
 work, accepted timed yarn-slip reactions/storage/work, ordinary finite-mass bias loading, exact frozen
 replay and source/history/mass/jamming/budget refusals. Optional knit bending is outside this planar
-experiment; no curl or out-of-plane conclusion is inferred. These forward paths make the coupled
-kernel available to real coupon consumers, but do not implement finite-grip coupled parameter
-identification or establish measured FIT/CHECK acceptance (`FTX-K11`, `ftx-ki1`).
+experiment; no curl or out-of-plane conclusion is inferred. Optional `strip::fit::Input.coupled_knit`
+identifies 1..8 selected N/m coefficients of the same production quartic/barrier law, conditional on
+an explicit source-bearing prior and fixed jamming geometry. Every other coefficient is unchanged.
+Exact IFT stress pullbacks or finite differences share the existing bounded starts, excitation,
+CHECK isolation, mesh and FIT-only domain-replay gates. Estimated priors require independent consent;
+changed or omitted prior qualifiers, previously fitted or CHECK-derived priors, mixed families and
+selected history refuse. Every source KnitDoc triangle retains the canonical fitted membrane domain;
+initialization and solver trials cannot extrapolate beyond it.
+Publication remains `Estimate`, retains prior sources and independently qualified bending, and puts
+the final FIT-only domain into the ordinary material authority. The complete candidate and fitted
+coordinate names are reported separately. `tests/coupled_knit_identification.rs` and the finite-grip
+adjoint test establish conditional numerical recovery and replay, not measured acceptance or the
+full spline/prior/physical-coupon requirements of `FTX-K11`, `ftx-ki1` and `ftx-ki4`.
 
 **Cylindrical-holder forward experiment** (`cylinder`, `ftx-tm2.1` software core). `ftx-cylinder-experiment/1`
 evaluates a characterized 3D sheet wrapped on an isometric chord-radius welded cylinder (`R_mesh` such that

@@ -89,6 +89,67 @@ Explicit `replace_existing` consent is required to replace existing equilibrium 
 nonlinear parameterization may replace a scalar or nonlinear law while retaining its inherited support;
 scalar-only calibration cannot replace a nonlinear law, and history laws remain unsupported.
 
+## Identify selected coupled-knit coefficients
+
+The same commands and portable `material_calibrate_strip` entry point accept optional
+`coupled_knit`. The input material must contain an explicit, source-bearing
+`coupled_knit_shell/1` membrane. This mode fits the existing production quartic energy and
+ellipsoidal jamming barrier. It does not introduce the broader spline model proposed in the
+knitting plan.
+
+Declare which of `q11`, `q22`, `q12`, `q66`, `c1111`, `c2222`, `c1122`, and `kappa_jam`
+to identify, each with physical N/m bounds. Every unselected coefficient and all three jamming
+limits remain exactly the supplied prior. For example, this **synthetic numerical policy**
+fits the two normal origin tangents and two directional quartic coefficients:
+
+```json
+{
+  "coupled_knit": {
+    "model": "fixed_hull_coupled_knit/1",
+    "parameters": [
+      {"coefficient": "q11", "bounds": [120, 240]},
+      {"coefficient": "q22", "bounds": [65, 135]},
+      {"coefficient": "c1111", "bounds": [500, 1400]},
+      {"coefficient": "c2222", "bounds": [200, 700]}
+    ],
+    "green_strain_range": [[-0.25, 0.4], [-0.25, 0.5], [-0.5, 0.5]],
+    "allow_estimated_prior": true
+  }
+}
+```
+
+This is an addition to the complete acquisition request, not a stand-alone request or a
+recommendation for any physical textile. Omit scalar `parameter_bounds`, `response_family`,
+`nonlinear`, and `area_response` in this mode. Set `replace_existing` explicitly, since the
+selected membrane block is replaced only after every acceptance gate passes. The prior and
+acquisitions must retain every prior qualifier, including the same specimen, conditioning and any
+temperature or strain-rate restrictions. Prior estimate consent is separate
+from estimated observation consent and fitted-output consent; a prior using the CHECK acquisition's
+source reference is refused. A previously fitted law is also refused as a fixed prior: its original
+acquisition dependencies cannot be established from the calibration source marker alone.
+Users must establish independence of the prior's underlying evidence;
+different source names alone do not demonstrate it. A selected yarn-slip bank refuses static fitting.
+Independently sourced bending remains unchanged and is not inferred from the strip.
+
+`policy.sensitivity: "adjoint"` uses the exact unprojected equilibrium tangent and analytical
+coefficient stress derivatives for forces, widths and explicit extensometers. The default finite
+differences remain available. Both use the same three starts, bounded work, local excitation,
+independent CHECK, refinement and FIT-only domain replay. Declared trial support remains active
+during every solve, in addition to the production jamming hull.
+
+The report's `parameter_descriptors` identifies only fitted coordinates;
+`coupled_knit_parameters` shows the complete candidate, including every fixed prior value and
+jamming limit. An accepted material retains all prior sources, marks the fitted membrane as
+`Estimate`, and carries the final FIT-only strain domain into ordinary coupon and garment
+consumers. Omitted or malformed support on a fitted coupled law refuses. Failed gates retain
+diagnostics and produce no assignable material. A conditional fit cannot establish unmeasured
+biaxial response, jamming geometry, friction, bending, history, measured textile agreement or fit.
+
+The focused regressions use independent analytical uniform-strip forces for nonlinear coefficient
+recovery and nonuniform finite-grip solves for all eight adjoint derivative checks. Measured
+Sperl/Zagreb qualification and independently justified yarn/RVE priors remain separate work under
+`FTX-K11`, `ftx-ki1` and `ftx-ki4`.
+
 ## Replay the accepted result without changing source identities
 
 The CLI returns the complete `calibration`, `selection`, exact `selection_json`, and
