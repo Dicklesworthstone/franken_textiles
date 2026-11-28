@@ -54,9 +54,12 @@ impl CoareaBand {
         let (a, b) = if r.abs() < 1e-4 {
             // Stable analytic limit at constant perimeter; no division by a
             // nearly zero perimeter difference and no geometry modification.
+            let r2 = r * r;
+            let r3 = r2 * r;
+            let r4 = r2 * r2;
             (
-                1.0 - r / 2.0 + r * r / 3.0 - r.powi(3) / 4.0 + r.powi(4) / 5.0,
-                0.5 - r / 3.0 + r * r / 4.0 - r.powi(3) / 5.0 + r.powi(4) / 6.0,
+                1.0 - r / 2.0 + r2 / 3.0 - r3 / 4.0 + r4 / 5.0,
+                0.5 - r / 3.0 + r2 / 4.0 - r3 / 5.0 + r4 / 6.0,
             )
         } else {
             let log = det::ln(1.0 + r);
