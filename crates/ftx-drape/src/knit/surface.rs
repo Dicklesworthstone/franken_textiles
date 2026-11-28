@@ -92,16 +92,26 @@ struct Course {
     last_wale: i32,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct EdgeSplitCell {
+    source_parent: usize,
+    split: usize,
+    source_child: usize,
+    retained_child: usize,
+}
+
 fn unsupported(message: impl Into<String>) -> Refusal {
     Refusal::new(RefusalCode::UnqualifiedProcess, message)
 }
 
 /// Builds an intrinsic continuum mesh from admitted parent-loop topology.
 ///
-/// This bounded first surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off
-/// panels and explicitly declared torso tubes. It refuses branched joins, cable crossings,
-/// tuck/short-row schedules, parent reuse, omitted live-loop ownership, and unknown circular
-/// layouts. A caller's vertex budget is a refusal bound, never a silent decimation request.
+/// This bounded surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off panels,
+/// same-bed outward edge split increases, and explicitly declared torso tubes. Split cells retain
+/// both original loop identities and require both descendants in the next course. It refuses
+/// branched joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
+/// live-loop ownership, and unknown circular layouts. A caller's vertex budget is a refusal bound,
+/// never a silent decimation request.
 ///
 /// # Errors
 /// Invalid source, unsupported topology, degenerate intrinsic triangles, or exceeded budget.
@@ -174,6 +184,8 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                 | LoopKind::Purl
                 | LoopKind::Decrease
                 | LoopKind::BindOff
+                | LoopKind::Increase
+                | LoopKind::Split
         ) {
             return Err(unsupported(format!(
                 "source stitch {} has unsupported surface cell {:?}",
@@ -308,10 +320,28 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             }
         }
     }
+    let split_cells =
+        edge_split_cells(&source_nodes, &vertices, &courses, &id_to_vertex, topology)?;
+    let retained_anchors: BTreeMap<_, _> = split_cells
+        .iter()
+        .map(|cell| (cell.retained_child, cell.split))
+        .collect();
+    let split_children: BTreeMap<_, _> = split_cells
+        .iter()
+        .map(|cell| (cell.split, [cell.source_child, cell.retained_child]))
+        .collect();
     let mut parents = vec![Vec::new(); vertices.len()];
     for (vertex, node) in source_nodes.iter().enumerate() {
         for parent in &node.parents {
-            let parent_vertex = id_to_vertex[&parent.stitch_id];
+            let original_parent = id_to_vertex[&parent.stitch_id];
+            // A split forms a new source loop while the original parent survives at the new
+            // edge. The next contour shares the split anchor, but its extra boundary cell
+            // below retains the real, possibly older, parent-to-child edge as well.
+            let parent_vertex = retained_anchors
+                .get(&vertex)
+                .filter(|&&split| source_nodes[split].parents[0].stitch_id == parent.stitch_id)
+                .copied()
+                .unwrap_or(original_parent);
             let parent_node = source_nodes[parent_vertex];
             if parent_node.course == node.course {
                 let a = vertices[vertex].course_position;
@@ -338,6 +368,7 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                 || parent_node.kind == LoopKind::BindOff
                 || vertices[vertex].logical_side != vertices[parent_vertex].logical_side
                 || held.contains(&parent_vertex)
+                || held.contains(&original_parent)
             {
                 return Err(unsupported(format!(
                     "stitch {} does not consume an admitted immediately preceding fabric loop",
@@ -386,13 +417,20 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             ));
         }
         let previous: &Course = &courses[&previous_number];
-        let mut consumed = BTreeSet::new();
+        let mut consumed = BTreeMap::new();
         for &vertex in &contour.vertices {
             for &parent in &parents[vertex] {
-                if !consumed.insert(parent) {
-                    return Err(unsupported(
-                        "a parent loop is consumed by multiple surface cells",
-                    ));
+                if let Some(&first_child) = consumed.get(&parent) {
+                    let admitted_split = split_children.get(&parent).is_some_and(|children| {
+                        children.contains(&first_child) && children.contains(&vertex)
+                    });
+                    if !admitted_split {
+                        return Err(unsupported(
+                            "a parent loop is consumed by multiple surface cells",
+                        ));
+                    }
+                } else {
+                    consumed.insert(parent, vertex);
                 }
             }
             if parents[vertex].is_empty()
@@ -406,11 +444,15 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             for pair in parents[vertex].windows(2) {
                 triangles.push([pair[0], vertex, pair[1]]);
             }
+            if let Some(&split) = retained_anchors.get(&vertex) {
+                let original_parent = id_to_vertex[&source_nodes[split].parents[0].stitch_id];
+                triangles.push([original_parent, split, vertex]);
+            }
         }
         if previous
             .vertices
             .iter()
-            .any(|vertex| !consumed.contains(vertex) && !held.contains(vertex))
+            .any(|vertex| !consumed.contains_key(vertex) && !held.contains(vertex))
         {
             return Err(unsupported(
                 "the source drops or holds a previous-course loop without an admitted boundary declaration",
@@ -483,6 +525,113 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
     })
 }
 
+fn edge_split_cells(
+    source_nodes: &[&StitchNode],
+    vertices: &[KnitSurfaceVertex],
+    courses: &BTreeMap<u32, Course>,
+    id_to_vertex: &BTreeMap<u32, usize>,
+    topology: KnitSurfaceTopology,
+) -> Result<Vec<EdgeSplitCell>, Refusal> {
+    let mut consumers: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for (vertex, node) in source_nodes.iter().enumerate() {
+        for parent in &node.parents {
+            if source_nodes[id_to_vertex[&parent.stitch_id]].course < node.course {
+                consumers
+                    .entry((parent.stitch_id, node.course))
+                    .or_default()
+                    .push(vertex);
+            }
+        }
+    }
+    let mut cells = Vec::new();
+    let mut retained_children = BTreeSet::new();
+    for (split, node) in source_nodes.iter().enumerate() {
+        let Some(destination) = &node.split_to else {
+            continue;
+        };
+        let contour = &courses[&node.course];
+        let grows_left = i64::from(destination.wale) + 1 == i64::from(node.wale)
+            && contour.vertices.first() == Some(&split);
+        let grows_right = i64::from(node.wale) + 1 == i64::from(destination.wale)
+            && contour.vertices.last() == Some(&split);
+        if topology != KnitSurfaceTopology::Panel
+            || destination.bed != node.bed
+            || !(grows_left || grows_right)
+        {
+            return Err(unsupported(
+                "split surface cells require a same-bed, one-wale outward panel edge increase",
+            ));
+        }
+        let next_course = node
+            .course
+            .checked_add(1)
+            .ok_or_else(|| unsupported("a split surface cell requires a following course"))?;
+        let source_parent = id_to_vertex[&node.parents[0].stitch_id];
+        let descendant = |id| -> Result<usize, Refusal> {
+            match consumers.get(&(id, next_course)).map(Vec::as_slice) {
+                Some(&[vertex]) => Ok(vertex),
+                _ => Err(unsupported(
+                    "each split loop must have exactly one descendant in the next course",
+                )),
+            }
+        };
+        let source_child = descendant(node.id)?;
+        let retained_child = descendant(node.parents[0].stitch_id)?;
+        for (child, wale) in [
+            (source_child, node.wale),
+            (retained_child, destination.wale),
+        ] {
+            let child_node = source_nodes[child];
+            let earlier_parents = child_node
+                .parents
+                .iter()
+                .filter(|parent| source_nodes[id_to_vertex[&parent.stitch_id]].course < next_course)
+                .count();
+            if child_node.bed != node.bed || child_node.wale != wale || earlier_parents != 1 {
+                return Err(unsupported(
+                    "a split surface cell must knit its source and retained loops at their declared needles without merging them",
+                ));
+            }
+        }
+        if !retained_children.insert(retained_child) {
+            return Err(unsupported(
+                "a retained loop belongs to multiple split cells",
+            ));
+        }
+        cells.push(EdgeSplitCell {
+            source_parent,
+            split,
+            source_child,
+            retained_child,
+        });
+    }
+    for cell in &cells {
+        if retained_children.contains(&cell.split) {
+            // Repeated edge increases can retain the same old loop across several courses.
+            // Each declared one-course cell still supplies its own source vertex and triangle.
+            continue;
+        }
+        let parent = &vertices[cell.source_parent];
+        let split = &vertices[cell.split];
+        let previous = &courses[&parent.course];
+        let grows_left = source_nodes[cell.split].split_to.as_ref().unwrap().wale < split.wale;
+        let edge = if grows_left {
+            previous.vertices.first()
+        } else {
+            previous.vertices.last()
+        };
+        if parent.course.checked_add(1) != Some(split.course)
+            || parent.logical_wale != split.logical_wale
+            || edge != Some(&cell.source_parent)
+        {
+            return Err(unsupported(
+                "a split surface cell must retain the established previous-course edge loop",
+            ));
+        }
+    }
+    Ok(cells)
+}
+
 fn connect_arc(
     current: &[usize],
     closed: bool,
@@ -506,6 +655,18 @@ fn connect_arc(
     let join = |left: usize, right: usize, triangles: &mut Vec<[usize; 3]>| {
         let a = *parents[current[left]].last().unwrap();
         let b = parents[current[right % current.len()]][0];
+        if a == b {
+            // Parent sharing has already been restricted to the two exact descendants of
+            // one declared edge split. Their wedge has one anchor, not a degenerate quad.
+            for index in left..right {
+                triangles.push([
+                    a,
+                    current[(index + 1) % current.len()],
+                    current[index % current.len()],
+                ]);
+            }
+            return Ok(());
+        }
         let previous_count = vertices[a].course_stitches;
         let is_next = vertices[a].course_position + 1 == vertices[b].course_position
             || (closed

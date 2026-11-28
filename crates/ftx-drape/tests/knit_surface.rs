@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ftx_core::RefusalCode;
 use ftx_drape::knit::{KnitSurfaceMesh, KnitSurfaceSide, KnitSurfaceTopology, mesh_knit_doc};
 use ftx_pattern::knit::{
-    Bed, BranchedPulloverSpec, CarrierId, GaugeSpec, LoopKind, MachineProfile, ParametricPanelSpec,
-    RaglanPulloverSpec, WearerAgeClass, draft_branched_raglan_pullover, draft_seamless_raglan_tube,
+    Bed, BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, LoopKind, MachineProfile,
+    ParametricPanelSpec, ParentRef, RaglanPulloverSpec, SplitDestination, WearerAgeClass,
+    draft_branched_raglan_pullover, draft_connected_panel, draft_seamless_raglan_tube,
     draft_shaped_panel, draft_short_row_neckline_panel,
 };
 
@@ -334,4 +335,311 @@ fn unsupported_short_rows_and_branch_joins_are_not_filled_with_rectangular_fabri
         mesh_knit_doc(&branch, 2_000).unwrap_err().code,
         RefusalCode::UnqualifiedProcess
     );
+}
+
+// A hand-authored two-wale patch. Loop 1 stays on the widening edge while split 3
+// creates a new interior loop; repeated split 6 retains that same original loop.
+// This fixture tests topology and intrinsic area, not machine or material qualification.
+fn edge_split_patch(left: bool, repeated: bool, bed: Bed) -> KnitDoc {
+    let mut doc =
+        draft_shaped_panel(&panel_spec(), &gauge(), &MachineProfile::kniterate_7e()).unwrap();
+    let prototype = doc.stitches[0].clone();
+    let mut rows = vec![
+        (0, 0, 0, None),
+        (1, 0, 1, None),
+        (2, 1, 0, Some(0)),
+        (3, 1, 1, Some(1)),
+        (4, 2, 0, Some(2)),
+        (5, 2, 1, Some(3)),
+        (6, 2, 2, Some(1)),
+    ];
+    if repeated {
+        rows.extend([
+            (7, 3, 0, Some(4)),
+            (8, 3, 1, Some(5)),
+            (9, 3, 2, Some(6)),
+            (10, 3, 3, Some(1)),
+        ]);
+    }
+    doc.stitches = rows
+        .into_iter()
+        .map(|(id, course, wale, parent)| {
+            let mut node = prototype.clone();
+            node.id = id;
+            node.course = course;
+            node.wale = if left { -wale } else { wale };
+            node.bed = bed;
+            node.kind = if parent.is_some() {
+                LoopKind::Knit
+            } else {
+                LoopKind::CastOn
+            };
+            node.parents = parent
+                .into_iter()
+                .map(|stitch_id| ParentRef {
+                    stitch_id,
+                    stack_pos: 0,
+                })
+                .collect();
+            let destination = if id == 3 {
+                node.kind = LoopKind::Split;
+                Some(2)
+            } else if repeated && id == 6 {
+                node.kind = LoopKind::Increase;
+                Some(3)
+            } else {
+                None
+            };
+            node.split_to = destination.map(|wale| SplitDestination {
+                bed,
+                wale: if left { -wale } else { wale },
+            });
+            node
+        })
+        .collect();
+    doc.passes.clear();
+    doc.short_row_turns.clear();
+    doc.cable_groups.clear();
+    doc.yarn_runs.clear();
+    doc.metadata.clear();
+    doc.validate().unwrap();
+    doc
+}
+
+fn source_triangle_set(surface: &KnitSurfaceMesh) -> BTreeSet<[u32; 3]> {
+    surface
+        .triangle_stitch_ids
+        .iter()
+        .map(|ids| {
+            let mut ids = *ids;
+            ids.sort_unstable();
+            ids
+        })
+        .collect()
+}
+
+#[test]
+fn edge_split_cells_keep_both_loop_identities_and_exact_intrinsic_wedges() {
+    for bed in [Bed::Front, Bed::Back] {
+        for left in [false, true] {
+            for repeated in [false, true] {
+                let doc = edge_split_patch(left, repeated, bed);
+                let surface = mesh_knit_doc(&doc, 100).unwrap();
+                // The ordinary quad diagonal follows increasing wale order, so reflection
+                // changes those diagonals while preserving the two split-cell triangles.
+                let mut expected = if left {
+                    BTreeSet::from([
+                        [1, 2, 3],
+                        [0, 1, 2],
+                        [1, 3, 6],
+                        [3, 4, 5],
+                        [2, 3, 4],
+                        [3, 5, 6],
+                    ])
+                } else {
+                    BTreeSet::from([
+                        [0, 2, 3],
+                        [0, 1, 3],
+                        [1, 3, 6],
+                        [2, 4, 5],
+                        [2, 3, 5],
+                        [3, 5, 6],
+                    ])
+                };
+                if repeated {
+                    expected.extend(if left {
+                        [
+                            [1, 6, 10],
+                            [4, 5, 7],
+                            [5, 7, 8],
+                            [5, 6, 8],
+                            [6, 8, 9],
+                            [6, 9, 10],
+                        ]
+                    } else {
+                        [
+                            [1, 6, 10],
+                            [4, 7, 8],
+                            [4, 5, 8],
+                            [5, 8, 9],
+                            [5, 6, 9],
+                            [6, 9, 10],
+                        ]
+                    });
+                }
+                assert_eq!(source_triangle_set(&surface), expected);
+                assert_eq!(surface.triangles.len(), expected.len());
+                assert_eq!(surface.vertices.len(), doc.stitches.len());
+                assert_eq!(surface.boundary_loops.len(), 1);
+                let edges = surface_edges(&surface);
+                assert_eq!(
+                    surface.vertices.len() + surface.triangles.len(),
+                    edges.len() + 1,
+                    "the connected widening patch must remain a disk"
+                );
+                let by_id: BTreeMap<_, _> = surface
+                    .vertices
+                    .iter()
+                    .enumerate()
+                    .map(|(index, vertex)| (vertex.stitch_id, index))
+                    .collect();
+                for node in &doc.stitches {
+                    let vertex = &surface.vertices[by_id[&node.id]];
+                    assert_eq!(vertex.course, node.course);
+                    assert_eq!(vertex.wale, node.wale);
+                    for parent in &node.parents {
+                        let a = by_id[&node.id];
+                        let b = by_id[&parent.stitch_id];
+                        assert!(edges.contains(&(a.min(b), a.max(b))));
+                    }
+                }
+                let boundary: BTreeSet<_> = surface.boundary_loops[0]
+                    .iter()
+                    .map(|&vertex| surface.vertices[vertex].stitch_id)
+                    .collect();
+                assert!(
+                    boundary.contains(&1),
+                    "the original retained loop stays on the edge"
+                );
+                assert!(
+                    !boundary.contains(&3),
+                    "the new split loop becomes interior"
+                );
+                if repeated {
+                    assert!(!boundary.contains(&6));
+                }
+                let area: f64 = surface
+                    .tri_rest_m
+                    .iter()
+                    .map(|chart| {
+                        let twice_area = (chart[1] - chart[0]).cross(chart[2] - chart[0]);
+                        assert!(twice_area > 0.0);
+                        twice_area * 0.5
+                    })
+                    .sum();
+                // The exact polygon widens from one to two (or three) wale intervals
+                // over two (or three) course intervals. No virtual loop or rectangle.
+                let expected_area = if repeated { 6.0 } else { 3.0 }
+                    * surface.wale_pitch_m
+                    * surface.course_height_m;
+                assert!((area - expected_area).abs() < 1e-15);
+                let mut reordered = doc.clone();
+                reordered.stitches.reverse();
+                let replay = mesh_knit_doc(&reordered, 100).unwrap();
+                assert_eq!(surface.vertices, replay.vertices);
+                assert_eq!(surface.triangles, replay.triangles);
+                assert_eq!(surface.tri_rest_m, replay.tri_rest_m);
+                assert_eq!(surface.boundary_loops, replay.boundary_loops);
+            }
+        }
+    }
+}
+
+#[test]
+fn measured_connected_panel_meshes_both_widening_edges_without_new_stitches() {
+    let mut spec = panel_spec();
+    spec.hem_width_mm = 80.0;
+    spec.chest_width_mm = 112.0;
+    spec.length_mm = 160.0;
+    spec.armhole_depth_mm = 0.0;
+    spec.armhole_inset_total_mm = 0.0;
+    spec.neck_width_mm = 0.0;
+    spec.neck_depth_mm = 0.0;
+    spec.rib_hem_courses = 0;
+    let doc = draft_connected_panel(&spec, &gauge(), &MachineProfile::kniterate_7e()).unwrap();
+    assert!(doc.stitches.iter().any(|node| {
+        node.split_to
+            .is_some_and(|destination| destination.wale < node.wale)
+    }));
+    assert!(doc.stitches.iter().any(|node| {
+        node.split_to
+            .is_some_and(|destination| destination.wale > node.wale)
+    }));
+    let surface = mesh_knit_doc(&doc, 2_000).unwrap();
+    assert_eq!(surface.vertices.len(), doc.stitches.len());
+    assert_eq!(surface.pattern_sha256, doc.canonical_sha256().unwrap());
+    assert_eq!(surface.boundary_loops.len(), 1);
+    assert_eq!(surface.topology, KnitSurfaceTopology::Panel);
+    assert_eq!(
+        surface.vertices.len() + surface.triangles.len(),
+        surface_edges(&surface).len() + 1
+    );
+    assert_eq!(
+        mesh_knit_doc(&doc, doc.stitches.len() - 1)
+            .unwrap_err()
+            .code,
+        RefusalCode::BudgetExceeded
+    );
+}
+
+#[test]
+fn unsupported_split_ownership_and_placements_refuse_before_surface_filling() {
+    let doc = edge_split_patch(false, false, Bed::Front);
+    let assert_refused = |candidate: &KnitDoc, message: &str| {
+        candidate.validate().unwrap();
+        let refusal = mesh_knit_doc(candidate, 100).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::UnqualifiedProcess);
+        assert!(refusal.message.contains(message), "{refusal}");
+    };
+    let mut opposite = doc.clone();
+    opposite.stitches[3].split_to.as_mut().unwrap().bed = Bed::Back;
+    opposite.stitches[6].bed = Bed::Back;
+    assert_refused(&opposite, "same-bed");
+
+    let mut distant = doc.clone();
+    distant.stitches[3].split_to.as_mut().unwrap().wale = 3;
+    distant.stitches[6].wale = 3;
+    assert_refused(&distant, "one-wale");
+
+    let mut interior = doc.clone();
+    let mut outer = interior.stitches[0].clone();
+    outer.id = 7;
+    outer.course = 1;
+    outer.wale = 3;
+    interior.stitches.push(outer);
+    assert_refused(&interior, "outward panel edge");
+
+    let mut held = doc.clone();
+    held.stitches[6].course = 3;
+    assert_refused(&held, "next course");
+
+    let mut misplaced = doc.clone();
+    misplaced.stitches[6].wale = 3;
+    assert_refused(&misplaced, "declared needles");
+
+    let mut reused = doc.clone();
+    reused.stitches[6].parents[0].stitch_id = 3;
+    assert_refused(&reused, "exactly one descendant");
+
+    let mut interrupted = edge_split_patch(false, true, Bed::Front);
+    interrupted.stitches[6].kind = LoopKind::Knit;
+    interrupted.stitches[6].split_to = None;
+    assert_refused(&interrupted, "immediately preceding");
+
+    let mut tube =
+        draft_seamless_raglan_tube(&tube_spec(false), &gauge(), &MachineProfile::kniterate_7e())
+            .unwrap();
+    let candidate = tube
+        .stitches
+        .iter()
+        .position(|node| {
+            node.course > 0
+                && node.kind == LoopKind::Knit
+                && node.bed == Bed::Front
+                && node.parents.len() == 1
+                && tube.stitches.iter().all(|other| {
+                    other.course != node.course || other.bed != node.bed || other.wale >= node.wale
+                })
+        })
+        .unwrap();
+    let node = &mut tube.stitches[candidate];
+    node.kind = LoopKind::Increase;
+    node.split_to = Some(SplitDestination {
+        bed: node.bed,
+        wale: node.wale - 1,
+    });
+    tube.validate().unwrap();
+    let refusal = mesh_knit_doc(&tube, 1_000).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::UnqualifiedProcess);
+    assert!(refusal.message.contains("panel edge"));
 }

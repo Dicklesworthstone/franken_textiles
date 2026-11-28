@@ -10,7 +10,7 @@ use ftx_drape::scene::PartFrames;
 use ftx_drape::{ClothModel, Membrane, PartFrame, Solver};
 use ftx_pattern::knit::{
     AutoKnitConfig, CarrierId, GaugeSpec, KnitDoc, MachineProfile, ParametricPanelSpec,
-    WearerAgeClass, draft_autoknit_from_shell, draft_shaped_panel,
+    WearerAgeClass, draft_autoknit_from_shell, draft_connected_panel, draft_shaped_panel,
 };
 use ftx_pattern::material_catalog::ResolvedMaterial;
 use ftx_pattern::materials::Evidence;
@@ -567,4 +567,72 @@ fn unsupported_legacy_mesh_and_compression_overrides_refuse_before_placement() {
     let refused = drape_knit_doc(&doc, &body, &compression).unwrap_err();
     assert_eq!(refused.code, RefusalCode::InvalidDocument);
     assert!(refused.message.contains("compression"));
+}
+
+#[test]
+fn connected_edge_increases_reach_source_bound_drape_with_selected_mass() {
+    let profile = MachineProfile::kniterate_7e();
+    let doc = draft_connected_panel(
+        &ParametricPanelSpec {
+            name: "connected_source_panel".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            hem_width_mm: 40.0,
+            chest_width_mm: 60.0,
+            length_mm: 64.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-yarn".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        },
+        &gauge(&profile),
+        &profile,
+    )
+    .unwrap();
+    assert!(doc.stitches.iter().any(|node| node.split_to.is_some()));
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.drape_steps = 2;
+    let result = drape_knit_doc(&doc, &body, &options).unwrap();
+    assert_eq!(result.surface.topology, KnitSurfaceTopology::Panel);
+    assert_eq!(
+        result.surface.pattern_sha256,
+        doc.canonical_sha256().unwrap()
+    );
+    assert_eq!(result.surface.vertices.len(), doc.stitches.len());
+    assert_eq!(result.surface.boundary_loops.len(), 1);
+    assert_eq!(result.triangles, result.surface.triangles);
+    assert_eq!(result.sew_steps_run, 6);
+    assert_eq!(result.drape_steps_run, 2);
+    assert_eq!(result.steps_run, 8);
+    assert_eq!(result.frames.len(), 9);
+    assert_eq!(result.unconverged_steps, 0);
+    assert_eq!(result.assessment.receipt.evidence, Evidence::Estimate);
+    for node in &doc.stitches {
+        let vertex = result
+            .surface
+            .vertices
+            .iter()
+            .find(|vertex| vertex.stitch_id == node.id)
+            .unwrap();
+        assert_eq!((vertex.course, vertex.wale), (node.course, node.wale));
+    }
+    let area: f64 = result
+        .solver
+        .model
+        .membranes
+        .iter()
+        .map(|element| {
+            assert!(element.area > 0.0);
+            element.area
+        })
+        .sum();
+    let mass: f64 = result.solver.model.mass.iter().sum();
+    assert!((mass - 0.2 * area).abs() < 1e-14);
 }

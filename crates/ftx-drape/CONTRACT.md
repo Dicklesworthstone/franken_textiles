@@ -1578,6 +1578,24 @@ coordinate names are reported separately. `tests/coupled_knit_identification.rs`
 adjoint test establish conditional numerical recovery and replay, not measured acceptance or the
 full spline/prior/physical-coupon requirements of `FTX-K11`, `ftx-ki1` and `ftx-ki4`.
 
+**Source-bound knitted surfaces** (`knit::surface`, `knit::drape`). Source KnitDoc panels and declared
+torso tubes retain one vertex per original stitch, source course/wale coordinates, actual parent edges
+and gauge-derived intrinsic charts. Same-bed one-wale outward panel splits/increases add an explicit
+boundary cell from the original retained parent through the split to its next-course descendant.
+The two new-course loops share only that declared split anchor; the old loop keeps its identity.
+Repeated outward edge splits can retain that same parent through successive explicit cells. Both
+descendants must be represented at the declared needles in the next course; omitted, reused, merged,
+misplaced or longer-held split descendants refuse. Interior, opposite-bed, multi-wale and tubular
+splits, cables, anchored short rows and branched joins remain outside this surface pathway.
+No virtual stitches, filled bounding rectangle, source-coordinate rescaling or budget decimation
+is introduced. The ordinary manifold, oriented-boundary and shared-metric audits remain mandatory.
+The existing coupled-material drape consumer uses these same source cells, including their reference
+area and selected areal mass. Hand-derived split-wedge triangles/areas, both edges/beds, repeated
+retained identities, source-order invariance and unsupported cases are in `tests/knit_surface.rs`;
+`tests/knit_doc_drape.rs` exercises a measured-draft-shaped synthetic connected panel through the
+selected-material solver. These are continuum software checks, not independent yarn mechanics,
+empirical material qualification, physical knitting or wearer-fit evidence.
+
 **Cylindrical-holder forward experiment** (`cylinder`, `ftx-tm2.1` software core). `ftx-cylinder-experiment/1`
 evaluates a characterized 3D sheet wrapped on an isometric chord-radius welded cylinder (`R_mesh` such that
 `n_theta` chords sum to `2π R`, facet apothem `R_mesh cos(π / n_theta)`) between rigid coaxial lower/upper
