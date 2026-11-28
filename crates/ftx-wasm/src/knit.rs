@@ -612,7 +612,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         wearer_age_class: req.wearer_age_class,
         regime: req.regime,
         n_cells,
-        n_sobol_scenarios: 8,
+        n_sobol_scenarios: DyeInverseConfig::DEFAULT_SOBOL_SCENARIOS,
         cvar_alpha: 0.90,
         cvar_tau: 0.5,
         lambda_smooth: 0.05,
@@ -1069,6 +1069,11 @@ mod tests {
         .to_string();
         let dye_out: Value = serde_json::from_str(&dye_optimize_json(&dye_req).unwrap()).unwrap();
         assert_eq!(dye_out["hardware_execution_authorized"], false);
+        assert_eq!(dye_out["program"]["metadata"]["sobol_scenarios"], "16");
+        assert_eq!(
+            dye_out["program"]["metadata"]["drift_sampler"],
+            "joe_kuo_d6_16d_bounded_bias_kl15_arc_v1"
+        );
         assert_eq!(dye_out["pareto_regimes"].as_array().unwrap().len(), 5);
         assert!(
             dye_out["controller_gcode"]

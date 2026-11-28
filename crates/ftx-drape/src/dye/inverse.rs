@@ -175,6 +175,11 @@ pub struct DyeInverseConfig {
     pub drift: DriftParameters,
 }
 
+impl DyeInverseConfig {
+    /// Drift ensemble used by the native and browser planners, including the nominal preview.
+    pub const DEFAULT_SOBOL_SCENARIOS: usize = 16;
+}
+
 /// Context supplying calibration provenance, dressed stretch bounds, and optional Regime III
 /// intake timeline when sealing [`DyePlanUncertaintyReceipt`] alongside inverse optimization (`FTX-K13`).
 #[derive(Clone, Debug, PartialEq)]
@@ -1282,6 +1287,16 @@ pub fn optimize_yarn_dye_program_with_context(
         "bertsekas_two_metric_lbfgs_cvar".to_string(),
     );
     metadata.insert("sobol_scenarios".to_string(), n_scen.to_string());
+    metadata.insert(
+        "drift_sampler".to_string(),
+        "joe_kuo_d6_16d_bounded_bias_kl15_arc_v1".to_string(),
+    );
+    let topology = if stitch_map.is_circular {
+        "circular"
+    } else {
+        "flatbed"
+    };
+    metadata.insert("knit_topology".to_string(), topology.to_string());
 
     let machine_sha256 = machine.canonical_sha256()?;
     let program = YarnDyeProgram {
@@ -1792,6 +1807,12 @@ mod tests {
         );
         assert!(res.coherent_horizons.0 > res.coherent_horizons.1);
         res.program.validate().unwrap();
+        assert_eq!(res.program.metadata["sobol_scenarios"], "8");
+        assert_eq!(res.program.metadata["knit_topology"], "circular");
+        assert_eq!(
+            res.program.metadata["drift_sampler"],
+            "joe_kuo_d6_16d_bounded_bias_kl15_arc_v1"
+        );
         res.uncertainty_receipt.verify_integrity().unwrap();
         assert!(!res.uncertainty_receipt.four_claims.color_fidelity_claimed);
         assert_eq!(
@@ -1828,6 +1849,7 @@ mod tests {
         )
         .unwrap();
         res_flat.uncertainty_receipt.verify_integrity().unwrap();
+        assert_eq!(res_flat.program.metadata["knit_topology"], "flatbed");
         assert_eq!(
             res_flat
                 .uncertainty_receipt
