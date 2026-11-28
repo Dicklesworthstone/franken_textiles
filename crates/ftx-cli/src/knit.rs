@@ -2877,6 +2877,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "dye optimize",
         &[
             "machine",
+            "applicator",
             "age-class",
             "regime",
             "knitout",
@@ -2900,14 +2901,9 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         2,
-        "ftx dye optimize --out NEW_DIR [--machine ID] [--age-class CLASS] [--regime R] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
+        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID] [--age-class CLASS] [--regime R] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
     )?;
-    let machine_id = args
-        .options
-        .get("machine")
-        .map(String::as_str)
-        .unwrap_or("piezo-cmyk");
-    let machine = parse_dye_machine(machine_id)?;
+    let machine = resolve_dye_machine(args)?;
     let age_str = args
         .options
         .get("age-class")
@@ -3279,7 +3275,6 @@ fn cmd_dye_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
 mod tests {
     use super::*;
     use crate::parse;
-    use ftx_pattern::knit::draft_shaped_panel;
     use ftx_pattern::materials::Evidence;
 
     fn fresh_dir(tag: &str) -> PathBuf {
@@ -4587,7 +4582,7 @@ mod tests {
     #[test]
     fn dye_plan_and_optimize_refuse_mismatched_machine_or_out_of_range_qualification() {
         let root = fresh_dir("dye-qual-check");
-        let dip = DyeMachineProfile::multi_bath_dip();
+        let dip = DyeMachineProfile::multi_bath_dip_rig();
         let bad_qual = YarnDyeingQualification {
             id: "mismatch-qual".to_string(),
             material_sha256: "a".repeat(64),
@@ -4643,8 +4638,8 @@ mod tests {
             &[
                 "dye",
                 "optimize",
-                "--machine",
-                "piezo-cmyk",
+                "--applicator",
+                "piezo",
                 "--qual",
                 qual_path.to_str().unwrap(),
                 "--out",
@@ -4658,6 +4653,30 @@ mod tests {
             RefusalCode::VerificationMismatch
         );
         assert!(!root.join("never_opt").exists());
+
+        // Conflicting --applicator and --machine must refuse fail-closed on both plan and optimize.
+        for sub in ["plan", "optimize"] {
+            let conflict_out = root.join(format!("never_conflict_{sub}"));
+            let conflict_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--applicator",
+                    "dip",
+                    "--machine",
+                    "piezo-cmyk",
+                    "--out",
+                    conflict_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&conflict_args).unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+            assert!(!conflict_out.exists());
+        }
     }
 
     #[test]
@@ -4695,25 +4714,16 @@ mod tests {
         assert!(!root.join("never_out").exists());
 
         // Knit pattern with unsupported --audit-patch-rung1 zone must refuse before fabric/output I/O.
-        let doc = draft_shaped_panel(&ParametricPanelSpec {
-            name: "rung1-gate".to_string(),
-            wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
-            machine: MachineProfile::kniterate_7e(),
-            yarn_id: "merino-200tex".to_string(),
-            gauge: GaugeSpec {
-                wales_per_100mm: 24.0,
-                courses_per_100mm: 32.0,
-                thickness_mm: None,
-                blocked: true,
-                cam_stitch_setting: None,
-            },
-            bottom_width_mm: 80.0,
-            top_width_mm: 80.0,
-            height_mm: 80.0,
-            cam_setting: 5.0,
-            cables: Vec::new(),
-        })
-        .unwrap();
+        let doc = export_calibration_swatch_kit(
+            &MachineProfile::kniterate_7e(),
+            "merino-200tex",
+            SWATCH_MATERIAL_PLACEHOLDER,
+            20,
+            8,
+            &[5.0],
+        )
+        .unwrap()
+        .doc;
         let knit_path = root.join("panel.knit.json");
         std::fs::write(&knit_path, serde_json::to_vec(&doc).unwrap()).unwrap();
         let bad_zone_args = parse(
