@@ -110,23 +110,46 @@ struct TwoCrossedFilamentsBridge {
 }
 
 impl CodimContactBridge for TwoCrossedFilamentsBridge {
+    fn ccd_max_step(
+        &self,
+        current: &RodNetwork,
+        trial: &RodNetwork,
+        _layout: &NetworkDofLayout,
+    ) -> Result<f64, CodimError> {
+        let seg_q0 = [
+            current.cosserat_rods[0].positions[0],
+            current.cosserat_rods[0].positions[1],
+            current.cosserat_rods[1].positions[0],
+            current.cosserat_rods[1].positions[1],
+        ];
+        let seg_q1 = [
+            trial.cosserat_rods[0].positions[0],
+            trial.cosserat_rods[0].positions[1],
+            trial.cosserat_rods[1].positions[0],
+            trial.cosserat_rods[1].positions[1],
+        ];
+        let ccd = ccd_edge_edge::<ContactMath>(seg_q0, seg_q1, self.d_offset, CcdConfig::default())
+            .map_err(|_| CodimError::ContactBridgeError {
+                detail: "ccd_edge_edge failed",
+            })?;
+        Ok(ccd.alpha_max)
+    }
+
     fn evaluate_contact(
         &self,
         network: &RodNetwork,
         layout: &NetworkDofLayout,
         _outer_start_positions: &[[f64; 3]],
     ) -> Result<Vec<ContactStencilEval>, CodimError> {
-        let r0 = &network.cosserat_rods[0].positions;
-        let r1 = &network.cosserat_rods[1].positions;
         let segs = [
             PeriodicSegment {
-                p0: r0[0],
-                p1: r0[1],
+                p0: network.cosserat_rods[0].positions[0],
+                p1: network.cosserat_rods[0].positions[1],
                 radius_m: 0.5 * self.d_offset,
             },
             PeriodicSegment {
-                p0: r1[0],
-                p1: r1[1],
+                p0: network.cosserat_rods[1].positions[0],
+                p1: network.cosserat_rods[1].positions[1],
                 radius_m: 0.5 * self.d_offset,
             },
         ];
@@ -146,47 +169,18 @@ impl CodimContactBridge for TwoCrossedFilamentsBridge {
             .map_err(|_| CodimError::InitialPenetration {
                 min_clearance_m: 0.0,
             })?;
-        let b0 = layout.cosserat_offsets[0];
-        let b1 = layout.cosserat_offsets[1];
-        let dofs_12 = [
-            b0,
-            b0 + 1,
-            b0 + 2,
-            b0 + 6,
-            b0 + 7,
-            b0 + 8,
-            b1,
-            b1 + 1,
-            b1 + 2,
-            b1 + 6,
-            b1 + 7,
-            b1 + 8,
+        let node_dofs = [
+            layout.cosserat_offsets[0],
+            layout.cosserat_offsets[0] + 6,
+            layout.cosserat_offsets[1],
+            layout.cosserat_offsets[1] + 6,
         ];
         Ok(vec![ContactStencilEval {
-            dofs_12,
+            dofs_12: std::array::from_fn(|i| node_dofs[i / 3] + i % 3),
             energy_j: ev.energy_j,
             grad_12: ev.grad,
             hess_spd_12: ev.hess_spd,
         }])
-    }
-
-    fn ccd_max_step(
-        &self,
-        current: &RodNetwork,
-        trial: &RodNetwork,
-        _layout: &NetworkDofLayout,
-    ) -> Result<f64, CodimError> {
-        let c0 = &current.cosserat_rods[0].positions;
-        let c1 = &current.cosserat_rods[1].positions;
-        let t0 = &trial.cosserat_rods[0].positions;
-        let t1 = &trial.cosserat_rods[1].positions;
-        let seg_q0 = [c0[0], c0[1], c1[0], c1[1]];
-        let seg_q1 = [t0[0], t0[1], t1[0], t1[1]];
-        let ccd = ccd_edge_edge::<ContactMath>(seg_q0, seg_q1, self.d_offset, CcdConfig::default())
-            .map_err(|_| CodimError::ContactBridgeError {
-                detail: "ccd_edge_edge failed",
-            })?;
-        Ok(ccd.alpha_max)
     }
 
     fn has_friction(&self) -> bool {
