@@ -67,6 +67,16 @@ impl PoinclouxParams {
                 "invalid Poincloux elastica geometry or bending parameters",
             ));
         }
+        let w_jam = 0.5 * self.loop_length_m - 2.0 * std::f64::consts::PI * self.yarn_radius_m;
+        if self.rest_wale_m >= w_jam {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!(
+                    "Poincloux rest_wale_m ({:.4} m) must be strictly less than geometric jamming width ({w_jam:.4} m)",
+                    self.rest_wale_m
+                ),
+            ));
+        }
         Ok(())
     }
 }
@@ -102,7 +112,7 @@ pub fn poincloux_uniaxial_curve(
 ) -> Result<Vec<PoinclouxPoint>, Refusal> {
     params.validate()?;
     let w_jam = 0.5 * params.loop_length_m - 2.0 * std::f64::consts::PI * params.yarn_radius_m;
-    let eps_jam = (w_jam / params.rest_wale_m - 1.0).max(0.05);
+    let eps_jam = w_jam / params.rest_wale_m - 1.0;
     let b_scale = params.yarn_bending_nm2 / (params.loop_length_m * params.loop_length_m);
 
     let mut out = Vec::with_capacity(strains_wale.len());
@@ -270,7 +280,10 @@ pub fn audit_local_knit_patch(
     }
     let mem = card.membrane.evaluate(input.macro_strain)?;
     let bend = card.bending.evaluate_from_kappa(input.macro_curvature);
-    let peak_resultant_n_m = (mem.stress[0] * mem.stress[0] + mem.stress[1] * mem.stress[1]).sqrt();
+    let peak_resultant_n_m = (mem.stress[0] * mem.stress[0]
+        + mem.stress[1] * mem.stress[1]
+        + 2.0 * mem.stress[2] * mem.stress[2])
+        .sqrt();
     let estimated_peak_yarn_tension_n = peak_resultant_n_m * wale_pitch_m;
     let pore_open_fraction = card.pore_open_fraction(input.macro_strain[0], input.macro_strain[1]);
     Ok(LocalAuditPatchResult {
@@ -421,6 +434,16 @@ mod tests {
             slope_hi > 1.5 * slope_low,
             "expected jamming stiffening: {slope_low} vs {slope_hi}"
         );
+
+        // Undeformed rest_wale_m >= w_jam must refuse fail-closed rather than silently clamping eps_jam.
+        let mut jammed_rest = p;
+        jammed_rest.rest_wale_m = 6.0e-3;
+        assert_eq!(
+            poincloux_uniaxial_curve(&jammed_rest, &[0.0])
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
+        );
     }
 
     #[test]
@@ -448,6 +471,19 @@ mod tests {
         .unwrap();
         assert!(res.energy_density_j_m2 > 0.0);
         assert!(res.pore_open_fraction > 0.12);
+
+        // Pure in-plane shear must contribute nonzero Frobenius resultant tension.
+        let shear_res = audit_local_knit_patch(
+            &card,
+            &LocalAuditPatchInput {
+                macro_strain: [0.0, 0.0, 0.12],
+                macro_curvature: [0.0, 0.0, 0.0],
+                patch_span_m: 0.03,
+            },
+            0.004,
+        )
+        .unwrap();
+        assert!(shear_res.estimated_peak_yarn_tension_n > 0.0);
 
         card.evidence = Evidence::Measured;
         assert_eq!(
