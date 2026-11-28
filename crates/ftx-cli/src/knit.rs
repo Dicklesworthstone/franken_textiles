@@ -784,6 +784,8 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if let Some(q) = &qual {
         doc.metadata
             .insert("yarn_lot_id".to_string(), q.yarn_lot_id.clone());
+        doc.metadata
+            .insert("qualification_sha256".to_string(), q.canonical_sha256()?);
     }
     let created = match args.options.get("created") {
         Some(c) => c.clone(),

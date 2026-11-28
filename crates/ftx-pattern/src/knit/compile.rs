@@ -879,6 +879,16 @@ pub fn compile_knit_doc(
         None
     };
 
+    if let Some(retained) = doc.metadata.get("qualification_sha256")
+        && qual_sha.as_ref() != Some(retained)
+    {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            "the knit document was drafted with a different swatch qualification",
+        )
+        .repair("select the original qualification, or draft again from the changed swatch"));
+    }
+
     validate_short_row_turns(doc)?;
     let mut cables_by_course: BTreeMap<u32, Vec<&CableGroup>> = BTreeMap::new();
     let mut cable_targets = BTreeSet::new();
@@ -1681,6 +1691,28 @@ mod tests {
         let bundle = compile_knit_doc(&doc, &prof, Some(&qual), Some("mat-123"), None).unwrap();
         assert!(bundle.vm_report.total_transfers > 0);
         bundle.cert.verify_integrity().unwrap();
+        let mut bound = doc.clone();
+        bound.metadata.insert(
+            "qualification_sha256".into(),
+            qual.canonical_sha256().unwrap(),
+        );
+        let replay = compile_knit_doc(&bound, &prof, Some(&qual), Some("mat-123"), None).unwrap();
+        assert_eq!(
+            replay.cert.qualification_sha256,
+            bundle.cert.qualification_sha256
+        );
+        let mut changed_source = qual.clone();
+        changed_source.method.push_str(" revised");
+        assert_eq!(
+            compile_knit_doc(&bound, &prof, Some(&changed_source), Some("mat-123"), None)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+        // Legacy drafts without a frozen qualification can still be checked against a new source.
+        assert!(
+            compile_knit_doc(&doc, &prof, Some(&changed_source), Some("mat-123"), None).is_ok()
+        );
         // A swatch belonging to this machine is not evidence for a different sizing gauge,
         // thickness, or cam setting. Every ordinary compiler consumer shares this admission.
         for field in [
