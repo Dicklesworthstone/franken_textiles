@@ -16,8 +16,16 @@ use ftx_drape::knit::{
     AsymmetricKnitBending, CoupledKnitMembrane, RveHomogenizedKnitCard,
     calibrate_knit_prior_to_uniaxial_strips,
 };
+use ftx_drape::strip::fit::{
+    Experiment, Input, Observation, Policy, SensitivityMode, calibrate, family,
+};
+use ftx_drape::strip::{Controls, Fixture};
+use ftx_pattern::material_calibration::Partition;
+use ftx_pattern::material_catalog::Selection;
 use ftx_pattern::material_catalog::knit_strips::{Branch, Direction, parse_acquisition};
-use ftx_pattern::materials::Evidence;
+use ftx_pattern::material_response::StressCurve;
+use ftx_pattern::materials::{Catalog, Evidence, Form, Source};
+use ftx_pattern::textile_import;
 
 const SPERL_DATA: &str =
     include_str!("../../ftx-pattern/src/material_catalog/knit-strip-measurements.json");
@@ -265,4 +273,306 @@ fn sperl_sj1_prior_calibration_predicts_held_out_bias_cut_honestly_on_fe_strip()
     // Exceeding the calibrated jamming hull must refuse fail-closed with OutOfRange.
     let err = cal_a.card.membrane.evaluate([0.70, 0.0, 0.0]).unwrap_err();
     assert_eq!(err.code, RefusalCode::OutOfRange);
+}
+
+#[test]
+fn sperl_sj1_adjoint_strip_calibration_holds_out_bias_without_leakage() {
+    let acquired = parse_acquisition(SPERL_DATA).unwrap();
+    let mut material = textile_import::catalog()
+        .unwrap()
+        .resolve(&Selection {
+            id: "sperl2022/SJ1".into(),
+            ..Selection::default()
+        })
+        .unwrap()
+        .frozen_selection()
+        .record
+        .unwrap();
+
+    let bias = std::f64::consts::FRAC_1_SQRT_2;
+    let axes = [
+        (Direction::Warp, "warp", [0.0, 1.0], Partition::Fit),
+        (Direction::Weft, "weft", [1.0, 0.0], Partition::Fit),
+        (Direction::Bias, "bias", [bias, bias], Partition::Check),
+    ];
+    let mut experiments = Vec::new();
+    for (dir, name, axis, partition) in axes {
+        let curve = acquired
+            .curves
+            .iter()
+            .find(|c| c.specimen == "SJ1" && c.direction == dir)
+            .expect("SJ1 curve present");
+        let key = format!("strip_{name}");
+        material.sources.insert(key.clone(), curve.source.clone());
+        let observations = [0.1, 0.2, 0.3]
+            .into_iter()
+            .map(|ext| {
+                let row = curve.exact_loading(ext).unwrap();
+                Observation {
+                    id: format!("SJ1/{name}/{}/line-{}", curve.sha256, row.csv_line),
+                    extension_fraction: row.extension_fraction,
+                    force_n: row.force_n,
+                    scale_n: 0.10,
+                    mid_width: None,
+                    extensometers: Vec::new(),
+                }
+            })
+            .collect();
+        experiments.push(Experiment {
+            id: format!("Sperl2022/SJ1/{name}"),
+            fixture: Fixture {
+                gauge_length_m: acquired.protocol.free_gauge_length_m,
+                width_m: acquired.protocol.reference_width_m,
+                warp_axis: axis,
+                cells: [2, 4],
+            },
+            source: key,
+            evidence: Evidence::Measured,
+            partition,
+            observations,
+        });
+    }
+
+    let mut conditions = acquired.protocol.conditions.clone();
+    conditions.insert("specimen".into(), "Sperl2022:SJ1".into());
+    conditions.insert(
+        "conditioning".into(),
+        "Sperl2022 laboratory conditions (unreported RH/T)".into(),
+    );
+    material.sources.insert(
+        "sj1-rve-shape".into(),
+        Source {
+            reference: "estimate:sj1-stiffening-shape-prior".into(),
+            accessed_on: "2026-11-28".into(),
+            note:
+                "Declared piecewise-linear knit stiffening shape prior; not measured curve evidence"
+                    .into(),
+        },
+    );
+    let shape_curve = |pts: &[[f64; 2]]| StressCurve {
+        points: pts.to_vec(),
+        source: "sj1-rve-shape".into(),
+        evidence: Evidence::Estimate,
+        method: "Declared knit stiffening shape prior for FTX-K11 adjoint calibration".into(),
+        conditions: conditions.clone(),
+    };
+
+    let input = Input {
+        schema: "ftx-strip-calibration/1".into(),
+        material,
+        method: "Sperl et al. (2022) SJ1 warp+weft FIT / held-out 45-deg bias CHECK; adjoint planar FE strip".into(),
+        conditions: conditions.clone(),
+        fitted_on: "2026-11-28".into(),
+        experiments,
+        parameter_bounds: vec![[0.2, 4.0], [0.2, 4.0], [0.2, 4.0], [-1.0, 1.0]],
+        response_family: Some(family::Family {
+            model: family::MODEL.into(),
+            warp: shape_curve(&[
+                [-0.5, -15.0],
+                [0.0, 0.0],
+                [0.105, 6.0],
+                [0.22, 14.0],
+                [0.35, 25.0],
+                [0.60, 55.0],
+            ]),
+            weft: shape_curve(&[
+                [-0.5, -5.0],
+                [0.0, 0.0],
+                [0.105, 0.8],
+                [0.22, 3.8],
+                [0.35, 11.0],
+                [0.60, 32.0],
+            ]),
+            shear: shape_curve(&[[-0.8, -6.0], [0.0, 0.0], [0.8, 6.0]]),
+            allow_estimated_shapes: true,
+        }),
+        nonlinear: None,
+        area_response: None,
+        admit_planar_elastic_model: true,
+        allow_estimated_observations: false,
+        replace_existing: false,
+        allow_estimates: true,
+        controls: Controls {
+            tolerance_m: 1e-10,
+            force_tolerance_n: 1e-7,
+            max_newton: 100,
+        },
+        policy: Policy {
+            max_rms_scaled: 2.0,
+            max_peak_scaled: 4.0,
+            max_mesh_scaled: 2.0,
+            min_excitation_pivot: 1e-6,
+            max_iterations: 15,
+            max_forward_solves: 6000,
+            sensitivity: SensitivityMode::Adjoint,
+        },
+    };
+
+    let rep_a = calibrate(&input).unwrap();
+    let rep_b = calibrate(&input).unwrap();
+    assert_eq!(rep_a.input_sha256, rep_b.input_sha256);
+    assert_eq!(rep_a.parameters, rep_b.parameters);
+    assert_eq!(rep_a.forward_solves, rep_b.forward_solves);
+    assert_eq!(rep_a.adjoint_solves, rep_b.adjoint_solves);
+    assert!(
+        rep_a.adjoint_solves > 0,
+        "FTX-K11 calibration must exercise analytical IFT adjoint solves"
+    );
+
+    // FIT partition must hold strictly the 6 warp+weft rows; CHECK must hold strictly the 3 bias rows.
+    assert_eq!(rep_a.fit.components, 6);
+    let check = rep_a
+        .check
+        .as_ref()
+        .expect("held-out 45-deg bias CHECK partition must be evaluated and reported");
+    assert_eq!(check.components, 3);
+
+    eprintln!(
+        "SJ1_ADJOINT_CALIBRATION accepted={} forward_solves={} adjoint_solves={} \
+         fit_rms_scaled={:.4} fit_peak_scaled={:.4} check_bias_rms_scaled={:.4} check_bias_peak_scaled={:.4} \
+         excitation_pivot={:.3e} reasons={:?}",
+        rep_a.accepted,
+        rep_a.forward_solves,
+        rep_a.adjoint_solves,
+        rep_a.fit.rms_scaled,
+        rep_a.fit.peak_scaled,
+        check.rms_scaled,
+        check.peak_scaled,
+        rep_a.excitation_pivot,
+        rep_a.reasons,
+    );
+    for p in &rep_a.predictions {
+        eprintln!(
+            "  pred exp={} part={:?} ext={:.2} pred_n={:.4} res_n={:+.4}",
+            p.experiment,
+            p.partition,
+            p.state.extension_fraction,
+            p.state.force_n,
+            p.force_residual_n
+        );
+    }
+
+    assert!(rep_a.fit.rms_scaled.is_finite() && rep_a.fit.rms_scaled < 2.5);
+    assert!(check.rms_scaled.is_finite() && check.peak_scaled.is_finite());
+
+    let bias_preds: Vec<_> = rep_a
+        .predictions
+        .iter()
+        .filter(|p| p.partition == Partition::Check)
+        .collect();
+    assert_eq!(bias_preds.len(), 3);
+    assert!(bias_preds.iter().all(|p| p.experiment.ends_with("/bias")));
+
+    // If accepted and published, fitted membrane curves must remain strictly Evidence::Estimate.
+    if let Some(mat) = &rep_a.material {
+        let resp = mat
+            .membrane_response
+            .as_ref()
+            .expect("published nonlinear material carries membrane_response");
+        assert_eq!(resp.warp.evidence, Evidence::Estimate);
+        assert_eq!(resp.weft.evidence, Evidence::Estimate);
+        assert_eq!(resp.shear.evidence, Evidence::Estimate);
+    }
+}
+
+#[test]
+fn sperl_sj3_dkin8_prior_calibration_and_zagreb_25_honest_mechanical_refusal() {
+    let acq = parse_acquisition(SPERL_DATA).unwrap();
+    let width_m = acq.protocol.reference_width_m;
+    let length_m = acq.protocol.free_gauge_length_m;
+    let prior = reference_stockinette_rve_prior();
+
+    for specimen in ["SJ3", "DKIN8"] {
+        let find_curve = |dir: Direction| {
+            acq.curves
+                .iter()
+                .find(|c| c.specimen == specimen && c.direction == dir)
+                .unwrap_or_else(|| panic!("retained Sperl {specimen} {dir:?} curve present"))
+        };
+        let warp = find_curve(Direction::Warp);
+        let weft = find_curve(Direction::Weft);
+        let bias = find_curve(Direction::Bias);
+        let extract = |curve: &ftx_pattern::material_catalog::knit_strips::StripCurve| {
+            curve
+                .observations
+                .iter()
+                .filter(|row| {
+                    row.branch == Branch::Loading
+                        && row.extension_fraction >= 0.05
+                        && row.extension_fraction <= 0.30
+                        && row.force_n > 0.0
+                })
+                .step_by(20)
+                .map(|row| {
+                    let lam = 1.0 + row.extension_fraction;
+                    let green_e = 0.5 * (lam * lam - 1.0);
+                    (green_e, row.force_n / (width_m * lam))
+                })
+                .collect::<Vec<(f64, f64)>>()
+        };
+        let cal = calibrate_knit_prior_to_uniaxial_strips(&prior, &extract(warp), &extract(weft))
+            .unwrap();
+        assert_eq!(cal.card.evidence, Evidence::Estimate);
+        let f_warp_30 =
+            solve_clamped_knit_strip_force_n(cal.card.membrane, length_m, width_m, 0.0, 0.30, 6, 4);
+        let f_weft_30 = solve_clamped_knit_strip_force_n(
+            cal.card.membrane,
+            length_m,
+            width_m,
+            90.0,
+            0.30,
+            6,
+            4,
+        );
+        let f_bias_30 = solve_clamped_knit_strip_force_n(
+            cal.card.membrane,
+            length_m,
+            width_m,
+            45.0,
+            0.30,
+            6,
+            4,
+        );
+        let obs_w30 = warp.exact_loading(0.3).unwrap().force_n;
+        let obs_f30 = weft.exact_loading(0.3).unwrap().force_n;
+        let obs_b30 = bias.exact_loading(0.3).unwrap().force_n;
+        assert!(f_warp_30 > 0.0 && f_weft_30 > 0.0 && f_bias_30 > 0.0);
+        eprintln!(
+            "SPERL_{specimen}_CALIBRATION wale_scale={:.4} course_scale={:.4} rms_n_m={:.4} \
+             FE_warp_30={:.4}(obs {:.2}) FE_weft_30={:.4}(obs {:.2}) FE_bias_30={:.4}(obs {:.2})",
+            cal.wale_scale,
+            cal.course_scale,
+            cal.rms_residual_n_m,
+            f_warp_30,
+            obs_w30,
+            f_weft_30,
+            obs_f30,
+            f_bias_30,
+            obs_b30,
+        );
+    }
+
+    // All 25 Zagreb Shima Seiki sportswear knit constructions (Salopek Cubric et al. 2022)
+    // supply measured mass, thermal, vapor, and airflow properties — NEVER sheet tensile force
+    // curves, bending rigidity, or skin friction. Every one of the 25 must refuse mechanical
+    // promotion fail-closed rather than fabricating sheet stiffness from yarn tenacity.
+    let catalog = Catalog::builtin().unwrap();
+    let zagreb_knits: Vec<_> = catalog
+        .materials
+        .iter()
+        .filter(|m| m.id.starts_with("zagreb/sportswear-2022/") && m.form == Form::Knit)
+        .collect();
+    assert_eq!(zagreb_knits.len(), 25);
+    for m in zagreb_knits {
+        assert!(
+            m.mechanics(true).is_err(),
+            "Zagreb knit {} has no sheet tensile/bending curves and must refuse mechanical promotion",
+            m.id
+        );
+        assert!(
+            !m.properties.contains_key("friction_skin") && !m.properties.contains_key("thickness"),
+            "Zagreb knit {} must keep unmeasured friction_skin and unloaded thickness absent",
+            m.id
+        );
+    }
 }
