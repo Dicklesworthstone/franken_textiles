@@ -107,9 +107,10 @@ pub struct Rung1PatchAuditResult {
     pub rung1_final_residual_norm: f64,
     /// Maximum interior yarn nodal displacement away from the affine Kirchhoff–Love shell, in metres.
     pub max_nodal_displacement_discrepancy_m: f64,
-    /// Converged Rung-1 boundary reaction resultant `[N_11, N_22]` in N/m.
+    /// Converged Rung-1 boundary reaction resultant `[N_11, N_22]` in N/m (First Piola–Kirchhoff).
     pub boundary_resultant_r1_n_m: [f64; 2],
-    /// Rung-2 macro membrane stress resultant `[S_11, S_22]` in N/m.
+    /// Rung-2 macro membrane nominal resultant `[P_11, P_22]` in N/m (First Piola–Kirchhoff,
+    /// projected onto the deformed patch tangents to match `boundary_resultant_r1_n_m`).
     pub boundary_resultant_r2_n_m: [f64; 2],
     /// Dimensionless resultant mismatch `||N_R1 - N_R2|| / max(||N_R2||, 1e-6)`.
     pub resultant_mismatch_ratio: f64,
@@ -270,7 +271,6 @@ pub fn audit_flagged_knit_patch_rung1(
     // 1. Evaluate Rung-2 homogenized constitutive response at the flagged patch.
     let mem = card.membrane.evaluate(input.macro_strain)?;
     let bend = card.bending.evaluate_from_kappa(input.macro_curvature);
-    let r2_resultant = [mem.stress[0], mem.stress[1]];
     let r2_energy_density_j_m2 = mem.energy_density + bend.energy_density;
     let r2_pore_open_fraction =
         card.pore_open_fraction(input.macro_strain[0], input.macro_strain[1]);
@@ -295,6 +295,25 @@ pub fn audit_flagged_knit_patch_rung1(
     let k11 = input.macro_curvature[0];
     let k22 = input.macro_curvature[1];
     let k12 = 0.5 * input.macro_curvature[2];
+
+    // Push Rung-2 Second Piola-Kirchhoff stress S forward via P = F * S at the patch center
+    // and project onto the deformed surface tangents (t1, t2) so R2 matches the exact nominal
+    // traction basis (spatial force per unit undeformed edge length) of R1.
+    let a1_0 = [1.0 + e1, 0.5 * gamma12, 0.0];
+    let a2_0 = [0.5 * gamma12, 1.0 + e2, 0.0];
+    let t1_0 = normalize3(a1_0)?;
+    let t2_0 = normalize3(a2_0)?;
+    let p1 = [
+        a1_0[0] * mem.stress[0] + a2_0[0] * mem.stress[2],
+        a1_0[1] * mem.stress[0] + a2_0[1] * mem.stress[2],
+        0.0,
+    ];
+    let p2 = [
+        a1_0[0] * mem.stress[2] + a2_0[0] * mem.stress[1],
+        a1_0[1] * mem.stress[2] + a2_0[1] * mem.stress[1],
+        0.0,
+    ];
+    let r2_resultant = [dot3(p1, t1_0), dot3(p2, t2_0)];
 
     let mean_d11 = 0.5 * (card.bending.d_plus[0] + card.bending.d_minus[0]);
     let mean_d22 = 0.5 * (card.bending.d_plus[1] + card.bending.d_minus[1]);
@@ -755,6 +774,45 @@ mod tests {
         assert!(
             selv.boundary_resultant_r1_n_m[0].abs() < loaded_a.boundary_resultant_r1_n_m[0],
             "free selvedge must relax course tension compared to clamped patch"
+        );
+    }
+
+    #[test]
+    fn rung2_patch_resultant_uses_first_piola_kirchhoff_scaling_at_finite_stretch() {
+        let card = test_rve_card();
+        let spec = Rung1PatchAuditSpec {
+            zone: "high_stretch".to_string(),
+            free_selvedge: false,
+            yarn_radius_m: 0.0003,
+            wale_pitch_m: 0.004,
+        };
+        let strain = [0.25, 0.15, 0.0];
+        let res = audit_flagged_knit_patch_rung1(
+            &card,
+            &LocalAuditPatchInput {
+                macro_strain: strain,
+                macro_curvature: [0.0, 0.0, 0.0],
+                patch_span_m: 0.024,
+            },
+            &spec,
+        )
+        .unwrap();
+        let pk2 = card.membrane.evaluate(strain).unwrap().stress;
+        let expected_p11 = det::sqrt(1.0 + 2.0 * strain[0]) * pk2[0];
+        let expected_p22 = det::sqrt(1.0 + 2.0 * strain[1]) * pk2[1];
+        assert!(
+            (res.boundary_resultant_r2_n_m[0] - expected_p11).abs()
+                < 1e-10 * expected_p11.abs().max(1.0),
+            "r2 course resultant {} != PK1 {}",
+            res.boundary_resultant_r2_n_m[0],
+            expected_p11
+        );
+        assert!(
+            (res.boundary_resultant_r2_n_m[1] - expected_p22).abs()
+                < 1e-10 * expected_p22.abs().max(1.0),
+            "r2 wale resultant {} != PK1 {}",
+            res.boundary_resultant_r2_n_m[1],
+            expected_p22
         );
     }
 }

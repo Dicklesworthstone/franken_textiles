@@ -788,6 +788,29 @@ fn build_rung1_kirchhoff_love_patch(
     })
 }
 
+/// Builds the orthonormal deformed tangent basis `(e1, e2)` at the Rung-2 patch center `(0, 0)`.
+fn shell_tangent_basis(shell_patch: &QuadraticShellPatch) -> Result<(Vec3, Vec3), Refusal> {
+    let (_, a1, a2, _) = shell_patch.evaluate(0.0, 0.0)?;
+    let e1_len = a1.norm();
+    if !e1_len.is_finite() || e1_len <= 1e-12 {
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "degenerate Rung-2 patch tangent basis",
+        ));
+    }
+    let e1 = a1 * (1.0 / e1_len);
+    let e2_raw = a2 - e1 * a2.dot(e1);
+    let e2_len = e2_raw.norm();
+    if !e2_len.is_finite() || e2_len <= 1e-12 {
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "degenerate Rung-2 patch tangent basis",
+        ));
+    }
+    let e2 = e2_raw * (1.0 / e2_len);
+    Ok((e1, e2))
+}
+
 /// Evaluates homogenized Rung-1 boundary reaction resultant `[N11, N22, N12]` (N/m) from exact
 /// Cosserat internal endpoint reactions projected onto the Rung-2 patch center tangent basis.
 fn compute_rung1_boundary_resultant(
@@ -798,17 +821,7 @@ fn compute_rung1_boundary_resultant(
     width_m: f64,
     height_m: f64,
 ) -> Result<[f64; 3], Refusal> {
-    let (_, a1, a2, _) = shell_patch.evaluate(0.0, 0.0)?;
-    let e1 = a1 * (1.0 / a1.norm());
-    let e2_raw = a2 - e1 * a2.dot(e1);
-    let e2_len = e2_raw.norm();
-    if !e2_len.is_finite() || e2_len <= 1e-12 {
-        return Err(Refusal::new(
-            RefusalCode::DegenerateGeometry,
-            "degenerate Rung-2 patch tangent basis",
-        ));
-    }
-    let e2 = e2_raw * (1.0 / e2_len);
+    let (e1, e2) = shell_tangent_basis(shell_patch)?;
 
     // Sum internal nodal reaction forces at start (-face) and end (+face) of course & wale rods.
     let mut f_x_total = Vec3::ZERO;
@@ -901,30 +914,52 @@ fn compute_rung1_boundary_resultant(
     Ok([n11, n22, n12])
 }
 
-/// Computes the area-averaged Rung-2 continuum membrane resultant `[S11, S22, S12]` (N/m) across
-/// `selected_triangles` using the solver's actual bound membrane law.
+/// Computes the area-averaged Rung-2 continuum First Piola–Kirchhoff membrane resultant
+/// `[N11, N22, N12]` (N/m) across `selected_triangles` in the same deformed tangent basis
+/// `(e1, e2)` used by [`compute_rung1_boundary_resultant`], dispatching through the solver's
+/// authoritative [`ClothModel::membrane_elastic_local`] (including coupled knit, tabulated
+/// nonlinear responses, and compression-softening models).
 fn compute_rung2_continuum_resultant(
     solver: &Solver,
+    shell_patch: &QuadraticShellPatch,
     selected_triangles: &[usize],
 ) -> Result<[f64; 3], Refusal> {
+    let (e1, e2) = shell_tangent_basis(shell_patch)?;
     let mut sum = [0.0_f64; 3];
     let mut area_sum = 0.0_f64;
     for &ti in selected_triangles {
         let e = &solver.model.membranes[ti];
-        let strain = e.strain(&solver.x);
-        let stress = if let Some(coupled) = solver.model.coupled_knit_membrane(ti) {
-            coupled.evaluate(strain)?.stress
-        } else {
-            let m = solver.model.material(ti);
-            [
-                m.q[0][0] * strain[0] + m.q[0][1] * strain[1] + m.q[0][2] * strain[2],
-                m.q[1][0] * strain[0] + m.q[1][1] * strain[1] + m.q[1][2] * strain[2],
-                m.q[2][0] * strain[0] + m.q[2][1] * strain[1] + m.q[2][2] * strain[2],
-            ]
-        };
-        for k in 0..3 {
-            sum[k] += stress[k] * e.area;
+        let local = solver.model.membrane_elastic_local(ti, &solver.x);
+        if !local.energy.is_finite() || local.grad.iter().any(|v| !v.is_finite()) {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                format!("Rung-2 membrane evaluation produced non-finite stress on triangle {ti}"),
+            ));
         }
+        let (g1, g2) = (e.g[1], e.g[2]);
+        let det_g = g1[0] * g2[1] - g1[1] * g2[0];
+        if !det_g.is_finite() || det_g.abs() <= 1e-24 || !e.area.is_finite() || e.area <= 0.0 {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!("degenerate Rung-2 membrane triangle {ti}"),
+            ));
+        }
+        // Recover rest edge vectors d1 = x1_0 - x0_0, d2 = x2_0 - x0_0 from Dm^{-1} rows g1, g2.
+        // Because grad_a = area * (p1 * g[a][0] + p2 * g[a][1]) and Dm * Dm^{-1} = I,
+        // [p1, p2] = [grad_1, grad_2] * Dm / area recovers exact First Piola-Kirchhoff columns.
+        let d1 = Vec2::new(g2[1] / det_g, -g2[0] / det_g);
+        let d2 = Vec2::new(-g1[1] / det_g, g1[0] / det_g);
+        let grad1 = Vec3::new(local.grad[3], local.grad[4], local.grad[5]);
+        let grad2 = Vec3::new(local.grad[6], local.grad[7], local.grad[8]);
+        let inv_area = 1.0 / e.area;
+        let p1 = (grad1 * d1.x + grad2 * d2.x) * inv_area;
+        let p2 = (grad1 * d1.y + grad2 * d2.y) * inv_area;
+        let n11 = p1.dot(e1);
+        let n22 = p2.dot(e2);
+        let n12 = 0.5 * (p1.dot(e2) + p2.dot(e1));
+        sum[0] += n11 * e.area;
+        sum[1] += n22 * e.area;
+        sum[2] += n12 * e.area;
         area_sum += e.area;
     }
     if !area_sum.is_finite() || area_sum <= 0.0 {
@@ -1108,7 +1143,7 @@ pub fn audit_solver_flagged_patch(
         built.width_m,
         built.height_m,
     )?;
-    let rung2_res = compute_rung2_continuum_resultant(solver, &unique_tri_vec)?;
+    let rung2_res = compute_rung2_continuum_resultant(solver, &shell_patch, &unique_tri_vec)?;
     let diff_norm = det::sqrt(
         (rung1_res[0] - rung2_res[0]) * (rung1_res[0] - rung2_res[0])
             + (rung1_res[1] - rung2_res[1]) * (rung1_res[1] - rung2_res[1])
@@ -1337,5 +1372,82 @@ mod tests {
         )
         .expect("deduplicated cable audit");
         assert_eq!(cable_dup, cable_a);
+    }
+
+    #[test]
+    fn rung2_continuum_resultant_matches_exact_pk1_nominal_traction_and_compression_softening() {
+        let (rest, tris) = hex_grid(0.030, 0.030, 0.005, Vec2::ZERO);
+        // 1. Finite biaxial stretch with CoupledKnitMembrane: verify P = F * S nominal scaling
+        //    (n11 = lambda1 * S11, n22 = lambda2 * S22, n12 = 0) to machine precision.
+        let lambda1 = 1.25_f64;
+        let lambda2 = 1.15_f64;
+        let e11 = 0.5 * (lambda1 * lambda1 - 1.0);
+        let e22 = 0.5 * (lambda2 * lambda2 - 1.0);
+        let mut model = ClothModel::new(
+            rest.clone(),
+            &tris,
+            Membrane::orthotropic(180.0, 95.0, 0.3, 48.0, 0.2),
+            1e-5,
+            0.25,
+        )
+        .expect("cloth model");
+        let coupled_law = CoupledKnitMembrane::reference_stockinette_estimate();
+        let n_tri = model.membranes.len();
+        model
+            .set_coupled_knit_membranes(&vec![Some(coupled_law); n_tri])
+            .expect("bind coupled knit");
+        let x_stretch: Vec<Vec3> = rest
+            .iter()
+            .map(|p| Vec3::new(p.x * lambda1, p.y * lambda2, 0.0))
+            .collect();
+        let fixed = vec![[false; 3]; x_stretch.len()];
+        let solver_stretch = Solver::new(model, x_stretch.clone(), &fixed, Vec3::ZERO);
+        let patch_stretch = fit_quadratic_shell_patch(&rest, &x_stretch).expect("fit flat patch");
+        let all_tris: Vec<usize> = (0..n_tri).collect();
+        let r2 = compute_rung2_continuum_resultant(&solver_stretch, &patch_stretch, &all_tris)
+            .expect("compute PK1 resultant");
+        let pk2 = coupled_law
+            .evaluate([e11, e22, 0.0])
+            .expect("eval knit")
+            .stress;
+        let expected_n11 = lambda1 * pk2[0];
+        let expected_n22 = lambda2 * pk2[1];
+        assert!(
+            (r2[0] - expected_n11).abs() < 1e-9 * expected_n11.abs().max(1.0),
+            "r2[0]={} expected PK1 {}",
+            r2[0],
+            expected_n11
+        );
+        assert!(
+            (r2[1] - expected_n22).abs() < 1e-9 * expected_n22.abs().max(1.0),
+            "r2[1]={} expected PK1 {}",
+            r2[1],
+            expected_n22
+        );
+        assert!(r2[2].abs() < 1e-9, "zero shear expected, got {}", r2[2]);
+
+        // 2. Uniaxial compression with linear Membrane compression softening: resultant must
+        //    honor compression softening instead of returning unsoftened Q * E.
+        let mut comp_mem = Membrane::orthotropic(200.0, 120.0, 0.25, 50.0, 0.2);
+        comp_mem.compression = [0.02, 0.02];
+        comp_mem.transition = 1e-4;
+        let comp_model =
+            ClothModel::new(rest.clone(), &tris, comp_mem, 1e-5, 0.25).expect("comp model");
+        let lambda_c = 0.90_f64;
+        let x_comp: Vec<Vec3> = rest
+            .iter()
+            .map(|p| Vec3::new(p.x * lambda_c, p.y, 0.0))
+            .collect();
+        let solver_comp = Solver::new(comp_model, x_comp.clone(), &fixed, Vec3::ZERO);
+        let patch_comp = fit_quadratic_shell_patch(&rest, &x_comp).expect("fit comp patch");
+        let r2_comp = compute_rung2_continuum_resultant(&solver_comp, &patch_comp, &all_tris)
+            .expect("compute softened resultant");
+        let unsoftened_s11 = comp_mem.q[0][0] * 0.5 * (lambda_c * lambda_c - 1.0);
+        assert!(
+            r2_comp[0].abs() < 0.05 * unsoftened_s11.abs(),
+            "compression softening must attenuate compressive resultant: got {}, unsoftened {}",
+            r2_comp[0],
+            unsoftened_s11
+        );
     }
 }

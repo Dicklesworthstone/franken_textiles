@@ -160,6 +160,16 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                 "branched sleeve/torso joins need a branch-aware surface; a torso rectangle is not their geometry",
             ));
         }
+        Some("bottom_up_two_leg_trousers") => {
+            return Err(unsupported(
+                "branched leg/waist trouser joins need a branch-aware surface; a single tube or rectangle is not their geometry",
+            ));
+        }
+        Some("body_sized_tubular_beanie") => {
+            return Err(unsupported(
+                "tubular beanie requires a head-crown placement surface; torso-tube draping is not its geometry",
+            ));
+        }
         _ => (KnitSurfaceTopology::Panel, true),
     };
     let half_gauge = match doc.metadata.get("tube_structure").map(String::as_str) {

@@ -343,8 +343,8 @@ fn drift_scenario(index: usize, max_bias: f64) -> (f64, [f64; 15]) {
         return (0.0, modes);
     }
     let point = sobol_point(index);
-    let uniforms = point[1..15].chunks_exact(2);
-    for (pair, uv) in modes[..14].chunks_exact_mut(2).zip(uniforms) {
+    let (uniforms, _) = point[1..15].as_chunks::<2>();
+    for (pair, uv) in modes[..14].as_chunks_mut::<2>().0.iter_mut().zip(uniforms) {
         let radius = det::sqrt(-2.0 * det::ln(uv[0]));
         let (sin, cos) = det::sin_cos(std::f64::consts::TAU * uv[1]);
         pair[0] = radius * cos;

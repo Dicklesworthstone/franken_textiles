@@ -281,7 +281,10 @@ pub fn export_hand_knit_document(
         (LoopKind::Increase, "Increase / split: see guide"),
         (LoopKind::Tuck, "Tuck / Yarn Over"),
         (LoopKind::Slip, "Slip stitch"),
-        (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
+        (
+            LoopKind::Cable,
+            "Cable crossing: L/R = move, F/B = front/back",
+        ),
     ]
     .iter()
     .enumerate()
@@ -459,7 +462,10 @@ pub fn export_hand_knit_document(
                     (LoopKind::Increase, "Increase / split: see guide"),
                     (LoopKind::Tuck, "Tuck / Yarn Over"),
                     (LoopKind::Slip, "Slip stitch"),
-                    (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
+                    (
+                        LoopKind::Cable,
+                        "Cable crossing: L/R = move, F/B = front/back",
+                    ),
                 ]
                 .iter()
                 .enumerate()
@@ -1209,12 +1215,16 @@ mod tests {
             let mut ungrouped = doc.clone();
             ungrouped.cable_groups.clear();
             assert_eq!(
-                export_hand_knit_document(&ungrouped, "2026-11-28T12:00").unwrap_err().code,
+                export_hand_knit_document(&ungrouped, "2026-11-28T12:00")
+                    .unwrap_err()
+                    .code,
                 RefusalCode::InvalidDocument
             );
             doc.cable_groups[0].course = 0;
             assert_eq!(
-                export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap_err().code,
+                export_hand_knit_document(&doc, "2026-11-28T12:00")
+                    .unwrap_err()
+                    .code,
                 RefusalCode::InvalidDocument
             );
         }

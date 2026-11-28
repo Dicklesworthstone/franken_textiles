@@ -643,3 +643,65 @@ fn unsupported_split_ownership_and_placements_refuse_before_surface_filling() {
     assert_eq!(refusal.code, RefusalCode::UnqualifiedProcess);
     assert!(refusal.message.contains("panel edge"));
 }
+
+#[test]
+fn beanie_and_branched_trousers_refuse_explicitly_without_panel_fallback() {
+    let profile = MachineProfile::kniterate_7e();
+    let gauge = GaugeSpec {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: profile.needle_pitch_mm,
+        yarn_tex: Some(200.0),
+        thickness_mm: Some(2.0),
+        relaxed_after_wash: true,
+    };
+    let body = ftx_pattern::Measurements(serde_json::json!({ "head": 480.0 }));
+    let beanie = ftx_pattern::knit::draft_beanie_from_body(
+        &body,
+        ftx_pattern::knit::BodySizingBasis::FusedMeasurements,
+        &ftx_pattern::knit::BodyBeanieSpec {
+            name: "test_beanie".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            head_ease_mm: -20.0,
+            body_height_mm: 96.0,
+            crown_depth_mm: 88.0,
+            brim_rib_courses: 4,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+        },
+        &gauge,
+        &profile,
+    )
+    .unwrap()
+    .doc;
+    let beanie_err = mesh_knit_doc(&beanie, 5_000).unwrap_err();
+    assert_eq!(beanie_err.code, RefusalCode::UnqualifiedProcess);
+    assert!(beanie_err.message.contains("head-crown"));
+
+    let trousers = ftx_pattern::knit::draft_branched_trousers(
+        &ftx_pattern::knit::BranchedTrousersSpec {
+            name: "test_trousers".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            waist_girth_mm: 160.0,
+            hip_girth_mm: 200.0,
+            thigh_girth_mm: 120.0,
+            cuff_girth_mm: 80.0,
+            leg_length_below_crotch_mm: 80.0,
+            crotch_to_hip_mm: 36.0,
+            hip_to_waist_mm: 40.0,
+            cuff_rib_courses: 2,
+            waist_rib_courses: 2,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            left_leg_carrier: CarrierId("1".to_string()),
+            right_leg_carrier: CarrierId("2".to_string()),
+        },
+        &gauge,
+        &profile,
+    )
+    .unwrap();
+    let trousers_err = mesh_knit_doc(&trousers, 5_000).unwrap_err();
+    assert_eq!(trousers_err.code, RefusalCode::UnqualifiedProcess);
+    assert!(trousers_err.message.contains("branch-aware"));
+}

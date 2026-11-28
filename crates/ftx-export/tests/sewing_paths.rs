@@ -97,7 +97,11 @@ fn edge_slit_clearance_uses_the_full_incision_and_between_stitch_chords() {
     let o = offset(3.0, 4.0);
     let plan = build(p.clone(), o.clone()).unwrap();
     near(
-        plan.seams[0].path.as_ref().unwrap().minimum_cut_clearance_mm[0],
+        plan.seams[0]
+            .path
+            .as_ref()
+            .unwrap()
+            .minimum_cut_clearance_mm[0],
         6.,
     );
     let options: SewOptions = serde_json::from_value(o.clone()).unwrap();
@@ -121,19 +125,19 @@ fn edge_slits_need_a_single_exact_entry_and_cannot_follow_or_recross_the_exterio
     let mut p = pattern();
     let o = offset(3.0, 4.0);
     for points in [
-        json!([[29.9,30],[23,30]]),
-        json!([[30.1,30],[23,30]]),
-        json!([[30,30],[31,35]]),
-        json!([[30,30],[30,35],[23,35]]),
-        json!([[30,30],[25,30],[30,40]]),
-        json!([[30,30],[25,30],[32,40]]),
+        json!([[29.9, 30], [23, 30]]),
+        json!([[30.1, 30], [23, 30]]),
+        json!([[30, 30], [31, 35]]),
+        json!([[30, 30], [30, 35], [23, 35]]),
+        json!([[30, 30], [25, 30], [30, 40]]),
+        json!([[30, 30], [25, 30], [32, 40]]),
     ] {
         p["pieces"][0]["internal"] =
             json!([{"kind":"cut","closed":false,"from_cut_edge":true,"pts":points}]);
         assert!(build(p.clone(), o.clone()).is_err());
     }
     // An inward polyline from a shared corner is one physical entry on its two incident edges.
-    p["pieces"][0]["internal"][0]["pts"] = json!([[30,110],[25,105],[24,100]]);
+    p["pieces"][0]["internal"][0]["pts"] = json!([[30, 110], [25, 105], [24, 100]]);
     assert!(build(p.clone(), o.clone()).is_ok());
     p["pieces"][0]["internal"][0]["from_cut_edge"] = json!(false);
     assert!(build(p.clone(), o.clone()).is_err());
@@ -146,7 +150,12 @@ fn edge_slits_need_a_single_exact_entry_and_cannot_follow_or_recross_the_exterio
     );
     p["pieces"][0]["internal"][0]["from_cut_edge"] = json!(true);
     p["pieces"][0]["internal"][0]["closed"] = json!(true);
-    assert!(build(p, o).unwrap_err().message.contains("requires an open"));
+    assert!(
+        build(p, o)
+            .unwrap_err()
+            .message
+            .contains("requires an open")
+    );
 }
 
 #[test]

@@ -3346,7 +3346,9 @@ mod tests {
                 node.parents[0].stack_pos = 1;
                 node.parents[1].stack_pos = 0;
                 assert_eq!(
-                    compile_knit_doc(&doc, &profile, None, None, None).unwrap_err().code,
+                    compile_knit_doc(&doc, &profile, None, None, None)
+                        .unwrap_err()
+                        .code,
                     RefusalCode::MachineStateInfeasible
                 );
             }

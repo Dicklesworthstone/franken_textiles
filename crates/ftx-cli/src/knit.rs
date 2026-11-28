@@ -2440,12 +2440,24 @@ fn knit_doc_to_stitch_map(
     let wales = wales_i64 as u32;
     // Interleaved flat rib is not a tube. Explicit passes remain the authority for
     // formation order, including half-gauge rib, held shoulders and short rows.
-    // The torso-tube drafter keeps its logical sides on disjoint even/odd wales
-    // when either end has rib. Its declared layout and explicit passes establish
-    // the circular path; multiple passes alone do not identify a tube.
+    // Drafters built on `HalfGaugeRounds` keep their logical front/back sides on
+    // disjoint even/odd wales (whether ribbed or plain). Their declared pathway,
+    // half-gauge layout, and explicit passes establish circular topology; multiple
+    // passes alone do not identify a tube.
     let declared_half_gauge_tube = !doc.passes.is_empty()
-        && doc.metadata.get("pathway").map(String::as_str) == Some("top_down_shaped_torso_tube")
-        && doc.metadata.get("tube_structure").map(String::as_str) == Some("half_gauge_1x1_rib");
+        && matches!(
+            (
+                doc.metadata.get("pathway").map(String::as_str),
+                doc.metadata.get("tube_structure").map(String::as_str),
+            ),
+            (
+                Some("top_down_shaped_torso_tube" | "body_sized_tubular_beanie"),
+                Some("half_gauge_1x1_rib"),
+            ) | (
+                Some("bottom_up_three_tube_raglan" | "bottom_up_two_leg_trousers"),
+                Some("interleaved_half_gauge"),
+            )
+        );
     let is_circular = force_circular || has_tubular_overlap || declared_half_gauge_tube;
     let default_loop_m = (2.6 * doc.gauge.blocked_wale_pitch_mm()) * 0.001;
     let mut ordered = selected;
@@ -4716,6 +4728,108 @@ mod tests {
             }
             assert_eq!(rib_map.total_yarn_length_m, arc);
         }
+
+        // Half-gauge beanie, branched trousers, and branched raglan runs also retain circular
+        // topology even though front and back sides occupy disjoint even/odd wales.
+        let beanie_body = ftx_pattern::Measurements(json!({ "head": 480.0 }));
+        let beanie_profile = MachineProfile::kniterate_7e();
+        let beanie_gauge = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: beanie_profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        for brim_rib_courses in [0, 4] {
+            let beanie_spec = ftx_pattern::knit::BodyBeanieSpec {
+                name: "circular_beanie".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                head_ease_mm: -20.0,
+                body_height_mm: 96.0,
+                crown_depth_mm: 88.0,
+                brim_rib_courses,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
+            };
+            let beanie = ftx_pattern::knit::draft_beanie_from_body(
+                &beanie_body,
+                ftx_pattern::knit::BodySizingBasis::FusedMeasurements,
+                &beanie_spec,
+                &beanie_gauge,
+                &beanie_profile,
+            )
+            .unwrap()
+            .doc;
+            let (beanie_map, _) = knit_doc_to_stitch_map(&beanie, None, false, 0.05).unwrap();
+            assert!(
+                beanie_map.is_circular,
+                "half-gauge beanie (brim_rib={brim_rib_courses}) must retain circular topology"
+            );
+        }
+
+        let trousers_spec = ftx_pattern::knit::BranchedTrousersSpec {
+            name: "circular_trousers".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            waist_girth_mm: 160.0,
+            hip_girth_mm: 200.0,
+            thigh_girth_mm: 120.0,
+            cuff_girth_mm: 80.0,
+            leg_length_below_crotch_mm: 80.0,
+            crotch_to_hip_mm: 36.0,
+            hip_to_waist_mm: 40.0,
+            cuff_rib_courses: 2,
+            waist_rib_courses: 2,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            left_leg_carrier: ftx_pattern::knit::CarrierId("1".to_string()),
+            right_leg_carrier: ftx_pattern::knit::CarrierId("2".to_string()),
+        };
+        let trousers = ftx_pattern::knit::draft_branched_trousers(
+            &trousers_spec,
+            &beanie_gauge,
+            &beanie_profile,
+        )
+        .unwrap();
+        for run_id in [0, 1] {
+            let (leg_map, _) =
+                knit_doc_to_stitch_map(&trousers, Some(run_id), false, 0.05).unwrap();
+            assert!(
+                leg_map.is_circular,
+                "interleaved half-gauge trousers run {run_id} must retain circular topology"
+            );
+        }
+
+        let branched_spec = BranchedPulloverSpec {
+            torso: RaglanPulloverSpec {
+                name: "circular_branched_raglan".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                neck_girth_mm: 140.0,
+                chest_girth_mm: 200.0,
+                yoke_depth_mm: 60.0,
+                body_length_below_arm_mm: 40.0,
+                collar_rib_courses: 2,
+                hem_rib_courses: 2,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            sleeve_cuff_girth_mm: 80.0,
+            sleeve_upper_arm_girth_mm: 100.0,
+            sleeve_length_mm: 40.0,
+            cuff_rib_courses: 2,
+            left_sleeve_carrier: ftx_pattern::knit::CarrierId("2".to_string()),
+            right_sleeve_carrier: ftx_pattern::knit::CarrierId("3".to_string()),
+        };
+        let branched =
+            draft_branched_raglan_pullover(&branched_spec, &beanie_gauge, &beanie_profile).unwrap();
+        let (branched_map, _) = knit_doc_to_stitch_map(&branched, Some(0), false, 0.05).unwrap();
+        assert!(
+            branched_map.is_circular,
+            "interleaved half-gauge branched raglan yarn run must retain circular topology"
+        );
 
         // Sealed drape receipt from another pattern must refuse with VerificationMismatch.
         let root = fresh_dir("drape-bind");
