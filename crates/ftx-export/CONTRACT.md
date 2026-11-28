@@ -1413,7 +1413,31 @@ selected material, and have no unresolved gating flags; the certificate binds th
 Representable Kniterate programs include `program.kc` and `kcode_verification.json`; a specific
 unsupported conversion is retained as `backend_export_refusal.json` alongside review artifacts.
 AYAB refuses multiple operations mapped to one course/wale pixel rather
-than losing a bed. Proprietary targets retain their vendor handoff manifests. CLI output directories
+than losing a bed. Its single-bed stockinette export now requires the complete compiled bundle,
+compares its program/profile/certificate identity and every source formation's ordered parents,
+direction, centered needle, carrier and exact cam dial, and reruns the VM. Brother compilation
+binds the source digest into the sealed program header: only stitch storage is sorted by stable ID;
+execution-pass order, yarn, gauge, material metadata and every other source field remain bound.
+Export refuses changed or unbound sources even when their needle operations look identical. The deliberate
+checklist schema `ftx-ayab-checklist/2` retains the original fields and adds source/program digests,
+absolute needle bounds, pass controls and ordered stops with completed-pass and source-op indices.
+Signed source wales map to the same zero-based physical needles as the compiler; printable
+instructions also give Brother L/R labels. Every original operator pause stays in order, including
+terminal secure-loop stops. Manual cast-on, cam changes, feeder-A/source-carrier mapping and
+manual bind-off before unthreading are explicit. Passes that leave occupied needles held refuse:
+normal stockinette settings cannot replace a verified model-specific holding-cam schedule.
+
+`ayab_instructions.txt` and `ayab_schedule.csv` accompany the JSON and PNG in saved-document
+bundles. The CSV has a documented header and separate pass/stop records; all cells are quoted and
+embedded quotes escaped. It is generated in linear schedule order. The PNG remains a source
+carrier-color reference for this normal-stockinette workflow; `automated_needle_selection` is
+false. AYAB's patterned-selection counter runs one pass ahead of completed fabric, so the guide
+does not invent a preselection pass or treat the image counter as completed source courses.
+Tuck/slip/Fair-Isle selection, split/transfer/ribber/circular work, held-needle passes, mixed
+cam/yarn/carrier settings within a pass, and multiple directional passes per course require their
+own supported schedules and refuse. Existing normal stockinette swatches now retain their actual
+cam-zone transitions and manual finishing. These artifacts supply operator controls, not hardware
+or garment-fit qualification. Proprietary targets retain their vendor handoff manifests. CLI output directories
 must be new; portable ZIP files contain the same artifact bytes. Browser inputs carry original JSON
 text through the JavaScript boundary to preserve numeric and sealed-receipt integrity. Software
 verification and downloadable archives never imply machine execution permission or physical fit.

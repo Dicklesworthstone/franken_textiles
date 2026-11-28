@@ -281,7 +281,10 @@ pub fn export_hand_knit_document(
         (LoopKind::Increase, "Increase / split: see guide"),
         (LoopKind::Tuck, "Tuck / Yarn Over"),
         (LoopKind::Slip, "Slip stitch"),
-        (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
+        (
+            LoopKind::Cable,
+            "Cable crossing: L/R = move, F/B = front/back",
+        ),
     ]
     .iter()
     .enumerate()
@@ -459,7 +462,10 @@ pub fn export_hand_knit_document(
                     (LoopKind::Increase, "Increase / split: see guide"),
                     (LoopKind::Tuck, "Tuck / Yarn Over"),
                     (LoopKind::Slip, "Slip stitch"),
-                    (LoopKind::Cable, "Cable crossing: L/R = move, F/B = front/back"),
+                    (
+                        LoopKind::Cable,
+                        "Cable crossing: L/R = move, F/B = front/back",
+                    ),
                 ]
                 .iter()
                 .enumerate()
@@ -1209,12 +1215,16 @@ mod tests {
             let mut ungrouped = doc.clone();
             ungrouped.cable_groups.clear();
             assert_eq!(
-                export_hand_knit_document(&ungrouped, "2026-11-28T12:00").unwrap_err().code,
+                export_hand_knit_document(&ungrouped, "2026-11-28T12:00")
+                    .unwrap_err()
+                    .code,
                 RefusalCode::InvalidDocument
             );
             doc.cable_groups[0].course = 0;
             assert_eq!(
-                export_hand_knit_document(&doc, "2026-11-28T12:00").unwrap_err().code,
+                export_hand_knit_document(&doc, "2026-11-28T12:00")
+                    .unwrap_err()
+                    .code,
                 RefusalCode::InvalidDocument
             );
         }
@@ -1511,7 +1521,7 @@ mod tests {
         let kh930 = MachineProfile::brother_kh930_ayab();
         let ayab_doc = draft_calibration_swatch(&kh930, "wool-150tex", 20, 8, &[5.0]).unwrap();
         let ayab_compiled = compile_knit_doc(&ayab_doc, &kh930, None, None, None).unwrap();
-        let ayab = export_brother_ayab(&ayab_doc, &kh930, &ayab_compiled.cert).unwrap();
+        let ayab = export_brother_ayab(&ayab_doc, &kh930, &ayab_compiled).unwrap();
         assert!(ayab.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert_eq!(ayab.png_bytes[24], 1); // 1-bit depth
         assert_eq!(ayab.png_bytes[25], 3); // indexed palette
@@ -1602,7 +1612,7 @@ mod tests {
         // Brother AYAB refuses mismatched cert machine hash
         let kh930 = MachineProfile::brother_kh930_ayab();
         assert_eq!(
-            export_brother_ayab(&doc, &kh930, &compiled.cert)
+            export_brother_ayab(&doc, &kh930, &compiled)
                 .unwrap_err()
                 .code,
             RefusalCode::VerificationMismatch

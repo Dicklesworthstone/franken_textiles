@@ -13,7 +13,8 @@ pub mod shape;
 pub mod vendor_handoff;
 
 pub use ayab::{
-    AyabExportBundle, AyabMode, AyabSessionChecklist, export_brother_ayab, verify_ayab_1bit_png,
+    AyabExportBundle, AyabMode, AyabOperatorStep, AyabPass, AyabSessionChecklist,
+    export_brother_ayab, verify_ayab_1bit_png,
 };
 pub use hand_knit::{
     HandKnitExportBundle, check_hand_knit_pdf, check_hand_knit_svg, export_hand_knit_document,
@@ -161,12 +162,17 @@ pub fn export_knit_document(
             Err(refusal) => return Err(refusal),
         },
         MachineBackendKind::BrotherAyab => {
-            let ayab = export_brother_ayab(doc, profile, &compiled.cert)?;
+            let ayab = export_brother_ayab(doc, profile, &compiled)?;
             files.insert("pattern_ayab.png".into(), ayab.png_bytes);
             files.insert(
                 "ayab_session_checklist.json".into(),
                 ayab.checklist_json.into_bytes(),
             );
+            files.insert(
+                "ayab_instructions.txt".into(),
+                ayab.instructions_text.into_bytes(),
+            );
+            files.insert("ayab_schedule.csv".into(), ayab.schedule_csv.into_bytes());
         }
         MachineBackendKind::ShimaSeikiHandoff | MachineBackendKind::StollHandoff => {
             let format = if profile.backend_kind == MachineBackendKind::ShimaSeikiHandoff {
@@ -323,6 +329,17 @@ mod document_tests {
             let bundle = export();
             assert_eq!(bundle.files, export().files);
             assert!(bundle.files.contains_key(target), "{}", profile.id);
+            if profile.backend_kind == MachineBackendKind::BrotherAyab {
+                assert!(bundle.files.contains_key("ayab_instructions.txt"));
+                assert!(bundle.files.contains_key("ayab_schedule.csv"));
+                let checklist: AyabSessionChecklist =
+                    serde_json::from_slice(&bundle.files["ayab_session_checklist.json"]).unwrap();
+                assert_eq!(
+                    checklist.program_sha256,
+                    sha256_hex(&bundle.files["program.k"])
+                );
+                assert!(!checklist.automated_needle_selection);
+            }
             let saved: KnitDoc =
                 serde_json::from_slice(&bundle.files["pattern.knit.json"]).unwrap();
             assert_eq!(saved, doc);

@@ -281,7 +281,7 @@ pub fn knit_swatch_json(request_json: &str) -> Result<String, Refusal> {
         None
     };
     let ayab = if profile.backend_kind == MachineBackendKind::BrotherAyab {
-        Some(export_brother_ayab(&kit.doc, &profile, &compiled.cert)?)
+        Some(export_brother_ayab(&kit.doc, &profile, &compiled)?)
     } else {
         None
     };
@@ -309,6 +309,8 @@ pub fn knit_swatch_json(request_json: &str) -> Result<String, Refusal> {
         "backend_export_refusal": backend_export_refusal,
         "machine_executable": false,
         "ayab_checklist": ayab.as_ref().map(|b| &b.checklist),
+        "ayab_instructions_text": ayab.as_ref().map(|b| &b.instructions_text),
+        "ayab_schedule_csv": ayab.as_ref().map(|b| &b.schedule_csv),
         "ayab_png_base64": ayab.as_ref().map(|b| encode_base64(&b.png_bytes)),
         "ayab_png_sha256": ayab.as_ref().map(|b| &b.png_sha256),
         "vendor_handoff_manifest": vendor_handoff_manifest,
@@ -1259,8 +1261,10 @@ mod tests {
         connected["gauge"]["needle_pitch_mm"] = json!(25.4 / 7.0);
         connected["panel"]["carrier_id"] = json!("1");
         let result: Value =
-            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
-        let saved: KnitDoc = serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap())
+                .unwrap();
+        let saved: KnitDoc =
+            serde_json::from_str(result["pattern_json"].as_str().unwrap()).unwrap();
         let request: KnitPanelPreviewRequest = serde_json::from_value(connected.clone()).unwrap();
         let native = ftx_pattern::knit::draft_connected_panel(
             &request.panel,
@@ -1273,7 +1277,8 @@ mod tests {
             native.canonical_sha256().unwrap()
         );
         assert!(
-            saved.stitches
+            saved
+                .stitches
                 .iter()
                 .any(|stitch| stitch.split_to.is_some())
         );
@@ -1293,11 +1298,17 @@ mod tests {
         connected["panel"]["neck_width_mm"] = json!(105.0);
         connected["panel"]["neck_depth_mm"] = json!(24.0);
         let combined: Value =
-            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap()).unwrap();
+            serde_json::from_str(&knit_panel_preview_json(&connected.to_string()).unwrap())
+                .unwrap();
         let saved: KnitDoc =
             serde_json::from_str(combined["pattern_json"].as_str().unwrap()).unwrap();
         assert_eq!(saved.short_row_turns.len(), 4);
-        assert!(saved.stitches.iter().any(|stitch| stitch.split_to.is_some()));
+        assert!(
+            saved
+                .stitches
+                .iter()
+                .any(|stitch| stitch.split_to.is_some())
+        );
         let guide = combined["instructions_text"].as_str().unwrap();
         assert!(guide.contains("Split increases and retained loops"));
         assert!(guide.contains("Short-row turns"));
@@ -1423,6 +1434,9 @@ mod tests {
             Some(SWATCH_MATERIAL_PLACEHOLDER)
         );
         assert_eq!(out["cert"]["automated_carriage_control"], false);
+        for field in ["ayab_instructions_text", "ayab_schedule_csv"] {
+            assert!(!out[field].as_str().unwrap().is_empty());
+        }
         let b64 = out["ayab_png_base64"].as_str().unwrap();
         let png = decode_base64(b64);
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));

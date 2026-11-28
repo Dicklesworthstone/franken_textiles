@@ -1,5 +1,12 @@
 # ftx-wasm
 
+**Brother AYAB operator schedule.** `knit_swatch_json` returns
+`ayab_instructions_text` and `ayab_schedule_csv` from the same verified
+compilation as its source-reference PNG and checklist. The workbench downloads both
+companions and refuses a swatch response that omits either. Saved-pattern bundles
+include the same text and CSV files. Manual controls and final compiler pauses
+remain explicit; no hardware-execution authorization is introduced.
+
 **Measured connected trousers.** `knit_body_json` shares the native
 `garment: "trousers"` design, body-source admission and bounded two-leg compiler
 path. Original source documents, exact girth/length residuals, both independent

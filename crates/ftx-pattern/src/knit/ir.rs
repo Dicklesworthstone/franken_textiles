@@ -13,6 +13,8 @@ use super::profile::WearerAgeClass;
 pub const KNIT_SCHEMA: &str = "ftx-knit/1";
 /// Schema version for lossless CMU Knitout v2 AST documents.
 pub const KNITOUT_SCHEMA: &str = "knitout/2";
+/// Source identity bound into Brother AYAB Knitout bytes and their machine certificate.
+pub const KNIT_SOURCE_SHA256_HEADER: &str = "FTX-Source-Pattern-SHA256";
 
 /// Canonical yarn carrier identifier (arbitrary non-whitespace ASCII token, e.g. `"1"` or `"A"`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -723,6 +725,20 @@ impl KnitDoc {
     /// Same as [`canonical_json_sha256`].
     pub fn canonical_sha256(&self) -> Result<String, Refusal> {
         canonical_json_sha256(self)
+    }
+
+    /// Source identity for compilation that ignores only stitch storage order.
+    ///
+    /// Stable stitch IDs already determine the graph independently of vector order.
+    /// Execution passes, parent stacks, yarn runs, gauge, material metadata and every
+    /// other source field retain their order and value; they are never discarded.
+    ///
+    /// # Errors
+    /// Same as [`canonical_json_sha256`].
+    pub fn compilation_source_sha256(&self) -> Result<String, Refusal> {
+        let mut source = self.clone();
+        source.stitches.sort_by_key(|node| node.id);
+        source.canonical_sha256()
     }
 }
 

@@ -338,7 +338,7 @@ fn cmd_knit_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
         None
     };
     let ayab = if profile.backend_kind == MachineBackendKind::BrotherAyab {
-        Some(export_brother_ayab(&kit.doc, &profile, &compiled.cert)?)
+        Some(export_brother_ayab(&kit.doc, &profile, &compiled)?)
     } else {
         None
     };
@@ -393,8 +393,16 @@ fn cmd_knit_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "ayab_session_checklist.json",
             ayab.checklist_json.as_bytes(),
         )?;
+        write_file(
+            &out_dir,
+            "ayab_instructions.txt",
+            ayab.instructions_text.as_bytes(),
+        )?;
+        write_file(&out_dir, "ayab_schedule.csv", ayab.schedule_csv.as_bytes())?;
         files.push("swatch_ayab.png".to_string());
         files.push("ayab_session_checklist.json".to_string());
+        files.push("ayab_instructions.txt".to_string());
+        files.push("ayab_schedule.csv".to_string());
     } else if let Some(handoff) = handoff {
         write_file(
             &out_dir,
@@ -3837,6 +3845,20 @@ mod tests {
         assert_eq!(ayab_code, 0);
         assert!(ayab_dir.join("swatch_ayab.png").is_file());
         assert!(ayab_dir.join("ayab_session_checklist.json").is_file());
+        for name in ["ayab_instructions.txt", "ayab_schedule.csv"] {
+            assert!(
+                !std::fs::read_to_string(ayab_dir.join(name))
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                ayab_val["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|file| file == name)
+            );
+        }
         let cert_json: Value =
             serde_json::from_str(&std::fs::read_to_string(ayab_dir.join("cert.json")).unwrap())
                 .unwrap();
@@ -4501,7 +4523,10 @@ mod tests {
         assert!(knit_doc_to_stitch_map(&doc, None, false, 0.05).is_err());
         assert!(knit_doc_to_stitch_map(&doc, Some(999), false, 0.05).is_err());
         let (map, minimum_wale) = knit_doc_to_stitch_map(&doc, Some(17), false, 0.05).unwrap();
-        assert!(!map.is_circular, "independent flat passes do not imply a tube");
+        assert!(
+            !map.is_circular,
+            "independent flat passes do not imply a tube"
+        );
         assert_eq!(map.run_id, 17);
         assert_eq!(map.stitches.len() * 2, doc.stitches.len());
         assert!(minimum_wale >= 20);
@@ -4695,11 +4720,8 @@ mod tests {
                 rib_map.is_circular,
                 "collar={collar_rib_courses}, hem={hem_rib_courses} retain circular topology"
             );
-            let nodes: BTreeMap<_, _> = ribbed
-                .stitches
-                .iter()
-                .map(|node| (node.id, node))
-                .collect();
+            let nodes: BTreeMap<_, _> =
+                ribbed.stitches.iter().map(|node| (node.id, node)).collect();
             let ordered: Vec<_> = ribbed
                 .passes
                 .iter()

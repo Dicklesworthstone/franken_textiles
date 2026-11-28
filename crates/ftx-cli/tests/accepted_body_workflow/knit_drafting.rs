@@ -281,7 +281,10 @@ fn measured_trousers_share_native_portable_sources_and_exact_connected_garment()
         assert_eq!(report["basis"], "FUSED_MEASUREMENTS");
     }
     assert_eq!(portable["drafting"]["crotch_join_girth_mm"], 230.0);
-    assert_eq!(portable["drafting"]["total_length_with_waist_rib_mm"], 168.0);
+    assert_eq!(
+        portable["drafting"]["total_length_with_waist_rib_mm"],
+        168.0
+    );
     assert_eq!(portable["drafting"]["bind_off_height_mm"], 4.0);
     assert_eq!(
         portable["body_source"]["body_values"]["ankle"]["readiness"]["status"],
@@ -295,13 +298,19 @@ fn measured_trousers_share_native_portable_sources_and_exact_connected_garment()
         serde_json::from_str(portable["pattern_json"].as_str().unwrap()).unwrap();
     assert_eq!(doc.yarn_runs.len(), 2);
     let instructions = std::fs::read_to_string(dir.join("trousers/instructions.txt")).unwrap();
-    for phrase in ["left-leg carrier 1", "crotch join at course 21", "hip at course 30"] {
+    for phrase in [
+        "left-leg carrier 1",
+        "crotch join at course 21",
+        "hip at course 30",
+    ] {
         assert!(instructions.contains(phrase), "{phrase}");
     }
     assert!(doc.stitches.iter().any(|node| node.split_to.is_some()));
-    assert!(doc.stitches.iter().all(|node| {
-        node.kind != ftx_pattern::knit::LoopKind::CastOn || node.course == 0
-    }));
+    assert!(
+        doc.stitches
+            .iter()
+            .all(|node| { node.kind != ftx_pattern::knit::LoopKind::CastOn || node.course == 0 })
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("trousers/input.source.json")).unwrap(),
         design_text
@@ -315,7 +324,12 @@ fn measured_trousers_share_native_portable_sources_and_exact_connected_garment()
     missing["records"].as_array_mut().unwrap().pop();
     std::fs::write(dir.join("measurements.json"), text(&missing)).unwrap();
     let refused = run(&dir, "missing-ankle", false, 3);
-    assert!(refused["refusal"]["message"].as_str().unwrap().contains("ankle"));
+    assert!(
+        refused["refusal"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("ankle")
+    );
     assert!(!dir.join("missing-ankle").exists());
     std::fs::write(dir.join("measurements.json"), &evidence_text).unwrap();
     design["design"]["hip_ease_mm"] = json!(200.0);

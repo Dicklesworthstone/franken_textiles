@@ -1536,6 +1536,16 @@ pub fn compile_knit_doc(
         }
     }
 
+    // AYAB manual controls include source yarn and gauge that Knitout loop
+    // operations cannot encode. Bind those exact inputs into the sealed program.
+    // Other backends retain their existing program bytes.
+    let mut extra = BTreeMap::new();
+    if profile.backend_kind == super::profile::MachineBackendKind::BrotherAyab {
+        extra.insert(
+            super::ir::KNIT_SOURCE_SHA256_HEADER.to_string(),
+            doc.compilation_source_sha256()?,
+        );
+    }
     let program = KnitoutProgram {
         schema: KNITOUT_SCHEMA.to_string(),
         header: KnitoutHeader {
@@ -1544,7 +1554,7 @@ pub fn compile_knit_doc(
             width: profile.needle_count,
             position: "Center".to_string(),
             carriers: carriers_vec,
-            extra: BTreeMap::new(),
+            extra,
         },
         ops,
     };
@@ -3346,7 +3356,9 @@ mod tests {
                 node.parents[0].stack_pos = 1;
                 node.parents[1].stack_pos = 0;
                 assert_eq!(
-                    compile_knit_doc(&doc, &profile, None, None, None).unwrap_err().code,
+                    compile_knit_doc(&doc, &profile, None, None, None)
+                        .unwrap_err()
+                        .code,
                     RefusalCode::MachineStateInfeasible
                 );
             }

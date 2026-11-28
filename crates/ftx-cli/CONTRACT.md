@@ -1,5 +1,12 @@
 # ftx-cli contract
 
+**Brother AYAB operator schedule.** Calibration swatches and saved-pattern exports
+include `ayab_instructions.txt` and `ayab_schedule.csv` beside the source-reference PNG
+and JSON checklist. The exporter consumes the complete verified compilation so
+manual pauses, pass directions, centered needle addresses, yarn feeders and
+stitch-dial changes remain synchronized with the source program. Export refusal
+occurs before the output directory is reserved; AYAB does not automate the carriage.
+
 **Measured connected trousers.** `ftx knit measured --input DESIGN.json
 --measurements MEASUREMENTS.json --out NEW_DIR` accepts `garment: "trousers"`.
 The shared design consumes exactly waist, hip, thigh and ankle girths, their
