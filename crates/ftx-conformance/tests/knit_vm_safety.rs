@@ -4,9 +4,7 @@
 use std::collections::BTreeMap;
 
 use ftx_core::RefusalCode;
-use ftx_pattern::dye::{
-    DYE_PROGRAM_SCHEMA, DyeSegment, DyeingRegime, IntakeEventKind, YarnDyeProgram,
-};
+use ftx_pattern::dye::IntakeEventKind;
 use ftx_pattern::knit::lifted_procir::golden_vectors::{
     PROCIR_KERNEL_GOLDEN_FNV64, PROCIR_KERNEL_GOLDEN_SHA256, build_afp_topology_spec,
     build_valid_afp_program, compute_golden_digests as procir_compute_golden_digests,
