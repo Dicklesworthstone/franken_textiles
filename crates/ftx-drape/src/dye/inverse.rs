@@ -267,7 +267,7 @@ pub struct DyeInverseResult {
     pub iterations: usize,
 }
 
-/// One scored candidate on the 5-Regime Pareto frontier (`FTX-K15`).
+/// One candidate in the five-regime comparison (`FTX-K15`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DyeRegimeScore {
     /// Candidate regime.
@@ -280,6 +280,11 @@ pub struct DyeRegimeScore {
     pub expected_delta_e00_p95: f64,
     /// Estimated hardware & operational complexity score (`1` = simplest, `5` = highest).
     pub complexity_rank: u8,
+    /// Feasible regimes no worse on predicted p95 color error and complexity, strictly better
+    /// on at least one. An empty list marks the two-objective frontier. Absent for an unranked
+    /// row, including older reports, unavailable hardware or a target with no sampled foreground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fidelity_complexity_dominated_by: Option<Vec<DyeingRegime>>,
     /// Human-readable recommendation summary.
     pub rationale: String,
 }
@@ -1565,13 +1570,14 @@ pub fn rank_five_regime_pareto(
     ) + blur_de95;
     let reg4_de = deterministic_k_medoids_de95(&labs, available_carriers.clamp(1, 6));
 
-    vec![
+    let mut scores = vec![
         DyeRegimeScore {
             regime: DyeingRegime::Regime1AStripes,
             feasible: true,
             refusal_reason: None,
             expected_delta_e00_p95: reg1a_de95,
             complexity_rank: 1,
+            fidelity_complexity_dominated_by: None,
             rationale: format!(
                 "Open-loop 1D stripes/ombre: horizontally drift-invariant (within-course p95 dE00={reg1a_de95:.2})."
             ),
@@ -1584,6 +1590,7 @@ pub fn rank_five_regime_pareto(
             }),
             expected_delta_e00_p95: reg1b_de95,
             complexity_rank: 2,
+            fidelity_complexity_dominated_by: None,
             rationale: format!(
                 "Open-loop planned pooling (horizon {active_horizon} st vs {n_st} st, drifted p95 dE00={reg1b_de95:.2})."
             ),
@@ -1595,6 +1602,7 @@ pub fn rank_five_regime_pareto(
                 .then(|| "machine profile lacks an optical fiducial registration sensor".to_string()),
             expected_delta_e00_p95: reg2_de95,
             complexity_rank: 4,
+            fidelity_complexity_dominated_by: None,
             rationale: format!(
                 "Closed-loop optical fiducial re-sync every {fiducial_period} st (p95 dE00={reg2_de95:.2})."
             ),
@@ -1608,6 +1616,7 @@ pub fn rank_five_regime_pareto(
                 .then(|| "dye machine profile lacks an inline dancer-arm accumulator".to_string()),
             expected_delta_e00_p95: reg3_de95,
             complexity_rank: 5,
+            fidelity_complexity_dominated_by: None,
             rationale: format!(
                 "Inline dye-to-knit via P-trimmed dancer arm eliminates spool re-winding drift (p95 dE00={reg3_de95:.2})."
             ),
@@ -1619,11 +1628,33 @@ pub fn rank_five_regime_pareto(
                 .then(|| "multi-carrier jacquard requires >= 2 yarn carriers".to_string()),
             expected_delta_e00_p95: reg4_de,
             complexity_rank: 3,
+            fidelity_complexity_dominated_by: None,
             rationale: format!(
                 "Deterministic CIELAB {available_carriers}-medoid jacquard/intarsia (zero phase drift, p95 dE00={reg4_de:.2})."
             ),
         },
-    ]
+    ];
+    if !labs.is_empty() {
+        for i in 0..scores.len() {
+            let row = &scores[i];
+            if row.feasible && row.expected_delta_e00_p95.is_finite() {
+                let dominated_by = scores
+                    .iter()
+                    .filter(|other| {
+                        other.feasible
+                            && other.expected_delta_e00_p95.is_finite()
+                            && other.complexity_rank <= row.complexity_rank
+                            && other.expected_delta_e00_p95 <= row.expected_delta_e00_p95
+                            && (other.complexity_rank < row.complexity_rank
+                                || other.expected_delta_e00_p95 < row.expected_delta_e00_p95)
+                    })
+                    .map(|other| other.regime)
+                    .collect();
+                scores[i].fidelity_complexity_dominated_by = Some(dominated_by);
+            }
+        }
+    }
+    scores
 }
 
 fn deterministic_k_medoids_de95(labs: &[CieLab], k: usize) -> f64 {
@@ -2121,6 +2152,37 @@ mod tests {
             r1a.expected_delta_e00_p95
         );
         assert!(r4.expected_delta_e00_p95 < r1a.expected_delta_e00_p95);
+        assert_eq!(r1a.fidelity_complexity_dominated_by, Some(vec![]));
+        assert_eq!(r4.fidelity_complexity_dominated_by, Some(vec![]));
+        assert_eq!(r1b.fidelity_complexity_dominated_by, None);
+
+        // Black is exactly zero in linear XYZ. Every feasible regime has the same error,
+        // so the simpler stripe process dominates every other feasible option.
+        let black = TargetRaster::from_opaque_srgb(12, 12, vec![[0; 3]; 144]).unwrap();
+        let tied = rank_five_regime_pareto(&black, &flat_map, &machine, drift, 4);
+        for row in &tied {
+            if !row.feasible {
+                assert!(row.fidelity_complexity_dominated_by.is_none());
+                continue;
+            }
+            let dominators = row.fidelity_complexity_dominated_by.as_ref().unwrap();
+            assert_eq!(
+                dominators.is_empty(),
+                row.regime == DyeingRegime::Regime1AStripes
+            );
+            if row.regime != DyeingRegime::Regime1AStripes {
+                assert!(dominators.contains(&DyeingRegime::Regime1AStripes));
+            }
+            assert!(!dominators.contains(&DyeingRegime::Regime1BCircularPooling));
+        }
+        let mut masked = black;
+        masked.alpha_weight.fill(0.0);
+        let unranked = rank_five_regime_pareto(&masked, &flat_map, &machine, drift, 4);
+        assert!(
+            unranked
+                .iter()
+                .all(|row| row.fidelity_complexity_dominated_by.is_none())
+        );
     }
 
     #[test]

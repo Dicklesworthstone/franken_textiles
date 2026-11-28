@@ -522,11 +522,16 @@ function renderDye(res, targetPixels, targetW, targetH) {
     const p95Text = Number.isFinite(row.expected_delta_e00_p95)
       ? row.expected_delta_e00_p95.toFixed(2)
       : "—";
+    const dominators = row.fidelity_complexity_dominated_by;
+    const standing = Array.isArray(dominators)
+      ? (dominators.length ? `Dominated by ${dominators.join(", ")}` : "On frontier")
+      : "Unranked";
     const cells = [
       String(row.regime ?? ""),
       feasibleText,
       p95Text,
       String(row.complexity_rank ?? "—"),
+      standing,
       String(row.rationale ?? ""),
     ];
     for (const text of cells) {

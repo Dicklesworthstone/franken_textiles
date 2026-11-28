@@ -260,7 +260,11 @@ workerInstance.onmessage({
       coherent_horizon_flatbed_stitches: 35,
       iterations: 6,
       predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
-      pareto_regimes: [{ regime: "stripes", feasible: true, expected_delta_e00_p95: 2.3, complexity_rank: 1, rationale: "ok" }],
+      pareto_regimes: [
+        { regime: "stripes", feasible: true, expected_delta_e00_p95: 2.3, complexity_rank: 1, rationale: "ok", fidelity_complexity_dominated_by: [] },
+        { regime: "pooling", feasible: true, expected_delta_e00_p95: 2.5, complexity_rank: 2, fidelity_complexity_dominated_by: ["stripes"] },
+        { regime: "fiducial", feasible: false, refusal_reason: "sensor unavailable" },
+      ],
       program: { name: "test" },
       uncertainty_receipt: {
         schema: "ftx-dye-uncertainty/1",
@@ -275,6 +279,9 @@ workerInstance.onmessage({
 assert.match(elMap.dyePre.textContent, /Controller export refused \[material_process_hazard\]: oven dwell below minimum/);
 assert.match(elMap.dyeMetrics.textContent, /color_fidelity_claimed=false/);
 assert.match(elMap.dyeMetrics.textContent, /uncalibrated_optics/);
+assert.equal(paretoTbody.children[0].children[4].textContent, "On frontier");
+assert.equal(paretoTbody.children[1].children[4].textContent, "Dominated by stripes");
+assert.equal(paretoTbody.children[2].children[4].textContent, "Unranked");
 assert(
   elMap.dyeDownloads.children.some((a) => a.download === "dye_uncertainty_receipt.json"),
   "dye result with uncertainty_receipt must render dye_uncertainty_receipt.json download link"

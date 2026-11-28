@@ -360,7 +360,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="dyeSection">
   <h2>6. Programmed Continuous Yarn Dyeing Optimizer</h2>
-  <p>Inverse-solve a 1D yarn dye profile so that after knitting (flatbed boustrophedon or circular tube), capillary wicking, Kubelka–Munk optical absorption, and Brownian stitch-length drift, the knitted surface reproduces a target motif. Compares all 5 dyeing regimes on the Pareto frontier.</p>
+  <p>Inverse-solve a 1D yarn dye profile so that after knitting (flatbed boustrophedon or circular tube), capillary wicking, Kubelka–Munk optical absorption, and Brownian stitch-length drift, the knitted surface reproduces a target motif. Compares five dyeing regimes using predicted color error and operating complexity.</p>
   <div class="row">
     <label>Dye Rig Profile
       <select id="dyeMachine">
@@ -435,9 +435,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         </div>
       </div>
       <div class="preview-box">
-        <h4>5-Regime Pareto Frontier</h4>
+        <h4>Dye regimes by color error and complexity</h4>
+        <p>A regime is on this frontier when improving either score requires a tradeoff on the other. Bulk, float safety, and purge waste require separate evidence.</p>
         <table id="dyeParetoTable">
-          <thead><tr><th>Regime</th><th>Feasible</th><th>P95 ΔE₀₀</th><th>Complexity</th><th>Rationale</th></tr></thead>
+          <thead><tr><th>Regime</th><th>Feasible</th><th>P95 ΔE₀₀</th><th>Complexity</th><th>Two-score frontier</th><th>Rationale</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
