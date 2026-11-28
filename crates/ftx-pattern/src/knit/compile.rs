@@ -1344,8 +1344,7 @@ pub fn compile_knit_doc(
                     .ops
                     .push(KnitoutOp::AddRollerAdvance { units: -100 });
             }
-            last_forming_segment =
-                Some((dir, node.carrier_ids.clone(), operation_kind, cam_int));
+            last_forming_segment = Some((dir, node.carrier_ids.clone(), operation_kind, cam_int));
             if let Some(destination) = node.split_to {
                 compiler.split(
                     node,
@@ -2017,7 +2016,10 @@ mod tests {
                     let mut old = hooks.remove(from).expect("split needs a live parent");
                     assert_eq!(old, vec![node.parents[0].stitch_id]);
                     assert!(matches!(node.kind, LoopKind::Split | LoopKind::Increase));
-                    assert!(!hooks.contains_key(to), "split cannot overwrite a live loop");
+                    assert!(
+                        !hooks.contains_key(to),
+                        "split cannot overwrite a live loop"
+                    );
                     old.reverse();
                     hooks.insert(*to, old);
                     hooks.insert(*from, vec![node.id]);
@@ -2681,7 +2683,11 @@ mod tests {
             ),
         ]);
         if source_bed != destination_bed {
-            let (front, back) = if source_bed == Bed::Front { (2, 3) } else { (3, 2) };
+            let (front, back) = if source_bed == Bed::Front {
+                (2, 3)
+            } else {
+                (3, 2)
+            };
             doc.passes = [
                 (CourseDir::Plus, vec![0]),
                 (CourseDir::Minus, vec![1]),
@@ -2792,14 +2798,9 @@ mod tests {
                 .contains("same course")
         );
         let mut occupied = valid.clone();
-        occupied.stitches.push(topology_node(
-            10,
-            0,
-            0,
-            Bed::Back,
-            LoopKind::CastOn,
-            &[],
-        ));
+        occupied
+            .stitches
+            .push(topology_node(10, 0, 0, Bed::Back, LoopKind::CastOn, &[]));
         occupied.passes = [
             (CourseDir::Plus, vec![0]),
             (CourseDir::Minus, vec![10]),

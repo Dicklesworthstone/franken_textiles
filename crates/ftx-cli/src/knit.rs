@@ -49,8 +49,7 @@ use ftx_pattern::knit::{
     MachineBackendKind, MachineProfile, ParametricPanelSpec, RaglanPulloverSpec,
     SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings, compile_knit_doc,
     draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_connected_panel,
-    draft_seamed_pullover,
-    draft_seamless_raglan_tube, draft_short_row_neckline_panel,
+    draft_seamed_pullover, draft_seamless_raglan_tube, draft_short_row_neckline_panel,
 };
 use ftx_pattern::{
     material_catalog::{ResolvedMaterial, rve_import::import_rve_card_json},
@@ -664,12 +663,7 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
             if connected_increases {
                 draft_connected_panel(&spec, &gauge, &profile)?
             } else {
-                draft_short_row_neckline_panel(
-                    &spec,
-                    &gauge,
-                    &profile,
-                    shoulder_short_row_pairs,
-                )?
+                draft_short_row_neckline_panel(&spec, &gauge, &profile, shoulder_short_row_pairs)?
             }
         }
         "tube" | "raglan" | "pullover" | "rib" => {
@@ -2350,7 +2344,9 @@ fn select_dye_yarn_run(
     }
     match doc.yarn_runs.as_slice() {
         [run] => Ok(run),
-        [] => Err(bad_input("dye planning requires an explicit source yarn run")),
+        [] => Err(bad_input(
+            "dye planning requires an explicit source yarn run",
+        )),
         _ => Err(bad_input(
             "this garment has multiple independent yarn paths; select one with --yarn-run ID",
         )),
@@ -2427,8 +2423,7 @@ fn knit_doc_to_stitch_map(
         }
     }
     let has_tubular_overlap = selected.iter().any(|st| {
-        matches!(st.bed, Bed::Back | Bed::BackSlider)
-            && front_cells.contains(&(st.course, st.wale))
+        matches!(st.bed, Bed::Back | Bed::BackSlider) && front_cells.contains(&(st.course, st.wale))
     });
     let courses = c_max.saturating_sub(c_min).saturating_add(1);
     let wales_i64 = i64::from(w_max) - i64::from(w_min) + 1;
@@ -2447,7 +2442,13 @@ fn knit_doc_to_stitch_map(
     let wales = wales_i64 as u32;
     // Interleaved flat rib is not a tube. Explicit passes remain the authority for
     // formation order, including half-gauge rib, held shoulders and short rows.
-    let is_circular = force_circular || has_tubular_overlap;
+    // The torso-tube drafter keeps its logical sides on disjoint even/odd wales
+    // when either end has rib. Its declared layout and explicit passes establish
+    // the circular path; multiple passes alone do not identify a tube.
+    let declared_half_gauge_tube = !doc.passes.is_empty()
+        && doc.metadata.get("pathway").map(String::as_str) == Some("top_down_shaped_torso_tube")
+        && doc.metadata.get("tube_structure").map(String::as_str) == Some("half_gauge_1x1_rib");
+    let is_circular = force_circular || has_tubular_overlap || declared_half_gauge_tube;
     let default_loop_m = (2.6 * doc.gauge.blocked_wale_pitch_mm()) * 0.001;
     let mut ordered = selected;
     if doc.passes.is_empty() {
@@ -2488,9 +2489,7 @@ fn knit_doc_to_stitch_map(
     let mut stitches = Vec::with_capacity(ordered.len());
     let mut arc = 0.0_f64;
     for node in ordered {
-        let length = node
-            .yarn_length_mm
-            .map_or(default_loop_m, |mm| mm * 0.001);
+        let length = node.yarn_length_mm.map_or(default_loop_m, |mm| mm * 0.001);
         if length <= 0.0 {
             return Err(bad_input(format!(
                 "stitch {} needs a positive yarn length for dye mapping",
@@ -2754,7 +2753,9 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .unwrap_or("stripes"),
     )?;
     if regime == DyeingRegime::Regime3InlineDancer
-        && knit_doc.as_ref().is_some_and(|doc| doc.yarn_runs.len() != 1)
+        && knit_doc
+            .as_ref()
+            .is_some_and(|doc| doc.yarn_runs.len() != 1)
     {
         return Err(Refusal::new(
             RefusalCode::UnqualifiedProcess,
@@ -4385,14 +4386,9 @@ mod tests {
         use ftx_pattern::knit::{CarrierId, CourseDir, KnitPass};
 
         let profile = MachineProfile::kniterate_7e();
-        let mut doc = ftx_pattern::knit::draft_calibration_swatch(
-            &profile,
-            "first-yarn",
-            4,
-            2,
-            &[7.0],
-        )
-        .unwrap();
+        let mut doc =
+            ftx_pattern::knit::draft_calibration_swatch(&profile, "first-yarn", 4, 2, &[7.0])
+                .unwrap();
         let first = doc.yarn_runs[0].clone();
         let mut second = first.clone();
         second.run_id = 17;
@@ -4428,9 +4424,7 @@ mod tests {
                 let mut ids: Vec<_> = doc
                     .stitches
                     .iter()
-                    .filter(|node| {
-                        node.course == course && node.carrier_ids[0].as_str() == carrier
-                    })
+                    .filter(|node| node.course == course && node.carrier_ids[0].as_str() == carrier)
                     .map(|node| (node.wale, node.id))
                     .collect();
                 ids.sort_by_key(|&(wale, _)| wale);
@@ -4457,8 +4451,8 @@ mod tests {
         let mut doc = multi_run_dye_doc();
         assert!(knit_doc_to_stitch_map(&doc, None, false, 0.05).is_err());
         assert!(knit_doc_to_stitch_map(&doc, Some(999), false, 0.05).is_err());
-        let (map, minimum_wale) =
-            knit_doc_to_stitch_map(&doc, Some(17), false, 0.05).unwrap();
+        let (map, minimum_wale) = knit_doc_to_stitch_map(&doc, Some(17), false, 0.05).unwrap();
+        assert!(!map.is_circular, "independent flat passes do not imply a tube");
         assert_eq!(map.run_id, 17);
         assert_eq!(map.stitches.len() * 2, doc.stitches.len());
         assert!(minimum_wale >= 20);
@@ -4467,9 +4461,9 @@ mod tests {
             .iter()
             .flat_map(|pass| &pass.stitch_ids)
             .filter_map(|id| {
-                doc.stitches.iter().find(|node| {
-                    node.id == *id && node.carrier_ids[0].as_str() == "2"
-                })
+                doc.stitches
+                    .iter()
+                    .find(|node| node.id == *id && node.carrier_ids[0].as_str() == "2")
             })
             .collect();
         let mut arc = 0.0;
@@ -4512,8 +4506,14 @@ mod tests {
         for (label, extra) in [
             ("ambiguous", Vec::<&str>::new()),
             ("missing", vec!["--yarn-run", "999"]),
-            ("changed-yarn", vec!["--yarn-run", "17", "--yarn", "unrelated-yarn"]),
-            ("wrong-intake", vec!["--yarn-run", "17", "--regime", "inline"]),
+            (
+                "changed-yarn",
+                vec!["--yarn-run", "17", "--yarn", "unrelated-yarn"],
+            ),
+            (
+                "wrong-intake",
+                vec!["--yarn-run", "17", "--regime", "inline"],
+            ),
         ] {
             let output = root.join(label);
             let mut argv = vec![
@@ -4546,10 +4546,9 @@ mod tests {
         assert_eq!(result["source_yarn_run"]["run_id"], 17);
         assert_eq!(result["source_yarn_run"]["yarn_id"], "second-yarn");
         assert_eq!(result["mapped_stitches"], doc.stitches.len() / 2);
-        let program: Value = serde_json::from_slice(
-            &std::fs::read(output.join("dye_program.json")).unwrap(),
-        )
-        .unwrap();
+        let program: Value =
+            serde_json::from_slice(&std::fs::read(output.join("dye_program.json")).unwrap())
+                .unwrap();
         assert_eq!(program["yarn_id"], "second-yarn");
         assert_eq!(program["run_id"], 17);
     }
@@ -4602,25 +4601,21 @@ mod tests {
             "odd flatbed course must traverse right-to-left: {c1_wales:?}"
         );
 
-        let tube = draft_seamless_raglan_tube(
-            &RaglanPulloverSpec {
-                name: "circular_tube".to_string(),
-                wearer_age_class: WearerAgeClass::Child3To14,
-                neck_girth_mm: 240.0,
-                chest_girth_mm: 400.0,
-                yoke_depth_mm: 60.0,
-                body_length_below_arm_mm: 80.0,
-                collar_rib_courses: 0,
-                hem_rib_courses: 0,
-                cam_setting: 7.0,
-                yarn_id: "merino-200tex".to_string(),
-                carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
-                has_hood_or_neck_drawstring: false,
-            },
-            &gauge,
-            &profile,
-        )
-        .unwrap();
+        let tube_spec = RaglanPulloverSpec {
+            name: "circular_tube".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            neck_girth_mm: 240.0,
+            chest_girth_mm: 400.0,
+            yoke_depth_mm: 60.0,
+            body_length_below_arm_mm: 80.0,
+            collar_rib_courses: 0,
+            hem_rib_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let tube = draft_seamless_raglan_tube(&tube_spec, &gauge, &profile).unwrap();
         let (tube_map, _) = knit_doc_to_stitch_map(&tube, None, false, 0.05).unwrap();
         assert!(tube_map.is_circular);
         let c0: Vec<i32> = tube_map
@@ -4638,6 +4633,40 @@ mod tests {
             c0[half..].windows(2).all(|w| w[0] >= w[1]),
             "back half of circular tube must descend seamlessly around the cylinder"
         );
+
+        for (collar_rib_courses, hem_rib_courses) in [(4, 0), (0, 4), (4, 4)] {
+            let rib_spec = RaglanPulloverSpec {
+                collar_rib_courses,
+                hem_rib_courses,
+                ..tube_spec.clone()
+            };
+            let ribbed = draft_seamless_raglan_tube(&rib_spec, &gauge, &profile).unwrap();
+            let (rib_map, _) = knit_doc_to_stitch_map(&ribbed, None, false, 0.05).unwrap();
+            assert!(
+                rib_map.is_circular,
+                "collar={collar_rib_courses}, hem={hem_rib_courses} retain circular topology"
+            );
+            let nodes: BTreeMap<_, _> = ribbed
+                .stitches
+                .iter()
+                .map(|node| (node.id, node))
+                .collect();
+            let ordered: Vec<_> = ribbed
+                .passes
+                .iter()
+                .flat_map(|pass| &pass.stitch_ids)
+                .map(|id| nodes[id])
+                .collect();
+            assert_eq!(rib_map.stitches.len(), ordered.len());
+            let mut arc = 0.0;
+            for (mapped, source) in rib_map.stitches.iter().zip(ordered) {
+                assert_eq!((mapped.course, mapped.wale), (source.course, source.wale));
+                assert_eq!(mapped.s_start_m, arc);
+                arc += source.yarn_length_mm.unwrap() * 0.001;
+                assert_eq!(mapped.s_end_m, arc);
+            }
+            assert_eq!(rib_map.total_yarn_length_m, arc);
+        }
 
         // Sealed drape receipt from another pattern must refuse with VerificationMismatch.
         let root = fresh_dir("drape-bind");

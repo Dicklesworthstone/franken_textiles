@@ -1515,7 +1515,10 @@ mod tests {
         .build_ease_shell(KnitShellRegion::FullLowerBody, &ease)
         .unwrap();
         assert_eq!(shell.boundary_rings.len(), 3);
-        assert_eq!(shell.boundary_rings.iter().filter(|r| r.is_start).count(), 2);
+        assert_eq!(
+            shell.boundary_rings.iter().filter(|r| r.is_start).count(),
+            2
+        );
         let waist = shell
             .boundary_rings
             .iter()
