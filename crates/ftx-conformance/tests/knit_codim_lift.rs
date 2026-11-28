@@ -7,6 +7,7 @@ use ftx_drape::cloth::lifted_codim::golden_vectors::{
     CODIM_KERNEL_GOLDEN_FNV64, CODIM_KERNEL_GOLDEN_SHA256,
     compute_golden_digests as codim_compute_golden_digests,
 };
+use ftx_drape::cloth::lifted_codim::junction::NetworkDofLayout;
 use ftx_drape::cloth::lifted_codim::section_laws::{LinearElasticIsotropic, RodSectionModel};
 use ftx_drape::cloth::lifted_codim::solver::{
     CodimContactBridge, ContactStencilEval, NoContactBridge, RodNetwork, SolverConfig,
@@ -109,36 +110,23 @@ struct TwoCrossedFilamentsBridge {
 }
 
 impl CodimContactBridge for TwoCrossedFilamentsBridge {
-    fn ccd_step_bound(&mut self, q0: &[f64], q1: &[f64]) -> Result<f64, CodimError> {
-        let seg_q0 = [
-            [q0[0], q0[1], q0[2]],
-            [q0[6], q0[7], q0[8]],
-            [q0[12], q0[13], q0[14]],
-            [q0[18], q0[19], q0[20]],
-        ];
-        let seg_q1 = [
-            [q1[0], q1[1], q1[2]],
-            [q1[6], q1[7], q1[8]],
-            [q1[12], q1[13], q1[14]],
-            [q1[18], q1[19], q1[20]],
-        ];
-        let ccd = ccd_edge_edge::<ContactMath>(seg_q0, seg_q1, self.d_offset, CcdConfig::default())
-            .map_err(|_| CodimError::ContactBridgeError {
-                detail: "ccd_edge_edge failed",
-            })?;
-        Ok(ccd.alpha_max)
-    }
-
-    fn evaluate_contact(&mut self, q: &[f64]) -> Result<ContactStencilEval, CodimError> {
+    fn evaluate_contact(
+        &self,
+        network: &RodNetwork,
+        layout: &NetworkDofLayout,
+        _outer_start_positions: &[[f64; 3]],
+    ) -> Result<Vec<ContactStencilEval>, CodimError> {
+        let r0 = &network.cosserat_rods[0].positions;
+        let r1 = &network.cosserat_rods[1].positions;
         let segs = [
             PeriodicSegment {
-                p0: [q[0], q[1], q[2]],
-                p1: [q[6], q[7], q[8]],
+                p0: r0[0],
+                p1: r0[1],
                 radius_m: 0.5 * self.d_offset,
             },
             PeriodicSegment {
-                p0: [q[12], q[13], q[14]],
-                p1: [q[18], q[19], q[20]],
+                p0: r1[0],
+                p1: r1[1],
                 radius_m: 0.5 * self.d_offset,
             },
         ];
@@ -151,40 +139,67 @@ impl CodimContactBridge for TwoCrossedFilamentsBridge {
             detail: "periodic BVH query failed",
         })?;
         if cands.is_empty() {
-            return Ok(ContactStencilEval {
-                energy_j: 0.0,
-                grad: Vec::new(),
-                hess_triplets: Vec::new(),
-                min_clearance_m: 1.0,
-            });
+            return Ok(Vec::new());
         }
         let quad = [segs[0].p0, segs[0].p1, segs[1].p0, segs[1].p1];
         let ev = evaluate_ee_barrier::<ContactMath>(quad, self.m_bar, self.d_offset, &self.barrier)
             .map_err(|_| CodimError::InitialPenetration {
                 min_clearance_m: 0.0,
             })?;
-        let dofs = [0, 1, 2, 6, 7, 8, 12, 13, 14, 18, 19, 20];
-        let mut grad = Vec::with_capacity(12);
-        for (i, &di) in dofs.iter().enumerate() {
-            if ev.grad[i] != 0.0 {
-                grad.push((di, ev.grad[i]));
-            }
-        }
-        let mut hess_triplets = Vec::with_capacity(144);
-        for (i, &di) in dofs.iter().enumerate() {
-            for (j, &dj) in dofs.iter().enumerate() {
-                let v = ev.hess_spd[i][j];
-                if v != 0.0 {
-                    hess_triplets.push((di, dj, v));
-                }
-            }
-        }
-        Ok(ContactStencilEval {
+        let b0 = layout.cosserat_offsets[0];
+        let b1 = layout.cosserat_offsets[1];
+        let dofs_12 = [
+            b0,
+            b0 + 1,
+            b0 + 2,
+            b0 + 6,
+            b0 + 7,
+            b0 + 8,
+            b1,
+            b1 + 1,
+            b1 + 2,
+            b1 + 6,
+            b1 + 7,
+            b1 + 8,
+        ];
+        Ok(vec![ContactStencilEval {
+            dofs_12,
             energy_j: ev.energy_j,
-            grad,
-            hess_triplets,
-            min_clearance_m: ev.distance_m - self.d_offset,
-        })
+            grad_12: ev.grad,
+            hess_spd_12: ev.hess_spd,
+        }])
+    }
+
+    fn ccd_max_step(
+        &self,
+        current: &RodNetwork,
+        trial: &RodNetwork,
+        _layout: &NetworkDofLayout,
+    ) -> Result<f64, CodimError> {
+        let c0 = &current.cosserat_rods[0].positions;
+        let c1 = &current.cosserat_rods[1].positions;
+        let t0 = &trial.cosserat_rods[0].positions;
+        let t1 = &trial.cosserat_rods[1].positions;
+        let seg_q0 = [c0[0], c0[1], c1[0], c1[1]];
+        let seg_q1 = [t0[0], t0[1], t1[0], t1[1]];
+        let ccd = ccd_edge_edge::<ContactMath>(seg_q0, seg_q1, self.d_offset, CcdConfig::default())
+            .map_err(|_| CodimError::ContactBridgeError {
+                detail: "ccd_edge_edge failed",
+            })?;
+        Ok(ccd.alpha_max)
+    }
+
+    fn has_friction(&self) -> bool {
+        false
+    }
+
+    fn update_outer_friction(
+        &mut self,
+        _network: &RodNetwork,
+        _layout: &NetworkDofLayout,
+        _outer_start_positions: &[[f64; 3]],
+    ) -> Result<(bool, f64), CodimError> {
+        Ok((true, 0.0))
     }
 }
 
@@ -203,9 +218,9 @@ fn lifted_codim_and_codim_ipc_coupled_crossing_maintains_strict_clearance() {
 
     let mut net = RodNetwork::new(vec![r0, r1], vec![], vec![]);
     let lay = net.layout();
-    for r in 0..2 {
+    for (r, &offset) in lay.cosserat_offsets.iter().enumerate().take(2) {
         for n in 0..2 {
-            let b = lay.cosserat_offsets[r] + 6 * n;
+            let b = offset + 6 * n;
             for k in [0, 1, 3, 4, 5] {
                 net.pinned_dofs.insert(b + k);
             }
