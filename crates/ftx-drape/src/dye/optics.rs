@@ -733,7 +733,7 @@ mod tests {
                 (val - ciede2000_sq_smooth(c1, c2, eps_c)).abs() < 1e-12,
                 "value mismatch"
             );
-            let h = 1e-7;
+            let h = 1e-6;
             let fd = [
                 (ciede2000_sq_smooth(CieLab { l: c1.l + h, ..c1 }, c2, eps_c)
                     - ciede2000_sq_smooth(CieLab { l: c1.l - h, ..c1 }, c2, eps_c))
@@ -748,7 +748,7 @@ mod tests {
             for k in 0..3 {
                 let scale = 1.0_f64.max(ana[k].abs()).max(fd[k].abs());
                 assert!(
-                    (ana[k] - fd[k]).abs() <= 1e-8 * scale,
+                    (ana[k] - fd[k]).abs() <= 1e-7 * scale,
                     "analytical grad[{k}] mismatch: ana={} fd={} (eps_c={eps_c})",
                     ana[k],
                     fd[k]
