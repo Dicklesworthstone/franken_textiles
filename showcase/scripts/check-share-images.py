@@ -51,9 +51,9 @@ def check(path):
 if __name__ == "__main__":
     origin = sys.argv[1]
     paths = ["/", "/how-it-works/", "/get-started/", "/wardrobe/sundress/", "/wardrobe/hussar/", "/experiments/strip/", "/experiments/cylinder/", "/experiments/thermal/", "/studies/trousers/", "/studies/skirt/"]
-    paths += ["/wardrobe/sundress/redraft/", "/wardrobe/sundress/compare/", "/wardrobe/hussar/embroidery/", "/wardrobe/waistcoat/", "/wardrobe/waistcoat/inside-out/", "/studies/tiling/", "/studies/sewing/", "/studies/wrap-skirt/", "/experiments/wash/", "/experiments/friction/"]
+    paths += ["/wardrobe/sundress/redraft/", "/wardrobe/sundress/compare/", "/wardrobe/hussar/embroidery/", "/wardrobe/waistcoat/", "/wardrobe/waistcoat/inside-out/", "/studies/tiling/", "/studies/sewing/", "/studies/wrap-skirt/", "/experiments/wash/", "/experiments/friction/", "/experiments/dye-regimes/", "/experiments/multiscale-knit/"]
     paths += ["/sections/" + s + "/" for s in ("wardrobe","studio","draft","cut","stitch","repair","materials","studies","tracing","films","tools")]
-    paths += ["/workbench/" + s for s in ("index.html","trace.html","materials.html","photo.html")]
+    paths += ["/workbench/" + s for s in ("index.html","trace.html","materials.html","photo.html","knit.html")]
     with ThreadPoolExecutor(max_workers=4) as workers:
         hashes = [digest for result in workers.map(check, paths) for digest in result]
     assert len(set(hashes)) == len(hashes), "Two destinations returned identical artwork"

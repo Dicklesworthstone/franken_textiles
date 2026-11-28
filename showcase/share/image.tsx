@@ -45,6 +45,9 @@ const art: Record<string, Artwork> = {
   calibration: {file:"public/workbench/calibration/calib-sheet-a4.png"},
   sleeve: {file:"public/workbench/atelier-assets/photo-example-sleeve.jpg"},
   "material-detail": {file:"public/media/rig-strip.jpg",crop:[426,70,445,590]},
+  "knit-workbench": {file:"share/art/knit-workbench.png",contain:"#17242b"},
+  "dye-regimes": {file:"share/art/dye-regimes.png",contain:"#18242b"},
+  "multiscale-knit": {file:"share/art/multiscale-knit.png",contain:"#f7f4ed"},
 };
 const fontSpecs = [
   ["Instrument","instrument-serif","400","normal"],

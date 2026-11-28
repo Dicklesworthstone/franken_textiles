@@ -326,6 +326,24 @@ export default function Exhibition({section}: {section?: string}) {
             </div>
             <span className="thermal-callout-cta">Pull the sled <Arrow diagonal/></span>
           </a>
+          <a className="thermal-callout" href="/experiments/dye-regimes/">
+            <CalloutStill name="dye-regimes"/>
+            <div>
+              <span className="mono">Continuous yarn dyeing</span>
+              <h3>Why flatbed photo-knitting tears</h3>
+              <p>Compare circular vs flatbed boustrophedon drift and piezo DOD vs dip-bath wicking across the 5-regime Pareto frontier.</p>
+            </div>
+            <span className="thermal-callout-cta">Compare regimes <Arrow diagonal/></span>
+          </a>
+          <a className="thermal-callout" href="/experiments/multiscale-knit/">
+            <CalloutStill name="multiscale-knit"/>
+            <div>
+              <span className="mono">Rung 1 RVE · Rung 2 shell · Anny body</span>
+              <h3>Multiscale yarn-to-garment bridge</h3>
+              <p>Follow a 4-stitch C-IPC yarn loop complex through its homogenized jamming hull onto a dressed synthetic toddler pullover.</p>
+            </div>
+            <span className="thermal-callout-cta">Inspect the scales <Arrow diagonal/></span>
+          </a>
         </div>
       </div></section>}
       {show("studies") && <section id="studies" className="paper"><div className="wrap collection">
@@ -399,13 +417,14 @@ export default function Exhibition({section}: {section?: string}) {
         </div>
       </div></section>}
       {show("tools") && <section id="workbenches" className="paper workbench-band"><div className="wrap workbench-library"><div className="section-top"><div><p className="kicker">Run FrankenTextiles in your browser</p><Heading className="section-title"><a href="/sections/tools/">The workbenches<span>.</span></a></Heading></div>
-        <p>Four tools that run in your browser. Each opens with a working example, and nothing you load into them is uploaded.</p></div>
+        <p>Five tools that run in your browser. Each opens with a working example, and nothing you load into them is uploaded.</p></div>
         <div className="workbench-shelves">{[
           ["index","Pattern drafting","Draft to measurements, alter the pieces, fold them up in 3D and print.","drafting.webp"],
           ["trace","Pattern tracing","Turn a drawn or scanned pattern sheet into checked pieces.","trace-review.webp"],
           ["materials","Fabric studies","Browse 449 fabrics with sourced measurements and see how they behave on a pattern.","material-rig.webp"],
           ["photo","Photo measurements","Measure from a photograph with a sheet of paper in the frame.","photo-example-sleeve.jpg"],
-        ].map(([page,title,description,image])=><a key={page} data-reveal href={workbench(page as "index"|"trace"|"materials"|"photo")}>
+          ["knit","Knitting & dyeing","Generate calibration swatches, draft shaped panels, verify Knitout/KCode, and simulate continuous yarn dyeing.","knit-workbench.webp"],
+        ].map(([page,title,description,image])=><a key={page} data-reveal href={workbench(page as "index"|"trace"|"materials"|"photo"|"knit")}>
           <img src={`/workbench/atelier-assets/${image}`} alt="" loading="lazy"/>
           <div><h3>{title}</h3><p>{description}</p></div><Arrow diagonal/>
         </a>)}</div>

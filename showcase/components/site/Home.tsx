@@ -52,6 +52,7 @@ const tools = [
   { page: "trace", image: "/workbench/atelier-assets/trace-review.webp", name: "Pattern tracing", text: "Turn a drawn or scanned pattern sheet into checked pieces." },
   { page: "materials", image: "/workbench/atelier-assets/material-rig.webp", name: "Fabric studies", text: "See how different cloths behave on the same pattern." },
   { page: "photo", image: "/workbench/atelier-assets/photo-example-sleeve.jpg", name: "Photo measurements", text: "Measure from a photograph with a sheet of paper in the frame." },
+  { page: "knit", image: "/workbench/atelier-assets/knit-workbench.webp", name: "Knitting & dyeing", text: "Generate calibration swatches, draft shaped panels, verify Knitout/KCode and simulate yarn dyeing." },
 ] as const;
 
 const more = [
@@ -154,7 +155,7 @@ export default function Home() {
     <section className="hm-tools" id="workbenches" aria-labelledby="tools-title"><div className="wrap">
       <header className="hm-head">
         <h2 id="tools-title">Try it in your browser.</h2>
-        <p>Four tools open with a working example. They run on your device; patterns, measurements and photographs are not uploaded.</p>
+        <p>Five tools open with a working example. They run on your device; patterns, measurements and photographs are not uploaded.</p>
       </header>
       <ul className="hm-tool-list">{tools.map(tool => <li key={tool.page}>
         <a href={workbench(tool.page)}>

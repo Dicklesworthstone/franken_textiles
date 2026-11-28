@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/get-started/" },
 };
 
-const thumbs = ["drafting.webp", "trace-review.webp", "material-rig.webp", "photo-example-sleeve.jpg"];
+const thumbs = ["drafting.webp", "trace-review.webp", "material-rig.webp", "photo-example-sleeve.jpg", "knit-workbench.webp"];
 
 const build = `
 git clone ${repo}
@@ -77,7 +77,7 @@ export default function GetStarted() {
     <div className="ft-tape" aria-hidden="true"/>
 
     <section className="ft-block" id="workbenches"><div className="wrap ft-block-grid">
-      <div className="ft-block-head"><p className="kicker">Nothing to install</p><h2>Four workbenches.</h2>
+      <div className="ft-block-head"><p className="kicker">Nothing to install</p><h2>Five workbenches.</h2>
         <p>Each opens with a working example. Open your own files when you are ready. They stay on your device.</p></div>
       <ul className="ft-shelf">{workbenches.map((item, index) => <li key={item.href} data-reveal><a href={item.href}>
         <img src={`/workbench/atelier-assets/${thumbs[index]}`} alt="" width="112" height="84" loading="lazy"/>

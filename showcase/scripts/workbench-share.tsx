@@ -1,10 +1,10 @@
-// These four standalone workbenches are copied from web/ and live outside the Next app router.
+// These five standalone workbenches are copied from web/ and live outside the Next app router.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { renderPlate, describePlate } from "../share/image";
 import { plates, type PlateId } from "../share/catalog";
 
 const origin=new URL(process.env.FTX_SITE_ORIGIN ?? "https://franken-textiles.com");
-const tools: Record<string,PlateId>={index:"patternTool",photo:"photoTool",trace:"traceTool",materials:"materialTool"};
+const tools: Record<string,PlateId>={index:"patternTool",photo:"photoTool",trace:"traceTool",materials:"materialTool",knit:"knitTool"};
 const out="public/workbench";
 const escape=(value:string)=>value.replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;");
 const meta=(attribute:"name"|"property",key:string,value:string)=>`<meta ${attribute}="${key}" content="${escape(value)}">`;

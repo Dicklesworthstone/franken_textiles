@@ -64,7 +64,7 @@
 .hm-loop-figure figcaption strong{display:block;margin-bottom:3px;font:500 11px/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--lime)}
 
 /* 4. Tools */
-.hm-tool-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(16px,2vw,28px)}
+.hm-tool-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(14px,1.8vw,24px)}
 .hm-tool-list a{display:grid;align-content:start;height:100%;color:var(--ink);border:1px solid #ddd6c8;border-radius:6px;background:#fffdf8;overflow:hidden;transition:border-color .2s,transform .25s,box-shadow .25s}
 .hm-tool-list a:hover{border-color:var(--ink);transform:translateY(-3px);box-shadow:0 22px 40px -30px #2e281f66}
 .hm-tool-list img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;border-bottom:1px solid #e6dfd1;background:#f1ede4}
@@ -86,6 +86,9 @@
 .hm-steps :focus-visible,.hm-garments :focus-visible,.hm-pose :focus-visible,.hm-tools :focus-visible,.hm-limits :focus-visible{outline:2px solid var(--rust);outline-offset:3px;border-radius:2px}
 .hm-loop :focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:2px}
 
+@media(max-width:1180px){
+  .hm-tool-list{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
 @media(max-width:1000px){
   .hm-head{grid-template-columns:1fr;align-items:start}
   .hm-garment-list{grid-template-columns:repeat(2,minmax(0,1fr))}

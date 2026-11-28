@@ -26,6 +26,8 @@ export const exhibits: SiteLink[] = [
   { href: "/experiments/thermal/", thumb: "thermal", label: "Thermal sandwich", note: "Stack measured neoprene & leather sheets with live steady conduction" },
   { href: "/experiments/wash/", thumb: "wash", label: "Wash & shrink", note: "Apply measured warp/weft denim shrinkage or compute a pre-wash recut" },
   { href: "/experiments/friction/", thumb: "friction", label: "Friction sled", note: "Inspect retained normal & tangential reactions across the stick-to-slip threshold" },
+  { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing regimes", note: "Compare circular vs flatbed boustrophedon yarn-dyeing drift, wicking, and 5-regime Pareto tradeoffs" },
+  { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link a 4-stitch C-IPC yarn RVE to a homogenized jamming hull and a dressed synthetic pullover" },
   { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow panels from the board to the sewn garment" },
   { href: "/sections/tracing/", thumb: "tracing", label: "Tracing", note: "Recover cut lines from a drawn pattern sheet" },
   { href: "/sections/films/", thumb: "films", label: "Films", note: "Watch the garments, material rigs and workshops" },
@@ -34,7 +36,7 @@ export const exhibits: SiteLink[] = [
 // The workbenches are plain HTML files staged into public/workbench/. Cloudflare serves them without
 // the extension and redirects the .html form; `next dev` only knows the file names.
 const published = process.env.NODE_ENV === "production";
-export const workbench = (page: "index" | "trace" | "materials" | "photo") =>
+export const workbench = (page: "index" | "trace" | "materials" | "photo" | "knit") =>
   published ? (page === "index" ? "/workbench/" : `/workbench/${page}`) : `/workbench/${page}.html`;
 
 export const workbenches: SiteLink[] = [
@@ -42,6 +44,7 @@ export const workbenches: SiteLink[] = [
   { href: workbench("trace"), label: "Pattern tracing", note: "Turn a scanned sheet into checked pieces" },
   { href: workbench("materials"), label: "Material studies", note: "Bind cloth to a pattern and compare alternatives" },
   { href: workbench("photo"), label: "Photo measurements", note: "Measure from a photo with a sheet of paper in frame" },
+  { href: workbench("knit"), label: "Knitting & dyeing", note: "Generate calibration swatches, draft shaped panels, verify Knitout/KCode, and test yarn-dyeing drift" },
 ];
 
 export const project: SiteLink[] = [
