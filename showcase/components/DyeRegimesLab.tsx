@@ -235,10 +235,14 @@ export default function DyeRegimesLab() {
         // The starter branch above bumps `serial` without replacing this handler: a solve it superseded must
         // not overwrite the precomputed starter when it finishes.
         if (!msg || msg.id !== id || id !== serial.current) return;
+        // A refusal (or a failed load) has no result for these settings: drop the previous settings' result
+        // rather than leave it under the new ε and applicator.
         if (msg.loadError) {
+          setLivePair(null);
           setSourceTag("unavailable");
           setError(msg.loadError);
         } else if (msg.error) {
+          setLivePair(null);
           setSourceTag("unavailable");
           setError(msg.error);
         } else {
@@ -249,6 +253,7 @@ export default function DyeRegimesLab() {
       workerRef.current.onerror = () => {
         workerRef.current?.terminate();
         workerRef.current = null;
+        setLivePair(null);
         setSourceTag("unavailable");
         setError("Local Rust WebAssembly dye worker failed to load.");
       };
@@ -317,7 +322,9 @@ export default function DyeRegimesLab() {
                     ? "Solved live in local Rust WASM"
                     : sourceTag === "loading"
                       ? "Evaluating in local Rust WASM…"
-                      : "Verified WASM starter fixture"}
+                      : sourceTag === "unavailable"
+                        ? "Not solved: see the engine's message"
+                        : "Verified WASM starter fixture"}
                   {" · "}
                   <strong>{applicator === "dip" ? "Dip-bath (σ_wick = 12.0 mm)" : "Piezo DOD (σ_wick = 0.8 mm)"}</strong>
                 </span>
@@ -348,7 +355,7 @@ export default function DyeRegimesLab() {
                     <span>1× drift</span>
                   </div>
                   <StitchGridSvg
-                    pixels={circ?.predicted_stitch_srgb ?? targetPixels}
+                    pixels={circ?.predicted_stitch_srgb ?? []}
                     cols={12}
                     rows={12}
                     flipCourses={true}
@@ -357,7 +364,7 @@ export default function DyeRegimesLab() {
                   <p className="dr-panel-meta">
                     {circ
                       ? `p95 ΔE00 = ${isFiniteNumber(circ.delta_e00_p95) ? circ.delta_e00_p95.toFixed(2) : "—"} · N_max = ${isFiniteNumber(circ.coherent_horizon_circular_stitches) ? circ.coherent_horizon_circular_stitches : "—"} st`
-                      : "Awaiting solver…"}
+                      : sourceTag === "unavailable" ? "No result" : "Awaiting solver…"}
                   </p>
                 </article>
 
@@ -367,7 +374,7 @@ export default function DyeRegimesLab() {
                     <span>2× zipper shear</span>
                   </div>
                   <StitchGridSvg
-                    pixels={flat?.predicted_stitch_srgb ?? targetPixels}
+                    pixels={flat?.predicted_stitch_srgb ?? []}
                     cols={12}
                     rows={12}
                     flipCourses={true}
@@ -376,7 +383,7 @@ export default function DyeRegimesLab() {
                   <p className="dr-panel-meta">
                     {flat
                       ? `p95 ΔE00 = ${isFiniteNumber(flat.delta_e00_p95) ? flat.delta_e00_p95.toFixed(2) : "—"} · N_max = ${isFiniteNumber(flat.coherent_horizon_flatbed_stitches) ? flat.coherent_horizon_flatbed_stitches : "—"} st`
-                      : "Awaiting solver…"}
+                      : sourceTag === "unavailable" ? "No result" : "Awaiting solver…"}
                   </p>
                 </article>
               </div>
@@ -470,7 +477,9 @@ export default function DyeRegimesLab() {
                   ? "Exact precomputed WASM output (change any slider for live browser solve)."
                   : sourceTag === "live"
                     ? "Live Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS result from ftx_wasm."
-                    : "Running dye_optimize_json in local WebAssembly…"}
+                    : sourceTag === "unavailable"
+                      ? "No result for these settings; the engine's message is above."
+                      : "Running dye_optimize_json in local WebAssembly…"}
               </p>
             </aside>
           </div>
