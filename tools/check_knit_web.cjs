@@ -89,6 +89,13 @@ assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json cal
 assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
 assert(worker.includes("ftx.dye_optimize_json"), "worker missing dye_optimize_json call");
+assert(worker.includes("ftx.dye_export_json"), "worker missing dye_export_json call");
+assert(worker.includes("ftx.dye_swatch_json"), "worker missing dye_swatch_json call");
+assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransportModel selector");
+assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
+assert(html.includes('id="dyeExportKind"'), "web/knit.html missing dyeExportKind selector");
+assert(!page.includes("JSON.stringify(res.program"), "knit-page.js must download Rust-generated res.program_json, not JS JSON.stringify(res.program)");
+assert(!page.includes("JSON.stringify(res.uncertainty_receipt"), "knit-page.js must download Rust-generated res.uncertainty_receipt_json");
 assert(!/\bfetch\s*\(/.test(worker), "worker must not perform network fetch calls");
 assert(!/\bfetch\s*\(/.test(page), "page must not perform network fetch calls");
 assert(!page.includes(".innerHTML"), "knit-page.js must not inject SVG or table HTML via innerHTML");
@@ -148,6 +155,7 @@ elMap.pulloverSeamTolerance.value = "6";
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
 elMap.dyeMachine.value = "piezo-cmyk";
+elMap.dyeTransportModel.value = "gaussian_capillary";
 elMap.dyeAgeClass.value = "calibration_swatch_only";
 elMap.dyePreset.value = "horizon";
 elMap.dyeMode.value = "circular";
@@ -157,6 +165,9 @@ elMap.dyeWales.value = "6";
 elMap.dyeEps.value = "0.002";
 elMap.dyeSigma.value = "0.015";
 elMap.dyeWick.value = "1.5";
+elMap.dyeExportKind.value = "swatch";
+elMap.dyeExportMachine.value = "piezo-cmyk";
+elMap.dyeExportYarn.value = "cotton-120tex";
 const paretoTbody = new MockEl("tbody");
 
 const posted = [];
@@ -245,13 +256,17 @@ elMap.dyeWales.value = "4";
 elMap.runDye.handlers.click();
 elMap.runDye.handlers.click();
 assert.equal(posted.length, 2);
+const rawRustDyeProgram = '{\n  "name": "test",\n  "exact_float": 1.0000\n}\n';
+const rawRustDyeReceipt = '{\n  "schema": "ftx-dye-uncertainty/1",\n  "exact_float": 0.5000\n}\n';
 const [req1, req2] = posted;
+assert.deepEqual(JSON.parse(JSON.stringify(req2.payload.transport_model)), { model: "gaussian_capillary" });
 workerInstance.onmessage({
   data: {
     type: "result",
     kind: "dye",
     request: req2.request,
     result: {
+      stage1_transport_model: "gaussian_capillary",
       grid: [4, 4],
       delta_e00_p50: 1.2,
       delta_e00_p95: 2.3,
@@ -266,26 +281,32 @@ workerInstance.onmessage({
         { regime: "fiducial", feasible: false, refusal_reason: "sensor unavailable" },
       ],
       program: { name: "test" },
+      program_json: rawRustDyeProgram,
       uncertainty_receipt: {
         schema: "ftx-dye-uncertainty/1",
         four_claims: { color_fidelity_claimed: false },
         gating_flags: ["uncalibrated_optics"],
       },
+      uncertainty_receipt_json: rawRustDyeReceipt,
       controller_gcode: null,
       controller_export_refusal: { code: "material_process_hazard", message: "oven dwell below minimum" },
+      hardware_execution_authorized: false,
+      physical_dyeing_validated: false,
     },
   },
 });
 assert.match(elMap.dyePre.textContent, /Controller export refused \[material_process_hazard\]: oven dwell below minimum/);
+assert.match(elMap.dyeMetrics.textContent, /transport=gaussian_capillary/);
 assert.match(elMap.dyeMetrics.textContent, /color_fidelity_claimed=false/);
 assert.match(elMap.dyeMetrics.textContent, /uncalibrated_optics/);
 assert.equal(paretoTbody.children[0].children[4].textContent, "On frontier");
 assert.equal(paretoTbody.children[1].children[4].textContent, "Dominated by stripes");
 assert.equal(paretoTbody.children[2].children[4].textContent, "Unranked");
-assert(
-  elMap.dyeDownloads.children.some((a) => a.download === "dye_uncertainty_receipt.json"),
-  "dye result with uncertainty_receipt must render dye_uncertainty_receipt.json download link"
-);
+const dyeProgramLink = elMap.dyeDownloads.children.find((a) => a.download === "dye_program.json");
+const dyeReceiptLink = elMap.dyeDownloads.children.find((a) => a.download === "dye_uncertainty_receipt.json");
+assert(dyeProgramLink && dyeReceiptLink, "dye result must render dye_program.json and dye_uncertainty_receipt.json");
+assert.equal(await blobByUrl.get(dyeProgramLink.href).text(), rawRustDyeProgram, "dye_program.json must preserve exact Rust string");
+assert.equal(await blobByUrl.get(dyeReceiptLink.href).text(), rawRustDyeReceipt, "dye_uncertainty_receipt.json must preserve exact Rust string");
 assert.equal(activeUrls.size, 2);
 
 // Stale refusal for req1 must NOT overwrite req2's clean status or raise error banner.
@@ -294,6 +315,73 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.error.hidden, true, "stale refusal must be ignored");
 assert.equal(elMap.knitStatus.textContent, "Completed dye.");
+
+// Refusal on unsupported claim withdraws prior downloads; switching transport model sends lifted porous_yarn_pde.
+elMap.runDye.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: posted.at(-1).request,
+    result: {
+      grid: [4, 4],
+      delta_e00_p50: 1.0,
+      delta_e00_p95: 2.0,
+      gamut_floor_delta_e00: 0.3,
+      coherent_horizon_circular_stitches: 40,
+      coherent_horizon_flatbed_stitches: 35,
+      iterations: 4,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
+      pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      hardware_execution_authorized: true,
+      physical_dyeing_validated: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /unsupported dye claim/);
+assert.equal(elMap.dyeOut.hidden, true);
+assert.equal(elMap.dyeDownloads.children.length, 0);
+
+elMap.dyeTransportModel.value = "porous_yarn_pde";
+elMap.dyeTransportModel.handlers.change();
+assert.equal(elMap.dyeOut.hidden, true, "editing dye inputs must withdraw prior downloads");
+assert.equal(activeUrls.size, 0, "editing dye inputs must revoke prior dye blob URLs");
+elMap.runDye.handlers.click();
+const porousDyeReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(porousDyeReq.payload.transport_model)), { model: "porous_yarn_pde", n_steps: 6, total_time_s: 1.0 });
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: porousDyeReq.request,
+    result: {
+      stage1_transport_model: "lifted_fs_transport_porous_pde",
+      grid: [4, 4],
+      delta_e00_p50: 1.1,
+      delta_e00_p95: 2.1,
+      gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40,
+      coherent_horizon_flatbed_stitches: 35,
+      iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
+      pareto_regimes: [],
+      program: { name: "porous" },
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      schedule_csv: "s_m,v\n0,0.08\n",
+      controller_gcode: "G21\nM2\n",
+      cert: { hardware_execution_authorized: false },
+      cert_json: '{"hardware_execution_authorized":false}\n',
+      hardware_execution_authorized: false,
+      physical_dyeing_validated: false,
+    },
+  },
+});
+assert.match(elMap.dyeMetrics.textContent, /transport=lifted_fs_transport_porous_pde/);
+assert(elMap.dyeDownloads.children.some((a) => a.download === "dye_cert.json"));
+elMap.dyeTransportModel.value = "gaussian_capillary";
 
 // SVG sanitizer accepts safe SVG charts and refuses event handlers, foreignObject, and javascript: hrefs.
 elMap.runPanel.handlers.click();
@@ -367,7 +455,34 @@ assert.equal(flatbedReq.payload.regime, "regime1_b_circular_pooling");
 
 elMap.dyeRegime.value = "regime2_fiducial_synced";
 elMap.runDye.handlers.click();
-assert.equal(posted.at(-1).payload.regime, "regime2_fiducial_synced");
+const r2DyeReq = posted.at(-1);
+assert.equal(r2DyeReq.payload.regime, "regime2_fiducial_synced");
+assert.equal(elMap.dyeDownloads.children.length, 0, "starting a new dye optimization must withdraw prior downloads immediately");
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: r2DyeReq.request,
+    result: {
+      stage1_transport_model: "gaussian_capillary",
+      grid: [4, 4],
+      delta_e00_p50: 1.0,
+      delta_e00_p95: 2.0,
+      gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40,
+      coherent_horizon_flatbed_stitches: 35,
+      iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
+      pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false,
+      physical_dyeing_validated: false,
+    },
+  },
+});
+assert.equal(elMap.dyeDownloads.children.length, 2);
 
 // Kniterate retains useful Knitout and source identity without offering an unqualified .kc file.
 elMap.swatchCams.value = "5.0,7.0";
@@ -448,9 +563,30 @@ workerInstance.onmessage({
 assert.equal(elMap.swatchDownloads.children.length, 0);
 assert.match(elMap.error.textContent, /Rebuild and reload/);
 
-// Brother AYAB swatch offers swatch_ayab.png download alongside checklist.
+// Brother AYAB swatch refuses missing operator instructions/schedule and renders complete manual kit.
 elMap.swatchCams.value = "4.0,6.0";
 elMap.swatchMachine.value = "brother-kh930-ayab";
+elMap.runSwatch.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "swatch",
+    request: posted.at(-1).request,
+    result: {
+      knitout_text: ";!knitout-2\n",
+      machine_executable: false,
+      pattern_json: '{"name":"AYAB swatch"}\n',
+      ayab_png_base64: Buffer.from("\x89PNG\r\n\x1a\n", "binary").toString("base64"),
+      ayab_checklist: { schema: "ftx-ayab-checklist/1", automated_needle_selection: false },
+      chart_svg: "<svg></svg>",
+      cert: { hardware_execution_authorized: false },
+      qualification_template: {},
+    },
+  },
+});
+assert.equal(elMap.swatchDownloads.children.length, 0, "AYAB swatch without operator instructions must refuse");
+assert.match(elMap.error.textContent, /missing its operator instructions or pass schedule/);
+
 elMap.runSwatch.handlers.click();
 const swatchReq = posted.at(-1);
 workerInstance.onmessage({
@@ -463,7 +599,9 @@ workerInstance.onmessage({
       machine_executable: false,
       pattern_json: '{"name":"AYAB swatch"}\n',
       ayab_png_base64: Buffer.from("\x89PNG\r\n\x1a\n", "binary").toString("base64"),
-      ayab_checklist: { schema: "ftx-ayab-checklist/1" },
+      ayab_checklist: { schema: "ftx-ayab-checklist/1", automated_needle_selection: false },
+      ayab_instructions_text: "# Brother AYAB manual knitting instructions\n",
+      ayab_schedule_csv: "pass,direction,dial\n1,R->L,4.0\n",
       chart_svg: "<svg></svg>",
       cert: { hardware_execution_authorized: false },
       qualification_template: {},
@@ -473,6 +611,14 @@ workerInstance.onmessage({
 assert(
   elMap.swatchDownloads.children.some((a) => a.download === "swatch_ayab.png"),
   "Brother AYAB swatch must render swatch_ayab.png download link"
+);
+assert(
+  elMap.swatchDownloads.children.some((a) => a.download === "ayab_instructions.txt"),
+  "Brother AYAB swatch must render ayab_instructions.txt download link"
+);
+assert(
+  elMap.swatchDownloads.children.some((a) => a.download === "ayab_schedule.csv"),
+  "Brother AYAB swatch must render ayab_schedule.csv download link"
 );
 
 // Tier-B Stoll 12E swatch renders vendor_handoff_manifest.json download link.
@@ -931,6 +1077,7 @@ assert.equal(elMap.runPanel.disabled, true);
 assert.equal(elMap.runPullover.disabled, true);
 assert.equal(elMap.runExport.disabled, true);
 assert.equal(elMap.runDye.disabled, true);
+assert.equal(elMap.runDyeExport.disabled, true);
 assert.match(elMap.error.textContent, /WASM trap/);
 assert.equal(elMap.exportDownloads.children.length, 0);
 assert.equal(activeUrls.size, 0);
@@ -1106,6 +1253,111 @@ drapeWorker.onmessage({ data: { type: "result", kind: "drape", request: cancelle
 assert.equal(elMap.drapeDownloads.children.length, 0);
 workerInstance.onmessage({ data: { type: "ready" } });
 
+// Section 7: Exp-4 calibration swatch kit (dye_swatch) & saved dye program export (dye_export).
+const dyeArchiveBase64 = Buffer.from("PK\x05\x06" + "\0".repeat(20)).toString("base64");
+const rawCustomDyeMachine = '{\n  "id": "custom-piezo",\n  "oven_length_m": 1.200\n}\n';
+const rawDyeQual = '{\n  "id": "exp4-qual",\n  "washing_off_validated": true\n}\n';
+const dyeMatSha = "a".repeat(64);
+const dyeSwatchResult = {
+  machine: "custom-piezo",
+  program_json: rawRustDyeProgram,
+  qualification_template_json: '{\n  "evidence": "estimate"\n}\n',
+  cert_json: '{\n  "hardware_execution_authorized": false\n}\n',
+  hazards: { peak_dry_tension_n: 0.4, peak_wet_tension_n: 0.5 },
+  gcode_sha256: "b".repeat(64),
+  wearer_age_class: "calibration_swatch_only",
+  not_for_garment_wear: true,
+  zip_name: "exp4-dye-swatch.zip",
+  files: [{ name: "exp4_dye_program.json", bytes: rawRustDyeProgram.length, sha256: "c".repeat(64) }],
+  archive_base64: dyeArchiveBase64,
+  archive_sha256: "d".repeat(64),
+  hardware_execution_authorized: false,
+  physical_dyeing_validated: false,
+  fit_claimed: false,
+};
+const dyeExportResult = {
+  machine: "piezo-cmyk",
+  program_sha256: "e".repeat(64),
+  material_sha256: dyeMatSha,
+  program_json: rawRustDyeProgram,
+  uncertainty_receipt_json: rawRustDyeReceipt,
+  cert_json: '{\n  "hardware_execution_authorized": false\n}\n',
+  hazards: { peak_dry_tension_n: 0.4, peak_wet_tension_n: 0.5 },
+  gcode_sha256: "f".repeat(64),
+  not_for_garment_wear: false,
+  zip_name: "dye-export.zip",
+  files: [{ name: "dye_program.json", bytes: rawRustDyeProgram.length, sha256: "1".repeat(64) }],
+  archive_base64: dyeArchiveBase64,
+  archive_sha256: "2".repeat(64),
+  hardware_execution_authorized: false,
+  physical_dyeing_validated: false,
+  fit_claimed: false,
+};
+elMap.dyeExportKind.value = "swatch";
+elMap.dyeExportMachine.value = "piezo-cmyk";
+elMap.dyeExportMachineFile.files = [localFile(rawCustomDyeMachine)];
+elMap.dyeExportMachineFile.handlers.change();
+assert.equal(elMap.dyeExportMachine.disabled, true, "custom dye machine JSON must visually disable preset dropdown");
+elMap.dyeExportYarn.value = "cotton-120tex";
+elMap.dyeExportMaterialSha256.value = "";
+await elMap.runDyeExport.handlers.click();
+const dyeSwatchReq = posted.at(-1);
+assert.equal(dyeSwatchReq.type, "dye_swatch");
+assert.equal(dyeSwatchReq.payload.machine_json, rawCustomDyeMachine);
+assert.equal(dyeSwatchReq.payload.yarn_id, "cotton-120tex");
+assert.equal(elMap.cancelDyeExport.disabled, false);
+workerInstance.onmessage({ data: { type: "result", kind: "dye_export", request: dyeSwatchReq.request, result: dyeSwatchResult } });
+assert.equal(elMap.cancelDyeExport.disabled, true);
+assert.equal(elMap.dyeExportOut.hidden, false);
+assert(elMap.dyeExportDownloads.children.some((a) => a.download === "exp4-dye-swatch.zip"));
+assert(elMap.dyeExportDownloads.children.some((a) => a.download === "qualification_template.json"));
+const tplLink = elMap.dyeExportDownloads.children.find((a) => a.download === "qualification_template.json");
+assert.equal(await blobByUrl.get(tplLink.href).text(), dyeSwatchResult.qualification_template_json);
+
+// Saved dye program mode enforces independent 64-hex material_sha256 when qualification is supplied.
+elMap.dyeExportKind.value = "saved";
+elMap.dyeExportMachineFile.files = [];
+elMap.dyeExportKind.handlers.change();
+assert.equal(elMap.dyeExportOut.hidden, true, "switching dye export mode must withdraw prior archive");
+assert.equal(elMap.dyeExportMachine.disabled, false);
+elMap.dyeExportProgram.files = [localFile(rawRustDyeProgram)];
+elMap.dyeExportQualification.files = [localFile(rawDyeQual)];
+elMap.dyeExportReceipt.files = [localFile(rawRustDyeReceipt)];
+elMap.dyeExportMaterialSha256.value = "";
+const beforeMissingDyeMat = posted.length;
+await elMap.runDyeExport.handlers.click();
+assert.equal(posted.length, beforeMissingDyeMat, "dye qualification without material_sha256 must refuse before worker");
+assert.match(elMap.error.textContent, /64-character source material SHA-256/);
+
+elMap.dyeExportMaterialSha256.value = dyeMatSha;
+await elMap.runDyeExport.handlers.click();
+const dyeExportReq = posted.at(-1);
+assert.equal(dyeExportReq.type, "dye_export");
+assert.equal(dyeExportReq.payload.program_json, rawRustDyeProgram);
+assert.equal(dyeExportReq.payload.qualification_json, rawDyeQual);
+assert.equal(dyeExportReq.payload.uncertainty_receipt_json, rawRustDyeReceipt);
+assert.equal(dyeExportReq.payload.material_sha256, dyeMatSha);
+workerInstance.onmessage({ data: { type: "result", kind: "dye_export", request: dyeExportReq.request, result: dyeExportResult } });
+assert.equal(elMap.dyeExportOut.hidden, false);
+assert(elMap.dyeExportDownloads.children.some((a) => a.download === "dye-export.zip"));
+assert(elMap.dyeExportDownloads.children.some((a) => a.download === "dye_uncertainty_receipt.json"));
+windowHandlers.pagehide();
+assert.equal(activeUrls.size, 0, "pagehide must revoke Section 7 dye export URLs");
+assert.equal(elMap.dyeExportOut.hidden, true);
+
+// Oversized dye source refuses before reading .text(); unsafe claim refuses render.
+const beforeDyeOversize = oversizedReadCount;
+elMap.dyeExportProgram.files = [oversizedFile(4 * 1024 * 1024 + 1)];
+await elMap.runDyeExport.handlers.click();
+assert.equal(oversizedReadCount, beforeDyeOversize, "oversized dye file must not be read");
+elMap.dyeExportProgram.files = [localFile(rawRustDyeProgram)];
+await elMap.runDyeExport.handlers.click();
+workerInstance.onmessage({
+  data: { type: "result", kind: "dye_export", request: posted.at(-1).request, result: { ...dyeExportResult, physical_dyeing_validated: true } },
+});
+assert.match(elMap.error.textContent, /unsupported dye export claim/);
+assert.equal(elMap.dyeExportOut.hidden, true);
+
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
   .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-28.1";', "")
@@ -1113,6 +1365,8 @@ const workerSource = worker
 let forwardedRequest;
 let forwardedModel;
 let forwardedPullover;
+let forwardedDyeExport;
+let forwardedDyeSwatch;
 const workerApi = {
   wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-28.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
@@ -1122,6 +1376,14 @@ const workerApi = {
     return JSON.stringify({ ok: true, result: pulloverResult });
   },
   dye_optimize_json: () => '{"ok":true,"result":{}}',
+  dye_export_json: (raw) => {
+    forwardedDyeExport = JSON.parse(raw);
+    return JSON.stringify({ ok: true, result: dyeExportResult });
+  },
+  dye_swatch_json: (raw) => {
+    forwardedDyeSwatch = JSON.parse(raw);
+    return JSON.stringify({ ok: true, result: dyeSwatchResult });
+  },
   knit_export_json: (raw) => {
     forwardedRequest = JSON.parse(raw);
     return JSON.stringify({ ok: true, result: exportResult });
@@ -1157,6 +1419,16 @@ await loadedWorker.scope.self.onmessage({ data: pulloverReq });
 assert.equal(forwardedPullover.qualification_json, rawPulloverQual);
 assert.equal(loadedWorker.messages.at(-1).kind, "pullover");
 assert.equal(loadedWorker.messages.at(-1).result.seam_count, 10);
+await loadedWorker.scope.self.onmessage({ data: dyeSwatchReq });
+assert.equal(forwardedDyeSwatch.machine_json, rawCustomDyeMachine);
+assert.equal(loadedWorker.messages.at(-1).kind, "dye_export");
+assert.equal(loadedWorker.messages.at(-1).result.zip_name, "exp4-dye-swatch.zip");
+await loadedWorker.scope.self.onmessage({ data: dyeExportReq });
+assert.equal(forwardedDyeExport.program_json, rawRustDyeProgram);
+assert.equal(forwardedDyeExport.qualification_json, rawDyeQual);
+assert.equal(forwardedDyeExport.uncertainty_receipt_json, rawRustDyeReceipt);
+assert.equal(loadedWorker.messages.at(-1).kind, "dye_export");
+assert.equal(loadedWorker.messages.at(-1).result.zip_name, "dye-export.zip");
 await loadedWorker.scope.self.onmessage({ data: firstExport });
 assert.deepEqual(forwardedRequest, JSON.parse(JSON.stringify(firstExport.payload)));
 assert.equal(forwardedRequest.pattern_json, rawPattern);
@@ -1190,7 +1462,7 @@ const missingExportWorker = await loadWorker({ ...workerApi, knit_export_json: u
 assert.equal(missingExportWorker.messages[0].type, "loadError", "old bundle without saved-document export must refuse readiness");
 await missingExportWorker.scope.self.onmessage({ data: firstExport });
 assert.equal(missingExportWorker.messages.at(-1).type, "error");
-for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json"]) {
+for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json", "dye_export_json", "dye_swatch_json"]) {
   const missing = await loadWorker({ ...workerApi, [binding]: undefined });
   assert.equal(missing.messages[0].type, "loadError", `old bundle without ${binding} must refuse readiness`);
 }

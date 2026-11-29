@@ -9,12 +9,15 @@ const cancelExportBtn = document.getElementById("cancelExport");
 const runDrapeBtn = document.getElementById("runDrape");
 const cancelDrapeBtn = document.getElementById("cancelDrape");
 const runDyeBtn = document.getElementById("runDye");
+const runDyeExportBtn = document.getElementById("runDyeExport");
+const cancelDyeExportBtn = document.getElementById("cancelDyeExport");
 
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0 };
 const pendingDrapeRequests = new Set();
+const pendingDyeExportRequests = new Set();
 const targetByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
 const MAX_EXPORT_INPUT_BYTES = 4 * 1024 * 1024;
@@ -109,6 +112,54 @@ function clearDrapeResult() {
 function invalidateDrape() {
   latestRequestByKind.drape = ++reqId;
   clearDrapeResult();
+}
+
+function clearSwatchResult() {
+  clearDownloads(document.getElementById("swatchDownloads"));
+  document.getElementById("swatchSvgBox").replaceChildren();
+  document.getElementById("swatchPre").textContent = "";
+  document.getElementById("swatchOut").hidden = true;
+}
+
+function invalidateSwatch() {
+  latestRequestByKind.swatch = ++reqId;
+  clearSwatchResult();
+}
+
+function clearDyeResult() {
+  clearDownloads(document.getElementById("dyeDownloads"));
+  document.getElementById("dyeOut").hidden = true;
+  document.getElementById("dyeMetrics").textContent = "";
+  document.getElementById("dyePre").textContent = "";
+  const tbody = document.querySelector("#dyeParetoTable tbody");
+  if (tbody) tbody.textContent = "";
+}
+
+function invalidateDye() {
+  latestRequestByKind.dye = ++reqId;
+  targetByRequest.clear();
+  clearDyeResult();
+}
+
+function clearDyeExportResult() {
+  cancelDyeExportBtn.disabled = pendingDyeExportRequests.size === 0;
+  clearDownloads(document.getElementById("dyeExportDownloads"));
+  document.getElementById("dyeExportOut").hidden = true;
+  document.getElementById("dyeExportSummary").textContent = "";
+  document.getElementById("dyeExportPre").textContent = "";
+}
+
+function invalidateDyeExport() {
+  latestRequestByKind.dye_export = ++reqId;
+  clearDyeExportResult();
+}
+
+function selectDyeExportMode() {
+  const kind = document.getElementById("dyeExportKind").value || "swatch";
+  const customMachine = Boolean(document.getElementById("dyeExportMachineFile").files[0]);
+  document.getElementById("dyeExportSwatchInputs").hidden = kind !== "swatch";
+  document.getElementById("dyeExportSavedInputs").hidden = kind !== "saved";
+  document.getElementById("dyeExportMachine").disabled = customMachine;
 }
 
 function selectExportMode() {
@@ -499,9 +550,27 @@ function renderDrape(res) {
 }
 
 function renderDye(res, targetPixels, targetW, targetH) {
+  clearDyeResult();
+  if (res.hardware_execution_authorized !== false || res.physical_dyeing_validated !== false) {
+    throw new Error("The engine returned an unsupported dye claim. Rebuild and reload the current WASM bundle.");
+  }
+  if (typeof res.program_json !== "string" || !res.program_json.trim()) {
+    throw new Error("This engine omitted the Rust-generated dye program JSON. Rebuild and reload the current WASM bundle.");
+  }
+  if ((res.uncertainty_receipt || res.uncertainty_receipt_json) &&
+      (typeof res.uncertainty_receipt_json !== "string" || !res.uncertainty_receipt_json.trim())) {
+    throw new Error("This engine omitted the Rust-generated dye uncertainty receipt JSON. Rebuild and reload the current WASM bundle.");
+  }
+  if ((res.cert || res.controller_gcode || res.cert_json) &&
+      (typeof res.cert_json !== "string" || !res.cert_json.trim())) {
+    throw new Error("This engine omitted the Rust-generated dye certificate JSON. Rebuild and reload the current WASM bundle.");
+  }
   const out = document.getElementById("dyeOut");
   const [courses, wales] = res.grid;
   const receipt = res.uncertainty_receipt;
+  const transportTag = typeof res.stage1_transport_model === "string" && res.stage1_transport_model
+    ? `transport=${res.stage1_transport_model} · `
+    : "";
   const receiptSuffix = receipt
     ? ` · color_fidelity_claimed=${Boolean(receipt.four_claims?.color_fidelity_claimed)}` +
       (Array.isArray(receipt.gating_flags) && receipt.gating_flags.length
@@ -509,7 +578,7 @@ function renderDye(res, targetPixels, targetW, targetH) {
         : "")
     : "";
   document.getElementById("dyeMetrics").textContent =
-    `CIEDE2000 p50=${res.delta_e00_p50.toFixed(2)}, p95=${res.delta_e00_p95.toFixed(2)} · gamut floor=${res.gamut_floor_delta_e00.toFixed(2)} · ` +
+    `${transportTag}CIEDE2000 p50=${res.delta_e00_p50.toFixed(2)}, p95=${res.delta_e00_p95.toFixed(2)} · gamut floor=${res.gamut_floor_delta_e00.toFixed(2)} · ` +
     `coherent horizon: circular=${res.coherent_horizon_circular_stitches} st / flatbed=${res.coherent_horizon_flatbed_stitches} st · ` +
     `iterations=${res.iterations}${receiptSuffix}`;
 
@@ -556,14 +625,13 @@ function renderDye(res, targetPixels, targetW, targetH) {
   }
 
   const dl = document.getElementById("dyeDownloads");
-  clearDownloads(dl);
-  makeDownload(dl, "dye_program.json", JSON.stringify(res.program, null, 2), "application/json");
-  if (res.uncertainty_receipt) {
-    makeDownload(dl, "dye_uncertainty_receipt.json", JSON.stringify(res.uncertainty_receipt, null, 2), "application/json");
+  makeDownload(dl, "dye_program.json", res.program_json, "application/json");
+  if (typeof res.uncertainty_receipt_json === "string") {
+    makeDownload(dl, "dye_uncertainty_receipt.json", res.uncertainty_receipt_json, "application/json");
   }
   if (res.schedule_csv) makeDownload(dl, "dye_schedule.csv", res.schedule_csv, "text/csv");
   if (res.controller_gcode) makeDownload(dl, "dye_controller.gcode", res.controller_gcode, "text/plain");
-  if (res.cert) makeDownload(dl, "dye_cert.json", JSON.stringify(res.cert, null, 2), "application/json");
+  if (typeof res.cert_json === "string") makeDownload(dl, "dye_cert.json", res.cert_json, "application/json");
 
   document.getElementById("dyePre").textContent = res.controller_gcode
     ? `=== Schedule CSV ===\n${res.schedule_csv}\n\n=== G-Code ===\n${res.controller_gcode}`
@@ -573,13 +641,61 @@ function renderDye(res, targetPixels, targetW, targetH) {
   out.hidden = false;
 }
 
+function renderDyeExport(res) {
+  clearDyeExportResult();
+  for (const flag of ["hardware_execution_authorized", "physical_dyeing_validated", "fit_claimed"]) {
+    if (res[flag] !== false) {
+      throw new Error("The engine returned an unsupported dye export claim. Rebuild and reload the current WASM bundle.");
+    }
+  }
+  if (res.zip_name !== "exp4-dye-swatch.zip" && res.zip_name !== "dye-export.zip") {
+    throw new Error("The engine returned an unrecognized dye archive name.");
+  }
+  if (typeof res.archive_base64 !== "string" || !res.archive_base64 || !Array.isArray(res.files) ||
+      typeof res.program_json !== "string" || !res.program_json.trim() ||
+      typeof res.cert_json !== "string" || !res.cert_json.trim()) {
+    throw new Error("The engine returned an incomplete dye artifact archive.");
+  }
+  const isSwatch = res.zip_name === "exp4-dye-swatch.zip";
+  if (isSwatch && (res.not_for_garment_wear !== true ||
+      typeof res.qualification_template_json !== "string" || !res.qualification_template_json.trim())) {
+    throw new Error("The Exp-4 swatch kit is missing its calibration-only flag or unmeasured qualification template.");
+  }
+  const archive = decodeBase64Bytes(res.archive_base64);
+  if (archive.length < 22) throw new Error("The engine returned an incomplete dye ZIP archive.");
+  const dl = document.getElementById("dyeExportDownloads");
+  makeDownload(dl, res.zip_name, archive, "application/zip");
+  makeDownload(dl, isSwatch ? "exp4_dye_program.json" : "dye_program.json", res.program_json, "application/json");
+  makeDownload(dl, isSwatch ? "exp4_cert.json" : "dye_cert.json", res.cert_json, "application/json");
+  if (typeof res.qualification_template_json === "string") {
+    makeDownload(dl, "qualification_template.json", res.qualification_template_json, "application/json");
+  }
+  if (typeof res.uncertainty_receipt_json === "string") {
+    makeDownload(dl, "dye_uncertainty_receipt.json", res.uncertainty_receipt_json, "application/json");
+  }
+  document.getElementById("dyeExportSummary").textContent =
+    `${res.machine} · ${res.zip_name} · ${res.files.length} files · not_for_garment_wear=${Boolean(res.not_for_garment_wear)} · G-code SHA-256 ${String(res.gcode_sha256 || "").slice(0, 12)}… · hardware execution authorized: false · physical dyeing validated: false · fit claimed: false`;
+  document.getElementById("dyeExportPre").textContent =
+    `ZIP SHA-256: ${res.archive_sha256}\n\n=== Files (uncompressed bytes and SHA-256) ===\n` +
+    res.files.map((file) => `${file.name}\n  ${file.bytes} bytes · ${file.sha256}`).join("\n") +
+    "\n\n=== Physical Hazard Report ===\n" +
+    JSON.stringify(res.hazards || null, null, 2) +
+    "\n\n=== Sealed Dye Certificate ===\n" +
+    res.cert_json;
+  document.getElementById("dyeExportOut").hidden = false;
+}
+
 function failEngine(message) {
   engineReady = false;
   pendingDrapeRequests.clear();
+  pendingDyeExportRequests.clear();
+  invalidateSwatch();
   invalidatePanel();
   invalidatePullover();
   invalidateExport();
   invalidateDrape();
+  invalidateDye();
+  invalidateDyeExport();
   statusEl.textContent = "Engine unavailable.";
   runSwatchBtn.disabled = true;
   runPanelBtn.disabled = true;
@@ -587,6 +703,8 @@ function failEngine(message) {
   runExportBtn.disabled = true;
   runDrapeBtn.disabled = true;
   runDyeBtn.disabled = true;
+  runDyeExportBtn.disabled = true;
+  cancelDyeExportBtn.disabled = true;
   showError(message);
 }
 
@@ -616,6 +734,10 @@ function startWorker() {
       pendingDrapeRequests.delete(msg.request);
       cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
     }
+    if (msg.kind === "dye_export" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingDyeExportRequests.delete(msg.request);
+      cancelDyeExportBtn.disabled = pendingDyeExportRequests.size === 0;
+    }
     if (msg.type === "ready") {
       engineReady = true;
       statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
@@ -625,22 +747,29 @@ function startWorker() {
       runExportBtn.disabled = false;
       runDrapeBtn.disabled = false;
       runDyeBtn.disabled = false;
+      runDyeExportBtn.disabled = false;
     } else if (msg.type === "loadError") {
       failEngine(msg.message);
     } else if (msg.type === "refusal") {
       targetByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
+      if (msg.kind === "swatch") clearSwatchResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "drape") clearDrapeResult();
+      if (msg.kind === "dye") clearDyeResult();
+      if (msg.kind === "dye_export") clearDyeExportResult();
       statusEl.textContent = `Refused (${msg.code}).`;
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
       targetByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
+      if (msg.kind === "swatch") clearSwatchResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "drape") clearDrapeResult();
+      if (msg.kind === "dye") clearDyeResult();
+      if (msg.kind === "dye_export") clearDyeExportResult();
       statusEl.textContent = "Error.";
       showError(msg.message);
     } else if (msg.type === "result") {
@@ -656,10 +785,14 @@ function startWorker() {
         else if (msg.kind === "export") renderExport(msg.result);
         else if (msg.kind === "drape") renderDrape(msg.result);
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h);
+        else if (msg.kind === "dye_export") renderDyeExport(msg.result);
       } catch (err) {
+        if (msg.kind === "swatch") clearSwatchResult();
         if (msg.kind === "export") clearExportResult();
         if (msg.kind === "pullover") clearPulloverResult();
         if (msg.kind === "drape") clearDrapeResult();
+        if (msg.kind === "dye") clearDyeResult();
+        if (msg.kind === "dye_export") clearDyeExportResult();
         statusEl.textContent = "Render refused.";
         showError(String(err?.message || err));
       }
@@ -669,6 +802,7 @@ function startWorker() {
 
 runSwatchBtn.addEventListener("click", () => {
   clearError();
+  invalidateSwatch();
   let needles;
   let coursesPerZone;
   let cams;
@@ -689,8 +823,7 @@ runSwatchBtn.addEventListener("click", () => {
     return;
   }
   const materialSha256 = document.getElementById("swatchMaterialSha256").value.trim();
-  const request = ++reqId;
-  latestRequestByKind.swatch = request;
+  const request = latestRequestByKind.swatch;
   statusEl.textContent = "Generating verified calibration swatch kit…";
   worker.postMessage({
     type: "swatch",
@@ -705,6 +838,12 @@ runSwatchBtn.addEventListener("click", () => {
     },
   });
 });
+
+for (const id of ["swatchMachine", "swatchYarn", "swatchMaterialSha256", "swatchNeedles", "swatchCourses", "swatchCams"]) {
+  const control = document.getElementById(id);
+  control.addEventListener("input", invalidateSwatch);
+  control.addEventListener("change", invalidateSwatch);
+}
 
 runPanelBtn.addEventListener("click", async () => {
   clearError();
@@ -1062,15 +1201,19 @@ for (const id of [
 
 function cancelCurrentWork() {
   pendingDrapeRequests.clear();
+  pendingDyeExportRequests.clear();
   invalidateExport();
   invalidatePullover();
   invalidateDrape();
+  invalidateDyeExport();
   for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
   targetByRequest.clear();
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn]) button.disabled = true;
+  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn]) {
+    button.disabled = true;
+  }
   clearError();
   statusEl.textContent = "Cancelled. Restarting the local engine…";
   startWorker();
@@ -1078,6 +1221,7 @@ function cancelCurrentWork() {
 
 cancelExportBtn.addEventListener("click", cancelCurrentWork);
 cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
+cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
 
 runDrapeBtn.addEventListener("click", async () => {
   clearError();
@@ -1170,11 +1314,13 @@ document.getElementById("drapeView").addEventListener("input", drawDrapeMesh);
 
 runDyeBtn.addEventListener("click", () => {
   clearError();
+  invalidateDye();
   let courses;
   let wales;
   let driftEps;
   let driftSigma;
   let wickMm;
+  let transportModel;
   try {
     courses = parseIntRange("dyeCourses", "Grid Courses", 2, 40);
     wales = parseIntRange("dyeWales", "Grid Wales", 2, 40);
@@ -1183,6 +1329,14 @@ runDyeBtn.addEventListener("click", () => {
     wickMm = parseFiniteInput("dyeWick", "Wicking σ (mm)");
     if (driftSigma < 0 || wickMm < 0) {
       throw new Error("Brownian σ_η and wicking σ (mm) cannot be negative.");
+    }
+    const transportChoice = document.getElementById("dyeTransportModel").value || "gaussian_capillary";
+    if (transportChoice === "gaussian_capillary") {
+      transportModel = { model: "gaussian_capillary" };
+    } else if (transportChoice === "porous_yarn_pde") {
+      transportModel = { model: "porous_yarn_pde", n_steps: 6, total_time_s: 1.0 };
+    } else {
+      throw new Error("Choose a supported Stage-1 transport model.");
     }
   } catch (err) {
     statusEl.textContent = "Invalid input.";
@@ -1198,8 +1352,7 @@ runDyeBtn.addEventListener("click", () => {
       : "regime1_b_circular_pooling")
     : selectedRegime;
   const pixels = buildPresetPixels(preset, wales, courses);
-  const request = ++reqId;
-  latestRequestByKind.dye = request;
+  const request = latestRequestByKind.dye;
   targetByRequest.set(request, { pixels, w: wales, h: courses });
   statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
   worker.postMessage({
@@ -1218,23 +1371,159 @@ runDyeBtn.addEventListener("click", () => {
       drift_sigma_eta: driftSigma,
       wick_mm: wickMm,
       max_iters: 18,
+      transport_model: transportModel,
     },
   });
 });
 
+for (const id of [
+  "dyeMachine",
+  "dyeTransportModel",
+  "dyeAgeClass",
+  "dyePreset",
+  "dyeMode",
+  "dyeRegime",
+  "dyeCourses",
+  "dyeWales",
+  "dyeEps",
+  "dyeSigma",
+  "dyeWick",
+]) {
+  const input = document.getElementById(id);
+  const changed = () => {
+    invalidateDye();
+    clearError();
+    statusEl.textContent = engineReady
+      ? "Dye optimizer inputs changed. Optimize again for current downloads."
+      : "Waiting for the local engine…";
+  };
+  input.addEventListener("input", changed);
+  input.addEventListener("change", changed);
+}
+
+runDyeExportBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateDyeExport();
+  const request = latestRequestByKind.dye_export;
+  let dispatched = false;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const kind = document.getElementById("dyeExportKind").value || "swatch";
+    if (!["swatch", "saved"].includes(kind)) throw new Error("Choose a supported dye artifact mode.");
+    const machine = document.getElementById("dyeExportMachine").value;
+    const machineFile = document.getElementById("dyeExportMachineFile").files[0];
+    const materialSha256 = document.getElementById("dyeExportMaterialSha256").value.trim();
+    const created = document.getElementById("dyeExportCreated").value;
+    if (materialSha256 && !/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
+      throw new Error("Source Material SHA-256 must contain exactly 64 hexadecimal characters.");
+    }
+    const sources = {};
+    if (machineFile) sources.machine_json = machineFile;
+    let yarnId;
+    if (kind === "swatch") {
+      yarnId = document.getElementById("dyeExportYarn").value.trim();
+      if (!yarnId) throw new Error("Yarn ID is required for the Exp-4 calibration swatch kit.");
+    } else {
+      const programFile = document.getElementById("dyeExportProgram").files[0];
+      if (!programFile) throw new Error("Choose a saved dye program JSON file.");
+      sources.program_json = programFile;
+      const qualFile = document.getElementById("dyeExportQualification").files[0];
+      if (qualFile) {
+        if (!materialSha256) {
+          throw new Error("An Exp-4 dye qualification requires an independently entered 64-character source material SHA-256.");
+        }
+        sources.qualification_json = qualFile;
+      }
+      const receiptFile = document.getElementById("dyeExportReceipt").files[0];
+      if (receiptFile) sources.uncertainty_receipt_json = receiptFile;
+    }
+    const files = Object.values(sources);
+    if (files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) ||
+        files.reduce((total, file) => total + file.size, 0) > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("Dye source files must each be nonempty and together fit the 4 MiB budget.");
+    }
+    pendingDyeExportRequests.add(request);
+    cancelDyeExportBtn.disabled = false;
+    statusEl.textContent = kind === "swatch"
+      ? "Reading custom dye rig file (if any) and building Exp-4 swatch kit…"
+      : "Reading local dye program and evidence files…";
+    const texts = Object.fromEntries(await Promise.all(
+      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+    ));
+    if (request !== latestRequestByKind.dye_export || !engineReady) return;
+    const payload = kind === "swatch"
+      ? {
+        machine,
+        ...texts,
+        yarn_id: yarnId,
+        ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
+        ...(created ? { created } : {}),
+      }
+      : {
+        machine,
+        ...texts,
+        ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
+        ...(created ? { created } : {}),
+      };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("The encoded dye export request exceeds the 4 MiB budget.");
+    }
+    statusEl.textContent = kind === "swatch"
+      ? "Generating verified Exp-4 bleed calibration swatch ZIP…"
+      : "Verifying saved dye program hazards, read-back, and building ZIP…";
+    worker.postMessage({
+      type: kind === "swatch" ? "dye_swatch" : "dye_export",
+      request,
+      payload,
+    });
+    dispatched = true;
+  } catch (err) {
+    if (request !== latestRequestByKind.dye_export) return;
+    clearDyeExportResult();
+    statusEl.textContent = "Dye export refused.";
+    showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingDyeExportRequests.delete(request);
+    cancelDyeExportBtn.disabled = pendingDyeExportRequests.size === 0;
+  }
+});
+
+for (const id of [
+  "dyeExportKind",
+  "dyeExportMachine",
+  "dyeExportMachineFile",
+  "dyeExportYarn",
+  "dyeExportProgram",
+  "dyeExportQualification",
+  "dyeExportReceipt",
+  "dyeExportMaterialSha256",
+  "dyeExportCreated",
+]) {
+  const input = document.getElementById(id);
+  const changed = () => {
+    invalidateDyeExport();
+    selectDyeExportMode();
+    clearError();
+    statusEl.textContent = engineReady
+      ? "Dye export inputs changed. Verify again to build current downloads."
+      : "Waiting for the local engine…";
+  };
+  input.addEventListener("input", changed);
+  input.addEventListener("change", changed);
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("pagehide", () => {
+    invalidateSwatch();
+    invalidatePanel();
     invalidatePullover();
     invalidateExport();
     invalidateDrape();
-    for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
-    targetByRequest.clear();
-    for (const id of ["swatchDownloads", "panelDownloads", "dyeDownloads"]) {
-      const el = document.getElementById(id);
-      if (el) clearDownloads(el);
-    }
+    invalidateDye();
+    invalidateDyeExport();
   });
 }
 
 selectExportMode();
+selectDyeExportMode();
 startWorker();
