@@ -190,15 +190,9 @@ fn resolve_material(
     let domain = ftx_pattern::material_calibration::fitted_domain(record.material())?;
     let mechanics = record.mechanics_for_contacts(options.self_contact.is_some())?;
     let tensor = record.bending_response()?;
-    if record
+    let retained_liquid = record
         .material()
-        .retained_liquid_mass(record.allows_estimates())?
-        .is_some()
-    {
-        return Err(invalid(
-            "retained-liquid mechanics are not admitted for this knit surface pathway",
-        ));
-    }
+        .retained_liquid_mass(record.allows_estimates())?;
     if options.stick_slip.is_some() || options.self_stick_slip.is_some() {
         return Err(invalid(
             "uniform stick-slip overrides cannot replace the selected material's friction evidence",
@@ -248,6 +242,7 @@ fn resolve_material(
     let mut evidence = compiled.evidence();
     for key in [
         "areal_density",
+        "retained_liquid_areal_density",
         "thickness",
         "bending_rigidity",
         "friction_skin",
@@ -256,12 +251,15 @@ fn resolve_material(
         if key == "friction_self" && effective.self_contact.is_none() {
             continue;
         }
+        if key == "retained_liquid_areal_density" && retained_liquid.is_none() {
+            continue;
+        }
         if let Some(quantity) = record.material().properties.get(key) {
             evidence = combine_evidence(evidence, quantity.evidence);
         }
     }
     evidence = with_tensor_evidence(record, evidence, tensor);
-    let report = json!({
+    let mut report = json!({
         "basis":"characterized_record", "record":record, "record_sha256":record.sha256(),
         "mechanics":mechanics, "knit_law_sha256":compiled.fingerprint(), "evidence":evidence,
         "knit_response":compiled, "body_offset_m":effective.contact.thickness,
@@ -274,6 +272,14 @@ fn resolve_material(
         "not_simulated":["yarn-resolved RVE audit","pore optics","snagging and laddering","physical garment fit"],
         "fit_claimed":false,
     });
+    if let Some(mass) = retained_liquid {
+        report["retained_liquid_mass"] = json!({
+            "model":ftx_pattern::material_mass::RETAINED_LIQUID_MODEL,
+            "mass":mass,
+            "basis":"source-qualified fixed co-moving liquid on dry textile reference area; conserved through preparation and draping",
+            "not_simulated":["liquid exchange/drainage/evaporation","liquid relative momentum","unqualified wet mechanical changes","liquid thermal storage/transport"]
+        });
+    }
     Ok(KnitMaterialInputs {
         law,
         domain,

@@ -141,7 +141,7 @@ fn source_sleeves_reach_native_and_portable_drapes_on_their_selected_arms() {
                 "--fabric",
                 "fabric.json",
                 "--sew",
-                "1",
+                "3",
                 "--drape",
                 "3",
                 "--time-step-s",
@@ -163,7 +163,7 @@ fn source_sleeves_reach_native_and_portable_drapes_on_their_selected_arms() {
             "pattern_json":pattern_text, "material_json":material_text,
             "measurements_json":measurements_text, "body_fit_json":fit_text,
             "arm_abduction_deg":arm_deg,
-            "settings":{"sew_steps":1,"drape_steps":3,"step_s":0.000001,"self_contact":true},
+            "settings":{"sew_steps":3,"drape_steps":3,"step_s":0.000001,"self_contact":true},
         });
         let portable: Value = serde_json::from_str(
             &ftx_wasm::knit_drape::knit_drape_json(&request.to_string(), &bytes).unwrap(),
@@ -212,12 +212,47 @@ fn source_sleeves_reach_native_and_portable_drapes_on_their_selected_arms() {
 
 #[test]
 fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
+    source_knit_drape_matches_native(material());
+}
+
+#[test]
+fn fixed_liquid_knit_drape_matches_native_geometry_laws_and_receipt() {
+    let mut selected = material();
+    let record = &mut selected["record"];
+    record["structure"]["mechanical_mass_model"] =
+        json!(ftx_pattern::material_mass::RETAINED_LIQUID_MODEL);
+    for quantity in record["properties"].as_object_mut().unwrap().values_mut() {
+        quantity["conditions"]["specimen_id"] = json!("synthetic-knit-coupon");
+        quantity["conditions"]["conditioning"] = json!("synthetic closed wet state");
+        quantity["conditions"]["retained_liquid_kg_m2"] = json!("0.1");
+    }
+    for component in ["membrane", "bending"] {
+        let conditions = &mut record["knit_response"][component]["conditions"];
+        conditions["specimen_id"] = json!("synthetic-knit-coupon");
+        conditions["conditioning"] = json!("synthetic closed wet state");
+        conditions["retained_liquid_kg_m2"] = json!("0.1");
+    }
+    let dry = &mut record["properties"]["areal_density"];
+    dry["conditions"]["reference_area_basis"] = json!("dry_textile_reference_area");
+    dry["conditions"]["mass_basis"] = json!("dry_textile_excluding_retained_liquid");
+    let mut liquid = dry.clone();
+    liquid["value"] = json!(0.1);
+    liquid["method"] = json!("Independent synthetic retained liquid; no measured wet-knit claim");
+    liquid["conditions"]["mass_basis"] = json!("additional_retained_liquid");
+    liquid["conditions"]["retention_basis"] = json!("closed_co_moving_no_exchange");
+    liquid["conditions"]["qualification"] =
+        json!("Synthetic fixed co-moving liquid retained on reference area");
+    record["properties"]["retained_liquid_areal_density"] = liquid;
+    source_knit_drape_matches_native(selected);
+}
+
+fn source_knit_drape_matches_native(selected: Value) {
     let dir = setup();
     let bytes = model_bytes_with_rig(true);
     std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
     let model_hash = sha256_hex(&bytes);
     let pattern_text = pattern();
-    let material_text = source_text(&material());
+    let material_text = source_text(&selected);
     let measurements_text = source_text(&json!({"wearer":{"stature_mm":1111.0}}));
     let fit_text = source_text(&receipt(&model_hash));
     for (name, text) in [
@@ -229,7 +264,7 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
     }
     std::fs::write(
         dir.join("fabric.json"),
-        source_text(&json!({"material":material()})),
+        source_text(&json!({"material":&selected})),
     )
     .unwrap();
     let native = std::process::Command::new(env!("CARGO_BIN_EXE_ftx"))
@@ -282,6 +317,25 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
     .unwrap();
     let portable: Value = serde_json::from_str(&portable_text).unwrap();
     let report = &portable["report"];
+    if selected["record"]["structure"]
+        .get("mechanical_mass_model")
+        .is_some()
+    {
+        assert_eq!(
+            report["material"]["retained_liquid_mass"]["mass"]["retained_liquid_kg_m2"],
+            0.1
+        );
+        assert!(
+            (report["material"]["mechanics"]["areal_kg_m2"]
+                .as_f64()
+                .unwrap()
+                - 0.3)
+                .abs()
+                < 1e-15
+        );
+    } else {
+        assert!(report["material"].get("retained_liquid_mass").is_none());
+    }
     for key in [
         "gating",
         "settled",
@@ -424,7 +478,7 @@ fn accepted_source_knit_drape_matches_native_geometry_laws_and_receipt() {
         RefusalCode::BudgetExceeded
     );
     rejected = request;
-    let mut unauthorized = material();
+    let mut unauthorized = selected;
     unauthorized["allow_estimates"] = json!(false);
     rejected["material_json"] = json!(source_text(&unauthorized));
     let refusal = ftx_wasm::knit_drape::knit_drape_json(&rejected.to_string(), &[]).unwrap_err();

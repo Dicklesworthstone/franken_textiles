@@ -521,7 +521,12 @@ gravity, implicit inertia, casing loads and prescribed body motion retain that c
 Timed clamped strips use the same consumer and report the separate source densities. Accessory
 mass remains additive once. Dry thermal/vapor and changing-water histories cannot silently reuse
 the wet state. No variable mass, liquid slip or unmeasured wet constitutive change is inferred.
-Tests: `attached_mass`; source contract: `docs/attached-mass.md`.
+The same mass authority admits source-qualified coupled knit membrane, asymmetric bending and
+hysteresis in both sewn panels and source-loop `KnitDoc` drapes. Every active law and contact
+observation must qualify the exact retained loading and conditioning. KnitDoc reports preserve
+dry/liquid/total source densities and the weakest active evidence; unselected liquid observations
+leave dry behavior unchanged. Tests: `attached_mass`, `coupled_knit_materials`, `knit_doc_drape` and
+native/portable `accepted_body_workflow::knit_draping`; source contract: `docs/attached-mass.md`.
 
 **Evaporating liquid inertia** (`liquid_mass`, bounded `ftx-vc2.3` slice). An independent
 `ftx-evaporating-liquid-mechanics/1` qualification binds the complete material/interface report

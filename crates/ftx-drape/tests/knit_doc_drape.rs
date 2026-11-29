@@ -61,6 +61,38 @@ fn flat_material(with_history: bool) -> ResolvedMaterial {
     selected_material(selection)
 }
 
+fn wet_material_selection() -> Value {
+    let mut selection = material_selection();
+    let record = &mut selection["record"];
+    record["structure"]["mechanical_mass_model"] =
+        json!(ftx_pattern::material_mass::RETAINED_LIQUID_MODEL);
+    let conditions = json!({
+        "specimen":"synthetic-knit-coupon", "specimen_id":"synthetic-knit-coupon",
+        "conditioning":"synthetic closed wet state", "retained_liquid_kg_m2":"0.1"
+    });
+    for quantity in record["properties"].as_object_mut().unwrap().values_mut() {
+        quantity["conditions"] = conditions.clone();
+    }
+    for component in ["membrane", "bending", "hysteresis"] {
+        record["knit_response"][component]["conditions"] = conditions.clone();
+    }
+    record["knit_response"]["bending"]["parameters"]["kappa0"] = json!([0.0, 0.0, 0.0]);
+    let dry = &mut record["properties"]["areal_density"];
+    dry["bounds"] = json!([0.19, 0.21]);
+    dry["conditions"]["reference_area_basis"] = json!("dry_textile_reference_area");
+    dry["conditions"]["mass_basis"] = json!("dry_textile_excluding_retained_liquid");
+    let mut liquid = dry.clone();
+    liquid["value"] = json!(0.1);
+    liquid["bounds"] = json!([0.09, 0.11]);
+    liquid["method"] = json!("Independent synthetic retained liquid; no measured wet-knit claim");
+    liquid["conditions"]["mass_basis"] = json!("additional_retained_liquid");
+    liquid["conditions"]["retention_basis"] = json!("closed_co_moving_no_exchange");
+    liquid["conditions"]["qualification"] =
+        json!("Synthetic fixed co-moving liquid retained on reference area");
+    record["properties"]["retained_liquid_areal_density"] = liquid;
+    selection
+}
+
 fn gauge(profile: &MachineProfile) -> GaugeSpec {
     GaugeSpec {
         wales_per_100mm: 20.0,
@@ -294,6 +326,125 @@ fn actual_panel_uses_source_mass_contacts_and_all_requested_intervals() {
 }
 
 #[test]
+fn fixed_liquid_knit_doc_retains_source_mass_history_and_exact_replay() {
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    let mut dry_options = preparation(flat_material(true));
+    dry_options.drape_opts.sew_steps = 3;
+    dry_options.drape_opts.drape_steps = 3;
+    dry_options.drape_opts.step = 0.0001;
+    let dry = drape_knit_doc(&doc, &body, &dry_options).unwrap();
+    assert!(dry.material_report.get("retained_liquid_mass").is_none());
+
+    let wet_material = selected_material(wet_material_selection());
+    let wet_options = KnitDrapeOptions {
+        material: wet_material.clone(),
+        ..dry_options
+    };
+    let wet = drape_knit_doc(&doc, &body, &wet_options).unwrap();
+    assert_eq!(dry.triangles, wet.triangles);
+    assert_eq!(dry.frames[0], wet.frames[0]);
+    assert_ne!(dry.solver.x, wet.solver.x);
+    for (&dry_mass, &wet_mass) in dry.solver.model.mass.iter().zip(&wet.solver.model.mass) {
+        assert!((wet_mass - 1.5 * dry_mass).abs() < 1e-17);
+    }
+    let reference_area = wet
+        .solver
+        .model
+        .membranes
+        .iter()
+        .map(|e| e.area)
+        .sum::<f64>();
+    let total_mass = wet.solver.model.mass.iter().sum::<f64>();
+    assert!((total_mass - 0.3 * reference_area).abs() < 1e-16);
+    assert_eq!(wet.material_report["total_mass_kg"], total_mass);
+    let mass = &wet.material_report["retained_liquid_mass"]["mass"];
+    assert_eq!(mass["dry_textile_kg_m2"], 0.2);
+    assert_eq!(mass["retained_liquid_kg_m2"], 0.1);
+    assert_eq!(mass["reported_total_bounds_kg_m2"], json!([0.28, 0.32]));
+    let history = wet.solver.knit_hysteresis_report().unwrap().unwrap();
+    assert_eq!(history["accepted_steps"], 6);
+    assert!(
+        wet_material
+            .thermal_resistance()
+            .unwrap_err()
+            .message
+            .contains("fixed retained-liquid")
+    );
+
+    // Replay through the original frozen selection, not a reconstructed effective density.
+    let frozen = json!(wet_material.frozen_selection());
+    assert_eq!(frozen["record"], wet.material_report["record"]["authored"]);
+    let replay_options = KnitDrapeOptions {
+        material: selected_material(frozen),
+        ..wet_options
+    };
+    let replay = drape_knit_doc(&doc, &body, &replay_options).unwrap();
+    assert_eq!(wet.material_report, replay.material_report);
+    assert_eq!(wet.frames, replay.frames);
+    assert_eq!(wet.solver.model.mass, replay.solver.model.mass);
+    assert_eq!(
+        history,
+        replay.solver.knit_hysteresis_report().unwrap().unwrap()
+    );
+}
+
+#[test]
+fn fixed_liquid_knit_doc_requires_every_wet_law_and_retains_weaker_mass_evidence() {
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    for component in ["membrane", "bending", "hysteresis"] {
+        let mut selected = wet_material_selection();
+        selected["record"]["knit_response"][component]["conditions"]["retained_liquid_kg_m2"] =
+            json!("0");
+        let refusal =
+            drape_knit_doc(&doc, &body, &preparation(selected_material(selected))).unwrap_err();
+        assert!(
+            refusal.message.contains("wet mechanics"),
+            "{component}: {refusal:?}"
+        );
+    }
+
+    // Synthetic source grades isolate the evidence aggregation rule. Estimated liquid may
+    // not inherit stronger dry mechanical evidence; this is not a real measured specimen.
+    let mut selected = wet_material_selection();
+    for (key, quantity) in selected["record"]["properties"].as_object_mut().unwrap() {
+        if key != "retained_liquid_areal_density" {
+            quantity["evidence"] = json!("measured");
+        }
+    }
+    for component in ["membrane", "bending", "hysteresis"] {
+        selected["record"]["knit_response"][component]["evidence"] = json!("measured");
+    }
+    let result = drape_knit_doc(
+        &doc,
+        &body,
+        &preparation(selected_material(selected.clone())),
+    )
+    .unwrap();
+    assert_eq!(result.material_report["evidence"], "estimate");
+    assert_eq!(result.assessment.receipt.evidence, Evidence::Estimate);
+    selected["record"]["structure"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mechanical_mass_model");
+    let unselected =
+        drape_knit_doc(&doc, &body, &preparation(selected_material(selected))).unwrap();
+    assert!(
+        unselected
+            .material_report
+            .get("retained_liquid_mass")
+            .is_none()
+    );
+    assert_eq!(unselected.material_report["evidence"], "measured");
+    assert_eq!(unselected.material_report["mechanics"]["areal_kg_m2"], 0.2);
+}
+
+#[test]
 fn source_placement_keeps_narrow_tall_extent_and_requires_actual_frame() {
     let doc = panel(35.0, 80.0, 0);
     let (vertices, triangles) = cylinder(0.008, 0.055);
@@ -493,8 +644,8 @@ fn source_sleeves_follow_each_actual_posed_wrist_without_resizing_or_axis_guessi
         has_hood_or_neck_drawstring: false,
     };
     let mut options = preparation(flat_material(false));
-    options.drape_opts.sew_steps = 2;
-    options.drape_opts.drape_steps = 1;
+    options.drape_opts.sew_steps = 3;
+    options.drape_opts.drape_steps = 3;
     for (side, part, expected) in [
         ("left", "arm_L", KnitSurfacePlacement::LeftSleeve),
         ("right", "arm_R", KnitSurfacePlacement::RightSleeve),
@@ -545,7 +696,7 @@ fn source_sleeves_follow_each_actual_posed_wrist_without_resizing_or_axis_guessi
             assert_eq!(result.surface.course_growth_upward, proximal);
             assert_eq!(result.surface.vertices.len(), doc.stitches.len());
             assert_eq!(result.surface.boundary_loops.len(), 2);
-            assert_eq!(result.steps_run, 3);
+            assert_eq!(result.steps_run, 6);
             assert_eq!(
                 result.surface.pattern_sha256,
                 doc.canonical_sha256().unwrap()

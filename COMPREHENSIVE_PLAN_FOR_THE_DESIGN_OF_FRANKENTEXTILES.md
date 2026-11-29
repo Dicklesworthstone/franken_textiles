@@ -6354,6 +6354,20 @@ still requires its pinned-Anny full-frame replay and original flat-design checks
 software changes nor their synthetic fixtures establish measured garment fit or a runtime speedup.
 The parent `ftx-jnqs` remains open.
 
+### 25.232 Retain source-qualified liquid mass in coupled knit garments
+
+The existing fixed co-moving liquid authority now reaches coupled knit laws in ordinary sewn panels
+and source-loop KnitDoc garments. Dry substrate and separately qualified liquid contribute once to
+reference-area mass, gravity and inertia; weld ownership, knit history and material contact remain
+the same authorities. Every active knit law must qualify the exact wet specimen, conditioning and
+loading. Native and portable KnitDoc outputs retain the separate densities, source bounds and
+weakest active evidence, while unselected liquid observations preserve dry behavior.
+
+This completes a missing integration of `ftx-vc2.2`, with independent weight/inertia, source-refusal,
+history and replay regressions. Fixed mass does not infer wet material laws, changing water inventory,
+thermal transport or empirical garment fit. The broader measured-material and wet-garment gates
+remain open.
+
 ## Appendix A. Sources
 
 - Brégier et al., "Human Mesh Modeling for Anny Body", arXiv 2511.03589 (2025); github.com/naver/anny.

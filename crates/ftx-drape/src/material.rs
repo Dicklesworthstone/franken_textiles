@@ -391,11 +391,6 @@ fn resolve_uniform(pattern: &Pattern, options: &DrapeOptions) -> Result<Material
         .as_ref()
         .map(KnitMaterial::from_compiled)
         .transpose()?;
-    if knit.is_some() && retained_liquid.is_some() {
-        return Err(invalid(
-            "retained-liquid mechanical binding is not implemented for coupled knit shell materials",
-        ));
-    }
     let relaxation = record.membrane_relaxation()?;
     let membrane_plasticity = record.membrane_plasticity()?;
     let plasticity = record.bending_plasticity()?;
