@@ -478,14 +478,21 @@ export default function DyeRegimesLab() {
           <div className="dr-details-grid">
             <section aria-label="Five-regime Pareto frontier">
               <h2>Five-regime Pareto scorecard (Flatbed 12×12)</h2>
+              <p style={{ margin: "0 0 12px", fontSize: 13.5, lineHeight: 1.58, color: "#3d4a4e" }}>
+                Placement error compares the target&apos;s own colours with themselves after each regime&apos;s drift,
+                wicking blur or carrier palette. It assumes every colour can be dyed exactly, so it leaves out the dye
+                gamut and is not comparable with the solved p95 ΔE00 above, which includes the{" "}
+                {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(2) : "—"} gamut floor.
+                Complexity is the engine&apos;s estimated hardware and operating complexity (1 = simplest).
+              </p>
               <div className="dr-table-wrap">
                 <table className="dr-table">
                   <thead>
                     <tr>
                       <th>Regime</th>
                       <th>Feasible</th>
-                      <th>Est. p95 ΔE00</th>
-                      <th>Rank</th>
+                      <th>Placement p95 ΔE00</th>
+                      <th>Complexity</th>
                       <th>Physical rationale / refusal</th>
                     </tr>
                   </thead>
