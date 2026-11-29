@@ -94,16 +94,20 @@ function startWorker() {
       pending = null;
       if(!hasSheet) sheetSource = { source_sha256: msg.report.source_sha256, options: traceOptions };
       hasSheet = true;
-      show(msg);
-      controls();
       if (applyExhibitEdits) {
+        // The studio sample's unedited trace is replaced at once by its edited review. Showing it would only
+        // start image loads that apply's clearResults() revokes mid-flight (ERR_FILE_NOT_FOUND on every load).
         applyExhibitEdits = false;
         $("names").value = JSON.stringify({ pieces: {
           p1: { id: "back", name: "Back" }, p2: { id: "front", name: "Right front" }, p3: { id: "sleeve", name: "Sleeve" }
         } }, null, 2);
         $("targets").value = JSON.stringify([{ reference: "back/e2", target_mm: 180 }], null, 2);
+        controls();
         $("apply").click();
+        return;
       }
+      show(msg);
+      controls();
     }
   };
   worker.onerror = (event) => {
