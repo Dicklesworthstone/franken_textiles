@@ -370,6 +370,8 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
         knit_shape_json: () => '{"ok":true,"result":{}}',
         knit_body_json: () => '{"ok":true,"result":{}}',
         knit_drape_json: () => '{"ok":true,"result":{}}',
+        knit_shell_json: () => '{"ok":true,"result":{}}',
+        knit_anny_shell_json: () => '{"ok":true,"result":{}}',
         dye_optimize_json: () => '{"ok":true,"result":{}}',
         dye_export_json: () => '{"ok":true,"result":{}}',
         dye_swatch_json: () => '{"ok":true,"result":{}}',

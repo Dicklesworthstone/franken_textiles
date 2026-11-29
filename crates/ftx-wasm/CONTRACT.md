@@ -1,5 +1,19 @@
 # ftx-wasm
 
+**Browser anatomical ease shells.** `knit_shell::knit_shell_json` (explicit source anatomy JSON)
+and `knit_shell::knit_anny_shell_json` (accepted Anny body report + exact model bytes + region,
+ease, pose, and skinning choices) are wired into `web/knit-worker.js`, `web/knit.html` Section 8,
+and `web/knit-page.js`. Inputs stay bounded to 16 MiB per JSON document and 512 MiB for the Anny
+model, with 32 MiB serialized `EaseShellMesh` and 48 MiB browser envelope caps. Browser responses
+return exact Rust-generated `shell_json` (never re-serialized through JavaScript numbers),
+`shell_sha256`, `source_body_sha256`, vertex/triangle/ring summaries, and explicit
+`hardware_execution_authorized: false`, `physical_knitting_validated: false`, and
+`fit_claimed: false` flags. Users can download `shell.json` or hand that exact string directly
+into Section 4 (`knit_shape_json`); selecting a manual `#exportShell` file overrides the handoff,
+and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw downloads and any
+active handoff. These geometric offset shells do not establish cloth clearance, knitting
+qualification, or wearer fit.
+
 **Replayable dye artifacts.** `knit::dye_export_json` verifies saved programs through the native
 dye exporter, including source/machine/qualification/receipt binding, wearer gates, hazards and
 independent CSV/G-code read-back. A supplied qualification requires an independently selected

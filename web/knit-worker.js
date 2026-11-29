@@ -17,6 +17,8 @@ const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-2
       typeof ftx.knit_body_json !== "function" ||
       typeof ftx.knit_drape_json !== "function" ||
       typeof ftx.knit_pullover_json !== "function" ||
+      typeof ftx.knit_shell_json !== "function" ||
+      typeof ftx.knit_anny_shell_json !== "function" ||
       typeof ftx.dye_optimize_json !== "function" ||
       typeof ftx.dye_export_json !== "function" ||
       typeof ftx.dye_swatch_json !== "function") {
@@ -33,7 +35,9 @@ self.onmessage = async ({ data: msg }) => {
     ? "export"
     : msg.type === "dye_swatch"
       ? "dye_export"
-      : msg.type;
+      : msg.type === "shell_explicit" || msg.type === "shell_anny"
+        ? "shell"
+        : msg.type;
   try {
     await ready;
     if (loadFailure) throw loadFailure;
@@ -52,6 +56,14 @@ self.onmessage = async ({ data: msg }) => {
       raw = ftx.knit_drape_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
     } else if (msg.type === "pullover") {
       raw = ftx.knit_pullover_json(JSON.stringify(msg.payload));
+    } else if (msg.type === "shell_explicit") {
+      raw = ftx.knit_shell_json(String(msg.source_json ?? ""));
+    } else if (msg.type === "shell_anny") {
+      raw = ftx.knit_anny_shell_json(
+        msg.model_bytes || new Uint8Array(),
+        String(msg.accepted_report_json ?? ""),
+        JSON.stringify(msg.payload),
+      );
     } else if (msg.type === "dye") {
       raw = ftx.dye_optimize_json(JSON.stringify(msg.payload));
     } else if (msg.type === "dye_export") {

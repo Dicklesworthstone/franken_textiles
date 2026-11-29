@@ -287,12 +287,16 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <button id="cancelExport" type="button" disabled>Cancel current work</button>
   </div>
   <div id="exportShapeInputs" hidden>
-    <p>Choose the <code>shell.json</code> from anatomical extraction, explicit shaping choices, and your relaxed gauge. This route supports one sleeve or tube with two openings. Full upper-body branching is refused; use the measured pullover route for a branched garment.</p>
+    <p>Choose a local <code>shell.json</code> file or extract one in Section 8 below, then supply explicit shaping choices and your relaxed gauge. This route supports one sleeve or tube with two openings. Full upper-body branching is refused; use the measured pullover route for a branched garment.</p>
     <div class="row">
       <label>3D Shell JSON <input id="exportShell" type="file" accept=".json,application/json"></label>
       <label>Shaping Choices JSON <input id="exportShapeConfig" type="file" accept=".json,application/json"></label>
       <label>Relaxed Gauge JSON <input id="exportShapeGauge" type="file" accept=".json,application/json"></label>
     </div>
+    <p id="exportShellHandoff" hidden>
+      <span id="exportShellHandoffText"></span>
+      <button id="clearShellHandoff" type="button">Clear handed-off shell</button>
+    </p>
   </div>
   <div id="exportMeasuredInputs" hidden>
     <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Set <code>garment: "beanie"</code> to use head circumference, a ribbed brim and a shaped crown with permanent sewn finishing. Set <code>garment: "trousers"</code> to use waist, hip, thigh and ankle girths with signed ease, two leg carriers, and explicit leg, crotch-to-hip and hip-to-waist lengths. This bounded design joins two connected legs, then narrows through hip and waist stations; it uses symmetric legs. The default pullover uses chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
@@ -513,6 +517,84 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <p id="dyeExportSummary"></p>
     <div id="dyeExportDownloads" class="downloads"></div>
     <pre id="dyeExportPre"></pre>
+  </div>
+</section>
+
+<section id="shellSection">
+  <h2>8. Extract 3D Anatomical Ease Shell</h2>
+  <p>Extract a source-bound, uncapped 3D <code>EaseShellMesh</code> (<code>shell.json</code>) from an accepted Anny body model and report—reposed with explicit wearing ease and skinning—or from an explicit closed source-anatomy JSON. Every extracted <code>shell.json</code> crosses JavaScript as an exact Rust-generated string and can be downloaded or handed directly into Section 4 shaping. This geometric offset surface does not establish cloth clearance, knitting qualification, or wearer fit.</p>
+  <div class="row">
+    <label>Anatomy Source
+      <select id="shellKind">
+        <option value="anny">Accepted Anny Body Model → Ease Shell</option>
+        <option value="explicit">Explicit Source Anatomy JSON → Ease Shell</option>
+      </select>
+    </label>
+    <button id="runShell" class="primary" type="button" disabled>Extract 3D Ease Shell</button>
+    <button id="cancelShell" type="button" disabled>Cancel current work</button>
+  </div>
+  <div id="shellAnnyInputs">
+    <div class="row">
+      <label>Accepted Body Report JSON (required)
+        <input id="shellBodyFit" type="file" accept=".json,application/json">
+      </label>
+      <label>Matching Body Model (required, &le; 512 MiB)
+        <input id="shellModel" type="file">
+      </label>
+      <label>Target Region
+        <select id="shellRegion">
+          <option value="left_sleeve">Left Sleeve (shoulder to wrist · 2 openings)</option>
+          <option value="right_sleeve">Right Sleeve (shoulder to wrist · 2 openings)</option>
+          <option value="torso">Torso Cylinder (waist to neck · open armholes)</option>
+          <option value="full_upper_body">Full Upper Body (waist, neck, both wrists)</option>
+          <option value="full_lower_body">Full Lower Body (waist and both ankles)</option>
+        </select>
+      </label>
+      <label>Body Pose
+        <select id="shellPose">
+          <option value="drape">Drape (standing)</option>
+          <option value="rest">Rest</option>
+          <option value="arms-up">Arms Up</option>
+          <option value="seated">Seated</option>
+          <option value="squat">Squat</option>
+        </select>
+      </label>
+      <label>Skinning Mode
+        <select id="shellSkinning">
+          <option value="lbs">Linear Blend Skinning (LBS, default)</option>
+          <option value="dqs">Dual-Quaternion Skinning (DQS)</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label>Torso Radial Ease (mm)
+        <input id="shellTorsoEase" type="number" step="0.5" value="12">
+      </label>
+      <label>Limb Radial Ease (mm)
+        <input id="shellLimbEase" type="number" step="0.5" value="8">
+      </label>
+      <label>Min Clearance Bound (mm)
+        <input id="shellMinClearance" type="number" min="0" step="0.5" value="2">
+      </label>
+      <label><input id="shellAllowNegativeEase" type="checkbox"> Allow negative wearing ease (stretched rib/fit)</label>
+    </div>
+  </div>
+  <div id="shellExplicitInputs" hidden>
+    <div class="row">
+      <label>Explicit Anatomical Source JSON (required, &le; 16 MiB)
+        <input id="shellSourceFile" type="file" accept=".json,application/json">
+      </label>
+    </div>
+  </div>
+  <p>JSON inputs are limited to 16 MiB each and the Anny body model to 512 MiB. Accepted reports and source geometry pass unchanged to the local Rust engine.</p>
+  <div id="shellOut" hidden>
+    <h3>Extracted Anatomical Ease Shell</h3>
+    <p id="shellSummary"></p>
+    <div class="row">
+      <div id="shellDownloads" class="downloads"></div>
+      <button id="useExtractedShellBtn" type="button" disabled>Send shell.json to Section 4 Shaping</button>
+    </div>
+    <pre id="shellPre"></pre>
   </div>
 </section>
 

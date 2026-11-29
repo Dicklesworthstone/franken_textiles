@@ -88,12 +88,28 @@ assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json c
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
 assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
+assert(worker.includes("ftx.knit_shell_json"), "worker missing knit_shell_json call");
+assert(worker.includes("ftx.knit_anny_shell_json"), "worker missing knit_anny_shell_json call");
 assert(worker.includes("ftx.dye_optimize_json"), "worker missing dye_optimize_json call");
 assert(worker.includes("ftx.dye_export_json"), "worker missing dye_export_json call");
 assert(worker.includes("ftx.dye_swatch_json"), "worker missing dye_swatch_json call");
 assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransportModel selector");
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes('id="dyeExportKind"'), "web/knit.html missing dyeExportKind selector");
+assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
+for (const [selectId, allowed] of [
+  ["shellRegion", new Set(["left_sleeve", "right_sleeve", "torso", "full_upper_body", "full_lower_body"])],
+  ["shellPose", new Set(["drape", "rest", "arms-up", "seated", "squat"])],
+  ["shellSkinning", new Set(["lbs", "dqs"])],
+]) {
+  const m = html.match(new RegExp(`<select id="${selectId}">([\\s\\S]*?)</select>`));
+  assert(m, `web/knit.html missing <select id="${selectId}">`);
+  const values = [...m[1].matchAll(/<option value="([^"]+)"/g)].map((o) => o[1]);
+  assert(values.length >= 2, `<select id="${selectId}"> must declare >= 2 options`);
+  for (const v of values) {
+    assert(allowed.has(v), `<select id="${selectId}"> has invalid Rust serde option "${v}"`);
+  }
+}
 assert(!page.includes("JSON.stringify(res.program"), "knit-page.js must download Rust-generated res.program_json, not JS JSON.stringify(res.program)");
 assert(!page.includes("JSON.stringify(res.uncertainty_receipt"), "knit-page.js must download Rust-generated res.uncertainty_receipt_json");
 assert(!/\bfetch\s*\(/.test(worker), "worker must not perform network fetch calls");
@@ -168,6 +184,14 @@ elMap.dyeWick.value = "1.5";
 elMap.dyeExportKind.value = "swatch";
 elMap.dyeExportMachine.value = "piezo-cmyk";
 elMap.dyeExportYarn.value = "cotton-120tex";
+elMap.shellKind.value = "anny";
+elMap.shellRegion.value = "left_sleeve";
+elMap.shellPose.value = "drape";
+elMap.shellSkinning.value = "lbs";
+elMap.shellTorsoEase.value = "12";
+elMap.shellLimbEase.value = "8";
+elMap.shellMinClearance.value = "2";
+elMap.shellAllowNegativeEase.checked = false;
 const paretoTbody = new MockEl("tbody");
 
 const posted = [];
@@ -1078,6 +1102,8 @@ assert.equal(elMap.runPullover.disabled, true);
 assert.equal(elMap.runExport.disabled, true);
 assert.equal(elMap.runDye.disabled, true);
 assert.equal(elMap.runDyeExport.disabled, true);
+assert.equal(elMap.runShell.disabled, true);
+assert.equal(elMap.cancelShell.disabled, true);
 assert.match(elMap.error.textContent, /WASM trap/);
 assert.equal(elMap.exportDownloads.children.length, 0);
 assert.equal(activeUrls.size, 0);
@@ -1390,6 +1416,181 @@ workerInstance.onmessage({
 assert.match(elMap.error.textContent, /unsupported dye export claim/);
 assert.equal(elMap.dyeExportOut.hidden, true);
 
+// Section 8: Anatomical ease shell extraction (Anny accepted body & explicit anatomy) + Section 4 handoff.
+const rawExtractedShell = '{"vertices_m":[[0,0,0.2],[0.1,0,0.2],[0,0.1,0.2],[0,0,0.8],[0.1,0,0.8],[0,0.1,0.8]],"triangles":[[0,1,3]],"boundary_rings":[{"name":"left_wrist","is_start":true,"vertices":[0,1,2],"perimeter_m":0.1600000000000001},{"name":"left_armhole","is_start":false,"vertices":[3,4,5],"perimeter_m":0.3200000000000001}],"source_body_sha256":"' + "7".repeat(64) + '"}';
+const extractedShellSha = "8".repeat(64);
+const shellResult = {
+  shell_json: rawExtractedShell,
+  shell_sha256: extractedShellSha,
+  source_body_sha256: "7".repeat(64),
+  vertices: 6,
+  triangles: 1,
+  boundary_rings: [
+    { name: "left_wrist", is_start: true, vertices: 3, perimeter_m: 0.16 },
+    { name: "left_armhole", is_start: false, vertices: 3, perimeter_m: 0.32 },
+  ],
+  hardware_execution_authorized: false,
+  physical_knitting_validated: false,
+  fit_claimed: false,
+};
+elMap.shellKind.value = "anny";
+elMap.shellKind.handlers.change();
+assert.equal(elMap.shellAnnyInputs.hidden, false);
+assert.equal(elMap.shellExplicitInputs.hidden, true);
+const beforeMissingShellInputs = posted.length;
+await elMap.runShell.handlers.click();
+assert.equal(posted.length, beforeMissingShellInputs, "missing body report must refuse before worker");
+assert.match(elMap.error.textContent, /accepted body report JSON/);
+elMap.shellBodyFit.files = [localFile(rawBodyFit)];
+await elMap.runShell.handlers.click();
+assert.equal(posted.length, beforeMissingShellInputs, "missing Anny model must refuse before worker");
+assert.match(elMap.error.textContent, /matching Anny body model/);
+
+// Negative ease without opt-in and oversized files must refuse before reading any bytes.
+const beforeShellOversize = oversizedReadCount;
+elMap.shellBodyFit.files = [oversizedFile(16 * 1024 * 1024 + 1)];
+elMap.shellModel.files = [oversizedFile(128)];
+await elMap.runShell.handlers.click();
+assert.equal(oversizedReadCount, beforeShellOversize, "oversized body report must not be read");
+assert.match(elMap.error.textContent, /no larger than 16 MiB/);
+elMap.shellBodyFit.files = [oversizedFile(128)];
+elMap.shellModel.files = [oversizedFile(512 * 1024 * 1024 + 1)];
+await elMap.runShell.handlers.click();
+assert.equal(oversizedReadCount, beforeShellOversize, "oversized Anny model must not be read");
+assert.match(elMap.error.textContent, /no larger than 512 MiB/);
+elMap.shellModel.files = [oversizedFile(128)];
+elMap.shellLimbEase.value = "-2";
+elMap.shellAllowNegativeEase.checked = false;
+await elMap.runShell.handlers.click();
+assert.equal(oversizedReadCount, beforeShellOversize, "negative ease without opt-in must refuse before reading files");
+assert.match(elMap.error.textContent, /Allow negative wearing ease/);
+
+// Valid Anny extraction with explicit DQS, arms-up pose, and negative-ease opt-in.
+elMap.shellBodyFit.files = [localFile(rawBodyFit)];
+elMap.shellModel.files = [new Blob([new Uint8Array([9, 8, 7, 6])])];
+elMap.shellRegion.value = "left_sleeve";
+elMap.shellPose.value = "arms-up";
+elMap.shellSkinning.value = "dqs";
+elMap.shellTorsoEase.value = "12";
+elMap.shellLimbEase.value = "-2";
+elMap.shellMinClearance.value = "2";
+elMap.shellAllowNegativeEase.checked = true;
+await elMap.runShell.handlers.click();
+const shellAnnyReq = posted.at(-1);
+assert.equal(shellAnnyReq.type, "shell_anny");
+assert.equal(shellAnnyReq.accepted_report_json, rawBodyFit);
+assert.deepEqual(Array.from(shellAnnyReq.model_bytes), [9, 8, 7, 6]);
+assert.deepEqual(JSON.parse(JSON.stringify(shellAnnyReq.payload)), {
+  region: "left_sleeve",
+  ease: { torso_radial_mm: 12, limb_radial_mm: -2, min_clearance_mm: 2, allow_negative_ease: true },
+  pose: "arms-up",
+  skinning: "dqs",
+});
+assert.equal(elMap.cancelShell.disabled, false);
+workerInstance.onmessage({ data: { type: "result", kind: "shell", request: shellAnnyReq.request, result: shellResult } });
+assert.equal(elMap.cancelShell.disabled, true);
+assert.equal(elMap.shellOut.hidden, false);
+assert.equal(elMap.useExtractedShellBtn.disabled, false);
+assert.match(elMap.shellSummary.textContent, /6 vertices · 1 triangles · 2 openings/);
+assert.match(elMap.shellSummary.textContent, /fit claimed: false/);
+const shellJsonLink = elMap.shellDownloads.children.find((a) => a.download === "shell.json");
+assert(shellJsonLink, "Section 8 must render exact shell.json download");
+assert.equal(await blobByUrl.get(shellJsonLink.href).text(), rawExtractedShell, "downloaded shell.json must preserve exact Rust string");
+assert(elMap.shellDownloads.children.some((a) => a.download === "shell_summary.json"));
+
+// One-click handoff to Section 4 overrides any stale manual #exportShell file and passes exact Rust shell_json.
+elMap.exportShell.files = [localFile('{"stale_manual_shell":true}')];
+elMap.exportShapeConfig.files = [localFile('{"name":"sleeve-from-s8"}')];
+elMap.exportShapeGauge.files = [localFile('{"wales_per_100mm":20}')];
+elMap.useExtractedShellBtn.handlers.click();
+assert.equal(elMap.exportKind.value, "shape");
+assert.equal(elMap.exportShapeInputs.hidden, false);
+assert.equal(elMap.exportShellHandoff.hidden, false);
+assert.match(elMap.exportShellHandoffText.textContent, new RegExp(extractedShellSha.slice(0, 12)));
+await elMap.runExport.handlers.click();
+const handedOffShapeReq = posted.at(-1);
+assert.equal(handedOffShapeReq.type, "shape");
+assert.equal(handedOffShapeReq.payload.shell_json, rawExtractedShell, "Section 4 must use the exact handed-off Rust shell_json");
+replyExport(handedOffShapeReq.request);
+assert.equal(elMap.exportDownloads.children.length, 1);
+
+// Selecting a manual #exportShell file immediately clears the Section 8 handoff and uses the manual file.
+const manualOverrideShell = '{"manual_override":true}\n';
+elMap.exportShell.files = [localFile(manualOverrideShell)];
+elMap.exportShell.handlers.change();
+assert.equal(elMap.exportShellHandoff.hidden, true, "manual #exportShell selection must clear Section 8 handoff");
+await elMap.runExport.handlers.click();
+assert.equal(posted.at(-1).payload.shell_json, manualOverrideShell);
+
+// Re-handoff then explicit Clear button withdraws handoff and stale Section 4 output.
+elMap.useExtractedShellBtn.handlers.click();
+assert.equal(elMap.exportShellHandoff.hidden, false);
+elMap.clearShellHandoff.handlers.click();
+assert.equal(elMap.exportShellHandoff.hidden, true);
+
+// Re-handoff then editing a Section 8 input withdraws Section 8 downloads, clears handoff, AND withdraws Section 4 output.
+elMap.useExtractedShellBtn.handlers.click();
+await elMap.runExport.handlers.click();
+replyExport(posted.at(-1).request);
+assert.equal(elMap.exportOut.hidden, false);
+elMap.shellTorsoEase.value = "14";
+elMap.shellTorsoEase.handlers.input();
+assert.equal(elMap.shellOut.hidden, true, "editing Section 8 inputs must withdraw Section 8 downloads");
+assert.equal(elMap.useExtractedShellBtn.disabled, true);
+assert.equal(elMap.exportShellHandoff.hidden, true, "editing Section 8 inputs must clear Section 4 handoff");
+assert.equal(elMap.exportOut.hidden, true, "withdrawing handed-off shell must also withdraw dependent Section 4 output");
+
+// Explicit source anatomy mode forwards untouched raw JSON to shell_explicit.
+const rawExplicitAnatomy = ' {\n  "vertices_m": [[0,0,0]],\n  "exact": 1.0000000000000001\n}\n';
+elMap.shellKind.value = "explicit";
+elMap.shellKind.handlers.change();
+assert.equal(elMap.shellAnnyInputs.hidden, true);
+assert.equal(elMap.shellExplicitInputs.hidden, false);
+elMap.shellSourceFile.files = [localFile(rawExplicitAnatomy)];
+await elMap.runShell.handlers.click();
+const shellExplicitReq = posted.at(-1);
+assert.equal(shellExplicitReq.type, "shell_explicit");
+assert.equal(shellExplicitReq.source_json, rawExplicitAnatomy);
+workerInstance.onmessage({ data: { type: "result", kind: "shell", request: shellExplicitReq.request, result: shellResult } });
+assert.equal(elMap.shellOut.hidden, false);
+
+// Tampered Four-Claims flag or legacy envelope without shell_json refuses fail-closed and leaves zero downloads.
+await elMap.runShell.handlers.click();
+workerInstance.onmessage({
+  data: { type: "result", kind: "shell", request: posted.at(-1).request, result: { ...shellResult, fit_claimed: true } },
+});
+assert.match(elMap.error.textContent, /unsupported anatomical shell claim/);
+assert.equal(elMap.shellOut.hidden, true);
+assert.equal(elMap.shellDownloads.children.length, 0);
+await elMap.runShell.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "shell",
+    request: posted.at(-1).request,
+    result: { vertices_m: [[0, 0, 0]], triangles: [[0, 0, 0]], boundary_rings: [], source_body_sha256: "old" },
+  },
+});
+assert.match(elMap.error.textContent, /Rebuild and reload/);
+assert.equal(elMap.shellOut.hidden, true);
+
+// Cancellation stops an in-flight shell solve and pagehide revokes Section 8 URLs cleanly.
+await elMap.runShell.handlers.click();
+const cancelledShellReq = posted.at(-1);
+const shellWorker = workerInstance;
+elMap.cancelShell.handlers.click();
+assert.equal(shellWorker.terminated, true, "cancelShell must terminate the worker");
+assert.equal(elMap.cancelShell.disabled, true);
+shellWorker.onmessage({ data: { type: "result", kind: "shell", request: cancelledShellReq.request, result: shellResult } });
+assert.equal(elMap.shellDownloads.children.length, 0);
+workerInstance.onmessage({ data: { type: "ready" } });
+await elMap.runShell.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "shell", request: posted.at(-1).request, result: shellResult } });
+assert(activeUrls.size >= 2);
+windowHandlers.pagehide();
+assert.equal(activeUrls.size, 0, "pagehide must revoke Section 8 shell URLs");
+assert.equal(elMap.shellOut.hidden, true);
+
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
   .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-28.1";', "")
@@ -1399,6 +1600,8 @@ let forwardedModel;
 let forwardedPullover;
 let forwardedDyeExport;
 let forwardedDyeSwatch;
+let forwardedShellExplicit;
+let forwardedShellAnny;
 const workerApi = {
   wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-28.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
@@ -1406,6 +1609,14 @@ const workerApi = {
   knit_pullover_json: (raw) => {
     forwardedPullover = JSON.parse(raw);
     return JSON.stringify({ ok: true, result: pulloverResult });
+  },
+  knit_shell_json: (rawSource) => {
+    forwardedShellExplicit = rawSource;
+    return JSON.stringify({ ok: true, result: shellResult });
+  },
+  knit_anny_shell_json: (modelBytes, acceptedReport, rawReq) => {
+    forwardedShellAnny = { modelBytes, acceptedReport, req: JSON.parse(rawReq) };
+    return JSON.stringify({ ok: true, result: shellResult });
   },
   dye_optimize_json: () => '{"ok":true,"result":{}}',
   dye_export_json: (raw) => {
@@ -1483,6 +1694,17 @@ assert.equal(forwardedRequest.material_json, rawQualification);
 assert.deepEqual(Array.from(forwardedModel), [0, 128, 255, 1]);
 assert.equal(loadedWorker.messages.at(-1).kind, "drape");
 assert.equal(loadedWorker.messages.at(-1).result.receipt_json, drapeResult.receipt_json);
+await loadedWorker.scope.self.onmessage({ data: shellExplicitReq });
+assert.equal(forwardedShellExplicit, rawExplicitAnatomy, "worker must forward explicit anatomy source text verbatim");
+assert.equal(loadedWorker.messages.at(-1).kind, "shell");
+assert.equal(loadedWorker.messages.at(-1).result.shell_json, rawExtractedShell);
+await loadedWorker.scope.self.onmessage({ data: shellAnnyReq });
+assert.equal(forwardedShellAnny.acceptedReport, rawBodyFit, "worker must forward accepted body report text verbatim");
+assert.deepEqual(Array.from(forwardedShellAnny.modelBytes), [9, 8, 7, 6]);
+assert.equal(forwardedShellAnny.req.region, "left_sleeve");
+assert.equal(forwardedShellAnny.req.skinning, "dqs");
+assert.equal(loadedWorker.messages.at(-1).kind, "shell");
+assert.equal(loadedWorker.messages.at(-1).result.shell_sha256, extractedShellSha);
 workerApi.knit_export_json = () => JSON.stringify({ ok: false, refusal: {
   code: "unqualified_process", message: "Evidence mismatch", repairs: ["Select matching measured evidence"],
 } });
@@ -1494,7 +1716,7 @@ const missingExportWorker = await loadWorker({ ...workerApi, knit_export_json: u
 assert.equal(missingExportWorker.messages[0].type, "loadError", "old bundle without saved-document export must refuse readiness");
 await missingExportWorker.scope.self.onmessage({ data: firstExport });
 assert.equal(missingExportWorker.messages.at(-1).type, "error");
-for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json", "dye_export_json", "dye_swatch_json"]) {
+for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json", "knit_shell_json", "knit_anny_shell_json", "dye_export_json", "dye_swatch_json"]) {
   const missing = await loadWorker({ ...workerApi, [binding]: undefined });
   assert.equal(missing.messages[0].type, "loadError", `old bundle without ${binding} must refuse readiness`);
 }

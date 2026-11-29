@@ -11,19 +11,28 @@ const cancelDrapeBtn = document.getElementById("cancelDrape");
 const runDyeBtn = document.getElementById("runDye");
 const runDyeExportBtn = document.getElementById("runDyeExport");
 const cancelDyeExportBtn = document.getElementById("cancelDyeExport");
+const runShellBtn = document.getElementById("runShell");
+const cancelShellBtn = document.getElementById("cancelShell");
+const useExtractedShellBtn = document.getElementById("useExtractedShellBtn");
+const clearShellHandoffBtn = document.getElementById("clearShellHandoff");
 
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0, shell: 0 };
 const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
+const pendingShellRequests = new Set();
 const targetByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
 const MAX_EXPORT_INPUT_BYTES = 4 * 1024 * 1024;
+const MAX_SHELL_INPUT_BYTES = 16 * 1024 * 1024;
 const MAX_DRAFT_INPUT_BYTES = 24 * 1024 * 1024;
 const MAX_DRAPE_INPUT_BYTES = 32 * 1024 * 1024;
+const MAX_ANNY_MODEL_BYTES = 512 * 1024 * 1024;
 let drapeMesh = null;
+let latestExtractedShell = null;
+let handedOffShell = null;
 
 const PANEL_MACHINE_DEFAULTS = {
   "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, carrier_id: "1", cam_setting: 7.0, yarn_tex: 200.0 },
@@ -168,6 +177,52 @@ function selectExportMode() {
   document.getElementById("exportShapeInputs").hidden = kind !== "shape";
   document.getElementById("exportMeasuredInputs").hidden = kind !== "measured";
   document.getElementById("exportMachine").disabled = kind === "measured";
+}
+
+function updateShellHandoffUi() {
+  const box = document.getElementById("exportShellHandoff");
+  const text = document.getElementById("exportShellHandoffText");
+  if (handedOffShell) {
+    const openingNote = handedOffShell.ring_count === 2
+      ? "2 openings"
+      : `${handedOffShell.ring_count} openings (Section 4 shaping requires 2 openings and refuses branched shells)`;
+    text.textContent = `Using extracted shell.json from Section 8 (SHA-256 ${handedOffShell.shell_sha256.slice(0, 12)}…, ${openingNote}). Choose a local 3D Shell JSON file above to override.`;
+    box.hidden = false;
+  } else {
+    text.textContent = "";
+    box.hidden = true;
+  }
+}
+
+function clearShellHandoff() {
+  const hadHandoff = handedOffShell !== null;
+  handedOffShell = null;
+  updateShellHandoffUi();
+  return hadHandoff;
+}
+
+function clearShellResult() {
+  cancelShellBtn.disabled = pendingShellRequests.size === 0;
+  latestExtractedShell = null;
+  useExtractedShellBtn.disabled = true;
+  clearDownloads(document.getElementById("shellDownloads"));
+  document.getElementById("shellOut").hidden = true;
+  document.getElementById("shellSummary").textContent = "";
+  document.getElementById("shellPre").textContent = "";
+}
+
+function invalidateShell() {
+  latestRequestByKind.shell = ++reqId;
+  clearShellResult();
+  if (clearShellHandoff()) {
+    invalidateExport();
+  }
+}
+
+function selectShellMode() {
+  const kind = document.getElementById("shellKind").value || "anny";
+  document.getElementById("shellAnnyInputs").hidden = kind !== "anny";
+  document.getElementById("shellExplicitInputs").hidden = kind !== "explicit";
 }
 
 function buildPresetPixels(preset, w, h) {
@@ -700,10 +755,61 @@ function renderDyeExport(res) {
   document.getElementById("dyeExportOut").hidden = false;
 }
 
+function renderShell(res) {
+  clearShellResult();
+  for (const flag of ["hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
+    if (res[flag] !== false) {
+      throw new Error("The engine returned an unsupported anatomical shell claim. Rebuild and reload the current WASM bundle.");
+    }
+  }
+  const validRing = (ring) => ring && typeof ring === "object" &&
+    typeof ring.name === "string" && ring.name.length > 0 &&
+    typeof ring.is_start === "boolean" &&
+    Number.isInteger(ring.vertices) && ring.vertices >= 3 &&
+    Number.isFinite(ring.perimeter_m) && ring.perimeter_m > 0;
+  if (typeof res.shell_json !== "string" || !res.shell_json.trim() ||
+      !/^[a-f0-9]{64}$/.test(res.shell_sha256 || "") ||
+      typeof res.source_body_sha256 !== "string" || !res.source_body_sha256.trim() ||
+      !Number.isInteger(res.vertices) || res.vertices <= 0 ||
+      !Number.isInteger(res.triangles) || res.triangles <= 0 ||
+      !Array.isArray(res.boundary_rings) || res.boundary_rings.length < 2 ||
+      !res.boundary_rings.every(validRing)) {
+    throw new Error("This engine returned an older or incomplete anatomical shell envelope. Rebuild and reload the current WASM bundle.");
+  }
+  const summaryObj = {
+    shell_sha256: res.shell_sha256,
+    source_body_sha256: res.source_body_sha256,
+    vertices: res.vertices,
+    triangles: res.triangles,
+    boundary_rings: res.boundary_rings,
+    hardware_execution_authorized: false,
+    physical_knitting_validated: false,
+    fit_claimed: false,
+  };
+  const ringSummary = res.boundary_rings
+    .map((ring) => `${ring.name} (${ring.is_start ? "start" : "end"}, ${(ring.perimeter_m * 1000).toFixed(1)} mm)`)
+    .join(", ");
+  document.getElementById("shellSummary").textContent =
+    `${res.vertices} vertices · ${res.triangles} triangles · ${res.boundary_rings.length} openings (${ringSummary}) · shell SHA-256 ${res.shell_sha256.slice(0, 12)}… · hardware execution authorized: false · physical knitting validated: false · fit claimed: false`;
+  document.getElementById("shellPre").textContent = JSON.stringify(summaryObj, null, 2);
+  const dl = document.getElementById("shellDownloads");
+  makeDownload(dl, "shell.json", res.shell_json, "application/json");
+  makeDownload(dl, "shell_summary.json", JSON.stringify(summaryObj, null, 2) + "\n", "application/json");
+  latestExtractedShell = {
+    shell_json: res.shell_json,
+    shell_sha256: res.shell_sha256,
+    source_body_sha256: res.source_body_sha256,
+    ring_count: res.boundary_rings.length,
+  };
+  useExtractedShellBtn.disabled = false;
+  document.getElementById("shellOut").hidden = false;
+}
+
 function failEngine(message) {
   engineReady = false;
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
+  pendingShellRequests.clear();
   invalidateSwatch();
   invalidatePanel();
   invalidatePullover();
@@ -711,6 +817,7 @@ function failEngine(message) {
   invalidateDrape();
   invalidateDye();
   invalidateDyeExport();
+  invalidateShell();
   statusEl.textContent = "Engine unavailable.";
   runSwatchBtn.disabled = true;
   runPanelBtn.disabled = true;
@@ -720,6 +827,8 @@ function failEngine(message) {
   runDyeBtn.disabled = true;
   runDyeExportBtn.disabled = true;
   cancelDyeExportBtn.disabled = true;
+  runShellBtn.disabled = true;
+  cancelShellBtn.disabled = true;
   showError(message);
 }
 
@@ -753,6 +862,10 @@ function startWorker() {
       pendingDyeExportRequests.delete(msg.request);
       cancelDyeExportBtn.disabled = pendingDyeExportRequests.size === 0;
     }
+    if (msg.kind === "shell" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingShellRequests.delete(msg.request);
+      cancelShellBtn.disabled = pendingShellRequests.size === 0;
+    }
     if (msg.type === "ready") {
       engineReady = true;
       statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
@@ -763,6 +876,7 @@ function startWorker() {
       runDrapeBtn.disabled = false;
       runDyeBtn.disabled = false;
       runDyeExportBtn.disabled = false;
+      runShellBtn.disabled = false;
     } else if (msg.type === "loadError") {
       failEngine(msg.message);
     } else if (msg.type === "refusal") {
@@ -774,6 +888,7 @@ function startWorker() {
       if (msg.kind === "drape") clearDrapeResult();
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
+      if (msg.kind === "shell") clearShellResult();
       statusEl.textContent = `Refused (${msg.code}).`;
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
@@ -785,6 +900,7 @@ function startWorker() {
       if (msg.kind === "drape") clearDrapeResult();
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
+      if (msg.kind === "shell") clearShellResult();
       statusEl.textContent = "Error.";
       showError(msg.message);
     } else if (msg.type === "result") {
@@ -801,6 +917,7 @@ function startWorker() {
         else if (msg.kind === "drape") renderDrape(msg.result);
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h);
         else if (msg.kind === "dye_export") renderDyeExport(msg.result);
+        else if (msg.kind === "shell") renderShell(msg.result);
       } catch (err) {
         if (msg.kind === "swatch") clearSwatchResult();
         if (msg.kind === "export") clearExportResult();
@@ -808,6 +925,7 @@ function startWorker() {
         if (msg.kind === "drape") clearDrapeResult();
         if (msg.kind === "dye") clearDyeResult();
         if (msg.kind === "dye_export") clearDyeExportResult();
+        if (msg.kind === "shell") clearShellResult();
         statusEl.textContent = "Render refused.";
         showError(String(err?.message || err));
       }
@@ -1126,11 +1244,13 @@ runExportBtn.addEventListener("click", async () => {
     };
     const qualification = document.getElementById("exportQualification").files[0];
     const drapeReceipt = document.getElementById("exportDrapeReceipt").files[0];
+    const useHandedOffShell = kind === "shape" && handedOffShell !== null;
+    const snapshotShellJson = useHandedOffShell ? handedOffShell.shell_json : null;
     const sources = kind === "saved"
       ? { pattern_json: requiredFile("exportPattern", "a saved pattern JSON file") }
       : kind === "shape"
         ? {
-          shell_json: requiredFile("exportShell", "a 3D shell JSON file"),
+          ...(useHandedOffShell ? {} : { shell_json: requiredFile("exportShell", "a 3D shell JSON file (or hand one off from Section 8)") }),
           config: requiredFile("exportShapeConfig", "shaping choices JSON"),
           gauge: requiredFile("exportShapeGauge", "relaxed gauge JSON"),
         }
@@ -1143,16 +1263,19 @@ runExportBtn.addEventListener("click", async () => {
     if (Boolean(bodyFit) !== Boolean(model)) {
       throw new Error("An accepted body report requires its matching body model, and vice versa.");
     }
-    if (model && (!Number.isSafeInteger(model.size) || model.size <= 0 || model.size > 512 * 1024 * 1024)) {
+    if (model && (!Number.isSafeInteger(model.size) || model.size <= 0 || model.size > MAX_ANNY_MODEL_BYTES)) {
       throw new Error("The body model must be a nonempty file no larger than 512 MiB.");
     }
     if (bodyFit) sources.body_fit_json = bodyFit;
     if (qualification) sources.qualification_json = qualification;
     if (drapeReceipt) sources.drape_receipt_json = drapeReceipt;
     const limit = kind === "saved" ? MAX_EXPORT_INPUT_BYTES : MAX_DRAFT_INPUT_BYTES;
+    const handedOffShellBytes = snapshotShellJson !== null
+      ? new TextEncoder().encode(snapshotShellJson).byteLength
+      : 0;
     const files = Object.values(sources);
     if (files.some((file) => !Number.isSafeInteger(file.size) || file.size < 0) ||
-        files.reduce((total, file) => total + file.size, 0) > limit) {
+        files.reduce((total, file) => total + file.size, handedOffShellBytes) > limit) {
       throw new Error(`Source and evidence files exceed the combined ${limit / (1024 * 1024)} MiB budget.`);
     }
     const machine = document.getElementById("exportMachine").value;
@@ -1171,6 +1294,7 @@ runExportBtn.addEventListener("click", async () => {
     const payload = {
       ...(kind === "measured" ? {} : { machine }),
       ...texts,
+      ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       ...(created ? { created } : {}),
     };
@@ -1203,6 +1327,7 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
+    if (id === "exportShell") clearShellHandoff();
     invalidateExport();
     selectExportMode();
     clearError();
@@ -1214,19 +1339,30 @@ for (const id of [
   input.addEventListener("change", changed);
 }
 
+clearShellHandoffBtn.addEventListener("click", () => {
+  clearShellHandoff();
+  invalidateExport();
+  clearError();
+  statusEl.textContent = engineReady
+    ? "Cleared Section 8 shell handoff. Choose a local 3D Shell JSON file or extract a shell."
+    : "Waiting for the local engine…";
+});
+
 function cancelCurrentWork() {
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
+  pendingShellRequests.clear();
   invalidateExport();
   invalidatePullover();
   invalidateDrape();
   invalidateDyeExport();
+  invalidateShell();
   for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
   targetByRequest.clear();
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn]) {
+  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn]) {
     button.disabled = true;
   }
   clearError();
@@ -1237,6 +1373,7 @@ function cancelCurrentWork() {
 cancelExportBtn.addEventListener("click", cancelCurrentWork);
 cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
 cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
+cancelShellBtn.addEventListener("click", cancelCurrentWork);
 
 runDrapeBtn.addEventListener("click", async () => {
   clearError();
@@ -1532,6 +1669,156 @@ for (const id of [
   input.addEventListener("change", changed);
 }
 
+runShellBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateShell();
+  const request = latestRequestByKind.shell;
+  let dispatched = false;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const kind = document.getElementById("shellKind").value || "anny";
+    if (!["anny", "explicit"].includes(kind)) throw new Error("Choose a supported anatomy source mode.");
+    if (kind === "explicit") {
+      const sourceFile = document.getElementById("shellSourceFile").files[0];
+      if (!sourceFile) throw new Error("Choose an explicit anatomical source JSON file.");
+      if (!Number.isSafeInteger(sourceFile.size) || sourceFile.size <= 0 || sourceFile.size > MAX_SHELL_INPUT_BYTES) {
+        throw new Error("Explicit anatomical source JSON must be a nonempty file no larger than 16 MiB.");
+      }
+      pendingShellRequests.add(request);
+      cancelShellBtn.disabled = false;
+      statusEl.textContent = "Reading explicit anatomical source JSON…";
+      const sourceJson = await sourceFile.text();
+      if (request !== latestRequestByKind.shell || !engineReady) return;
+      if (new TextEncoder().encode(sourceJson).byteLength > MAX_SHELL_INPUT_BYTES) {
+        throw new Error("Explicit anatomical source JSON exceeds the 16 MiB budget.");
+      }
+      statusEl.textContent = "Extracting 3D anatomical ease shell from explicit source geometry…";
+      worker.postMessage({ type: "shell_explicit", request, source_json: sourceJson });
+      dispatched = true;
+    } else {
+      const bodyFitFile = document.getElementById("shellBodyFit").files[0];
+      if (!bodyFitFile) throw new Error("Choose an accepted body report JSON file.");
+      if (!Number.isSafeInteger(bodyFitFile.size) || bodyFitFile.size <= 0 || bodyFitFile.size > MAX_SHELL_INPUT_BYTES) {
+        throw new Error("Accepted body report JSON must be a nonempty file no larger than 16 MiB.");
+      }
+      const modelFile = document.getElementById("shellModel").files[0];
+      if (!modelFile) throw new Error("Choose the matching Anny body model file.");
+      if (!Number.isSafeInteger(modelFile.size) || modelFile.size <= 0 || modelFile.size > MAX_ANNY_MODEL_BYTES) {
+        throw new Error("The Anny body model must be a nonempty file no larger than 512 MiB.");
+      }
+      const region = document.getElementById("shellRegion").value;
+      if (!["left_sleeve", "right_sleeve", "torso", "full_upper_body", "full_lower_body"].includes(region)) {
+        throw new Error("Choose a supported Anny target region.");
+      }
+      const pose = document.getElementById("shellPose").value;
+      if (!["drape", "rest", "arms-up", "seated", "squat"].includes(pose)) {
+        throw new Error("Choose a supported anatomical body pose.");
+      }
+      const skinning = document.getElementById("shellSkinning").value;
+      if (!["lbs", "dqs"].includes(skinning)) {
+        throw new Error("Choose a supported skinning mode (lbs or dqs).");
+      }
+      const torsoEase = parseFiniteInput("shellTorsoEase", "Torso Radial Ease (mm)");
+      const limbEase = parseFiniteInput("shellLimbEase", "Limb Radial Ease (mm)");
+      const minClearance = parseFiniteInput("shellMinClearance", "Min Clearance Bound (mm)");
+      if (minClearance < 0) {
+        throw new Error("Min Clearance Bound (mm) cannot be negative.");
+      }
+      const allowNegativeEase = Boolean(document.getElementById("shellAllowNegativeEase").checked);
+      if ((torsoEase < 0 || limbEase < 0) && !allowNegativeEase) {
+        throw new Error("Negative wearing ease requires checking Allow negative wearing ease.");
+      }
+      const payload = {
+        region,
+        ease: {
+          torso_radial_mm: torsoEase,
+          limb_radial_mm: limbEase,
+          min_clearance_mm: minClearance,
+          allow_negative_ease: allowNegativeEase,
+        },
+        pose,
+        skinning,
+      };
+      if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_SHELL_INPUT_BYTES) {
+        throw new Error("The anatomical shell request exceeds the 16 MiB budget.");
+      }
+      pendingShellRequests.add(request);
+      cancelShellBtn.disabled = false;
+      statusEl.textContent = "Reading accepted body report and matching Anny model…";
+      const acceptedReportJson = await bodyFitFile.text();
+      if (request !== latestRequestByKind.shell || !engineReady) return;
+      if (new TextEncoder().encode(acceptedReportJson).byteLength > MAX_SHELL_INPUT_BYTES) {
+        throw new Error("Accepted body report JSON exceeds the 16 MiB budget.");
+      }
+      const modelBytes = new Uint8Array(await modelFile.arrayBuffer());
+      if (request !== latestRequestByKind.shell || !engineReady) return;
+      statusEl.textContent = `Extracting 3D anatomical ${region} ease shell from accepted Anny body…`;
+      worker.postMessage(
+        {
+          type: "shell_anny",
+          request,
+          accepted_report_json: acceptedReportJson,
+          payload,
+          model_bytes: modelBytes,
+        },
+        [modelBytes.buffer],
+      );
+      dispatched = true;
+    }
+  } catch (err) {
+    if (request !== latestRequestByKind.shell) return;
+    clearShellResult();
+    statusEl.textContent = "Anatomical shell refused.";
+    showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingShellRequests.delete(request);
+    cancelShellBtn.disabled = pendingShellRequests.size === 0;
+  }
+});
+
+useExtractedShellBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestExtractedShell) {
+    showError("Extract a 3D anatomical ease shell first before sending it to Section 4 shaping.");
+    return;
+  }
+  handedOffShell = { ...latestExtractedShell };
+  const exportShellInput = document.getElementById("exportShell");
+  exportShellInput.value = "";
+  document.getElementById("exportKind").value = "shape";
+  invalidateExport();
+  selectExportMode();
+  updateShellHandoffUi();
+  statusEl.textContent =
+    `Loaded extracted shell.json (SHA-256 ${handedOffShell.shell_sha256.slice(0, 12)}…) into Section 4 shaping. Supply shaping choices and relaxed gauge JSON, then verify.`;
+});
+
+for (const id of [
+  "shellKind",
+  "shellBodyFit",
+  "shellModel",
+  "shellRegion",
+  "shellPose",
+  "shellSkinning",
+  "shellTorsoEase",
+  "shellLimbEase",
+  "shellMinClearance",
+  "shellAllowNegativeEase",
+  "shellSourceFile",
+]) {
+  const input = document.getElementById(id);
+  const changed = () => {
+    invalidateShell();
+    selectShellMode();
+    clearError();
+    statusEl.textContent = engineReady
+      ? "Anatomical shell inputs changed. Extract again for current downloads."
+      : "Waiting for the local engine…";
+  };
+  input.addEventListener("input", changed);
+  input.addEventListener("change", changed);
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("pagehide", () => {
     invalidateSwatch();
@@ -1541,9 +1828,12 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     invalidateDrape();
     invalidateDye();
     invalidateDyeExport();
+    invalidateShell();
   });
 }
 
 selectExportMode();
 selectDyeExportMode();
+selectShellMode();
+updateShellHandoffUi();
 startWorker();
