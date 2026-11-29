@@ -1854,6 +1854,169 @@ fn shared_operator_replays_actual_heterogeneous_geometry_inventory_and_bound_mat
 }
 
 #[test]
+fn eligible_operator_pool_replays_calendars_unloading_stitches_and_material_studies() {
+    let mut options: Value = serde_json::from_str(PARALLEL).unwrap();
+    options["production"]["production_copies"] = json!(2);
+    let source = json!({"reference":"test:portable-qualified-operator-pool",
+        "accessed_on":"2026-11-28","note":"Synthetic separate workers and explicit operating windows; no measured factory throughput"});
+    let parallel = &mut options["production"]["parallel"];
+    parallel["time_basis"] = json!("ceil_operation_feed_milliseconds/1");
+    parallel["independence"] = json!("independent_machines_and_fixtures_shared_operator/1");
+    parallel["max_search_nodes"] = json!(60000);
+    parallel["source"] = source.clone();
+    parallel["method"] = json!(
+        "Separate machines and fixtures; only the explicitly eligible attending workers are shared"
+    );
+    parallel["conditions"] =
+        json!({"scope":"Synthetic exact cell-level attendance, autonomous feed and final unload"});
+    parallel["cells"][0]["available_until_milliseconds"] = json!(10000);
+    parallel["cells"][1]["available_until_milliseconds"] = json!(10300);
+    parallel["shared_operator"] = json!({
+        "model":"eligible_setup_handling_autonomous_feed/1",
+        "operator":"synthetic-worker-a","eligible_cells":["cell-a"],
+        "available_at_milliseconds":0,"available_until_milliseconds":10000,
+        "cells":{},"initial_arrival_milliseconds":{"cell-a":0},"transfers":[],
+        "additional_operators":[{"operator":"synthetic-worker-b","eligible_cells":["cell-b"],
+            "available_at_milliseconds":300,"available_until_milliseconds":10300,
+            "initial_arrival_milliseconds":{"cell-b":100},"transfers":[]}],
+        "availability_calendars":{"model":"nonpreemptive_resource_windows/1",
+            "resources":{"synthetic-worker-a":[
+                {"start_milliseconds":0,"end_milliseconds":1100},
+                {"start_milliseconds":5200,"end_milliseconds":10000}]},
+            "source":source,"method":"Retain machine feed and garment through the worker's declared calendar gap",
+            "evidence":"estimate","allow_estimates":true},
+        "max_search_nodes":40000,"source":source,
+        "method":"Each named worker attends only its qualified cell; first arrival, safe waiting, complete handling and setup precede autonomous feed",
+        "evidence":"estimate","allow_estimates":true
+    });
+    refresh_shared_cell_locks(&mut options);
+    let text = options.to_string();
+    let program = portable(ftx_wasm::manufacturing::sew_stitches(PATTERN, &text).unwrap());
+    let plan = &program["plan"];
+    let parallel = &plan["production"]["parallel"];
+    assert_eq!(plan["schema"], "ftx-sewing-plan/40");
+    assert_eq!(plan["production"]["schema"], "ftx-sewing-production/28");
+    assert_eq!(parallel["schema"], "ftx-sewing-parallel/13");
+    let operators = &parallel["shared_operator"];
+    assert_eq!(operators["schema"], "ftx-sewing-shared-operator/4");
+    assert_eq!(
+        operators["operators"],
+        json!(["synthetic-worker-a", "synthetic-worker-b"])
+    );
+    assert_eq!(operators["search_complete"], true);
+    assert_eq!(operators["physical_timing_validated"], false);
+    // Each garment has two independently known 4000 ms feeds. A's calendar delays the second
+    // 600 ms handling/setup interval until 5200; its 200 ms final unload ends at 10000.
+    // B first arrives at 400, feeds after 1100 ms attendance, then needs 600 ms attendance,
+    // another 4000 ms feed and 200 ms unload: 400 + 1100 + 4000 + 600 + 4000 + 200.
+    assert_eq!(parallel["selected"]["makespan_milliseconds"], 10300);
+    assert_eq!(program["stitches"].as_array().unwrap().len(), 160);
+    assert_eq!(
+        operators["selected"]["operator_usage"],
+        json!([
+            {"operator":"synthetic-worker-a","transfer_milliseconds":0,
+                "waiting_milliseconds":4000,"busy_milliseconds":1900,
+                "calendar_delay_milliseconds":4100,"finish_milliseconds":10000},
+            {"operator":"synthetic-worker-b","transfer_milliseconds":100,
+                "waiting_milliseconds":8000,"busy_milliseconds":2000,
+                "calendar_delay_milliseconds":0,"finish_milliseconds":10300}
+        ])
+    );
+    let steps = operators["selected"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 6);
+    assert!(steps.windows(2).all(|pair| {
+        pair[0]["handling_start_milliseconds"].as_u64().unwrap()
+            <= pair[1]["handling_start_milliseconds"].as_u64().unwrap()
+    }));
+    for (worker, cell, available, expected_finish) in [
+        ("synthetic-worker-a", "cell-a", 0, 10000),
+        ("synthetic-worker-b", "cell-b", 300, 10300),
+    ] {
+        let attended: Vec<_> = steps
+            .iter()
+            .filter(|step| step["operator"] == worker)
+            .collect();
+        assert_eq!(attended.len(), 3);
+        let mut free = available;
+        for step in &attended {
+            assert_eq!(step["cell"], cell);
+            let departure = step["departure_milliseconds"].as_u64().unwrap();
+            let release = step["operator_release_milliseconds"].as_u64().unwrap();
+            assert!(departure >= free);
+            if worker == "synthetic-worker-a" {
+                assert!(release <= 1100 || departure >= 5200);
+            }
+            free = release;
+        }
+        assert_eq!(free, expected_finish);
+        let unload = attended.last().unwrap();
+        assert!(unload["operation"].is_null());
+        assert_eq!(unload["feed_finish_milliseconds"], expected_finish);
+    }
+    assert!(steps.iter().any(|left| steps.iter().any(|right| {
+        left["operator"] != right["operator"]
+            && left["departure_milliseconds"].as_u64().unwrap()
+                < right["operator_release_milliseconds"].as_u64().unwrap()
+            && right["departure_milliseconds"].as_u64().unwrap()
+                < left["operator_release_milliseconds"].as_u64().unwrap()
+    })));
+    assert_eq!(
+        portable(
+            ftx_wasm::manufacturing::sew_stitches(PATTERN, &plan["options"].to_string()).unwrap()
+        ),
+        program
+    );
+    let pattern: Value = serde_json::from_str(PATTERN).unwrap();
+    let study = json!({"schema":"ftx-material-study/1",
+        "variants":[{"key":"qualified-worker-pool","changes":{"schema":"ftx-material-bindings/1",
+            "default":pattern["fabric"]["material"]}}],"sewing":options,
+        "comparison":{"basis":"nominal","required_consumers":["sewing"],
+            "objectives":[{"metric":"sewing_parallel_makespan_seconds","direction":"minimize"}]}});
+    let studied = portable(ftx_wasm::materials::study(PATTERN, &study.to_string()).unwrap());
+    let row = &studied["alternatives"][0];
+    assert_eq!(row["metrics"]["sewing_parallel_makespan_seconds"], 10.3);
+    assert_eq!(
+        row["sewing"]["result"]["production"]["parallel"]["shared_operator"],
+        *operators
+    );
+    assert_eq!(
+        studied["comparison"]["frontier"],
+        json!(["qualified-worker-pool"])
+    );
+    let directory = workspace();
+    fs::write(directory.join("pattern.json"), PATTERN).unwrap();
+    fs::write(directory.join("options.json"), &text).unwrap();
+    fs::write(directory.join("study.json"), study.to_string()).unwrap();
+    for main in [false, true] {
+        assert_eq!(
+            run(main, &directory, "sew-plan", "pattern.json", "options.json"),
+            *plan
+        );
+        assert_eq!(
+            run(
+                main,
+                &directory,
+                "sew-stitches",
+                "pattern.json",
+                "options.json"
+            ),
+            program
+        );
+        assert_eq!(
+            run(main, &directory, "study", "pattern.json", "study.json"),
+            studied
+        );
+    }
+    let mut unavailable = options.clone();
+    unavailable["production"]["parallel"]["shared_operator"]["additional_operators"][0]["available_until_milliseconds"] =
+        json!(10299);
+    assert!(ftx_wasm::manufacturing::sew_plan(PATTERN, &unavailable.to_string()).is_err());
+    let mut stale = options;
+    stale["production"]["parallel"]["cells"][0]["available_until_milliseconds"] = json!(10001);
+    assert!(ftx_wasm::manufacturing::sew_plan(PATTERN, &stale.to_string()).is_err());
+}
+
+#[test]
 fn shared_fixture_pools_change_actual_cell_geometry_and_replay_through_both_commands() {
     let directory = workspace();
     fs::write(directory.join("pattern.json"), PATTERN).unwrap();

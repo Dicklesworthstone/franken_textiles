@@ -540,6 +540,26 @@ exercise this model. Source timing does not establish safe physical autonomy or 
 Tests: exhaustive and bounded `sewing_parallel`, native/portable `sewing_production_workflow`.
 Declared windows do not imply calendar reservations, shared labor, preemption or physical execution.
 
+**Eligible autonomous-feed operator pools** (`ftx-pb2`). The opt-in
+`eligible_setup_handling_autonomous_feed/1` model extends the same dispatcher to two through eight
+qualified people. The primary person retains the original fields; optional `eligible_cells` limits
+their domain, and `additional_operators` supplies each other person's explicit domain, arrival,
+directed travel and shift. One complete source protocol and all cell locks qualify the actual pool,
+including each eligible person's use of that cell's handling/setup durations; no worker-specific
+productivity factors are inferred.
+Every operation and final unloading chooses one eligible worker, whose travel, destination waiting,
+handling and setup occupy only that person's clock. Machine feed remains independently autonomous.
+Shared fixtures advance in chronological handling-start order, including simultaneous acquisitions;
+per-person clocks and locations remain part of continuation identity. Independent attendance bounds
+relax eligibility and calendars, never multiplying one person's available time. Idle late-shift workers
+do not inflate completion. Plan `/40`, production `/28`, parallel `/13` and operator `/4` retain all
+chosen identities and per-person time totals. Actual stitch, purchase, native/portable study and
+workbench consumers use the selected schedule. The original one-person protocol rejects pool fields
+and preserves its omitted-field serialization. Tests: independent enumeration and source/calendar/
+fixture/budget controls in `sewing_parallel`, complete two-command/portable replay in
+`sewing_production_workflow`, feed comparison admission and workbench result views. Numerical
+schedules do not establish physical process qualification or permission to operate machinery.
+
 **Shared-operator resource calendars** (`ftx-pb2.2`). Optional
 `production.parallel.shared_operator.availability_calendars` reuses the routed calendar authority's
 source-qualified `nonpreemptive_resource_windows/1`. Whole worker travel/wait/attendance intervals

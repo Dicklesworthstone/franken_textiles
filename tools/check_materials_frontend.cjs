@@ -4406,6 +4406,81 @@ test('shared operator joint order search preserves actual orders and distinct pr
   assert.equal(section(p,'Fresh drape and heat alternatives').hidden,true);
 });
 
+test('eligible parallel operator pools preserve overlapping attendance and individual clocks in every result view', async () => {
+  const p=await pageModule(); await p.load(); await p.bind(); scenarioInputs(p); p.select('sewOptions');
+  const names=['<worker-a>','<worker-b>','<unused-worker>'];
+  const schedule={feed_seconds:4,operations:[{id:'0/join',copy:0,operation_id:'join',seam_index:0,after:[]}],
+    ordering:{selected_order:['0/join'],optimality_proven:true}};
+  const allocation={makespan_milliseconds:5200,feed_seconds:8,scheduled_feed_milliseconds:8000,
+    setup_milliseconds:2000,handling_milliseconds:400,cells:['cell-a','cell-b'].map((cell,i)=>({
+      cell,copies:[i],available_at_milliseconds:0,finish_milliseconds:5200,feed_padding_seconds:0,schedule}))};
+  const steps=[];
+  for(let i=0;i<2;i++) steps.push({operator:names[i],cell:i?'cell-b':'cell-a',operation:'0/join',copy:i,
+    departure_milliseconds:0,arrival_milliseconds:0,handling_start_milliseconds:0,
+    setup_start_milliseconds:100,operator_release_milliseconds:1100,feed_finish_milliseconds:5100});
+  for(let i=0;i<2;i++) steps.push({operator:names[i],cell:i?'cell-b':'cell-a',operation:null,copy:null,
+    departure_milliseconds:1100,arrival_milliseconds:1100,handling_start_milliseconds:5100,
+    setup_start_milliseconds:5200,operator_release_milliseconds:5200,feed_finish_milliseconds:5200});
+  const timeline={steps,busy_milliseconds:2400,transfer_milliseconds:0,waiting_milliseconds:8000,
+    calendar_delay_milliseconds:0,operator_usage:names.map((operator,i)=>({operator,
+      busy_milliseconds:i<2?1200:0,transfer_milliseconds:0,waiting_milliseconds:i<2?4000:0,
+      calendar_delay_milliseconds:0,finish_milliseconds:i<2?5200:null}))};
+  const calendars={model:'nonpreemptive_resource_windows/1',resources:{
+    [names[0]]:[{start_milliseconds:0,end_milliseconds:6000}],
+    [names[1]]:[{start_milliseconds:0,end_milliseconds:6000}],
+    [names[2]]:[{start_milliseconds:20000,end_milliseconds:30000}],
+    'cell-a':[{start_milliseconds:0,end_milliseconds:6000}]},source:{note:'Complete synthetic pool qualification'}};
+  const operator={schema:'ftx-sewing-shared-operator/4',operator:names[0],operators:names,
+    serial_order_scope:'bounded_joint_operation_order_search/1',baseline:timeline,selected:timeline,
+    availability_calendars:calendars,baseline_replaced:true,search_nodes:31,search_complete:false,budget_exhausted:true};
+  const parallel={schema:'ftx-sewing-parallel/13',time_basis:'ceil_operation_feed_milliseconds/1',
+    baseline:allocation,selected:allocation,shared_operator:operator,lower_bound_makespan_milliseconds:5000,
+    optimality_proven:false,search_nodes:40,budget_exhausted:true};
+  const policy={model:'eligible_setup_handling_autonomous_feed/1',operator:names[0],eligible_cells:['cell-a'],
+    cells:{'cell-a':'a-lock','cell-b':'b-lock'},available_at_milliseconds:0,available_until_milliseconds:6000,
+    additional_operators:[{operator:names[1],eligible_cells:['cell-b'],available_at_milliseconds:0,
+      available_until_milliseconds:6000},{operator:names[2],eligible_cells:['cell-a'],
+      available_at_milliseconds:20000,available_until_milliseconds:30000}],availability_calendars:calendars};
+  const plan={options:{production:{parallel:{shared_operator:policy}}},
+    seams:[{pass:{id:'join',needle:'N',thread:'A'}}],
+    production:{schema:'ftx-sewing-production/28',production_copies:2,feed_seconds:8,parallel}};
+  for(const op of ['sew','study','scenario']) {
+    const row=studyRow('operator-pool'); row.sewing=outcome(plan); row.metrics.sewing_parallel_makespan_seconds=5.2;
+    const study=studyReport([row]);
+    const report=op==='sew'?{plan,stitches:[]}:op==='study'?study:{...scenarioReport(),manufacturing:study};
+    const raw=JSON.stringify(report);
+    await p.e[op].onclick();p.emit(report,[{name:'operator-pool.json',text:raw,mime:'application/json'}]);
+    const s=section(p,op==='sew'?'sew':op==='study'?'Fixed-pattern manufacturing alternatives':'Fresh drape and heat alternatives');
+    const table=ending=>descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent.endsWith(ending));
+    const workers=table('qualified operator pool');
+    assert.deepEqual(plain(workers.children[2].children.map(n=>n.textContent)),
+      [names[0],'cell-a','0','6','1.2','0','4','0','5.2']);
+    assert.deepEqual(plain(workers.children.at(-1).children.map(n=>n.textContent)),
+      [names[2],'cell-a','20','30','0','0','0','0','Unused']);
+    const timelineTable=table('selected shared operator timeline');
+    assert.equal(timelineTable.children[2].children[0].textContent,names[0]);
+    assert.equal(timelineTable.children[3].children[0].textContent,names[1]);
+    assert.equal(timelineTable.children[2].children[6].textContent,'0');
+    assert.equal(timelineTable.children[3].children[6].textContent,'0');
+    assert.equal(timelineTable.children.at(-1).children[2].textContent,'Final unloading');
+    const openings=table('qualified operator and cell calendars');
+    assert.equal(openings.children[3].children.at(-1).textContent,'Travel, destination waiting and attendance');
+    assert.equal(openings.children.at(-1).children.at(-1).textContent,'Handling, setup and autonomous feed');
+    assert.match(visibleText(s),/3 qualified operators share the cells/);
+    assert.match(visibleText(s),/aggregate labor totals sum person-time/);
+    assert.match(visibleText(s),/Unused workers add no completion time/);
+    assert.match(visibleText(s),/final unloading also selects an eligible worker/);
+    assert.doesNotMatch(visibleText(s),/One qualified operator performs/);
+    const download=descendants(s).find(n=>n.download==='operator-pool.json');
+    assert.equal(await p.blobs.get(download.href).text(),raw);
+    if(op==='sew') assert.deepEqual(JSON.parse(s.children[1].textContent).parallel_operator_pool,names);
+    assert.equal(descendants(s).some(n=>'innerHTML' in n),false);
+  }
+  p.e.sewOptions.handlers.change();p.e.studyRequest.handlers.change();
+  for(const name of ['sew','Fixed-pattern manufacturing alternatives','Fresh drape and heat alternatives'])
+    assert.equal(section(p,name).hidden,true);
+});
+
 test('heterogeneous cells display their actual machine recipes and selected thread contributions', async () => {
   const p=await pageModule(); await p.load(); await p.bind(); p.select('sewOptions'); await p.e.sew.onclick();
   const source=(cell,machine,thread,pitch,rate)=>({cell,machine_sha256:machine+'-hash',

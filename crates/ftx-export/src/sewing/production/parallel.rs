@@ -56,7 +56,8 @@ pub struct Policy {
     pub qualifications: BTreeMap<String, Vec<workholding::QualificationRef>>,
     /// One to eight separately identified physical cells, including their independent inventories.
     pub cells: Vec<Cell>,
-    /// Optional one-person setup/handling authority with explicitly unattended machine feed.
+    /// Optional qualified setup/handling authority with explicitly unattended machine feed.
+    /// Its explicit pool model admits several people with independent clocks and cell eligibility.
     /// Machines remain independent; fixture inventory is independent unless explicitly pool-bound.
     /// All attended phases share this person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1797,7 +1798,13 @@ pub(super) fn evaluate(
     debug_assert!(search_nodes <= policy.max_search_nodes);
     let optimality_proven = selected.makespan_milliseconds == lower_bound_makespan_milliseconds;
     Ok(Report {
-        schema: if shared_operator.is_some() {
+        schema: if policy
+            .shared_operator
+            .as_ref()
+            .is_some_and(operator::Policy::uses_operator_pool)
+        {
+            "ftx-sewing-parallel/13"
+        } else if shared_operator.is_some() {
             "ftx-sewing-parallel/12"
         } else if policy.availability_calendars.is_some() {
             "ftx-sewing-parallel/10"

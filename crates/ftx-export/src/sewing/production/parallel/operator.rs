@@ -1,4 +1,4 @@
-//! One qualified operator attends setup and handling while independently qualified machines feed.
+//! Qualified operators attend setup and handling while independently qualified machines feed.
 //! Whole garments stay in their original physical cell; admitted operation orders and dispatches
 //! are searched jointly within the existing shared-operator work cap.
 
@@ -21,16 +21,26 @@ use crate::sewing::{
 // Keep memory bounded independently of the authored node allowance. Saturation only stops new
 // cache entries; ordinary exhaustive traversal and its original shared work cap remain authoritative.
 const MAX_CONTINUATIONS: usize = 4096;
+const MAX_OPERATORS: usize = 8;
 
-/// A separately qualified one-person operating protocol. Every operation is handled, set up and
-/// then fed; handling and setup form one nonpreemptive attended interval. Feed releases the person.
+/// A separately qualified operating protocol. Every operation is handled, set up and then fed;
+/// handling and setup form one nonpreemptive interval held by one eligible person. Feed releases them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    /// `exclusive_setup_handling_autonomous_feed/1`; no other autonomous phase is inferred.
+    /// `exclusive_setup_handling_autonomous_feed/1`, or the explicit multi-person
+    /// `eligible_setup_handling_autonomous_feed/1`; no other autonomous phase is inferred.
     pub model: String,
-    /// Stable identity of the one operator shared by all declared cells.
+    /// Stable identity of the primary operator; legacy policy shares this person across all cells.
     pub operator: String,
+    /// Eligible physical cells for the primary person in the multi-person model. Omission
+    /// retains qualification for every declared cell. Exact cell locks always cover all cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible_cells: Option<Vec<String>>,
+    /// Up to seven additional physical people under this complete source-qualified protocol.
+    /// Their clocks, travel and eligibility never duplicate the primary person's availability.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_operators: Vec<Operator>,
     /// Source-qualified availability from the common job origin, at most one day.
     pub available_at_milliseconds: u32,
     /// Optional inclusive operator-shift end, covering all travel, waiting and final unloading.
@@ -43,14 +53,14 @@ pub struct Policy {
     pub availability_calendars: Option<calendars::Policy>,
     /// Full cell and effective recipe/timing locks, including cells that ultimately remain idle.
     pub cells: BTreeMap<String, String>,
-    /// Explicit travel from the declared initial operator location to every possible first cell.
+    /// Explicit travel from the primary person's declared initial location to every eligible cell.
     /// Missing rows are unknown; zero travel must be supplied as an observation or admitted estimate.
     pub initial_arrival_milliseconds: BTreeMap<String, u32>,
-    /// Every directed pair of distinct cells. Remaining at a cell adds no between-cell travel.
+    /// Every directed pair of distinct eligible cells. Remaining at a cell adds no travel.
     pub transfers: Vec<Transfer>,
     /// Reserved part of the enclosing parallel cap, including seeds, allocations and dispatches.
     pub max_search_nodes: usize,
-    /// Evidence for this exact person/cell protocol, unattended feed and arrival/transfer times.
+    /// Evidence for this complete person/cell protocol, unattended feed and arrival/transfer times.
     pub source: Source,
     /// Acquisition and phase protocol, including safe waiting and separation of travel from handling.
     pub method: String,
@@ -62,6 +72,26 @@ pub struct Policy {
     /// Separate explicit consent for estimated operator applicability and travel observations.
     #[serde(default)]
     pub allow_estimates: bool,
+}
+
+/// One additional physical person. The enclosing policy's source, method and evidence qualify
+/// this exact eligibility, travel and availability declaration, including unattended machine feed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operator {
+    /// Unique identity, distinct from every other person and physical cell.
+    pub operator: String,
+    /// Nonempty unique subset of declared cells this person may handle, set up and unload.
+    pub eligible_cells: Vec<String>,
+    /// Source-qualified availability from the common job origin, at most one day.
+    pub available_at_milliseconds: u32,
+    /// Inclusive shift end covering travel, waiting, attendance and final unloading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_until_milliseconds: Option<u64>,
+    /// Exact initial travel observations for every eligible cell and no other cells.
+    pub initial_arrival_milliseconds: BTreeMap<String, u32>,
+    /// Complete directed travel observations between distinct eligible cells.
+    pub transfers: Vec<Transfer>,
 }
 
 /// A complete directed operator transfer, excluding the destination's existing handling and setup.
@@ -80,7 +110,10 @@ pub struct Transfer {
 /// qualified per-operation feed ceiling convention; local operation identities map through the cell.
 #[derive(Clone, Debug, Serialize)]
 pub struct Step {
-    /// Physical machine cell attended by this one operator.
+    /// Actual qualified person in a multi-person dispatch. Omitted for the legacy one-person path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<String>,
+    /// Physical machine cell attended by the selected operator.
     pub cell: String,
     /// Previous cell, absent for travel from the declared initial operator location.
     pub from_cell: Option<String>,
@@ -106,10 +139,11 @@ pub struct Step {
     pub feed_finish_milliseconds: u64,
 }
 
-/// Complete replay of one shared person's exclusive attendance and all autonomous cell feed.
+/// Complete replay of each person's exclusive attendance and all autonomous cell feed.
 #[derive(Clone, Debug, Serialize)]
 pub struct Timeline {
-    /// Dispatch order, with no overlapping travel, waiting, setup or handling for this operator.
+    /// Dispatch order. Travel, waiting, setup and handling never overlap on the same person;
+    /// different qualified people may overlap. Pool handling starts are chronological.
     pub steps: Vec<Step>,
     /// Sum of explicit initial arrival and directed transfer work.
     pub transfer_milliseconds: u64,
@@ -121,15 +155,41 @@ pub struct Timeline {
     /// destination waiting that occupies the person. Absent when calendars were not requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar_delay_milliseconds: Option<u64>,
+    /// Exact per-person totals, including explicitly unused people, in primary/authored order.
+    /// Omitted for the legacy one-person path.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub operator_usage: Vec<OperatorUsage>,
+}
+
+/// Independently replayed attendance totals for one declared member of the operator pool.
+#[derive(Clone, Debug, Serialize)]
+pub struct OperatorUsage {
+    /// Exact physical identity in the admitted operator pool.
+    pub operator: String,
+    /// Sum of qualified initial-arrival and directed travel durations, in milliseconds.
+    pub transfer_milliseconds: u64,
+    /// Milliseconds spent at a selected cell awaiting machine or fixture availability.
+    pub waiting_milliseconds: u64,
+    /// Transfer plus setup and handling; waiting and autonomous feed stay separate.
+    pub busy_milliseconds: u64,
+    /// Unoccupied milliseconds before departure due to operating calendars; omitted without them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calendar_delay_milliseconds: Option<u64>,
+    /// Last actual attended release. An unused person's later shift start adds no completion time.
+    pub finish_milliseconds: Option<u64>,
 }
 
 /// Bounded operator search, separate from the unrestricted global makespan proof in its parent.
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
-    /// `/3` bounded joint operation orders and dispatches, including qualified resource calendars.
+    /// `/3` for one person, `/4` for an eligible operator pool; both search joint operation orders
+    /// and dispatches with qualified resource calendars.
     pub schema: &'static str,
-    /// The one source-qualified operator, never multiplied by the number of cells.
+    /// The source-qualified primary operator, never multiplied by the number of cells.
     pub operator: String,
+    /// Complete primary/additional identities for the multi-person protocol; omitted otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub operators: Vec<String>,
     /// Exact calendar policy, including idle cells and its separate evidence and estimate consent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub availability_calendars: Option<calendars::Policy>,
@@ -173,6 +233,27 @@ pub fn cell_sha256(cell: &Cell, parent: &SewOptions) -> Result<String, Refusal> 
 }
 
 impl Policy {
+    pub(crate) fn uses_operator_pool(&self) -> bool {
+        self.model == "eligible_setup_handling_autonomous_feed/1"
+    }
+
+    fn operators(&self, cells: &[&Cell]) -> Vec<Operator> {
+        let mut operators = Vec::with_capacity(1 + self.additional_operators.len());
+        operators.push(Operator {
+            operator: self.operator.clone(),
+            eligible_cells: self
+                .eligible_cells
+                .clone()
+                .unwrap_or_else(|| cells.iter().map(|cell| cell.id.clone()).collect()),
+            available_at_milliseconds: self.available_at_milliseconds,
+            available_until_milliseconds: self.available_until_milliseconds,
+            initial_arrival_milliseconds: self.initial_arrival_milliseconds.clone(),
+            transfers: self.transfers.clone(),
+        });
+        operators.extend(self.additional_operators.iter().cloned());
+        operators
+    }
+
     pub(super) fn validate(
         &self,
         plan: &SewPlan,
@@ -184,12 +265,10 @@ impl Policy {
                 "shared operator cap must reserve every operation and final unloading of one complete first-cell seed",
             ));
         }
-        if self.model != "exclusive_setup_handling_autonomous_feed/1"
-            || !qualified_text(&self.operator)
-            || self.available_at_milliseconds > 86_400_000
-            || self.available_until_milliseconds.is_some_and(|end| {
-                end < u64::from(self.available_at_milliseconds) || end > MAX_EXACT_MILLISECONDS
-            })
+        let pooled = self.uses_operator_pool();
+        if (!pooled && self.model != "exclusive_setup_handling_autonomous_feed/1")
+            || !pooled && (self.eligible_cells.is_some() || !self.additional_operators.is_empty())
+            || pooled && !(1..MAX_OPERATORS).contains(&self.additional_operators.len())
             || !(1..=MAX_WORK).contains(&self.max_search_nodes)
             || !qualified_text(&self.source.reference)
             || !qualified_text(&self.source.accessed_on)
@@ -210,13 +289,10 @@ impl Policy {
                 "estimated shared-operator applicability and travel need separate explicit consent",
             ));
         }
-        if self.cells.len() != cells.len()
-            || self.initial_arrival_milliseconds.len() != cells.len()
-            || self.transfers.len() != cells.len() * (cells.len() - 1)
-        {
+        if self.cells.len() != cells.len() {
             return Err(Refusal::new(
                 RefusalCode::NotConverged,
-                "shared operator needs exact cell locks, every initial arrival and every directed inter-cell transfer",
+                "shared operators need exact locks for every physical cell",
             ));
         }
         let ids: BTreeSet<_> = cells.iter().map(|cell| cell.id.as_str()).collect();
@@ -230,28 +306,61 @@ impl Policy {
                     "shared operator cell/recipe/timing content lock mismatch",
                 ));
             }
-            if self
-                .initial_arrival_milliseconds
-                .get(&cell.id)
-                .is_none_or(|&value| value > 86_400_000)
-            {
-                return Err(bad(
-                    "shared operator needs a bounded explicit initial arrival for every cell",
-                ));
-            }
         }
-        let mut seen = BTreeSet::new();
-        for transfer in &self.transfers {
-            if transfer.from == transfer.to
-                || !ids.contains(transfer.from.as_str())
-                || !ids.contains(transfer.to.as_str())
-                || transfer.milliseconds > 86_400_000
-                || !seen.insert((&transfer.from, &transfer.to))
+        let operators = self.operators(cells);
+        let mut names = BTreeSet::new();
+        let mut covered = BTreeSet::new();
+        for operator in &operators {
+            let eligible: BTreeSet<_> =
+                operator.eligible_cells.iter().map(String::as_str).collect();
+            if !qualified_text(&operator.operator)
+                || !names.insert(operator.operator.as_str())
+                || pooled && ids.contains(operator.operator.as_str())
+                || operator.available_at_milliseconds > 86_400_000
+                || operator.available_until_milliseconds.is_some_and(|end| {
+                    end < u64::from(operator.available_at_milliseconds)
+                        || end > MAX_EXACT_MILLISECONDS
+                })
+                || eligible.is_empty()
+                || eligible.len() != operator.eligible_cells.len()
+                || !eligible.is_subset(&ids)
+                || operator.initial_arrival_milliseconds.len() != eligible.len()
+                || operator.transfers.len() != eligible.len() * (eligible.len() - 1)
             {
                 return Err(bad(
-                    "invalid, repeated or unknown directed shared-operator transfer",
+                    "invalid shared-operator identity, eligibility, availability or complete travel domain",
                 ));
             }
+            for cell in &eligible {
+                if operator
+                    .initial_arrival_milliseconds
+                    .get(*cell)
+                    .is_none_or(|&value| value > 86_400_000)
+                {
+                    return Err(bad(
+                        "each operator needs a bounded explicit initial arrival for every eligible cell",
+                    ));
+                }
+            }
+            let mut seen = BTreeSet::new();
+            for transfer in &operator.transfers {
+                if transfer.from == transfer.to
+                    || !eligible.contains(transfer.from.as_str())
+                    || !eligible.contains(transfer.to.as_str())
+                    || transfer.milliseconds > 86_400_000
+                    || !seen.insert((&transfer.from, &transfer.to))
+                {
+                    return Err(bad(
+                        "invalid, repeated or unqualified directed shared-operator transfer",
+                    ));
+                }
+            }
+            covered.extend(eligible);
+        }
+        if covered != ids {
+            return Err(bad(
+                "every physical cell needs at least one explicitly qualified attending operator",
+            ));
         }
         if let Some(calendars) = &self.availability_calendars {
             let mut bounds: BTreeMap<_, _> = cells
@@ -266,19 +375,21 @@ impl Policy {
                     )
                 })
                 .collect();
-            if bounds
-                .insert(
-                    &self.operator,
-                    (
-                        u64::from(self.available_at_milliseconds),
-                        self.available_until_milliseconds,
-                    ),
-                )
-                .is_some()
-            {
-                return Err(bad(
-                    "shared-operator calendars need distinct person and cell identities",
-                ));
+            for operator in &operators {
+                if bounds
+                    .insert(
+                        &operator.operator,
+                        (
+                            u64::from(operator.available_at_milliseconds),
+                            operator.available_until_milliseconds,
+                        ),
+                    )
+                    .is_some()
+                {
+                    return Err(bad(
+                        "shared-operator calendars need distinct person and cell identities",
+                    ));
+                }
             }
             calendars.validate_resources(&bounds)?;
         }
@@ -598,6 +709,7 @@ impl LocalOrder {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Dispatch {
+    operator: usize,
     cell: usize,
     phase: usize,
     source: Phase,
@@ -672,8 +784,9 @@ struct Search<'a> {
     cells: &'a [&'a Cell],
     trials: &'a [Vec<Trial>],
     local_orders: &'a [LocalOrder],
-    arrivals: Vec<u64>,
-    transfers: Vec<Vec<u64>>,
+    operators: Vec<Operator>,
+    arrivals: Vec<Vec<Option<u64>>>,
+    transfers: Vec<Vec<Vec<u64>>>,
     nodes: usize,
     exhausted: bool,
     best: Option<Candidate>,
@@ -744,18 +857,26 @@ impl Search<'_> {
     fn dispatch(
         &self,
         state: &State,
+        operator: usize,
         cell: usize,
         phase: Phase,
     ) -> Result<Option<Dispatch>, Refusal> {
-        let travel = state
+        let Some(initial) = self.arrivals[operator][cell] else {
+            return Ok(None);
+        };
+        let worker = &self.operators[operator];
+        let clock = &state.operators[operator];
+        let travel = clock
             .previous
-            .map_or(self.arrivals[cell], |from| self.transfers[from][cell]);
-        let mut departure = state.free;
+            .map_or(initial, |from| self.transfers[operator][from][cell]);
+        let mut departure = clock.free;
         if travel > MAX_EXACT_MILLISECONDS - departure {
             return Ok(None);
         }
         let mut arrival = sum_time(departure, travel)?;
-        let mut start = arrival.max(state.ready[cell]);
+        // Shared inventory is evolved in acquisition-time order. Another person's travel and
+        // attendance may overlap this phase, but a later dispatch cannot resurrect an old hold.
+        let mut start = arrival.max(state.ready[cell]).max(state.start_floor);
         let attended = phase.attended()?;
         let duration = phase.duration()?;
         if let Some(policy) = self.shared_workholding {
@@ -804,8 +925,8 @@ impl Search<'_> {
                     start = next;
                 }
                 let Some(next) = calendars::fit_departure(
-                    calendars.windows(&self.policy.operator),
-                    state.free,
+                    calendars.windows(&worker.operator),
+                    clock.free,
                     travel,
                     start,
                     attended,
@@ -832,8 +953,7 @@ impl Search<'_> {
         }
         let release = sum_time(start, attended)?;
         let finish = sum_time(release, phase.feed)?;
-        if self
-            .policy
+        if worker
             .available_until_milliseconds
             .is_some_and(|end| release > end)
             || self.cells[cell]
@@ -844,10 +964,11 @@ impl Search<'_> {
             return Ok(None);
         }
         Ok(Some(Dispatch {
+            operator,
             cell,
             phase: state.positions[cell],
             source: phase,
-            previous: state.previous,
+            previous: clock.previous,
             departure,
             arrival,
             start,
@@ -866,8 +987,15 @@ impl Search<'_> {
                 .iter()
                 .map(|cell| u64::from(cell.available_at_milliseconds))
                 .collect(),
-            previous: None,
-            free: u64::from(self.policy.available_at_milliseconds),
+            operators: self
+                .operators
+                .iter()
+                .map(|operator| OperatorClock {
+                    previous: None,
+                    free: u64::from(operator.available_at_milliseconds),
+                })
+                .collect(),
+            start_floor: 0,
             steps: Vec::new(),
             shared_workholding: self
                 .shared_workholding
@@ -896,7 +1024,7 @@ impl Search<'_> {
             state.done[dispatch.cell].insert(index);
             state.last[dispatch.cell] = Some(index);
         }
-        state.push(dispatch);
+        state.push(dispatch, self.policy.uses_operator_pool());
         Ok(())
     }
 
@@ -912,7 +1040,16 @@ impl Search<'_> {
                 self.cells[cell]
                     .available_until_milliseconds
                     .unwrap_or(MAX_EXACT_MILLISECONDS),
-                state.ready[cell].max(state.free),
+                state.ready[cell].max(
+                    state
+                        .operators
+                        .iter()
+                        .enumerate()
+                        .filter(|(operator, _)| self.arrivals[*operator][cell].is_some())
+                        .map(|(_, operator)| operator.free)
+                        .min()
+                        .expect("every cell has an eligible operator"),
+                ),
                 cell,
             )
         });
@@ -977,11 +1114,21 @@ impl Search<'_> {
                 self.retain(candidate.clone());
                 return Ok(Some(candidate));
             };
-            if !self.tick() {
-                return Ok(None);
-            }
             let phase = self.phase(counts, cell, state.positions[cell]).clone();
-            let Some(dispatch) = self.dispatch(&state, cell, phase)? else {
+            let mut selected = None;
+            for operator in 0..self.operators.len() {
+                if self.arrivals[operator][cell].is_none() {
+                    continue;
+                }
+                if !self.tick() {
+                    return Ok(None);
+                }
+                if let Some(dispatch) = self.dispatch(&state, operator, cell, phase.clone())? {
+                    selected = Some(dispatch);
+                    break;
+                }
+            }
+            let Some(dispatch) = selected else {
                 return Ok(None);
             };
             self.push(&mut state, dispatch)?;
@@ -1019,14 +1166,26 @@ impl Search<'_> {
             }
             finish = finish.max(end);
         }
-        if attended > MAX_EXACT_MILLISECONDS - state.free {
+        // Relax eligibility, travel and calendars only for a lower bound: all remaining
+        // attendance can be split over every declared person starting at the earliest free clock.
+        // Idle/late workers may weaken this bound; they cannot make a feasible schedule disappear.
+        let free = state
+            .operators
+            .iter()
+            .map(|operator| operator.free)
+            .min()
+            .expect("nonempty operator pool")
+            .max(state.start_floor);
+        let attendance = attended.div_ceil(self.operators.len() as u64);
+        if attendance > MAX_EXACT_MILLISECONDS - free {
             return Ok(None);
         }
-        let operator_end = sum_time(state.free, attended)?;
-        if self
-            .policy
-            .available_until_milliseconds
-            .is_some_and(|limit| operator_end > limit)
+        let operator_end = sum_time(free, attendance)?;
+        if !self.policy.uses_operator_pool()
+            && self
+                .policy
+                .available_until_milliseconds
+                .is_some_and(|limit| operator_end > limit)
         {
             return Ok(None);
         }
@@ -1070,7 +1229,7 @@ impl Search<'_> {
             self.retain(self.candidate(state, counts)?);
             return Ok(());
         }
-        let continuation = state.continuation()?;
+        let continuation = state.continuation(self.policy.uses_operator_pool())?;
         if self.continuations.contains(&continuation) {
             return Ok(());
         }
@@ -1081,28 +1240,37 @@ impl Search<'_> {
             let phases =
                 self.local_orders[cell].next(state.done[cell], state.last[cell], counts[cell]);
             for phase in phases {
-                if !self.tick() {
-                    break;
+                for operator in 0..self.operators.len() {
+                    if self.arrivals[operator][cell].is_none() {
+                        continue;
+                    }
+                    if !self.tick() {
+                        break;
+                    }
+                    let Some(dispatch) = self.dispatch(state, operator, cell, phase.clone())?
+                    else {
+                        continue;
+                    };
+                    let old_ready = state.ready[cell];
+                    let old_operator = state.operators[operator].clone();
+                    let old_floor = state.start_floor;
+                    let old_done = state.done[cell];
+                    let old_last = state.last[cell];
+                    let old_workholding = state.shared_workholding.clone();
+                    self.push(state, dispatch)?;
+                    self.interleave(state, counts)?;
+                    state.steps.pop();
+                    state.positions[cell] -= 1;
+                    state.ready[cell] = old_ready;
+                    state.operators[operator] = old_operator;
+                    state.start_floor = old_floor;
+                    state.done[cell] = old_done;
+                    state.last[cell] = old_last;
+                    state.shared_workholding = old_workholding;
+                    if self.stopped() || self.proved() {
+                        break;
+                    }
                 }
-                let Some(dispatch) = self.dispatch(state, cell, phase)? else {
-                    continue;
-                };
-                let old_ready = state.ready[cell];
-                let old_free = state.free;
-                let old_previous = state.previous;
-                let old_done = state.done[cell];
-                let old_last = state.last[cell];
-                let old_workholding = state.shared_workholding.clone();
-                self.push(state, dispatch)?;
-                self.interleave(state, counts)?;
-                state.steps.pop();
-                state.positions[cell] -= 1;
-                state.ready[cell] = old_ready;
-                state.free = old_free;
-                state.previous = old_previous;
-                state.done[cell] = old_done;
-                state.last[cell] = old_last;
-                state.shared_workholding = old_workholding;
                 if self.stopped() || self.proved() {
                     break;
                 }
@@ -1191,10 +1359,18 @@ struct State {
     done: Vec<ordering::OperationSet>,
     last: Vec<Option<usize>>,
     ready: Vec<u64>,
-    previous: Option<usize>,
-    free: u64,
+    operators: Vec<OperatorClock>,
+    // Chronological fixture acquisition floor. Legacy one-person dispatch already has a stronger
+    // monotone free clock, so its floor stays zero to preserve the original continuation reduction.
+    start_floor: u64,
     steps: Vec<Dispatch>,
     shared_workholding: Option<shared_workholding::State>,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct OperatorClock {
+    previous: Option<usize>,
+    free: u64,
 }
 
 // Every future phase is determined by this state and the fixed count allocation. Historical
@@ -1206,39 +1382,43 @@ struct Continuation {
     done: Vec<ordering::OperationSet>,
     last: Vec<Option<usize>>,
     ready: Vec<u64>,
-    previous: Option<usize>,
-    free: u64,
+    operators: Vec<OperatorClock>,
+    start_floor: u64,
     shared_workholding: Option<shared_workholding::State>,
 }
 
 impl State {
-    fn continuation(&self) -> Result<Continuation, Refusal> {
+    fn continuation(&self, pooled: bool) -> Result<Continuation, Refusal> {
+        let floor = if pooled {
+            self.start_floor
+        } else {
+            self.operators[0].free
+        };
         Ok(Continuation {
             positions: self.positions.clone(),
             done: self.done.clone(),
             last: self.last.clone(),
-            // A phase cannot start before the worker is free. Earlier cell clocks no longer
-            // affect future starts, and complete-job makespan is never earlier than that clock.
-            ready: self
-                .ready
-                .iter()
-                .map(|&ready| ready.max(self.free))
-                .collect(),
-            previous: self.previous,
-            free: self.free,
+            // Pool clocks and locations remain distinct. Only the chronological start floor,
+            // never the latest worker release, may normalize earlier machine availability.
+            ready: self.ready.iter().map(|&ready| ready.max(floor)).collect(),
+            operators: self.operators.clone(),
+            start_floor: self.start_floor,
             shared_workholding: self
                 .shared_workholding
                 .as_ref()
-                .map(|state| state.continuation(self.free))
+                .map(|state| state.continuation(floor))
                 .transpose()?,
         })
     }
 
-    fn push(&mut self, dispatch: Dispatch) {
+    fn push(&mut self, dispatch: Dispatch, pooled: bool) {
         self.positions[dispatch.cell] += 1;
         self.ready[dispatch.cell] = dispatch.finish;
-        self.free = dispatch.release;
-        self.previous = Some(dispatch.cell);
+        self.operators[dispatch.operator].free = dispatch.release;
+        self.operators[dispatch.operator].previous = Some(dispatch.cell);
+        if pooled {
+            self.start_floor = dispatch.start;
+        }
         self.steps.push(dispatch);
     }
 }
@@ -1265,21 +1445,38 @@ pub(super) fn evaluate(
             "qualified cell windows exclude every shared-operator lower-bound allocation",
         ));
     }
-    let arrivals: Vec<_> = cells
+    let operators = policy.operators(cells);
+    let arrivals: Vec<Vec<_>> = operators
         .iter()
-        .map(|cell| u64::from(policy.initial_arrival_milliseconds[&cell.id]))
+        .map(|operator| {
+            cells
+                .iter()
+                .map(|cell| {
+                    operator
+                        .initial_arrival_milliseconds
+                        .get(&cell.id)
+                        .map(|&arrival| u64::from(arrival))
+                })
+                .collect()
+        })
         .collect();
-    let work_lower = sum_time(
-        sum_time(
-            u64::from(policy.available_at_milliseconds),
-            *arrivals.iter().min().expect("nonempty cells"),
-        )?,
-        attended,
-    )?;
+    let first_arrival = operators
+        .iter()
+        .zip(&arrivals)
+        .flat_map(|(operator, arrivals)| {
+            arrivals
+                .iter()
+                .flatten()
+                .map(move |&arrival| u64::from(operator.available_at_milliseconds) + arrival)
+        })
+        .min()
+        .expect("nonempty qualified operator domains");
+    let work_lower = sum_time(first_arrival, attended.div_ceil(operators.len() as u64))?;
     let lower = independent_lower.max(work_lower);
-    if policy
-        .available_until_milliseconds
-        .is_some_and(|end| lower > end)
+    if !policy.uses_operator_pool()
+        && policy
+            .available_until_milliseconds
+            .is_some_and(|end| lower > end)
     {
         return Err(bad(
             "qualified shared-operator shift cannot accommodate the required work: a complete allocation over independent cell-finish and attended-work lower bounds exceeds its end",
@@ -1304,23 +1501,26 @@ pub(super) fn evaluate(
     } else {
         (None, None)
     };
-    let mut transfers = vec![vec![0; cells.len()]; cells.len()];
-    for transfer in &policy.transfers {
-        let from = cells
-            .iter()
-            .position(|cell| cell.id == transfer.from)
-            .expect("qualified origin");
-        let to = cells
-            .iter()
-            .position(|cell| cell.id == transfer.to)
-            .expect("qualified destination");
-        transfers[from][to] = u64::from(transfer.milliseconds);
+    let mut transfers = vec![vec![vec![0; cells.len()]; cells.len()]; operators.len()];
+    for (index, operator) in operators.iter().enumerate() {
+        for transfer in &operator.transfers {
+            let from = cells
+                .iter()
+                .position(|cell| cell.id == transfer.from)
+                .expect("qualified origin");
+            let to = cells
+                .iter()
+                .position(|cell| cell.id == transfer.to)
+                .expect("qualified destination");
+            transfers[index][from][to] = u64::from(transfer.milliseconds);
+        }
     }
     let mut search = Search {
         policy,
         cells,
         trials,
         local_orders,
+        operators,
         arrivals,
         transfers,
         nodes: 0,
@@ -1440,6 +1640,8 @@ impl Candidate {
             .shared_operator
             .as_ref()
             .expect("shared operator caller");
+        let operators = policy.operators(cells);
+        let pooled = policy.uses_operator_pool();
         let mut replayed_phases = Vec::with_capacity(cells.len());
         assignment.setup_milliseconds = 0;
         assignment.handling_milliseconds = 0;
@@ -1494,9 +1696,31 @@ impl Candidate {
             waiting_milliseconds: 0,
             busy_milliseconds: 0,
             calendar_delay_milliseconds: policy.availability_calendars.as_ref().map(|_| 0),
+            operator_usage: if pooled {
+                operators
+                    .iter()
+                    .map(|operator| OperatorUsage {
+                        operator: operator.operator.clone(),
+                        transfer_milliseconds: 0,
+                        waiting_milliseconds: 0,
+                        busy_milliseconds: 0,
+                        calendar_delay_milliseconds: policy
+                            .availability_calendars
+                            .as_ref()
+                            .map(|_| 0),
+                        finish_milliseconds: None,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         };
-        let mut free = u64::from(policy.available_at_milliseconds);
-        let mut previous: Option<usize> = None;
+        let mut free: Vec<_> = operators
+            .iter()
+            .map(|operator| u64::from(operator.available_at_milliseconds))
+            .collect();
+        let mut previous: Vec<Option<usize>> = vec![None; operators.len()];
+        let mut start_floor = 0;
         let mut ready: Vec<_> = assignment
             .cells
             .iter()
@@ -1504,6 +1728,9 @@ impl Candidate {
             .collect();
         let mut positions = vec![0; assignment.cells.len()];
         for dispatch in &self.steps {
+            let operator = operators
+                .get(dispatch.operator)
+                .ok_or_else(|| bad("operator replay names an undeclared person"))?;
             let cell = &assignment.cells[dispatch.cell];
             let phase = &dispatch.source;
             let schedule = cell
@@ -1517,11 +1744,15 @@ impl Candidate {
                 .expect("replayed handling")
                 .selected
                 .steps[dispatch.phase];
-            let travel = match previous {
-                None => u64::from(policy.initial_arrival_milliseconds[&cell.cell]),
+            let initial = operator
+                .initial_arrival_milliseconds
+                .get(&cell.cell)
+                .ok_or_else(|| bad("operator replay attends an unqualified physical cell"))?;
+            let travel = match previous[dispatch.operator] {
+                None => u64::from(*initial),
                 Some(from) if from == dispatch.cell => 0,
                 Some(from) => u64::from(
-                    policy
+                    operator
                         .transfers
                         .iter()
                         .find(|transfer| {
@@ -1532,15 +1763,16 @@ impl Candidate {
                 ),
             };
             if replayed_phases[dispatch.cell].get(dispatch.phase) != Some(phase)
-                || dispatch.previous != previous
+                || dispatch.previous != previous[dispatch.operator]
                 || dispatch.phase != positions[dispatch.cell]
-                || dispatch.departure < free
-                || policy.availability_calendars.is_none() && dispatch.departure != free
+                || dispatch.departure < free[dispatch.operator]
+                || policy.availability_calendars.is_none()
+                    && dispatch.departure != free[dispatch.operator]
                 || dispatch.arrival != sum_time(dispatch.departure, travel)?
-                || dispatch.start < dispatch.arrival.max(ready[dispatch.cell])
+                || dispatch.start < dispatch.arrival.max(ready[dispatch.cell]).max(start_floor)
                 || dispatch.release != sum_time(dispatch.start, phase.attended()?)?
                 || dispatch.finish != sum_time(dispatch.release, phase.feed)?
-                || policy
+                || operator
                     .available_until_milliseconds
                     .is_some_and(|end| dispatch.release > end)
                 || cell
@@ -1554,7 +1786,7 @@ impl Candidate {
             if let Some(calendars) = &policy.availability_calendars {
                 for (id, start, finish) in [
                     (
-                        policy.operator.as_str(),
+                        operator.operator.as_str(),
                         dispatch.departure,
                         dispatch.release,
                     ),
@@ -1574,10 +1806,27 @@ impl Candidate {
                     .calendar_delay_milliseconds
                     .as_mut()
                     .expect("calendar receipt");
-                *delay = sum_time(*delay, dispatch.departure - free)?;
+                *delay = sum_time(*delay, dispatch.departure - free[dispatch.operator])?;
             }
-            free = dispatch.release;
-            previous = Some(dispatch.cell);
+            if pooled {
+                let usage = &mut timeline.operator_usage[dispatch.operator];
+                usage.transfer_milliseconds = sum_time(usage.transfer_milliseconds, travel)?;
+                usage.waiting_milliseconds = sum_time(
+                    usage.waiting_milliseconds,
+                    dispatch.start - dispatch.arrival,
+                )?;
+                usage.busy_milliseconds = sum_time(
+                    usage.busy_milliseconds,
+                    sum_time(travel, phase.attended()?)?,
+                )?;
+                if let Some(delay) = &mut usage.calendar_delay_milliseconds {
+                    *delay = sum_time(*delay, dispatch.departure - free[dispatch.operator])?;
+                }
+                usage.finish_milliseconds = Some(dispatch.release);
+                start_floor = dispatch.start;
+            }
+            free[dispatch.operator] = dispatch.release;
+            previous[dispatch.operator] = Some(dispatch.cell);
             ready[dispatch.cell] = dispatch.finish;
             positions[dispatch.cell] += 1;
             timeline.transfer_milliseconds = sum_time(
@@ -1589,6 +1838,7 @@ impl Candidate {
                 dispatch.start - dispatch.arrival,
             )?;
             timeline.steps.push(Step {
+                operator: pooled.then(|| operator.operator.clone()),
                 cell: cell.cell.clone(),
                 from_cell: dispatch
                     .previous
@@ -1663,8 +1913,21 @@ impl Outcome {
             .as_ref()
             .expect("shared operator caller");
         Ok(Report {
-            schema: "ftx-sewing-shared-operator/3",
+            schema: if policy.uses_operator_pool() {
+                "ftx-sewing-shared-operator/4"
+            } else {
+                "ftx-sewing-shared-operator/3"
+            },
             operator: policy.operator.clone(),
+            operators: if policy.uses_operator_pool() {
+                policy
+                    .operators(cells)
+                    .into_iter()
+                    .map(|operator| operator.operator)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             availability_calendars: policy.availability_calendars.clone(),
             baseline: self
                 .baseline

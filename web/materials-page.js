@@ -4071,6 +4071,8 @@ function sewingParallel(parent, plan, label = "Selected sewing plan") {
   const heterogeneous = Boolean(report.cell_plans?.length);
   const windowed = Boolean(report.availability);
   const operator = report.shared_operator;
+  const operatorPool = Boolean(operator?.operators?.length);
+  const operatorNames = operatorPool ? operator.operators : operator ? [operator.operator] : [];
   const jointOrderSearch = operator?.serial_order_scope === "bounded_joint_operation_order_search/1";
   const orderSearch = report.thread_order_search;
   const feedSearch = report.feed_time_search;
@@ -4216,26 +4218,43 @@ function sewingParallel(parent, plan, label = "Selected sewing plan") {
       ["Operator", "Busy (s)", "Travel (s)", "Waiting (s)", ...(calendars ? ["Unoccupied calendar delay (s)"] : []),
         ...(jointOrderSearch ? ["Joint order search nodes"] : []),
         jointOrderSearch ? "Joint order search complete" : "Restricted search complete", "Operator work limit reached"]);
-    cells(labor, [operator.operator, metric(seconds(operator.selected?.busy_milliseconds)),
+    cells(labor, [operatorPool ? operatorNames.join(", ") : operator.operator, metric(seconds(operator.selected?.busy_milliseconds)),
       metric(seconds(operator.selected?.transfer_milliseconds)), metric(seconds(operator.selected?.waiting_milliseconds)),
       ...(calendars ? [metric(seconds(operator.selected?.calendar_delay_milliseconds))] : []),
       ...(jointOrderSearch ? [metric(operator.search_nodes)] : []),
       String(operator.search_complete), String(operator.budget_exhausted)]);
+    if (operatorPool) {
+      const policy = plan.options?.production?.parallel?.shared_operator;
+      const workers = table(parent, `${label}: qualified operator pool`,
+        ["Operator", "Eligible cells", "Available (s)", "Inclusive finish limit (s)",
+          "Busy (s)", "Travel (s)", "Waiting (s)", ...(calendars ? ["Unoccupied calendar delay (s)"] : []),
+          "Last attended release (s)"]);
+      for (const name of operatorNames) {
+        const person = name === policy?.operator ? policy : policy?.additional_operators?.find(item => item.operator === name);
+        const usage = operator.selected?.operator_usage?.find(item => item.operator === name);
+        const eligibility = person?.eligible_cells || (name === policy?.operator ? Object.keys(policy?.cells || {}) : null);
+        cells(workers, [name, eligibility?.join(", ") || "Unavailable", metric(seconds(person?.available_at_milliseconds)),
+          typeof person?.available_until_milliseconds === "number" ? metric(seconds(person.available_until_milliseconds)) : "Open ended",
+          metric(seconds(usage?.busy_milliseconds)), metric(seconds(usage?.transfer_milliseconds)),
+          metric(seconds(usage?.waiting_milliseconds)), ...(calendars ? [metric(seconds(usage?.calendar_delay_milliseconds))] : []),
+          usage?.finish_milliseconds === null ? "Unused" : metric(seconds(usage?.finish_milliseconds))]);
+      }
+    }
     if (calendars) {
       const openings = table(parent, `${label}: qualified operator and cell calendars`,
         ["Resource", "Window", "Starts (s)", "Ends (s)", "Complete occupied interval"]);
       for (const [resource, windows] of Object.entries(calendars.resources || {})) {
         for (const [index, window] of windows.entries()) cells(openings, [resource, metric(index + 1),
           metric(seconds(window.start_milliseconds)), metric(seconds(window.end_milliseconds)),
-          resource === operator.operator ? "Travel, destination waiting and attendance" : "Handling, setup and autonomous feed"]);
+          operatorNames.includes(resource) ? "Travel, destination waiting and attendance" : "Handling, setup and autonomous feed"]);
       }
       detail(parent, `${label}: resource calendar qualification and exact windows`, calendars);
     }
     const timeline = table(parent, `${label}: selected shared operator timeline`,
-      ["Cell", "Local operation", "Global copy", "Departure (s)", "Arrival (s)", "Handling starts (s)",
+      [...(operatorPool ? ["Operator"] : []), "Cell", "Local operation", "Global copy", "Departure (s)", "Arrival (s)", "Handling starts (s)",
         "Setup starts (s)", "Operator free (s)", "Feed complete (s)"]);
     for (const step of operator.selected?.steps || []) cells(timeline,
-      [step.cell, step.operation ?? "Final unloading", typeof step.copy === "number" ? metric(step.copy) : "Batch end",
+      [...(operatorPool ? [step.operator ?? "Unavailable"] : []), step.cell, step.operation ?? "Final unloading", typeof step.copy === "number" ? metric(step.copy) : "Batch end",
         metric(seconds(step.departure_milliseconds)), metric(seconds(step.arrival_milliseconds)),
         metric(seconds(step.handling_start_milliseconds)), metric(seconds(step.setup_start_milliseconds)),
         metric(seconds(step.operator_release_milliseconds)), metric(seconds(step.feed_finish_milliseconds))]);
@@ -4254,12 +4273,17 @@ function sewingParallel(parent, plan, label = "Selected sewing plan") {
     ((orderSearch?.baseline_replaced || feedSearch?.baseline_replaced) && !report.availability?.baseline_replaced && !operator?.baseline_replaced ?
       "The first-cell baseline missed the inclusive completion deadline; the displayed replacement is the complete selected feasible assignment. " : "") +
     "Every garment stays in one physical cell. " +
-    (operator ? "One qualified operator performs exclusive travel, handling, setup and final unloading while explicitly qualified autonomous machine feed may overlap. " +
+    (operator ? (operatorPool ?
+      `${operatorNames.length} qualified operators share the cells under their individual eligibility, travel and availability. ` +
+      "Each person's travel, waiting, handling, setup and final unloading remain exclusive; different workers and autonomous machine feed may overlap. " +
+      "The aggregate labor totals sum person-time; they are not elapsed completion time. Unused workers add no completion time. " :
+      "One qualified operator performs exclusive travel, handling, setup and final unloading while explicitly qualified autonomous machine feed may overlap. ") +
       (calendars ? "Each worker trip, destination wait and attended phase fits one qualified opening; each machine phase, including its full feed, fits one cell opening. " +
         "Autonomous feed may continue through an operator break. Calendar delay before departure is unoccupied and separate from destination waiting. " +
         "Existing garment and fixture holds remain active through breaks. " : "") +
       (jointOrderSearch ?
         "The operator search chooses dependency-ready local operations and cell dispatches together, preserving finite fixture lifecycles. " +
+        (operatorPool ? "Every attended operation and final unloading also selects an eligible worker; the timeline retains that exact choice. " : "") +
         "The selected cell orders and complete attended timeline are the actual searched schedule, including final unloading. " +
         "A work limit retains a complete feasible incumbent; an unfinished search does not prove that other operation orders are infeasible. " +
         "Minimum completion time remains proved only by attaining the independent global lower bound. " :
@@ -4481,6 +4505,7 @@ function sewingResult(parent, r) {
     parallel_operator_order_scope: parallel?.shared_operator?.serial_order_scope,
     parallel_operator_search_nodes: parallel?.shared_operator?.search_nodes,
     parallel_operator_search_complete: parallel?.shared_operator?.search_complete,
+    parallel_operator_pool: parallel?.shared_operator?.operators?.length ? parallel.shared_operator.operators : undefined,
     routed_makespan_seconds: routing ? routing.selected.makespan_milliseconds / 1000 : undefined,
     routed_lower_bound_seconds: routing ? routing.lower_bound_makespan_milliseconds / 1000 : undefined,
     routed_optimality_proven: routing?.optimality_proven,
