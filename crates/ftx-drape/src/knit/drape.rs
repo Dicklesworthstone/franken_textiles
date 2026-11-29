@@ -23,7 +23,7 @@ use crate::run::{DrapeBody, DrapeOptions, GRAVITY};
 use crate::stepping::SubdivisionOptions;
 
 use super::constitutive::KnitShellAssessment;
-use super::surface::{KnitSurfaceMesh, KnitSurfaceTopology, mesh_knit_doc};
+use super::surface::{KnitSurfaceMesh, KnitSurfacePlacement, KnitSurfaceTopology, mesh_knit_doc};
 
 const MAX_KNIT_DRAPE_VERTICES: usize = 12_000;
 const MAX_RETAINED_VERTEX_FRAMES: usize = 2_000_000;
@@ -326,15 +326,21 @@ fn place_surface(
     body: &DrapeBody,
     opts: &DrapeOptions,
 ) -> Result<Placement, Refusal> {
+    let (part, landmark) = match surface.placement {
+        KnitSurfacePlacement::Torso => ("torso", "snp"),
+        KnitSurfacePlacement::LeftSleeve => ("arm_L", "wrist"),
+        KnitSurfacePlacement::RightSleeve => ("arm_R", "wrist"),
+    };
     let frame = body
         .frames
-        .frame("torso")
-        .ok_or_else(|| invalid("knit placement requires an actual torso frame"))?;
-    let anchor_mm = body
-        .frames
-        .landmark_h("torso", "snp")
-        .ok_or_else(|| invalid("knit placement requires the source torso snp landmark"))?;
-    Refusal::finite("torso snp landmark", anchor_mm)?;
+        .frame(part)
+        .ok_or_else(|| invalid(format!("knit placement requires the actual {part} frame")))?;
+    let anchor_mm = body.frames.landmark_h(part, landmark).ok_or_else(|| {
+        invalid(format!(
+            "knit placement requires the source {part} {landmark} landmark"
+        ))
+    })?;
+    Refusal::finite(&format!("{part} {landmark} landmark"), anchor_mm)?;
     if !frame.origin.is_finite()
         || [frame.up, frame.front, frame.lat]
             .iter()
@@ -344,12 +350,12 @@ fn place_surface(
         || frame.front.dot(frame.lat).abs() > 1e-8
         || (frame.up.cross(frame.front) - frame.lat).norm() > 1e-8
     {
-        return Err(invalid(
-            "knit placement needs a finite orthonormal source torso frame",
-        ));
+        return Err(invalid(format!(
+            "knit placement needs a finite orthonormal source {part} frame"
+        )));
     }
     let origin = frame.origin * 0.001;
-    let top = origin + frame.up * (anchor_mm * 0.001);
+    let anchor = origin + frame.up * (anchor_mm * 0.001);
     let mut front_extent = f64::NEG_INFINITY;
     for vertex in body.collision.0 {
         if !vertex.is_finite() {
@@ -411,14 +417,23 @@ fn place_surface(
             };
             let theta = orientation * std::f64::consts::TAU * vertex.course_position as f64 / count;
             let (sin, cos) = det::sin_cos(theta);
-            let height = if surface.course_growth_upward {
+            let height = if surface.placement != KnitSurfacePlacement::Torso {
+                // Source cuff semantics anchor the actual wrist, including horizontal or raised
+                // arms. Axial gauge spacing is never resized to force the armhole onto the body.
+                if surface.course_growth_upward {
+                    vertex.course_distance_m
+                } else {
+                    max_distance - vertex.course_distance_m
+                }
+            } else if surface.course_growth_upward {
                 vertex.course_distance_m - max_distance
             } else {
                 -vertex.course_distance_m
             };
-            top + frame.up * height + (frame.front * cos + frame.lat * sin) * radius
+            anchor + frame.up * height + (frame.front * cos + frame.lat * sin) * radius
         } else {
-            top + frame.up * (vertex.course_distance_m - max_distance)
+            anchor
+                + frame.up * (vertex.course_distance_m - max_distance)
                 + frame.lat
                     * ((f64::from(vertex.logical_wale) - center_wale) * surface.wale_pitch_m)
                 + frame.front * (front_extent + clearance)
@@ -432,11 +447,11 @@ fn place_surface(
         positions.push(position);
     }
     let report = json!({
-        "model":if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
-        "part":"torso", "landmark":"snp", "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
+        "model":if surface.placement != KnitSurfacePlacement::Torso {"source_gauge_posed_sleeve_rings"} else if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
+        "part":part, "landmark":landmark, "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
         "tube_radius_resized":false, "dimensions_resized":false,
         "course_growth_upward":surface.course_growth_upward,
-        "scope":"numerical initial placement with two explicit fixed source loops; no dressing or physical shoulder attachment claim",
+        "scope":"numerical initial placement in the selected body part frame with two explicit proximal support loops; sleeve cuffs anchor the source wrist on straight arms without changing gauge dimensions; no bent-elbow dressing or physical shoulder attachment claim",
     });
     Ok(Placement {
         positions,

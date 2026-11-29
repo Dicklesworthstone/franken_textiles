@@ -357,22 +357,29 @@ pub fn draft_autoknit_from_shell(
         "pathway".to_string(),
         "autoknit_annular_intrinsic_harmonic".to_string(),
     );
-    // An annulus alone does not identify a body part. Only the source's explicit
-    // hem/neck semantics admit torso placement; sleeves, cuffs and generic tubes stay unplaced.
-    let is_torso = shell
+    // An annulus alone does not identify a body part. Retain only an explicit
+    // same-side cuff/armhole pair or hem/neck pair; source geometry may be posed
+    // horizontally, so a sleeve's anatomical direction cannot come from world z.
+    let start_boundary = shell
         .boundary_rings
         .iter()
-        .any(|ring| matches!(ring.name.as_str(), "hem" | "waist_hem"))
-        && shell.boundary_rings.iter().any(|ring| ring.name == "neck");
-    metadata.insert(
-        "surface_topology".to_string(),
-        if is_torso {
-            "torso_tube"
-        } else {
-            "annular_unplaced"
-        }
-        .to_string(),
-    );
+        .find(|ring| ring.is_start)
+        .expect("annular field validated one start ring");
+    let end_boundary = shell
+        .boundary_rings
+        .iter()
+        .find(|ring| !ring.is_start)
+        .expect("annular field validated one end ring");
+    let (surface_topology, anatomical_growth) =
+        match (start_boundary.name.as_str(), end_boundary.name.as_str()) {
+            ("left_wrist_cuff", "left_armhole") => ("left_sleeve_tube", Some("proximal")),
+            ("left_armhole", "left_wrist_cuff") => ("left_sleeve_tube", Some("distal")),
+            ("right_wrist_cuff", "right_armhole") => ("right_sleeve_tube", Some("proximal")),
+            ("right_armhole", "right_wrist_cuff") => ("right_sleeve_tube", Some("distal")),
+            ("hem" | "waist_hem", "neck") | ("neck", "hem" | "waist_hem") => ("torso_tube", None),
+            _ => ("annular_unplaced", None),
+        };
+    metadata.insert("surface_topology".to_string(), surface_topology.to_string());
     for ring in &shell.boundary_rings {
         metadata.insert(
             if ring.is_start {
@@ -401,16 +408,15 @@ pub fn draft_autoknit_from_shell(
     };
     let (start_min, start_max) = ring_z_range(true);
     let (end_min, end_max) = ring_z_range(false);
+    let course_growth_direction = match anatomical_growth {
+        Some(direction) => direction,
+        None if start_max < end_min => "upward",
+        None if end_max < start_min => "downward",
+        None => "unplaced",
+    };
     metadata.insert(
         "course_growth_direction".to_string(),
-        if start_max < end_min {
-            "upward"
-        } else if end_max < start_min {
-            "downward"
-        } else {
-            "unplaced"
-        }
-        .to_string(),
+        course_growth_direction.to_string(),
     );
     metadata.insert(
         "source_body_sha256".to_string(),
@@ -838,6 +844,78 @@ mod tests {
                 }
             }
             assert_eq!(first.doc.passes, second.doc.passes);
+        }
+    }
+
+    #[test]
+    fn anatomical_sleeve_identity_follows_source_openings_in_every_axis_and_direction() {
+        let profile = MachineProfile::kniterate_7e();
+        let (gauge, cfg) = settings(&profile);
+        for side in ["left", "right"] {
+            for proximal in [true, false] {
+                let mut shell = frustum(0.03, 0.03, 0.12, 12, 4);
+                shell.boundary_rings[0].name = format!("{side}_wrist_cuff");
+                shell.boundary_rings[0].is_start = proximal;
+                shell.boundary_rings[1].name = format!("{side}_armhole");
+                shell.boundary_rings[1].is_start = !proximal;
+                let vertical = draft_autoknit_from_shell(&shell, &gauge, &profile, &cfg).unwrap();
+                // A rigid 90-degree rotation makes both ring height ranges overlap.
+                // The same anatomical sleeve must remain placeable on its own arm.
+                for vertex in &mut shell.vertices_m {
+                    let [x, y, z] = *vertex;
+                    *vertex = [z, y, -x];
+                }
+                shell.boundary_rings.reverse();
+                let horizontal = draft_autoknit_from_shell(&shell, &gauge, &profile, &cfg).unwrap();
+                for report in [&vertical, &horizontal] {
+                    assert_eq!(
+                        report.doc.metadata["surface_topology"],
+                        format!("{side}_sleeve_tube")
+                    );
+                    assert_eq!(
+                        report.doc.metadata["course_growth_direction"],
+                        if proximal { "proximal" } else { "distal" }
+                    );
+                    assert_eq!(
+                        report.doc.metadata["source_start_boundary"],
+                        format!("{side}_{}", if proximal { "wrist_cuff" } else { "armhole" })
+                    );
+                    assert_eq!(
+                        report.doc.metadata["source_end_boundary"],
+                        format!("{side}_{}", if proximal { "armhole" } else { "wrist_cuff" })
+                    );
+                    assert!((report.shell_height_mm - 120.0).abs() < 1e-8);
+                }
+                assert_eq!(vertical.doc.stitches, horizontal.doc.stitches);
+                assert_eq!(vertical.doc.passes, horizontal.doc.passes);
+                assert_ne!(vertical.source_shell_sha256, horizontal.source_shell_sha256);
+                assert_eq!(
+                    horizontal.source_shell_sha256,
+                    canonical_json_sha256(&shell).unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_or_mixed_anatomical_openings_do_not_acquire_sleeve_placement() {
+        let profile = MachineProfile::kniterate_7e();
+        let (gauge, cfg) = settings(&profile);
+        for (start, end) in [
+            ("left_wrist_cuff", "right_armhole"),
+            ("right_wrist_cuff", "left_armhole"),
+            ("left_wrist_cuff", "right_wrist_cuff"),
+            ("left_armhole", "right_armhole"),
+            ("wrist_cuff", "armhole"),
+            ("left_wrist", "left_armhole"),
+        ] {
+            let mut shell = frustum(0.03, 0.03, 0.12, 12, 4);
+            shell.boundary_rings[0].name = start.to_string();
+            shell.boundary_rings[1].name = end.to_string();
+            let report = draft_autoknit_from_shell(&shell, &gauge, &profile, &cfg).unwrap();
+            assert_eq!(report.doc.metadata["surface_topology"], "annular_unplaced");
+            assert_eq!(report.doc.metadata["source_start_boundary"], start);
+            assert_eq!(report.doc.metadata["source_end_boundary"], end);
         }
     }
 

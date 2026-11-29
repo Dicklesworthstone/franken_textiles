@@ -33,5 +33,6 @@ pub use poincloux::{
     calibrate_knit_prior_to_uniaxial_strips, poincloux_uniaxial_curve,
 };
 pub use surface::{
-    KnitSurfaceMesh, KnitSurfaceSide, KnitSurfaceTopology, KnitSurfaceVertex, mesh_knit_doc,
+    KnitSurfaceMesh, KnitSurfacePlacement, KnitSurfaceSide, KnitSurfaceTopology, KnitSurfaceVertex,
+    mesh_knit_doc,
 };

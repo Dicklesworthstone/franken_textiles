@@ -316,7 +316,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 <section id="drapeSection">
   <h2>5. Drape Knitting on a Body</h2>
   <p>Simulate a saved knit pattern using its stitch topology, relaxed gauge and an explicitly selected material. Choose your local body model and original measurements; an accepted body report reuses that exact shape. The material selection must supply the required membrane, mass and contact properties, with explicit permission for any estimates.</p>
-  <p>This drape route currently places supported panels and torso tubes. Branched pullovers and trousers, beanies, unplaced shell tubes, cables and short-row surfaces require additional placement or surface support and will be refused.</p>
+  <p>This drape route places supported panels, torso tubes, and shell-derived sleeves on their named left or right arm. A sleeve needs its same-side wrist-cuff and armhole boundaries; its cuff starts at the selected body's wrist, with the supplied gauge and length preserved. Two proximal loops support the numerical simulation. Bent-elbow sleeves, branched pullovers and trousers, beanies, unplaced shell tubes, cables and short-row surfaces still require additional support.</p>
   <div class="row">
     <label>Knit Pattern JSON <input id="drapePattern" type="file" accept=".json,application/json"></label>
     <label>Material Selection JSON <input id="drapeMaterial" type="file" accept=".json,application/json"></label>

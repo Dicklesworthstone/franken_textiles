@@ -29,7 +29,7 @@ use ftx_drape::dye::{
     rank_five_regime_pareto, srgb_u8_to_xyz_d65,
 };
 use ftx_drape::knit::{
-    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc,
+    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
     poincloux_uniaxial_curve,
 };
 use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
@@ -1753,22 +1753,9 @@ pub(super) fn cmd_drape_knit(
     )?;
     // Resolve all active mechanical/contact capabilities before reserving an output directory.
     ftx_drape::material::resolve(&ftx_pattern::Pattern::new(material_pattern), opts)?;
-    if doc.metadata.get("pathway").map(String::as_str)
-        == Some("autoknit_annular_intrinsic_harmonic")
-        && (doc.metadata.get("surface_topology").map(String::as_str) != Some("torso_tube")
-            || !matches!(
-                doc.metadata
-                    .get("course_growth_direction")
-                    .map(String::as_str),
-                Some("upward" | "downward")
-            ))
-    {
-        return Err(Refusal::new(
-            RefusalCode::UnqualifiedProcess,
-            "source annulus has no supported torso placement; generic tubes and limb shells are not torso garments",
-        )
-        .repair("use an explicit hem/neck source shell with unambiguous vertical growth for torso draping; other annuli remain available for shape and knitting export"));
-    }
+    // The shared source-surface authority admits anatomy and topology before model loading or
+    // output creation, identically to the portable route. Unknown annuli never fall back to torso.
+    mesh_knit_doc(&doc, 12_000)?;
 
     let meas_path = required(args, "measurements")?;
     let (meas, meas_bytes) = read_json(meas_path)?;
@@ -1838,6 +1825,7 @@ pub(super) fn cmd_drape_knit(
         "sha256": sha256_hex(&surface_bytes),
         "pattern_sha256": drape_res.surface.pattern_sha256,
         "topology": drape_res.surface.topology,
+        "placement": drape_res.surface.placement,
         "vertices": drape_res.surface.vertices.len(),
         "triangles": drape_res.surface.triangles.len(),
         "boundary_loops": drape_res.surface.boundary_loops.len(),

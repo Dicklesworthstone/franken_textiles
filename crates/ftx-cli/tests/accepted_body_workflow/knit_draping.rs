@@ -2,9 +2,10 @@
 //! Uses the existing closed synthetic Anny-format body; no measured garment or fit claim.
 
 use super::{model_bytes_with_rig, receipt, setup};
-use ftx_core::{RefusalCode, receipt::sha256_hex};
+use ftx_core::{RefusalCode, receipt::sha256_hex, shaping::EaseShellMesh};
 use ftx_pattern::knit::{
-    CarrierId, GaugeSpec, MachineProfile, ParametricPanelSpec, WearerAgeClass, draft_shaped_panel,
+    AutoKnitConfig, CarrierId, GaugeSpec, MachineProfile, ParametricPanelSpec, WearerAgeClass,
+    draft_autoknit_from_shell, draft_shaped_panel,
 };
 use serde_json::{Value, json};
 
@@ -65,6 +66,148 @@ fn material() -> Value {
         "note":"Authored synthetic support for consumer propagation; no measured fit or textile qualification."
     });
     selection
+}
+
+#[test]
+fn source_sleeves_reach_native_and_portable_drapes_on_their_selected_arms() {
+    let bytes = model_bytes_with_rig(true);
+    let fit_text = source_text(&receipt(&sha256_hex(&bytes)));
+    let measurements_text = source_text(&json!({"wearer":{"stature_mm":1111.0}}));
+    let material_text = source_text(&material());
+    let profile = MachineProfile::hand_knit(4.0);
+    let gauge = GaugeSpec {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: profile.needle_pitch_mm,
+        yarn_tex: Some(200.0),
+        thickness_mm: Some(2.0),
+        relaxed_after_wash: true,
+    };
+    for (side, proximal, arm_deg) in [("left", true, 35.0), ("right", false, 50.0)] {
+        let dir = setup();
+        let mut shell: EaseShellMesh = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/knit/synthetic-annular-shell.json"
+        ))
+        .unwrap();
+        shell.boundary_rings[0].name = format!("{side}_wrist_cuff");
+        shell.boundary_rings[0].is_start = proximal;
+        shell.boundary_rings[1].name = format!("{side}_armhole");
+        shell.boundary_rings[1].is_start = !proximal;
+        // A horizontal source axis cannot acquire its anatomical direction from world height.
+        for vertex in &mut shell.vertices_m {
+            let [x, y, z] = *vertex;
+            *vertex = [z, y, -x];
+        }
+        let shaped = draft_autoknit_from_shell(
+            &shell,
+            &gauge,
+            &profile,
+            &AutoKnitConfig {
+                name: format!("synthetic-{side}-sleeve"),
+                wearer_age_class: WearerAgeClass::InfantUnder3,
+                yarn_id: "synthetic-yarn".into(),
+                carrier_id: CarrierId("1".into()),
+                cam_setting: 13.0,
+                max_idt_flips: 1024,
+                has_hood_or_neck_drawstring: false,
+            },
+        )
+        .unwrap();
+        let pattern_text = serde_json::to_string_pretty(&shaped.doc).unwrap();
+        std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
+        for (name, text) in [
+            ("knit.json", &pattern_text),
+            ("measurements.json", &measurements_text),
+            ("fit.json", &fit_text),
+        ] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        std::fs::write(
+            dir.join("fabric.json"),
+            source_text(&json!({"material":material()})),
+        )
+        .unwrap();
+        let native = std::process::Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .current_dir(&dir)
+            .args([
+                "drape",
+                "knit.json",
+                "--measurements",
+                "measurements.json",
+                "--body-fit",
+                "fit.json",
+                "--model",
+                "model.ftxbody",
+                "--fabric",
+                "fabric.json",
+                "--sew",
+                "1",
+                "--drape",
+                "3",
+                "--time-step-s",
+                "0.000001",
+                "--arm-deg",
+            ])
+            .arg(arm_deg.to_string())
+            .args(["--out", "sleeve-drape", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            matches!(native.status.code(), Some(0 | 2)),
+            "{} / {}",
+            String::from_utf8_lossy(&native.stdout),
+            String::from_utf8_lossy(&native.stderr)
+        );
+        let native: Value = serde_json::from_slice(&native.stdout).unwrap();
+        let request = json!({
+            "pattern_json":pattern_text, "material_json":material_text,
+            "measurements_json":measurements_text, "body_fit_json":fit_text,
+            "arm_abduction_deg":arm_deg,
+            "settings":{"sew_steps":1,"drape_steps":3,"step_s":0.000001,"self_contact":true},
+        });
+        let portable: Value = serde_json::from_str(
+            &ftx_wasm::knit_drape::knit_drape_json(&request.to_string(), &bytes).unwrap(),
+        )
+        .unwrap();
+        let report = &portable["report"];
+        assert_eq!(report["surface"]["placement"], format!("{side}_sleeve"));
+        assert_eq!(
+            report["material"]["placement"]["part"],
+            if side == "left" { "arm_L" } else { "arm_R" }
+        );
+        assert_eq!(report["material"]["placement"]["landmark"], "wrist");
+        assert_eq!(report["material"]["placement"]["dimensions_resized"], false);
+        assert_eq!(report["surface"]["course_growth_upward"], proximal);
+        for key in [
+            "material",
+            "receipt_sha256",
+            "steps_run",
+            "max_speed_m_s",
+            "gating",
+        ] {
+            assert_eq!(native["result"][key], report[key], "{side}: {key}");
+        }
+        for (file, field) in [
+            ("knit_surface.json", "surface_json"),
+            ("drape_uncertainty_receipt.json", "receipt_json"),
+        ] {
+            assert_eq!(
+                std::fs::read_to_string(dir.join("sleeve-drape").join(file)).unwrap(),
+                portable[field].as_str().unwrap()
+            );
+        }
+        let garment = std::fs::read(dir.join("sleeve-drape/garment.obj")).unwrap();
+        let artifact = portable["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["name"] == "garment.obj")
+            .unwrap();
+        assert_eq!(artifact["sha256"], sha256_hex(&garment));
+        assert_eq!(report["fit_claimed"], false);
+        assert_eq!(report["physical_knitting_validated"], false);
+        assert_eq!(report["hardware_execution_authorized"], false);
+    }
 }
 
 #[test]

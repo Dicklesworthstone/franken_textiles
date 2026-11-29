@@ -913,7 +913,7 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
         unplaced["refusal"]["message"]
             .as_str()
             .unwrap()
-            .contains("torso placement")
+            .contains("explicitly retained torso or sleeve annulus")
     );
     assert!(!root.join("unplaced_generic_tube").exists());
 
