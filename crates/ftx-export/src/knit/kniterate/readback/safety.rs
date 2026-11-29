@@ -47,9 +47,11 @@ pub struct KCodeTakedownReport {
 /// Replays actual physical passes from an initially empty bed and checks held-loop exposure.
 ///
 /// A pass's roller advance occurs after its needle actions in this software model.
-/// Knitting replaces the old loops; tucking preserves their age; transfers and splits
-/// carry old ages to the receiving hooks. Empty and transfer passes with positive
-/// controls advance the same budget. Pauses do not advance it or clear live loops.
+/// Knitting replaces the old loops; tucking preserves their age; single-loop splits knit
+/// new yarn through the column and advance that loop to the split pass without refreshing
+/// older destination loops, while transfers and multi-loop stacks preserve their original
+/// ages. Empty and transfer passes with positive controls advance the same budget. Pauses
+/// do not advance it or clear live loops.
 ///
 /// # Errors
 /// Propagates independent format refusals. Returns `UnqualifiedProcess` when actual
@@ -136,6 +138,13 @@ pub(super) fn check_decoded(
                             format!("transfer source {} is empty", action.needle.knitout_token()),
                         )
                     })?;
+                    if action.code == "split" && source.len() == 1 {
+                        // A single-loop split knits new yarn through `action.needle` before this
+                        // pass's roller advance, advancing that stitch column into the roller; the
+                        // transferred loop enters `target` at `after_pass` without refreshing any
+                        // older loop already held on `target`. Multi-loop stacks keep old ages.
+                        source[0] = after_pass;
+                    }
                     source.reverse();
                     hooks.entry(target).or_default().extend(source);
                     if action.code == "split" {
@@ -336,5 +345,63 @@ mod tests {
         assert_eq!(report.roller_advance_units, 500);
         assert_eq!(report.live_hooks_at_end, 0);
         assert_eq!(report.max_held_advance_units, 100);
+    }
+
+    #[test]
+    fn single_loop_split_advances_column_without_hiding_stale_source_or_destination() {
+        use Bed::{Back, Front};
+        let profile = MachineProfile::kniterate_7e();
+
+        // 1. A single-loop connected split in a 6-pass round (600 roller units/round) stays
+        //    within Kniterate's 800-unit budget when knitted on the next round.
+        let connected_split = vec![
+            pass(100, vec![action("knit", Front, 10, None)]),
+            pass(500, Vec::new()),
+            pass(0, vec![action("split", Front, 10, Some((Back, 10)))]),
+            pass(0, vec![action("xfer", Back, 10, Some((Front, 11)))]),
+            pass(600, Vec::new()),
+            pass(
+                100,
+                vec![
+                    action("knit", Front, 10, None),
+                    action("knit", Front, 11, None),
+                ],
+            ),
+        ];
+        let report = check_decoded(&decoded(connected_split), &profile).unwrap();
+        assert_eq!(report.max_held_advance_units, 600);
+        assert_eq!(report.limit_units, 800);
+
+        // 2. A positive-roller single-loop split right at the 800-unit limit passes (matching
+        //    `knit` because a pass's roller advance occurs after its needle actions).
+        let boundary_split = vec![
+            pass(100, vec![action("knit", Front, 10, None)]),
+            pass(800, Vec::new()),
+            pass(100, vec![action("split", Front, 10, Some((Back, 10)))]),
+        ];
+        let boundary = check_decoded(&decoded(boundary_split), &profile).unwrap();
+        assert_eq!(boundary.max_held_advance_units, 800);
+
+        // 3. A stale source loop that exceeds 800 units before `split` still refuses.
+        let stale_source = vec![
+            pass(100, vec![action("knit", Front, 10, None)]),
+            pass(850, Vec::new()),
+            pass(100, vec![action("split", Front, 10, Some((Back, 10)))]),
+        ];
+        let src_err = check_decoded(&decoded(stale_source), &profile).unwrap_err();
+        assert_eq!(src_err.code, RefusalCode::UnqualifiedProcess);
+        assert!(src_err.message.contains("850 nominal roller units"));
+
+        // 4. Splitting a fresh single loop onto a destination holding an older loop preserves
+        //    the destination's older age and refuses past 800 units.
+        let stale_dest = vec![
+            pass(100, vec![action("knit", Back, 10, None)]),
+            pass(500, vec![action("knit", Front, 10, None)]),
+            pass(0, vec![action("split", Front, 10, Some((Back, 10)))]),
+            pass(400, Vec::new()),
+        ];
+        let dst_err = check_decoded(&decoded(stale_dest), &profile).unwrap_err();
+        assert_eq!(dst_err.code, RefusalCode::UnqualifiedProcess);
+        assert!(dst_err.message.contains("900 nominal roller units"));
     }
 }
