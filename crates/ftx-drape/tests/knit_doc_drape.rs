@@ -354,7 +354,8 @@ fn fixed_liquid_knit_doc_retains_source_mass_history_and_exact_replay() {
     assert_ne!(dry.solver.x, wet.solver.x);
     let mean_z = |xs: &[Vec3]| xs.iter().map(|p| p.z).sum::<f64>() / xs.len() as f64;
     assert!(
-        mean_z(&wet.solver.x) < mean_z(&dry.solver.x) && mean_z(&dry.solver.x) < mean_z(&dry.frames[0]),
+        mean_z(&wet.solver.x) < mean_z(&dry.solver.x)
+            && mean_z(&dry.solver.x) < mean_z(&dry.frames[0]),
         "1.5x wet mass must sag strictly lower under gravity than dry (init={}, dry={}, wet={})",
         mean_z(&dry.frames[0]),
         mean_z(&dry.solver.x),
