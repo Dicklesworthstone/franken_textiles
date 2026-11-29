@@ -1062,9 +1062,11 @@ pub fn compile_knit_doc(
     let source_nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
     let mut last_infant_pass: BTreeMap<Vec<CarrierId>, (&StitchNode, CourseDir, BTreeSet<u32>)> =
         BTreeMap::new();
-    let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, u8, i32, bool)> = None;
-
     for (&course_idx, nodes) in &by_course {
+        // Each source course pays its own 100-unit Kniterate roller advance; intra-pass
+        // suppression must never leak across course boundaries when consecutive courses share
+        // direction and carrier (for example explicit single-direction schedules).
+        let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, u8, i32, bool)> = None;
         let explicit = explicit_schedule.get(&course_idx);
         let mut addresses = BTreeSet::new();
         let mut wales = BTreeSet::new();
@@ -4007,5 +4009,118 @@ mod tests {
                 motorized.id
             );
         }
+    }
+
+    #[test]
+    fn kniterate_split_roller_suppression_covers_leading_and_mid_pass_splits() {
+        use Bed::Front as F;
+        use LoopKind::{CastOn, Increase, Knit};
+        let profile = MachineProfile::kniterate_7e();
+        let qualification = topology_qualification(&profile);
+        // Course 0 (Plus): CastOn f0, f1, f2.
+        // Course 1 (Minus): leading Split at f2 (dest f3), then Knit f1, then Knit f0.
+        //   - Leading Split pays 0 roller; following Knit f1 pays the pass's 100 roller ONCE.
+        //   - No AddRollerAdvance(-100) may appear in Course 1.
+        // Course 2 (Plus): Knit f0, mid-pass Split at f1 (dest f4? no, use 4 wales: Knit f0,
+        //   Knit f1, Split f2 -> dest f4? Wait: keep f3 live!). Use f0..f3 on Course 2:
+        //   Knit f0, Knit f1, Knit f2, Split f3 -> f4 (trailing split, no Knit after) vs
+        //   Course 2 (Plus): Knit f0, Knit f1, Knit f2, Knit f3 (plain row after Course 1 split).
+        let mut doc = topology_doc(vec![
+            topology_node(0, 0, 0, F, CastOn, &[]),
+            topology_node(1, 0, 1, F, CastOn, &[]),
+            topology_node(2, 0, 2, F, CastOn, &[]),
+            StitchNode {
+                split_to: Some(crate::knit::SplitDestination { bed: F, wale: 3 }),
+                ..topology_node(3, 1, 2, F, Increase, &[2])
+            },
+            topology_node(4, 1, 1, F, Knit, &[1]),
+            topology_node(5, 1, 0, F, Knit, &[0]),
+            topology_node(6, 2, 0, F, Knit, &[5]),
+            topology_node(7, 2, 1, F, Knit, &[4]),
+            topology_node(8, 2, 2, F, Knit, &[3]),
+            topology_node(9, 2, 3, F, Knit, &[2]),
+        ]);
+        doc.gauge.needle_pitch_mm = profile.needle_pitch_mm;
+        for node in &mut doc.stitches {
+            node.cam_stitch_setting.machine_family = profile.id.clone();
+        }
+        let bundle = compile_knit_doc(
+            &doc,
+            &profile,
+            Some(&qualification),
+            Some("synthetic-topology-material"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            bundle
+                .program
+                .ops
+                .iter()
+                .filter(|op| matches!(op, KnitoutOp::Split { .. }))
+                .count(),
+            1
+        );
+        assert!(
+            !bundle
+                .program
+                .ops
+                .iter()
+                .any(|op| matches!(op, KnitoutOp::AddRollerAdvance { .. })),
+            "leading Split followed by Knit in Course 1 must pay 100 roller once on the Knit without emitting -100"
+        );
+
+        // Now place a mid-pass Split in Course 1 (Minus): Knit f2, Split f1 -> f3?
+        // Shift left instead: CastOn f1, f2, f3 -> Course 1 (Minus): Knit f3, Split f2 -> f0?
+        // Keep adjacent destination: CastOn f0, f2, f3 -> Course 1 (Minus): Knit f3, Split f2 -> f1, Knit f0.
+        // Mid-pass Split breaks the already-paid Knit f3 segment, so Knit f0 MUST emit -100,
+        // while the Split itself must NEVER follow -100.
+        let mut mid_split = topology_doc(vec![
+            topology_node(0, 0, 0, F, CastOn, &[]),
+            topology_node(1, 0, 2, F, CastOn, &[]),
+            topology_node(2, 0, 3, F, CastOn, &[]),
+            topology_node(3, 1, 3, F, Knit, &[2]),
+            StitchNode {
+                split_to: Some(crate::knit::SplitDestination { bed: F, wale: 1 }),
+                ..topology_node(4, 1, 2, F, Increase, &[1])
+            },
+            topology_node(5, 1, 0, F, Knit, &[0]),
+            topology_node(6, 2, 0, F, Knit, &[5]),
+            topology_node(7, 2, 1, F, Knit, &[1]),
+            topology_node(8, 2, 2, F, Knit, &[4]),
+            topology_node(9, 2, 3, F, Knit, &[3]),
+        ]);
+        mid_split.gauge.needle_pitch_mm = profile.needle_pitch_mm;
+        for node in &mut mid_split.stitches {
+            node.cam_stitch_setting.machine_family = profile.id.clone();
+        }
+        let mid_bundle = compile_knit_doc(
+            &mid_split,
+            &profile,
+            Some(&qualification),
+            Some("synthetic-topology-material"),
+            None,
+        )
+        .unwrap();
+        let roller_ops: Vec<_> = mid_bundle
+            .program
+            .ops
+            .iter()
+            .enumerate()
+            .filter_map(|(i, op)| match op {
+                KnitoutOp::AddRollerAdvance { units } => Some((i, *units)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            roller_ops.len(),
+            1,
+            "mid-pass Knit -> Split -> Knit must emit exactly one -100 before the trailing Knit"
+        );
+        assert_eq!(roller_ops[0].1, -100);
+        assert!(matches!(
+            mid_bundle.program.ops[roller_ops[0].0 + 1],
+            KnitoutOp::Knit { .. }
+        ));
     }
 }

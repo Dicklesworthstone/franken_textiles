@@ -500,3 +500,128 @@ fn connected_split_panel_exports_and_verifies_exact_kniterate_kcode() {
             <= exported.verification.takedown.limit_units
     );
 }
+
+#[test]
+fn mid_pass_split_exports_exact_single_course_kniterate_roller_advance() {
+    use ftx_pattern::knit::{
+        CamStitchSetting, GaugeSpec, KnitDoc, KnitSwatchQualification, LoopKind, ParentRef,
+        SplitDestination, StitchNode, WearerAgeClass, YarnRun,
+    };
+    use ftx_pattern::materials::{Evidence, Source};
+
+    let profile = MachineProfile::kniterate_7e();
+    let carrier = CarrierId("1".into());
+    let cam = CamStitchSetting {
+        setting: 4.0,
+        machine_family: profile.id.clone(),
+    };
+    let stitch = |id, course, wale, kind, parents: &[u32], split_to| StitchNode {
+        id,
+        course,
+        wale,
+        bed: Bed::Front,
+        kind,
+        parents: parents
+            .iter()
+            .enumerate()
+            .map(|(stack_pos, &stitch_id)| ParentRef {
+                stitch_id,
+                stack_pos: stack_pos as u8,
+            })
+            .collect(),
+        split_to,
+        carrier_ids: vec![carrier.clone()],
+        yarn_id: "synthetic-yarn".into(),
+        cam_stitch_setting: cam.clone(),
+        yarn_length_mm: Some(9.0),
+    };
+    // Course 0 (Plus): CastOn f0, f2, f3.
+    // Course 1 (Minus): Knit f3 -> Split f2 (dest f1) -> Knit f0 (one 100-unit roller budget).
+    // Course 2 (Plus): Knit f0..f3.
+    let doc = KnitDoc {
+        schema: ftx_pattern::knit::KNIT_SCHEMA.into(),
+        name: "mid-pass-split-roller-budget".into(),
+        wearer_age_class: WearerAgeClass::Adult,
+        gauge: GaugeSpec {
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        },
+        stitches: vec![
+            stitch(0, 0, 0, LoopKind::CastOn, &[], None),
+            stitch(1, 0, 2, LoopKind::CastOn, &[], None),
+            stitch(2, 0, 3, LoopKind::CastOn, &[], None),
+            stitch(3, 1, 3, LoopKind::Knit, &[2], None),
+            stitch(
+                4,
+                1,
+                2,
+                LoopKind::Increase,
+                &[1],
+                Some(SplitDestination {
+                    bed: Bed::Front,
+                    wale: 1,
+                }),
+            ),
+            stitch(5, 1, 0, LoopKind::Knit, &[0], None),
+            stitch(6, 2, 0, LoopKind::Knit, &[5], None),
+            stitch(7, 2, 1, LoopKind::Knit, &[1], None),
+            stitch(8, 2, 2, LoopKind::Knit, &[4], None),
+            stitch(9, 2, 3, LoopKind::Knit, &[3], None),
+        ],
+        passes: Vec::new(),
+        yarn_runs: vec![YarnRun {
+            run_id: 0,
+            carrier_id: carrier,
+            yarn_id: "synthetic-yarn".into(),
+            start_course: 0,
+            end_course: 2,
+            total_yarn_length_m: 0.09,
+            cut_tail_mm: Some(15.0),
+        }],
+        short_row_turns: Vec::new(),
+        cable_groups: Vec::new(),
+        has_hood_or_neck_drawstring: false,
+        metadata: BTreeMap::new(),
+    };
+    let qual = KnitSwatchQualification {
+        id: "synthetic-mid-split-qual".into(),
+        material_sha256: "synthetic-mid-split-material".into(),
+        machine_sha256: profile.canonical_sha256().unwrap(),
+        yarn_lot_id: "synthetic-yarn".into(),
+        was_washed_and_blocked: true,
+        wales_per_100mm: 25.0,
+        courses_per_100mm: 25.0,
+        thickness_mm: 2.0,
+        cam_stitch_setting: 4.0,
+        wick_dispersion_mm: None,
+        shrinkage_axial_pct: Some(0.0),
+        yarn_intake_drift_eps: Some(0.0),
+        yarn_intake_drift_sigma_eta: Some(0.01),
+        evidence: Evidence::Measured,
+        source: Source {
+            reference: "test:synthetic-mid-split-qual".into(),
+            accessed_on: "2026-11-29".into(),
+            note: "Synthetic admission fixture only; no physical machine experiment.".into(),
+        },
+        method: "synthetic test values".into(),
+        conditioning: BTreeMap::new(),
+        allow_estimates: false,
+    };
+    let bundle = compile_knit_doc(
+        &doc,
+        &profile,
+        Some(&qual),
+        Some("synthetic-mid-split-material"),
+        None,
+    )
+    .unwrap();
+    let exported = export_kniterate_kc(&bundle, &profile).unwrap();
+    verify_kniterate_kc_roundtrip(&exported.kc_text, &bundle, &profile).unwrap();
+    // 3 source courses -> exactly 300 nominal roller units (Knit f0 after mid-pass Split adds 0).
+    assert_eq!(exported.verification.takedown.roller_pass_count, 3);
+    assert_eq!(exported.verification.takedown.roller_advance_units, 300);
+}
