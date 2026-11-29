@@ -1943,6 +1943,7 @@ pub(super) fn cmd_drape_knit(
         "sew_steps_run": drape_res.sew_steps_run,
         "drape_steps_run": drape_res.drape_steps_run,
         "quiet_gravity_steps": drape_res.quiet_gravity_steps,
+        "max_speed_m_s": drape_res.max_speed_m_s,
         "material_sha256": receipt.material_sha256,
         "material": drape_res.material_report,
         "fabric_override": selected_fabric.receipt(),
