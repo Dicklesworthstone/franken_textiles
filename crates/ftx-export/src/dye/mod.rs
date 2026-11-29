@@ -299,6 +299,16 @@ pub fn verify_and_export_dye_program_with_receipt(
     }
     let dry_limit_n = 0.65 * dry_break_n;
     let wet_limit_n = 0.55 * wet_break_n;
+    if !dry_limit_n.is_finite()
+        || !wet_limit_n.is_finite()
+        || dry_limit_n <= 0.0
+        || wet_limit_n <= 0.0
+    {
+        return Err(Refusal::new(
+            RefusalCode::MaterialProcessHazard,
+            "yarn dry and wet breaking force limits must be finite and strictly positive",
+        ));
+    }
     let (peak_dry, peak_wet) = if machine.entry_tension_n == 0.0 {
         (0.0_f64, 0.0_f64)
     } else {
@@ -312,15 +322,22 @@ pub fn verify_and_export_dye_program_with_receipt(
             })
             .collect();
         let any_wet_pin = lifted_pins.iter().any(|p| p.is_wet_zone);
+        // Handle wet-strengthened fibers (e.g. linen where wet_limit_n > dry_limit_n) without
+        // clamping `wet_retention_ratio` below its true limit: pass `max(dry_limit_n, wet_limit_n)`
+        // as the cascade dry ceiling when wet-strengthened and check `peak_dry > dry_limit_n` right after.
+        let (cascade_dry_tenacity, cascade_wet_retention) =
+            if any_wet_pin && wet_limit_n > dry_limit_n {
+                (wet_limit_n, Some(1.0))
+            } else if any_wet_pin {
+                (dry_limit_n, Some(wet_limit_n / dry_limit_n))
+            } else {
+                (dry_limit_n, None)
+            };
         let cap_spec = lifted_physical_verify::CapstanCascadeSpec {
             inlet_tension_n: machine.entry_tension_n,
             pins: lifted_pins,
-            dry_tenacity_n: Some(dry_limit_n),
-            wet_retention_ratio: if any_wet_pin {
-                Some((wet_limit_n / dry_limit_n).min(1.0))
-            } else {
-                None
-            },
+            dry_tenacity_n: Some(cascade_dry_tenacity),
+            wet_retention_ratio: cascade_wet_retention,
             safety_factor: 1.0,
         };
         let cap_rep = lifted_physical_verify::verify_capstan_cascade::<
@@ -334,6 +351,14 @@ pub fn verify_and_export_dye_program_with_receipt(
     } else {
         f64::INFINITY
     };
+    if peak_dry > dry_limit_n {
+        return Err(Refusal::new(
+            RefusalCode::MaterialProcessHazard,
+            format!(
+                "Capstan dry yarn tension {peak_dry:.2} N exceeds 65% of breaking force ({dry_break_n:.2} N)"
+            ),
+        ));
+    }
     if peak_wet > wet_limit_n {
         return Err(Refusal::new(
             RefusalCode::MaterialProcessHazard,
@@ -343,29 +368,15 @@ pub fn verify_and_export_dye_program_with_receipt(
         ));
     }
 
-    // 2. Thermoplastic T_g creep guard
-    if let Some(tg) = yarn_tg_c
-        && machine.oven_temp_c > tg - 15.0
-    {
-        return Err(Refusal::new(
-            RefusalCode::MaterialProcessHazard,
-            format!(
-                "oven temperature {:.1} C violates thermoplastic creep guard (yarn T_g = {tg:.1} C, max safe {:.1} C)",
-                machine.oven_temp_c,
-                tg - 15.0
-            ),
-        ));
-    }
-
-    // 3. Dual-sided thermal dwell & dose limits across every segment
+    // 2-4. Thermoplastic T_g creep guard, dual-sided thermal dwell, dose bounds, and sacrificial leaders
+    // delegated to lifted `fs-fab::kernel::physical_verify::verify_thermal_dwell` (`FTX-K16`).
     let req_fix_dwell = machine
         .primaries
         .iter()
         .map(|p| p.min_fixation_dwell_s)
         .fold(0.0_f64, f64::max);
-    let mut min_dwell = f64::INFINITY;
-    let mut max_dwell = 0.0_f64;
     let mut max_speed_seen = 0.0_f64;
+    let mut speed_bands = Vec::with_capacity(program.segments.len());
     for (idx, seg) in program.segments.iter().enumerate() {
         if seg.target_speed_m_s < machine.min_line_speed_m_s
             || seg.target_speed_m_s > machine.max_line_speed_m_s
@@ -379,26 +390,7 @@ pub fn verify_and_export_dye_program_with_receipt(
             ));
         }
         max_speed_seen = max_speed_seen.max(seg.target_speed_m_s);
-        let dwell = machine.oven_length_m / seg.target_speed_m_s;
-        min_dwell = min_dwell.min(dwell);
-        max_dwell = max_dwell.max(dwell);
-        if dwell < req_fix_dwell {
-            return Err(Refusal::new(
-                RefusalCode::MaterialProcessHazard,
-                format!(
-                    "segment {idx} oven dwell {dwell:.2}s < required fixation {req_fix_dwell:.2}s"
-                ),
-            ));
-        }
-        if dwell > machine.scorch_max_dwell_s {
-            return Err(Refusal::new(
-                RefusalCode::MaterialProcessHazard,
-                format!(
-                    "segment {idx} oven dwell {dwell:.2}s > scorch cap {:.2}s",
-                    machine.scorch_max_dwell_s
-                ),
-            ));
-        }
+        speed_bands.push((seg.target_speed_m_s, seg.target_speed_m_s));
         if seg.doses.len() != machine.primaries.len() {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
@@ -417,19 +409,7 @@ pub fn verify_and_export_dye_program_with_receipt(
             }
         }
     }
-
-    // 4. Sacrificial startup/shutdown ramp leader check
     let ramp_len = (max_speed_seen * max_speed_seen) / (2.0 * machine.max_line_accel_m_s2);
-    let min_leader = ramp_len.max(machine.applicator_to_feeder_path_m);
-    if program.startup_leader_m + 1e-9 < min_leader {
-        return Err(Refusal::new(
-            RefusalCode::MaterialProcessHazard,
-            format!(
-                "startup_leader_m {:.3} m is shorter than required ramp/path leader {:.3} m",
-                program.startup_leader_m, min_leader
-            ),
-        ));
-    }
     if program.shutdown_trailer_m + 1e-9 < ramp_len {
         return Err(Refusal::new(
             RefusalCode::MaterialProcessHazard,
@@ -439,6 +419,26 @@ pub fn verify_and_export_dye_program_with_receipt(
             ),
         ));
     }
+    let min_leader = ramp_len.max(machine.applicator_to_feeder_path_m);
+    let thermal_spec = lifted_physical_verify::ThermalDwellSpec {
+        oven_length_m: machine.oven_length_m,
+        oven_temp_c: machine.oven_temp_c,
+        glass_transition_tg_c: yarn_tg_c,
+        tg_creep_margin_c: 15.0,
+        tau_fix_min_s: Some(req_fix_dwell.max(1e-12)),
+        tau_scorch_max_s: Some(machine.scorch_max_dwell_s),
+        applicator_to_feeder_path_m: machine.applicator_to_feeder_path_m,
+        ramp_length_m: ramp_len,
+        startup_leader_m: program.startup_leader_m + 1e-9,
+        // Deceleration trailer bound is verified explicitly above against `ramp_len`;
+        // applicator-to-feeder lead-in applies to the startup leader.
+        shutdown_trailer_m: (program.shutdown_trailer_m + 1e-9).max(min_leader),
+        segment_speed_bands_m_s: speed_bands,
+    };
+    let thermal_rep = lifted_physical_verify::verify_thermal_dwell(&thermal_spec)
+        .map_err(lifted_physical_verify::physical_verify_error_to_refusal)?;
+    let min_dwell = thermal_rep.min_dwell_observed_s;
+    let max_dwell = thermal_rep.max_dwell_observed_s;
 
     // 5. Regime II hardware sensor gate & Regime III P-trimmed dancer-arm accumulator ODE verification
     if !machine.has_optical_fiducial_sensor
@@ -2153,13 +2153,61 @@ mod tests {
             .code,
             RefusalCode::NonFinite
         );
-        let mut stray_fid = base_prog;
+        let mut stray_fid = base_prog.clone();
         stray_fid.segments[0].fiducial_mark = true;
         assert_eq!(
             verify_and_export_dye_program(&stray_fid, &machine, Some(&base_qual), Some("mat-adv"))
                 .unwrap_err()
                 .code,
             RefusalCode::MachineStateInfeasible
+        );
+
+        // Wet-strengthened linen (wet_tenacity_retention_ratio = 1.25 > 0.65/0.55):
+        // wet limit (0.55 * 1.25 * dry) exceeds dry limit (0.65 * dry) and must NOT be clamped down
+        // to dry_limit while still enforcing dry_limit strictly on dry pins!
+        let mut linen_machine = machine.clone();
+        linen_machine.entry_tension_n = 1.0;
+        linen_machine.guide_capstan_pins = vec![
+            ftx_pattern::dye::CapstanPinSpec {
+                label: "dry_inlet_guide".to_string(),
+                mu_friction: 0.0,
+                wrap_angle_rad: 0.0,
+                wet_zone: false,
+            },
+            ftx_pattern::dye::CapstanPinSpec {
+                label: "wet_bath_guide".to_string(),
+                mu_friction: 0.25,
+                wrap_angle_rad: 1.5,
+                wet_zone: true,
+            },
+        ];
+        let mut linen_prog = base_prog.clone();
+        linen_prog.machine_sha256 = linen_machine.canonical_sha256().unwrap();
+        let mut linen_qual = base_qual.clone();
+        linen_qual.dye_machine_sha256 = linen_prog.machine_sha256.clone();
+        linen_qual.yarn_breaking_force_n = 2.2; // dry_limit = 1.43 N (> 1.0 N inlet), wet_limit = 0.55 * 1.25 * 2.2 = 1.5125 N (> 1.455 N wet pin!)
+        linen_qual.wet_tenacity_retention_ratio = 1.25;
+        verify_and_export_dye_program(
+            &linen_prog,
+            &linen_machine,
+            Some(&linen_qual),
+            Some("mat-adv"),
+        )
+        .expect(
+            "wet-strengthened linen within 55% wet breaking force must not be clamped to dry limit",
+        );
+        // Lowering dry breaking force so inlet dry pin breaches dry_limit still refuses fail-closed!
+        linen_qual.yarn_breaking_force_n = 1.5; // dry_limit = 0.975 N < 1.0 N inlet
+        assert_eq!(
+            verify_and_export_dye_program(
+                &linen_prog,
+                &linen_machine,
+                Some(&linen_qual),
+                Some("mat-adv"),
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::MaterialProcessHazard
         );
     }
 }

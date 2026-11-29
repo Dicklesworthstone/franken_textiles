@@ -16,6 +16,11 @@ use ftx_pattern::knit::WearerAgeClass;
 use ftx_pattern::materials::Evidence;
 use serde::{Deserialize, Serialize};
 
+use super::lifted_immersion::{
+    BertsekasLbfgsConfig, FtxDetMath as ImmersionDetMath, ImmersionError,
+    brownian_sine_basis as lifted_brownian_sine_basis, minimize_bertsekas_lbfgs,
+    softplus_and_deriv as lifted_softplus_and_deriv,
+};
 use super::lifted_transport::{
     TransportOutput, run_yarn_porous_transport, vjp_yarn_porous_transport,
 };
@@ -122,27 +127,14 @@ pub struct DriftParameters {
 /// - Circular: `(N * eps)^2 + N * sigma_eta^2 <= 0.25`
 /// - Flatbed boustrophedon (adjacent reversed rows double BOTH systematic & shared-prefix random walk!):
 ///   `(2 * N * eps)^2 + 4 * N * sigma_eta^2 <= 0.25`.
+///
+/// Delegates directly to lifted `fs-fab::kernel::immersion_inverse::horizons` (`FTX-K15`).
 #[must_use]
 pub fn coherent_open_loop_horizons(drift: DriftParameters) -> (usize, usize) {
-    if !drift.systematic_eps.is_finite()
-        || !drift.stochastic_sigma_eta.is_finite()
-        || drift.stochastic_sigma_eta < 0.0
-    {
-        return (0, 0);
-    }
-    let solve = |topology: f64| -> usize {
-        let bias = topology * drift.systematic_eps.abs();
-        let jitter = topology * drift.stochastic_sigma_eta;
-        if bias == 0.0 && jitter == 0.0 {
-            return usize::MAX;
-        }
-        // Rationalized root of (N*bias)^2 + N*jitter^2 = 1/4. Keeping bias
-        // unsquared preserves finite horizons for small nonzero systematic drift.
-        let variance = jitter * jitter;
-        let root = 0.5 / (variance + det::hypot(variance, bias));
-        root.floor() as usize
-    };
-    (solve(1.0), solve(2.0))
+    super::lifted_immersion::coherent_open_loop_horizons::<super::lifted_immersion::FtxDetMath>(
+        drift.systematic_eps,
+        drift.stochastic_sigma_eta,
+    )
 }
 
 /// Solver configuration for CVaR-robust inverse yarn dyeing optimization (`FTX-K15`).
@@ -433,10 +425,7 @@ fn drift_scenario(index: usize, max_bias: f64) -> (f64, [f64; 15]) {
 }
 
 fn brownian_basis(t: f64) -> [f64; 15] {
-    std::array::from_fn(|m| {
-        let frequency = (m as f64 + 0.5) * std::f64::consts::PI;
-        std::f64::consts::SQRT_2 * det::sin(frequency * t) / frequency
-    })
+    lifted_brownian_sine_basis::<ImmersionDetMath>(t)
 }
 
 /// Computes exact piecewise-linear box-kernel cell weights for an arc interval `[a, b]` on grid `ds`.
@@ -467,20 +456,9 @@ fn box_kernel_weights(a: f64, b: f64, ds: f64, n_cells: usize) -> Vec<(usize, f6
 }
 
 /// Overflow-safe smooth positive part `psi_tau(z) = tau * ln(1 + exp(z / tau))` and derivative
-/// `sigmoid(z / tau)`.
+/// `sigmoid(z / tau)`, delegated directly to lifted `fs-fab::kernel::immersion_inverse` (`FTX-K15`).
 fn softplus_and_deriv(z: f64, tau: f64) -> (f64, f64) {
-    let t = z / tau;
-    if t > 35.0 {
-        (z, 1.0)
-    } else if t < -35.0 {
-        (0.0, 0.0)
-    } else if t >= 0.0 {
-        let em = det::exp(-t);
-        (z + tau * det::ln(1.0 + em), 1.0 / (1.0 + em))
-    } else {
-        let ep = det::exp(t);
-        (tau * det::ln(1.0 + ep), ep / (1.0 + ep))
-    }
+    lifted_softplus_and_deriv::<ImmersionDetMath>(z, tau)
 }
 
 /// Solves the strictly convex 1D Rockafellar–Uryasev smoothed CVaR inner minimization
@@ -539,13 +517,9 @@ fn solve_smooth_cvar(losses: &[f64], alpha: f64, tau: f64) -> (f64, Vec<f64>) {
             }
         }
     }
-    let mut cvar = eta;
-    let mut weights = Vec::with_capacity(k_n);
-    for &l in losses {
-        let (sp, sig) = softplus_and_deriv(l - eta, tau);
-        cvar += inv_tail * sp;
-        weights.push(inv_tail * sig);
-    }
+    let (cvar, _d_eta, weights) = super::lifted_immersion::smooth_cvar_epigraph_and_grad::<
+        super::lifted_immersion::FtxDetMath,
+    >(losses, eta, 1.0 - tail_prob, tau);
     (cvar, weights)
 }
 
@@ -867,30 +841,19 @@ impl PreparedDyeProblem {
             _ => unreachable!("Stage1Forward variant always matches transport_model"),
         };
 
-        // Add Sobolev H^1 smoothness + Huberized changeover penalty on u
-        let huber_d = 0.05;
-        let inv_n = 1.0 / (n_cells as f64);
-        for c in 0..(n_cells - 1) {
-            for p in 0..n_p {
-                let i0 = c * n_p + p;
-                let i1 = (c + 1) * n_p + p;
-                let du = u[i1] - u[i0];
-                if cfg.lambda_smooth > 0.0 {
-                    let ws = cfg.lambda_smooth * inv_n;
-                    obj += 0.5 * ws * du * du;
-                    grad_u[i1] += ws * du;
-                    grad_u[i0] -= ws * du;
-                }
-                if cfg.lambda_switch > 0.0 {
-                    let wt = cfg.lambda_switch * inv_n;
-                    let root = (du * du + huber_d * huber_d).sqrt();
-                    obj += wt * (root - huber_d);
-                    let dg = wt * du / root;
-                    grad_u[i1] += dg;
-                    grad_u[i0] -= dg;
-                }
-            }
-        }
+        // Add Sobolev H^1 smoothness + smooth Huberized changeover penalty via lifted
+        // `fs-fab::kernel::immersion_inverse::cvar_epigraph::add_control_regularizers` (`FTX-K15`).
+        obj += super::lifted_immersion::add_control_regularizers::<
+            super::lifted_immersion::FtxDetMath,
+        >(
+            u,
+            n_cells,
+            n_p,
+            0.5 * cfg.lambda_smooth,
+            cfg.lambda_switch,
+            0.05,
+            &mut grad_u,
+        );
 
         Ok(DyeObjectiveEval {
             objective: obj,
@@ -1170,200 +1133,47 @@ pub fn optimize_yarn_dye_program_with_transport(
         prepared.eval(u, stitch_map, optics, transport_cfg, transport_model, cfg)
     };
 
-    // Projection operator onto `[0, u_max]^n_u`
-    let project = |x: &mut [f64]| {
-        for c in 0..n_cells {
-            for (p, &u_hi) in u_max.iter().enumerate().take(n_p) {
-                let idx = c * n_p + p;
-                x[idx] = x[idx].clamp(0.0, u_hi);
-            }
+    // Pure-Rust Bertsekas Two-Metric Projected L-BFGS delegated to lifted
+    // `fs-fab::kernel::immersion_inverse` (`FTX-K15`), initialized at neutral undyed yarn (`u = 0`).
+    let x0 = vec![0.0_f64; n_u];
+    let lower = vec![0.0_f64; n_u];
+    let mut upper = Vec::with_capacity(n_u);
+    for _c in 0..n_cells {
+        for &u_hi in u_max.iter().take(n_p) {
+            upper.push(u_hi);
         }
-    };
-
-    // Initialize at neutral undyed yarn (`u = 0`)
-    let mut x = vec![0.0_f64; n_u];
-    let init_eval = eval_obj_grad(&x)?;
-    let mut f_val = init_eval.objective;
-    let mut grad = init_eval.grad_u;
-
-    // Pure-Rust Bertsekas Two-Metric Projected L-BFGS (m = 7 memory pairs)
-    const M_HIST: usize = 7;
-    let mut s_hist: Vec<Vec<f64>> = Vec::new();
-    let mut y_hist: Vec<Vec<f64>> = Vec::new();
-    let mut iters_done = 0usize;
-
-    for iter in 0..cfg.max_iters {
-        iters_done = iter + 1;
-        // Projected gradient residual norm & Bertsekas active-set tolerance eps_k
-        let mut x_pg = x.clone();
-        for i in 0..n_u {
-            x_pg[i] -= grad[i];
-        }
-        project(&mut x_pg);
-        let pg_norm = x
-            .iter()
-            .zip(&x_pg)
-            .map(|(a, b)| (a - b) * (a - b))
-            .sum::<f64>()
-            .sqrt();
-        if pg_norm < 1e-5 {
-            break;
-        }
-        let eps_k = 1e-4_f64.min(pg_norm);
-
-        // Identify binding active box variables
-        let mut active = vec![false; n_u];
-        for c in 0..n_cells {
-            for (p, &u_hi) in u_max.iter().enumerate().take(n_p) {
-                let idx = c * n_p + p;
-                if (x[idx] <= eps_k && grad[idx] > 0.0)
-                    || (x[idx] >= u_hi - eps_k && grad[idx] < 0.0)
-                {
-                    active[idx] = true;
-                }
-            }
-        }
-
-        // Two-loop L-BFGS restricted strictly to SPD free-subspace curvature pairs
-        let mut q = grad.clone();
-        for i in 0..n_u {
-            if active[i] {
-                q[i] = 0.0;
-            }
-        }
-        let m = s_hist.len();
-        let mut rho_free = vec![0.0; m];
-        let mut alphas = vec![0.0; m];
-        let mut last_gamma = None;
-        for k in (0..m).rev() {
-            let mut sy_f = 0.0;
-            let mut yy_f = 0.0;
-            let mut dot_sq = 0.0;
-            for i in 0..n_u {
-                if !active[i] {
-                    sy_f += s_hist[k][i] * y_hist[k][i];
-                    yy_f += y_hist[k][i] * y_hist[k][i];
-                    dot_sq += s_hist[k][i] * q[i];
-                }
-            }
-            if sy_f > 1e-14 && yy_f > 1e-14 {
-                let rho_k = 1.0 / sy_f;
-                rho_free[k] = rho_k;
-                if last_gamma.is_none() {
-                    last_gamma = Some((sy_f / yy_f).clamp(1e-5, 1e3));
-                }
-                alphas[k] = rho_k * dot_sq;
-                for i in 0..n_u {
-                    if !active[i] {
-                        q[i] -= alphas[k] * y_hist[k][i];
-                    }
-                }
-            }
-        }
-        let g_max = grad
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !active[*i])
-            .map(|(_, v)| v.abs())
-            .fold(0.0_f64, f64::max);
-        let gamma = last_gamma.unwrap_or_else(|| {
-            if g_max > 1e-12 {
-                (0.25 / g_max).clamp(1e-5, 1.0)
-            } else {
-                1.0
-            }
-        });
-        let mut r: Vec<f64> = q.iter().map(|&v| gamma * v).collect();
-        for k in 0..m {
-            if rho_free[k] == 0.0 {
-                continue;
-            }
-            let mut dot_yr = 0.0;
-            for i in 0..n_u {
-                if !active[i] {
-                    dot_yr += y_hist[k][i] * r[i];
-                }
-            }
-            let beta = rho_free[k] * dot_yr;
-            for i in 0..n_u {
-                if !active[i] {
-                    r[i] += s_hist[k][i] * (alphas[k] - beta);
-                }
-            }
-        }
-        let mut dir = vec![0.0; n_u];
-        let mut dir_dot_g = 0.0;
-        for i in 0..n_u {
-            dir[i] = if active[i] { -gamma * grad[i] } else { -r[i] };
-            dir_dot_g += dir[i] * grad[i];
-        }
-        if dir_dot_g >= 0.0 {
-            for i in 0..n_u {
-                dir[i] = -gamma * grad[i];
-            }
-        }
-
-        // Projected Armijo backtracking line search (with clean steepest-descent fallback on stall)
-        let mut accepted = false;
-        let mut x_next = vec![0.0; n_u];
-        let mut f_next = f_val;
-        let mut g_next = grad.clone();
-        for attempt in 0..2 {
-            if attempt == 1 {
-                s_hist.clear();
-                y_hist.clear();
-                let sd_scale = if g_max > 1e-12 {
-                    (0.25 / g_max).clamp(1e-5, 1.0)
-                } else {
-                    1.0
-                };
-                for i in 0..n_u {
-                    dir[i] = -sd_scale * grad[i];
-                }
-            }
-            let mut step = 1.0;
-            for _ in 0..18 {
-                for i in 0..n_u {
-                    x_next[i] = x[i] + step * dir[i];
-                }
-                project(&mut x_next);
-                let actual_dec: f64 = (0..n_u).map(|i| grad[i] * (x_next[i] - x[i])).sum();
-                if actual_dec >= 0.0 {
-                    step *= 0.5;
-                    continue;
-                }
-                let ev_next = eval_obj_grad(&x_next)?;
-                if ev_next.objective <= f_val + 1e-4 * actual_dec {
-                    f_next = ev_next.objective;
-                    g_next = ev_next.grad_u;
-                    accepted = true;
-                    break;
-                }
-                step *= 0.5;
-            }
-            if accepted {
-                break;
-            }
-        }
-        if !accepted {
-            break;
-        }
-
-        let s_vec: Vec<f64> = (0..n_u).map(|i| x_next[i] - x[i]).collect();
-        let y_vec: Vec<f64> = (0..n_u).map(|i| g_next[i] - grad[i]).collect();
-        let sy: f64 = s_vec.iter().zip(&y_vec).map(|(a, b)| a * b).sum();
-        if sy > 1e-14 {
-            if s_hist.len() == M_HIST {
-                s_hist.remove(0);
-                y_hist.remove(0);
-            }
-            s_hist.push(s_vec);
-            y_hist.push(y_vec);
-        }
-        x = x_next;
-        f_val = f_next;
-        grad = g_next;
     }
+    let lbfgs_cfg = BertsekasLbfgsConfig {
+        max_iters: cfg.max_iters,
+        memory: 7,
+        grad_tol: 1e-5,
+        active_eps_bar: 1e-4,
+        armijo_c1: 1e-4,
+        max_line_search_steps: 24,
+    };
+    let mut eval_refusal: Option<Refusal> = None;
+    let opt_res =
+        minimize_bertsekas_lbfgs::<ImmersionDetMath, _>(&x0, &lower, &upper, &lbfgs_cfg, |u_try| {
+            match eval_obj_grad(u_try) {
+                Ok(ev) => Ok((ev.objective, ev.grad_u)),
+                Err(refusal) => {
+                    if eval_refusal.is_none() {
+                        eval_refusal = Some(refusal);
+                    }
+                    Err(ImmersionError::InvalidParameter {
+                        detail: "dye objective evaluation refused",
+                    })
+                }
+            }
+        })
+        .map_err(|err| {
+            eval_refusal
+                .take()
+                .unwrap_or_else(|| super::lifted_immersion::immersion_error_to_refusal(err))
+        })?;
+    let x = opt_res.x;
+    let f_val = opt_res.objective;
+    let iters_done = opt_res.iterations;
 
     // Final forward diagnostics: exact Sharma CIEDE2000 percentiles across ALL foreground stitches
     // and ALL Sobol drift scenarios (nominal k=0 supplies the sRGB preview), gamut floor, bandwidth.

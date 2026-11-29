@@ -45,23 +45,33 @@ pub const SPECTRAL_NODES: usize = 31;
 /// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_r_inf(k_over_s: f64) -> f64 {
+    if !k_over_s.is_finite() {
+        return f64::NAN;
+    }
     let x = k_over_s.max(0.0);
-    super::lifted_optics::kubelka_munk_r_inf::<super::lifted_optics::FtxDetMath>(x).unwrap_or(1.0)
+    super::lifted_optics::kubelka_munk_r_inf::<super::lifted_optics::FtxDetMath>(x)
+        .unwrap_or(f64::NAN)
 }
 
 /// Derivative `d R_inf / d x` of [`kubelka_munk_r_inf`] (`x = K / S > 0`).
 /// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_r_inf_dx(k_over_s: f64) -> f64 {
+    if !k_over_s.is_finite() {
+        return f64::NAN;
+    }
     let x = k_over_s.max(1e-12);
     super::lifted_optics::kubelka_munk_r_inf_dx::<super::lifted_optics::FtxDetMath>(x)
-        .unwrap_or(0.0)
+        .unwrap_or(f64::NAN)
 }
 
 /// Two-branch overflow- and 0/0-free finite-thickness Kubelka–Munk reflectance `R(h)` over a black
 /// backing (`R_g = 0`), delegating directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_finite_slab(k: f64, s: f64, thickness: f64) -> f64 {
+    if !k.is_finite() || !s.is_finite() || !thickness.is_finite() {
+        return f64::NAN;
+    }
     let k = k.max(0.0);
     let s = s.max(1e-12);
     let h = thickness.max(0.0);
@@ -69,21 +79,21 @@ pub fn kubelka_munk_finite_slab(k: f64, s: f64, thickness: f64) -> f64 {
         return 0.0;
     }
     super::lifted_optics::kubelka_munk_finite_slab::<super::lifted_optics::FtxDetMath>(k, s, h, 0.0)
-        .unwrap_or(0.0)
+        .unwrap_or(f64::NAN)
 }
 
 /// Saunderson external (`r1`) and internal (`r2`) surface reflection correction.
 /// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn saunderson_correct(r_km: f64, r1: f64, r2: f64) -> f64 {
-    super::lifted_optics::saunderson_correct(r_km, r1, r2).unwrap_or(r_km)
+    super::lifted_optics::saunderson_correct(r_km, r1, r2).unwrap_or(f64::NAN)
 }
 
 /// Derivative `d R_meas / d R_km` of [`saunderson_correct`].
 /// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn saunderson_correct_dr(r_km: f64, r1: f64, r2: f64) -> f64 {
-    super::lifted_optics::saunderson_correct_dr(r_km, r1, r2).unwrap_or(0.0)
+    super::lifted_optics::saunderson_correct_dr(r_km, r1, r2).unwrap_or(f64::NAN)
 }
 
 /// Spectral `K(lambda)` & `S(lambda)` unit-concentration card for one dye primary (31 nodes, 400..700 nm).
@@ -302,15 +312,30 @@ impl DyeOpticsModel {
                 s += cp * self.primaries[p].s_unit[i];
             }
             let x_ks = k / s;
-            let r_km = kubelka_munk_r_inf(x_ks);
-            let r_meas = saunderson_correct(r_km, self.saunderson_r1, self.saunderson_r2);
+            let r_km =
+                super::lifted_optics::kubelka_munk_r_inf::<super::lifted_optics::FtxDetMath>(x_ks)
+                    .map_err(super::lifted_optics::optics_error_to_refusal)?;
+            let r_meas = super::lifted_optics::saunderson_correct(
+                r_km,
+                self.saunderson_r1,
+                self.saunderson_r2,
+            )
+            .map_err(super::lifted_optics::optics_error_to_refusal)?;
             let w = self.xyz_weights[i];
             xyz.x += w[0] * r_meas;
             xyz.y += w[1] * r_meas;
             xyz.z += w[2] * r_meas;
 
-            let dr_dx = saunderson_correct_dr(r_km, self.saunderson_r1, self.saunderson_r2)
-                * kubelka_munk_r_inf_dx(x_ks);
+            let dr_dx = super::lifted_optics::saunderson_correct_dr(
+                r_km,
+                self.saunderson_r1,
+                self.saunderson_r2,
+            )
+            .map_err(super::lifted_optics::optics_error_to_refusal)?
+                * super::lifted_optics::kubelka_munk_r_inf_dx::<super::lifted_optics::FtxDetMath>(
+                    x_ks.max(1e-12),
+                )
+                .map_err(super::lifted_optics::optics_error_to_refusal)?;
             let inv_s = 1.0 / s;
             for p in 0..n_p {
                 let dx_dc =
@@ -406,80 +431,21 @@ pub fn linear_xyz_to_lab(xyz: CieXyz) -> (CieLab, [[f64; 3]; 3]) {
 }
 
 /// Exact Sharma, Wu, Dalal (2005) CIEDE2000 perceptual color difference `Delta E_00` (`k_L=k_C=k_H=1`).
+/// Delegates directly to lifted `fs-optics::kernel::colorimetry` (`FTX-K14`).
 #[must_use]
 pub fn ciede2000_exact(c1: CieLab, c2: CieLab) -> f64 {
-    const DEG2RAD: f64 = std::f64::consts::PI / 180.0;
-    const RAD2DEG: f64 = 180.0 / std::f64::consts::PI;
-    let c1_star = (c1.a * c1.a + c1.b * c1.b).sqrt();
-    let c2_star = (c2.a * c2.a + c2.b * c2.b).sqrt();
-    let c_bar = 0.5 * (c1_star + c2_star);
-    let c_bar7 = det::powi(c_bar, 7);
-    let pow25_7 = det::powi(25.0, 7);
-    let g = 0.5 * (1.0 - (c_bar7 / (c_bar7 + pow25_7)).sqrt());
-    let a1p = (1.0 + g) * c1.a;
-    let a2p = (1.0 + g) * c2.a;
-    let c1p = (a1p * a1p + c1.b * c1.b).sqrt();
-    let c2p = (a2p * a2p + c2.b * c2.b).sqrt();
-
-    let hue_deg = |ap: f64, b: f64| -> f64 {
-        if ap == 0.0 && b == 0.0 {
-            0.0
-        } else {
-            let mut h = det::atan2(b, ap) * RAD2DEG;
-            if h < 0.0 {
-                h += 360.0;
-            }
-            h
-        }
-    };
-    let h1p = hue_deg(a1p, c1.b);
-    let h2p = hue_deg(a2p, c2.b);
-
-    let dlp = c2.l - c1.l;
-    let dcp = c2p - c1p;
-    let dhp_deg = if c1p * c2p == 0.0 {
-        0.0
-    } else {
-        let d = h2p - h1p;
-        if d.abs() <= 180.0 {
-            d
-        } else if d > 180.0 {
-            d - 360.0
-        } else {
-            d + 360.0
-        }
-    };
-    let big_dhp = 2.0 * (c1p * c2p).sqrt() * det::sin(0.5 * dhp_deg * DEG2RAD);
-
-    let lp_bar = 0.5 * (c1.l + c2.l);
-    let cp_bar = 0.5 * (c1p + c2p);
-    let hp_bar = if c1p * c2p == 0.0 {
-        h1p + h2p
-    } else if (h1p - h2p).abs() <= 180.0 {
-        0.5 * (h1p + h2p)
-    } else if h1p + h2p < 360.0 {
-        0.5 * (h1p + h2p + 360.0)
-    } else {
-        0.5 * (h1p + h2p - 360.0)
-    };
-
-    let t = 1.0 - 0.17 * det::cos((hp_bar - 30.0) * DEG2RAD)
-        + 0.24 * det::cos(2.0 * hp_bar * DEG2RAD)
-        + 0.32 * det::cos((3.0 * hp_bar + 6.0) * DEG2RAD)
-        - 0.20 * det::cos((4.0 * hp_bar - 63.0) * DEG2RAD);
-    let d_theta = 30.0 * det::exp(-((hp_bar - 275.0) / 25.0) * ((hp_bar - 275.0) / 25.0));
-    let cp_bar7 = det::powi(cp_bar, 7);
-    let rc = 2.0 * (cp_bar7 / (cp_bar7 + pow25_7)).sqrt();
-    let lp_diff = lp_bar - 50.0;
-    let sl = 1.0 + (0.015 * lp_diff * lp_diff) / (20.0 + lp_diff * lp_diff).sqrt();
-    let sc = 1.0 + 0.045 * cp_bar;
-    let sh = 1.0 + 0.015 * cp_bar * t;
-    let rt = -det::sin(2.0 * d_theta * DEG2RAD) * rc;
-
-    let tl = dlp / sl;
-    let tc = dcp / sc;
-    let th = big_dhp / sh;
-    (tl * tl + tc * tc + th * th + rt * tc * th).max(0.0).sqrt()
+    super::lifted_optics::ciede2000_exact::<super::lifted_optics::FtxDetMath>(
+        super::lifted_optics::CieLab {
+            l: c1.l,
+            a: c1.a,
+            b: c1.b,
+        },
+        super::lifted_optics::CieLab {
+            l: c2.l,
+            a: c2.a,
+            b: c2.b,
+        },
+    )
 }
 
 /// `C^infty` neutral-gray-safe squared CIEDE2000 surrogate (`ciede2000_sq_smooth`) regularized by
