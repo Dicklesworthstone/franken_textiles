@@ -12,8 +12,8 @@ use crate::BodyMeasure;
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
 use super::draft::{HalfGaugeRounds, connect_half_gauge_increases};
 use super::{
-    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, LoopKind, MachineBackendKind, MachineProfile,
-    SplitDestination, WearerAgeClass, YarnRun,
+    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineBackendKind, MachineProfile,
+    WearerAgeClass, YarnRun,
 };
 
 /// The exact body definitions consumed; garment rise and leg length remain authored.
