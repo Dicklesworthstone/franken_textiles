@@ -395,39 +395,34 @@ pub fn xyz_d65_to_srgb_u8(xyz: CieXyz) -> [u8; 3] {
 
 /// Exact CIE D65 XYZ -> CIE `L*a*b*` with `(6/29)^3` linear branch and `ftx_core::det::cbrt`,
 /// returning `(lab, dLab/dXYZ)` 3x3 Jacobian for exact adjoint backpropagation.
+/// Delegates directly to lifted `fs-optics::kernel::colorimetry::xyz_to_lab` (`FTX-K14`).
 #[must_use]
 pub fn linear_xyz_to_lab(xyz: CieXyz) -> (CieLab, [[f64; 3]; 3]) {
-    const EPS: f64 = 216.0 / 24389.0; // (6/29)^3
-    const KAPPA: f64 = 24389.0 / 27.0; // (29/3)^3
-    const SLOPE: f64 = KAPPA / 116.0; // 1 / (3 * (6/29)^2)
-    const OFFSET: f64 = 4.0 / 29.0;
-
-    let f_and_df = |t: f64| -> (f64, f64) {
-        if t > EPS {
-            let c = det::cbrt(t);
-            (c, 1.0 / (3.0 * c * c))
-        } else {
-            (SLOPE * t + OFFSET, SLOPE)
-        }
-    };
-    let (fx, dfx) = f_and_df(xyz.x / D65_XN);
-    let (fy, dfy) = f_and_df(xyz.y / D65_YN);
-    let (fz, dfz) = f_and_df(xyz.z / D65_ZN);
-
-    let lab = CieLab {
-        l: 116.0 * fy - 16.0,
-        a: 500.0 * (fx - fy),
-        b: 200.0 * (fy - fz),
-    };
-    let d_fx_dx = dfx / D65_XN;
-    let d_fy_dy = dfy / D65_YN;
-    let d_fz_dz = dfz / D65_ZN;
-    let jac = [
-        [0.0, 116.0 * d_fy_dy, 0.0],
-        [500.0 * d_fx_dx, -500.0 * d_fy_dy, 0.0],
-        [0.0, 200.0 * d_fy_dy, -200.0 * d_fz_dz],
-    ];
-    (lab, jac)
+    match super::lifted_optics::xyz_to_lab::<super::lifted_optics::FtxDetMath>(
+        super::lifted_optics::CieXyz {
+            x: xyz.x,
+            y: xyz.y,
+            z: xyz.z,
+        },
+        [D65_XN, D65_YN, D65_ZN],
+    ) {
+        Ok((lab, jac)) => (
+            CieLab {
+                l: lab.l,
+                a: lab.a,
+                b: lab.b,
+            },
+            jac,
+        ),
+        Err(_) => (
+            CieLab {
+                l: f64::NAN,
+                a: f64::NAN,
+                b: f64::NAN,
+            },
+            [[f64::NAN; 3]; 3],
+        ),
+    }
 }
 
 /// Exact Sharma, Wu, Dalal (2005) CIEDE2000 perceptual color difference `Delta E_00` (`k_L=k_C=k_H=1`).
@@ -450,128 +445,46 @@ pub fn ciede2000_exact(c1: CieLab, c2: CieLab) -> f64 {
 
 /// `C^infty` neutral-gray-safe squared CIEDE2000 surrogate (`ciede2000_sq_smooth`) regularized by
 /// `eps_c` (recommended `1e-4`), eliminating the `a* = b* = 0` white-yarn gradient singularity so
-/// adjoint optimization can start cleanly from undyed yarn (`u = 0`)!
-///
-/// Uses the exact smooth vector identity `big_dhp^2 = 2 * (c1p*c2p - a1p*a2p - b1*b2)` with
-/// regularized chroma `c_p = sqrt(a_p^2 + b^2 + eps_c^2)` and exact CIEDE2000 weighting `(S_L, S_C, S_H)`.
+/// adjoint optimization can start cleanly from undyed yarn (`u = 0`).
+/// Delegates directly to lifted `fs-optics::kernel::colorimetry::ciede2000_sq_smooth` (`FTX-K14`).
 #[must_use]
 pub fn ciede2000_sq_smooth(c1: CieLab, c2: CieLab, eps_c: f64) -> f64 {
-    let e2 = eps_c * eps_c;
-    let c1_star = (c1.a * c1.a + c1.b * c1.b + e2).sqrt();
-    let c2_star = (c2.a * c2.a + c2.b * c2.b + e2).sqrt();
-    let c_bar = 0.5 * (c1_star + c2_star);
-    let c_bar7 = det::powi(c_bar, 7);
-    let pow25_7 = det::powi(25.0, 7);
-    let g = 0.5 * (1.0 - (c_bar7 / (c_bar7 + pow25_7)).sqrt());
-
-    let a1p = (1.0 + g) * c1.a;
-    let a2p = (1.0 + g) * c2.a;
-    let c1p = (a1p * a1p + c1.b * c1.b + e2).sqrt();
-    let c2p = (a2p * a2p + c2.b * c2.b + e2).sqrt();
-
-    let dlp = c2.l - c1.l;
-    let dcp = c2p - c1p;
-    // Singularity-free chordal hue squared term:
-    // |(a1p,b1) - (a2p,b2)|^2 - (c1p - c2p)^2 == 2*(c1p*c2p - a1p*a2p - b1*b2 - e2) >= 0!
-    let da = a2p - a1p;
-    let db = c2.b - c1.b;
-    let dh_sq = (da * da + db * db - dcp * dcp).max(0.0);
-
-    let lp_bar = 0.5 * (c1.l + c2.l);
-    let cp_bar = 0.5 * (c1p + c2p);
-    let lp_diff = lp_bar - 50.0;
-    let sl = 1.0 + (0.015 * lp_diff * lp_diff) / (20.0 + lp_diff * lp_diff).sqrt();
-    let sc = 1.0 + 0.045 * cp_bar;
-    let sh = 1.0 + 0.015 * cp_bar;
-
-    let tl = dlp / sl;
-    let tc = dcp / sc;
-    tl * tl + tc * tc + dh_sq / (sh * sh)
+    super::lifted_optics::ciede2000_sq_smooth::<super::lifted_optics::FtxDetMath>(
+        super::lifted_optics::CieLab {
+            l: c1.l,
+            a: c1.a,
+            b: c1.b,
+        },
+        super::lifted_optics::CieLab {
+            l: c2.l,
+            a: c2.a,
+            b: c2.b,
+        },
+        eps_c,
+    )
+    .unwrap_or(f64::NAN)
 }
 
-/// Evaluates `ciede2000_sq_smooth(c1, target, eps_c)` and its exact analytical reverse-mode
-/// gradient `dLoss / d(c1)` in a single pass, completely finite and smooth at neutral gray
+/// Evaluates `ciede2000_sq_smooth(c1, target, eps_c)` and its exact analytical gradient
+/// `dLoss / d(c1)` in a single pass, completely finite and smooth at neutral gray
 /// `a1 = b1 = 0` for any `eps_c > 0`.
+/// Delegates directly to lifted `fs-optics::kernel::colorimetry::ciede2000_sq_smooth_grad` (`FTX-K14`).
 #[must_use]
 pub fn ciede2000_sq_smooth_grad(c1: CieLab, target: CieLab, eps_c: f64) -> (f64, [f64; 3]) {
-    let e2 = eps_c * eps_c;
-    let c1_star = (c1.a * c1.a + c1.b * c1.b + e2).sqrt();
-    let c2_star = (target.a * target.a + target.b * target.b + e2).sqrt();
-    let c_bar = 0.5 * (c1_star + c2_star);
-    let c_bar7 = det::powi(c_bar, 7);
-    let pow25_7 = det::powi(25.0, 7);
-    let denom_g = c_bar7 + pow25_7;
-    let g = 0.5 * (1.0 - (c_bar7 / denom_g).sqrt());
-
-    let one_plus_g = 1.0 + g;
-    let a1p = one_plus_g * c1.a;
-    let a2p = one_plus_g * target.a;
-    let c1p = (a1p * a1p + c1.b * c1.b + e2).sqrt();
-    let c2p = (a2p * a2p + target.b * target.b + e2).sqrt();
-
-    let dlp = target.l - c1.l;
-    let dcp = c2p - c1p;
-    let da = a2p - a1p;
-    let db = target.b - c1.b;
-    let dh_raw = da * da + db * db - dcp * dcp;
-    let dh_sq = dh_raw.max(0.0);
-
-    let lp_bar = 0.5 * (c1.l + target.l);
-    let cp_bar = 0.5 * (c1p + c2p);
-    let lp_diff = lp_bar - 50.0;
-    let lp_diff2 = lp_diff * lp_diff;
-    let ql = (20.0 + lp_diff2).sqrt();
-    let sl = 1.0 + (0.015 * lp_diff2) / ql;
-    let sc = 1.0 + 0.045 * cp_bar;
-    let sh = 1.0 + 0.015 * cp_bar;
-
-    let tl = dlp / sl;
-    let tc = dcp / sc;
-    let val = tl * tl + tc * tc + dh_sq / (sh * sh);
-
-    // Reverse-mode pullback from val to (c1.l, c1.a, c1.b).
-    let adj_tl = 2.0 * tl;
-    let adj_tc = 2.0 * tc;
-    let adj_dh_sq = 1.0 / (sh * sh);
-    let adj_sh = -2.0 * dh_sq / (sh * sh * sh);
-    let adj_dlp = adj_tl / sl;
-    let adj_sl = -adj_tl * tl / sl;
-    let adj_dcp = adj_tc / sc;
-    let adj_sc = -adj_tc * tc / sc;
-
-    let adj_cp_bar = 0.045 * adj_sc + 0.015 * adj_sh;
-    let dsl_dd = 0.015 * lp_diff * (40.0 + lp_diff2) / (ql * ql * ql);
-    let adj_lp_bar = adj_sl * dsl_dd;
-
-    let adj_l1 = 0.5 * adj_lp_bar - adj_dlp;
-    let mut adj_c1p = 0.5 * adj_cp_bar;
-    let mut adj_c2p = 0.5 * adj_cp_bar;
-
-    let adj_dh_raw = if dh_raw > 0.0 { adj_dh_sq } else { 0.0 };
-    let adj_da = 2.0 * da * adj_dh_raw;
-    let adj_db = 2.0 * db * adj_dh_raw;
-    let adj_dcp_total = adj_dcp - 2.0 * dcp * adj_dh_raw;
-
-    adj_c2p += adj_dcp_total;
-    adj_c1p -= adj_dcp_total;
-    let mut adj_a2p = adj_da;
-    let mut adj_a1p = -adj_da;
-    let mut adj_b1 = -adj_db;
-
-    adj_a1p += adj_c1p * (a1p / c1p);
-    adj_b1 += adj_c1p * (c1.b / c1p);
-    adj_a2p += adj_c2p * (a2p / c2p);
-
-    let mut adj_a1 = one_plus_g * adj_a1p;
-    let adj_g = c1.a * adj_a1p + target.a * adj_a2p;
-
-    // Exact cancellation-free derivative dG / d(c_bar) = -7 * P * c_bar^(5/2) / (4 * (c_bar^7 + P)^(3/2)).
-    let dg_dcbar = -1.75 * pow25_7 * (c_bar * c_bar) * c_bar.sqrt() / (denom_g * denom_g.sqrt());
-    let adj_c1_star = 0.5 * adj_g * dg_dcbar;
-    adj_a1 += adj_c1_star * (c1.a / c1_star);
-    adj_b1 += adj_c1_star * (c1.b / c1_star);
-
-    (val, [adj_l1, adj_a1, adj_b1])
+    super::lifted_optics::ciede2000_sq_smooth_grad::<super::lifted_optics::FtxDetMath>(
+        super::lifted_optics::CieLab {
+            l: c1.l,
+            a: c1.a,
+            b: c1.b,
+        },
+        super::lifted_optics::CieLab {
+            l: target.l,
+            a: target.a,
+            b: target.b,
+        },
+        eps_c,
+    )
+    .unwrap_or((f64::NAN, [f64::NAN; 3]))
 }
 
 #[cfg(test)]
