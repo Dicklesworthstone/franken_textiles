@@ -232,7 +232,9 @@ export default function DyeRegimesLab() {
       workerRef.current ??= new Worker("/labs/dye-regimes-worker.mjs", { type: "module" });
       workerRef.current.onmessage = (event: MessageEvent) => {
         const msg = event.data;
-        if (!msg || msg.id !== id) return;
+        // The starter branch above bumps `serial` without replacing this handler: a solve it superseded must
+        // not overwrite the precomputed starter when it finishes.
+        if (!msg || msg.id !== id || id !== serial.current) return;
         if (msg.loadError) {
           setSourceTag("unavailable");
           setError(msg.loadError);
