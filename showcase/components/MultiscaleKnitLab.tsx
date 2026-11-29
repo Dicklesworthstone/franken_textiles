@@ -95,35 +95,17 @@ interface MultiscaleDoc {
       chest_stitch_count: number;
       chest_girth_residual_mm: string;
     };
-    drape_receipt: {
-      schema: string;
-      evidence: string;
-      gating_flags: string[];
-      crease_risk: number;
-      edge_curl_rad: number;
-      jamming_margin: number;
-      max_strain_ratio: number;
-      payload_sha256: string;
-    };
-    patch_audit: {
-      zone: string;
-      selected_triangles: number;
-      energy_density_j_m2: number;
-      estimated_peak_yarn_tension_n: number;
-      pore_open_fraction: number;
-      jamming_margin: number;
-    };
-    garment_mesh: {
-      vertices_m: [number, number, number][];
-      triangles: [number, number, number][];
-      zones: { selvedge: number; chestPatch: number }[];
-    };
-    body_mesh: {
-      vertices_m: [number, number, number][];
-      triangles: [number, number, number][];
-    };
+    // The document also carries `drape_receipt`, `patch_audit`, `garment_mesh` and `body_mesh`. They are not
+    // shown: the mesh is a flat sheet 0.92 m wide hung in front of the body, not this pullover, which the
+    // drape engine refuses (see PULLOVER_DRAPE_REFUSAL), and the body shows the child's face.
   };
 }
+
+// Verbatim from `mesh_knit_doc` (crates/ftx-drape/src/knit/surface.rs) for the `bottom_up_three_tube_raglan`
+// pathway that `ftx knit draft --style pullover` writes. `drape_knit_doc` calls it after its material checks,
+// so draping the drafted pullover stops here whatever fabric is supplied.
+const PULLOVER_DRAPE_REFUSAL =
+  "branched sleeve/torso joins need a branch-aware surface; a torso rectangle is not their geometry";
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -227,140 +209,6 @@ function RveViewport({ state }: { state: RveState }) {
   );
 }
 
-function GarmentViewport({
-  data,
-  overlay,
-}: {
-  data: MultiscaleDoc["scale3_garment"];
-  overlay: "c011" | "patch";
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [webglFailed, setWebglFailed] = useState(false);
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    } catch {
-      setWebglFailed(true);
-      return;
-    }
-    const w = host.clientWidth || 380;
-    const h = host.clientHeight || 310;
-    renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    host.innerHTML = "";
-    host.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, w / h, 0.02, 20);
-    camera.position.set(0.18, -1.08, 0.25);
-    camera.up.set(0, 0, 1);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.target.set(0, -0.08, 0.14);
-
-    scene.add(new THREE.AmbientLight(0xfff4e2, 1.15));
-    const key = new THREE.DirectionalLight(0xffffff, 1.35);
-    key.position.set(1.2, -1.8, 2.0);
-    scene.add(key);
-
-    // Body mesh (synthetic 92 cm public-prior Anny toddler)
-    const bPos = new Float32Array(data.body_mesh.vertices_m.length * 3);
-    data.body_mesh.vertices_m.forEach(([x, y, z], i) => {
-      bPos[i * 3] = x;
-      bPos[i * 3 + 1] = y;
-      bPos[i * 3 + 2] = z;
-    });
-    const bIdx = new Uint32Array(data.body_mesh.triangles.flat());
-    const bGeom = new THREE.BufferGeometry();
-    bGeom.setAttribute("position", new THREE.BufferAttribute(bPos, 3));
-    bGeom.setIndex(new THREE.BufferAttribute(bIdx, 1));
-    bGeom.computeVertexNormals();
-    scene.add(
-      new THREE.Mesh(
-        bGeom,
-        new THREE.MeshStandardMaterial({ color: 0xc9beab, roughness: 0.85, side: THREE.DoubleSide }),
-      ),
-    );
-
-    // Garment mesh (settled Rung 2 knit panel)
-    const gPos = new Float32Array(data.garment_mesh.vertices_m.length * 3);
-    const gCol = new Float32Array(data.garment_mesh.vertices_m.length * 3);
-    data.garment_mesh.vertices_m.forEach(([x, y, z], i) => {
-      gPos[i * 3] = x;
-      gPos[i * 3 + 1] = y;
-      gPos[i * 3 + 2] = z;
-      const zone = data.garment_mesh.zones?.[i];
-      const highlight = zone ? (overlay === "c011" ? zone.selvedge > 0.5 : zone.chestPatch > 0.5) : false;
-      if (highlight) {
-        gCol[i * 3] = 0.88;
-        gCol[i * 3 + 1] = 0.42;
-        gCol[i * 3 + 2] = 0.24;
-      } else {
-        gCol[i * 3] = 0.19;
-        gCol[i * 3 + 1] = 0.45;
-        gCol[i * 3 + 2] = 0.40;
-      }
-    });
-    const gIdx = new Uint32Array(data.garment_mesh.triangles.flat());
-    const gGeom = new THREE.BufferGeometry();
-    gGeom.setAttribute("position", new THREE.BufferAttribute(gPos, 3));
-    gGeom.setAttribute("color", new THREE.BufferAttribute(gCol, 3));
-    gGeom.setIndex(new THREE.BufferAttribute(gIdx, 1));
-    gGeom.computeVertexNormals();
-    scene.add(
-      new THREE.Mesh(
-        gGeom,
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.65, side: THREE.DoubleSide }),
-      ),
-    );
-
-    let raf = 0;
-    const render = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(render);
-    };
-    render();
-
-    const onResize = () => {
-      const nw = host.clientWidth || 380;
-      const nh = host.clientHeight || 310;
-      camera.aspect = nw / nh;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nw, nh);
-    };
-    window.addEventListener("resize", onResize);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", onResize);
-      controls.dispose();
-      renderer.dispose();
-    };
-  }, [data, overlay]);
-
-  if (webglFailed) {
-    return (
-      <div className="mk-viewport" style={{ display: "grid", placeItems: "center", padding: 16 }}>
-        <p style={{ margin: 0, fontSize: 13 }}>WebGL unavailable — 92 cm Anny toddler mesh ({data.garment_mesh?.triangles?.length ?? 0} knit tris).</p>
-      </div>
-    );
-  }
-  return (
-    <div className="mk-viewport">
-      <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
-      <span className="mk-viewport-note">
-        {overlay === "c011" ? "Orange = C011 selvedge curl zone" : "Orange = Rung 1 chest audit patch"}
-      </span>
-    </div>
-  );
-}
-
 function ConstitutiveSvg({
   shell,
   mode,
@@ -434,7 +282,6 @@ export default function MultiscaleKnitLab() {
   const [doc, setDoc] = useState<MultiscaleDoc | null>(null);
   const [stretchIdx, setStretchIdx] = useState<number>(0);
   const [curveMode, setCurveMode] = useState<"membrane" | "bending">("membrane");
-  const [overlay, setOverlay] = useState<"c011" | "patch">("c011");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -453,9 +300,10 @@ export default function MultiscaleKnitLab() {
     "# 1. Generate synthetic public-prior 92 cm / 30-month toddler measurements",
     "ftx measure reference --stature-mm 920 --age-months 30 --out meas.json",
     "",
-    "# 2. Draft & drape the raglan knit pullover on the fitted Anny body + C011 selvedge patch audit",
-    "ftx knit draft --style pullover --age-class child --measurements meas.json --qual knit_qual.json --out pull_draft --json",
-    "ftx drape pull_draft/pattern.knit.json --measurements meas.json --qual knit_qual.json --audit-patch selvedge --out drape_pull --json",
+    "# 2. Draft the raglan knit pullover. It needs a washed swatch qualification and the yarn's material digest;",
+    "#    the counts above reproduce with a synthetic 24 x 32 per 100 mm swatch, not a measured one.",
+    "ftx knit draft --style pullover --age-class child --measurements meas.json --qual SWATCH_QUAL.json --material-sha256 MATERIAL_SHA256 --out pull_draft --json",
+    "#    Not draped: ftx drape refuses the pullover's branched sleeve joins (Scale 3).",
     "",
     "# 3. Audit Poincloux (2018) homogeneous law against 18,141 published sliding rows",
     "ftx knit poincloux --dataset published-sliding --json",
@@ -469,14 +317,15 @@ export default function MultiscaleKnitLab() {
         <div className="wrap mk-wrap">
           <div className="mk-heading">
             <div>
-              <p className="kicker">Rung 1 C-IPC RVE · Rung 2 shell · Synthetic Anny body</p>
+              <p className="kicker">Rung 1 C-IPC RVE · Rung 2 shell · Pullover draft</p>
               <h1>Multiscale <em>yarn-to-garment</em> bridge.</h1>
             </div>
             <p>
               Trace how a 4-stitch stockinette yarn complex (Scale 1, certified crossing topology and C-IPC loop
               contacts) feeds a homogenized `CoupledKnitMembrane` &amp; `C³` asymmetric bending card (Scale 2,{" "}
-              <code>Evidence::Estimate</code> / <code>MODEL_FIT</code>) draped onto the public-prior 92 cm synthetic
-              toddler Anny body (Scale 3).
+              <code>Evidence::Estimate</code> / <code>MODEL_FIT</code>), and the raglan pullover drafted for the
+              public-prior 92 cm synthetic toddler (Scale 3). The drape engine does not yet drape a pullover&apos;s
+              branched sleeve joins, so Scale 3 is the draft, not a drape.
             </p>
           </div>
 
@@ -543,20 +392,11 @@ export default function MultiscaleKnitLab() {
                 </ul>
               </section>
 
-              {/* Scale 3: Dressed Synthetic Toddler Pullover */}
-              <section className="mk-card" aria-label="Scale 3: Dressed synthetic toddler pullover">
+              {/* Scale 3: the raglan pullover as drafted; the drape engine does not drape it yet */}
+              <section className="mk-card is-paper" aria-label="Scale 3: Raglan pullover drafted for a synthetic toddler">
                 <div className="mk-card-head">
-                  <strong>3. Synthetic toddler drape</strong>
+                  <strong>3. Raglan pullover draft</strong>
                   <span>92 cm Anny prior</span>
-                </div>
-                <GarmentViewport data={doc.scale3_garment} overlay={overlay} />
-                <div className="mk-controls" role="group" aria-label="Garment overlay mode">
-                  <button type="button" aria-pressed={overlay === "c011"} onClick={() => setOverlay("c011")}>
-                    C011 curl zones
-                  </button>
-                  <button type="button" aria-pressed={overlay === "patch"} onClick={() => setOverlay("patch")}>
-                    Chest audit patch
-                  </button>
                 </div>
                 <dl className="mk-metrics">
                   <div>
@@ -567,18 +407,34 @@ export default function MultiscaleKnitLab() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Selvedge curl (rad)</dt>
-                    <dd>{isFiniteNumber(doc.scale3_garment?.drape_receipt?.edge_curl_rad) ? doc.scale3_garment.drape_receipt.edge_curl_rad.toFixed(3) : "—"}</dd>
+                    <dt>Chest stitches</dt>
+                    <dd>{isFiniteNumber(doc.scale3_garment?.draft_summary?.chest_stitch_count) ? doc.scale3_garment.draft_summary.chest_stitch_count : "—"}</dd>
                   </div>
                   <div>
-                    <dt>Jamming margin</dt>
-                    <dd>{isFiniteNumber(doc.scale3_garment?.drape_receipt?.jamming_margin) ? doc.scale3_garment.drape_receipt.jamming_margin.toFixed(4) : "—"}</dd>
+                    <dt>Chest girth residual</dt>
+                    <dd>{doc.scale3_garment?.draft_summary?.chest_girth_residual_mm ? `${doc.scale3_garment.draft_summary.chest_girth_residual_mm} mm` : "—"}</dd>
                   </div>
                   <div>
-                    <dt>Patch pore open</dt>
-                    <dd>{isFiniteNumber(doc.scale3_garment?.patch_audit?.pore_open_fraction) ? `${(doc.scale3_garment.patch_audit.pore_open_fraction * 100).toFixed(2)}%` : "—"}</dd>
+                    <dt>Longest float</dt>
+                    <dd>{isFiniteNumber(doc.scale3_garment?.draft_summary?.max_float_mm) ? `${doc.scale3_garment.draft_summary.max_float_mm.toFixed(1)} mm` : "—"}</dd>
                   </div>
                 </dl>
+                <ul className="mk-flags-list" aria-label="Pullover draft basis and drape status">
+                  <li data-active="true">
+                    <strong>SYNTHETIC GAUGE · No measured swatch</strong>
+                    <span>
+                      These counts reproduce exactly with a synthetic swatch of 24 stitches and 32 rows per 100 mm;
+                      no measured swatch stands behind them. A real draft needs a washed swatch of the actual yarn.
+                    </span>
+                  </li>
+                  <li data-active="true">
+                    <strong>NOT DRAPED · Branched raglan joins</strong>
+                    <span>
+                      The drape engine refuses this pullover: “{PULLOVER_DRAPE_REFUSAL}”. No drape of it is shown
+                      and no fit is claimed.
+                    </span>
+                  </li>
+                </ul>
               </section>
             </div>
           ) : (

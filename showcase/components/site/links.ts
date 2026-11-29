@@ -27,7 +27,7 @@ export const exhibits: SiteLink[] = [
   { href: "/experiments/wash/", thumb: "wash", label: "Wash & shrink", note: "Apply measured warp/weft denim shrinkage or compute a pre-wash recut" },
   { href: "/experiments/friction/", thumb: "friction", label: "Friction sled", note: "Inspect retained normal & tangential reactions across the stick-to-slip threshold" },
   { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing regimes", note: "Compare circular vs flatbed boustrophedon yarn-dyeing drift, wicking, and 5-regime Pareto tradeoffs" },
-  { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link a 4-stitch C-IPC yarn RVE to a homogenized jamming hull and a dressed synthetic pullover" },
+  { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link a 4-stitch C-IPC yarn RVE to a homogenized jamming hull and a drafted toddler pullover" },
   { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow panels from the board to the sewn garment" },
   { href: "/sections/tracing/", thumb: "tracing", label: "Tracing", note: "Recover cut lines from a drawn pattern sheet" },
   { href: "/sections/films/", thumb: "films", label: "Films", note: "Watch the garments, material rigs and workshops" },
