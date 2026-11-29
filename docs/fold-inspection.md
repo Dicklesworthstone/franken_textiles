@@ -77,6 +77,12 @@ retains the original rejected iteration count: later fine checkpoints can still 
 collision body and the displayed body. Every candidate is rebuilt and checked against the same
 material domains and contact requirements. The drape reports the chosen iteration count and its
 actual strain; if no checkpoint passes, the original refusal is retained.
+Recovery can reuse exact relaxation states already computed in the same scene. The retained
+geometry has a bounded memory allowance; larger scenes fall back to ordinary replay. Reuse avoids
+spending the contact-candidate allowance on identical relaxation sweeps. Body, material,
+self-contact and displayed-body admission still run for every candidate, and genuinely new
+relaxation work shares the original allowance. Non-divisor repulsion periods keep their distinct
+complete-block and fine-checkpoint trajectories; reuse cannot substitute one for the other.
 Run the revised pattern through the ordinary drape, with the same body and collider options,
 to test its actual contact and convergence.
 If the cloth crosses itself at start admission, `refused/still_*.png` shows the actual

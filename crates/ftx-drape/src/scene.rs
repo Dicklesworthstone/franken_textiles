@@ -1726,6 +1726,7 @@ fn earlier_relaxed_start<T>(
     relaxation: &mut StartRelaxation,
     mut admit: impl FnMut(&StartState) -> Result<T, Refusal>,
 ) -> Result<Option<(StartState, T)>, Refusal> {
+    relaxation.begin_recovery(mesh, source, tree)?;
     let plain: Vec<_> = crate::start::face_edges(&mesh.faces)
         .into_iter()
         .filter(|&(a, b)| source.gather_weights[a] >= 1.0 && source.gather_weights[b] >= 1.0)
@@ -1738,14 +1739,14 @@ fn earlier_relaxed_start<T>(
         let mut blocks = Vec::new();
         let mut replacement = None;
         for iterations in (stride..rejected_iterations).step_by(stride) {
-            positions = relaxation.relax(
+            positions = relaxation.relax_checkpoint(
                 mesh,
                 &positions,
                 &source.groups,
                 tree,
                 stride,
-                crate::start::RELAX_CLEARANCE,
                 &source.gather_weights,
+                iterations - stride,
             )?;
             let strain: Vec<_> = crate::start::edge_strain(&positions, &mesh.verts2d, &plain)
                 .into_iter()
@@ -4129,15 +4130,28 @@ mod grain_tests {
         let checkpoint_work = checkpoint.candidate_checks();
         assert!(primary_work > checkpoint_work && checkpoint_work > 0);
 
-        // Both initial relaxation and an individual recovery checkpoint fit. Together they
-        // consume the declared allowance, so the next checkpoint must refuse even after an
-        // earlier admissible candidate. Replaying may not renew the primary call's budget.
+        // The original replay exhausts this allowance after its first admissible checkpoint.
+        // Every requested fine state already occurred in the primary run, so cached recovery
+        // must succeed even with only that primary work available. No contact verdict is cached.
         let limited = SelfRepulsionOptions {
             max_candidate_checks: primary_work + checkpoint_work,
             ..options
         };
-        for options in [options, limited] {
+        let primary_only = SelfRepulsionOptions {
+            max_candidate_checks: primary_work,
+            ..options
+        };
+        for (options, cached) in [
+            (options, true),
+            (limited, true),
+            (primary_only, true),
+            (limited, false),
+            (options, false),
+        ] {
             let mut work = StartRelaxation::new(Some(options)).unwrap();
+            if !cached {
+                work.disable_checkpoint_cache();
+            }
             let mut start = work.start(&mesh, wrapped.clone(), &tree).unwrap();
             // As in the base fixture, an inside-body terminal recording isolates recovery.
             for p in &mut start.relaxed {
@@ -4158,7 +4172,7 @@ mod grain_tests {
                 &mut work,
                 true,
             );
-            if options == limited {
+            if options == limited && !cached {
                 let refusal = result.unwrap_err();
                 assert_eq!(refusal.code, RefusalCode::BudgetExceeded);
                 assert!(
@@ -4176,12 +4190,15 @@ mod grain_tests {
                 assert_eq!(start.relax_iterations, 175);
                 assert_eq!(x, initial.relaxed);
                 assert_eq!(start.block_p95, initial.block_p95);
-                assert_eq!(work.candidate_checks(), primary_work + 7 * checkpoint_work);
+                assert_eq!(
+                    work.candidate_checks(),
+                    primary_work + if cached { 0 } else { 7 * checkpoint_work }
+                );
             }
         }
 
-        // Restarting from the pre-sewn state for fine recovery does not reset work already
-        // consumed while testing both earlier complete blocks.
+        // Coarse recovery records the actual fine states too. Reusing them cannot renew the
+        // allowance for later, genuinely new work, nor publish an incumbent after exhaustion.
         let mut source = initial;
         source.relax_iterations = 600;
         source.block_p95 = vec![0.0; 3];
@@ -4215,7 +4232,12 @@ mod grain_tests {
         )
         .unwrap_err();
         assert_eq!(refusal.code, RefusalCode::BudgetExceeded);
-        assert_eq!(visited, vec![200, 400, 25]);
+        let expected: Vec<_> = [200, 400]
+            .into_iter()
+            .chain((25..=425).step_by(25).filter(|n| n % 200 != 0))
+            .collect();
+        assert_eq!(visited, expected);
+        assert_eq!(work.candidate_checks(), 2 * primary_work + checkpoint_work);
         assert_eq!(format!("{source:?}"), source_before);
     }
 

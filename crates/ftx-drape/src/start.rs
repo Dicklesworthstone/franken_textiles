@@ -51,6 +51,9 @@ pub const DEFAULT_SELF_REPULSION_CANDIDATE_CHECKS: usize = 32_000_000;
 
 const MAX_SELF_REPULSION_CLEARANCE_M: f64 = 0.1;
 const MAX_SELF_REPULSION_CANDIDATE_CHECKS: usize = 128_000_000;
+// At most 24 MB of positions, independent of the garment size. A full cache simply falls back
+// to the original replay; it never truncates the checkpoint search or renews its work allowance.
+const MAX_START_CHECKPOINT_VERTICES: usize = 1_000_000;
 
 /// Opt-in bounded cloth–cloth and body-feature separation impulses during [`relax_with_repulsion`]
 /// and [`start_state_with_repulsion`]. Body features use the caller's body clearance.
@@ -541,8 +544,10 @@ pub fn relax(
     clearance: f64,
     weights: &[f64],
 ) -> Vec<Vec3> {
-    relax_inner(mesh, start, groups, body, iters, clearance, weights, None)
-        .expect("legacy relaxation has no fallible self-repulsion work")
+    relax_inner(
+        mesh, start, groups, body, iters, clearance, weights, None, None,
+    )
+    .expect("legacy relaxation has no fallible self-repulsion work")
 }
 
 /// As [`relax`], with optional deterministic cloth–cloth and two-way body-feature separation
@@ -574,6 +579,74 @@ pub fn relax_with_repulsion(
 pub(crate) struct StartRelaxation {
     options: Option<SelfRepulsionOptions>,
     prepared: Option<PreparedRepulsion>,
+    origin: Option<[u8; 32]>,
+    checkpoints: RelaxationCheckpoints,
+    cache_enabled: bool,
+}
+
+#[derive(Default)]
+struct RelaxationCheckpoints {
+    primary: std::collections::BTreeMap<usize, Vec<Vec3>>,
+    fine: std::collections::BTreeMap<usize, Vec<Vec3>>,
+    vertices: usize,
+}
+
+/// Exact input bits, including the fixed body and welded/rest topology. Recovery may replace the
+/// selected relaxed state and its receipts, but it cannot silently change the underlying trajectory.
+#[allow(clippy::too_many_arguments)]
+fn relaxation_origin(
+    mesh: &GarmentMesh,
+    positions: &[Vec3],
+    groups: &[Vec<usize>],
+    body: &NearestTree,
+    clearance: f64,
+    weights: &[f64],
+    options: Option<SelfRepulsionOptions>,
+) -> [u8; 32] {
+    use ftx_core::receipt::Sha256;
+    let mut hash = Sha256::new();
+    let indices = |hash: &mut Sha256, values: &[usize]| {
+        hash.update(&(values.len() as u64).to_le_bytes());
+        for &value in values {
+            hash.update(&(value as u64).to_le_bytes());
+        }
+    };
+    for points in [positions, body.surface().0] {
+        hash.update(&(points.len() as u64).to_le_bytes());
+        for p in points {
+            for value in [p.x, p.y, p.z] {
+                hash.update(&value.to_bits().to_le_bytes());
+            }
+        }
+    }
+    hash.update(&(mesh.verts2d.len() as u64).to_le_bytes());
+    for p in &mesh.verts2d {
+        hash.update(&p.x.to_bits().to_le_bytes());
+        hash.update(&p.y.to_bits().to_le_bytes());
+    }
+    for triangles in [mesh.faces.as_slice(), body.surface().1] {
+        hash.update(&(triangles.len() as u64).to_le_bytes());
+        for face in triangles {
+            indices(&mut hash, face);
+        }
+    }
+    indices(&mut hash, &mesh.owner);
+    hash.update(&(groups.len() as u64).to_le_bytes());
+    for group in groups {
+        indices(&mut hash, group);
+    }
+    hash.update(&(weights.len() as u64).to_le_bytes());
+    for &weight in weights {
+        hash.update(&weight.to_bits().to_le_bytes());
+    }
+    hash.update(&clearance.to_bits().to_le_bytes());
+    hash.update(&[u8::from(options.is_some())]);
+    if let Some(options) = options {
+        hash.update(&options.min_separation_m.to_bits().to_le_bytes());
+        hash.update(&options.stiffness.to_bits().to_le_bytes());
+        indices(&mut hash, &[options.period, options.max_candidate_checks]);
+    }
+    hash.finalize()
 }
 
 struct PreparedRepulsion {
@@ -581,6 +654,8 @@ struct PreparedRepulsion {
     body: BodyRepulsion,
     work: RepulsionWork,
 }
+
+type RelaxationObserver<'a> = &'a mut dyn FnMut(usize, &[Vec3]);
 
 impl StartRelaxation {
     pub(crate) fn new(options: Option<SelfRepulsionOptions>) -> Result<Self, Refusal> {
@@ -590,7 +665,16 @@ impl StartRelaxation {
         Ok(Self {
             options,
             prepared: None,
+            origin: None,
+            checkpoints: RelaxationCheckpoints::default(),
+            cache_enabled: true,
         })
+    }
+
+    fn uncached(options: Option<SelfRepulsionOptions>) -> Result<Self, Refusal> {
+        let mut relaxation = Self::new(options)?;
+        relaxation.cache_enabled = false;
+        Ok(relaxation)
     }
 
     pub(crate) fn options(&self) -> Option<SelfRepulsionOptions> {
@@ -604,6 +688,110 @@ impl StartRelaxation {
             .map_or(0, |prepared| prepared.work.limit - prepared.work.remaining)
     }
 
+    #[cfg(test)]
+    pub(crate) fn disable_checkpoint_cache(&mut self) {
+        self.cache_enabled = false;
+        self.checkpoints = RelaxationCheckpoints::default();
+    }
+
+    /// Bind once per recovery pass, before any cached geometry can replace the replay. The scene
+    /// retains these inputs across body, self-contact and displayed-body admission.
+    pub(crate) fn begin_recovery(
+        &mut self,
+        mesh: &GarmentMesh,
+        source: &StartState,
+        body: &NearestTree,
+    ) -> Result<(), Refusal> {
+        let identity = relaxation_origin(
+            mesh,
+            &source.presewn,
+            &source.groups,
+            body,
+            RELAX_CLEARANCE,
+            &source.gather_weights,
+            self.options,
+        );
+        if self.origin.is_some_and(|original| original != identity) {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "start recovery changed the original relaxation geometry, body or settings",
+            ));
+        }
+        self.origin = Some(identity);
+        Ok(())
+    }
+
+    /// The caller traverses one fixed-origin replay in order after `begin_recovery`. Cache only
+    /// geometry, never any material/contact verdict. Non-divisor periods retain separate complete-
+    /// block and fine trajectories because the forced terminal separation sweep changes their path.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn relax_checkpoint(
+        &mut self,
+        mesh: &GarmentMesh,
+        start: &[Vec3],
+        groups: &[Vec<usize>],
+        body: &NearestTree,
+        iters: usize,
+        weights: &[f64],
+        offset: usize,
+    ) -> Result<Vec<Vec3>, Refusal> {
+        if !self.cache_enabled {
+            return self.relax(mesh, start, groups, body, iters, RELAX_CLEARANCE, weights);
+        }
+        let shared_path = self
+            .options
+            .is_none_or(|options| RELAX_PUSH_OUT_ITERS.is_multiple_of(options.period));
+        let primary = iters == RELAX_ITERS || shared_path;
+        let cache = if primary {
+            &self.checkpoints.primary
+        } else {
+            &self.checkpoints.fine
+        };
+        if let Some(positions) = cache.get(&(offset + iters)) {
+            return Ok(positions.clone());
+        }
+        let existing: Vec<_> = cache.keys().copied().collect();
+        let stride = if primary && !shared_path {
+            RELAX_ITERS
+        } else {
+            RELAX_PUSH_OUT_ITERS
+        };
+        let mut remaining = MAX_START_CHECKPOINT_VERTICES - self.checkpoints.vertices;
+        let mut retained = Vec::new();
+        let positions = self.relax_observed(
+            mesh,
+            start,
+            groups,
+            body,
+            iters,
+            RELAX_CLEARANCE,
+            weights,
+            &mut |done, positions| {
+                let at = offset + done;
+                if at <= RELAX_MAX_ITERS
+                    && at.is_multiple_of(stride)
+                    && existing.binary_search(&at).is_err()
+                    && positions.len() <= remaining
+                {
+                    retained.push((at, positions.to_vec()));
+                    remaining -= positions.len();
+                }
+            },
+        )?;
+        // A failed relaxation cannot publish its partial checkpoints, but its actual work remains
+        // spent. Successful geometry is reusable even when a later independent admission refuses.
+        let cache = if primary {
+            &mut self.checkpoints.primary
+        } else {
+            &mut self.checkpoints.fine
+        };
+        for (at, positions) in retained {
+            self.checkpoints.vertices += positions.len();
+            cache.insert(at, positions);
+        }
+        Ok(positions)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn relax(
         &mut self,
@@ -614,6 +802,30 @@ impl StartRelaxation {
         iters: usize,
         clearance: f64,
         weights: &[f64],
+    ) -> Result<Vec<Vec3>, Refusal> {
+        self.relax_observed(
+            mesh,
+            start,
+            groups,
+            body,
+            iters,
+            clearance,
+            weights,
+            &mut |_, _| {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn relax_observed(
+        &mut self,
+        mesh: &GarmentMesh,
+        start: &[Vec3],
+        groups: &[Vec<usize>],
+        body: &NearestTree,
+        iters: usize,
+        clearance: f64,
+        weights: &[f64],
+        observer: &mut dyn FnMut(usize, &[Vec3]),
     ) -> Result<Vec<Vec3>, Refusal> {
         if self.options.is_some() && start.iter().any(|p| !p.is_finite()) {
             return Err(Refusal::new(
@@ -634,7 +846,15 @@ impl StartRelaxation {
             None
         };
         relax_inner(
-            mesh, start, groups, body, iters, clearance, weights, prepared,
+            mesh,
+            start,
+            groups,
+            body,
+            iters,
+            clearance,
+            weights,
+            prepared,
+            Some(observer),
         )
     }
 }
@@ -1448,6 +1668,7 @@ fn relax_inner(
     clearance: f64,
     weights: &[f64],
     mut repulsion: Option<(SelfRepulsionOptions, &mut PreparedRepulsion)>,
+    mut observer: Option<RelaxationObserver<'_>>,
 ) -> Result<Vec<Vec3>, Refusal> {
     if repulsion.is_some() && start.iter().any(|p| !p.is_finite()) {
         return Err(Refusal::new(
@@ -1519,6 +1740,9 @@ fn relax_inner(
         }
         if it % RELAX_PUSH_OUT_ITERS == RELAX_PUSH_OUT_ITERS - 1 || it + 1 == iters {
             body.push_out(&mut q, clearance);
+            if let Some(observer) = observer.as_mut() {
+                observer(it + 1, &q);
+            }
         }
     }
     Ok(q)
@@ -1547,7 +1771,7 @@ pub struct StartState {
 /// [`RELAX_MAX_ITERS`] have run (spec 04 §4).
 #[must_use]
 pub fn start_state(mesh: &GarmentMesh, wrapped: Vec<Vec3>, body: &NearestTree) -> StartState {
-    StartRelaxation::new(None)
+    StartRelaxation::uncached(None)
         .expect("legacy relaxation options are valid")
         .start(mesh, wrapped, body)
         .expect("legacy start has no fallible self-repulsion work")
@@ -1566,7 +1790,7 @@ pub fn start_state_with_repulsion(
     body: &NearestTree,
     repulsion: Option<SelfRepulsionOptions>,
 ) -> Result<StartState, Refusal> {
-    StartRelaxation::new(repulsion)?.start(mesh, wrapped, body)
+    StartRelaxation::uncached(repulsion)?.start(mesh, wrapped, body)
 }
 
 impl StartRelaxation {
@@ -1584,6 +1808,24 @@ impl StartRelaxation {
         }
         let weights = gather_weights(mesh);
         let (presewn, groups) = presew(mesh, &wrapped, body, PRESEW_CLEARANCE, PRESEW_ITERS);
+        if self.cache_enabled || self.origin.is_some() {
+            let identity = relaxation_origin(
+                mesh,
+                &presewn,
+                &groups,
+                body,
+                RELAX_CLEARANCE,
+                &weights,
+                self.options,
+            );
+            if self.origin.is_some_and(|original| original != identity) {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    "start relaxation changed the original geometry, body or settings",
+                ));
+            }
+            self.origin = Some(identity);
+        }
         let edges = face_edges(&mesh.faces);
         let plain: Vec<(usize, usize)> = edges
             .into_iter()
@@ -1591,15 +1833,7 @@ impl StartRelaxation {
             .collect();
         let (mut q, mut done, mut blocks) = (presewn.clone(), 0, Vec::new());
         while done < RELAX_MAX_ITERS {
-            q = self.relax(
-                mesh,
-                &q,
-                &groups,
-                body,
-                RELAX_ITERS,
-                RELAX_CLEARANCE,
-                &weights,
-            )?;
+            q = self.relax_checkpoint(mesh, &q, &groups, body, RELAX_ITERS, &weights, done)?;
             done += RELAX_ITERS;
             let strain: Vec<f64> = edge_strain(&q, &mesh.verts2d, &plain)
                 .into_iter()
@@ -2308,6 +2542,216 @@ mod tests {
             .unwrap_err();
             assert_eq!(err.code, code, "bad={bad:?} err={err:?}");
         }
+    }
+
+    #[test]
+    fn start_checkpoint_cache_preserves_replay_and_rejects_changed_sources() {
+        let pattern = Pattern::new(json!({
+            "schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [panel_piece("inner", 30.0, 30.0), panel_piece("outer", 30.0, 30.0)],
+            "seams": []
+        }));
+        let mesh = build_garment(&pattern, 15.0).unwrap();
+        let body = flat_body();
+        let wrapped: Vec<_> = mesh
+            .verts2d
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Vec3::new(p.x * MM, p.y * MM, 0.1 + mesh.owner[i] as f64 * 0.0005))
+            .collect();
+        let bits = |positions: &[Vec3]| {
+            positions
+                .iter()
+                .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                .collect::<Vec<_>>()
+        };
+        for period in [5, 7] {
+            let options = SelfRepulsionOptions {
+                period,
+                ..SelfRepulsionOptions::default()
+            };
+            let mut cached = StartRelaxation::new(Some(options)).unwrap();
+            let source = cached.start(&mesh, wrapped.clone(), &body).unwrap();
+            let primary_work = cached.candidate_checks();
+            let mut uncached = StartRelaxation::new(Some(options)).unwrap();
+            uncached.disable_checkpoint_cache();
+            let original = uncached.start(&mesh, wrapped.clone(), &body).unwrap();
+            assert_eq!(bits(&source.relaxed), bits(&original.relaxed));
+            assert_eq!(source.block_p95, original.block_p95);
+            assert_eq!(primary_work, uncached.candidate_checks());
+            cached.begin_recovery(&mesh, &source, &body).unwrap();
+            let mut replay = source.presewn.clone();
+            for offset in (0..RELAX_ITERS).step_by(RELAX_PUSH_OUT_ITERS) {
+                let expected = uncached
+                    .relax(
+                        &mesh,
+                        &replay,
+                        &source.groups,
+                        &body,
+                        RELAX_PUSH_OUT_ITERS,
+                        RELAX_CLEARANCE,
+                        &source.gather_weights,
+                    )
+                    .unwrap();
+                replay = cached
+                    .relax_checkpoint(
+                        &mesh,
+                        &replay,
+                        &source.groups,
+                        &body,
+                        RELAX_PUSH_OUT_ITERS,
+                        &source.gather_weights,
+                        offset,
+                    )
+                    .unwrap();
+                assert_eq!(bits(&replay), bits(&expected));
+            }
+            if period == 5 {
+                assert_eq!(cached.candidate_checks(), primary_work);
+            } else {
+                assert!(cached.candidate_checks() > primary_work);
+                assert!(!cached.checkpoints.fine.is_empty());
+            }
+            let all_work = cached.candidate_checks();
+            let mut repeat = source.presewn.clone();
+            for offset in (0..RELAX_ITERS).step_by(RELAX_PUSH_OUT_ITERS) {
+                repeat = cached
+                    .relax_checkpoint(
+                        &mesh,
+                        &repeat,
+                        &source.groups,
+                        &body,
+                        RELAX_PUSH_OUT_ITERS,
+                        &source.gather_weights,
+                        offset,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(bits(&repeat), bits(&replay));
+            assert_eq!(cached.candidate_checks(), all_work);
+
+            // Recovery changes its selected endpoint and p95, but not the relaxation source.
+            let mut selected = source.clone();
+            selected.relaxed[0].z += 0.1;
+            selected.relax_iterations = 25;
+            selected.block_p95 = vec![99.0];
+            cached.begin_recovery(&mesh, &selected, &body).unwrap();
+            for change in 0..6 {
+                let mut changed = source.clone();
+                let mut changed_mesh = mesh.clone();
+                let mut changed_body = body.clone();
+                match change {
+                    0 => changed.presewn[0].z += 0.001,
+                    1 => changed.groups.push(vec![0, 1]),
+                    2 => changed.gather_weights[0] = 0.5,
+                    3 => changed_mesh.verts2d[0].x += 1.0,
+                    4 => {
+                        let (vertices, triangles) = body.surface();
+                        let vertices = vertices
+                            .iter()
+                            .map(|p| *p + Vec3::new(0.0, 0.0, 0.01))
+                            .collect();
+                        changed_body = NearestTree::new(vertices, triangles.to_vec()).unwrap();
+                    }
+                    _ => cached.options.as_mut().unwrap().stiffness *= 0.5,
+                }
+                assert_eq!(
+                    cached
+                        .begin_recovery(&changed_mesh, &changed, &changed_body)
+                        .unwrap_err()
+                        .code,
+                    RefusalCode::InvalidDocument
+                );
+                cached.options = Some(options);
+                assert_eq!(cached.candidate_checks(), all_work);
+            }
+        }
+    }
+
+    #[test]
+    fn checkpoint_capacity_and_failed_blocks_preserve_actual_work() {
+        let pattern = Pattern::new(json!({
+            "schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [panel_piece("inner", 30.0, 30.0), panel_piece("outer", 30.0, 30.0)],
+            "seams": []
+        }));
+        let mesh = build_garment(&pattern, 15.0).unwrap();
+        let body = flat_body();
+        let positions: Vec<_> = mesh
+            .verts2d
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Vec3::new(p.x * MM, p.y * MM, 0.1 + mesh.owner[i] as f64 * 0.0005))
+            .collect();
+        let weights = gather_weights(&mesh);
+        let options = SelfRepulsionOptions {
+            period: 25,
+            ..SelfRepulsionOptions::default()
+        };
+        let mut bounded = StartRelaxation::new(Some(options)).unwrap();
+        // Reserve all but two checkpoint slots, without allocating a large test garment.
+        bounded.checkpoints.vertices = MAX_START_CHECKPOINT_VERTICES - 2 * positions.len();
+        let actual = bounded
+            .relax_checkpoint(&mesh, &positions, &[], &body, RELAX_ITERS, &weights, 0)
+            .unwrap();
+        assert_eq!(bounded.checkpoints.primary.len(), 2);
+        assert_eq!(bounded.checkpoints.vertices, MAX_START_CHECKPOINT_VERTICES);
+        let expected = relax_with_repulsion(
+            &mesh,
+            &positions,
+            &[],
+            &body,
+            RELAX_ITERS,
+            RELAX_CLEARANCE,
+            &weights,
+            Some(options),
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
+        let initial_work = bounded.candidate_checks();
+        let mut replay = positions.clone();
+        for offset in (0..RELAX_ITERS).step_by(RELAX_PUSH_OUT_ITERS) {
+            replay = bounded
+                .relax_checkpoint(
+                    &mesh,
+                    &replay,
+                    &[],
+                    &body,
+                    RELAX_PUSH_OUT_ITERS,
+                    &weights,
+                    offset,
+                )
+                .unwrap();
+        }
+        assert_eq!(replay, expected);
+        assert!(bounded.candidate_checks() > initial_work);
+        assert_eq!(bounded.checkpoints.primary.len(), 2);
+
+        let mut probe = StartRelaxation::new(Some(options)).unwrap();
+        probe
+            .relax(
+                &mesh,
+                &positions,
+                &[],
+                &body,
+                RELAX_PUSH_OUT_ITERS,
+                RELAX_CLEARANCE,
+                &weights,
+            )
+            .unwrap();
+        let allowance = probe.candidate_checks();
+        let mut failed = StartRelaxation::new(Some(SelfRepulsionOptions {
+            max_candidate_checks: allowance,
+            ..options
+        }))
+        .unwrap();
+        let refusal = failed
+            .relax_checkpoint(&mesh, &positions, &[], &body, RELAX_ITERS, &weights, 0)
+            .unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::BudgetExceeded);
+        assert_eq!(failed.candidate_checks(), allowance);
+        assert!(failed.checkpoints.primary.is_empty());
+        assert_eq!(failed.checkpoints.vertices, 0);
     }
 
     #[test]
