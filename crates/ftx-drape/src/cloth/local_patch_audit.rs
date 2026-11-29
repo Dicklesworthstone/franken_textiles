@@ -1281,12 +1281,12 @@ pub fn audit_flagged_patch(
     let course_height_m = drape.surface.course_height_m;
 
     if drape.surface.topology == KnitSurfaceTopology::Tube {
-        let (local_tris, rest_uv, deformed_xyz) =
+        let unfolded =
             unfold_local_tube_patch(&drape.surface, &drape.solver.x, &selected, &zone, cfg)?;
         audit_solver_flagged_patch_inner(
             &drape.solver,
-            &local_tris,
-            Some((&rest_uv, &deformed_xyz)),
+            &unfolded.local_tris,
+            Some((&unfolded.rest_uv, &unfolded.deformed_xyz)),
             &zone,
             wale_pitch_m,
             course_height_m,
@@ -1308,6 +1308,12 @@ pub fn audit_flagged_patch(
     }
 }
 
+struct UnfoldedTubePatch {
+    local_tris: Vec<usize>,
+    rest_uv: Vec<Vec2>,
+    deformed_xyz: Vec<Vec3>,
+}
+
 /// Deterministically unfolds a local topological disk on a closed tubular [`KnitSurfaceMesh`]
 /// using exact per-triangle intrinsic rest charts (`tri_rest_m`), avoiding both the collapsed
 /// per-triangle origins in `ClothModel::rest` and 360-degree tube wraparound when fitting the
@@ -1318,7 +1324,7 @@ fn unfold_local_tube_patch(
     selected: &[usize],
     zone: &str,
     cfg: &LocalPatchAuditConfig,
-) -> Result<(Vec<usize>, Vec<Vec2>, Vec<Vec3>), Refusal> {
+) -> Result<UnfoldedTubePatch, Refusal> {
     if selected.is_empty() {
         return Err(Refusal::new(
             RefusalCode::DegenerateGeometry,
@@ -1449,7 +1455,11 @@ fn unfold_local_tube_patch(
     };
     let rest_uv: Vec<Vec2> = uv.values().copied().collect();
     let deformed_xyz: Vec<Vec3> = uv.keys().map(|&vi| deformed_x[vi]).collect();
-    Ok((local_tris, rest_uv, deformed_xyz))
+    Ok(UnfoldedTubePatch {
+        local_tris,
+        rest_uv,
+        deformed_xyz,
+    })
 }
 
 #[cfg(test)]

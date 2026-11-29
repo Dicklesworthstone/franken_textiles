@@ -410,18 +410,35 @@ fn place_surface(
     for &i in &supports {
         fixed[i] = [true; 3];
     }
-    for vertex in &surface.vertices {
-        let position = if is_tube {
+    let shaped_tube = is_tube
+        && surface.vertices.first().is_some_and(|first| {
+            surface.vertices.iter().any(|v| {
+                v.course_stitches != first.course_stitches
+                    || (v.course_position == 0 && v.logical_wale != first.logical_wale)
+            })
+        });
+    if is_tube {
+        // Material +u follows course growth and +v opposes the ordered contour. Reversing
+        // growth must also reverse the contour embedding to keep the physical normal outward.
+        let orientation = if surface.course_growth_upward {
+            1.0
+        } else {
+            -1.0
+        };
+        let mut axial = Vec::with_capacity(surface.vertices.len());
+        let mut min_r = Vec::with_capacity(surface.vertices.len());
+        let mut q = Vec::with_capacity(surface.vertices.len());
+        for vertex in &surface.vertices {
             let count = vertex.course_stitches as f64;
             let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
-            // Material +u follows course growth and +v opposes the ordered contour. Reversing
-            // growth must also reverse the contour embedding to keep the physical normal outward.
-            let orientation = if surface.course_growth_upward {
-                1.0
+            // For shaped tubes, shift by half a pitch so both left and right side seams stay
+            // symmetrically centered at `theta = 0` and `+/- pi` when stitch counts change.
+            let pos = if shaped_tube {
+                vertex.course_position as f64 + 0.5
             } else {
-                -1.0
+                vertex.course_position as f64
             };
-            let theta = orientation * std::f64::consts::TAU * vertex.course_position as f64 / count;
+            let theta = orientation * std::f64::consts::TAU * pos / count;
             let (sin, cos) = det::sin_cos(theta);
             let height = if surface.placement != KnitSurfacePlacement::Torso {
                 // Source cuff semantics anchor the actual wrist, including horizontal or raised
@@ -436,26 +453,44 @@ fn place_surface(
             } else {
                 -vertex.course_distance_m
             };
-            anchor + frame.up * height + (frame.front * cos + frame.lat * sin) * radius
-        } else {
-            anchor
+            axial.push(height);
+            min_r.push(radius);
+            q.push([radius * cos, radius * sin]);
+        }
+        if shaped_tube {
+            relax_shaped_tube_cross_sections(surface, &axial, &min_r, &mut q);
+        }
+        for (&height, &[qf, ql]) in axial.iter().zip(&q) {
+            let position = anchor + frame.up * height + frame.front * qf + frame.lat * ql;
+            if !position.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "unrepresentable knit source placement",
+                ));
+            }
+            positions.push(position);
+        }
+    } else {
+        for vertex in &surface.vertices {
+            let position = anchor
                 + frame.up * (vertex.course_distance_m - max_distance)
                 + frame.lat
                     * ((f64::from(vertex.logical_wale) - center_wale) * surface.wale_pitch_m)
-                + frame.front * (front_extent + clearance)
-        };
-        if !position.is_finite() {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "unrepresentable knit source placement",
-            ));
+                + frame.front * (front_extent + clearance);
+            if !position.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "unrepresentable knit source placement",
+                ));
+            }
+            positions.push(position);
         }
-        positions.push(position);
     }
     let report = json!({
         "model":if surface.placement != KnitSurfacePlacement::Torso {"source_gauge_posed_sleeve_rings"} else if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
         "part":part, "landmark":landmark, "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
         "tube_radius_resized":false, "dimensions_resized":false,
+        "shaped_tube_intrinsic_relaxation":shaped_tube,
         "course_growth_upward":surface.course_growth_upward,
         "scope":"numerical initial placement in the selected body part frame with two explicit proximal support loops; sleeve cuffs anchor the source wrist on straight arms without changing gauge dimensions; no bent-elbow dressing or physical shoulder attachment claim",
     });
@@ -464,6 +499,89 @@ fn place_surface(
         fixed,
         report,
     })
+}
+
+/// Deterministic cross-section relaxation for shaped tubes whose stitch count changes between
+/// courses. Projects each vertex toward its exact intrinsic rest edge lengths (`surface.tri_rest_m`)
+/// inside its fixed axial course plane while clamping `r >= min_r` radially outward so the tube
+/// never shrinks toward the body collider and never uses body dimensions to resize source gauge.
+fn relax_shaped_tube_cross_sections(
+    surface: &KnitSurfaceMesh,
+    axial: &[f64],
+    min_r: &[f64],
+    q: &mut [[f64; 2]],
+) {
+    let n = q.len();
+    let mut edge_targets: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for (tri, chart) in surface.triangles.iter().zip(&surface.tri_rest_m) {
+        for (a_idx, b_idx) in [(0, 1), (1, 2), (2, 0)] {
+            let u = tri[a_idx].min(tri[b_idx]);
+            let v = tri[a_idx].max(tri[b_idx]);
+            let l0 = (chart[b_idx] - chart[a_idx]).norm();
+            let dz = (axial[u] - axial[v]).abs();
+            let d2 = det::sqrt((l0 * l0 - dz * dz).max(0.0));
+            edge_targets.entry((u, v)).or_insert(d2);
+        }
+    }
+    let edges: Vec<(usize, usize, f64)> = edge_targets
+        .into_iter()
+        .map(|((u, v), d2)| (u, v, d2))
+        .collect();
+    let mut deg = vec![0usize; n];
+    for &(u, v, _) in &edges {
+        deg[u] += 1;
+        deg[v] += 1;
+    }
+    let init_dir: Vec<[f64; 2]> = q
+        .iter()
+        .map(|&[x, y]| {
+            let r = det::sqrt(x * x + y * y).max(1e-12);
+            [x / r, y / r]
+        })
+        .collect();
+    let mut grad = vec![[0.0_f64; 2]; n];
+    const RELAX_ITERS: usize = 120;
+    for _ in 0..RELAX_ITERS {
+        grad.fill([0.0, 0.0]);
+        for &(u, v, target) in &edges {
+            let dx = q[u][0] - q[v][0];
+            let dy = q[u][1] - q[v][1];
+            let dist = det::sqrt(dx * dx + dy * dy);
+            let coeff = if target == 0.0 {
+                1.0
+            } else if dist > 1e-12 {
+                1.0 - target / dist
+            } else {
+                0.0
+            };
+            let gx = coeff * dx;
+            let gy = coeff * dy;
+            grad[u][0] += gx;
+            grad[u][1] += gy;
+            grad[v][0] -= gx;
+            grad[v][1] -= gy;
+        }
+        for i in 0..n {
+            if deg[i] == 0 {
+                continue;
+            }
+            let step = 0.75 / deg[i] as f64;
+            let mut nx = q[i][0] - step * grad[i][0];
+            let mut ny = q[i][1] - step * grad[i][1];
+            let r = det::sqrt(nx * nx + ny * ny);
+            if r < min_r[i] {
+                if r > 1e-12 {
+                    let scale = min_r[i] / r;
+                    nx *= scale;
+                    ny *= scale;
+                } else {
+                    nx = init_dir[i][0] * min_r[i];
+                    ny = init_dir[i][1] * min_r[i];
+                }
+            }
+            q[i] = [nx, ny];
+        }
+    }
 }
 
 /// Drapes a validated `ftx-knit/1` [`KnitDoc`] on a [`DrapeBody`] using Rung-2 homogenized knit

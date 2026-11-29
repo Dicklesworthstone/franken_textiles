@@ -749,14 +749,29 @@ fn connect_arc(
                 "adjacent new stitches have crossing, disconnected, or missing parent arcs",
             ));
         }
-        for index in left..right {
+        // Split multi-stitch increases symmetrically across the two adjacent parent anchors so
+        // seam increases do not synthesize a long diagonal spanning two inserted loops. For an
+        // ordinary single-interval quad (`right == left + 1`), `split == right` is unchanged.
+        let split = if right - left <= 1 {
+            right
+        } else {
+            left + (right - left).div_ceil(2)
+        };
+        for index in left..split {
             triangles.push([
                 a,
                 current[(index + 1) % current.len()],
                 current[index % current.len()],
             ]);
         }
-        triangles.push([a, b, current[right % current.len()]]);
+        triangles.push([a, b, current[split % current.len()]]);
+        for index in split..right {
+            triangles.push([
+                b,
+                current[(index + 1) % current.len()],
+                current[index % current.len()],
+            ]);
+        }
         Ok(())
     };
     for pair in anchors.windows(2) {

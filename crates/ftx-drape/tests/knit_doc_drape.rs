@@ -999,3 +999,71 @@ fn connected_edge_increases_reach_source_bound_drape_with_selected_mass() {
     let mass: f64 = result.solver.model.mass.iter().sum();
     assert!((mass - 0.2 * area).abs() < 1e-14);
 }
+
+#[test]
+fn tapered_raglan_tube_drapes_without_placement_jamming_and_passes_rung1_patch_audit() {
+    use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
+    use ftx_pattern::knit::{RaglanPulloverSpec, draft_seamless_raglan_tube};
+
+    let profile = MachineProfile::kniterate_7e();
+    let doc = draft_seamless_raglan_tube(
+        &RaglanPulloverSpec {
+            name: "tapered_source_raglan".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            neck_girth_mm: 160.0,
+            chest_girth_mm: 200.0,
+            yoke_depth_mm: 48.0,
+            body_length_below_arm_mm: 24.0,
+            collar_rib_courses: 0,
+            hem_rib_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-yarn".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        },
+        &gauge(&profile),
+        &profile,
+    )
+    .unwrap();
+    let (vertices, triangles) = cylinder(0.020, 0.25);
+    let frames = TestFrames(Some(200.0));
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.sew_steps = 4;
+    options.drape_opts.drape_steps = 2;
+    options.drape_opts.step = 1e-4;
+    let result = drape_knit_doc(&doc, &body(&frames, &vertices, &triangles), &options).unwrap();
+    assert_eq!(result.surface.topology, KnitSurfaceTopology::Tube);
+    assert_eq!(
+        result.material_report["placement"]["shaped_tube_intrinsic_relaxation"],
+        json!(true)
+    );
+    assert_eq!(
+        result.material_report["placement"]["tube_radius_resized"],
+        json!(false)
+    );
+    assert_eq!(
+        result.material_report["placement"]["dimensions_resized"],
+        json!(false)
+    );
+    let initial = &result.frames[0];
+    for (vertex, &position) in result.surface.vertices.iter().zip(initial) {
+        let min_r = result.surface.wale_pitch_m
+            / (2.0 * det::sin(std::f64::consts::PI / vertex.course_stitches as f64));
+        let radial = det::sqrt(position.x * position.x + position.y * position.y);
+        assert!(
+            radial + 1e-12 >= min_r,
+            "shaped-tube placement must never shrink inward toward the body collider ({radial} < {min_r})"
+        );
+    }
+    for zone in ["all", "boundary"] {
+        let audit = audit_flagged_patch(&result, &doc, zone, &LocalPatchAuditConfig::default())
+            .unwrap_or_else(|e| panic!("tubular Rung-1 audit for zone '{zone}' failed: {e:?}"));
+        assert!(audit.pre_relax_isotopy_valid);
+        assert!(audit.post_relax_isotopy_valid);
+        assert!(!audit.hardware_execution_authorized);
+        assert!(!audit.physical_knitting_validated);
+        assert!(!audit.fit_claimed);
+        assert_eq!(audit.evidence, Evidence::Estimate);
+        assert!(audit.shell_center_curvature_m_inv[1].abs() > 1.0);
+    }
+}
