@@ -42,27 +42,24 @@ pub const SPECTRAL_NODES: usize = 31;
 
 /// Rationalized, cancellation-free infinite-slab Kubelka–Munk reflectance
 /// `R_inf(x) = 1 / (1 + x + sqrt(x * (x + 2)))` where `x = K / S >= 0`.
+/// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_r_inf(k_over_s: f64) -> f64 {
     let x = k_over_s.max(0.0);
-    1.0 / (1.0 + x + (x * (x + 2.0)).sqrt())
+    super::lifted_optics::kubelka_munk_r_inf::<super::lifted_optics::FtxDetMath>(x).unwrap_or(1.0)
 }
 
 /// Derivative `d R_inf / d x` of [`kubelka_munk_r_inf`] (`x = K / S > 0`).
+/// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_r_inf_dx(k_over_s: f64) -> f64 {
     let x = k_over_s.max(1e-12);
-    let root = (x * (x + 2.0)).sqrt();
-    let denom = 1.0 + x + root;
-    let d_denom = 1.0 + (x + 1.0) / root;
-    -d_denom / (denom * denom)
+    super::lifted_optics::kubelka_munk_r_inf_dx::<super::lifted_optics::FtxDetMath>(x)
+        .unwrap_or(0.0)
 }
 
 /// Two-branch overflow- and 0/0-free finite-thickness Kubelka–Munk reflectance `R(h)` over a black
-/// backing (`R_g = 0`), with `a = 1 + K/S`, `b = sqrt(a^2 - 1)`, `u = b * S * h`.
-///
-/// Uses `sinhc(u) = sinh(u) / u` on `u <= 1` and `tanh(u)` on `u > 1` so `u -> 0` and `u -> +inf`
-/// are both exact without overflow or cancellation.
+/// backing (`R_g = 0`), delegating directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn kubelka_munk_finite_slab(k: f64, s: f64, thickness: f64) -> f64 {
     let k = k.max(0.0);
@@ -71,44 +68,22 @@ pub fn kubelka_munk_finite_slab(k: f64, s: f64, thickness: f64) -> f64 {
     if h == 0.0 {
         return 0.0;
     }
-    let a = 1.0 + k / s;
-    let b = ((a - 1.0) * (a + 1.0)).max(0.0).sqrt();
-    let sh = s * h;
-    let u = b * sh;
-    if u <= 1.0 {
-        // R = sinh(u) / (a * sinh(u) + b * cosh(u)) = (sh * sinhc(u)) / (a * sh * sinhc(u) + cosh(u))
-        // Horner series for sinhc(u) = sinh(u) / u through u^16 / 17! (truncation < 1e-17 at u = 1),
-        // keeping continuity across the u = 1.0 branch boundary to machine precision.
-        let u2 = u * u;
-        let sinhc = 1.0
-            + u2 * (1.0 / 6.0
-                + u2 * (1.0 / 120.0
-                    + u2 * (1.0 / 5_040.0
-                        + u2 * (1.0 / 362_880.0
-                            + u2 * (1.0 / 39_916_800.0
-                                + u2 * (1.0 / 6_227_020_800.0
-                                    + u2 * (1.0 / 1_307_674_368_000.0
-                                        + u2 / 355_687_428_096_000.0)))))));
-        let cosh_u = 0.5 * (det::exp(u) + det::exp(-u));
-        let num = sh * sinhc;
-        num / (a * num + cosh_u)
-    } else {
-        let th = det::tanh(u);
-        th / (a * th + b)
-    }
+    super::lifted_optics::kubelka_munk_finite_slab::<super::lifted_optics::FtxDetMath>(k, s, h, 0.0)
+        .unwrap_or(0.0)
 }
 
 /// Saunderson external (`r1`) and internal (`r2`) surface reflection correction.
+/// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn saunderson_correct(r_km: f64, r1: f64, r2: f64) -> f64 {
-    r1 + ((1.0 - r1) * (1.0 - r2) * r_km) / (1.0 - r2 * r_km)
+    super::lifted_optics::saunderson_correct(r_km, r1, r2).unwrap_or(r_km)
 }
 
 /// Derivative `d R_meas / d R_km` of [`saunderson_correct`].
+/// Delegates directly to lifted `fs-optics::kernel::kubelka_munk` (`FTX-K14`).
 #[must_use]
 pub fn saunderson_correct_dr(r_km: f64, r1: f64, r2: f64) -> f64 {
-    let denom = 1.0 - r2 * r_km;
-    ((1.0 - r1) * (1.0 - r2)) / (denom * denom)
+    super::lifted_optics::saunderson_correct_dr(r_km, r1, r2).unwrap_or(0.0)
 }
 
 /// Spectral `K(lambda)` & `S(lambda)` unit-concentration card for one dye primary (31 nodes, 400..700 nm).

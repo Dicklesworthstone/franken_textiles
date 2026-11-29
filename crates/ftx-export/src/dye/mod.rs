@@ -10,11 +10,18 @@
 //! 6. Child/infant wash-off, ISO 105-C06, ISO 105-X12, and saliva fastness gates;
 //! 7. Deterministic `.csv`, `.gcode`, and sealed `ftx-dye-cert/1` (`hardware_execution_authorized: false`).
 
+pub mod lifted_physical_verify;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+pub use lifted_physical_verify::{
+    PHYSICAL_VERIFY_GOLDEN_FNV64, PHYSICAL_VERIFY_GOLDEN_SHA256,
+    compute_ftx_golden_digests as compute_ftx_physical_verify_golden_digests,
+};
+
 use ftx_core::receipt::{canonical_json_sha256, sha256_hex};
-use ftx_core::{Refusal, RefusalCode, det};
+use ftx_core::{Refusal, RefusalCode};
 use ftx_pattern::dye::{
     DYE_PROGRAM_SCHEMA, DyeMachineProfile, DyePlanUncertaintyReceipt, DyeSegment, DyeingRegime,
     OpticalMeasurementBasis, YarnDyeProgram, YarnDyeingQualification,
@@ -280,35 +287,54 @@ pub fn verify_and_export_dye_program_with_receipt(
         }
     }
 
-    // 1. Sequential Euler-Eytelwein Capstan tension cascade T_{k+1} = T_k * exp(mu_k * theta_k)
-    let mut tension = machine.entry_tension_n;
-    let mut peak_dry = tension;
-    let mut peak_wet = 0.0_f64;
+    // 1. Sequential Euler-Eytelwein Capstan tension cascade delegated to lifted `fs-fab::kernel::physical_verify` (`FTX-K16`)
     for pin in &machine.guide_capstan_pins {
-        let factor = det::exp(pin.mu_friction * pin.wrap_angle_rad);
-        Refusal::finite("capstan_exponential_factor", factor)?;
-        tension *= factor;
-        Refusal::finite("capstan_tension_n", tension)?;
-        if pin.wet_zone {
-            peak_wet = peak_wet.max(tension);
-        } else {
-            peak_dry = peak_dry.max(tension);
+        let factor = ftx_core::det::exp(pin.mu_friction * pin.wrap_angle_rad);
+        if !factor.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "Capstan tension cascade overflowed to non-finite tension",
+            ));
         }
     }
+    let dry_limit_n = 0.65 * dry_break_n;
+    let wet_limit_n = 0.55 * wet_break_n;
+    let (peak_dry, peak_wet) = if machine.entry_tension_n == 0.0 {
+        (0.0_f64, 0.0_f64)
+    } else {
+        let lifted_pins: Vec<lifted_physical_verify::GuidePinContact> = machine
+            .guide_capstan_pins
+            .iter()
+            .map(|p| lifted_physical_verify::GuidePinContact {
+                friction_mu: p.mu_friction,
+                wrap_angle_rad: p.wrap_angle_rad,
+                is_wet_zone: p.wet_zone,
+            })
+            .collect();
+        let any_wet_pin = lifted_pins.iter().any(|p| p.is_wet_zone);
+        let cap_spec = lifted_physical_verify::CapstanCascadeSpec {
+            inlet_tension_n: machine.entry_tension_n,
+            pins: lifted_pins,
+            dry_tenacity_n: Some(dry_limit_n),
+            wet_retention_ratio: if any_wet_pin {
+                Some((wet_limit_n / dry_limit_n).min(1.0))
+            } else {
+                None
+            },
+            safety_factor: 1.0,
+        };
+        let cap_rep = lifted_physical_verify::verify_capstan_cascade::<
+            lifted_physical_verify::FtxDetMath,
+        >(&cap_spec)
+        .map_err(lifted_physical_verify::physical_verify_error_to_refusal)?;
+        (cap_rep.peak_dry_tension_n, cap_rep.peak_wet_tension_n)
+    };
     let min_wet_safety_factor = if peak_wet > 1e-12 {
         wet_break_n / peak_wet
     } else {
         f64::INFINITY
     };
-    if peak_dry > 0.65 * dry_break_n {
-        return Err(Refusal::new(
-            RefusalCode::MaterialProcessHazard,
-            format!(
-                "Capstan dry yarn tension {peak_dry:.2} N exceeds 65% of breaking force ({dry_break_n:.2} N)"
-            ),
-        ));
-    }
-    if peak_wet > 0.55 * wet_break_n {
+    if peak_wet > wet_limit_n {
         return Err(Refusal::new(
             RefusalCode::MaterialProcessHazard,
             format!(

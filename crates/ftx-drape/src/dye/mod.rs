@@ -6,6 +6,8 @@
 //! grin-through) BEFORE nonlinear CIE `L*a*b*` / `C^infty` smooth CIEDE2000 perceptual loss.
 
 pub mod inverse;
+pub mod lifted_immersion;
+pub mod lifted_optics;
 #[path = "lifted_transport/mod.rs"]
 pub mod lifted_transport;
 pub mod optics;
@@ -18,6 +20,14 @@ pub use inverse::{
     evaluate_dye_objective_and_grad_with_transport, optimize_yarn_dye_program,
     optimize_yarn_dye_program_with_context, optimize_yarn_dye_program_with_transport,
     rank_five_regime_pareto,
+};
+pub use lifted_immersion::{
+    IMMERSION_INVERSE_GOLDEN_FNV64, IMMERSION_INVERSE_GOLDEN_SHA256,
+    compute_ftx_golden_digests as compute_ftx_immersion_golden_digests,
+};
+pub use lifted_optics::{
+    OPTICS_KERNEL_GOLDEN_FNV64, OPTICS_KERNEL_GOLDEN_SHA256,
+    compute_ftx_golden_digests as compute_ftx_optics_golden_digests,
 };
 pub use lifted_transport::{
     FtxDetMath, TRANSPORT_KERNEL_GOLDEN_FNV64, TRANSPORT_KERNEL_GOLDEN_SHA256,
