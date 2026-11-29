@@ -1,6 +1,6 @@
 //! Local KnitDoc draping on the selected Anny body, with the shared source-bound solver.
 
-use ftx_body::{AnnyData, AnnyModel, Pose};
+use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc};
@@ -103,6 +103,12 @@ pub struct KnitDrapeRequest {
     /// Independently requested drape pose; accepted image-frame poses are never reused.
     #[serde(default = "default_arm_angle")]
     pub arm_abduction_deg: f64,
+    /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
+    #[serde(default)]
+    pub skinning: SkinningMode,
+    /// Hand collider cut (`"wrist"` default reference cap; `"palm"`, `"knuckle"`, or `"full"`).
+    #[serde(default)]
+    pub hand_collider: HandCollider,
     /// Bounded physical schedule and explicit self-contact choice.
     #[serde(default)]
     pub settings: KnitDrapeSettings,
@@ -261,6 +267,12 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
         "schema":"ftx-scenario-body/1", "measurements":measurements,
         "arm_abduction_deg":request.arm_abduction_deg,
     });
+    if !request.skinning.is_lbs() {
+        body_input["skinning"] = json!(request.skinning);
+    }
+    if !request.hand_collider.is_wrist() {
+        body_input["hand_collider"] = json!(request.hand_collider);
+    }
     if let Some(report) = &request.body_fit_json {
         body_input["accepted_body_fit"] = parse::<Value>(report, "accepted body fit")?;
     }
@@ -511,5 +523,34 @@ mod tests {
         .unwrap_err();
         assert_eq!(rung1_err.code, RefusalCode::InvalidDocument);
         assert!(rung1_err.message.contains("audit_patch_rung1"));
+
+        let bad_skinning = knit_drape_json(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"bogus"}"#,
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(bad_skinning.code, RefusalCode::InvalidDocument);
+        let bad_hands = knit_drape_json(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","hand_collider":"elbow"}"#,
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(bad_hands.code, RefusalCode::InvalidDocument);
+
+        let parsed_default: KnitDrapeRequest = parse(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}"}"#,
+            "req",
+        )
+        .unwrap();
+        assert!(parsed_default.skinning.is_lbs());
+        assert!(parsed_default.hand_collider.is_wrist());
+
+        let parsed_opt_in: KnitDrapeRequest = parse(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"dqs","hand_collider":"knuckle"}"#,
+            "req",
+        )
+        .unwrap();
+        assert_eq!(parsed_opt_in.skinning, SkinningMode::DualQuaternion);
+        assert_eq!(parsed_opt_in.hand_collider, HandCollider::Knuckle);
     }
 }

@@ -333,6 +333,20 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   </div>
   <div class="row">
     <label>Arm Abduction (degrees) <input id="drapeArm" type="number" min="0" max="90" step="1" value="35"></label>
+    <label>Body Skinning
+      <select id="drapeSkinning">
+        <option value="lbs">Linear Blend Skinning (LBS, default)</option>
+        <option value="dqs">Dual-Quaternion Skinning (DQS)</option>
+      </select>
+    </label>
+    <label>Hand Collider
+      <select id="drapeHands">
+        <option value="wrist">Wrist Cap (default)</option>
+        <option value="palm">Palm</option>
+        <option value="knuckle">Knuckle (first joints)</option>
+        <option value="full">Full Hand</option>
+      </select>
+    </label>
     <label>Preparation Steps <input id="drapeSewSteps" type="number" min="0" max="512" step="1" value="12"></label>
     <label>Gravity Steps <input id="drapeGravitySteps" type="number" min="0" max="512" step="1" value="36"></label>
     <label>Extra Settling Steps <input id="drapeSettleSteps" type="number" min="0" max="256" step="1" value="0"></label>
@@ -429,6 +443,27 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </label>
     <button id="runDye" class="primary" type="button" disabled>Optimize Yarn Dye Schedule</button>
   </div>
+  <div class="row">
+    <label>Custom Dye Rig JSON (optional; replaces preset, 1–4 primaries; enables Regime 2/3)
+      <input id="dyeMachineFile" type="file" accept=".json,application/json">
+    </label>
+    <label>Knitout v2 Program (.k; required for Regime 3 inline dancer)
+      <input id="dyeKnitoutFile" type="file" accept=".k,.knitout,text/plain">
+    </label>
+    <label>Knitting Machine Override (optional, with Knitout)
+      <select id="dyeKnitMachine">
+        <option value="">Infer from Knitout header</option>
+        <option value="kniterate-7e">Kniterate 7E</option>
+        <option value="brother-kh930-ayab">Brother KH-930 / AYAB</option>
+        <option value="brother-kh270-ayab">Brother KH-270 / AYAB</option>
+        <option value="generic-vbed-12e">Generic 12E V-Bed</option>
+        <option value="generic-slider-12e">Generic 12E Slider V-Bed</option>
+        <option value="hand-knit">Hand Knit</option>
+        <option value="shima-seiki-12e-handoff">Shima Seiki 12E</option>
+        <option value="stoll-12e-handoff">Stoll 12E</option>
+      </select>
+    </label>
+  </div>
 
   <div id="dyeOut" hidden>
     <h3>Predicted Knitted Appearance &amp; Drift Metrics</h3>
@@ -448,15 +483,18 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         </div>
       </div>
       <div class="preview-box">
-        <h4>Dye regimes by color error and complexity</h4>
-        <p>A regime is on this frontier when improving either score requires a tradeoff on the other. Bulk, float safety, and purge waste require separate evidence.</p>
+        <h4>Dye regimes by placement error and complexity</h4>
+        <p>Placement error compares the target&rsquo;s own colors with themselves after each regime&rsquo;s drift, wicking blur, or carrier palette. It leaves out the dye gamut floor reported above. A regime is on this frontier when improving either score requires a tradeoff on the other; bulk, float safety, and purge waste require separate evidence.</p>
         <table id="dyeParetoTable">
-          <thead><tr><th>Regime</th><th>Feasible</th><th>P95 ΔE₀₀</th><th>Complexity</th><th>Two-score frontier</th><th>Rationale</th></tr></thead>
+          <thead><tr><th>Regime</th><th>Feasible</th><th>Placement P95 ΔE₀₀</th><th>Complexity</th><th>Two-score frontier</th><th>Rationale</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </div>
-    <div id="dyeDownloads" class="downloads"></div>
+    <div class="row">
+      <div id="dyeDownloads" class="downloads"></div>
+      <button id="useOptimizedDyeBtn" type="button" disabled>Send program + receipt to Section 7 Verify &amp; Export</button>
+    </div>
     <details>
       <summary>Dye Schedule CSV &amp; Controller G-Code Preview</summary>
       <pre id="dyePre"></pre>
@@ -511,6 +549,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         <input id="dyeExportReceipt" type="file" accept=".json,application/json">
       </label>
     </div>
+    <p id="dyeExportHandoff" hidden>
+      <span id="dyeExportHandoffText"></span>
+      <button id="clearDyeExportHandoff" type="button">Clear handed-off dye program</button>
+    </p>
   </div>
   <div id="dyeExportOut" hidden>
     <h3>Verified Dye Artifacts</h3>

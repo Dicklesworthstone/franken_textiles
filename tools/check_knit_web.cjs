@@ -79,8 +79,8 @@ assert(!page.includes("tr.innerHTML"), "knit-page.js must build table rows with 
 assert(html.includes('id="panelLength" type="number" min="120"'), "panelLength min must stay >= 120 mm");
 
 // 5. Worker enforces WASM interface stamp, cache-busting revision, & local-only execution (no fetch/XMLHttpRequest)
-assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-28.1"'), "worker missing updated stamp check");
-assert(worker.includes('ftx_wasm.js?v=2026-11-28.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-28.1'), "worker missing matching ?v=2026-11-28.1 cache buster");
+assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-29.1"'), "worker missing updated stamp check");
+assert(worker.includes('ftx_wasm.js?v=2026-11-29.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-29.1'), "worker missing matching ?v=2026-11-29.1 cache buster");
 assert(worker.includes("ftx.knit_swatch_json"), "worker missing knit_swatch_json call");
 assert(worker.includes("ftx.knit_panel_preview_json"), "worker missing knit_panel_preview_json call");
 assert(worker.includes("ftx.knit_export_json"), "worker missing knit_export_json call");
@@ -95,9 +95,13 @@ assert(worker.includes("ftx.dye_export_json"), "worker missing dye_export_json c
 assert(worker.includes("ftx.dye_swatch_json"), "worker missing dye_swatch_json call");
 assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransportModel selector");
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
-assert(html.includes('id="dyeExportKind"'), "web/knit.html missing dyeExportKind selector");
+assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
+assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
+assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
 for (const [selectId, allowed] of [
+  ["drapeSkinning", new Set(["lbs", "dqs"])],
+  ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
   ["shellRegion", new Set(["left_sleeve", "right_sleeve", "torso", "full_upper_body", "full_lower_body"])],
   ["shellPose", new Set(["drape", "rest", "arms-up", "seated", "squat"])],
   ["shellSkinning", new Set(["lbs", "dqs"])],
@@ -170,7 +174,10 @@ elMap.pulloverCuffRib.value = "0";
 elMap.pulloverSeamTolerance.value = "6";
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
+elMap.drapeSkinning.value = "lbs";
+elMap.drapeHands.value = "wrist";
 elMap.dyeMachine.value = "piezo-cmyk";
+elMap.dyeKnitMachine.value = "";
 elMap.dyeTransportModel.value = "gaussian_capillary";
 elMap.dyeAgeClass.value = "calibration_swatch_only";
 elMap.dyePreset.value = "horizon";
@@ -1194,6 +1201,8 @@ await elMap.runDrape.handlers.click();
 assert.equal(posted.length, beforeBadRung1, "unsupported audit_patch_rung1 zone must refuse before postMessage");
 assert.match(elMap.error.textContent, /Rung-1 local yarn patch zoom/);
 elMap.drapePatchRung1.value = "selvedge";
+elMap.drapeSkinning.value = "lbs";
+elMap.drapeHands.value = "wrist";
 await elMap.runDrape.handlers.click();
 const drapeReq = posted.at(-1);
 assert.equal(drapeReq.type, "drape");
@@ -1204,7 +1213,31 @@ assert.equal(drapeReq.payload.body_fit_json, rawBodyFit);
 assert.deepEqual(Array.from(drapeReq.model_bytes), [0, 128, 255, 1]);
 assert.equal(drapeReq.payload.settings.self_contact, true);
 assert.equal(drapeReq.payload.use_priors, false);
+assert.equal(Object.hasOwn(drapeReq.payload, "skinning"), false, "default lbs must be omitted from drape payload");
+assert.equal(Object.hasOwn(drapeReq.payload, "hand_collider"), false, "default wrist collider must be omitted from drape payload");
 assert.equal(drapeReq.payload.audit_patch_rung1, "selvedge");
+// Invalid skinning/hand_collider values must refuse before posting; opt-in dqs + knuckle must forward cleanly.
+const beforeBadDrapeBody = posted.length;
+elMap.drapeSkinning.value = "invalid";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadDrapeBody);
+assert.match(elMap.error.textContent, /skinning mode/);
+elMap.drapeSkinning.value = "dqs";
+elMap.drapeHands.value = "elbow";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadDrapeBody);
+assert.match(elMap.error.textContent, /hand collider/);
+elMap.drapeHands.value = "knuckle";
+await elMap.runDrape.handlers.click();
+const dqsDrapeReq = posted.at(-1);
+assert.equal(dqsDrapeReq.payload.skinning, "dqs");
+assert.equal(dqsDrapeReq.payload.hand_collider, "knuckle");
+elMap.drapeSkinning.value = "lbs";
+elMap.drapeHands.value = "wrist";
+await elMap.runDrape.handlers.click();
+const drapeReqDefault = posted.at(-1);
+assert.equal(Object.hasOwn(drapeReqDefault.payload, "skinning"), false);
+assert.equal(Object.hasOwn(drapeReqDefault.payload, "hand_collider"), false);
 const points = [[0, 0, 0], [0.1, 0, 0], [0, 0, 0.1]];
 const rung1Audit = {
   zone_id: "selvedge",
@@ -1225,7 +1258,7 @@ const drapeResult = {
   report: { settled: false, gating: ["Unsettled"], patch_audit_rung1: rung1Audit },
   report_json: '{ "settled": false, "source_value":1.0000000000000001 }\n',
   receipt_json: '{ "payload_sha256":"original-seal", "residual":1.234567890123456789e-12 }\n',
-  patch_audit_rung1_json: '{ "zone_id":"selvedge", "post_relax_min_clearance_m":1.2345678901234567e-4 }\n',
+  patch_audit_rung1_json: '{ "zone_id":"selvedge", "post_relax_min_clearance_m":1.2345678901234567e-4, "hardware_execution_authorized":false, "physical_knitting_validated":false, "fit_claimed":false }\n',
   mesh: { body: { vertices_m: points, triangles: [[0, 1, 2]] },
     garment: { triangles: [[0, 1, 2]], frames_m: [points, points], stitch_ids: [0, 1, 2] } },
   files: [], archive_base64: zipBytes.toString("base64"), archive_sha256: "d".repeat(64),
@@ -1235,6 +1268,8 @@ const replyDrape = (request, result = drapeResult) => workerInstance.onmessage({
   data: { type: "result", kind: "drape", request, result },
 });
 replyDrape(drapeReq.request);
+replyDrape(dqsDrapeReq.request);
+replyDrape(drapeReqDefault.request);
 assert.equal(elMap.drapeOut.hidden, false);
 assert.equal(elMap.cancelDrape.disabled, true, "completed work no longer needs cancellation");
 assert.match(elMap.drapeSummary.textContent, /settled: false · flags: Unsettled/);
@@ -1275,7 +1310,7 @@ assert.equal(elMap.drapeOut.hidden, true);
 elMap.drapePatch.value = "boundary";
 elMap.drapePatchRung1.value = "";
 await elMap.runDrape.handlers.click();
-const patchJson = '{ "zone":"boundary", "jamming_margin":0.1234567890123456 }\n';
+const patchJson = '{ "zone":"boundary", "jamming_margin":0.1234567890123456, "hardware_execution_authorized":false, "physical_knitting_validated":false, "fit_claimed":false }\n';
 replyDrape(posted.at(-1).request, {
   ...drapeResult,
   report: { settled: false, gating: ["Unsettled"], patch_audit: patchAudit },
@@ -1285,6 +1320,25 @@ replyDrape(posted.at(-1).request, {
 const drapePatchLink = elMap.drapeDownloads.children.find((a) => a.download === "patch_audit.json");
 assert(drapePatchLink, "continuum patch audit must emit patch_audit.json download link");
 assert.equal(await blobByUrl.get(drapePatchLink.href).text(), patchJson);
+// Malformed or tampered raw patch_audit_json must refuse fail-closed before download.
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { settled: false, gating: ["Unsettled"], patch_audit: patchAudit },
+  patch_audit_json: "{not-valid-json",
+  patch_audit_rung1_json: undefined,
+});
+assert.match(elMap.error.textContent, /malformed continuum patch audit JSON/);
+assert.equal(elMap.drapeOut.hidden, true);
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { settled: false, gating: ["Unsettled"], patch_audit: patchAudit },
+  patch_audit_json: '{ "zone":"boundary", "hardware_execution_authorized":false, "physical_knitting_validated":false, "fit_claimed":true }\n',
+  patch_audit_rung1_json: undefined,
+});
+assert.match(elMap.error.textContent, /inconsistent or unsupported continuum patch audit JSON/);
+assert.equal(elMap.drapeOut.hidden, true);
 await elMap.runDrape.handlers.click();
 replyDrape(posted.at(-1).request, {
   ...drapeResult,
@@ -1293,6 +1347,16 @@ replyDrape(posted.at(-1).request, {
   patch_audit_rung1_json: undefined,
 });
 assert.match(elMap.error.textContent, /omitted the Rust-generated continuum patch audit JSON/);
+assert.equal(elMap.drapeOut.hidden, true);
+// Tampered raw patch_audit_rung1_json must also refuse fail-closed even when report.patch_audit_rung1 is clean.
+elMap.drapePatch.value = "";
+elMap.drapePatchRung1.value = "selvedge";
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  patch_audit_rung1_json: '{ "zone_id":"selvedge", "hardware_execution_authorized":false, "physical_knitting_validated":false, "fit_claimed":true }\n',
+});
+assert.match(elMap.error.textContent, /inconsistent or unsupported Rung-1 patch audit JSON/);
 assert.equal(elMap.drapeOut.hidden, true);
 elMap.drapePatch.value = "";
 elMap.drapePatchRung1.value = "";
@@ -1467,6 +1531,126 @@ workerInstance.onmessage({
 });
 assert.match(elMap.error.textContent, /unsupported dye export claim/);
 assert.equal(elMap.dyeExportOut.hidden, true);
+
+// Section 6 Regime 3 (custom dye rig + Knitout v2) + one-click lossless handoff into Section 7 Verify & Export.
+const rawKnitoutForRegime3 = ";!knitout-2\n;;Machine: kniterate-7e\nknit + f1 1\n";
+const beforeBadRegime3 = posted.length;
+elMap.dyeRegime.value = "regime1_a_stripes";
+elMap.dyeKnitoutFile.files = [oversizedFile(32)];
+await elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeBadRegime3, "Knitout file with non-Regime-3 must refuse before reading");
+assert.match(elMap.error.textContent, /Regime 3/);
+elMap.dyeKnitoutFile.files = [];
+elMap.dyeKnitMachine.value = "kniterate-7e";
+await elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeBadRegime3, "knit_machine without Knitout file must refuse");
+assert.match(elMap.error.textContent, /requires choosing a Knitout/);
+
+elMap.dyeRegime.value = "regime3_inline_dancer";
+elMap.dyeMachineFile.files = [localFile(rawCustomDyeMachine)];
+elMap.dyeMachineFile.handlers.change();
+assert.equal(elMap.dyeMachine.disabled, true, "Section 6 custom dye rig JSON must disable preset dropdown");
+elMap.dyeKnitoutFile.files = [localFile(rawKnitoutForRegime3)];
+elMap.dyeKnitMachine.value = "kniterate-7e";
+await elMap.runDye.handlers.click();
+const regime3DyeReq = posted.at(-1);
+assert.equal(regime3DyeReq.type, "dye");
+assert.equal(regime3DyeReq.payload.regime, "regime3_inline_dancer");
+assert.equal(regime3DyeReq.payload.machine_json, rawCustomDyeMachine);
+assert.equal(regime3DyeReq.payload.knitout_text, rawKnitoutForRegime3);
+assert.equal(regime3DyeReq.payload.knit_machine, "kniterate-7e");
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: regime3DyeReq.request,
+    result: {
+      machine: "custom-piezo",
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      regime3_intake_events: 14,
+      grid: [4, 4],
+      delta_e00_p50: 1.0,
+      delta_e00_p95: 2.0,
+      gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40,
+      coherent_horizon_flatbed_stitches: 35,
+      iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
+      pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false,
+      physical_dyeing_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.dyeMetrics.textContent, /intake_events=14/);
+assert.equal(elMap.useOptimizedDyeBtn.disabled, false);
+
+// One-click handoff sends exact Rust program_json, uncertainty_receipt_json, and custom machine_json into Section 7.
+elMap.dyeExportProgram.files = [localFile('{"stale_program":true}')];
+elMap.dyeExportReceipt.files = [localFile('{"stale_receipt":true}')];
+elMap.dyeExportMachineFile.files = [localFile('{"stale_machine":true}')];
+elMap.dyeExportQualification.files = [];
+elMap.dyeExportMaterialSha256.value = "";
+elMap.useOptimizedDyeBtn.handlers.click();
+assert.equal(elMap.dyeExportKind.value, "saved");
+assert.equal(elMap.dyeExportHandoff.hidden, false);
+assert.equal(elMap.dyeExportMachine.disabled, true, "handed-off custom rig must disable Section 7 preset dropdown");
+assert.match(elMap.dyeExportHandoffText.textContent, /custom-piezo/);
+await elMap.runDyeExport.handlers.click();
+const handedOffDyeExportReq = posted.at(-1);
+assert.equal(handedOffDyeExportReq.type, "dye_export");
+assert.equal(handedOffDyeExportReq.payload.program_json, rawRustDyeProgram);
+assert.equal(handedOffDyeExportReq.payload.uncertainty_receipt_json, rawRustDyeReceipt);
+assert.equal(handedOffDyeExportReq.payload.machine_json, rawCustomDyeMachine);
+workerInstance.onmessage({ data: { type: "result", kind: "dye_export", request: handedOffDyeExportReq.request, result: dyeExportResult } });
+assert.equal(elMap.dyeExportOut.hidden, false);
+
+// Manual #dyeExportProgram selection clears Section 6 handoff; editing Section 6 withdraws both Section 6 and dependent Section 7 output.
+elMap.dyeExportProgram.files = [localFile('{"manual_dye":true}\n')];
+elMap.dyeExportProgram.handlers.change();
+assert.equal(elMap.dyeExportHandoff.hidden, true);
+elMap.useOptimizedDyeBtn.handlers.click();
+assert.equal(elMap.dyeExportHandoff.hidden, false);
+elMap.clearDyeExportHandoff.handlers.click();
+assert.equal(elMap.dyeExportHandoff.hidden, true);
+elMap.useOptimizedDyeBtn.handlers.click();
+await elMap.runDyeExport.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "dye_export", request: posted.at(-1).request, result: dyeExportResult } });
+assert.equal(elMap.dyeExportOut.hidden, false);
+elMap.dyeEps.value = "0.003";
+elMap.dyeEps.handlers.input();
+assert.equal(elMap.dyeOut.hidden, true);
+assert.equal(elMap.useOptimizedDyeBtn.disabled, true);
+assert.equal(elMap.dyeExportHandoff.hidden, true);
+assert.equal(elMap.dyeExportOut.hidden, true);
+// Tampered fit_claimed: true in Section 6 reply must refuse fail-closed.
+elMap.dyeMachineFile.files = [];
+elMap.dyeKnitoutFile.files = [];
+elMap.dyeKnitMachine.value = "";
+elMap.dyeRegime.value = "regime1_a_stripes";
+elMap.dyeMachineFile.handlers.change();
+assert.equal(elMap.dyeMachine.disabled, false);
+elMap.runDye.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: posted.at(-1).request,
+    result: {
+      grid: [4, 4], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.3,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 4,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram, hardware_execution_authorized: false, physical_dyeing_validated: false,
+      fit_claimed: true,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /unsupported dye claim/);
+assert.equal(elMap.dyeOut.hidden, true);
 
 // Section 8: Anatomical ease shell extraction (Anny accepted body & explicit anatomy) + Section 4 handoff.
 const rawExtractedShell = '{"vertices_m":[[0,0,0.2],[0.1,0,0.2],[0,0.1,0.2],[0,0,0.8],[0.1,0,0.8],[0,0.1,0.8]],"triangles":[[0,1,3]],"boundary_rings":[{"name":"left_wrist","is_start":true,"vertices":[0,1,2],"perimeter_m":0.1600000000000001},{"name":"left_armhole","is_start":false,"vertices":[3,4,5],"perimeter_m":0.3200000000000001}],"source_body_sha256":"' + "7".repeat(64) + '"}';
@@ -1645,7 +1829,7 @@ assert.equal(elMap.shellOut.hidden, true);
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
-  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-28.1";', "")
+  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-29.1";', "")
   .replace("import.meta.url", '"https://local.invalid/knit-worker.js"');
 let forwardedRequest;
 let forwardedModel;
@@ -1655,7 +1839,7 @@ let forwardedDyeSwatch;
 let forwardedShellExplicit;
 let forwardedShellAnny;
 const workerApi = {
-  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-28.1",
+  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-29.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
   knit_panel_preview_json: () => '{"ok":true,"result":{}}',
   knit_pullover_json: (raw) => {

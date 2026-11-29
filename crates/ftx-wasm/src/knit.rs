@@ -141,10 +141,19 @@ pub struct KnitPulloverRequest {
 pub struct DyeOptimizeRequest {
     /// Dye machine preset (`"piezo-cmyk"` or `"dip-3bath"`).
     pub machine: String,
+    /// Optional custom dye machine JSON (replaces `machine` preset without fallback; 1..=4 primaries).
+    #[serde(default)]
+    pub machine_json: Option<String>,
     /// Required wearer age class (non-defaulting).
     pub wearer_age_class: WearerAgeClass,
     /// Target dyeing regime.
     pub regime: DyeingRegime,
+    /// Optional Knitout v2 program text required for Regime III inline dancer-arm intake synthesis.
+    #[serde(default)]
+    pub knitout_text: Option<String>,
+    /// Optional knitting machine ID overriding the Knitout header when synthesizing Regime III intake.
+    #[serde(default)]
+    pub knit_machine: Option<String>,
     /// Target raster width (`1..=64` in interactive browser mode).
     pub width: u32,
     /// Target raster height (`1..=64` in interactive browser mode).
@@ -872,7 +881,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             "drift_sigma_eta and wick_mm cannot be negative",
         ));
     }
-    let machine = resolve_dye_machine(&req.machine)?;
+    let (machine, _) = portable_dye_machine(&req.machine, req.machine_json.as_deref())?;
     let target = if req.alpha_weight.is_empty() {
         TargetRaster::from_opaque_srgb(req.width, req.height, req.srgb_u8)?
     } else {
@@ -897,10 +906,68 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
 
     let stitch_map = KnitStitchMap::regular_grid(0, courses, wales, 0.010, req.is_circular, 0.06);
     let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+    if machine.primaries.len() > optics.primaries.len() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "interactive synthetic dye optics supports 1..={} primaries; custom machine '{}' declares {} primaries",
+                optics.primaries.len(),
+                machine.id,
+                machine.primaries.len()
+            ),
+        ));
+    }
     // Match optics primary count to machine primary count
     let mut optics_matched = optics.clone();
     optics_matched.primaries.truncate(machine.primaries.len());
     let n_p = optics_matched.primaries.len();
+    let regime3_intake_timeline = if let Some(knitout_txt) = req.knitout_text.as_deref() {
+        if req.regime != DyeingRegime::Regime3InlineDancer {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "knitout_text is only valid with regime3_inline_dancer (Regime III dancer-arm intake synthesis)",
+            ));
+        }
+        let knitout_prog = ftx_pattern::knit::parse_knitout(knitout_txt)?;
+        let knit_profile = if let Some(mid) = req
+            .knit_machine
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            resolve_knit_machine(mid)?
+        } else if let Ok(prof) = resolve_knit_machine(&knitout_prog.header.machine) {
+            prof
+        } else {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!(
+                    "cannot infer knitting machine profile from Knitout header '{}'; supply knit_machine",
+                    knitout_prog.header.machine
+                ),
+            ));
+        };
+        let mean_loop_mm =
+            (stitch_map.total_yarn_length_m / (stitch_map.stitches.len().max(1) as f64)) * 1000.0;
+        Some(ftx_pattern::knit::synthesize_regime3_intake_timeline(
+            &knitout_prog,
+            &knit_profile,
+            mean_loop_mm,
+            0.05,
+        )?)
+    } else {
+        if req
+            .knit_machine
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "knit_machine requires knitout_text",
+            ));
+        }
+        None
+    };
     let n_cells = ((courses * wales) as usize / 2).clamp(8, 128);
     let shrinkage_axial_frac = 0.02;
     let tr_cfg = CapillaryTransportConfig {
@@ -935,6 +1002,10 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         ciede_eps_c: 1e-4,
         drift,
     };
+    let uncertainty_ctx = DyeUncertaintyContext {
+        regime3_intake_timeline,
+        ..DyeUncertaintyContext::default()
+    };
     let opt = optimize_yarn_dye_program_with_transport(
         &target,
         &stitch_map,
@@ -942,7 +1013,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         &optics_matched,
         &tr_cfg,
         &inv_cfg,
-        &DyeUncertaintyContext::default(),
+        &uncertainty_ctx,
         req.transport_model,
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
@@ -980,7 +1051,9 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     }
 
     let payload = json!({
+        "machine": machine.id,
         "stage1_transport_model": req.transport_model.metadata_tag(),
+        "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -1004,6 +1077,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         "controller_export_refusal": controller_export_refusal,
         "hardware_execution_authorized": false,
         "physical_dyeing_validated": false,
+        "fit_claimed": false,
     });
     encode_bounded_json(&payload)
 }
@@ -2200,6 +2274,75 @@ mod tests {
         assert_eq!(
             dye_optimize_json(&bad_porous_req).unwrap_err().code,
             RefusalCode::OutOfRange
+        );
+
+        // Custom dye machine JSON + Knitout v2 text unlock Regime II & Regime III inline dancer
+        // optimization in browser mode, and emit fit_claimed: false and intake event counts.
+        let mut inline_machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        inline_machine.id = "custom-inline-piezo".into();
+        inline_machine.has_optical_fiducial_sensor = true;
+        inline_machine.accumulator =
+            Some(ftx_pattern::dye::DancerAccumulatorSpec::standard(4.0, 2.0));
+        let inline_machine_json = serde_json::to_string(&inline_machine).unwrap();
+        let swatch_req = json!({
+            "machine": "kniterate-7e",
+            "yarn_id": "cotton-120tex",
+            "needles": 8,
+            "courses_per_zone": 4,
+            "cam_settings": [6.0]
+        })
+        .to_string();
+        let swatch_out: Value =
+            serde_json::from_str(&knit_swatch_json(&swatch_req).unwrap()).unwrap();
+        let knitout_text = swatch_out["knitout_text"].as_str().unwrap();
+
+        let regime3_req = json!({
+            "machine": "piezo-cmyk",
+            "machine_json": inline_machine_json,
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime3_inline_dancer",
+            "knitout_text": knitout_text,
+            "knit_machine": "kniterate-7e",
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        let regime3_out: Value =
+            serde_json::from_str(&dye_optimize_json(&regime3_req).unwrap()).unwrap();
+        assert_eq!(regime3_out["machine"], "custom-inline-piezo");
+        assert_eq!(regime3_out["fit_claimed"], false);
+        assert_eq!(regime3_out["hardware_execution_authorized"], false);
+        assert_eq!(regime3_out["physical_dyeing_validated"], false);
+        assert!(regime3_out["regime3_intake_events"].as_u64().unwrap() > 0);
+        assert!(regime3_out["program"]["regime3_intake_timeline"].is_object());
+
+        // Knitout text passed with a non-Regime-III regime must refuse fail-closed.
+        let misplaced_knitout = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "knitout_text": knitout_text,
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&misplaced_knitout).unwrap_err().code,
+            RefusalCode::InvalidDocument
         );
     }
 }

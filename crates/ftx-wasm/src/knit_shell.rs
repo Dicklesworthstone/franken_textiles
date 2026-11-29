@@ -2,11 +2,11 @@
 
 use ftx_body::knit_shell::{
     AcceptedAnatomicalShellRequest, AnatomicalShellRequest, MAX_ANATOMICAL_INPUT_BYTES,
-    build_accepted_anatomical_shell, serialize_anatomical_shell,
+    build_accepted_anatomical_shell, serialize_anatomical_shell, validate_ease_profile,
 };
 use ftx_body::{AnnyData, AnnyModel};
 use ftx_core::receipt::sha256_hex;
-use ftx_core::shaping::EaseShellMesh;
+use ftx_core::shaping::{EaseShellMesh, KnitShellRegion};
 use ftx_core::{Refusal, RefusalCode};
 
 const MAX_ANNY_MODEL_BYTES: usize = 512 * 1024 * 1024;
@@ -50,6 +50,28 @@ fn build_anny_shell(
                 format!("anatomical shell request: {e}"),
             )
         })?;
+    // Fail fast on ease/region/report errors before decoding up to 512 MiB of Anny model tensors.
+    validate_ease_profile(&request.ease)?;
+    if request.region == KnitShellRegion::Tube {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "an anatomical shell requires a named body region",
+        )
+        .repair("Use build_ease_shell_from_mesh for an explicitly supplied generic tube."));
+    }
+    let report_value: serde_json::Value = serde_json::from_str(accepted_report).map_err(|e| {
+        Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!("accepted body report: {e}"),
+        )
+    })?;
+    if !report_value.is_object() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "accepted body report must be a JSON object",
+        ));
+    }
+    drop(report_value);
     let model = AnnyModel::from_data(AnnyData::from_bytes(model_bytes, true)?)?;
     build_accepted_anatomical_shell(
         &model,
@@ -200,6 +222,22 @@ mod tests {
                 .code,
             RefusalCode::BudgetExceeded
         );
+        // Invalid ease, unsupported generic tube region, and malformed report JSON must fail
+        // before attempting to parse model_bytes.
+        let neg_ease = r#"{"region":"left_sleeve","ease":{"torso_radial_mm":12,"limb_radial_mm":-2,"min_clearance_mm":2,"allow_negative_ease":false}}"#;
+        let err = knit_anny_shell_json(&[], "{}", neg_ease).unwrap_err();
+        assert_eq!(err.code, RefusalCode::OutOfRange);
+        assert!(err.message.contains("allow_negative_ease"));
+
+        let tube_req = r#"{"region":"tube","ease":{"torso_radial_mm":12,"limb_radial_mm":8,"min_clearance_mm":2,"allow_negative_ease":false}}"#;
+        let err = knit_anny_shell_json(&[], "{}", tube_req).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("named body region"));
+
+        let valid_req = r#"{"region":"left_sleeve","ease":{"torso_radial_mm":12,"limb_radial_mm":8,"min_clearance_mm":2,"allow_negative_ease":false}}"#;
+        let err = knit_anny_shell_json(&[], "not-json", valid_req).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("accepted body report"));
     }
 
     #[test]
