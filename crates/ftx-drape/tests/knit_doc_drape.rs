@@ -334,7 +334,10 @@ fn fixed_liquid_knit_doc_retains_source_mass_history_and_exact_replay() {
     let mut dry_options = preparation(flat_material(true));
     dry_options.drape_opts.sew_steps = 3;
     dry_options.drape_opts.drape_steps = 3;
-    dry_options.drape_opts.step = 0.0001;
+    // Choose a step/tolerance pair where a single gravity increment (g * dt) strictly exceeds
+    // the Newton velocity tolerance so the hanging panel moves and isolates the 1.5x wet mass.
+    dry_options.drape_opts.step = 0.002;
+    dry_options.drape_opts.tol = 1e-6;
     let dry = drape_knit_doc(&doc, &body, &dry_options).unwrap();
     assert!(dry.material_report.get("retained_liquid_mass").is_none());
 
@@ -346,7 +349,17 @@ fn fixed_liquid_knit_doc_retains_source_mass_history_and_exact_replay() {
     let wet = drape_knit_doc(&doc, &body, &wet_options).unwrap();
     assert_eq!(dry.triangles, wet.triangles);
     assert_eq!(dry.frames[0], wet.frames[0]);
+    assert_ne!(dry.solver.x, dry.frames[0]);
+    assert_ne!(wet.solver.x, wet.frames[0]);
     assert_ne!(dry.solver.x, wet.solver.x);
+    let mean_z = |xs: &[Vec3]| xs.iter().map(|p| p.z).sum::<f64>() / xs.len() as f64;
+    assert!(
+        mean_z(&wet.solver.x) < mean_z(&dry.solver.x) && mean_z(&dry.solver.x) < mean_z(&dry.frames[0]),
+        "1.5x wet mass must sag strictly lower under gravity than dry (init={}, dry={}, wet={})",
+        mean_z(&dry.frames[0]),
+        mean_z(&dry.solver.x),
+        mean_z(&wet.solver.x)
+    );
     for (&dry_mass, &wet_mass) in dry.solver.model.mass.iter().zip(&wet.solver.model.mass) {
         assert!((wet_mass - 1.5 * dry_mass).abs() < 1e-17);
     }
