@@ -558,17 +558,21 @@ fn relax_shaped_tube_isometric(
     }
 
     const REG: f64 = 1e-6;
-    const OUTER_ITERS: usize = 25;
-    const CG_ITERS: usize = 35;
+    const OUTER_ITERS: usize = 30;
+    const CHEBY_RHO: f64 = 0.90;
+    let cg_cap = ((2.5 * det::sqrt(n as f64)) as usize).clamp(40, 160);
 
     let mut rhs = vec![[0.0_f64; 3]; n];
+    let mut prev_pos = local_pos.to_vec();
+    let mut next_pos = vec![[0.0_f64; 3]; n];
     let mut x = vec![0.0_f64; n];
     let mut r = vec![0.0_f64; n];
     let mut z = vec![0.0_f64; n];
     let mut p_cg = vec![0.0_f64; n];
     let mut ap = vec![0.0_f64; n];
+    let mut omega = 1.0_f64;
 
-    for _ in 0..OUTER_ITERS {
+    for iter in 0..OUTER_ITERS {
         for i in 0..n {
             rhs[i] = [
                 REG * local_pos[i][0],
@@ -664,8 +668,9 @@ fn relax_shaped_tube_isometric(
                 p_cg[i] = z[i];
                 rz += r[i] * z[i];
             }
-            for _ in 0..CG_ITERS {
-                if !rz.is_finite() || rz <= 1e-24 {
+            let rz_tol = (1e-10 * rz).max(1e-24);
+            for _ in 0..cg_cap {
+                if !rz.is_finite() || rz <= rz_tol {
                     break;
                 }
                 let mut pap = 0.0_f64;
@@ -688,7 +693,7 @@ fn relax_shaped_tube_isometric(
                     z[i] = r[i] / (diag[i] + REG);
                     rz_new += r[i] * z[i];
                 }
-                if !rz_new.is_finite() || rz_new <= 1e-24 {
+                if !rz_new.is_finite() || rz_new <= rz_tol {
                     break;
                 }
                 let beta = rz_new / rz;
@@ -698,9 +703,37 @@ fn relax_shaped_tube_isometric(
                 rz = rz_new;
             }
             for i in 0..n {
-                local_pos[i][d] = x[i];
+                next_pos[i][d] = x[i];
             }
         }
+
+        // Chebyshev semi-iterative acceleration (Wang 2015) after 3 warmup PD iterations so
+        // adult-scale shaped tubes (3,000+ vertices) converge cleanly inside the jamming hull.
+        if iter < 3 {
+            omega = 1.0;
+        } else if iter == 3 {
+            omega = 2.0 / (2.0 - CHEBY_RHO * CHEBY_RHO);
+        } else {
+            omega = 4.0 / (4.0 - CHEBY_RHO * CHEBY_RHO * omega);
+        }
+        if omega > 1.0 {
+            let mut all_finite = true;
+            for i in 0..n {
+                for d in 0..3 {
+                    let v = omega * (next_pos[i][d] - prev_pos[i][d]) + prev_pos[i][d];
+                    if !v.is_finite() {
+                        all_finite = false;
+                    }
+                    next_pos[i][d] = v;
+                }
+            }
+            if !all_finite {
+                omega = 1.0;
+                next_pos.copy_from_slice(local_pos);
+            }
+        }
+        prev_pos.copy_from_slice(local_pos);
+        local_pos.copy_from_slice(&next_pos);
     }
 
     let inv_n = 1.0 / n as f64;
@@ -1187,4 +1220,109 @@ pub fn audit_solver_knit_patch(
         physical_knitting_validated: false,
         fit_claimed: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ftx_pattern::knit::{
+        CarrierId, GaugeSpec, MachineProfile, RaglanPulloverSpec, WearerAgeClass,
+        draft_seamless_raglan_tube,
+    };
+
+    #[test]
+    fn chebyshev_arap_placement_keeps_adult_scale_shaped_raglan_inside_jamming_hull() {
+        let profile = MachineProfile::kniterate_7e();
+        let gauge = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let doc = draft_seamless_raglan_tube(
+            &RaglanPulloverSpec {
+                name: "adult_scale_shaped_raglan".to_string(),
+                wearer_age_class: WearerAgeClass::Adult,
+                neck_girth_mm: 240.0,
+                chest_girth_mm: 480.0,
+                yoke_depth_mm: 96.0,
+                body_length_below_arm_mm: 48.0,
+                collar_rib_courses: 0,
+                hem_rib_courses: 0,
+                cam_setting: 7.0,
+                yarn_id: "synthetic-yarn".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &gauge,
+            &profile,
+        )
+        .unwrap();
+        let surface = mesh_knit_doc(&doc, MAX_KNIT_DRAPE_VERTICES).unwrap();
+        assert!(surface.vertices.len() > 2_000);
+        let max_distance = surface
+            .vertices
+            .iter()
+            .map(|v| v.course_distance_m)
+            .fold(0.0_f64, f64::max);
+        let mut local_pos: Vec<[f64; 3]> = surface
+            .vertices
+            .iter()
+            .map(|v| {
+                let count = v.course_stitches as f64;
+                let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
+                let theta = std::f64::consts::TAU * (v.course_position as f64 + 0.5) / count;
+                let (sin, cos) = det::sin_cos(theta);
+                [
+                    radius * cos,
+                    radius * sin,
+                    v.course_distance_m - max_distance,
+                ]
+            })
+            .collect();
+        let top_course = surface.course_range[1];
+        let anchors: Vec<usize> = surface
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.course == top_course)
+            .map(|(i, _)| i)
+            .collect();
+        let supports = [anchors[0], anchors[anchors.len() / 2]];
+        relax_shaped_tube_isometric(&surface, supports, &mut local_pos);
+
+        let mut worst_margin = f64::INFINITY;
+        for (tri, chart) in surface.triangles.iter().zip(&surface.tri_rest_m) {
+            let p = [local_pos[tri[0]], local_pos[tri[1]], local_pos[tri[2]]];
+            let u1 = chart[1].x - chart[0].x;
+            let v1 = chart[1].y - chart[0].y;
+            let u2 = chart[2].x - chart[0].x;
+            let v2 = chart[2].y - chart[0].y;
+            let det_m = u1 * v2 - u2 * v1;
+            let mut c11 = 0.0;
+            let mut c22 = 0.0;
+            let mut c12 = 0.0;
+            for d in 0..3 {
+                let d1 = p[1][d] - p[0][d];
+                let d2 = p[2][d] - p[0][d];
+                let f0 = (d1 * v2 - d2 * v1) / det_m;
+                let f1 = (-d1 * u2 + d2 * u1) / det_m;
+                c11 += f0 * f0;
+                c22 += f1 * f1;
+                c12 += f0 * f1;
+            }
+            let e1 = 0.5 * (c11 - 1.0);
+            let e2 = 0.5 * (c22 - 1.0);
+            let g = 2.0 * c12;
+            let r2 =
+                (e1 / 0.45) * (e1 / 0.45) + (e2 / 0.75) * (e2 / 0.75) + (g / 0.65) * (g / 0.65);
+            worst_margin = worst_margin.min(1.0 - r2);
+        }
+        assert!(
+            worst_margin > 0.5,
+            "adult-scale shaped raglan must relax deeply inside the jamming hull (got {worst_margin:.4})"
+        );
+    }
 }
