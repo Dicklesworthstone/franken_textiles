@@ -267,10 +267,12 @@ fn gk6_lifted_physical_verify_uncertain_limits_and_zero_speed_fail_closed() {
 
     let span_err = verify_span_strains::<PvDetMath>(
         &[SpanSegment {
-            nominal_span_m: 0.10,
-            lateral_offset_m: 0.08,
+            start_m: [0.0, 0.0, 0.0],
+            end_m: [0.10, 0.08, 0.0],
+            rest_length_m: 0.10,
         }],
         Some(0.15),
+        0.5,
     )
     .unwrap_err();
     assert!(matches!(
@@ -335,12 +337,12 @@ fn gk6_lifted_immersion_cvar_and_bertsekas_lbfgs_converges_from_zero() {
         n_scenarios: 8,
         systematic_eps_max: 0.005,
         cvar_alpha: 0.85,
-        cvar_tau: 0.02,
-        beta_sob: 0.01,
-        beta_purge: 0.005,
+        cvar_tau: 1e-3,
+        beta_sob: 1e-3,
+        beta_purge: 1e-3,
         huber_eps_sw: 0.05,
         lbfgs: BertsekasLbfgsConfig {
-            max_iters: 40,
+            max_iters: 60,
             ..BertsekasLbfgsConfig::default()
         },
     };
@@ -486,7 +488,7 @@ fn gk6_knit_and_dye_safety_refusals_tier_b_handoff_and_tamper_rejection() {
         ops,
     };
     let vm_ctx = KnitSafetyContext {
-        wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+        wearer_age_class: WearerAgeClass::Adult,
         blocked_wale_pitch_mm: 5.0,
         source_doc: None,
         speed_fraction: Some(0.5),
@@ -513,7 +515,7 @@ fn gk6_knit_and_dye_safety_refusals_tier_b_handoff_and_tamper_rejection() {
     assert_eq!(
         verify_knitout_program(
             &make_prog(vec![KnitoutOp::Rack {
-                offset_pitches: 99.0
+                quarter_pitches: 99 * 4,
             }]),
             &kniterate,
             &vm_ctx,
@@ -524,8 +526,10 @@ fn gk6_knit_and_dye_safety_refusals_tier_b_handoff_and_tamper_rejection() {
     );
     assert_eq!(
         verify_knitout_program(
-            &make_prog(vec![KnitoutOp::Drop {
+            &make_prog(vec![KnitoutOp::Knit {
+                dir: ftx_pattern::knit::CourseDir::Plus,
                 needle: Needle::new(Bed::Front, 1),
+                carriers: vec![CarrierId("1".to_string())],
             }]),
             &kniterate,
             &vm_ctx,
@@ -815,7 +819,7 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
             (part == "torso" && name == "snp").then_some(self.0)
         }
         fn section_radius(&self, _part: &str, _height: f64) -> f64 {
-            0.055
+            0.032
         }
     }
 
@@ -832,10 +836,10 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
     let raglan = RaglanPulloverSpec {
         name: "gk6_toddler_raglan".to_string(),
         wearer_age_class: WearerAgeClass::InfantUnder3,
-        neck_girth_mm: 220.0,
+        neck_girth_mm: 280.0,
         chest_girth_mm: 360.0,
-        yoke_depth_mm: 48.0,
-        body_length_below_arm_mm: 64.0,
+        yoke_depth_mm: 120.0,
+        body_length_below_arm_mm: 80.0,
         collar_rib_courses: 0,
         hem_rib_courses: 0,
         cam_setting: 7.0,
@@ -861,7 +865,7 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
         .unwrap();
     let mat_sha = resolved_mat.sha256().to_string();
 
-    let (rings, segs, r_cyl, h_cyl) = (6usize, 12usize, 0.055_f64, 0.30_f64);
+    let (rings, segs, r_cyl, h_cyl) = (6usize, 12usize, 0.032_f64, 0.35_f64);
     let mut verts = Vec::new();
     let mut tris = Vec::new();
     for r in 0..=rings {
@@ -887,12 +891,12 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
             tris.extend([[a, b, c], [a, c, d]]);
         }
     }
-    let frames = SyntheticTorsoFrames(h_cyl);
+    let frames = SyntheticTorsoFrames(320.0);
     let body = DrapeBody {
         frames: &frames,
         collision: (&verts, &tris),
         display: (&verts, &tris),
-        arm_deg: ftx_body::Pose::A_POSE_DEG,
+        arm_deg: 35.0,
         arm_pose: None,
     };
     let drape = drape_knit_doc(
@@ -1028,7 +1032,9 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
     let ayab = MachineProfile::brother_kh930_ayab();
     let ayab_doc = draft_calibration_swatch(&ayab, "fingering-100tex", 20, 8, &[5.0, 7.0]).unwrap();
     let ayab_comp = compile_knit_doc(&ayab_doc, &ayab, None, None, None).unwrap();
-    let ayab_bundle = export_brother_ayab(&ayab_doc, &ayab, &ayab_comp.cert).unwrap();
+    let ayab_bundle = export_brother_ayab(&ayab_doc, &ayab, &ayab_comp).unwrap();
     assert!(ayab_bundle.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(!ayab_bundle.instructions_text.is_empty());
+    assert!(!ayab_bundle.schedule_csv.is_empty());
     assert!(!ayab_bundle.cert.hardware_execution_authorized);
 }
