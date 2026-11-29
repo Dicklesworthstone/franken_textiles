@@ -1135,6 +1135,10 @@ pub fn optimize_yarn_dye_program_with_transport(
 
     // Pure-Rust Bertsekas Two-Metric Projected L-BFGS delegated to lifted
     // `fs-fab::kernel::immersion_inverse` (`FTX-K15`), initialized at neutral undyed yarn (`u = 0`).
+    // Scale the squared-CIEDE2000 objective by a positive constant `1 / obj_scale` so the
+    // initial `gamma = 1` step stays in-box (`<= 0.25` dose units) instead of saturating to
+    // `u_max` before L-BFGS curvature history forms. Positive constant scaling leaves every
+    // minimizer, active set, and L-BFGS secant direction invariant.
     let x0 = vec![0.0_f64; n_u];
     let lower = vec![0.0_f64; n_u];
     let mut upper = Vec::with_capacity(n_u);
@@ -1143,19 +1147,42 @@ pub fn optimize_yarn_dye_program_with_transport(
             upper.push(u_hi);
         }
     }
+    let init_eval = eval_obj_grad(&x0)?;
+    let init_g_max = init_eval
+        .grad_u
+        .iter()
+        .enumerate()
+        .filter(|(i, g)| **g < 0.0 && upper[*i] > 0.0)
+        .map(|(_, g)| g.abs())
+        .fold(0.0_f64, f64::max);
+    let obj_scale = (4.0 * init_g_max).max(1.0);
+    let inv_scale = 1.0 / obj_scale;
     let lbfgs_cfg = BertsekasLbfgsConfig {
         max_iters: cfg.max_iters,
         memory: 7,
-        grad_tol: 1e-5,
+        grad_tol: 1e-5 * inv_scale,
         active_eps_bar: 1e-4,
         armijo_c1: 1e-4,
         max_line_search_steps: 24,
     };
     let mut eval_refusal: Option<Refusal> = None;
+    let mut cached_init = Some(init_eval);
     let opt_res =
         minimize_bertsekas_lbfgs::<ImmersionDetMath, _>(&x0, &lower, &upper, &lbfgs_cfg, |u_try| {
-            match eval_obj_grad(u_try) {
-                Ok(ev) => Ok((ev.objective, ev.grad_u)),
+            let ev = if let Some(init) = cached_init.take() {
+                if u_try == x0.as_slice() {
+                    Ok(init)
+                } else {
+                    eval_obj_grad(u_try)
+                }
+            } else {
+                eval_obj_grad(u_try)
+            };
+            match ev {
+                Ok(ev) => Ok((
+                    ev.objective * inv_scale,
+                    ev.grad_u.into_iter().map(|g| g * inv_scale).collect(),
+                )),
                 Err(refusal) => {
                     if eval_refusal.is_none() {
                         eval_refusal = Some(refusal);
@@ -1172,7 +1199,7 @@ pub fn optimize_yarn_dye_program_with_transport(
                 .unwrap_or_else(|| super::lifted_immersion::immersion_error_to_refusal(err))
         })?;
     let x = opt_res.x;
-    let f_val = opt_res.objective;
+    let f_val = opt_res.objective * obj_scale;
     let iters_done = opt_res.iterations;
 
     // Final forward diagnostics: exact Sharma CIEDE2000 percentiles across ALL foreground stitches
