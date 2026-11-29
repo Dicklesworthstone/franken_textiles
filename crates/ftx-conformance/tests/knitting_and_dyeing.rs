@@ -205,11 +205,13 @@ fn knitting_end_to_end_swatch_panel_tube_and_format_boundaries() {
     let ayab_doc =
         draft_calibration_swatch(&ayab, "fingering-100tex", 24, 12, &[5.0, 7.0]).unwrap();
     let ayab_compiled = compile_knit_doc(&ayab_doc, &ayab, None, None, None).unwrap();
-    let ayab_bundle = export_brother_ayab(&ayab_doc, &ayab, &ayab_compiled.cert).unwrap();
+    let ayab_bundle = export_brother_ayab(&ayab_doc, &ayab, &ayab_compiled).unwrap();
     assert!(ayab_bundle.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(ayab_bundle.checklist.width_needles, 24);
     assert!(!ayab_bundle.checklist.automated_carriage_control);
     assert!(!ayab_bundle.cert.hardware_execution_authorized);
+    assert!(!ayab_bundle.instructions_text.is_empty());
+    assert!(!ayab_bundle.schedule_csv.is_empty());
 
     // 4. EN 14682 child drawstring ban refused on both machine compilation and hand-knit export
     let mut bad_panel = panel_spec.clone();

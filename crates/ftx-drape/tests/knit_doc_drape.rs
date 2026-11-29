@@ -2,8 +2,8 @@
 use ftx_core::shaping::{BoundaryRing, EaseShellMesh};
 use ftx_core::{RefusalCode, Vec2, Vec3, det};
 use ftx_drape::knit::{
-    CoupledKnitMembrane, KnitDrapeOptions, KnitSurfaceTopology, audit_solver_knit_patch,
-    drape_knit_doc,
+    CoupledKnitMembrane, KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceTopology,
+    audit_solver_knit_patch, drape_knit_doc,
 };
 use ftx_drape::run::{DrapeBody, DrapeOptions};
 use ftx_drape::scene::PartFrames;
@@ -59,6 +59,38 @@ fn flat_material(with_history: bool) -> ResolvedMaterial {
             .remove("hysteresis");
     }
     selected_material(selection)
+}
+
+fn wet_material_selection() -> Value {
+    let mut selection = material_selection();
+    let record = &mut selection["record"];
+    record["structure"]["mechanical_mass_model"] =
+        json!(ftx_pattern::material_mass::RETAINED_LIQUID_MODEL);
+    let conditions = json!({
+        "specimen":"synthetic-knit-coupon", "specimen_id":"synthetic-knit-coupon",
+        "conditioning":"synthetic closed wet state", "retained_liquid_kg_m2":"0.1"
+    });
+    for quantity in record["properties"].as_object_mut().unwrap().values_mut() {
+        quantity["conditions"] = conditions.clone();
+    }
+    for component in ["membrane", "bending", "hysteresis"] {
+        record["knit_response"][component]["conditions"] = conditions.clone();
+    }
+    record["knit_response"]["bending"]["parameters"]["kappa0"] = json!([0.0, 0.0, 0.0]);
+    let dry = &mut record["properties"]["areal_density"];
+    dry["bounds"] = json!([0.19, 0.21]);
+    dry["conditions"]["reference_area_basis"] = json!("dry_textile_reference_area");
+    dry["conditions"]["mass_basis"] = json!("dry_textile_excluding_retained_liquid");
+    let mut liquid = dry.clone();
+    liquid["value"] = json!(0.1);
+    liquid["bounds"] = json!([0.09, 0.11]);
+    liquid["method"] = json!("Independent synthetic retained liquid; no measured wet-knit claim");
+    liquid["conditions"]["mass_basis"] = json!("additional_retained_liquid");
+    liquid["conditions"]["retention_basis"] = json!("closed_co_moving_no_exchange");
+    liquid["conditions"]["qualification"] =
+        json!("Synthetic fixed co-moving liquid retained on reference area");
+    record["properties"]["retained_liquid_areal_density"] = liquid;
+    selection
 }
 
 fn gauge(profile: &MachineProfile) -> GaugeSpec {
@@ -294,6 +326,125 @@ fn actual_panel_uses_source_mass_contacts_and_all_requested_intervals() {
 }
 
 #[test]
+fn fixed_liquid_knit_doc_retains_source_mass_history_and_exact_replay() {
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    let mut dry_options = preparation(flat_material(true));
+    dry_options.drape_opts.sew_steps = 3;
+    dry_options.drape_opts.drape_steps = 3;
+    dry_options.drape_opts.step = 0.0001;
+    let dry = drape_knit_doc(&doc, &body, &dry_options).unwrap();
+    assert!(dry.material_report.get("retained_liquid_mass").is_none());
+
+    let wet_material = selected_material(wet_material_selection());
+    let wet_options = KnitDrapeOptions {
+        material: wet_material.clone(),
+        ..dry_options
+    };
+    let wet = drape_knit_doc(&doc, &body, &wet_options).unwrap();
+    assert_eq!(dry.triangles, wet.triangles);
+    assert_eq!(dry.frames[0], wet.frames[0]);
+    assert_ne!(dry.solver.x, wet.solver.x);
+    for (&dry_mass, &wet_mass) in dry.solver.model.mass.iter().zip(&wet.solver.model.mass) {
+        assert!((wet_mass - 1.5 * dry_mass).abs() < 1e-17);
+    }
+    let reference_area = wet
+        .solver
+        .model
+        .membranes
+        .iter()
+        .map(|e| e.area)
+        .sum::<f64>();
+    let total_mass = wet.solver.model.mass.iter().sum::<f64>();
+    assert!((total_mass - 0.3 * reference_area).abs() < 1e-16);
+    assert_eq!(wet.material_report["total_mass_kg"], total_mass);
+    let mass = &wet.material_report["retained_liquid_mass"]["mass"];
+    assert_eq!(mass["dry_textile_kg_m2"], 0.2);
+    assert_eq!(mass["retained_liquid_kg_m2"], 0.1);
+    assert_eq!(mass["reported_total_bounds_kg_m2"], json!([0.28, 0.32]));
+    let history = wet.solver.knit_hysteresis_report().unwrap().unwrap();
+    assert_eq!(history["accepted_steps"], 6);
+    assert!(
+        wet_material
+            .thermal_resistance()
+            .unwrap_err()
+            .message
+            .contains("fixed retained-liquid")
+    );
+
+    // Replay through the original frozen selection, not a reconstructed effective density.
+    let frozen = json!(wet_material.frozen_selection());
+    assert_eq!(frozen["record"], wet.material_report["record"]["authored"]);
+    let replay_options = KnitDrapeOptions {
+        material: selected_material(frozen),
+        ..wet_options
+    };
+    let replay = drape_knit_doc(&doc, &body, &replay_options).unwrap();
+    assert_eq!(wet.material_report, replay.material_report);
+    assert_eq!(wet.frames, replay.frames);
+    assert_eq!(wet.solver.model.mass, replay.solver.model.mass);
+    assert_eq!(
+        history,
+        replay.solver.knit_hysteresis_report().unwrap().unwrap()
+    );
+}
+
+#[test]
+fn fixed_liquid_knit_doc_requires_every_wet_law_and_retains_weaker_mass_evidence() {
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    for component in ["membrane", "bending", "hysteresis"] {
+        let mut selected = wet_material_selection();
+        selected["record"]["knit_response"][component]["conditions"]["retained_liquid_kg_m2"] =
+            json!("0");
+        let refusal =
+            drape_knit_doc(&doc, &body, &preparation(selected_material(selected))).unwrap_err();
+        assert!(
+            refusal.message.contains("wet mechanics"),
+            "{component}: {refusal:?}"
+        );
+    }
+
+    // Synthetic source grades isolate the evidence aggregation rule. Estimated liquid may
+    // not inherit stronger dry mechanical evidence; this is not a real measured specimen.
+    let mut selected = wet_material_selection();
+    for (key, quantity) in selected["record"]["properties"].as_object_mut().unwrap() {
+        if key != "retained_liquid_areal_density" {
+            quantity["evidence"] = json!("measured");
+        }
+    }
+    for component in ["membrane", "bending", "hysteresis"] {
+        selected["record"]["knit_response"][component]["evidence"] = json!("measured");
+    }
+    let result = drape_knit_doc(
+        &doc,
+        &body,
+        &preparation(selected_material(selected.clone())),
+    )
+    .unwrap();
+    assert_eq!(result.material_report["evidence"], "estimate");
+    assert_eq!(result.assessment.receipt.evidence, Evidence::Estimate);
+    selected["record"]["structure"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mechanical_mass_model");
+    let unselected =
+        drape_knit_doc(&doc, &body, &preparation(selected_material(selected))).unwrap();
+    assert!(
+        unselected
+            .material_report
+            .get("retained_liquid_mass")
+            .is_none()
+    );
+    assert_eq!(unselected.material_report["evidence"], "measured");
+    assert_eq!(unselected.material_report["mechanics"]["areal_kg_m2"], 0.2);
+}
+
+#[test]
 fn source_placement_keeps_narrow_tall_extent_and_requires_actual_frame() {
     let doc = panel(35.0, 80.0, 0);
     let (vertices, triangles) = cylinder(0.008, 0.055);
@@ -405,6 +556,204 @@ fn real_annular_autoknit_preserves_outward_normals_and_top_supports_in_both_dire
             let normal = (initial[b] - initial[a]).cross(initial[c] - initial[a]);
             let centre = (initial[a] + initial[b] + initial[c]) / 3.0;
             assert!(normal.dot(Vec3::new(centre.x, centre.y, 0.0)) > 0.0);
+        }
+    }
+}
+
+struct SleeveFrames {
+    left: PartFrame,
+    right: PartFrame,
+}
+
+impl PartFrames for SleeveFrames {
+    fn frame(&self, part: &str) -> Option<PartFrame> {
+        match part {
+            "arm_L" => Some(self.left),
+            "arm_R" => Some(self.right),
+            // There is deliberately no torso frame or reflected-limb fallback.
+            _ => None,
+        }
+    }
+
+    fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+        match (part, name) {
+            ("arm_L", "wrist") => Some(-80.0),
+            ("arm_R", "wrist") => Some(-100.0),
+            _ => None,
+        }
+    }
+
+    fn section_radius(&self, _part: &str, _height: f64) -> f64 {
+        // The placement must use source gauge, never enlarge itself to a body radius.
+        1_000.0
+    }
+}
+
+#[test]
+fn source_sleeves_follow_each_actual_posed_wrist_without_resizing_or_axis_guessing() {
+    let (source_vertices, source_triangles) = cylinder(0.013, 0.032);
+    let frames = SleeveFrames {
+        left: PartFrame {
+            origin: Vec3::new(500.0, 0.0, 600.0),
+            up: Vec3::new(1.0, 0.0, 0.0),
+            front: Vec3::new(0.0, -1.0, 0.0),
+            lat: Vec3::new(0.0, 0.0, -1.0),
+        },
+        right: PartFrame {
+            origin: Vec3::new(-400.0, 50.0, 700.0),
+            up: Vec3::new(-0.6, 0.0, 0.8),
+            front: Vec3::new(0.0, -1.0, 0.0),
+            lat: Vec3::new(0.8, 0.0, 0.6),
+        },
+    };
+    let (local_body, local_triangles) = cylinder(0.004, 0.065);
+    let mut body_vertices = Vec::new();
+    let mut body_triangles = Vec::new();
+    for part in ["arm_L", "arm_R"] {
+        let frame = frames.frame(part).unwrap();
+        let wrist =
+            frame.origin * 0.001 + frame.up * (frames.landmark_h(part, "wrist").unwrap() * 0.001);
+        let first = body_vertices.len();
+        body_vertices.extend(
+            local_body
+                .iter()
+                .map(|p| wrist + frame.lat * p.x + frame.front * p.y + frame.up * (p.z - 0.010)),
+        );
+        // (lat, front, up) has negative determinant, so reverse each local triangle.
+        body_triangles.extend(
+            local_triangles
+                .iter()
+                .map(|&[a, b, c]| [first + a, first + c, first + b]),
+        );
+    }
+    let body = DrapeBody {
+        frames: &frames,
+        collision: (&body_vertices, &body_triangles),
+        display: (&body_vertices, &body_triangles),
+        arm_deg: 35.0,
+        arm_pose: None,
+    };
+    let profile = MachineProfile::kniterate_7e();
+    let config = AutoKnitConfig {
+        name: "source_sleeve".into(),
+        wearer_age_class: WearerAgeClass::Adult,
+        yarn_id: "synthetic-yarn".into(),
+        carrier_id: CarrierId("1".into()),
+        cam_setting: 7.0,
+        max_idt_flips: 1_000,
+        has_hood_or_neck_drawstring: false,
+    };
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.sew_steps = 3;
+    options.drape_opts.drape_steps = 3;
+    for (side, part, expected) in [
+        ("left", "arm_L", KnitSurfacePlacement::LeftSleeve),
+        ("right", "arm_R", KnitSurfacePlacement::RightSleeve),
+    ] {
+        for proximal in [true, false] {
+            let mut shell = EaseShellMesh {
+                // Rotate the source axis onto global x. Anatomical boundary names, not z,
+                // must determine placement on the independently posed target arm.
+                vertices_m: source_vertices
+                    .iter()
+                    .map(|p| [p.z + 0.3, p.x + 0.2, p.y - 0.1])
+                    .collect(),
+                triangles: source_triangles
+                    .iter()
+                    .map(|t| t.map(|i| i as u32))
+                    .collect(),
+                boundary_rings: vec![
+                    BoundaryRing {
+                        name: format!("{side}_wrist_cuff"),
+                        is_start: proximal,
+                        vertices: (0..12).collect(),
+                        perimeter_m: 0.0,
+                    },
+                    BoundaryRing {
+                        name: format!("{side}_armhole"),
+                        is_start: !proximal,
+                        vertices: (72..84).rev().collect(),
+                        perimeter_m: 0.0,
+                    },
+                ],
+                source_body_sha256: "synthetic-sleeve-source".into(),
+            };
+            for ring in &mut shell.boundary_rings {
+                ring.perimeter_m = (0..ring.vertices.len())
+                    .map(|i| {
+                        let a = source_vertices[ring.vertices[i] as usize];
+                        let b =
+                            source_vertices[ring.vertices[(i + 1) % ring.vertices.len()] as usize];
+                        (a - b).norm()
+                    })
+                    .sum();
+            }
+            let doc = draft_autoknit_from_shell(&shell, &gauge(&profile), &profile, &config)
+                .unwrap()
+                .doc;
+            let result = drape_knit_doc(&doc, &body, &options).unwrap();
+            assert_eq!(result.surface.placement, expected);
+            assert_eq!(result.surface.course_growth_upward, proximal);
+            assert_eq!(result.surface.vertices.len(), doc.stitches.len());
+            assert_eq!(result.surface.boundary_loops.len(), 2);
+            assert_eq!(result.steps_run, 6);
+            assert_eq!(
+                result.surface.pattern_sha256,
+                doc.canonical_sha256().unwrap()
+            );
+            let report = &result.material_report["placement"];
+            assert_eq!(report["part"], json!(part));
+            assert_eq!(report["landmark"], json!("wrist"));
+            assert_eq!(report["tube_radius_resized"], json!(false));
+            assert_eq!(report["dimensions_resized"], json!(false));
+            let frame = frames.frame(part).unwrap();
+            let wrist = frame.origin * 0.001
+                + frame.up * (frames.landmark_h(part, "wrist").unwrap() * 0.001);
+            let height = result
+                .surface
+                .vertices
+                .iter()
+                .map(|v| v.course_distance_m)
+                .fold(0.0, f64::max);
+            let initial = &result.frames[0];
+            for (vertex, &position) in result.surface.vertices.iter().zip(initial) {
+                let axial = (position - wrist).dot(frame.up);
+                let expected_axial = if proximal {
+                    vertex.course_distance_m
+                } else {
+                    height - vertex.course_distance_m
+                };
+                assert!((axial - expected_axial).abs() < 2e-15);
+                let radial = position - wrist - frame.up * axial;
+                let expected_radius = result.surface.wale_pitch_m
+                    / (2.0 * det::sin(std::f64::consts::PI / vertex.course_stitches as f64));
+                assert!((radial.norm() - expected_radius).abs() < 2e-15);
+            }
+            let support_course = result.surface.course_range[usize::from(proximal)];
+            for id in report["support_stitch_ids"].as_array().unwrap() {
+                let source = result
+                    .surface
+                    .vertices
+                    .iter()
+                    .find(|v| v.stitch_id == id.as_u64().unwrap() as u32)
+                    .unwrap();
+                assert_eq!(source.course, support_course);
+            }
+            for &[a, b, c] in &result.triangles {
+                let normal = (initial[b] - initial[a]).cross(initial[c] - initial[a]);
+                let centre = (initial[a] + initial[b] + initial[c]) / 3.0 - wrist;
+                let radial = centre - frame.up * centre.dot(frame.up);
+                assert!(normal.dot(radial) > 0.0);
+            }
+            let mass: f64 = result.solver.model.mass.iter().sum();
+            let area: f64 = result.solver.model.membranes.iter().map(|m| m.area).sum();
+            assert!((mass - 0.2 * area).abs() < 1e-14);
+
+            let absent = TestFrames(Some(500.0));
+            let wrong_body = self::body(&absent, &body_vertices, &body_triangles);
+            let refused = drape_knit_doc(&doc, &wrong_body, &options).unwrap_err();
+            assert_eq!(refused.code, RefusalCode::InvalidDocument);
+            assert!(refused.message.contains(part));
         }
     }
 }

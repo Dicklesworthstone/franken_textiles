@@ -1536,6 +1536,16 @@ pub fn compile_knit_doc(
         }
     }
 
+    // AYAB manual controls include source yarn and gauge that Knitout loop
+    // operations cannot encode. Bind those exact inputs into the sealed program.
+    // Other backends retain their existing program bytes.
+    let mut extra = BTreeMap::new();
+    if profile.backend_kind == super::profile::MachineBackendKind::BrotherAyab {
+        extra.insert(
+            super::ir::KNIT_SOURCE_SHA256_HEADER.to_string(),
+            doc.compilation_source_sha256()?,
+        );
+    }
     let program = KnitoutProgram {
         schema: KNITOUT_SCHEMA.to_string(),
         header: KnitoutHeader {
@@ -1544,7 +1554,7 @@ pub fn compile_knit_doc(
             width: profile.needle_count,
             position: "Center".to_string(),
             carriers: carriers_vec,
-            extra: BTreeMap::new(),
+            extra,
         },
         ops,
     };
@@ -2545,6 +2555,16 @@ mod tests {
         let doc = draft_branched_raglan_pullover(&spec, &gauge, &profile).unwrap();
         assert_eq!(doc.metadata["body_start_course"], "6");
         assert_eq!(doc.metadata["sleeve_start_course"], "0");
+        assert_eq!(doc.metadata["connected_split_count"], "8");
+        assert!(doc.stitches.iter().all(|node| {
+            node.kind != LoopKind::CastOn
+                || node.course
+                    == if node.carrier_ids[0] == spec.torso.carrier_id {
+                        6
+                    } else {
+                        0
+                    }
+        }));
         assert_eq!(
             doc.metadata["boundary_rings"],
             "waist_hem,neck,left_wrist_cuff,right_wrist_cuff"
@@ -2574,6 +2594,11 @@ mod tests {
         }
         let mut uses = BTreeMap::<u32, usize>::new();
         for node in &doc.stitches {
+            // A split keeps its parent alive at the new edge. Only its later
+            // knit-off consumes that identity; no post-cuff cast-ons fill gaps.
+            if node.split_to.is_some() {
+                continue;
+            }
             for parent in &node.parents {
                 *uses.entry(parent.stitch_id).or_default() += 1;
             }
@@ -2619,7 +2644,7 @@ mod tests {
                 KnitoutOp::Out { carriers } | KnitoutOp::OutHook { carriers } => {
                     retired.extend(carriers.iter().cloned());
                 }
-                KnitoutOp::Knit { .. } | KnitoutOp::Tuck { .. } => {
+                KnitoutOp::Knit { .. } | KnitoutOp::Tuck { .. } | KnitoutOp::Split { .. } => {
                     if nodes[&order[formed]].course == join_course {
                         assert!(retired.contains(&spec.torso.carrier_id));
                         assert!(retired.contains(&spec.right_sleeve_carrier));
@@ -2659,6 +2684,73 @@ mod tests {
             method: "synthetic test values".to_string(),
             conditioning: BTreeMap::new(),
             allow_estimates: false,
+        }
+    }
+
+    #[test]
+    fn sleeve_splits_keep_their_own_branch_when_cast_on_is_staggered() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = topology_doc(Vec::new()).gauge;
+        for cuff_rib in [0, 2] {
+            let mut spec = branched_spec();
+            spec.cuff_rib_courses = cuff_rib;
+            spec.torso.body_length_below_arm_mm = 96.0;
+            let doc = crate::knit::draft_branched_raglan_pullover(&spec, &gauge, &profile).unwrap();
+            let sleeve_start: u32 = doc.metadata["sleeve_start_course"].parse().unwrap();
+            assert!(sleeve_start > 0);
+            let nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
+            let mut adjacent_body = false;
+            let mut split_count = 0;
+            for source in doc.stitches.iter().filter(|node| node.split_to.is_some()) {
+                split_count += 1;
+                let destination = source.split_to.unwrap();
+                assert!(source.course > sleeve_start + cuff_rib);
+                assert_ne!(source.carrier_ids[0], spec.torso.carrier_id);
+                assert_eq!(
+                    nodes[&source.parents[0].stitch_id].carrier_ids,
+                    source.carrier_ids
+                );
+                let edge = doc
+                    .stitches
+                    .iter()
+                    .find(|node| {
+                        node.course == source.course + 1
+                            && node.bed == destination.bed
+                            && node.wale == destination.wale
+                    })
+                    .unwrap();
+                assert_eq!(edge.carrier_ids, source.carrier_ids);
+                assert_eq!(edge.parents, source.parents);
+                adjacent_body |= doc.stitches.iter().any(|node| {
+                    node.course == source.course
+                        && node.bed == destination.bed
+                        && node.wale.abs_diff(destination.wale) == 2
+                        && node.carrier_ids[0] == spec.torso.carrier_id
+                });
+            }
+            assert_eq!(split_count, 8);
+            assert!(
+                adjacent_body,
+                "exercise a sleeve edge beside the independently carried torso"
+            );
+            assert!(doc.stitches.iter().all(|node| {
+                node.kind != LoopKind::CastOn
+                    || node.course
+                        == if node.carrier_ids[0] == spec.torso.carrier_id {
+                            0
+                        } else {
+                            sleeve_start
+                        }
+            }));
+            let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+            let readback =
+                crate::knit::parse_knitout(&bundle.program.to_knitout_text().unwrap()).unwrap();
+            let order: Vec<_> = doc
+                .passes
+                .iter()
+                .flat_map(|pass| pass.stitch_ids.iter().copied())
+                .collect();
+            assert!(replay_parentage(&doc, &readback, &order).is_empty());
         }
     }
 
@@ -2974,6 +3066,23 @@ mod tests {
                     None,
                 )
                 .unwrap();
+                if let Some(count) = doc.metadata.get("connected_split_count") {
+                    assert_eq!(
+                        bundle
+                            .program
+                            .ops
+                            .iter()
+                            .filter(|op| matches!(op, KnitoutOp::Split { .. }))
+                            .count(),
+                        count.parse::<usize>().unwrap(),
+                    );
+                    let order: Vec<_> = doc
+                        .passes
+                        .iter()
+                        .flat_map(|pass| pass.stitch_ids.iter().copied())
+                        .collect();
+                    assert!(replay_parentage(&doc, &bundle.program, &order).is_empty());
+                }
                 assert!(bundle.vm_report.total_transfers > 0);
                 assert!(!bundle.cert.physical_knitting_validated);
                 assert!(!bundle.cert.hardware_execution_authorized);
@@ -3048,6 +3157,12 @@ mod tests {
                 .code,
             RefusalCode::MachineStateInfeasible
         );
+        let mut abrupt_sleeve = spec.clone();
+        abrupt_sleeve.sleeve_length_mm = 16.0;
+        abrupt_sleeve.sleeve_upper_arm_girth_mm = 128.0;
+        let failure = draft_branched_raglan_pullover(&abrupt_sleeve, &gauge, &profile).unwrap_err();
+        assert_eq!(failure.code, RefusalCode::MachineStateInfeasible);
+        assert!(failure.message.contains("connected sleeve increases"));
         spec.torso.chest_girth_mm = 400.0;
         spec.sleeve_upper_arm_girth_mm = 240.0;
         spec.torso.yoke_depth_mm = 16.0;

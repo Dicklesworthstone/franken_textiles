@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ftx_core::RefusalCode;
-use ftx_drape::knit::{KnitSurfaceMesh, KnitSurfaceSide, KnitSurfaceTopology, mesh_knit_doc};
+use ftx_drape::knit::{
+    KnitSurfaceMesh, KnitSurfacePlacement, KnitSurfaceSide, KnitSurfaceTopology, mesh_knit_doc,
+};
 use ftx_pattern::knit::{
     Bed, BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, LoopKind, MachineProfile,
     ParametricPanelSpec, ParentRef, RaglanPulloverSpec, SplitDestination, WearerAgeClass,
@@ -244,6 +246,90 @@ fn autoknit_requires_retained_annulus_and_explicit_course_orientation() {
         mesh_knit_doc(&doc, 1_000).unwrap_err().code,
         RefusalCode::UnqualifiedProcess
     );
+}
+
+#[test]
+fn sleeve_surface_requires_exact_same_side_boundaries_and_axial_direction() {
+    let original =
+        draft_seamless_raglan_tube(&tube_spec(false), &gauge(), &MachineProfile::kniterate_7e())
+            .unwrap();
+    let baseline = mesh_knit_doc(&original, 1_000).unwrap();
+    for (side, expected) in [
+        ("left", KnitSurfacePlacement::LeftSleeve),
+        ("right", KnitSurfacePlacement::RightSleeve),
+    ] {
+        for proximal in [true, false] {
+            let mut doc = original.clone();
+            let cuff = format!("{side}_wrist_cuff");
+            let armhole = format!("{side}_armhole");
+            doc.metadata.insert(
+                "pathway".into(),
+                "autoknit_annular_intrinsic_harmonic".into(),
+            );
+            doc.metadata
+                .insert("surface_topology".into(), format!("{side}_sleeve_tube"));
+            doc.metadata.insert(
+                "source_start_boundary".into(),
+                if proximal { &cuff } else { &armhole }.clone(),
+            );
+            doc.metadata.insert(
+                "source_end_boundary".into(),
+                if proximal { &armhole } else { &cuff }.clone(),
+            );
+            doc.metadata.insert(
+                "course_growth_direction".into(),
+                if proximal { "proximal" } else { "distal" }.into(),
+            );
+            let surface = mesh_knit_doc(&doc, 1_000).unwrap();
+            assert_eq!(surface.placement, expected);
+            assert_eq!(surface.course_growth_upward, proximal);
+            assert_eq!(surface.topology, KnitSurfaceTopology::Tube);
+            assert_eq!(surface.vertices, baseline.vertices);
+            assert_eq!(surface.triangles, baseline.triangles);
+            assert_eq!(surface.tri_rest_m, baseline.tri_rest_m);
+            assert_eq!(surface.boundary_loops, baseline.boundary_loops);
+            assert_eq!(surface.pattern_sha256, doc.canonical_sha256().unwrap());
+
+            for (field, wrong) in [
+                ("source_start_boundary", "other_armhole"),
+                ("source_end_boundary", "other_wrist_cuff"),
+                ("course_growth_direction", "upward"),
+                ("course_growth_direction", "unplaced"),
+                (
+                    "course_growth_direction",
+                    if proximal { "distal" } else { "proximal" },
+                ),
+            ] {
+                let mut changed = doc.clone();
+                changed.metadata.insert(field.into(), wrong.into());
+                assert_eq!(
+                    mesh_knit_doc(&changed, 1_000).unwrap_err().code,
+                    RefusalCode::UnqualifiedProcess,
+                    "{side}, {proximal}, {field}={wrong}"
+                );
+            }
+            let mut wrong_side = doc.clone();
+            wrong_side.metadata.insert(
+                "surface_topology".into(),
+                if side == "left" {
+                    "right_sleeve_tube"
+                } else {
+                    "left_sleeve_tube"
+                }
+                .into(),
+            );
+            assert_eq!(
+                mesh_knit_doc(&wrong_side, 1_000).unwrap_err().code,
+                RefusalCode::UnqualifiedProcess
+            );
+            let mut missing = doc;
+            missing.metadata.remove("source_start_boundary");
+            assert_eq!(
+                mesh_knit_doc(&missing, 1_000).unwrap_err().code,
+                RefusalCode::UnqualifiedProcess
+            );
+        }
+    }
 }
 
 #[test]

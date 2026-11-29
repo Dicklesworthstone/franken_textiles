@@ -1521,7 +1521,7 @@ mod tests {
         let kh930 = MachineProfile::brother_kh930_ayab();
         let ayab_doc = draft_calibration_swatch(&kh930, "wool-150tex", 20, 8, &[5.0]).unwrap();
         let ayab_compiled = compile_knit_doc(&ayab_doc, &kh930, None, None, None).unwrap();
-        let ayab = export_brother_ayab(&ayab_doc, &kh930, &ayab_compiled.cert).unwrap();
+        let ayab = export_brother_ayab(&ayab_doc, &kh930, &ayab_compiled).unwrap();
         assert!(ayab.png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert_eq!(ayab.png_bytes[24], 1); // 1-bit depth
         assert_eq!(ayab.png_bytes[25], 3); // indexed palette
@@ -1612,7 +1612,7 @@ mod tests {
         // Brother AYAB refuses mismatched cert machine hash
         let kh930 = MachineProfile::brother_kh930_ayab();
         assert_eq!(
-            export_brother_ayab(&doc, &kh930, &compiled.cert)
+            export_brother_ayab(&doc, &kh930, &compiled)
                 .unwrap_err()
                 .code,
             RefusalCode::VerificationMismatch

@@ -1,5 +1,25 @@
 # ftx-wasm
 
+**Replayable dye artifacts.** `knit::dye_export_json` verifies saved programs through the native
+dye exporter, including source/machine/qualification/receipt binding, wearer gates, hazards and
+independent CSV/G-code read-back. A supplied qualification requires an independently selected
+material identity. `knit::dye_swatch_json` exposes the same capped Exp-4 calibration kit as the CLI;
+its template remains unmeasured and its program is not for garment wear. An explicit custom
+machine JSON replaces the preset and is validated without fallback. Both routes accept at most
+4 MiB of request JSON and 16 primary channels, with 16 MiB uncompressed-artifact and response
+budgets. ZIPs retain exact original source strings, the selected profile and verified native
+outputs with per-file and archive hashes. Optimizer program/receipt/certificate downloads also
+cross JavaScript as Rust-generated strings. Browser edits, failed reads and cancellation withdraw
+downloads and reject superseded work. These paths authorize no hardware execution, physical
+dyeing quality or wearer fit.
+
+**Brother AYAB operator schedule.** `knit_swatch_json` returns
+`ayab_instructions_text` and `ayab_schedule_csv` from the same verified
+compilation as its source-reference PNG and checklist. The workbench downloads both
+companions and refuses a swatch response that omits either. Saved-pattern bundles
+include the same text and CSV files. Manual controls and final compiler pauses
+remain explicit; no hardware-execution authorization is introduced.
+
 **Measured connected trousers.** `knit_body_json` shares the native
 `garment: "trousers"` design, body-source admission and bounded two-leg compiler
 path. Original source documents, exact girth/length residuals, both independent

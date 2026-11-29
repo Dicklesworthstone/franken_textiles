@@ -203,6 +203,16 @@ inertia, elastic-casing weight, timed clamped strips and prescribed body motion 
 mass. Accessory groups remain separate and are added once afterwards. Material substitution
 rebuilds the mass from the new frozen source observations without changing simulation code.
 
+Coupled knit laws use this same path, for both ordinary sewn panels and source-loop `KnitDoc`
+surfaces. Their membrane, asymmetric bending, yarn-slip history and contact observations must all
+qualify the selected wet specimen, conditioning and exact retained loading. Preparation and dynamic
+steps preserve the fixed mass; the selected knit laws retain their existing history and integrator
+requirements. KnitDoc's `material.retained_liquid_mass` receipt and overall evidence include the
+active liquid observation. An unselected liquid property changes neither dry mass nor evidence.
+The ordinary native and portable KnitDoc workflows retain this source state in their results and
+artifacts. This adds fixed co-moving liquid, not runoff, absorption, heat transport or a measured
+wet-knit claim.
+
 `material.retained_liquid_mass` in the uniform drape receipt (or the corresponding per-piece record)
 retains separate dry, liquid and total densities and complete reported bounds. Timed-strip reports
 add optional `retained_liquid`; their `reference_mass_kg` includes both terms. Complete assembly

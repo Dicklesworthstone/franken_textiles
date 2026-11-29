@@ -224,6 +224,123 @@ fn transfers_splits_racking_cams_and_two_carriers_preserve_source_actions() {
 }
 
 #[test]
+fn rack_changes_keep_pause_order_and_final_state_without_another_pass() {
+    let carrier = vec![CarrierId("1".into())];
+    let p = program(vec![
+        KnitoutOp::In {
+            carriers: carrier.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: Needle::new(Bed::Front, 100),
+            carriers: carrier.clone(),
+        },
+        KnitoutOp::Out { carriers: carrier },
+        KnitoutOp::Rack { quarter_pitches: 4 },
+        KnitoutOp::Pause {
+            note: Some("Inspect aligned beds".into()),
+        },
+        KnitoutOp::Rack { quarter_pitches: 0 },
+        KnitoutOp::Pause {
+            note: Some("Remove work".into()),
+        },
+        KnitoutOp::Rack {
+            quarter_pitches: -8,
+        },
+    ]);
+    let profile = MachineProfile::kniterate_7e();
+    let entries = schedule(&p, &profile).unwrap();
+    let kc = render(&entries).unwrap();
+    assert!(kc.ends_with(
+        "RACK:1\n// Operator: Inspect aligned beds\nPause\nRACK:0\n// Operator: Remove work\nPause\nRACK:-2\n"
+    ));
+    let (report, _) = check_readback(&kc, &p, &entries, &profile).unwrap();
+    assert_eq!(report.operator_pause_count, 2);
+    assert_eq!(report.max_abs_rack, 2);
+    assert_eq!(report.final_rack, -2);
+
+    let missing_reset = kc.replace(
+        "\nRACK:0\n// Operator: Remove work",
+        "\n// Operator: Remove work",
+    );
+    let moved_reset = kc.replace(
+        "RACK:0\n// Operator: Remove work\nPause\n",
+        "// Operator: Remove work\nPause\nRACK:0\n",
+    );
+    let changed_transient = kc.replace(
+        "RACK:1\n// Operator: Inspect aligned beds",
+        "RACK:2\n// Operator: Inspect aligned beds",
+    );
+    let missing_final = kc.strip_suffix("RACK:-2\n").unwrap().to_string();
+    for changed in [missing_reset, moved_reset, changed_transient, missing_final] {
+        assert_ne!(changed, kc);
+        let decoded = readback::decode(&changed).unwrap();
+        let refusal = readback::compare_program(&decoded, &p).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::VerificationMismatch);
+        assert!(refusal.message.contains("rack changes"));
+        assert!(readback::compare_schedule(&decoded, &entries).is_err());
+    }
+
+    // Repeating the current setting is harmless, including at the end.
+    let repeated = format!("{kc}RACK:-2\n");
+    check_readback(&repeated, &p, &entries, &profile).unwrap();
+}
+
+#[test]
+fn independent_reader_observes_rack_changes_after_a_frozen_upstream_program() {
+    // Keep the independently sourced fixture untouched. Appended controls exercise
+    // the reader without obtaining any command bytes from the candidate renderer.
+    let text = format!("{}\nRACK:3\nPause\nRACK:1\n", KEEP.trim_end());
+    let report = read_kniterate_kc(&text).unwrap();
+    assert_eq!(report.pass_count, 5);
+    assert_eq!(report.needle_operation_count, 28);
+    assert_eq!(report.operator_pause_count, 1);
+    assert_eq!(report.max_abs_rack, 3);
+    assert_eq!(report.final_rack, 1);
+}
+
+#[test]
+fn redundant_rack_settings_do_not_split_passes_or_break_readback_equivalence() {
+    let carrier = vec![CarrierId("1".into())];
+    let baseline = program(vec![
+        KnitoutOp::In {
+            carriers: carrier.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: Needle::new(Bed::Front, 100),
+            carriers: carrier.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: Needle::new(Bed::Front, 101),
+            carriers: carrier.clone(),
+        },
+        KnitoutOp::Out { carriers: carrier },
+    ]);
+    let mut redundant = baseline.clone();
+    redundant
+        .ops
+        .insert(2, KnitoutOp::Rack { quarter_pitches: 0 });
+    redundant
+        .ops
+        .insert(0, KnitoutOp::Rack { quarter_pitches: 0 });
+    redundant.ops.push(KnitoutOp::Rack { quarter_pitches: 0 });
+    let profile = MachineProfile::kniterate_7e();
+    let baseline_entries = schedule(&baseline, &profile).unwrap();
+    let entries = schedule(&redundant, &profile).unwrap();
+    let kc = render(&entries).unwrap();
+    assert_eq!(kc, render(&baseline_entries).unwrap());
+    check_readback(&kc, &baseline, &baseline_entries, &profile).unwrap();
+    check_readback(&kc, &redundant, &entries, &profile).unwrap();
+    let repeated = format!(
+        "{}RACK:0\n",
+        kc.replacen("HOME\nRACK:0\n", "HOME\nRACK:0\nRACK:0\n", 1)
+    );
+    check_readback(&repeated, &redundant, &entries, &profile).unwrap();
+}
+
+#[test]
 fn miss_moves_the_carrier_without_moving_its_yarn_attachment() {
     let c1 = vec![CarrierId("1".into())];
     let c2 = vec![CarrierId("2".into())];

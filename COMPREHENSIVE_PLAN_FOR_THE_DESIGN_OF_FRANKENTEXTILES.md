@@ -6354,6 +6354,44 @@ still requires its pinned-Anny full-frame replay and original flat-design checks
 software changes nor their synthetic fixtures establish measured garment fit or a runtime speedup.
 The parent `ftx-jnqs` remains open.
 
+### 25.232 Retain source-qualified liquid mass in coupled knit garments
+
+The existing fixed co-moving liquid authority now reaches coupled knit laws in ordinary sewn panels
+and source-loop KnitDoc garments. Dry substrate and separately qualified liquid contribute once to
+reference-area mass, gravity and inertia; weld ownership, knit history and material contact remain
+the same authorities. Every active knit law must qualify the exact wet specimen, conditioning and
+loading. Native and portable KnitDoc outputs retain the separate densities, source bounds and
+weakest active evidence, while unselected liquid observations preserve dry behavior.
+
+This completes a missing integration of `ftx-vc2.2`, with independent weight/inertia, source-refusal,
+history and replay regressions. Fixed mass does not infer wet material laws, changing water inventory,
+thermal transport or empirical garment fit. The broader measured-material and wet-garment gates
+remain open.
+
+### 25.233 Assign qualified operator pools to autonomous-feed sewing cells
+
+The existing whole-garment parallel dispatcher now accepts an explicit pool of two through eight
+qualified people. It jointly chooses cell allocations, ready operations and an eligible person for
+each handling/setup phase and final unload, preserving each person's travel, shift, location and
+resource calendars. Autonomous feed releases that person while occupying the machine. Shared
+fixtures are acquired in actual chronological order, and an unused late worker does not inflate
+completion. Existing single-person declarations keep their behavior and omitted-field reports.
+
+The pool retains complete cell locks and one source-qualified applicability protocol, including the
+use of each cell's existing handling/setup durations by every eligible person. Bounded search
+retains a complete incumbent and independent completion, feed and thread-order proof conditions.
+Exact replay keeps selected people and per-worker time totals. The materials workbench displays
+eligibility, availability, chosen workers and person-time separately from elapsed makespan.
+Material-study admission checks the new receipt versions and actual worker domains; comparison
+identity retains the complete pool even for raw feed or thread-only readings.
+
+All 84 parallel-scheduling tests passed, including independent labeled-worker enumeration, shared
+fixture contention, unused workers, bounded incumbents and malformed/source refusals. Three focused
+workbench tests passed. Native/portable integration and comparison regressions are included; final
+execution was blocked by compiler SIGKILL, shared-disk exhaustion and executor loss. No final
+workspace, WebAssembly or physical factory qualification is asserted. This advances `ftx-pb2`;
+measured process timing and physical autonomous-feed qualification remain open.
+
 ## Appendix A. Sources
 
 - Brégier et al., "Human Mesh Modeling for Anny Body", arXiv 2511.03589 (2025); github.com/naver/anny.

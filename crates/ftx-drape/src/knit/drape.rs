@@ -23,7 +23,7 @@ use crate::run::{DrapeBody, DrapeOptions, GRAVITY};
 use crate::stepping::SubdivisionOptions;
 
 use super::constitutive::KnitShellAssessment;
-use super::surface::{KnitSurfaceMesh, KnitSurfaceTopology, mesh_knit_doc};
+use super::surface::{KnitSurfaceMesh, KnitSurfacePlacement, KnitSurfaceTopology, mesh_knit_doc};
 
 const MAX_KNIT_DRAPE_VERTICES: usize = 12_000;
 const MAX_RETAINED_VERTEX_FRAMES: usize = 2_000_000;
@@ -190,15 +190,9 @@ fn resolve_material(
     let domain = ftx_pattern::material_calibration::fitted_domain(record.material())?;
     let mechanics = record.mechanics_for_contacts(options.self_contact.is_some())?;
     let tensor = record.bending_response()?;
-    if record
+    let retained_liquid = record
         .material()
-        .retained_liquid_mass(record.allows_estimates())?
-        .is_some()
-    {
-        return Err(invalid(
-            "retained-liquid mechanics are not admitted for this knit surface pathway",
-        ));
-    }
+        .retained_liquid_mass(record.allows_estimates())?;
     if options.stick_slip.is_some() || options.self_stick_slip.is_some() {
         return Err(invalid(
             "uniform stick-slip overrides cannot replace the selected material's friction evidence",
@@ -248,6 +242,7 @@ fn resolve_material(
     let mut evidence = compiled.evidence();
     for key in [
         "areal_density",
+        "retained_liquid_areal_density",
         "thickness",
         "bending_rigidity",
         "friction_skin",
@@ -256,12 +251,15 @@ fn resolve_material(
         if key == "friction_self" && effective.self_contact.is_none() {
             continue;
         }
+        if key == "retained_liquid_areal_density" && retained_liquid.is_none() {
+            continue;
+        }
         if let Some(quantity) = record.material().properties.get(key) {
             evidence = combine_evidence(evidence, quantity.evidence);
         }
     }
     evidence = with_tensor_evidence(record, evidence, tensor);
-    let report = json!({
+    let mut report = json!({
         "basis":"characterized_record", "record":record, "record_sha256":record.sha256(),
         "mechanics":mechanics, "knit_law_sha256":compiled.fingerprint(), "evidence":evidence,
         "knit_response":compiled, "body_offset_m":effective.contact.thickness,
@@ -274,6 +272,14 @@ fn resolve_material(
         "not_simulated":["yarn-resolved RVE audit","pore optics","snagging and laddering","physical garment fit"],
         "fit_claimed":false,
     });
+    if let Some(mass) = retained_liquid {
+        report["retained_liquid_mass"] = json!({
+            "model":ftx_pattern::material_mass::RETAINED_LIQUID_MODEL,
+            "mass":mass,
+            "basis":"source-qualified fixed co-moving liquid on dry textile reference area; conserved through preparation and draping",
+            "not_simulated":["liquid exchange/drainage/evaporation","liquid relative momentum","unqualified wet mechanical changes","liquid thermal storage/transport"]
+        });
+    }
     Ok(KnitMaterialInputs {
         law,
         domain,
@@ -326,15 +332,21 @@ fn place_surface(
     body: &DrapeBody,
     opts: &DrapeOptions,
 ) -> Result<Placement, Refusal> {
+    let (part, landmark) = match surface.placement {
+        KnitSurfacePlacement::Torso => ("torso", "snp"),
+        KnitSurfacePlacement::LeftSleeve => ("arm_L", "wrist"),
+        KnitSurfacePlacement::RightSleeve => ("arm_R", "wrist"),
+    };
     let frame = body
         .frames
-        .frame("torso")
-        .ok_or_else(|| invalid("knit placement requires an actual torso frame"))?;
-    let anchor_mm = body
-        .frames
-        .landmark_h("torso", "snp")
-        .ok_or_else(|| invalid("knit placement requires the source torso snp landmark"))?;
-    Refusal::finite("torso snp landmark", anchor_mm)?;
+        .frame(part)
+        .ok_or_else(|| invalid(format!("knit placement requires the actual {part} frame")))?;
+    let anchor_mm = body.frames.landmark_h(part, landmark).ok_or_else(|| {
+        invalid(format!(
+            "knit placement requires the source {part} {landmark} landmark"
+        ))
+    })?;
+    Refusal::finite(&format!("{part} {landmark} landmark"), anchor_mm)?;
     if !frame.origin.is_finite()
         || [frame.up, frame.front, frame.lat]
             .iter()
@@ -344,12 +356,12 @@ fn place_surface(
         || frame.front.dot(frame.lat).abs() > 1e-8
         || (frame.up.cross(frame.front) - frame.lat).norm() > 1e-8
     {
-        return Err(invalid(
-            "knit placement needs a finite orthonormal source torso frame",
-        ));
+        return Err(invalid(format!(
+            "knit placement needs a finite orthonormal source {part} frame"
+        )));
     }
     let origin = frame.origin * 0.001;
-    let top = origin + frame.up * (anchor_mm * 0.001);
+    let anchor = origin + frame.up * (anchor_mm * 0.001);
     let mut front_extent = f64::NEG_INFINITY;
     for vertex in body.collision.0 {
         if !vertex.is_finite() {
@@ -411,14 +423,23 @@ fn place_surface(
             };
             let theta = orientation * std::f64::consts::TAU * vertex.course_position as f64 / count;
             let (sin, cos) = det::sin_cos(theta);
-            let height = if surface.course_growth_upward {
+            let height = if surface.placement != KnitSurfacePlacement::Torso {
+                // Source cuff semantics anchor the actual wrist, including horizontal or raised
+                // arms. Axial gauge spacing is never resized to force the armhole onto the body.
+                if surface.course_growth_upward {
+                    vertex.course_distance_m
+                } else {
+                    max_distance - vertex.course_distance_m
+                }
+            } else if surface.course_growth_upward {
                 vertex.course_distance_m - max_distance
             } else {
                 -vertex.course_distance_m
             };
-            top + frame.up * height + (frame.front * cos + frame.lat * sin) * radius
+            anchor + frame.up * height + (frame.front * cos + frame.lat * sin) * radius
         } else {
-            top + frame.up * (vertex.course_distance_m - max_distance)
+            anchor
+                + frame.up * (vertex.course_distance_m - max_distance)
                 + frame.lat
                     * ((f64::from(vertex.logical_wale) - center_wale) * surface.wale_pitch_m)
                 + frame.front * (front_extent + clearance)
@@ -432,11 +453,11 @@ fn place_surface(
         positions.push(position);
     }
     let report = json!({
-        "model":if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
-        "part":"torso", "landmark":"snp", "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
+        "model":if surface.placement != KnitSurfacePlacement::Torso {"source_gauge_posed_sleeve_rings"} else if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
+        "part":part, "landmark":landmark, "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
         "tube_radius_resized":false, "dimensions_resized":false,
         "course_growth_upward":surface.course_growth_upward,
-        "scope":"numerical initial placement with two explicit fixed source loops; no dressing or physical shoulder attachment claim",
+        "scope":"numerical initial placement in the selected body part frame with two explicit proximal support loops; sleeve cuffs anchor the source wrist on straight arms without changing gauge dimensions; no bent-elbow dressing or physical shoulder attachment claim",
     });
     Ok(Placement {
         positions,

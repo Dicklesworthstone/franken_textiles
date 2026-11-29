@@ -521,7 +521,12 @@ gravity, implicit inertia, casing loads and prescribed body motion retain that c
 Timed clamped strips use the same consumer and report the separate source densities. Accessory
 mass remains additive once. Dry thermal/vapor and changing-water histories cannot silently reuse
 the wet state. No variable mass, liquid slip or unmeasured wet constitutive change is inferred.
-Tests: `attached_mass`; source contract: `docs/attached-mass.md`.
+The same mass authority admits source-qualified coupled knit membrane, asymmetric bending and
+hysteresis in both sewn panels and source-loop `KnitDoc` drapes. Every active law and contact
+observation must qualify the exact retained loading and conditioning. KnitDoc reports preserve
+dry/liquid/total source densities and the weakest active evidence; unselected liquid observations
+leave dry behavior unchanged. Tests: `attached_mass`, `coupled_knit_materials`, `knit_doc_drape` and
+native/portable `accepted_body_workflow::knit_draping`; source contract: `docs/attached-mass.md`.
 
 **Evaporating liquid inertia** (`liquid_mass`, bounded `ftx-vc2.3` slice). An independent
 `ftx-evaporating-liquid-mechanics/1` qualification binds the complete material/interface report
@@ -1579,7 +1584,7 @@ adjoint test establish conditional numerical recovery and replay, not measured a
 full spline/prior/physical-coupon requirements of `FTX-K11`, `ftx-ki1` and `ftx-ki4`.
 
 **Source-bound knitted surfaces** (`knit::surface`, `knit::drape`). Source KnitDoc panels and declared
-torso tubes retain one vertex per original stitch, source course/wale coordinates, actual parent edges
+torso and anatomical sleeve tubes retain one vertex per original stitch, source course/wale coordinates, actual parent edges
 and gauge-derived intrinsic charts. Same-bed one-wale outward panel splits/increases add an explicit
 boundary cell from the original retained parent through the split to its next-course descendant.
 The two new-course loops share only that declared split anchor; the old loop keeps its identity.
@@ -1595,6 +1600,15 @@ retained identities, source-order invariance and unsupported cases are in `tests
 `tests/knit_doc_drape.rs` exercises a measured-draft-shaped synthetic connected panel through the
 selected-material solver. These are continuum software checks, not independent yarn mechanics,
 empirical material qualification, physical knitting or wearer-fit evidence.
+
+AutoKnit sleeves require an exact same-side wrist-cuff/armhole boundary pair and matching
+proximal/distal growth. The surface records `left_sleeve` or `right_sleeve` placement; draping
+uses the selected body's actual `arm_L`/`arm_R` frame and wrist landmark, preserving the source
+gauge radius and axial spacing with two fixed proximal source loops. Horizontal and differently
+posed arms retain their own anatomy; missing frames or ambiguous metadata refuse. This is an
+annular straight-arm initial placement, without bent-elbow dressing, radius/length resizing or
+a physical shoulder attachment. Source-shell drafting, both arms/directions, outward normals,
+material mass and native/portable receipt agreement have focused regressions.
 
 **Cylindrical-holder forward experiment** (`cylinder`, `ftx-tm2.1` software core). `ftx-cylinder-experiment/1`
 evaluates a characterized 3D sheet wrapped on an isometric chord-radius welded cylinder (`R_mesh` such that

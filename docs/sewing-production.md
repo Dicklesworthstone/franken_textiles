@@ -726,6 +726,45 @@ completion and any deadline. Focused regressions independently enumerate feasibl
 rounding and bounded proof, and replay full plans, stitches, recipes and study outcomes through
 the existing native and portable interfaces. No machine execution is authorized.
 
+### Share autonomous-feed cells among qualified operators
+
+Set `production.parallel.shared_operator.model` to
+`eligible_setup_handling_autonomous_feed/1` to schedule a pool of two through eight people. This
+uses the same whole-garment cells, source-qualified setup and handling durations, operation
+dependencies, autonomous-feed protocol and bounded search. Every garment stays in its assigned
+cell; different eligible people may handle its successive operations and final unloading.
+
+The original `operator`, availability, arrival and transfer fields describe the primary person.
+Their optional `eligible_cells` is a nonempty subset of the configured cells; omission retains
+all cells. Add one through seven `additional_operators`, each with its own identity, nonempty
+`eligible_cells`, `available_at_milliseconds`, optional inclusive `available_until_milliseconds`,
+`initial_arrival_milliseconds`, and `transfers`. Initial travel must cover exactly that person's
+eligible cells, and transfers must cover every directed pair of distinct cells in their domain.
+Zero travel is an explicit qualified observation, never an omitted default. The outer source,
+method, conditions and estimate consent qualify the complete pool, and the original `cells`
+content locks still cover every configured cell, including idle cells. All eligible people use that
+cell's qualified handling/setup durations; worker-specific productivity factors are not inferred.
+
+The optional resource calendars can name any declared person or cell. A person's trip, destination
+wait, handling and setup must fit one opening and their outer shift. Feed releases the person but
+occupies the machine; final unloading needs an eligible person and remains inside the completion
+deadline. Shared fixture acquisition and release use the actual chronological schedule. A late
+worker who is never used contributes no completion time.
+
+The scheduler jointly chooses cell allocations, ready operations and eligible people within the
+existing work allowance. A complete feasible incumbent survives exhaustion. Completion, feed and
+whole-thread-order cost retain separate proof conditions; an incomplete search is not evidence
+that a different assignment is infeasible. The legacy
+`exclusive_setup_handling_autonomous_feed/1` model still describes exactly one person and refuses
+pool-only fields.
+
+Plan `/40`, production `/28`, parallel `/13` and shared-operator `/4` retain the selected pool.
+Each timeline step names its actual `operator`; `operator_usage` gives every declared person's
+travel, waiting, busy time, optional calendar delay and last attended release (`null` when unused).
+Aggregate labor quantities sum person-time, while makespan is elapsed completion time. The
+workbench displays individual eligibility and timelines, and exact native/portable reports and
+material-study comparisons preserve the same source policies and selected operations.
+
 ### Minimize feed with one operator and shared fixtures
 
 The same feed objective now composes with `production.parallel.shared_operator`, optional

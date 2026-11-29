@@ -819,6 +819,14 @@ impl SewPlan {
                 .production
                 .as_ref()
                 .and_then(|production| production.parallel.as_ref())
+                .and_then(|parallel| parallel.shared_operator.as_ref())
+                .is_some_and(production::parallel::operator::Policy::uses_operator_pool)
+            {
+                "ftx-sewing-plan/40"
+            } else if options
+                .production
+                .as_ref()
+                .and_then(|production| production.parallel.as_ref())
                 .is_some_and(|parallel| parallel.shared_operator.is_some())
             {
                 "ftx-sewing-plan/39"

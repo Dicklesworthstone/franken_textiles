@@ -112,6 +112,31 @@ The implementation bounds source size, geometry work, course count and generated
 graph size before constructing an unbounded result. The stitch graph cap is
 100,000 stitches; this is a work limit, not a peak-memory benchmark.
 
+## Drape an anatomical sleeve on its selected arm
+
+An extracted sleeve retains its anatomical identity through shaping when its two
+boundaries are exactly `left_wrist_cuff` and `left_armhole`, or the corresponding
+`right_` pair. Cuff-to-armhole knitting grows proximally; reversing the start and
+end boundaries grows distally. These directions follow anatomy even when the
+source sleeve is horizontal or rotated. Mixed-side or unnamed openings remain
+unplaced.
+
+The resulting `pattern.knit.json` can enter the ordinary `ftx drape` command or the
+Knitting page's saved-pattern drape controls. Select the local body model,
+measurements or accepted body report, and an independently source-bearing coupled
+knit material as usual. The solver uses that body's actual left or right arm
+frame. It starts the cuff at the wrist and keeps the authored course spacing and
+gauge-derived circumference. It does not stretch the initial length to reach the
+shoulder or enlarge the radius to clear the body. Intersecting starts still refuse.
+
+The simulation holds two proximal source loops. `knit_surface.json` records the
+selected sleeve placement and every original stitch identity; the material report
+names the selected arm, wrist landmark and support stitches. This is a straight-arm
+annular continuum model with numerical supports, not a sewn shoulder attachment or
+a bent-elbow dressing algorithm. Branched whole garments, cables, short rows and
+tubular split cells remain outside this drape pathway. Use an admitted source
+construction; the drafter's existing edge-cast-on widening is reported explicitly.
+
 Passing the discrete VM establishes software-level program consistency. The
 export keeps `physical_knitting_validated`, `hardware_execution_authorized` and
 `fit_claimed` false. A shell-derived program is not physical evidence of drape,

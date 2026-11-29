@@ -11,13 +11,16 @@ use ftx_drape::dye::{
     DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel,
     optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
 };
-use ftx_export::dye::verify_and_export_dye_program_with_receipt;
+use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
 use ftx_export::knit::{
     check_hand_knit_svg, export_brother_ayab, export_calibration_swatch_kit,
     export_hand_knit_document, export_knit_document, export_kniterate_kc, export_seamed_pullover,
     export_tier_b_vendor_handoff,
 };
-use ftx_pattern::dye::{DyeMachineProfile, DyeingRegime};
+use ftx_pattern::dye::{
+    DyeMachineProfile, DyePlanUncertaintyReceipt, DyeingRegime, YarnDyeProgram,
+    YarnDyeingQualification,
+};
 use ftx_pattern::knit::{
     CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, SeamedPulloverSpec, WearerAgeClass,
@@ -31,6 +34,7 @@ const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PULLOVER_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PULLOVER_RESPONSE_BYTES: usize = 96 * 1024 * 1024;
+const MAX_DYE_PRIMARY_CHANNELS: usize = 16;
 const SWATCH_MATERIAL_PLACEHOLDER: &str = "browser-unqualified-yarn-placeholder";
 
 /// Request payload for [`knit_swatch_json`].
@@ -168,6 +172,45 @@ pub struct DyeOptimizeRequest {
     pub transport_model: Stage1TransportModel,
 }
 
+/// Saved dye-program inputs for [`dye_export_json`].
+/// Sealed source documents stay raw strings across JavaScript and in the download.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DyeExportRequest {
+    /// Built-in dye machine ID; an explicit `machine_json` takes precedence.
+    pub machine: String,
+    /// Optional original custom machine profile, as read from disk.
+    pub machine_json: Option<String>,
+    /// Complete `ftx-dye-program/1` document, as read from disk.
+    pub program_json: String,
+    /// Optional original Exp-4 qualification document.
+    pub qualification_json: Option<String>,
+    /// Independently selected source material identity.
+    pub material_sha256: Option<String>,
+    /// Optional original sealed dye-plan uncertainty receipt.
+    pub uncertainty_receipt_json: Option<String>,
+    /// Deterministic archive creation date (`YYYY-MM-DDTHH:MM`).
+    #[serde(default = "default_created")]
+    pub created: String,
+}
+
+/// Bounded local Exp-4 calibration-kit inputs for [`dye_swatch_json`].
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DyeSwatchRequest {
+    /// Built-in dye machine ID; an explicit `machine_json` takes precedence.
+    pub machine: String,
+    /// Optional original custom machine profile, as read from disk.
+    pub machine_json: Option<String>,
+    /// Source yarn identifier retained in the program and qualification template.
+    pub yarn_id: String,
+    /// Optional selected source material identity; omission retains an unqualified placeholder.
+    pub material_sha256: Option<String>,
+    /// Deterministic archive creation date (`YYYY-MM-DDTHH:MM`).
+    #[serde(default = "default_created")]
+    pub created: String,
+}
+
 /// Structured browser output envelope.
 #[derive(Clone, Debug, Serialize)]
 pub struct KnitWasmEnvelope {
@@ -285,7 +328,7 @@ pub fn knit_swatch_json(request_json: &str) -> Result<String, Refusal> {
         None
     };
     let ayab = if profile.backend_kind == MachineBackendKind::BrotherAyab {
-        Some(export_brother_ayab(&kit.doc, &profile, &compiled.cert)?)
+        Some(export_brother_ayab(&kit.doc, &profile, &compiled)?)
     } else {
         None
     };
@@ -313,6 +356,8 @@ pub fn knit_swatch_json(request_json: &str) -> Result<String, Refusal> {
         "backend_export_refusal": backend_export_refusal,
         "machine_executable": false,
         "ayab_checklist": ayab.as_ref().map(|b| &b.checklist),
+        "ayab_instructions_text": ayab.as_ref().map(|b| &b.instructions_text),
+        "ayab_schedule_csv": ayab.as_ref().map(|b| &b.schedule_csv),
         "ayab_png_base64": ayab.as_ref().map(|b| encode_base64(&b.png_bytes)),
         "ayab_png_sha256": ayab.as_ref().map(|b| &b.png_sha256),
         "vendor_handoff_manifest": vendor_handoff_manifest,
@@ -562,6 +607,222 @@ pub fn knit_pullover_json(request_json: &str) -> Result<String, Refusal> {
     Ok(output)
 }
 
+fn portable_dye_machine(
+    id: &str,
+    original_json: Option<&str>,
+) -> Result<(DyeMachineProfile, String), Refusal> {
+    let machine = match original_json {
+        Some(text) => serde_json::from_str(text)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
+        None => resolve_dye_machine(id)?,
+    };
+    // The swatch emits a dose vector for each primary at every pulse. Bound that
+    // quadratic allocation before delegating to the shared native generator.
+    if machine.primaries.len() > MAX_DYE_PRIMARY_CHANNELS {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "browser dye machine exceeds the 16-primary-channel budget",
+        ));
+    }
+    machine.validate()?;
+    let text = match original_json {
+        Some(text) => text.to_string(),
+        None => serde_json::to_string_pretty(&machine)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
+    };
+    Ok((machine, text))
+}
+
+fn dye_material_identity(value: Option<&str>) -> Result<Option<&str>, Refusal> {
+    if value.is_some_and(|value| value.trim().is_empty()) {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "material_sha256 must identify the selected source material",
+        ));
+    }
+    Ok(value)
+}
+
+fn encode_dye_archive(
+    mut files: Vec<(String, Vec<u8>)>,
+    created: &str,
+    mut payload: Value,
+) -> Result<String, Refusal> {
+    if files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > MAX_OUTPUT_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "dye artifacts exceed 16 MiB uncompressed budget",
+        ));
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    payload["files"] = json!(
+        files
+            .iter()
+            .map(|(name, bytes)| {
+                json!({"name": name, "bytes": bytes.len(), "sha256": sha256_hex(bytes)})
+            })
+            .collect::<Vec<_>>()
+    );
+    let archive = crate::zip::zip(&files, created);
+    payload["archive_base64"] = json!(encode_base64(&archive));
+    payload["archive_sha256"] = json!(sha256_hex(&archive));
+    payload["hardware_execution_authorized"] = json!(false);
+    payload["physical_dyeing_validated"] = json!(false);
+    payload["fit_claimed"] = json!(false);
+    encode_bounded_json(&payload)
+}
+
+/// Verify and package a saved dye program using the native qualification, receipt,
+/// machine-hazard and independent controller read-back checks.
+/// Original source JSON is retained byte-for-byte alongside the verified outputs.
+///
+/// # Errors
+/// Input/output budgets, invalid source documents, missing qualification, source
+/// mismatches, edited receipts or any shared native process refusal.
+pub fn dye_export_json(request_json: &str) -> Result<String, Refusal> {
+    if request_json.len() > MAX_INPUT_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "dye export request exceeds 4 MiB budget",
+        ));
+    }
+    let req: DyeExportRequest = serde_json::from_str(request_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let program: YarnDyeProgram = serde_json::from_str(&req.program_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let qualification: Option<YarnDyeingQualification> = req
+        .qualification_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let receipt: Option<DyePlanUncertaintyReceipt> = req
+        .uncertainty_receipt_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let (machine, machine_json) = portable_dye_machine(&req.machine, req.machine_json.as_deref())?;
+    let material_sha256 = dye_material_identity(req.material_sha256.as_deref())?;
+    if qualification.is_some() && material_sha256.is_none() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "a dye qualification requires an independently selected material_sha256",
+        ));
+    }
+    let bundle = verify_and_export_dye_program_with_receipt(
+        &program,
+        &machine,
+        qualification.as_ref(),
+        material_sha256,
+        receipt.as_ref(),
+    )?;
+    let mut files = vec![
+        (
+            "dye_program.json".into(),
+            req.program_json.as_bytes().to_vec(),
+        ),
+        ("dye_machine.json".into(), machine_json.as_bytes().to_vec()),
+        (
+            "dye_schedule.csv".into(),
+            bundle.schedule_csv.as_bytes().to_vec(),
+        ),
+        (
+            "dye_controller.gcode".into(),
+            bundle.controller_gcode.as_bytes().to_vec(),
+        ),
+        ("dye_cert.json".into(), bundle.cert_json.as_bytes().to_vec()),
+    ];
+    if let Some(text) = &req.qualification_json {
+        files.push(("dye_qualification.json".into(), text.as_bytes().to_vec()));
+    }
+    if let Some(text) = &req.uncertainty_receipt_json {
+        files.push((
+            "dye_uncertainty_receipt.json".into(),
+            text.as_bytes().to_vec(),
+        ));
+    }
+    encode_dye_archive(
+        files,
+        &req.created,
+        json!({
+            "machine": machine.id,
+            "program_sha256": program.canonical_sha256()?,
+            "material_sha256": material_sha256,
+            "program_json": req.program_json,
+            "uncertainty_receipt_json": req.uncertainty_receipt_json,
+            "cert_json": bundle.cert_json,
+            "cert": bundle.cert,
+            "hazards": bundle.cert.hazard_report,
+            "gcode_sha256": bundle.gcode_sha256,
+            "not_for_garment_wear": program.not_for_garment_wear,
+            "zip_name": "dye-export.zip",
+        }),
+    )
+}
+
+/// Generate the same bounded Exp-4 pulse program and unmeasured qualification
+/// template as `ftx dye swatch`, including the exact selected machine profile.
+///
+/// # Errors
+/// Input/output budgets, invalid source identity or machine, and native calibration
+/// cap, dwell, tension or controller read-back refusals.
+pub fn dye_swatch_json(request_json: &str) -> Result<String, Refusal> {
+    if request_json.len() > MAX_INPUT_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "dye swatch request exceeds 4 MiB budget",
+        ));
+    }
+    let req: DyeSwatchRequest = serde_json::from_str(request_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let (machine, machine_json) = portable_dye_machine(&req.machine, req.machine_json.as_deref())?;
+    let material_sha256 = dye_material_identity(req.material_sha256.as_deref())?
+        .unwrap_or(SWATCH_MATERIAL_PLACEHOLDER);
+    let kit = export_exp4_bleed_swatch_kit(&machine, &req.yarn_id, material_sha256)?;
+    let program_json = serde_json::to_string_pretty(&kit.program)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let files = vec![
+        (
+            "exp4_dye_program.json".into(),
+            program_json.as_bytes().to_vec(),
+        ),
+        ("dye_machine.json".into(), machine_json.as_bytes().to_vec()),
+        (
+            "exp4_schedule.csv".into(),
+            kit.export.schedule_csv.as_bytes().to_vec(),
+        ),
+        (
+            "exp4_controller.gcode".into(),
+            kit.export.controller_gcode.as_bytes().to_vec(),
+        ),
+        (
+            "exp4_cert.json".into(),
+            kit.export.cert_json.as_bytes().to_vec(),
+        ),
+        (
+            "qualification_template.json".into(),
+            kit.qualification_template_json.as_bytes().to_vec(),
+        ),
+    ];
+    encode_dye_archive(
+        files,
+        &req.created,
+        json!({
+            "machine": machine.id,
+            "program_json": program_json,
+            "qualification_template_json": kit.qualification_template_json,
+            "cert_json": kit.export.cert_json,
+            "cert": kit.export.cert,
+            "hazards": kit.export.cert.hazard_report,
+            "gcode_sha256": kit.export.gcode_sha256,
+            "wearer_age_class": "calibration_swatch_only",
+            "not_for_garment_wear": true,
+            "zip_name": "exp4-dye-swatch.zip",
+        }),
+    )
+}
+
 /// Runs the 4-stage radiometric Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS continuous yarn dyeing
 /// optimizer and 5-regime Pareto ranker in-browser, returning predicted stitch colors, CIEDE2000
 /// percentiles, coherent horizons, and (for swatch mode) verified `.csv`/`.gcode`/cert!
@@ -731,10 +992,15 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         "predicted_stitch_srgb": predicted_grid,
         "pareto_regimes": pareto,
         "program": opt.program,
+        "program_json": serde_json::to_string_pretty(&opt.program)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
         "uncertainty_receipt": opt.uncertainty_receipt,
+        "uncertainty_receipt_json": serde_json::to_string_pretty(&opt.uncertainty_receipt)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
         "schedule_csv": verified_export.as_ref().map(|b| &b.schedule_csv),
         "controller_gcode": verified_export.as_ref().map(|b| &b.controller_gcode),
         "cert": verified_export.as_ref().map(|b| &b.cert),
+        "cert_json": verified_export.as_ref().map(|b| &b.cert_json),
         "controller_export_refusal": controller_export_refusal,
         "hardware_execution_authorized": false,
         "physical_dyeing_validated": false,
@@ -856,6 +1122,36 @@ pub fn web_knit_pullover_json(request_json: &str) -> String {
     }
 }
 
+/// Browser export wrapping [`dye_export_json`] with structured refusal JSON errors.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = dye_export_json)]
+pub fn web_dye_export_json(request_json: &str) -> String {
+    match dye_export_json(request_json) {
+        Ok(result) => format!(r#"{{"ok":true,"result":{result}}}"#),
+        Err(refusal) => serde_json::to_string(&KnitWasmEnvelope {
+            ok: false,
+            result: None,
+            refusal: Some(refusal),
+        })
+        .expect("structured dye export refusal serializes"),
+    }
+}
+
+/// Browser export wrapping [`dye_swatch_json`] with structured refusal JSON errors.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = dye_swatch_json)]
+pub fn web_dye_swatch_json(request_json: &str) -> String {
+    match dye_swatch_json(request_json) {
+        Ok(result) => format!(r#"{{"ok":true,"result":{result}}}"#),
+        Err(refusal) => serde_json::to_string(&KnitWasmEnvelope {
+            ok: false,
+            result: None,
+            refusal: Some(refusal),
+        })
+        .expect("structured dye swatch refusal serializes"),
+    }
+}
+
 /// Browser export wrapping [`dye_optimize_json`] with structured refusal JSON errors.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = dye_optimize_json)]
@@ -877,6 +1173,240 @@ pub fn web_dye_optimize_json(request_json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_dye_swatch_packages_native_bytes_and_replays_saved_sources() {
+        let created = "2026-11-28T17:00";
+        for id in ["piezo-cmyk", "dip-3bath"] {
+            let machine = resolve_dye_machine(id).unwrap();
+            let material = "synthetic-exp4-material";
+            let native =
+                export_exp4_bleed_swatch_kit(&machine, "synthetic-yarn", material).unwrap();
+            let request = json!({
+                "machine": id, "yarn_id": "synthetic-yarn",
+                "material_sha256": material, "created": created,
+            })
+            .to_string();
+            let raw = dye_swatch_json(&request).unwrap();
+            assert_eq!(raw, dye_swatch_json(&request).unwrap());
+            let out: Value = serde_json::from_str(&raw).unwrap();
+            let program_json = serde_json::to_string_pretty(&native.program).unwrap();
+            let machine_json = serde_json::to_string_pretty(&machine).unwrap();
+            assert_eq!(out["program_json"], program_json);
+            assert_eq!(
+                out["qualification_template_json"],
+                native.qualification_template_json
+            );
+            assert_eq!(out["cert_json"], native.export.cert_json);
+            assert!(
+                native.program.startup_leader_m
+                    + native.program.active_yarn_length_m()
+                    + native.program.shutdown_trailer_m
+                    <= 40.0
+            );
+            assert_eq!(out["not_for_garment_wear"], true);
+            assert_eq!(out["hardware_execution_authorized"], false);
+            assert_eq!(out["physical_dyeing_validated"], false);
+            assert_eq!(out["fit_claimed"], false);
+            let mut expected: Vec<(String, Vec<u8>)> = vec![
+                (
+                    "exp4_dye_program.json".into(),
+                    program_json.as_bytes().to_vec(),
+                ),
+                ("dye_machine.json".into(), machine_json.as_bytes().to_vec()),
+                (
+                    "exp4_schedule.csv".into(),
+                    native.export.schedule_csv.as_bytes().to_vec(),
+                ),
+                (
+                    "exp4_controller.gcode".into(),
+                    native.export.controller_gcode.as_bytes().to_vec(),
+                ),
+                (
+                    "exp4_cert.json".into(),
+                    native.export.cert_json.as_bytes().to_vec(),
+                ),
+                (
+                    "qualification_template.json".into(),
+                    native.qualification_template_json.as_bytes().to_vec(),
+                ),
+            ];
+            expected.sort_by(|a, b| a.0.cmp(&b.0));
+            assert_eq!(
+                out["archive_base64"],
+                encode_base64(&crate::zip::zip(&expected, created))
+            );
+
+            // Custom machine JSON is authoritative; its exact whitespace and the
+            // source's signed zero survive the adapter and the archive unchanged.
+            let mut source = native.program.clone();
+            source.segments[0].s_start_m = -0.0;
+            let source_json = format!("\n{}\n", serde_json::to_string_pretty(&source).unwrap());
+            let profile_json = format!(" {machine_json}\n");
+            let replay = json!({
+                "machine": "ignored-with-explicit-profile",
+                "machine_json": profile_json,
+                "program_json": source_json,
+                "created": created,
+            });
+            let exported: Value =
+                serde_json::from_str(&dye_export_json(&replay.to_string()).unwrap()).unwrap();
+            let verified =
+                verify_and_export_dye_program_with_receipt(&source, &machine, None, None, None)
+                    .unwrap();
+            assert_eq!(exported["machine"], machine.id);
+            assert_eq!(exported["program_json"], source_json);
+            assert_eq!(exported["cert_json"], verified.cert_json);
+            let mut expected: Vec<(String, Vec<u8>)> = vec![
+                ("dye_program.json".into(), source_json.as_bytes().to_vec()),
+                ("dye_machine.json".into(), profile_json.as_bytes().to_vec()),
+                (
+                    "dye_schedule.csv".into(),
+                    verified.schedule_csv.into_bytes(),
+                ),
+                (
+                    "dye_controller.gcode".into(),
+                    verified.controller_gcode.into_bytes(),
+                ),
+                ("dye_cert.json".into(), verified.cert_json.into_bytes()),
+            ];
+            expected.sort_by(|a, b| a.0.cmp(&b.0));
+            let archive = crate::zip::zip(&expected, created);
+            assert_eq!(exported["archive_base64"], encode_base64(&archive));
+            assert_eq!(exported["archive_sha256"], sha256_hex(&archive));
+            for (name, bytes) in expected {
+                let entry = exported["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry["name"] == name)
+                    .unwrap();
+                assert_eq!(entry["sha256"], sha256_hex(&bytes));
+                assert_eq!(entry["bytes"], bytes.len());
+            }
+        }
+    }
+
+    #[test]
+    fn portable_dye_export_requires_independent_qualification_and_preserves_refusals() {
+        use ftx_pattern::dye::OpticalMeasurementBasis;
+        use ftx_pattern::materials::Evidence;
+
+        let machine = resolve_dye_machine("piezo-cmyk").unwrap();
+        let kit =
+            export_exp4_bleed_swatch_kit(&machine, "synthetic-yarn", "synthetic-material").unwrap();
+        let mut program = kit.program;
+        program.wearer_age_class = WearerAgeClass::Child3To14;
+        program.not_for_garment_wear = false;
+        let mut request = json!({
+            "machine": "piezo-cmyk",
+            "program_json": serde_json::to_string_pretty(&program).unwrap(),
+        });
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::UnqualifiedProcess
+        );
+        let mut qualification = kit.qualification_template;
+        qualification.evidence = Evidence::Measured;
+        qualification.optical_measurement_basis =
+            OpticalMeasurementBasis::SpectrophotometerD65_2Deg;
+        qualification.source.reference = "synthetic:portable-export-test".into();
+        request["qualification_json"] =
+            json!(serde_json::to_string_pretty(&qualification).unwrap());
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        request["material_sha256"] = json!("synthetic-material");
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::MaterialProcessHazard
+        );
+        qualification.washing_off_validated = true;
+        qualification.iso_105_c06_grade = Some(4.5);
+        program.qualification_sha256 = Some(qualification.canonical_sha256().unwrap());
+        let original_qualification = format!(
+            "\n{}\n",
+            serde_json::to_string_pretty(&qualification).unwrap()
+        );
+        request["qualification_json"] = json!(original_qualification);
+        request["program_json"] = json!(serde_json::to_string_pretty(&program).unwrap());
+        let out: Value =
+            serde_json::from_str(&dye_export_json(&request.to_string()).unwrap()).unwrap();
+        let cert: ftx_export::dye::DyeMachineCert =
+            serde_json::from_str(out["cert_json"].as_str().unwrap()).unwrap();
+        cert.verify_integrity().unwrap();
+        assert_eq!(cert.qualification_sha256, program.qualification_sha256);
+        assert_eq!(out["physical_dyeing_validated"], false);
+        let entry = out["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["name"] == "dye_qualification.json")
+            .unwrap();
+        assert_eq!(
+            entry["sha256"],
+            sha256_hex(original_qualification.as_bytes())
+        );
+
+        request["material_sha256"] = json!("different-material");
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        request["material_sha256"] = json!("synthetic-material");
+        qualification.wick_dispersion_mm += 0.5;
+        request["qualification_json"] = json!(serde_json::to_string(&qualification).unwrap());
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+        request["qualification_json"] = json!(original_qualification);
+        request["machine"] = json!("dip-3bath");
+        assert_eq!(
+            dye_export_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+    }
+
+    #[test]
+    fn portable_dye_artifacts_refuse_invalid_sources_and_work_budgets() {
+        let mut request = json!({"machine":"piezo-cmyk", "yarn_id":"synthetic-yarn"});
+        request["material_sha256"] = json!(" ");
+        assert_eq!(
+            dye_swatch_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        request["material_sha256"] = Value::Null;
+        request["machine_json"] = json!("{");
+        assert_eq!(
+            dye_swatch_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        let mut profile = resolve_dye_machine("piezo-cmyk").unwrap();
+        let primary = profile.primaries[0].clone();
+        profile.primaries = (0..=MAX_DYE_PRIMARY_CHANNELS)
+            .map(|i| {
+                let mut p = primary.clone();
+                p.id = format!("channel-{i}");
+                p
+            })
+            .collect();
+        request["machine_json"] = json!(serde_json::to_string(&profile).unwrap());
+        assert_eq!(
+            dye_swatch_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+        let oversized = " ".repeat(MAX_INPUT_BYTES + 1);
+        assert_eq!(
+            dye_swatch_json(&oversized).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+        assert_eq!(
+            dye_export_json(&oversized).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+    }
 
     #[test]
     fn pullover_portable_export_packages_each_piece_and_refuses_unaccepted_seam_ease() {
@@ -1222,6 +1752,34 @@ mod tests {
         );
         assert!(dye_out["controller_export_refusal"].is_null());
 
+        // The downloaded raw JSON must replay through the same native verifier
+        // without JavaScript reserializing sealed floating-point fields.
+        let receipt: DyePlanUncertaintyReceipt =
+            serde_json::from_str(dye_out["uncertainty_receipt_json"].as_str().unwrap()).unwrap();
+        receipt.verify_integrity().unwrap();
+        let mut export_request = json!({
+            "machine": "piezo-cmyk",
+            "program_json": dye_out["program_json"],
+            "uncertainty_receipt_json": dye_out["uncertainty_receipt_json"],
+        });
+        let replay: Value =
+            serde_json::from_str(&dye_export_json(&export_request.to_string()).unwrap()).unwrap();
+        assert_eq!(replay["cert_json"], dye_out["cert_json"]);
+        assert_eq!(
+            replay["uncertainty_receipt_json"],
+            dye_out["uncertainty_receipt_json"]
+        );
+        let mut tampered = receipt;
+        tampered.payload_sha256 = "0".repeat(64);
+        export_request["uncertainty_receipt_json"] =
+            json!(serde_json::to_string(&tampered).unwrap());
+        assert_eq!(
+            dye_export_json(&export_request.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
         // Verify exact browser knit-page.js panel preview & Pareto fields round-trip cleanly.
         let panel_req = json!({
             "machine": "brother-kh930-ayab",
@@ -1440,6 +1998,9 @@ mod tests {
             Some(SWATCH_MATERIAL_PLACEHOLDER)
         );
         assert_eq!(out["cert"]["automated_carriage_control"], false);
+        for field in ["ayab_instructions_text", "ayab_schedule_csv"] {
+            assert!(!out[field].as_str().unwrap().is_empty());
+        }
         let b64 = out["ayab_png_base64"].as_str().unwrap();
         let png = decode_base64(b64);
         assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));

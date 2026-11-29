@@ -2260,6 +2260,14 @@ impl Policy {
                 .and_then(|production| production.parallel.as_ref())
                 .is_some_and(|policy| policy.cost_directed() || policy.feed_directed())
         };
+        let parallel_operator_pool = |options: &crate::sewing::SewOptions| {
+            options
+                .production
+                .as_ref()
+                .and_then(|production| production.parallel.as_ref())
+                .and_then(|parallel| parallel.shared_operator.as_ref())
+                .is_some_and(|operator| operator.uses_operator_pool())
+        };
         if consumers.contains(&Consumer::Sewing) || thread {
             keys.insert("thickness");
         }
@@ -2750,6 +2758,7 @@ impl Policy {
             && (selection.request.completion_deadline_milliseconds.is_some()
                 || parallel_calendars(&selection.request.options)
                 || parallel_allocation_search(&selection.request.options)
+                || parallel_operator_pool(&selection.request.options)
                 || selection
                     .request
                     .options
@@ -2825,6 +2834,7 @@ impl Policy {
                 && row.sewing.value().is_some_and(|plan| {
                     parallel_calendars(&plan.options)
                         || parallel_allocation_search(&plan.options)
+                        || parallel_operator_pool(&plan.options)
                         || plan
                             .options
                             .production
@@ -2853,7 +2863,8 @@ impl Policy {
             // Eligible routes optimize makespan before reporting feed/yarn. Copy windows and explicit
             // cell capacities constrain fixed routes too. These domains qualify every consumed plan,
             // including comparisons that request only feed or thread quantities. Parallel resource
-            // calendars likewise change which complete assignment supplies those quantities.
+            // calendars and eligible operator pools likewise change which complete assignment
+            // supplies those quantities, even under ordinary makespan search without a deadline.
             if let Some(routing) = &production.routing {
                 // The complete routing domain, including unused eligible cells, qualifies unloaded
                 // movement, staging and the assignment search. Never hash only selected resources.
@@ -3059,6 +3070,97 @@ struct Heat<'a> {
     wet_inertial_mass: Option<surface_water::InertialMass>,
 }
 
+fn shared_operator_execution_matches(
+    request: &crate::sewing::production::parallel::Policy,
+    report: &crate::sewing::production::parallel::Report,
+    production_schema: &str,
+    plan_schema: &str,
+) -> bool {
+    let (Some(policy), Some(operator)) = (&request.shared_operator, &report.shared_operator) else {
+        return false;
+    };
+    let pooled = policy.model == "eligible_setup_handling_autonomous_feed/1";
+    let schemas = if pooled {
+        (
+            "ftx-sewing-shared-operator/4",
+            "ftx-sewing-parallel/13",
+            "ftx-sewing-production/28",
+            "ftx-sewing-plan/40",
+        )
+    } else {
+        (
+            "ftx-sewing-shared-operator/3",
+            "ftx-sewing-parallel/12",
+            "ftx-sewing-production/27",
+            "ftx-sewing-plan/39",
+        )
+    };
+    if (
+        operator.schema,
+        report.schema,
+        production_schema,
+        plan_schema,
+    ) != schemas
+        || operator.operator != policy.operator
+        || operator.serial_order_scope != "bounded_joint_operation_order_search/1"
+        || serde_json::to_value(&operator.availability_calendars).ok()
+            != serde_json::to_value(&policy.availability_calendars).ok()
+    {
+        return false;
+    }
+    if !pooled {
+        return policy.model == "exclusive_setup_handling_autonomous_feed/1"
+            && policy.eligible_cells.is_none()
+            && policy.additional_operators.is_empty()
+            && operator.operators.is_empty()
+            && [&operator.baseline, &operator.selected]
+                .iter()
+                .all(|timeline| {
+                    timeline.operator_usage.is_empty()
+                        && timeline.steps.iter().all(|step| step.operator.is_none())
+                });
+    }
+    let names: Vec<_> = std::iter::once(policy.operator.as_str())
+        .chain(
+            policy
+                .additional_operators
+                .iter()
+                .map(|person| person.operator.as_str()),
+        )
+        .collect();
+    (2..=8).contains(&names.len())
+        && operator
+            .operators
+            .iter()
+            .map(String::as_str)
+            .eq(names.iter().copied())
+        && [&operator.baseline, &operator.selected]
+            .iter()
+            .all(|timeline| {
+                timeline
+                    .operator_usage
+                    .iter()
+                    .map(|usage| usage.operator.as_str())
+                    .eq(names.iter().copied())
+                    && timeline
+                        .steps
+                        .iter()
+                        .all(|step| match step.operator.as_deref() {
+                            Some(name) if name == policy.operator => {
+                                policy.eligible_cells.as_ref().map_or_else(
+                                    || policy.cells.contains_key(&step.cell),
+                                    |cells| cells.contains(&step.cell),
+                                )
+                            }
+                            Some(name) => policy.additional_operators.iter().any(|person| {
+                                person.operator == name
+                                    && person.eligible_cells.contains(&step.cell)
+                            }),
+                            None => false,
+                        })
+            })
+}
+
 fn scheduled_sewing_feed(row: &Alternative) -> Option<f64> {
     let plan = row.sewing.value()?;
     let milliseconds = plan.scheduled_feed_milliseconds()?;
@@ -3103,16 +3205,14 @@ fn scheduled_sewing_feed(row: &Alternative) -> Option<f64> {
                         (Some(policy), Some(search)) => {
                             let execution_matches = if request.shared_operator.is_some() {
                                 request.time_basis == "ceil_operation_feed_milliseconds/1"
-                                    && parallel.shared_operator.as_ref().is_some_and(|operator| {
-                                        operator.schema == "ftx-sewing-shared-operator/3"
-                                            && operator.serial_order_scope
-                                                == "bounded_joint_operation_order_search/1"
-                                    })
+                                    && shared_operator_execution_matches(
+                                        request,
+                                        parallel,
+                                        production.schema,
+                                        plan.schema,
+                                    )
                                     && request.shared_workholding.is_some()
                                         == parallel.shared_workholding.is_some()
-                                    && parallel.schema == "ftx-sewing-parallel/12"
-                                    && production.schema == "ftx-sewing-production/27"
-                                    && plan.schema == "ftx-sewing-plan/39"
                                     && search.search_scope
                                         == "shared_operator_bounded_joint_operation_order_search/1"
                             } else if request.availability_calendars.is_some() {
@@ -6197,75 +6297,154 @@ mod sewing_feed_tests {
             })
             .collect();
         options["production"]["parallel"]["shared_operator"]["cells"] = json!(locks);
-        let request: Request = serde_json::from_value(json!({
-            "schema":"ftx-material-study/1","sewing":options,
-            "variants":[{"key":"shared","changes":{"schema":"ftx-material-bindings/1",
-                "default":pattern.raw()["fabric"]["material"]}}]
-        }))
-        .unwrap();
-        let original = request.evaluate(&pattern).unwrap().alternatives.remove(0);
-        let expected = original
-            .sewing
-            .value()
-            .unwrap()
-            .scheduled_feed_milliseconds()
+        for pooled in [false, true] {
+            let mut options = options.clone();
+            if pooled {
+                let people = &mut options["production"]["parallel"]["shared_operator"];
+                people["model"] = json!("eligible_setup_handling_autonomous_feed/1");
+                people["additional_operators"] = json!([{
+                    "operator":"synthetic-second-worker", "eligible_cells":["cell-a","cell-b"],
+                    "available_at_milliseconds":0,"available_until_milliseconds":50000,
+                    "initial_arrival_milliseconds":{"cell-a":0,"cell-b":0},
+                    "transfers":[{"from":"cell-a","to":"cell-b","milliseconds":0},
+                        {"from":"cell-b","to":"cell-a","milliseconds":0}]
+                }]);
+            }
+            let request: Request = serde_json::from_value(json!({
+                "schema":"ftx-material-study/1","sewing":options,
+                "variants":[{"key":"shared","changes":{"schema":"ftx-material-bindings/1",
+                    "default":pattern.raw()["fabric"]["material"]}}]
+            }))
             .unwrap();
-        assert_eq!(scheduled_sewing_feed(&original), Some(expected as f64));
-        for change in 0..12 {
-            let mut row = original.clone();
-            let Outcome::Available { result: plan } = &mut row.sewing else {
-                unreachable!()
-            };
-            let request = plan
-                .options
+            let original = request.evaluate(&pattern).unwrap().alternatives.remove(0);
+            let expected = original
+                .sewing
+                .value()
+                .unwrap()
+                .scheduled_feed_milliseconds()
+                .unwrap();
+            assert_eq!(scheduled_sewing_feed(&original), Some(expected as f64));
+            for change in 0..15 {
+                let mut row = original.clone();
+                let Outcome::Available { result: plan } = &mut row.sewing else {
+                    unreachable!()
+                };
+                let request = plan
+                    .options
+                    .production
+                    .as_mut()
+                    .unwrap()
+                    .parallel
+                    .as_mut()
+                    .unwrap();
+                let production = plan.production.as_mut().unwrap();
+                let report = production.parallel.as_mut().unwrap();
+                match change {
+                    0 => report.shared_operator = None,
+                    1 => request.shared_operator = None,
+                    2 => report.schema = "ftx-sewing-parallel/8",
+                    3 => production.schema = "ftx-sewing-production/23",
+                    4 => plan.schema = "ftx-sewing-plan/35",
+                    5 => {
+                        request.time_basis = "ceil_cell_feed_milliseconds/1".into();
+                        report.time_basis = "ceil_cell_feed_milliseconds/1";
+                    }
+                    6 => {
+                        report.feed_time_search.as_mut().unwrap().search_scope =
+                            "complete_cell_count_assignments/1";
+                    }
+                    7 => report.selected.scheduled_feed_milliseconds += 1,
+                    8 => {
+                        let search = report.feed_time_search.as_mut().unwrap();
+                        search.optimality_proven = !search.optimality_proven;
+                    }
+                    9 => {
+                        request
+                            .feed_time_search
+                            .as_mut()
+                            .unwrap()
+                            .completion_deadline_milliseconds = Some(0);
+                    }
+                    10 => {
+                        report.shared_operator.as_mut().unwrap().serial_order_scope =
+                            "retained_serial_incumbents/1";
+                    }
+                    11 => {
+                        report.shared_operator.as_mut().unwrap().schema =
+                            "ftx-sewing-shared-operator/2";
+                    }
+                    12 => {
+                        report.shared_operator.as_mut().unwrap().operators =
+                            vec!["unqualified-person".into()];
+                    }
+                    13 => {
+                        report.shared_operator.as_mut().unwrap().selected.steps[0].operator =
+                            Some("unqualified-person".into());
+                    }
+                    14 => {
+                        report.shared_operator.as_mut().unwrap().operator =
+                            "unqualified-person".into();
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(
+                    scheduled_sewing_feed(&row).is_none(),
+                    "changed shared feed case {change} admitted (pooled={pooled})"
+                );
+            }
+            // Worker qualifications can select different cell recipes even when only raw feed
+            // or thread is compared. A source-only revision leaves the numeric outputs unchanged.
+            let mut ordinary = request.clone();
+            {
+                let parallel = ordinary
+                    .sewing
+                    .as_mut()
+                    .unwrap()
+                    .production
+                    .as_mut()
+                    .unwrap()
+                    .parallel
+                    .as_mut()
+                    .unwrap();
+                parallel.objective = "minimize_makespan".into();
+                parallel.feed_time_search = None;
+            }
+            let before = ordinary.evaluate(&pattern).unwrap().alternatives.remove(0);
+            ordinary
+                .sewing
+                .as_mut()
+                .unwrap()
                 .production
                 .as_mut()
                 .unwrap()
                 .parallel
                 .as_mut()
+                .unwrap()
+                .shared_operator
+                .as_mut()
+                .unwrap()
+                .source
+                .note
+                .push_str(" Independent qualification revision.");
+            let after = ordinary.evaluate(&pattern).unwrap().alternatives.remove(0);
+            for metric in [Metric::FeedSeconds, Metric::ThreadRequiredLengthM] {
+                let comparison: Policy = serde_json::from_value(json!({
+                    "basis":"nominal",
+                    "objectives":[{"metric":metric,"direction":"minimize"}]
+                }))
                 .unwrap();
-            let production = plan.production.as_mut().unwrap();
-            let report = production.parallel.as_mut().unwrap();
-            match change {
-                0 => report.shared_operator = None,
-                1 => request.shared_operator = None,
-                2 => report.schema = "ftx-sewing-parallel/8",
-                3 => production.schema = "ftx-sewing-production/23",
-                4 => plan.schema = "ftx-sewing-plan/35",
-                5 => {
-                    request.time_basis = "ceil_cell_feed_milliseconds/1".into();
-                    report.time_basis = "ceil_cell_feed_milliseconds/1";
-                }
-                6 => {
-                    report.feed_time_search.as_mut().unwrap().search_scope =
-                        "complete_cell_count_assignments/1";
-                }
-                7 => report.selected.scheduled_feed_milliseconds += 1,
-                8 => {
-                    let search = report.feed_time_search.as_mut().unwrap();
-                    search.optimality_proven = !search.optimality_proven;
-                }
-                9 => {
-                    request
-                        .feed_time_search
-                        .as_mut()
-                        .unwrap()
-                        .completion_deadline_milliseconds = Some(0);
-                }
-                10 => {
-                    report.shared_operator.as_mut().unwrap().serial_order_scope =
-                        "retained_serial_incumbents/1";
-                }
-                11 => {
-                    report.shared_operator.as_mut().unwrap().schema =
-                        "ftx-sewing-shared-operator/2";
-                }
-                _ => unreachable!(),
+                let a = comparison.candidate(&before, None, &Value::Null, &Value::Null);
+                let b = comparison.candidate(&after, None, &Value::Null, &Value::Null);
+                assert!(a.eligible, "{metric:?}: {:?}", a.exclusions);
+                assert!(b.eligible, "{metric:?}: {:?}", b.exclusions);
+                assert_eq!(a.readings[&metric].value, b.readings[&metric].value);
+                assert!(a.input_protocol_sha256.is_some());
+                assert_eq!(
+                    a.input_protocol_sha256 == b.input_protocol_sha256,
+                    !pooled,
+                    "operator qualification identity for {metric:?}, pooled={pooled}"
+                );
             }
-            assert!(
-                scheduled_sewing_feed(&row).is_none(),
-                "changed shared feed case {change} admitted"
-            );
         }
     }
 

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ir::{
     Bed, CableGroup, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA, KnitDoc,
-    KnitPass, LoopKind, ParentRef, StitchNode, YarnRun,
+    KnitPass, LoopKind, ParentRef, SplitDestination, StitchNode, YarnRun,
 };
 use super::profile::{CalibrationSwatchCaps, MachineBackendKind, MachineProfile, WearerAgeClass};
 
@@ -1226,6 +1226,81 @@ pub(crate) struct HalfGaugeRounds<'a> {
     pub(crate) passes: Vec<KnitPass>,
 }
 
+/// Connect new half-gauge edge wales to this branch's established loops. The
+/// source split forms its new loop in place and retains the old parent for the
+/// new edge in the next round. Only the branch's first round may cast on.
+pub(crate) fn connect_half_gauge_increases(
+    stitches: &mut [StitchNode],
+    carrier: &CarrierId,
+    cast_on_course: u32,
+    first_plain_course: u32,
+    last_plain_course: u32,
+) -> Result<usize, Refusal> {
+    let locations: BTreeMap<_, _> = stitches
+        .iter()
+        .enumerate()
+        .map(|(index, node)| ((node.course, node.bed, node.wale), index))
+        .collect();
+    let mut edges: Vec<_> = stitches
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| {
+            node.carrier_ids.as_slice() == std::slice::from_ref(carrier)
+                && node.course != cast_on_course
+                && node.kind == LoopKind::CastOn
+        })
+        .map(|(index, node)| ((node.course, node.wale, node.bed), index))
+        .collect();
+    edges.sort_unstable();
+    for &(_, index) in &edges {
+        let edge = &stitches[index];
+        let (course, bed, wale) = (edge.course, edge.bed, edge.wale);
+        let refusal = || {
+            Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "connected increase for carrier {} at course {course}, wale {wale} requires one established plain half-gauge edge",
+                    carrier.as_str(),
+                ),
+            )
+            .repair("leave one plain round after cast-on or rib and lengthen the shaping interval so each edge grows by at most one logical wale per round")
+        };
+        if course <= first_plain_course || course > last_plain_course {
+            return Err(refusal());
+        }
+        let adjacent: Vec<_> = [wale.checked_sub(2), wale.checked_add(2)]
+            .into_iter()
+            .flatten()
+            .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
+            // Neighboring independently fed tubes can meet across this gap.
+            // Their loops must not become a sleeve or leg increase's parent.
+            .filter(|&candidate| stitches[candidate].carrier_ids == edge.carrier_ids)
+            .collect();
+        if adjacent.len() != 1 {
+            return Err(refusal());
+        }
+        let source_index = adjacent[0];
+        let source = &stitches[source_index];
+        if !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
+            || source.parents.len() != 1
+            || source.split_to.is_some()
+            || source.yarn_id != edge.yarn_id
+        {
+            return Err(refusal());
+        }
+        let retained = source.parents[0];
+        stitches[source_index].kind = LoopKind::Increase;
+        stitches[source_index].split_to = Some(SplitDestination { bed, wale });
+        stitches[index].kind = if bed == Bed::Front {
+            LoopKind::Knit
+        } else {
+            LoopKind::Purl
+        };
+        stitches[index].parents = vec![retained];
+    }
+    Ok(edges.len())
+}
+
 impl HalfGaugeRounds<'_> {
     pub(crate) fn push(
         &mut self,
@@ -1313,11 +1388,13 @@ impl HalfGaugeRounds<'_> {
 
 /// Drafts actual cuff, torso, and sleeve branches and joins their edge loops on both
 /// beds. Sleeve and torso lengths start at different courses so their underarms meet
-/// together. The left sleeve's continuous yarn forms the narrowed yoke and collar.
+/// together. Sleeve widening uses connected splits after one plain round beyond
+/// the cuff; the left sleeve's continuous yarn forms the narrowed yoke and collar.
 ///
 /// # Errors
 /// Refuses insufficient carriers, half-gauge bed width, extreme course counts, or
-/// a shaping step that would exceed the machine hook-stack capacity.
+/// growth beyond one logical wale per edge/round, or a shaping step that would
+/// exceed the machine hook-stack capacity.
 pub fn draft_branched_raglan_pullover(
     spec: &BranchedPulloverSpec,
     gauge: &GaugeSpec,
@@ -1466,6 +1543,14 @@ pub fn draft_branched_raglan_pullover(
     let arm_width = arm_st / 2;
     let body_width = chest_st / 2;
     let full_width = body_width + 2 * arm_width;
+    let sleeve_growth_rounds = sleeve_courses - 1;
+    if arm_width - cuff_st / 2 > 2 * sleeve_growth_rounds as i32 {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "connected sleeve increases exceed one logical wale per edge and round",
+        )
+        .repair("lengthen the plain sleeve or reduce the cuff-to-upper-arm circumference change"));
+    }
     struct Branch<'a> {
         carrier: &'a CarrierId,
         left: i32,
@@ -1483,7 +1568,7 @@ pub fn draft_branched_raglan_pullover(
             initial_width: cuff_st / 2,
             start: lower_rounds - sleeve_rounds,
             rib: spec.cuff_rib_courses,
-            growth: sleeve_courses,
+            growth: sleeve_growth_rounds,
         },
         Branch {
             carrier: &torso.carrier_id,
@@ -1501,7 +1586,7 @@ pub fn draft_branched_raglan_pullover(
             initial_width: cuff_st / 2,
             start: lower_rounds - sleeve_rounds,
             rib: spec.cuff_rib_courses,
-            growth: sleeve_courses,
+            growth: sleeve_growth_rounds,
         },
     ];
     let mut builder = HalfGaugeRounds {
@@ -1519,7 +1604,7 @@ pub fn draft_branched_raglan_pullover(
                 continue;
             }
             let local = course - branch.start;
-            let t = f64::from(local.saturating_sub(branch.rib)) / f64::from(branch.growth);
+            let t = f64::from(local.saturating_sub(branch.rib + 1)) / f64::from(branch.growth);
             let width = branch.initial_width
                 + (f64::from(branch.width - branch.initial_width) * t).round() as i32;
             let left = branch.left + (branch.width - width) / 2;
@@ -1631,6 +1716,16 @@ pub fn draft_branched_raglan_pullover(
         false,
         true,
     )?;
+    let mut split_count = 0;
+    for branch in [&branches[0], &branches[2]] {
+        split_count += connect_half_gauge_increases(
+            &mut builder.stitches,
+            branch.carrier,
+            branch.start,
+            branch.start + branch.rib + 1,
+            lower_rounds,
+        )?;
+    }
     let mut yarn_runs = Vec::new();
     for (index, branch) in branches.iter().enumerate() {
         let yarn_m = builder
@@ -1653,6 +1748,11 @@ pub fn draft_branched_raglan_pullover(
     let mut metadata = BTreeMap::new();
     for (key, value) in [
         ("pathway", "bottom_up_three_tube_raglan".to_string()),
+        (
+            "increase_construction",
+            "connected_split_increases".to_string(),
+        ),
+        ("connected_split_count", split_count.to_string()),
         (
             "boundary_rings",
             "waist_hem,neck,left_wrist_cuff,right_wrist_cuff".to_string(),

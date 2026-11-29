@@ -17,8 +17,20 @@ use serde::{Deserialize, Serialize};
 pub enum KnitSurfaceTopology {
     /// A connected open panel, including a held-centre neckline and separate shoulders.
     Panel,
-    /// A declared, connected torso tube with two uncapped boundary rings.
+    /// A declared, connected torso or sleeve tube with two uncapped boundary rings.
     Tube,
+}
+
+/// Anatomical frame explicitly identified by an admitted drafting pathway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnitSurfacePlacement {
+    /// Existing torso tube or front-hanging panel placement.
+    Torso,
+    /// Source annulus bounded by the left wrist cuff and left armhole.
+    LeftSleeve,
+    /// Source annulus bounded by the right wrist cuff and right armhole.
+    RightSleeve,
 }
 
 /// Logical fabric side, independent of which needle bed temporarily holds a rib loop.
@@ -60,7 +72,9 @@ pub struct KnitSurfaceMesh {
     pub pattern_sha256: String,
     /// Validated physical fabric topology.
     pub topology: KnitSurfaceTopology,
-    /// Anatomical vertical orientation declared by the admitted construction pathway.
+    /// Actual body part selected from the source's named boundary pair.
+    pub placement: KnitSurfacePlacement,
+    /// Whether course growth follows the selected body's frame `up` axis (proximal for a sleeve).
     pub course_growth_upward: bool,
     /// One loop-centre vertex per source node, in deterministic geometric course order.
     pub vertices: Vec<KnitSurfaceVertex>,
@@ -107,8 +121,8 @@ fn unsupported(message: impl Into<String>) -> Refusal {
 /// Builds an intrinsic continuum mesh from admitted parent-loop topology.
 ///
 /// This bounded surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off panels,
-/// same-bed outward edge split increases, and explicitly declared torso tubes. Split cells retain
-/// both original loop identities and require both descendants in the next course. It refuses
+/// same-bed outward edge split increases, and explicitly declared torso and sleeve tubes. Split
+/// cells retain both original loop identities and require both descendants in the next course. It refuses
 /// branched joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
 /// live-loop ownership, and unknown circular layouts. A caller's vertex budget is a refusal bound,
 /// never a silent decimation request.
@@ -127,28 +141,69 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
         ));
     }
     let pathway = doc.metadata.get("pathway").map(String::as_str);
-    let (topology, course_growth_upward) = match pathway {
-        Some("top_down_shaped_torso_tube") => (KnitSurfaceTopology::Tube, false),
+    let (topology, course_growth_upward, placement) = match pathway {
+        Some("top_down_shaped_torso_tube") => (
+            KnitSurfaceTopology::Tube,
+            false,
+            KnitSurfacePlacement::Torso,
+        ),
         Some("autoknit_annular_intrinsic_harmonic") => {
-            if doc.metadata.get("surface_topology").map(String::as_str) != Some("torso_tube") {
-                return Err(unsupported(
-                    "AutoKnit drape requires an explicitly retained annular source topology",
-                ));
-            }
-            let upward = match doc
+            let direction = doc
                 .metadata
                 .get("course_growth_direction")
-                .map(String::as_str)
+                .map(String::as_str);
+            let (upward, placement) = match doc.metadata.get("surface_topology").map(String::as_str)
             {
-                Some("upward") => true,
-                Some("downward") => false,
+                Some("torso_tube") => {
+                    let upward = match direction {
+                        Some("upward") => true,
+                        Some("downward") => false,
+                        _ => {
+                            return Err(unsupported(
+                                "AutoKnit source does not declare a vertically placeable tube orientation",
+                            ));
+                        }
+                    };
+                    (upward, KnitSurfacePlacement::Torso)
+                }
+                Some("left_sleeve_tube" | "right_sleeve_tube") => {
+                    let left = doc.metadata["surface_topology"] == "left_sleeve_tube";
+                    let (cuff, armhole, placement) = if left {
+                        (
+                            "left_wrist_cuff",
+                            "left_armhole",
+                            KnitSurfacePlacement::LeftSleeve,
+                        )
+                    } else {
+                        (
+                            "right_wrist_cuff",
+                            "right_armhole",
+                            KnitSurfacePlacement::RightSleeve,
+                        )
+                    };
+                    let start = doc
+                        .metadata
+                        .get("source_start_boundary")
+                        .map(String::as_str);
+                    let end = doc.metadata.get("source_end_boundary").map(String::as_str);
+                    let upward = match (start, end, direction) {
+                        (Some(a), Some(b), Some("proximal")) if a == cuff && b == armhole => true,
+                        (Some(a), Some(b), Some("distal")) if a == armhole && b == cuff => false,
+                        _ => {
+                            return Err(unsupported(
+                                "AutoKnit sleeve placement requires its exact same-side wrist cuff/armhole pair and matching proximal/distal course growth",
+                            ));
+                        }
+                    };
+                    (upward, placement)
+                }
                 _ => {
                     return Err(unsupported(
-                        "AutoKnit source does not declare a vertically placeable tube orientation",
+                        "AutoKnit drape requires an explicitly retained torso or sleeve annulus",
                     ));
                 }
             };
-            (KnitSurfaceTopology::Tube, upward)
+            (KnitSurfaceTopology::Tube, upward, placement)
         }
         Some("autoknit_idt_harmonic_3d") => {
             return Err(unsupported(
@@ -170,7 +225,11 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                 "tubular beanie requires a head-crown placement surface; torso-tube draping is not its geometry",
             ));
         }
-        _ => (KnitSurfaceTopology::Panel, true),
+        _ => (
+            KnitSurfaceTopology::Panel,
+            true,
+            KnitSurfacePlacement::Torso,
+        ),
     };
     let half_gauge = match doc.metadata.get("tube_structure").map(String::as_str) {
         None => false,
@@ -522,6 +581,7 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
     Ok(KnitSurfaceMesh {
         pattern_sha256: doc.canonical_sha256()?,
         topology,
+        placement,
         course_growth_upward,
         vertices,
         triangles,

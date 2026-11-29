@@ -101,6 +101,21 @@ fn shared_operator(options: &mut Value, work: usize) {
     refresh_operator_locks(options);
 }
 
+fn operator_pool(options: &mut Value) {
+    let policy = &mut options["production"]["parallel"]["shared_operator"];
+    policy["model"] = json!("eligible_setup_handling_autonomous_feed/1");
+    policy["additional_operators"] = json!([{
+        "operator":"synthetic-second", "eligible_cells":["cell-a","cell-b"],
+        "available_at_milliseconds":0,
+        "initial_arrival_milliseconds":{"cell-a":0,"cell-b":0},
+        "transfers":[{"from":"cell-a","to":"cell-b","milliseconds":0},
+            {"from":"cell-b","to":"cell-a","milliseconds":0}]
+    }]);
+    policy["source"]["note"] = json!(
+        "Invented two-person eligibility, exclusive attendance and travel protocol with autonomous feed"
+    );
+}
+
 fn operator_calendars(options: &mut Value, resources: Value) {
     options["production"]["parallel"]["shared_operator"]["availability_calendars"] = json!({
         "model":"nonpreemptive_resource_windows/1", "resources":resources,
@@ -5783,4 +5798,418 @@ fn independent_cell_calendars_prune_interchangeable_copy_starts_for_multi_copy_p
         })
         .collect();
     assert_eq!(replayed, schedule.ordering.selected_order);
+}
+
+#[derive(Clone, Copy)]
+struct PoolWorkerCase {
+    available: u64,
+    until: Option<u64>,
+    eligible: [bool; 2],
+    arrivals: [u64; 2],
+    transfers: [[u64; 2]; 2],
+}
+
+#[derive(Clone, Copy)]
+struct PoolCase {
+    starts: [u64; 2],
+    ends: [Option<u64>; 2],
+    workers: [PoolWorkerCase; 2],
+}
+
+// Exhaust all count assignments and labeled person/cell dispatch words, using only the known
+// one-operation fixture durations. No scheduler phases, bounds, cache, start floor or reports enter.
+fn operator_pool_oracle(copies: usize, case: PoolCase) -> Option<u64> {
+    fn enumerate(
+        case: PoolCase,
+        phases: &[Vec<(u64, u64)>; 2],
+        positions: [usize; 2],
+        ready: [u64; 2],
+        locations: [Option<usize>; 2],
+        free: [u64; 2],
+    ) -> Option<u64> {
+        if (0..2).all(|cell| positions[cell] == phases[cell].len()) {
+            return (0..2)
+                .filter(|&cell| !phases[cell].is_empty())
+                .map(|cell| ready[cell])
+                .max();
+        }
+        let mut best = None;
+        for cell in 0..2 {
+            let Some(&(attended, feed)) = phases[cell].get(positions[cell]) else {
+                continue;
+            };
+            for person in 0..2 {
+                let worker = case.workers[person];
+                if !worker.eligible[cell] {
+                    continue;
+                }
+                let travel = locations[person]
+                    .map_or(worker.arrivals[cell], |from| worker.transfers[from][cell]);
+                let release = (free[person] + travel).max(ready[cell]) + attended;
+                let finish = release + feed;
+                if worker.until.is_some_and(|end| release > end)
+                    || case.ends[cell].is_some_and(|end| finish > end)
+                {
+                    continue;
+                }
+                let mut next = positions;
+                next[cell] += 1;
+                let mut completion = ready;
+                completion[cell] = finish;
+                let mut released = free;
+                released[person] = release;
+                let mut arrived = locations;
+                arrived[person] = Some(cell);
+                if let Some(value) = enumerate(case, phases, next, completion, arrived, released) {
+                    best = Some(best.map_or(value, |old: u64| old.min(value)));
+                }
+            }
+        }
+        best
+    }
+    (0..=copies)
+        .filter_map(|a| {
+            let phases = [a, copies - a].map(|count| {
+                if count == 0 {
+                    return Vec::new();
+                }
+                let mut phases: Vec<_> = (0..count)
+                    .map(|index| (if index == 0 { 1100 } else { 5000 }, 4000))
+                    .collect();
+                phases.push((200, 0));
+                phases
+            });
+            enumerate(
+                case,
+                &phases,
+                [0, 0],
+                case.starts,
+                [None, None],
+                case.workers.map(|worker| worker.available),
+            )
+        })
+        .min()
+}
+
+#[test]
+fn operator_pool_matches_independent_labeled_allocations_travel_eligibility_and_shifts() {
+    let worker = PoolWorkerCase {
+        available: 0,
+        until: None,
+        eligible: [true, true],
+        arrivals: [0, 0],
+        transfers: [[0, 0], [0, 0]],
+    };
+    let base = PoolCase {
+        starts: [0, 0],
+        ends: [None, None],
+        workers: [worker; 2],
+    };
+    for (copies, case) in [
+        (2, base),
+        (3, base),
+        (
+            3,
+            PoolCase {
+                starts: [200, 400],
+                workers: [
+                    PoolWorkerCase {
+                        arrivals: [700, 100],
+                        transfers: [[0, 900], [200, 0]],
+                        ..worker
+                    },
+                    PoolWorkerCase {
+                        available: 500,
+                        arrivals: [100, 800],
+                        transfers: [[0, 200], [700, 0]],
+                        ..worker
+                    },
+                ],
+                ..base
+            },
+        ),
+        (
+            2,
+            PoolCase {
+                workers: [
+                    PoolWorkerCase {
+                        eligible: [true, false],
+                        ..worker
+                    },
+                    PoolWorkerCase {
+                        eligible: [false, true],
+                        available: 300,
+                        ..worker
+                    },
+                ],
+                ends: [Some(5300), Some(5600)],
+                ..base
+            },
+        ),
+        (
+            1,
+            PoolCase {
+                workers: [
+                    PoolWorkerCase {
+                        until: Some(0),
+                        ..worker
+                    },
+                    worker,
+                ],
+                ..base
+            },
+        ),
+        (
+            1,
+            PoolCase {
+                workers: [
+                    worker,
+                    PoolWorkerCase {
+                        available: 50_000,
+                        ..worker
+                    },
+                ],
+                ..base
+            },
+        ),
+        (
+            2,
+            PoolCase {
+                ends: [Some(5299), Some(5299)],
+                ..base
+            },
+        ),
+    ] {
+        let (pattern, mut options) = one_operation(copies);
+        for cell in 0..2 {
+            options["production"]["parallel"]["cells"][cell]["available_at_milliseconds"] =
+                json!(case.starts[cell]);
+            options["production"]["parallel"]["cells"][cell]["available_until_milliseconds"] =
+                json!(case.ends[cell]);
+        }
+        shared_operator(&mut options, 40000);
+        operator_pool(&mut options);
+        for (index, worker) in case.workers.iter().enumerate() {
+            let policy = &mut options["production"]["parallel"]["shared_operator"];
+            let declaration = if index == 0 {
+                policy
+            } else {
+                &mut policy["additional_operators"][0]
+            };
+            declaration["available_at_milliseconds"] = json!(worker.available);
+            declaration["available_until_milliseconds"] = json!(worker.until);
+            declaration["eligible_cells"] = json!(
+                (0..2)
+                    .filter(|&cell| worker.eligible[cell])
+                    .map(|cell| ["cell-a", "cell-b"][cell])
+                    .collect::<Vec<_>>()
+            );
+            declaration["initial_arrival_milliseconds"] = json!(
+                (0..2)
+                    .filter(|&cell| worker.eligible[cell])
+                    .map(|cell| (["cell-a", "cell-b"][cell], worker.arrivals[cell]))
+                    .collect::<BTreeMap<_, _>>()
+            );
+            declaration["transfers"] = if worker.eligible == [true, true] {
+                json!([{"from":"cell-a","to":"cell-b","milliseconds":worker.transfers[0][1]},
+                    {"from":"cell-b","to":"cell-a","milliseconds":worker.transfers[1][0]}])
+            } else {
+                json!([])
+            };
+        }
+        match (operator_pool_oracle(copies, case), build(&pattern, options)) {
+            (Some(exact), Ok(plan)) => {
+                assert_eq!(plan.schema, "ftx-sewing-plan/40");
+                let production = plan.production.as_ref().unwrap();
+                assert_eq!(production.schema, "ftx-sewing-production/28");
+                let parallel = production.parallel.as_ref().unwrap();
+                assert_eq!(parallel.schema, "ftx-sewing-parallel/13");
+                assert_eq!(parallel.selected.makespan_milliseconds, exact);
+                assert!(parallel.lower_bound_makespan_milliseconds <= exact);
+                let labor = parallel.shared_operator.as_ref().unwrap();
+                assert_eq!(labor.schema, "ftx-sewing-shared-operator/4");
+                assert!(labor.search_complete && !labor.budget_exhausted);
+                assert_eq!(labor.selected.operator_usage.len(), 2);
+                assert_eq!(
+                    labor.selected.busy_milliseconds,
+                    labor
+                        .selected
+                        .operator_usage
+                        .iter()
+                        .map(|usage| usage.busy_milliseconds)
+                        .sum::<u64>()
+                );
+                for (index, usage) in labor.selected.operator_usage.iter().enumerate() {
+                    let mut free = case.workers[index].available;
+                    let mut final_release = None;
+                    for step in labor
+                        .selected
+                        .steps
+                        .iter()
+                        .filter(|step| step.operator.as_ref() == Some(&usage.operator))
+                    {
+                        assert!(step.departure_milliseconds >= free);
+                        assert!(case.workers[index].eligible[usize::from(step.cell == "cell-b")]);
+                        free = step.operator_release_milliseconds;
+                        final_release = Some(free);
+                    }
+                    assert_eq!(usage.finish_milliseconds, final_release);
+                    if final_release.is_none() {
+                        assert_eq!(usage.busy_milliseconds + usage.waiting_milliseconds, 0);
+                    }
+                }
+                let replay = build(&pattern, serde_json::to_value(&plan.options).unwrap()).unwrap();
+                assert_eq!(
+                    serde_json::to_value(&plan).unwrap(),
+                    serde_json::to_value(replay).unwrap()
+                );
+            }
+            (None, Err(_)) => {}
+            (expected, actual) => panic!("expected {expected:?}, got {actual:?}"),
+        }
+    }
+}
+
+#[test]
+fn operator_pool_preserves_shared_fixture_chronology_and_final_unloads() {
+    for (capacity, exact) in [(1, 10400), (2, 5300)] {
+        let (pattern, mut options) = one_operation(2);
+        shared_fixtures(&mut options, capacity);
+        operator_pool(&mut options);
+        let plan = build(&pattern, options).unwrap();
+        let parallel = plan.production.as_ref().unwrap().parallel.as_ref().unwrap();
+        assert_eq!(parallel.selected.makespan_milliseconds, exact);
+        let labor = parallel.shared_operator.as_ref().unwrap();
+        assert!(labor.search_complete);
+        assert!(
+            labor
+                .selected
+                .steps
+                .windows(2)
+                .all(|steps| steps[0].handling_start_milliseconds
+                    <= steps[1].handling_start_milliseconds)
+        );
+        let pools = parallel.shared_workholding.as_ref().unwrap();
+        assert_eq!(pools.selected.peak_occupancy["common-jigs"], capacity);
+        assert_eq!(pools.selected.final_occupancy["common-jigs"], 0);
+        let mut holds: Vec<_> = pools.selected.holds.iter().collect();
+        holds.sort_by_key(|hold| hold.acquired_at_milliseconds);
+        if capacity == 1 {
+            assert!(holds[1].acquired_at_milliseconds >= holds[0].released_at_milliseconds);
+        } else {
+            assert!(holds[1].acquired_at_milliseconds < holds[0].released_at_milliseconds);
+        }
+        assert_eq!(
+            labor
+                .selected
+                .steps
+                .iter()
+                .filter(|step| step.operation.is_none())
+                .count(),
+            2
+        );
+        let replay = build(&pattern, serde_json::to_value(&plan.options).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&plan).unwrap(),
+            serde_json::to_value(replay).unwrap()
+        );
+    }
+}
+
+#[test]
+fn operator_pool_retains_a_complete_bounded_seed_and_legacy_shapes() {
+    let (pattern, mut options) = one_operation(2);
+    shared_operator(&mut options, 3);
+    let legacy = build(&pattern, options.clone()).unwrap();
+    let legacy_json = serde_json::to_value(&legacy).unwrap();
+    let old = &legacy_json["production"]["parallel"]["shared_operator"];
+    assert!(old.get("operators").is_none());
+    assert!(old["selected"].get("operator_usage").is_none());
+    assert!(old["selected"]["steps"][0].get("operator").is_none());
+    operator_pool(&mut options);
+    let plan = build(&pattern, options).unwrap();
+    let parallel = plan.production.as_ref().unwrap().parallel.as_ref().unwrap();
+    assert_eq!(parallel.selected.makespan_milliseconds, 14300);
+    assert!(!parallel.optimality_proven);
+    let labor = parallel.shared_operator.as_ref().unwrap();
+    assert!(labor.budget_exhausted && !labor.search_complete);
+    assert_eq!(labor.search_nodes, 3);
+    assert_eq!(labor.selected.steps.len(), 3);
+    assert!(labor.selected.steps.last().unwrap().operation.is_none());
+    assert_eq!(labor.selected.operator_usage[1].finish_milliseconds, None);
+}
+
+#[test]
+fn operator_pool_refuses_unknown_eligibility_travel_identity_calendars_and_stale_sources() {
+    let (pattern, mut original) = one_operation(2);
+    shared_operator(&mut original, 40000);
+    operator_pool(&mut original);
+    for mutation in [
+        "legacy",
+        "empty",
+        "duplicate",
+        "cell_identity",
+        "unknown_cell",
+        "duplicate_cell",
+        "unknown_arrival",
+        "missing_arrival",
+        "missing_transfer",
+        "unknown_transfer",
+        "shift",
+        "consent",
+        "stale",
+        "uncovered",
+        "calendar",
+    ] {
+        let mut wrong = original.clone();
+        let policy = &mut wrong["production"]["parallel"]["shared_operator"];
+        match mutation {
+            "legacy" => policy["model"] = json!("exclusive_setup_handling_autonomous_feed/1"),
+            "empty" => policy["additional_operators"] = json!([]),
+            "duplicate" => {
+                policy["additional_operators"][0]["operator"] = policy["operator"].clone()
+            }
+            "cell_identity" => policy["additional_operators"][0]["operator"] = json!("cell-a"),
+            "unknown_cell" => {
+                policy["additional_operators"][0]["eligible_cells"] = json!(["unknown"])
+            }
+            "duplicate_cell" => {
+                policy["additional_operators"][0]["eligible_cells"] = json!(["cell-a", "cell-a"])
+            }
+            "unknown_arrival" => {
+                policy["additional_operators"][0]["initial_arrival_milliseconds"]["unknown"] =
+                    json!(0)
+            }
+            "missing_arrival" => {
+                policy["additional_operators"][0]["initial_arrival_milliseconds"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cell-b");
+            }
+            "missing_transfer" => policy["additional_operators"][0]["transfers"] = json!([]),
+            "unknown_transfer" => {
+                policy["additional_operators"][0]["transfers"][0]["to"] = json!("unknown")
+            }
+            "shift" => {
+                policy["additional_operators"][0]["available_at_milliseconds"] = json!(200);
+                policy["additional_operators"][0]["available_until_milliseconds"] = json!(199);
+            }
+            "consent" => policy["allow_estimates"] = json!(false),
+            "stale" => policy["cells"]["cell-b"] = json!("0".repeat(64)),
+            "uncovered" => {
+                policy["eligible_cells"] = json!(["cell-a"]);
+                policy["initial_arrival_milliseconds"] = json!({"cell-a":0});
+                policy["transfers"] = json!([]);
+                policy["additional_operators"][0]["eligible_cells"] = json!(["cell-a"]);
+                policy["additional_operators"][0]["initial_arrival_milliseconds"] =
+                    json!({"cell-a":0});
+                policy["additional_operators"][0]["transfers"] = json!([]);
+            }
+            "calendar" => {
+                operator_calendars(&mut wrong, json!({"unknown-worker":windows(&[[0,10000]])}))
+            }
+            _ => unreachable!(),
+        }
+        assert!(build(&pattern, wrong).is_err(), "admitted {mutation}");
+    }
 }

@@ -387,6 +387,12 @@ fn evaluate_in_calendar(
     Ok(Report {
         schema: if parallel
             .as_ref()
+            .and_then(|parallel| parallel.shared_operator.as_ref())
+            .is_some_and(|operator| !operator.operators.is_empty())
+        {
+            "ftx-sewing-production/28"
+        } else if parallel
+            .as_ref()
             .is_some_and(|parallel| parallel.shared_operator.is_some())
         {
             "ftx-sewing-production/27"

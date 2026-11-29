@@ -5,7 +5,7 @@ use ftx_drape::material::resolve;
 use ftx_drape::motion::{MotionOptions, advance_body};
 use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeRun, drape};
 use ftx_drape::scene::PartFrames;
-use ftx_drape::{Body, PartFrame, TimeIntegrator};
+use ftx_drape::{Body, PartFrame, Solver, TimeIntegrator};
 use ftx_pattern::Pattern;
 use ftx_pattern::material_bending::NORMAL_MODEL;
 use ftx_pattern::material_catalog::Selection;
@@ -17,6 +17,57 @@ fn selection() -> Selection {
         "../../../tests/fixtures/materials/synthetic-coupled-knit.json"
     ))
     .unwrap()
+}
+
+fn wet_selection() -> Selection {
+    let mut selected = selection();
+    let record = selected.record.as_mut().unwrap();
+    record.structure.insert(
+        "mechanical_mass_model".into(),
+        ftx_pattern::material_mass::RETAINED_LIQUID_MODEL.into(),
+    );
+    let conditions = std::collections::BTreeMap::from([
+        ("specimen".into(), "synthetic-knit-coupon".into()),
+        ("specimen_id".into(), "synthetic-knit-coupon".into()),
+        ("conditioning".into(), "synthetic closed wet state".into()),
+        ("retained_liquid_kg_m2".into(), "0.1".into()),
+    ]);
+    for quantity in record.properties.values_mut() {
+        quantity.conditions = conditions.clone();
+    }
+    let response = record.knit_response.as_mut().unwrap();
+    response.membrane.conditions = conditions.clone();
+    response.bending.as_mut().unwrap().conditions = conditions.clone();
+    response.hysteresis.as_mut().unwrap().conditions = conditions;
+    let dry = record.properties.get_mut("areal_density").unwrap();
+    dry.conditions.insert(
+        "reference_area_basis".into(),
+        "dry_textile_reference_area".into(),
+    );
+    dry.conditions.insert(
+        "mass_basis".into(),
+        "dry_textile_excluding_retained_liquid".into(),
+    );
+    dry.bounds = Some([0.19, 0.21]);
+    let mut liquid = dry.clone();
+    liquid.value = 0.1;
+    liquid.bounds = Some([0.09, 0.11]);
+    liquid.method = "Independent synthetic retained liquid; no measured wet-knit claim".into();
+    liquid
+        .conditions
+        .insert("mass_basis".into(), "additional_retained_liquid".into());
+    liquid.conditions.insert(
+        "retention_basis".into(),
+        "closed_co_moving_no_exchange".into(),
+    );
+    liquid.conditions.insert(
+        "qualification".into(),
+        "Synthetic fixed co-moving liquid retained on reference area".into(),
+    );
+    record
+        .properties
+        .insert("retained_liquid_areal_density".into(), liquid);
+    selected
 }
 
 fn lining() -> Selection {
@@ -106,6 +157,10 @@ fn pattern() -> Pattern {
 }
 
 fn sewn_run() -> DrapeRun {
+    sewn_pattern_run(pattern())
+}
+
+fn sewn_pattern_run(pattern: Pattern) -> DrapeRun {
     let surface = Body::new(
         vec![
             Vec3::new(-1.0, -1.0, -1.0),
@@ -124,7 +179,7 @@ fn sewn_run() -> DrapeRun {
         arm_pose: None,
     };
     drape(
-        &pattern(),
+        &pattern,
         &json!({}),
         &body,
         &DrapeOptions {
@@ -137,6 +192,128 @@ fn sewn_run() -> DrapeRun {
         |_| {},
     )
     .unwrap()
+}
+
+#[test]
+fn fixed_liquid_knit_mass_follows_sewn_ownership_gravity_inertia_and_motion() {
+    let dry = sewn_run();
+    let mut input = pattern().raw().clone();
+    input["fabric"]["material"] = json!(wet_selection());
+    let wet = sewn_pattern_run(Pattern::new(input));
+    assert_eq!(dry.scene.mesh.faces, wet.scene.mesh.faces);
+    assert_eq!(dry.scene.weld, wet.scene.weld);
+    let mut expected = dry.scene.solver.model.mass.clone();
+    for (element, &owner) in wet
+        .scene
+        .solver
+        .model
+        .membranes
+        .iter()
+        .zip(&wet.scene.triangle_owner)
+    {
+        if wet.scene.mesh.instances[owner] == "front" {
+            for vertex in element.v {
+                expected[vertex] += 0.1 * element.area / 3.0;
+            }
+        }
+    }
+    for (&actual, expected) in wet.scene.solver.model.mass.iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-17);
+    }
+    let material = wet.report["material"]["records"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|record| record.get("retained_liquid_mass").is_some())
+        .unwrap();
+    let mass = &material["retained_liquid_mass"]["mass"];
+    assert_eq!(mass["dry_textile_kg_m2"], 0.2);
+    assert_eq!(mass["retained_liquid_kg_m2"], 0.1);
+    assert_eq!(mass["reported_total_bounds_kg_m2"], json!([0.28, 0.32]));
+    assert!(material.get("knit_response").is_some());
+
+    // Identical geometry and law isolate weight from stiffness and history. Internal forces
+    // are the same, so the support-reaction change is exactly the added nodal liquid weight.
+    let positions = dry.scene.solver.x.clone();
+    let fixed = vec![[true; 3]; positions.len()];
+    let gravity = Vec3::new(0.0, 0.0, -9.81);
+    let dry_static = Solver::new(dry.scene.solver.model, positions.clone(), &fixed, gravity);
+    let wet_static = Solver::new(
+        wet.scene.solver.model.clone(),
+        positions.clone(),
+        &fixed,
+        gravity,
+    );
+    for (vertex, (a, b)) in dry_static
+        .nodal_reactions()
+        .iter()
+        .zip(wet_static.nodal_reactions())
+        .enumerate()
+    {
+        let delta = (wet_static.model.mass[vertex] - dry_static.model.mass[vertex]) * 9.81;
+        assert!((b.z - a.z - delta).abs() < 1e-12);
+    }
+    let mut disturbed = positions;
+    disturbed[0].z += 0.0002;
+    let mut fixed = fixed;
+    fixed[0][2] = false;
+    let mut dynamic = Solver::new(wet_static.model, disturbed.clone(), &fixed, Vec3::ZERO);
+    dynamic.tol = 1e-10;
+    dynamic.step(0.001).unwrap();
+    let inertia = dynamic.model.mass[0] * (dynamic.x[0].z - disturbed[0].z) / 1e-6;
+    assert!((dynamic.checked_elastic_forces().unwrap()[0].z - inertia).abs() < 1e-7);
+
+    let mut moving = wet.scene.solver;
+    let mass = moving.model.mass.clone();
+    let before = moving.knit_hysteresis_report().unwrap().unwrap();
+    let target = moving.contact.as_ref().unwrap().body.vertices.clone();
+    let motion = advance_body(
+        &mut moving,
+        &target,
+        0.0002,
+        MotionOptions {
+            max_step_s: 0.0001,
+            ..MotionOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(moving.model.mass, mass);
+    assert_eq!(
+        moving.knit_hysteresis_report().unwrap().unwrap()["accepted_steps"],
+        before["accepted_steps"].as_u64().unwrap() + motion.samples.len() as u64
+    );
+}
+
+#[test]
+fn fixed_liquid_knit_refuses_stale_constitutive_and_contact_sources() {
+    let resolve_selected = |selection| {
+        resolve(
+            &Pattern::new(json!({"fabric":{"material":selection}})),
+            &DrapeOptions::default(),
+        )
+    };
+    let wet = wet_selection();
+    assert!(resolve_selected(wet.clone()).is_ok());
+    for component in ["membrane", "bending", "hysteresis", "friction_skin"] {
+        let mut stale = wet.clone();
+        let record = stale.record.as_mut().unwrap();
+        let response = record.knit_response.as_mut().unwrap();
+        let conditions = match component {
+            "membrane" => &mut response.membrane.conditions,
+            "bending" => &mut response.bending.as_mut().unwrap().conditions,
+            "hysteresis" => &mut response.hysteresis.as_mut().unwrap().conditions,
+            _ => &mut record.properties.get_mut(component).unwrap().conditions,
+        };
+        conditions.insert("retained_liquid_kg_m2".into(), "0".into());
+        let refusal = resolve_selected(stale).err().unwrap();
+        assert!(
+            refusal.message.contains("wet mechanics"),
+            "{component}: {refusal:?}"
+        );
+    }
+    let mut denied = wet;
+    denied.allow_estimates = false;
+    assert!(resolve_selected(denied).is_err());
 }
 
 #[test]

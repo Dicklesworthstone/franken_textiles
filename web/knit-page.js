@@ -238,6 +238,12 @@ function renderSwatch(res) {
   if (typeof res.pattern_json !== "string") {
     throw new Error("This engine omitted the saved pattern. Rebuild and reload the current WASM bundle.");
   }
+  if (res.ayab_png_base64 && (!res.ayab_checklist ||
+      res.ayab_checklist.automated_needle_selection !== false ||
+      typeof res.ayab_instructions_text !== "string" || !res.ayab_instructions_text.trim() ||
+      typeof res.ayab_schedule_csv !== "string" || !res.ayab_schedule_csv.trim())) {
+    throw new Error("The AYAB export is missing its operator instructions or pass schedule. Update the knitting engine and generate the swatch again.");
+  }
   renderSvg(svgBox, res.chart_svg);
   makeDownload(dl, "swatch.knit.json", res.pattern_json, "application/json");
   makeDownload(dl, "swatch.k", res.knitout_text, "text/plain");
@@ -254,6 +260,12 @@ function renderSwatch(res) {
   if (res.ayab_checklist) {
     makeDownload(dl, "ayab_session_checklist.json", JSON.stringify(res.ayab_checklist, null, 2), "application/json");
   }
+  if (res.ayab_instructions_text) {
+    makeDownload(dl, "ayab_instructions.txt", res.ayab_instructions_text, "text/plain");
+  }
+  if (res.ayab_schedule_csv) {
+    makeDownload(dl, "ayab_schedule.csv", res.ayab_schedule_csv, "text/csv");
+  }
   if (res.vendor_handoff_manifest) {
     makeDownload(dl, "vendor_handoff_manifest.json", JSON.stringify(res.vendor_handoff_manifest, null, 2), "application/json");
   }
@@ -263,7 +275,8 @@ function renderSwatch(res) {
 
   const conversionNotice = res.backend_export_refusal
     ? `Machine conversion required [${res.backend_export_refusal.code}]: ${res.backend_export_refusal.message}\n${(res.backend_export_refusal.repairs || []).join("\n")}\n\n`
-    : res.kc_text ? "KCode pass and needle read-back verified; physical machine qualification remains required.\n\n" : "";
+    : res.kc_text ? "KCode pass and needle read-back verified; physical machine qualification remains required.\n\n"
+    : res.ayab_checklist ? "Manual Brother knitting: use the operator instructions and pass schedule. The PNG is a source reference; automated needle selection is disabled.\n\n" : "";
   pre.textContent =
     conversionNotice +
     `=== Certificate (hardware_execution_authorized=${res.cert.hardware_execution_authorized}) ===\n` +

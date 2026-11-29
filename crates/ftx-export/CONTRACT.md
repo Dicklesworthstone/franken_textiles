@@ -540,6 +540,26 @@ exercise this model. Source timing does not establish safe physical autonomy or 
 Tests: exhaustive and bounded `sewing_parallel`, native/portable `sewing_production_workflow`.
 Declared windows do not imply calendar reservations, shared labor, preemption or physical execution.
 
+**Eligible autonomous-feed operator pools** (`ftx-pb2`). The opt-in
+`eligible_setup_handling_autonomous_feed/1` model extends the same dispatcher to two through eight
+qualified people. The primary person retains the original fields; optional `eligible_cells` limits
+their domain, and `additional_operators` supplies each other person's explicit domain, arrival,
+directed travel and shift. One complete source protocol and all cell locks qualify the actual pool,
+including each eligible person's use of that cell's handling/setup durations; no worker-specific
+productivity factors are inferred.
+Every operation and final unloading chooses one eligible worker, whose travel, destination waiting,
+handling and setup occupy only that person's clock. Machine feed remains independently autonomous.
+Shared fixtures advance in chronological handling-start order, including simultaneous acquisitions;
+per-person clocks and locations remain part of continuation identity. Independent attendance bounds
+relax eligibility and calendars, never multiplying one person's available time. Idle late-shift workers
+do not inflate completion. Plan `/40`, production `/28`, parallel `/13` and operator `/4` retain all
+chosen identities and per-person time totals. Actual stitch, purchase, native/portable study and
+workbench consumers use the selected schedule. The original one-person protocol rejects pool fields
+and preserves its omitted-field serialization. Tests: independent enumeration and source/calendar/
+fixture/budget controls in `sewing_parallel`, complete two-command/portable replay in
+`sewing_production_workflow`, feed comparison admission and workbench result views. Numerical
+schedules do not establish physical process qualification or permission to operate machinery.
+
 **Shared-operator resource calendars** (`ftx-pb2.2`). Optional
 `production.parallel.shared_operator.availability_calendars` reuses the routed calendar authority's
 source-qualified `nonpreemptive_resource_windows/1`. Whole worker travel/wait/attendance intervals
@@ -1413,7 +1433,31 @@ selected material, and have no unresolved gating flags; the certificate binds th
 Representable Kniterate programs include `program.kc` and `kcode_verification.json`; a specific
 unsupported conversion is retained as `backend_export_refusal.json` alongside review artifacts.
 AYAB refuses multiple operations mapped to one course/wale pixel rather
-than losing a bed. Proprietary targets retain their vendor handoff manifests. CLI output directories
+than losing a bed. Its single-bed stockinette export now requires the complete compiled bundle,
+compares its program/profile/certificate identity and every source formation's ordered parents,
+direction, centered needle, carrier and exact cam dial, and reruns the VM. Brother compilation
+binds the source digest into the sealed program header: only stitch storage is sorted by stable ID;
+execution-pass order, yarn, gauge, material metadata and every other source field remain bound.
+Export refuses changed or unbound sources even when their needle operations look identical. The deliberate
+checklist schema `ftx-ayab-checklist/2` retains the original fields and adds source/program digests,
+absolute needle bounds, pass controls and ordered stops with completed-pass and source-op indices.
+Signed source wales map to the same zero-based physical needles as the compiler; printable
+instructions also give Brother L/R labels. Every original operator pause stays in order, including
+terminal secure-loop stops. Manual cast-on, cam changes, feeder-A/source-carrier mapping and
+manual bind-off before unthreading are explicit. Passes that leave occupied needles held refuse:
+normal stockinette settings cannot replace a verified model-specific holding-cam schedule.
+
+`ayab_instructions.txt` and `ayab_schedule.csv` accompany the JSON and PNG in saved-document
+bundles. The CSV has a documented header and separate pass/stop records; all cells are quoted and
+embedded quotes escaped. It is generated in linear schedule order. The PNG remains a source
+carrier-color reference for this normal-stockinette workflow; `automated_needle_selection` is
+false. AYAB's patterned-selection counter runs one pass ahead of completed fabric, so the guide
+does not invent a preselection pass or treat the image counter as completed source courses.
+Tuck/slip/Fair-Isle selection, split/transfer/ribber/circular work, held-needle passes, mixed
+cam/yarn/carrier settings within a pass, and multiple directional passes per course require their
+own supported schedules and refuse. Existing normal stockinette swatches now retain their actual
+cam-zone transitions and manual finishing. These artifacts supply operator controls, not hardware
+or garment-fit qualification. Proprietary targets retain their vendor handoff manifests. CLI output directories
 must be new; portable ZIP files contain the same artifact bytes. Browser inputs carry original JSON
 text through the JavaScript boundary to preserve numeric and sealed-receipt integrity. Software
 verification and downloadable archives never imply machine execution permission or physical fit.
