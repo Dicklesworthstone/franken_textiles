@@ -4,6 +4,12 @@
 `wrist` into a complete three-branch pullover stitch graph. The existing branched drafter forms
 the body and both sleeves, joins them at the underarm, and reduces the joined yoke to the neck.
 The same graph then passes through the ordinary knitting compiler, VM and export gates.
+Sleeve widening uses connected split increases: an established sleeve loop is
+retained at the new edge and knitted on the following round. Only the initial cuff
+and body courses cast on independent loops. One plain round after the cuff provides
+the first split source, while the requested sleeve length and terminal width remain
+unchanged. A sleeve that needs more than one new logical wale per edge and round
+refuses with a request to lengthen its shaping interval or reduce its widening.
 An explicit `"garment":"beanie"` selects a ribbed tubular hat from the canonical `head`
 measurement. Omission selects the original pullover format; `"garment":"pullover"` is equivalent.
 Both families retain original source documents and use the same native and portable entry points.

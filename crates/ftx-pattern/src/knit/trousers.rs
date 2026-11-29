@@ -10,10 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::BodyMeasure;
 
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
-use super::draft::HalfGaugeRounds;
+use super::draft::{HalfGaugeRounds, connect_half_gauge_increases};
 use super::{
-    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, LoopKind, MachineProfile, SplitDestination,
-    WearerAgeClass, YarnRun,
+    Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineProfile, WearerAgeClass, YarnRun,
 };
 
 /// The exact body definitions consumed; garment rise and leg length remain authored.
@@ -185,69 +184,6 @@ fn narrowed_parents(
         }
     }
     Ok(parents)
-}
-
-/// Replace only leg-edge provisional cast-ons with real connected split increases.
-/// Half-gauge plain rounds leave the aligned opposite hook empty; rib rounds do not.
-fn connect_leg_increases(
-    doc: &mut KnitDoc,
-    rib_courses: u32,
-    leg_courses: u32,
-) -> Result<usize, Refusal> {
-    let locations: BTreeMap<_, _> = doc
-        .stitches
-        .iter()
-        .enumerate()
-        .map(|(index, node)| ((node.course, node.bed, node.wale), index))
-        .collect();
-    let mut edges: Vec<_> = doc
-        .stitches
-        .iter()
-        .enumerate()
-        .filter(|(_, node)| node.course > 0 && node.kind == LoopKind::CastOn)
-        .map(|(index, node)| ((node.course, node.wale), index))
-        .collect();
-    edges.sort_unstable();
-    for &(_, index) in &edges {
-        let edge = &doc.stitches[index];
-        let (course, bed, wale) = (edge.course, edge.bed, edge.wale);
-        let adjacent: Vec<_> = [wale.checked_sub(2), wale.checked_add(2)]
-            .into_iter()
-            .flatten()
-            .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
-            // The inner edges can become adjacent to the other independently
-            // carried leg. Only this leg's established edge may supply its split.
-            .filter(|&candidate| doc.stitches[candidate].carrier_ids == edge.carrier_ids)
-            .collect();
-        let refusal = || {
-            machine(format!(
-                "connected leg increase at course {course}, wale {wale} requires one established plain half-gauge edge"
-            ))
-            .repair("leave one plain round after cuff rib and lengthen the leg so each edge grows by at most one logical wale per round")
-        };
-        if course > leg_courses || course <= rib_courses.saturating_add(1) || adjacent.len() != 1 {
-            return Err(refusal());
-        }
-        let source_index = adjacent[0];
-        let source = &doc.stitches[source_index];
-        if !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
-            || source.parents.len() != 1
-            || source.split_to.is_some()
-            || source.carrier_ids != edge.carrier_ids
-        {
-            return Err(refusal());
-        }
-        let retained = source.parents[0];
-        doc.stitches[source_index].kind = LoopKind::Increase;
-        doc.stitches[source_index].split_to = Some(SplitDestination { bed, wale });
-        doc.stitches[index].kind = if bed == Bed::Front {
-            LoopKind::Knit
-        } else {
-            LoopKind::Purl
-        };
-        doc.stitches[index].parents = vec![retained];
-    }
-    Ok(edges.len())
 }
 
 /// Draft two connected cuff-to-thigh tubes and merge their inner edges on both beds.
@@ -593,6 +529,16 @@ pub fn draft_branched_trousers(
     ] {
         metadata.insert(key.to_string(), (actual - requested).to_string());
     }
+    let mut split_count = 0;
+    for carrier in [&spec.left_leg_carrier, &spec.right_leg_carrier] {
+        split_count += connect_half_gauge_increases(
+            &mut builder.stitches,
+            carrier,
+            0,
+            first_plain,
+            leg_courses,
+        )?;
+    }
     let mut doc = KnitDoc {
         schema: KNIT_SCHEMA.to_string(),
         name: spec.name.clone(),
@@ -606,7 +552,6 @@ pub fn draft_branched_trousers(
         has_hood_or_neck_drawstring: false,
         metadata,
     };
-    let split_count = connect_leg_increases(&mut doc, spec.cuff_rib_courses, leg_courses)?;
     doc.metadata.insert(
         "increase_construction".into(),
         "connected_split_increases".into(),
@@ -771,8 +716,8 @@ mod tests {
 
     use crate::Measurements;
     use crate::knit::{
-        BodyKnitInput, KnitSwatchQualification, KnitoutOp, KnitoutProgram, Needle,
-        compile_knit_doc, parse_knitout,
+        BodyKnitInput, KnitSwatchQualification, KnitoutOp, KnitoutProgram, LoopKind, Needle,
+        SplitDestination, compile_knit_doc, parse_knitout,
     };
     use crate::materials::{Evidence, Source};
     use serde_json::json;
