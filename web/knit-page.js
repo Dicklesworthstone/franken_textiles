@@ -733,6 +733,21 @@ function renderDye(res, targetPixels, targetW, targetH, targetMeta) {
       (typeof res.cert_json !== "string" || !res.cert_json.trim())) {
     throw new Error("This engine omitted the Rust-generated dye certificate JSON. Rebuild and reload the current WASM bundle.");
   }
+  if (targetMeta?.expectedTransportTag && res.stage1_transport_model !== targetMeta.expectedTransportTag) {
+    throw new Error(
+      `The engine returned Stage-1 transport '${res.stage1_transport_model || "missing"}' instead of requested '${targetMeta.expectedTransportTag}'. Rebuild and reload the current WASM bundle.`,
+    );
+  }
+  if (!Array.isArray(res.grid) || res.grid.length !== 2 ||
+      !Number.isInteger(res.grid[0]) || res.grid[0] <= 0 ||
+      !Number.isInteger(res.grid[1]) || res.grid[1] <= 0 ||
+      !Array.isArray(res.predicted_stitch_srgb) ||
+      res.predicted_stitch_srgb.length !== res.grid[0] * res.grid[1] ||
+      !Number.isFinite(res.delta_e00_p50) ||
+      !Number.isFinite(res.delta_e00_p95) ||
+      !Number.isFinite(res.gamut_floor_delta_e00)) {
+    throw new Error("The engine returned incomplete dye optimizer metrics or stitch predictions.");
+  }
   const out = document.getElementById("dyeOut");
   const [courses, wales] = res.grid;
   const receipt = res.uncertainty_receipt;
@@ -1596,6 +1611,7 @@ runDyeBtn.addEventListener("click", () => {
   let driftSigma;
   let wickMm;
   let transportModel;
+  let expectedTransportTag;
   let preset;
   let isCircular;
   let regime;
@@ -1616,8 +1632,10 @@ runDyeBtn.addEventListener("click", () => {
     const transportChoice = document.getElementById("dyeTransportModel").value || "gaussian_capillary";
     if (transportChoice === "gaussian_capillary") {
       transportModel = { model: "gaussian_capillary" };
+      expectedTransportTag = "gaussian_capillary_surrogate";
     } else if (transportChoice === "porous_yarn_pde") {
       transportModel = { model: "porous_yarn_pde", n_steps: 6, total_time_s: 1.0 };
+      expectedTransportTag = "lifted_fs_transport_porous_pde";
     } else {
       throw new Error("Choose a supported Stage-1 transport model.");
     }
@@ -1666,7 +1684,14 @@ runDyeBtn.addEventListener("click", () => {
     transport_model: transportModel,
   };
   if (!machineFile && !knitoutFile) {
-    targetByRequest.set(request, { pixels, w: wales, h: courses, machinePreset, customMachineJson: null });
+    targetByRequest.set(request, {
+      pixels,
+      w: wales,
+      h: courses,
+      machinePreset,
+      customMachineJson: null,
+      expectedTransportTag,
+    });
     statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
     worker.postMessage({ type: "dye", request, payload: basePayload });
     return;
@@ -1688,7 +1713,14 @@ runDyeBtn.addEventListener("click", () => {
       if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
         throw new Error("The encoded dye optimization request exceeds the 4 MiB budget.");
       }
-      targetByRequest.set(request, { pixels, w: wales, h: courses, machinePreset, customMachineJson });
+      targetByRequest.set(request, {
+        pixels,
+        w: wales,
+        h: courses,
+        machinePreset,
+        customMachineJson,
+        expectedTransportTag,
+      });
       statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
       worker.postMessage({ type: "dye", request, payload });
     } catch (err) {

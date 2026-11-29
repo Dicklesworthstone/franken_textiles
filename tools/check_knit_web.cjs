@@ -297,7 +297,7 @@ workerInstance.onmessage({
     kind: "dye",
     request: req2.request,
     result: {
-      stage1_transport_model: "gaussian_capillary",
+      stage1_transport_model: "gaussian_capillary_surrogate",
       grid: [4, 4],
       delta_e00_p50: 1.2,
       delta_e00_p95: 2.3,
@@ -327,7 +327,7 @@ workerInstance.onmessage({
   },
 });
 assert.match(elMap.dyePre.textContent, /Controller export refused \[material_process_hazard\]: oven dwell below minimum/);
-assert.match(elMap.dyeMetrics.textContent, /transport=gaussian_capillary/);
+assert.match(elMap.dyeMetrics.textContent, /transport=gaussian_capillary_surrogate/);
 assert.match(elMap.dyeMetrics.textContent, /color_fidelity_claimed=false/);
 assert.match(elMap.dyeMetrics.textContent, /uncalibrated_optics/);
 assert.equal(paretoTbody.children[0].children[4].textContent, "On frontier");
@@ -412,6 +412,35 @@ workerInstance.onmessage({
 });
 assert.match(elMap.dyeMetrics.textContent, /transport=lifted_fs_transport_porous_pde/);
 assert(elMap.dyeDownloads.children.some((a) => a.download === "dye_cert.json"));
+// Stale WASM silently returning gaussian_capillary_surrogate when porous_yarn_pde was requested must fail closed.
+elMap.runDye.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: posted.at(-1).request,
+    result: {
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      grid: [4, 4],
+      delta_e00_p50: 1.1,
+      delta_e00_p95: 2.1,
+      gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40,
+      coherent_horizon_flatbed_stitches: 35,
+      iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]),
+      pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false,
+      physical_dyeing_validated: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /Stage-1 transport 'gaussian_capillary_surrogate' instead of requested 'lifted_fs_transport_porous_pde'/);
+assert.equal(elMap.dyeOut.hidden, true);
+assert.equal(elMap.dyeDownloads.children.length, 0);
 elMap.dyeTransportModel.value = "gaussian_capillary";
 
 // SVG sanitizer accepts safe SVG charts and refuses event handlers, foreignObject, and javascript: hrefs.
@@ -495,7 +524,7 @@ workerInstance.onmessage({
     kind: "dye",
     request: r2DyeReq.request,
     result: {
-      stage1_transport_model: "gaussian_capillary",
+      stage1_transport_model: "gaussian_capillary_surrogate",
       grid: [4, 4],
       delta_e00_p50: 1.0,
       delta_e00_p95: 2.0,
