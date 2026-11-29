@@ -371,6 +371,8 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
         knit_body_json: () => '{"ok":true,"result":{}}',
         knit_drape_json: () => '{"ok":true,"result":{}}',
         dye_optimize_json: () => '{"ok":true,"result":{}}',
+        dye_export_json: () => '{"ok":true,"result":{}}',
+        dye_swatch_json: () => '{"ok":true,"result":{}}',
         ...stampExport,
       };
       const context = vm.createContext({ JSON, Error, URL, self: {}, postMessage: m => sent.push(m) });

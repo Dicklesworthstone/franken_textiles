@@ -17,7 +17,9 @@ const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-2
       typeof ftx.knit_body_json !== "function" ||
       typeof ftx.knit_drape_json !== "function" ||
       typeof ftx.knit_pullover_json !== "function" ||
-      typeof ftx.dye_optimize_json !== "function") {
+      typeof ftx.dye_optimize_json !== "function" ||
+      typeof ftx.dye_export_json !== "function" ||
+      typeof ftx.dye_swatch_json !== "function") {
     throw new Error("Knitting & dyeing WASM exports missing from web/pkg: rebuild via ./tools/build_web.sh");
   }
   postMessage({ type: "ready" });
@@ -27,7 +29,11 @@ const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-2
 });
 
 self.onmessage = async ({ data: msg }) => {
-  const kind = msg.type === "shape" || msg.type === "measured" ? "export" : msg.type;
+  const kind = msg.type === "shape" || msg.type === "measured"
+    ? "export"
+    : msg.type === "dye_swatch"
+      ? "dye_export"
+      : msg.type;
   try {
     await ready;
     if (loadFailure) throw loadFailure;
@@ -48,6 +54,10 @@ self.onmessage = async ({ data: msg }) => {
       raw = ftx.knit_pullover_json(JSON.stringify(msg.payload));
     } else if (msg.type === "dye") {
       raw = ftx.dye_optimize_json(JSON.stringify(msg.payload));
+    } else if (msg.type === "dye_export") {
+      raw = ftx.dye_export_json(JSON.stringify(msg.payload));
+    } else if (msg.type === "dye_swatch") {
+      raw = ftx.dye_swatch_json(JSON.stringify(msg.payload));
     } else {
       throw new Error(`Unknown knit worker command: ${msg.type}`);
     }

@@ -360,12 +360,18 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="dyeSection">
   <h2>6. Programmed Continuous Yarn Dyeing Optimizer</h2>
-  <p>Inverse-solve a 1D yarn dye profile so that after knitting (flatbed boustrophedon or circular tube), capillary wicking, Kubelka–Munk optical absorption, and Brownian stitch-length drift, the knitted surface reproduces a target motif. Compares five dyeing regimes using predicted color error and operating complexity.</p>
+  <p>Inverse-solve a 1D yarn dye profile so that after knitting (flatbed boustrophedon or circular tube), Stage-1 capillary wicking or porous-yarn PDE transport, Kubelka–Munk optical absorption, and Brownian stitch-length drift, the knitted surface reproduces a target motif. Compares five dyeing regimes using predicted color error and operating complexity. Downloaded program, uncertainty receipt, and certificate JSON files cross JavaScript as exact Rust-generated strings for lossless replay in Section 7.</p>
   <div class="row">
     <label>Dye Rig Profile
       <select id="dyeMachine">
         <option value="piezo-cmyk">Benchtop Piezo CMYK (4 primaries)</option>
         <option value="dip-3bath">3-Bath Continuous Dip Rig</option>
+      </select>
+    </label>
+    <label>Stage-1 Transport Model
+      <select id="dyeTransportModel">
+        <option value="gaussian_capillary">Gaussian Capillary Blur (fast analytical)</option>
+        <option value="porous_yarn_pde">Porous Yarn PDE + Competitive Fixation (lifted fs-transport)</option>
       </select>
     </label>
     <label>Wearer Age Class
@@ -448,6 +454,62 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <summary>Dye Schedule CSV &amp; Controller G-Code Preview</summary>
       <pre id="dyePre"></pre>
     </details>
+  </div>
+</section>
+
+<section id="dyeExportSection">
+  <h2>7. Verify Saved Dye Program or Generate Exp-4 Bleed Swatch Kit</h2>
+  <p>Generate the hard-capped Exp-4 pulse calibration swatch kit (<code>CalibrationSwatchOnly</code>, <code>not_for_garment_wear: true</code>, &le; 40 m) with an unmeasured qualification template, or verify a saved <code>ftx-dye-program/1</code> JSON through the shared native Capstan tension, T<sub>g</sub> creep, thermal dwell, Regime II/III, child fastness, and independent CSV/G-code read-back checks. A supplied Exp-4 qualification requires an independently entered 64-character source material SHA-256. An optional custom dye machine JSON replaces the preset without fallback. Requests are limited to 4 MiB and 16 primary channels; original source files stay byte-for-byte intact in the deterministic ZIP.</p>
+  <div class="row">
+    <label>Dye Artifact Mode
+      <select id="dyeExportKind">
+        <option value="swatch">Exp-4 Bleed Calibration Swatch Kit</option>
+        <option value="saved">Verify &amp; Export Saved Dye Program</option>
+      </select>
+    </label>
+    <label>Dye Rig Preset
+      <select id="dyeExportMachine">
+        <option value="piezo-cmyk">Benchtop Piezo CMYK (4 primaries)</option>
+        <option value="dip-3bath">3-Bath Continuous Dip Rig</option>
+      </select>
+    </label>
+    <label>Custom Dye Machine JSON (optional; replaces preset)
+      <input id="dyeExportMachineFile" type="file" accept=".json,application/json">
+    </label>
+    <label>Source Material SHA-256 (required with qualification)
+      <input id="dyeExportMaterialSha256" type="text" placeholder="64-character hex digest" maxlength="64" spellcheck="false">
+    </label>
+    <label>Archive Timestamp (optional)
+      <input id="dyeExportCreated" type="datetime-local">
+    </label>
+    <button id="runDyeExport" class="primary" type="button" disabled>Verify &amp; Build Dye ZIP</button>
+    <button id="cancelDyeExport" type="button" disabled>Cancel current work</button>
+  </div>
+  <div id="dyeExportSwatchInputs">
+    <div class="row">
+      <label>Yarn ID
+        <input id="dyeExportYarn" type="text" value="cotton-120tex">
+      </label>
+    </div>
+  </div>
+  <div id="dyeExportSavedInputs" hidden>
+    <div class="row">
+      <label>Saved Dye Program JSON (required)
+        <input id="dyeExportProgram" type="file" accept=".json,application/json">
+      </label>
+      <label>Exp-4 Qualification JSON (optional; requires Material SHA-256)
+        <input id="dyeExportQualification" type="file" accept=".json,application/json">
+      </label>
+      <label>Sealed Uncertainty Receipt JSON (optional)
+        <input id="dyeExportReceipt" type="file" accept=".json,application/json">
+      </label>
+    </div>
+  </div>
+  <div id="dyeExportOut" hidden>
+    <h3>Verified Dye Artifacts</h3>
+    <p id="dyeExportSummary"></p>
+    <div id="dyeExportDownloads" class="downloads"></div>
+    <pre id="dyeExportPre"></pre>
   </div>
 </section>
 
