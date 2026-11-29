@@ -1158,7 +1158,16 @@ elMap.drapeSettleSteps.value = "0";
 elMap.drapeStep.value = "0.01";
 elMap.drapeTolerance.value = "0.0001";
 elMap.drapeSelfContact.value = "true";
+elMap.drapePatch.value = "";
+elMap.drapePatchRung1.value = "";
 elMap.drapeView.value = "0";
+// Unknown Rung-1 patch zoom zone must refuse before dispatching to worker.
+elMap.drapePatchRung1.value = "collar";
+const beforeBadRung1 = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadRung1, "unsupported audit_patch_rung1 zone must refuse before postMessage");
+assert.match(elMap.error.textContent, /Rung-1 local yarn patch zoom/);
+elMap.drapePatchRung1.value = "selvedge";
 await elMap.runDrape.handlers.click();
 const drapeReq = posted.at(-1);
 assert.equal(drapeReq.type, "drape");
@@ -1169,9 +1178,18 @@ assert.equal(drapeReq.payload.body_fit_json, rawBodyFit);
 assert.deepEqual(Array.from(drapeReq.model_bytes), [0, 128, 255, 1]);
 assert.equal(drapeReq.payload.settings.self_contact, true);
 assert.equal(drapeReq.payload.use_priors, false);
+assert.equal(drapeReq.payload.audit_patch_rung1, "selvedge");
 const points = [[0, 0, 0], [0.1, 0, 0], [0, 0, 0.1]];
+const rung1Audit = {
+  zone_id: "selvedge",
+  evidence: "estimate",
+  free_selvedge_edge_released: true,
+  hardware_execution_authorized: false,
+  physical_knitting_validated: false,
+  fit_claimed: false,
+};
 const drapeResult = {
-  report: { settled: false, gating: ["Unsettled"] },
+  report: { settled: false, gating: ["Unsettled"], patch_audit_rung1: rung1Audit },
   report_json: '{ "settled": false, "source_value":1.0000000000000001 }\n',
   receipt_json: '{ "payload_sha256":"original-seal", "residual":1.234567890123456789e-12 }\n',
   mesh: { body: { vertices_m: points, triangles: [[0, 1, 2]] },
@@ -1186,6 +1204,7 @@ replyDrape(drapeReq.request);
 assert.equal(elMap.drapeOut.hidden, false);
 assert.equal(elMap.cancelDrape.disabled, true, "completed work no longer needs cancellation");
 assert.match(elMap.drapeSummary.textContent, /settled: false · flags: Unsettled/);
+assert.match(elMap.drapeSummary.textContent, /Rung-1 zoom \(selvedge\): evidence=estimate/);
 assert.equal(elMap.drapeFrame.value, "1");
 assert.match(elMap.drapeFrameLabel.textContent, /State 1 of 1/);
 elMap.drapeFrame.value = "0";
@@ -1195,11 +1214,24 @@ const drapeReportLink = elMap.drapeDownloads.children.find((a) => a.download ===
 assert.equal(await blobByUrl.get(drapeReportLink.href).text(), drapeResult.report_json);
 const drapeReceiptLink = elMap.drapeDownloads.children.find((a) => a.download === "knit_drape_receipt.json");
 assert.equal(await blobByUrl.get(drapeReceiptLink.href).text(), drapeResult.receipt_json);
-elMap.drapeMaterial.handlers.change();
-assert.equal(elMap.drapeOut.hidden, true);
+const drapeRung1Link = elMap.drapeDownloads.children.find((a) => a.download === "patch_audit_rung1.json");
+assert(drapeRung1Link, "Rung-1 patch audit must emit patch_audit_rung1.json download link");
+assert.deepEqual(JSON.parse(await blobByUrl.get(drapeRung1Link.href).text()), rung1Audit);
+elMap.drapePatchRung1.value = "";
+elMap.drapePatchRung1.handlers.change();
+assert.equal(elMap.drapeOut.hidden, true, "changing drapePatchRung1 must invalidate stale drape results");
+assert(!activeUrls.has(drapeRung1Link.href));
 assert(!activeUrls.has(drapeReceiptLink.href));
 replyDrape(drapeReq.request);
 assert.equal(elMap.drapeDownloads.children.length, 0);
+// Tampered Rung-1 honesty claim must refuse fail-closed.
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { ...drapeResult.report, patch_audit_rung1: { ...rung1Audit, fit_claimed: true } },
+});
+assert.match(elMap.error.textContent, /unsupported Rung-1 patch audit claim/);
+assert.equal(elMap.drapeOut.hidden, true);
 
 // Invalidating a result does not stop its synchronous WASM solve. Keep cancellation
 // available until every outstanding request completes or its worker is terminated.

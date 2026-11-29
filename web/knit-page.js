@@ -538,13 +538,28 @@ function renderDrape(res) {
   frameInput.max = String(frames.length - 1);
   frameInput.value = String(frames.length - 1);
   const report = res.report || JSON.parse(res.report_json);
+  const rung1 = report.patch_audit_rung1;
+  if (rung1 !== undefined && rung1 !== null) {
+    if (typeof rung1 !== "object" ||
+        rung1.hardware_execution_authorized !== false ||
+        rung1.physical_knitting_validated !== false ||
+        rung1.fit_claimed !== false) {
+      throw new Error("The engine returned an unsupported Rung-1 patch audit claim.");
+    }
+  }
+  const rung1Summary = rung1
+    ? ` · Rung-1 zoom (${rung1.zone_id || "unknown"}): evidence=${rung1.evidence || "unknown"}`
+    : "";
   document.getElementById("drapeSummary").textContent =
-    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"} · physical knitting and wearer fit remain unqualified.`;
+    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;
   document.getElementById("drapePre").textContent = res.report_json;
   const downloads = document.getElementById("drapeDownloads");
   makeDownload(downloads, "knit-drape.zip", archive, "application/zip");
   makeDownload(downloads, "sim_report.json", res.report_json, "application/json");
   makeDownload(downloads, "knit_drape_receipt.json", res.receipt_json, "application/json");
+  if (rung1) {
+    makeDownload(downloads, "patch_audit_rung1.json", JSON.stringify(rung1, null, 2) + "\n", "application/json");
+  }
   document.getElementById("drapeOut").hidden = false;
   drawDrapeMesh();
 }
@@ -1270,6 +1285,10 @@ runDrapeBtn.addEventListener("click", async () => {
     if (arm < 0 || arm > 90) throw new Error("Arm abduction must be between 0 and 90 degrees.");
     const patch = document.getElementById("drapePatch").value;
     if (!["", "all", "boundary", "selvedge"].includes(patch)) throw new Error("Choose a supported patch report.");
+    const patchRung1 = document.getElementById("drapePatchRung1").value;
+    if (!["", "all", "boundary", "selvedge", "cable"].includes(patchRung1)) {
+      throw new Error("Choose a supported Rung-1 local yarn patch zoom zone.");
+    }
     pendingDrapeRequests.add(request);
     cancelDrapeBtn.disabled = false;
     statusEl.textContent = "Reading local knitting, material and body sources…";
@@ -1279,7 +1298,8 @@ runDrapeBtn.addEventListener("click", async () => {
     if (request !== latestRequestByKind.drape || !engineReady) return;
     const payload = { ...texts, arm_abduction_deg: arm, settings,
       use_priors: document.getElementById("drapePriors").value === "true",
-      ...(patch ? { audit_patch: patch } : {}) };
+      ...(patch ? { audit_patch: patch } : {}),
+      ...(patchRung1 ? { audit_patch_rung1: patchRung1 } : {}) };
     if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_DRAPE_INPUT_BYTES) {
       throw new Error("The encoded drape request exceeds 32 MiB.");
     }
@@ -1300,7 +1320,7 @@ runDrapeBtn.addEventListener("click", async () => {
 });
 
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
-  "drapeArm", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapePatch"]) {
+  "drapeArm", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
     invalidateDrape();
     clearError();
