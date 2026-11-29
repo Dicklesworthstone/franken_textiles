@@ -1331,8 +1331,16 @@ fn unfold_local_tube_patch(
             "cannot audit empty triangle selection",
         ));
     }
-    let mid_course = (surface.course_range[0] + surface.course_range[1]) / 2;
-    let mid_wale = (surface.wale_range[0] + surface.wale_range[1]) / 2;
+    let mid_course = (u64::from(surface.course_range[0]) + u64::from(surface.course_range[1])) / 2;
+    let (min_logical_wale, max_logical_wale) =
+        surface
+            .vertices
+            .iter()
+            .fold((i64::MAX, i64::MIN), |(lo, hi), v| {
+                let w = i64::from(v.logical_wale);
+                (lo.min(w), hi.max(w))
+            });
+    let mid_wale = (min_logical_wale + max_logical_wale) / 2;
     let seed_tri = *selected
         .iter()
         .min_by_key(|&&ti| {
@@ -1340,13 +1348,13 @@ fn unfold_local_tube_patch(
             let all_front = tri
                 .iter()
                 .all(|&vi| surface.vertices[vi].logical_side == Some(KnitSurfaceSide::Front));
-            let avg_course = (surface.vertices[tri[0]].course
-                + surface.vertices[tri[1]].course
-                + surface.vertices[tri[2]].course)
+            let avg_course = (u64::from(surface.vertices[tri[0]].course)
+                + u64::from(surface.vertices[tri[1]].course)
+                + u64::from(surface.vertices[tri[2]].course))
                 / 3;
-            let avg_wale = (surface.vertices[tri[0]].logical_wale
-                + surface.vertices[tri[1]].logical_wale
-                + surface.vertices[tri[2]].logical_wale)
+            let avg_wale = (i64::from(surface.vertices[tri[0]].logical_wale)
+                + i64::from(surface.vertices[tri[1]].logical_wale)
+                + i64::from(surface.vertices[tri[2]].logical_wale))
                 / 3;
             let course_dist = if zone == "all" {
                 avg_course.abs_diff(mid_course)
@@ -1374,7 +1382,9 @@ fn unfold_local_tube_patch(
     let seed = surface.triangles[seed_tri];
     let seed_chart = surface.tri_rest_m[seed_tri];
     let seed_count = surface.vertices[seed[0]].course_stitches;
-    let max_arc_half_span = 0.25 * (seed_count as f64) * surface.wale_pitch_m;
+    let max_arc_half_span =
+        (0.30 * (seed_count as f64) * surface.wale_pitch_m).max(1.5 * surface.wale_pitch_m);
+    let max_cone_slit = 0.20 * surface.wale_pitch_m;
     let seed_v0 = (seed_chart[0].y + seed_chart[1].y + seed_chart[2].y) / 3.0;
 
     let mut uv: BTreeMap<usize, Vec2> = BTreeMap::new();
@@ -1433,6 +1443,13 @@ fn unfold_local_tube_patch(
                     uv_a.y + sin_r * dc.x + cos_r * dc.y,
                 );
                 if !uv_c.is_finite() || (uv_c.y - seed_v0).abs() > max_arc_half_span {
+                    continue;
+                }
+                // Refuse closing a loop around a shaped-tube cone singularity where the
+                // unfolded chart would acquire a slit discontinuity.
+                if let Some(&existing) = uv.get(&c)
+                    && (existing - uv_c).norm() > max_cone_slit
+                {
                     continue;
                 }
                 uv.entry(c).or_insert(uv_c);

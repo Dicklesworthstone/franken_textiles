@@ -1214,10 +1214,18 @@ const rung1Audit = {
   physical_knitting_validated: false,
   fit_claimed: false,
 };
+const patchAudit = {
+  zone: "boundary",
+  evidence: "estimate",
+  hardware_execution_authorized: false,
+  physical_knitting_validated: false,
+  fit_claimed: false,
+};
 const drapeResult = {
   report: { settled: false, gating: ["Unsettled"], patch_audit_rung1: rung1Audit },
   report_json: '{ "settled": false, "source_value":1.0000000000000001 }\n',
   receipt_json: '{ "payload_sha256":"original-seal", "residual":1.234567890123456789e-12 }\n',
+  patch_audit_rung1_json: '{ "zone_id":"selvedge", "post_relax_min_clearance_m":1.2345678901234567e-4 }\n',
   mesh: { body: { vertices_m: points, triangles: [[0, 1, 2]] },
     garment: { triangles: [[0, 1, 2]], frames_m: [points, points], stitch_ids: [0, 1, 2] } },
   files: [], archive_base64: zipBytes.toString("base64"), archive_sha256: "d".repeat(64),
@@ -1242,7 +1250,51 @@ const drapeReceiptLink = elMap.drapeDownloads.children.find((a) => a.download ==
 assert.equal(await blobByUrl.get(drapeReceiptLink.href).text(), drapeResult.receipt_json);
 const drapeRung1Link = elMap.drapeDownloads.children.find((a) => a.download === "patch_audit_rung1.json");
 assert(drapeRung1Link, "Rung-1 patch audit must emit patch_audit_rung1.json download link");
-assert.deepEqual(JSON.parse(await blobByUrl.get(drapeRung1Link.href).text()), rung1Audit);
+assert.equal(
+  await blobByUrl.get(drapeRung1Link.href).text(),
+  drapeResult.patch_audit_rung1_json,
+  "patch_audit_rung1.json must preserve exact Rust-generated JSON without JS reserialization",
+);
+// Stale WASM omitting requested Rung-1 patch audit or exact JSON must refuse fail-closed.
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { settled: false, gating: ["Unsettled"] },
+  patch_audit_rung1_json: undefined,
+});
+assert.match(elMap.error.textContent, /omitted the requested Rung-1 patch audit/);
+assert.equal(elMap.drapeOut.hidden, true);
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  patch_audit_rung1_json: undefined,
+});
+assert.match(elMap.error.textContent, /omitted the Rust-generated Rung-1 patch audit JSON/);
+assert.equal(elMap.drapeOut.hidden, true);
+// Continuum patch_audit.json must also preserve exact Rust JSON and refuse omission when requested.
+elMap.drapePatch.value = "boundary";
+elMap.drapePatchRung1.value = "";
+await elMap.runDrape.handlers.click();
+const patchJson = '{ "zone":"boundary", "jamming_margin":0.1234567890123456 }\n';
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { settled: false, gating: ["Unsettled"], patch_audit: patchAudit },
+  patch_audit_json: patchJson,
+  patch_audit_rung1_json: undefined,
+});
+const drapePatchLink = elMap.drapeDownloads.children.find((a) => a.download === "patch_audit.json");
+assert(drapePatchLink, "continuum patch audit must emit patch_audit.json download link");
+assert.equal(await blobByUrl.get(drapePatchLink.href).text(), patchJson);
+await elMap.runDrape.handlers.click();
+replyDrape(posted.at(-1).request, {
+  ...drapeResult,
+  report: { settled: false, gating: ["Unsettled"], patch_audit: patchAudit },
+  patch_audit_json: undefined,
+  patch_audit_rung1_json: undefined,
+});
+assert.match(elMap.error.textContent, /omitted the Rust-generated continuum patch audit JSON/);
+assert.equal(elMap.drapeOut.hidden, true);
+elMap.drapePatch.value = "";
 elMap.drapePatchRung1.value = "";
 elMap.drapePatchRung1.handlers.change();
 assert.equal(elMap.drapeOut.hidden, true, "changing drapePatchRung1 must invalidate stale drape results");

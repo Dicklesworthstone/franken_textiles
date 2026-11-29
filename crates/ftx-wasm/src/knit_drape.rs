@@ -180,6 +180,10 @@ struct Response<'a> {
     report_json: &'a str,
     receipt_json: &'a str,
     surface_json: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    patch_audit_json: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    patch_audit_rung1_json: Option<&'a str>,
     mesh: Mesh<'a>,
     files: Vec<Value>,
     archive_base64: String,
@@ -408,14 +412,13 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     if let Some(text) = request.body_fit_json {
         files.push(("body_fit.source.json".into(), text.into_bytes()));
     }
-    if let Some(patch) = patch {
-        files.push(("patch_audit.json".into(), pretty(&patch)?.into_bytes()));
+    let patch_audit_json = patch.as_ref().map(pretty).transpose()?;
+    if let Some(text) = &patch_audit_json {
+        files.push(("patch_audit.json".into(), text.as_bytes().to_vec()));
     }
-    if let Some(audit) = patch_rung1 {
-        files.push((
-            "patch_audit_rung1.json".into(),
-            pretty(&audit)?.into_bytes(),
-        ));
+    let patch_audit_rung1_json = patch_rung1.as_ref().map(pretty).transpose()?;
+    if let Some(text) = &patch_audit_rung1_json {
+        files.push(("patch_audit_rung1.json".into(), text.as_bytes().to_vec()));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     if files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > MAX_ARTIFACT_BYTES {
@@ -436,6 +439,8 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
         report_json: &report_json,
         receipt_json: &receipt_json,
         surface_json: &surface_json,
+        patch_audit_json: patch_audit_json.as_deref(),
+        patch_audit_rung1_json: patch_audit_rung1_json.as_deref(),
         mesh,
         files: manifest,
         archive_base64: crate::knit::encode_base64(&archive),

@@ -732,12 +732,14 @@ Browser execution uses `tools/build_web.sh` and the repository's `wasm-release` 
 unoptimized curvature AD frames exceed the default 1 MiB WASM stack; the optimized browser profile
 is verified against native geometry, full trajectory, receipt and artifact bytes.
 
-The result includes exact `report_json`, sealed `receipt_json`, and `surface_json`, plus the actual
-body mesh and every nominal cloth frame for local viewing. The ZIP retains raw sources, the frozen
-material, final OBJ meshes and all reported trajectories and diagnostics. Sources and final geometry
-are hashed without JavaScript reserialization. The complete assessment, swatch qualification,
-physical knitting and fit remain unclaimed; ordinary exports still enforce their own qualification
-gates. A changed, refused or cancelled request must withdraw the old viewer and downloads.
+The result includes exact `report_json`, sealed `receipt_json`, `surface_json`, and when requested
+exact `patch_audit_json` and `patch_audit_rung1_json` matching the ZIP bytes without JavaScript
+reserialization, plus the actual body mesh and every nominal cloth frame for local viewing. The ZIP
+retains raw sources, the frozen material, final OBJ meshes and all reported trajectories and
+diagnostics. Sources and final geometry are hashed without JavaScript reserialization. The complete
+assessment, swatch qualification, physical knitting and fit remain unclaimed; ordinary exports still
+enforce their own qualification gates. A changed, refused or cancelled request must withdraw the old
+viewer and downloads.
 
 **Finite-strip characterization.** `materials::strip_experiment` and `calibrate_strip` expose
 the shared `strip::evaluate` and `strip::fit` authorities without filesystem access. Their wasm32

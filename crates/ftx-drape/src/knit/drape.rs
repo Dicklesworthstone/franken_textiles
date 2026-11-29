@@ -425,9 +425,7 @@ fn place_surface(
         } else {
             -1.0
         };
-        let mut axial = Vec::with_capacity(surface.vertices.len());
-        let mut min_r = Vec::with_capacity(surface.vertices.len());
-        let mut q = Vec::with_capacity(surface.vertices.len());
+        let mut local_pos = Vec::with_capacity(surface.vertices.len());
         for vertex in &surface.vertices {
             let count = vertex.course_stitches as f64;
             let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
@@ -453,14 +451,12 @@ fn place_surface(
             } else {
                 -vertex.course_distance_m
             };
-            axial.push(height);
-            min_r.push(radius);
-            q.push([radius * cos, radius * sin]);
+            local_pos.push([radius * cos, radius * sin, height]);
         }
         if shaped_tube {
-            relax_shaped_tube_cross_sections(surface, &axial, &min_r, &mut q);
+            relax_shaped_tube_isometric(surface, supports, &mut local_pos);
         }
-        for (&height, &[qf, ql]) in axial.iter().zip(&q) {
+        for &[qf, ql, height] in &local_pos {
             let position = anchor + frame.up * height + frame.front * qf + frame.lat * ql;
             if !position.is_finite() {
                 return Err(Refusal::new(
@@ -501,86 +497,238 @@ fn place_surface(
     })
 }
 
-/// Deterministic cross-section relaxation for shaped tubes whose stitch count changes between
-/// courses. Projects each vertex toward its exact intrinsic rest edge lengths (`surface.tri_rest_m`)
-/// inside its fixed axial course plane while clamping `r >= min_r` radially outward so the tube
-/// never shrinks toward the body collider and never uses body dimensions to resize source gauge.
-fn relax_shaped_tube_cross_sections(
+/// Deterministic local-global projective-dynamics (ARAP) 3D isometric relaxation for shaped tubes
+/// whose stitch count or side-seam alignment changes between courses. Fits every triangle rigidly
+/// to its exact intrinsic rest chart (`surface.tri_rest_m`) and solves the SPD edge-incidence
+/// Laplacian with Jacobi-preconditioned CG in fixed deterministic order, without ever using body
+/// dimensions to resize source gauge. Rigidly re-centers the cross-section on the body axis and
+/// restores the proximal anchor height (torso supports or sleeve cuff) after relaxation.
+fn relax_shaped_tube_isometric(
     surface: &KnitSurfaceMesh,
-    axial: &[f64],
-    min_r: &[f64],
-    q: &mut [[f64; 2]],
+    supports: [usize; 2],
+    local_pos: &mut [[f64; 3]],
 ) {
-    let n = q.len();
-    let mut edge_targets: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-    for (tri, chart) in surface.triangles.iter().zip(&surface.tri_rest_m) {
-        for (a_idx, b_idx) in [(0, 1), (1, 2), (2, 0)] {
-            let u = tri[a_idx].min(tri[b_idx]);
-            let v = tri[a_idx].max(tri[b_idx]);
-            let l0 = (chart[b_idx] - chart[a_idx]).norm();
-            let dz = (axial[u] - axial[v]).abs();
-            let d2 = det::sqrt((l0 * l0 - dz * dz).max(0.0));
-            edge_targets.entry((u, v)).or_insert(d2);
+    let n = local_pos.len();
+    if n == 0 || surface.triangles.is_empty() {
+        return;
+    }
+    let anchor_z_before = if surface.placement == KnitSurfacePlacement::Torso {
+        0.5 * (local_pos[supports[0]][2] + local_pos[supports[1]][2])
+    } else {
+        let cuff_course = if surface.course_growth_upward {
+            surface.course_range[0]
+        } else {
+            surface.course_range[1]
+        };
+        let (sum, count) = surface
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.course == cuff_course)
+            .fold((0.0_f64, 0usize), |(s, c), (i, _)| {
+                (s + local_pos[i][2], c + 1)
+            });
+        if count > 0 { sum / count as f64 } else { 0.0 }
+    };
+
+    let mut diag = vec![0.0_f64; n];
+    let mut off_diag: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for tri in &surface.triangles {
+        for (ai, bi) in [(0, 1), (1, 2), (2, 0)] {
+            let (u, v) = (tri[ai], tri[bi]);
+            diag[u] += 1.0;
+            diag[v] += 1.0;
+            *off_diag.entry((u, v)).or_insert(0.0) -= 1.0;
+            *off_diag.entry((v, u)).or_insert(0.0) -= 1.0;
         }
     }
-    let edges: Vec<(usize, usize, f64)> = edge_targets
-        .into_iter()
-        .map(|((u, v), d2)| (u, v, d2))
-        .collect();
-    let mut deg = vec![0usize; n];
-    for &(u, v, _) in &edges {
-        deg[u] += 1;
-        deg[v] += 1;
-    }
-    let init_dir: Vec<[f64; 2]> = q
-        .iter()
-        .map(|&[x, y]| {
-            let r = det::sqrt(x * x + y * y).max(1e-12);
-            [x / r, y / r]
-        })
-        .collect();
-    let mut grad = vec![[0.0_f64; 2]; n];
-    const RELAX_ITERS: usize = 120;
-    for _ in 0..RELAX_ITERS {
-        grad.fill([0.0, 0.0]);
-        for &(u, v, target) in &edges {
-            let dx = q[u][0] - q[v][0];
-            let dy = q[u][1] - q[v][1];
-            let dist = det::sqrt(dx * dx + dy * dy);
-            let coeff = if target == 0.0 {
-                1.0
-            } else if dist > 1e-12 {
-                1.0 - target / dist
-            } else {
-                0.0
-            };
-            let gx = coeff * dx;
-            let gy = coeff * dy;
-            grad[u][0] += gx;
-            grad[u][1] += gy;
-            grad[v][0] -= gx;
-            grad[v][1] -= gy;
+    let mut row_ptr = vec![0usize; n + 1];
+    let mut col_val: Vec<(usize, f64)> = Vec::with_capacity(off_diag.len());
+    let mut cur_row = 0usize;
+    for ((u, v), w) in off_diag {
+        while cur_row < u {
+            cur_row += 1;
+            row_ptr[cur_row] = col_val.len();
         }
+        col_val.push((v, w));
+    }
+    while cur_row < n {
+        cur_row += 1;
+        row_ptr[cur_row] = col_val.len();
+    }
+
+    const REG: f64 = 1e-6;
+    const OUTER_ITERS: usize = 25;
+    const CG_ITERS: usize = 35;
+
+    let mut rhs = vec![[0.0_f64; 3]; n];
+    let mut x = vec![0.0_f64; n];
+    let mut r = vec![0.0_f64; n];
+    let mut z = vec![0.0_f64; n];
+    let mut p_cg = vec![0.0_f64; n];
+    let mut ap = vec![0.0_f64; n];
+
+    for _ in 0..OUTER_ITERS {
         for i in 0..n {
-            if deg[i] == 0 {
-                continue;
-            }
-            let step = 0.75 / deg[i] as f64;
-            let mut nx = q[i][0] - step * grad[i][0];
-            let mut ny = q[i][1] - step * grad[i][1];
-            let r = det::sqrt(nx * nx + ny * ny);
-            if r < min_r[i] {
-                if r > 1e-12 {
-                    let scale = min_r[i] / r;
-                    nx *= scale;
-                    ny *= scale;
-                } else {
-                    nx = init_dir[i][0] * min_r[i];
-                    ny = init_dir[i][1] * min_r[i];
+            rhs[i] = [
+                REG * local_pos[i][0],
+                REG * local_pos[i][1],
+                REG * local_pos[i][2],
+            ];
+        }
+        for (tri, chart) in surface.triangles.iter().zip(&surface.tri_rest_m) {
+            let p = [local_pos[tri[0]], local_pos[tri[1]], local_pos[tri[2]]];
+            let pm = [
+                (p[0][0] + p[1][0] + p[2][0]) / 3.0,
+                (p[0][1] + p[1][1] + p[2][1]) / 3.0,
+                (p[0][2] + p[1][2] + p[2][2]) / 3.0,
+            ];
+            let um_x = (chart[0].x + chart[1].x + chart[2].x) / 3.0;
+            let um_y = (chart[0].y + chart[1].y + chart[2].y) / 3.0;
+            let mut h0 = [0.0_f64; 3];
+            let mut h1 = [0.0_f64; 3];
+            for k in 0..3 {
+                let du0 = chart[k].x - um_x;
+                let du1 = chart[k].y - um_y;
+                for d in 0..3 {
+                    let dp = p[k][d] - pm[d];
+                    h0[d] += dp * du0;
+                    h1[d] += dp * du1;
                 }
             }
-            q[i] = [nx, ny];
+            let a00 = h0[0] * h0[0] + h0[1] * h0[1] + h0[2] * h0[2];
+            let a11 = h1[0] * h1[0] + h1[1] * h1[1] + h1[2] * h1[2];
+            let a01 = h0[0] * h1[0] + h0[1] * h1[1] + h0[2] * h1[2];
+            let tr = a00 + a11;
+            let diff = a00 - a11;
+            let disc = det::sqrt(diff * diff + 4.0 * a01 * a01);
+            let l1 = 0.5 * (tr + disc);
+            let l2 = (0.5 * (tr - disc)).max(0.0);
+            if l1 > 1e-24 && l2 > 1e-18 * l1 {
+                let (s_a, c_a) = if a01.abs() > 1e-18 * l1 {
+                    det::sin_cos(0.5 * det::atan2(2.0 * a01, diff))
+                } else if a00 >= a11 {
+                    (0.0, 1.0)
+                } else {
+                    (1.0, 0.0)
+                };
+                let il1 = 1.0 / det::sqrt(l1);
+                let il2 = 1.0 / det::sqrt(l2);
+                let s00 = c_a * c_a * il1 + s_a * s_a * il2;
+                let s11 = s_a * s_a * il1 + c_a * c_a * il2;
+                let s01 = c_a * s_a * (il1 - il2);
+                let r0 = [
+                    h0[0] * s00 + h1[0] * s01,
+                    h0[1] * s00 + h1[1] * s01,
+                    h0[2] * s00 + h1[2] * s01,
+                ];
+                let r1 = [
+                    h0[0] * s01 + h1[0] * s11,
+                    h0[1] * s01 + h1[1] * s11,
+                    h0[2] * s01 + h1[2] * s11,
+                ];
+                for (ai, bi) in [(0, 1), (1, 2), (2, 0)] {
+                    let (u, v) = (tri[ai], tri[bi]);
+                    let du0 = chart[bi].x - chart[ai].x;
+                    let du1 = chart[bi].y - chart[ai].y;
+                    for d in 0..3 {
+                        let e = r0[d] * du0 + r1[d] * du1;
+                        rhs[u][d] -= e;
+                        rhs[v][d] += e;
+                    }
+                }
+            } else {
+                for (ai, bi) in [(0, 1), (1, 2), (2, 0)] {
+                    let (u, v) = (tri[ai], tri[bi]);
+                    for d in 0..3 {
+                        let e = p[bi][d] - p[ai][d];
+                        rhs[u][d] -= e;
+                        rhs[v][d] += e;
+                    }
+                }
+            }
         }
+
+        for d in 0..3 {
+            for i in 0..n {
+                x[i] = local_pos[i][d];
+            }
+            let mut rz = 0.0_f64;
+            for i in 0..n {
+                let mut ax = (diag[i] + REG) * x[i];
+                for &(j, w) in &col_val[row_ptr[i]..row_ptr[i + 1]] {
+                    ax += w * x[j];
+                }
+                r[i] = rhs[i][d] - ax;
+                z[i] = r[i] / (diag[i] + REG);
+                p_cg[i] = z[i];
+                rz += r[i] * z[i];
+            }
+            for _ in 0..CG_ITERS {
+                if !rz.is_finite() || rz <= 1e-24 {
+                    break;
+                }
+                let mut pap = 0.0_f64;
+                for i in 0..n {
+                    let mut val = (diag[i] + REG) * p_cg[i];
+                    for &(j, w) in &col_val[row_ptr[i]..row_ptr[i + 1]] {
+                        val += w * p_cg[j];
+                    }
+                    ap[i] = val;
+                    pap += p_cg[i] * val;
+                }
+                if !pap.is_finite() || pap <= 1e-24 {
+                    break;
+                }
+                let alpha = rz / pap;
+                let mut rz_new = 0.0_f64;
+                for i in 0..n {
+                    x[i] += alpha * p_cg[i];
+                    r[i] -= alpha * ap[i];
+                    z[i] = r[i] / (diag[i] + REG);
+                    rz_new += r[i] * z[i];
+                }
+                if !rz_new.is_finite() || rz_new <= 1e-24 {
+                    break;
+                }
+                let beta = rz_new / rz;
+                for i in 0..n {
+                    p_cg[i] = z[i] + beta * p_cg[i];
+                }
+                rz = rz_new;
+            }
+            for i in 0..n {
+                local_pos[i][d] = x[i];
+            }
+        }
+    }
+
+    let inv_n = 1.0 / n as f64;
+    let mean_x = local_pos.iter().map(|p| p[0]).sum::<f64>() * inv_n;
+    let mean_y = local_pos.iter().map(|p| p[1]).sum::<f64>() * inv_n;
+    let anchor_z_after = if surface.placement == KnitSurfacePlacement::Torso {
+        0.5 * (local_pos[supports[0]][2] + local_pos[supports[1]][2])
+    } else {
+        let cuff_course = if surface.course_growth_upward {
+            surface.course_range[0]
+        } else {
+            surface.course_range[1]
+        };
+        let (sum, count) = surface
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, v)| v.course == cuff_course)
+            .fold((0.0_f64, 0usize), |(s, c), (i, _)| {
+                (s + local_pos[i][2], c + 1)
+            });
+        if count > 0 { sum / count as f64 } else { 0.0 }
+    };
+    let z_shift = anchor_z_before - anchor_z_after;
+    for p in local_pos.iter_mut() {
+        p[0] -= mean_x;
+        p[1] -= mean_y;
+        p[2] += z_shift;
     }
 }
 

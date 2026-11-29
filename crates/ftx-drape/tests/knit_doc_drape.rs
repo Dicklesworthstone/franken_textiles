@@ -1046,15 +1046,31 @@ fn tapered_raglan_tube_drapes_without_placement_jamming_and_passes_rung1_patch_a
         json!(false)
     );
     let initial = &result.frames[0];
-    for (vertex, &position) in result.surface.vertices.iter().zip(initial) {
-        let min_r = result.surface.wale_pitch_m
-            / (2.0 * det::sin(std::f64::consts::PI / vertex.course_stitches as f64));
-        let radial = det::sqrt(position.x * position.x + position.y * position.y);
+    let mut rings_by_course: std::collections::BTreeMap<u32, Vec<(usize, usize)>> =
+        std::collections::BTreeMap::new();
+    for (vi, vertex) in result.surface.vertices.iter().enumerate() {
+        rings_by_course
+            .entry(vertex.course)
+            .or_default()
+            .push((vertex.course_position, vi));
+    }
+    for (course, mut ring) in rings_by_course {
+        ring.sort_by_key(|&(pos, _)| pos);
+        let placed_perimeter: f64 = (0..ring.len())
+            .map(|k| (initial[ring[k].1] - initial[ring[(k + 1) % ring.len()].1]).norm())
+            .sum();
+        let rest_perimeter = (ring.len() as f64) * result.surface.wale_pitch_m;
+        let rel_err = (placed_perimeter - rest_perimeter).abs() / rest_perimeter;
         assert!(
-            radial + 1e-12 >= min_r,
-            "shaped-tube placement must never shrink inward toward the body collider ({radial} < {min_r})"
+            rel_err < 0.06,
+            "course {course} placed perimeter {placed_perimeter:.4}m drifted from authored gauge circumference {rest_perimeter:.4}m (rel={rel_err:.3})"
         );
     }
+    assert!(
+        result.assessment.receipt.jamming_margin > 0.1,
+        "shaped raglan must stay comfortably inside yarn jamming hull (got {:.3})",
+        result.assessment.receipt.jamming_margin
+    );
     for zone in ["all", "boundary"] {
         let audit = audit_flagged_patch(&result, &doc, zone, &LocalPatchAuditConfig::default())
             .unwrap_or_else(|e| panic!("tubular Rung-1 audit for zone '{zone}' failed: {e:?}"));
@@ -1065,5 +1081,143 @@ fn tapered_raglan_tube_drapes_without_placement_jamming_and_passes_rung1_patch_a
         assert!(!audit.fit_claimed);
         assert_eq!(audit.evidence, Evidence::Estimate);
         assert!(audit.shell_center_curvature_m_inv[1].abs() > 1.0);
+    }
+}
+
+#[test]
+fn half_gauge_ribbed_raglan_and_tapered_frustum_sleeves_drape_and_audit_cleanly() {
+    use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
+    use ftx_pattern::knit::{RaglanPulloverSpec, draft_seamless_raglan_tube};
+
+    let profile = MachineProfile::kniterate_7e();
+    // 1. Half-gauge ribbed tapered raglan tube (exercises physical vs logical wale midpoint and
+    //    alternating rib beds through shaped-tube intrinsic relaxation + Rung-1 patch audit).
+    let rib_doc = draft_seamless_raglan_tube(
+        &RaglanPulloverSpec {
+            name: "ribbed_tapered_raglan".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            neck_girth_mm: 160.0,
+            chest_girth_mm: 200.0,
+            yoke_depth_mm: 48.0,
+            body_length_below_arm_mm: 24.0,
+            collar_rib_courses: 2,
+            hem_rib_courses: 2,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-yarn".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        },
+        &gauge(&profile),
+        &profile,
+    )
+    .unwrap();
+    let (vertices, triangles) = cylinder(0.020, 0.25);
+    let frames = TestFrames(Some(200.0));
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.sew_steps = 4;
+    options.drape_opts.drape_steps = 2;
+    options.drape_opts.step = 1e-4;
+    let rib_drape =
+        drape_knit_doc(&rib_doc, &body(&frames, &vertices, &triangles), &options).unwrap();
+    assert_eq!(rib_drape.surface.topology, KnitSurfaceTopology::Tube);
+    assert_eq!(
+        rib_drape.material_report["placement"]["shaped_tube_intrinsic_relaxation"],
+        json!(true)
+    );
+    let rib_audit = audit_flagged_patch(
+        &rib_drape,
+        &rib_doc,
+        "all",
+        &LocalPatchAuditConfig::default(),
+    )
+    .unwrap();
+    assert!(rib_audit.pre_relax_isotopy_valid && rib_audit.post_relax_isotopy_valid);
+    assert!(!rib_audit.hardware_execution_authorized && !rib_audit.fit_claimed);
+
+    // 2. Tapered frustum AutoKnit tube in BOTH upward (widening increases) and downward
+    //    (narrowing decreases) course growth directions.
+    let rings = 6usize;
+    let segs = 12usize;
+    let mut frustum_verts = Vec::new();
+    let mut frustum_tris = Vec::new();
+    for r in 0..=rings {
+        let t = r as f64 / rings as f64;
+        let rad = 0.015 + 0.008 * t;
+        let z = t * 0.048;
+        for s in 0..segs {
+            let theta = std::f64::consts::TAU * s as f64 / segs as f64;
+            let (sin, cos) = det::sin_cos(theta);
+            frustum_verts.push(Vec3::new(rad * cos, rad * sin, z));
+        }
+    }
+    for r in 0..rings {
+        for s in 0..segs {
+            let next = (s + 1) % segs;
+            let (a, b, c, d) = (
+                r * segs + s,
+                r * segs + next,
+                (r + 1) * segs + next,
+                (r + 1) * segs + s,
+            );
+            frustum_tris.extend([[a, b, c], [a, c, d]]);
+        }
+    }
+    let mut shell = EaseShellMesh {
+        vertices_m: frustum_verts.iter().map(|p| [p.x, p.y, p.z]).collect(),
+        triangles: frustum_tris.iter().map(|t| t.map(|i| i as u32)).collect(),
+        boundary_rings: vec![
+            BoundaryRing {
+                name: "hem".to_string(),
+                is_start: true,
+                vertices: (0..segs as u32).collect(),
+                perimeter_m: 0.0,
+            },
+            BoundaryRing {
+                name: "neck".to_string(),
+                is_start: false,
+                vertices: ((rings * segs) as u32..((rings + 1) * segs) as u32)
+                    .rev()
+                    .collect(),
+                perimeter_m: 0.0,
+            },
+        ],
+        source_body_sha256: "synthetic-tapered-frustum".to_string(),
+    };
+    for ring in &mut shell.boundary_rings {
+        ring.perimeter_m = (0..ring.vertices.len())
+            .map(|i| {
+                let a = frustum_verts[ring.vertices[i] as usize];
+                let b = frustum_verts[ring.vertices[(i + 1) % ring.vertices.len()] as usize];
+                (a - b).norm()
+            })
+            .sum();
+    }
+    let cfg = AutoKnitConfig {
+        name: "tapered_frustum_torso".to_string(),
+        wearer_age_class: WearerAgeClass::Adult,
+        yarn_id: "synthetic-yarn".to_string(),
+        carrier_id: CarrierId("1".to_string()),
+        cam_setting: 7.0,
+        max_idt_flips: 1_000,
+        has_hood_or_neck_drawstring: false,
+    };
+    let (body_v, body_t) = cylinder(0.008, 0.12);
+    let body_frames = TestFrames(Some(80.0));
+    for upward in [true, false] {
+        shell.boundary_rings[0].is_start = upward;
+        shell.boundary_rings[1].is_start = !upward;
+        let doc = draft_autoknit_from_shell(&shell, &gauge(&profile), &profile, &cfg)
+            .unwrap()
+            .doc;
+        let res = drape_knit_doc(&doc, &body(&body_frames, &body_v, &body_t), &options).unwrap();
+        assert_eq!(res.surface.topology, KnitSurfaceTopology::Tube);
+        assert_eq!(res.surface.course_growth_upward, upward);
+        assert_eq!(
+            res.material_report["placement"]["shaped_tube_intrinsic_relaxation"],
+            json!(true)
+        );
+        let audit =
+            audit_flagged_patch(&res, &doc, "all", &LocalPatchAuditConfig::default()).unwrap();
+        assert!(audit.pre_relax_isotopy_valid && audit.post_relax_isotopy_valid);
     }
 }

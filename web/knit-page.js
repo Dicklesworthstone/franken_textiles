@@ -588,12 +588,31 @@ function renderDrape(res) {
   }
   const archive = decodeBase64Bytes(res.archive_base64);
   if (archive.length < 22) throw new Error("The engine returned an incomplete drape ZIP.");
-  drapeMesh = mesh;
-  const frameInput = document.getElementById("drapeFrame");
-  frameInput.max = String(frames.length - 1);
-  frameInput.value = String(frames.length - 1);
   const report = res.report || JSON.parse(res.report_json);
+  const requestedPatch = document.getElementById("drapePatch").value;
+  const requestedRung1 = document.getElementById("drapePatchRung1").value;
+  const patchAudit = report.patch_audit;
+  if (requestedPatch && (patchAudit === undefined || patchAudit === null)) {
+    throw new Error("This engine omitted the requested continuum patch audit. Rebuild and reload the current WASM bundle.");
+  }
+  if (patchAudit !== undefined && patchAudit !== null) {
+    if (typeof patchAudit !== "object" ||
+        patchAudit.hardware_execution_authorized !== false ||
+        patchAudit.physical_knitting_validated !== false ||
+        patchAudit.fit_claimed !== false) {
+      throw new Error("The engine returned an unsupported continuum patch audit claim.");
+    }
+    if (requestedPatch && patchAudit.zone !== requestedPatch) {
+      throw new Error("The engine returned a continuum patch audit for a different zone than requested.");
+    }
+    if (typeof res.patch_audit_json !== "string" || !res.patch_audit_json.trim()) {
+      throw new Error("This engine omitted the Rust-generated continuum patch audit JSON. Rebuild and reload the current WASM bundle.");
+    }
+  }
   const rung1 = report.patch_audit_rung1;
+  if (requestedRung1 && (rung1 === undefined || rung1 === null)) {
+    throw new Error("This engine omitted the requested Rung-1 patch audit. Rebuild and reload the current WASM bundle.");
+  }
   if (rung1 !== undefined && rung1 !== null) {
     if (typeof rung1 !== "object" ||
         rung1.hardware_execution_authorized !== false ||
@@ -601,7 +620,17 @@ function renderDrape(res) {
         rung1.fit_claimed !== false) {
       throw new Error("The engine returned an unsupported Rung-1 patch audit claim.");
     }
+    if (requestedRung1 && rung1.zone_id !== requestedRung1) {
+      throw new Error("The engine returned a Rung-1 patch audit for a different zone than requested.");
+    }
+    if (typeof res.patch_audit_rung1_json !== "string" || !res.patch_audit_rung1_json.trim()) {
+      throw new Error("This engine omitted the Rust-generated Rung-1 patch audit JSON. Rebuild and reload the current WASM bundle.");
+    }
   }
+  drapeMesh = mesh;
+  const frameInput = document.getElementById("drapeFrame");
+  frameInput.max = String(frames.length - 1);
+  frameInput.value = String(frames.length - 1);
   const rung1Summary = rung1
     ? ` · Rung-1 zoom (${rung1.zone_id || "unknown"}): evidence=${rung1.evidence || "unknown"}`
     : "";
@@ -612,8 +641,11 @@ function renderDrape(res) {
   makeDownload(downloads, "knit-drape.zip", archive, "application/zip");
   makeDownload(downloads, "sim_report.json", res.report_json, "application/json");
   makeDownload(downloads, "knit_drape_receipt.json", res.receipt_json, "application/json");
+  if (patchAudit) {
+    makeDownload(downloads, "patch_audit.json", res.patch_audit_json, "application/json");
+  }
   if (rung1) {
-    makeDownload(downloads, "patch_audit_rung1.json", JSON.stringify(rung1, null, 2) + "\n", "application/json");
+    makeDownload(downloads, "patch_audit_rung1.json", res.patch_audit_rung1_json, "application/json");
   }
   document.getElementById("drapeOut").hidden = false;
   drawDrapeMesh();
