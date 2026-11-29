@@ -351,8 +351,8 @@ fn gk6_lifted_immersion_cvar_and_bertsekas_lbfgs_converges_from_zero() {
         &QuadraticDriftTarget {
             target: target.clone(),
         },
-        &vec![0.0; 8],
-        &vec![1.0; 8],
+        &[0.0; 8],
+        &[1.0; 8],
         &cfg,
     )
     .unwrap();
@@ -819,11 +819,12 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
             (part == "torso" && name == "snp").then_some(self.0)
         }
         fn section_radius(&self, _part: &str, _height: f64) -> f64 {
-            0.032
+            0.020
         }
     }
 
-    // 1. Draft a synthetic toddler raglan torso tube on Kniterate 7E.
+    // 1. Draft a synthetic toddler raglan torso tube on Kniterate 7E (tapered across 4 increase
+    //    courses from neck to chest so both shaping seams and tubular draping are exercised).
     let kniterate = MachineProfile::kniterate_7e();
     let gauge = GaugeSpec {
         wales_per_100mm: 20.0,
@@ -836,10 +837,10 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
     let raglan = RaglanPulloverSpec {
         name: "gk6_toddler_raglan".to_string(),
         wearer_age_class: WearerAgeClass::InfantUnder3,
-        neck_girth_mm: 280.0,
-        chest_girth_mm: 360.0,
-        yoke_depth_mm: 120.0,
-        body_length_below_arm_mm: 80.0,
+        neck_girth_mm: 160.0,
+        chest_girth_mm: 200.0,
+        yoke_depth_mm: 48.0,
+        body_length_below_arm_mm: 24.0,
         collar_rib_courses: 0,
         hem_rib_courses: 0,
         cam_setting: 7.0,
@@ -865,7 +866,7 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
         .unwrap();
     let mat_sha = resolved_mat.sha256().to_string();
 
-    let (rings, segs, r_cyl, h_cyl) = (6usize, 12usize, 0.032_f64, 0.35_f64);
+    let (rings, segs, r_cyl, h_cyl) = (6usize, 12usize, 0.020_f64, 0.25_f64);
     let mut verts = Vec::new();
     let mut tris = Vec::new();
     for r in 0..=rings {
@@ -891,7 +892,7 @@ fn gk6_synthetic_toddler_raglan_and_porous_dye_end_to_end_round() {
             tris.extend([[a, b, c], [a, c, d]]);
         }
     }
-    let frames = SyntheticTorsoFrames(320.0);
+    let frames = SyntheticTorsoFrames(200.0);
     let body = DrapeBody {
         frames: &frames,
         collision: (&verts, &tris),

@@ -22,7 +22,7 @@
 //! `hardware_execution_authorized = false`, `physical_knitting_validated = false`,
 //! `fit_claimed = false`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ftx_core::{Refusal, RefusalCode, Vec2, Vec3, det};
 use ftx_pattern::knit::lifted_tangle::{
@@ -38,7 +38,7 @@ use super::lifted_codim::cosserat::{CosseratRod, evaluate_cosserat_segment, segm
 use super::lifted_codim::section_laws::{LinearElasticIsotropic, RodSectionModel};
 use super::lifted_codim::solver::{NoContactBridge, RodNetwork, SolverConfig, solve_network};
 use super::lifted_codim::{FtxDetMath as CodimDetMath, quat_normalize};
-use crate::knit::KnitDrapeResult;
+use crate::knit::{KnitDrapeResult, KnitSurfaceMesh, KnitSurfaceSide, KnitSurfaceTopology};
 
 /// Configuration for a Rung-1 Kirchhoff–Love local yarn patch audit (`1..=16` stitches).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -990,6 +990,31 @@ pub fn audit_solver_flagged_patch(
     cable_crossing_mode: bool,
     cfg: &LocalPatchAuditConfig,
 ) -> Result<KirchhoffLovePatchAudit, Refusal> {
+    audit_solver_flagged_patch_inner(
+        solver,
+        selected_triangles,
+        None,
+        zone_id,
+        wale_pitch_m,
+        course_height_m,
+        free_selvedge_edge,
+        cable_crossing_mode,
+        cfg,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn audit_solver_flagged_patch_inner(
+    solver: &Solver,
+    selected_triangles: &[usize],
+    unfolded_samples: Option<(&[Vec2], &[Vec3])>,
+    zone_id: &str,
+    wale_pitch_m: f64,
+    course_height_m: f64,
+    free_selvedge_edge: bool,
+    cable_crossing_mode: bool,
+    cfg: &LocalPatchAuditConfig,
+) -> Result<KirchhoffLovePatchAudit, Refusal> {
     cfg.validate()?;
     Refusal::finite("wale_pitch_m", wale_pitch_m)?;
     Refusal::finite("course_height_m", course_height_m)?;
@@ -1023,19 +1048,23 @@ pub fn audit_solver_flagged_patch(
         }
     }
     let unique_tri_vec: Vec<usize> = unique_tris.into_iter().collect();
-    if vert_set.len() < 6 {
-        let seed = vert_set.clone();
-        for e in &solver.model.membranes {
-            if e.v.iter().any(|vi| seed.contains(vi)) {
-                for &vi in &e.v {
-                    vert_set.insert(vi);
+    let shell_patch = if let Some((rest_uv, deformed_xyz)) = unfolded_samples {
+        fit_quadratic_shell_patch(rest_uv, deformed_xyz)?
+    } else {
+        if vert_set.len() < 6 {
+            let seed = vert_set.clone();
+            for e in &solver.model.membranes {
+                if e.v.iter().any(|vi| seed.contains(vi)) {
+                    for &vi in &e.v {
+                        vert_set.insert(vi);
+                    }
                 }
             }
         }
-    }
-    let rest_uv: Vec<Vec2> = vert_set.iter().map(|&vi| solver.model.rest[vi]).collect();
-    let deformed_xyz: Vec<Vec3> = vert_set.iter().map(|&vi| solver.x[vi]).collect();
-    let shell_patch = fit_quadratic_shell_patch(&rest_uv, &deformed_xyz)?;
+        let rest_uv: Vec<Vec2> = vert_set.iter().map(|&vi| solver.model.rest[vi]).collect();
+        let deformed_xyz: Vec<Vec3> = vert_set.iter().map(|&vi| solver.x[vi]).collect();
+        fit_quadratic_shell_patch(&rest_uv, &deformed_xyz)?
+    };
     let shell_center_curvature_m_inv = shell_patch.center_curvature()?;
 
     let mut built = build_rung1_kirchhoff_love_patch(
@@ -1251,16 +1280,176 @@ pub fn audit_flagged_patch(
     let wale_pitch_m = drape.surface.wale_pitch_m;
     let course_height_m = drape.surface.course_height_m;
 
-    audit_solver_flagged_patch(
-        &drape.solver,
-        &selected,
-        &zone,
-        wale_pitch_m,
-        course_height_m,
-        free_selvedge_edge,
-        cable_crossing_mode,
-        cfg,
-    )
+    if drape.surface.topology == KnitSurfaceTopology::Tube {
+        let (local_tris, rest_uv, deformed_xyz) =
+            unfold_local_tube_patch(&drape.surface, &drape.solver.x, &selected, &zone, cfg)?;
+        audit_solver_flagged_patch_inner(
+            &drape.solver,
+            &local_tris,
+            Some((&rest_uv, &deformed_xyz)),
+            &zone,
+            wale_pitch_m,
+            course_height_m,
+            free_selvedge_edge,
+            cable_crossing_mode,
+            cfg,
+        )
+    } else {
+        audit_solver_flagged_patch(
+            &drape.solver,
+            &selected,
+            &zone,
+            wale_pitch_m,
+            course_height_m,
+            free_selvedge_edge,
+            cable_crossing_mode,
+            cfg,
+        )
+    }
+}
+
+/// Deterministically unfolds a local topological disk on a closed tubular [`KnitSurfaceMesh`]
+/// using exact per-triangle intrinsic rest charts (`tri_rest_m`), avoiding both the collapsed
+/// per-triangle origins in `ClothModel::rest` and 360-degree tube wraparound when fitting the
+/// local Rung-2 quadratic shell patch.
+fn unfold_local_tube_patch(
+    surface: &KnitSurfaceMesh,
+    deformed_x: &[Vec3],
+    selected: &[usize],
+    zone: &str,
+    cfg: &LocalPatchAuditConfig,
+) -> Result<(Vec<usize>, Vec<Vec2>, Vec<Vec3>), Refusal> {
+    if selected.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "cannot audit empty triangle selection",
+        ));
+    }
+    let mid_course = (surface.course_range[0] + surface.course_range[1]) / 2;
+    let mid_wale = (surface.wale_range[0] + surface.wale_range[1]) / 2;
+    let seed_tri = *selected
+        .iter()
+        .min_by_key(|&&ti| {
+            let tri = surface.triangles[ti];
+            let all_front = tri
+                .iter()
+                .all(|&vi| surface.vertices[vi].logical_side == Some(KnitSurfaceSide::Front));
+            let avg_course = (surface.vertices[tri[0]].course
+                + surface.vertices[tri[1]].course
+                + surface.vertices[tri[2]].course)
+                / 3;
+            let avg_wale = (surface.vertices[tri[0]].logical_wale
+                + surface.vertices[tri[1]].logical_wale
+                + surface.vertices[tri[2]].logical_wale)
+                / 3;
+            let course_dist = if zone == "all" {
+                avg_course.abs_diff(mid_course)
+            } else {
+                0
+            };
+            (!all_front, course_dist, avg_wale.abs_diff(mid_wale), ti)
+        })
+        .ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                "cannot select seed triangle for tubular Rung-1 patch audit",
+            )
+        })?;
+
+    let mut edge_to_tris: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (ti, tri) in surface.triangles.iter().enumerate() {
+        for (k0, k1) in [(0, 1), (1, 2), (2, 0)] {
+            let (a, b) = (tri[k0].min(tri[k1]), tri[k0].max(tri[k1]));
+            edge_to_tris.entry((a, b)).or_default().push(ti);
+        }
+    }
+
+    let max_hops = cfg.patch_courses.max(cfg.patch_wales).max(2) + 1;
+    let seed = surface.triangles[seed_tri];
+    let seed_chart = surface.tri_rest_m[seed_tri];
+    let seed_count = surface.vertices[seed[0]].course_stitches;
+    let max_arc_half_span = 0.25 * (seed_count as f64) * surface.wale_pitch_m;
+    let seed_v0 = (seed_chart[0].y + seed_chart[1].y + seed_chart[2].y) / 3.0;
+
+    let mut uv: BTreeMap<usize, Vec2> = BTreeMap::new();
+    for k in 0..3 {
+        uv.insert(seed[k], seed_chart[k]);
+    }
+    let mut patch_tris: BTreeSet<usize> = BTreeSet::new();
+    patch_tris.insert(seed_tri);
+    let mut queue = VecDeque::new();
+    queue.push_back((seed_tri, 0usize));
+
+    while let Some((tri_idx, depth)) = queue.pop_front() {
+        if depth >= max_hops {
+            continue;
+        }
+        let tri = surface.triangles[tri_idx];
+        for (k0, k1) in [(0, 1), (1, 2), (2, 0)] {
+            let (a, b) = (tri[k0], tri[k1]);
+            let Some(adj_list) = edge_to_tris.get(&(a.min(b), a.max(b))) else {
+                continue;
+            };
+            let (Some(&uv_a), Some(&uv_b)) = (uv.get(&a), uv.get(&b)) else {
+                continue;
+            };
+            let dw = uv_b - uv_a;
+            let w_len = dw.norm();
+            if !w_len.is_finite() || w_len <= 1e-12 {
+                continue;
+            }
+            let ew = dw * (1.0 / w_len);
+            for &adj in adj_list {
+                if patch_tris.contains(&adj) {
+                    continue;
+                }
+                let atri = surface.triangles[adj];
+                let achart = surface.tri_rest_m[adj];
+                let Some(ia) = atri.iter().position(|&v| v == a) else {
+                    continue;
+                };
+                let Some(ib) = atri.iter().position(|&v| v == b) else {
+                    continue;
+                };
+                let ic = 3 - ia - ib;
+                let c = atri[ic];
+                let dl = achart[ib] - achart[ia];
+                let l_len = dl.norm();
+                if !l_len.is_finite() || l_len <= 1e-12 {
+                    continue;
+                }
+                let el = dl * (1.0 / l_len);
+                let cos_r = el.x * ew.x + el.y * ew.y;
+                let sin_r = el.x * ew.y - el.y * ew.x;
+                let dc = achart[ic] - achart[ia];
+                let uv_c = Vec2::new(
+                    uv_a.x + cos_r * dc.x - sin_r * dc.y,
+                    uv_a.y + sin_r * dc.x + cos_r * dc.y,
+                );
+                if !uv_c.is_finite() || (uv_c.y - seed_v0).abs() > max_arc_half_span {
+                    continue;
+                }
+                uv.entry(c).or_insert(uv_c);
+                patch_tris.insert(adj);
+                queue.push_back((adj, depth + 1));
+            }
+        }
+    }
+
+    let selected_set: BTreeSet<usize> = selected.iter().copied().collect();
+    let local_selected: Vec<usize> = patch_tris
+        .iter()
+        .copied()
+        .filter(|ti| selected_set.contains(ti))
+        .collect();
+    let local_tris = if local_selected.is_empty() {
+        patch_tris.into_iter().collect()
+    } else {
+        local_selected
+    };
+    let rest_uv: Vec<Vec2> = uv.values().copied().collect();
+    let deformed_xyz: Vec<Vec3> = uv.keys().map(|&vi| deformed_x[vi]).collect();
+    Ok((local_tris, rest_uv, deformed_xyz))
 }
 
 #[cfg(test)]
