@@ -425,3 +425,78 @@ fn unrepresentable_dials_and_identity_changes_are_not_silently_converted() {
         RefusalCode::VerificationMismatch
     );
 }
+
+#[test]
+fn connected_split_panel_exports_and_verifies_exact_kniterate_kcode() {
+    use ftx_pattern::knit::{
+        GaugeSpec, KnitSwatchQualification, ParametricPanelSpec, WearerAgeClass,
+        draft_connected_panel,
+    };
+    use ftx_pattern::materials::{Evidence, Source};
+
+    let profile = MachineProfile::kniterate_7e();
+    let gauge = GaugeSpec {
+        wales_per_100mm: 25.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: profile.needle_pitch_mm,
+        yarn_tex: Some(200.0),
+        thickness_mm: Some(2.0),
+        relaxed_after_wash: true,
+    };
+    let spec = ParametricPanelSpec {
+        name: "kniterate-connected-split-panel".into(),
+        wearer_age_class: WearerAgeClass::Adult,
+        hem_width_mm: 80.0,
+        chest_width_mm: 112.0,
+        length_mm: 160.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 4.0,
+        yarn_id: "synthetic-yarn".into(),
+        carrier_id: CarrierId("1".into()),
+        has_hood_or_neck_drawstring: false,
+    };
+    let doc = draft_connected_panel(&spec, &gauge, &profile).unwrap();
+    let qual = KnitSwatchQualification {
+        id: "synthetic-split-qual".into(),
+        material_sha256: "synthetic-split-material".into(),
+        machine_sha256: profile.canonical_sha256().unwrap(),
+        yarn_lot_id: "synthetic-yarn".into(),
+        was_washed_and_blocked: true,
+        wales_per_100mm: 25.0,
+        courses_per_100mm: 25.0,
+        thickness_mm: 2.0,
+        cam_stitch_setting: 4.0,
+        wick_dispersion_mm: None,
+        shrinkage_axial_pct: Some(0.0),
+        yarn_intake_drift_eps: Some(0.0),
+        yarn_intake_drift_sigma_eta: Some(0.01),
+        evidence: Evidence::Measured,
+        source: Source {
+            reference: "test:synthetic-split-qual".into(),
+            accessed_on: "2026-11-29".into(),
+            note: "Synthetic admission fixture only; no physical machine experiment.".into(),
+        },
+        method: "synthetic test values".into(),
+        conditioning: BTreeMap::new(),
+        allow_estimates: false,
+    };
+    let bundle = compile_knit_doc(
+        &doc,
+        &profile,
+        Some(&qual),
+        Some("synthetic-split-material"),
+        None,
+    )
+    .unwrap();
+    let exported = export_kniterate_kc(&bundle, &profile).unwrap();
+    verify_kniterate_kc_roundtrip(&exported.kc_text, &bundle, &profile).unwrap();
+    assert!(!exported.verification.hardware_execution_authorized);
+    assert!(
+        exported.verification.takedown.max_held_advance_units
+            <= exported.verification.takedown.limit_units
+    );
+}

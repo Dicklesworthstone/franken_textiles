@@ -1062,7 +1062,7 @@ pub fn compile_knit_doc(
     let source_nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
     let mut last_infant_pass: BTreeMap<Vec<CarrierId>, (&StitchNode, CourseDir, BTreeSet<u32>)> =
         BTreeMap::new();
-    let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, u8, i32)> = None;
+    let mut last_forming_segment: Option<(CourseDir, Vec<CarrierId>, u8, i32, bool)> = None;
 
     for (&course_idx, nodes) in &by_course {
         let explicit = explicit_schedule.get(&course_idx);
@@ -1312,7 +1312,9 @@ pub fn compile_knit_doc(
                 next_carrier_direction.insert(carrier.clone(), dir.reversed());
             }
             let needle = map_needle(node.bed, node.wale);
+            let ops_before_gather = compiler.ops.len();
             compiler.gather(node, needle)?;
+            let gathered_ops = compiler.ops.len() > ops_before_gather;
             let cam_int = (node.cam_stitch_setting.setting * 10.0).round() as i32;
             if last_cam_int != Some(cam_int) {
                 compiler.ops.push(KnitoutOp::Stitch {
@@ -1323,28 +1325,48 @@ pub fn compile_knit_doc(
             }
             let is_tuck = matches!(node.kind, LoopKind::CastOn | LoopKind::Tuck);
             let is_split = node.split_to.is_some();
-            let operation_kind = if is_split { 2 } else { u8::from(is_tuck) };
-            if profile.backend_kind == super::profile::MachineBackendKind::KniterateKc
-                && last_forming_segment.as_ref().is_some_and(
-                    |(previous_dir, carriers, previous_kind, cam)| {
-                        *previous_dir == dir
-                            && carriers == &node.carrier_ids
-                            && (*previous_kind != operation_kind
-                                || is_split
-                                || *previous_kind == 2
-                                || *cam != cam_int
-                                || binding_off)
-                    },
-                )
-            {
-                // Kniterate's default is 100 roller units per physical forming
-                // segment. Extra tuck/knit/split or transferred bind-off segments
-                // in this logical pass must not repeatedly pull held fabric down.
-                compiler
-                    .ops
-                    .push(KnitoutOp::AddRollerAdvance { units: -100 });
+            if is_split {
+                // Kniterate splits already default to 0 roller advance; never emit -100 before a
+                // split. If this logical pass already paid its 100-unit advance, mark the segment
+                // broken so any subsequent knit/tuck in the same pass emits -100 instead.
+                if let Some((previous_dir, carriers, _, _, broken)) = &mut last_forming_segment
+                    && *previous_dir == dir
+                    && carriers == &node.carrier_ids
+                {
+                    *broken = true;
+                } else {
+                    last_forming_segment = None;
+                }
+            } else {
+                let operation_kind = u8::from(is_tuck);
+                if profile.backend_kind == super::profile::MachineBackendKind::KniterateKc
+                    && last_forming_segment.as_ref().is_some_and(
+                        |(previous_dir, carriers, previous_kind, cam, broken)| {
+                            *previous_dir == dir
+                                && carriers == &node.carrier_ids
+                                && (*previous_kind != operation_kind
+                                    || *cam != cam_int
+                                    || *broken
+                                    || gathered_ops
+                                    || binding_off)
+                        },
+                    )
+                {
+                    // Kniterate's default is 100 roller units per physical knit/tuck segment.
+                    // Extra knit/tuck or transferred bind-off segments in this logical pass must
+                    // not repeatedly pull held fabric down.
+                    compiler
+                        .ops
+                        .push(KnitoutOp::AddRollerAdvance { units: -100 });
+                }
+                last_forming_segment = Some((
+                    dir,
+                    node.carrier_ids.clone(),
+                    operation_kind,
+                    cam_int,
+                    false,
+                ));
             }
-            last_forming_segment = Some((dir, node.carrier_ids.clone(), operation_kind, cam_int));
             if let Some(destination) = node.split_to {
                 compiler.split(
                     node,
@@ -3005,6 +3027,17 @@ mod tests {
                 .count(),
             8
         );
+        // Kniterate splits default to 0 roller advance; emitting AddRollerAdvance(-100) before a
+        // split would produce a negative KCode roller advance and fail export.
+        for window in bundle.program.ops.windows(2) {
+            if let KnitoutOp::AddRollerAdvance { units } = window[0] {
+                assert_eq!(units, -100);
+                assert!(
+                    !matches!(window[1], KnitoutOp::Split { .. }),
+                    "Kniterate split must never follow AddRollerAdvance(-100)"
+                );
+            }
+        }
         let mut too_fast = spec;
         too_fast.length_mm = 16.0;
         assert!(crate::knit::draft_connected_panel(&too_fast, &gauge, &profile).is_err());

@@ -1702,12 +1702,13 @@ pub(super) fn cmd_drape_knit(
     doc.validate()?;
 
     let audit_zone = args.options.get("audit-patch").map(String::as_str);
-    if let Some(zone) = audit_zone
-        && zone.trim().is_empty()
-    {
-        return Err(bad_input(
-            "--audit-patch requires a non-empty supported zone (all, boundary, or selvedge)",
-        ));
+    if let Some(zone) = audit_zone {
+        let norm = zone.trim().to_ascii_lowercase();
+        if !matches!(norm.as_str(), "all" | "boundary" | "selvedge") {
+            return Err(bad_input(format!(
+                "--audit-patch '{zone}' must be one of all, boundary, or selvedge"
+            )));
+        }
     }
     let audit_zone_rung1 = args.options.get("audit-patch-rung1").map(String::as_str);
     if let Some(zone) = audit_zone_rung1 {
@@ -5326,6 +5327,26 @@ mod tests {
         assert_eq!(err.code, RefusalCode::InvalidDocument);
         assert!(err.message.contains("audit-patch-rung1"));
         assert!(!root.join("never_out_knit").exists());
+
+        // Knit pattern with unsupported --audit-patch zone must also refuse before fabric/output I/O.
+        let bad_continuum_args = parse(
+            &[
+                "drape",
+                knit_path.to_str().unwrap(),
+                "--audit-patch",
+                "cable",
+                "--measurements",
+                root.join("nonexistent_meas.json").to_str().unwrap(),
+                "--out",
+                root.join("never_out_knit_continuum").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = crate::cmd_drape(&bad_continuum_args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("audit-patch"));
+        assert!(!root.join("never_out_knit_continuum").exists());
     }
 
     #[test]
