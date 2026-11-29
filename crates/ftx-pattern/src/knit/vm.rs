@@ -829,8 +829,14 @@ pub fn verify_knitout_program(
                         .max(estimated_courses.saturating_sub(source.last_active_course + 1));
                 }
                 if source.loops > 0 {
+                    // `split` actively knits new yarn through `from` on this pass, advancing the
+                    // stitch column into the roller; the transferred loop therefore enters `to`
+                    // at `estimated_courses` while preserving `tuck_depth` and never refreshing
+                    // any older held loop already sitting on `to`.
+                    let mut transferred = source;
+                    transferred.last_active_course = estimated_courses;
                     let dst = hooks.entry((to.bed, to.index)).or_default();
-                    merge_transferred_hooks(dst, &source, *to, profile, step)?;
+                    merge_transferred_hooks(dst, &transferred, *to, profile, step)?;
                     max_loops_on_hook = max_loops_on_hook.max(dst.loops);
                     max_tuck_depth = max_tuck_depth.max(dst.tuck_depth);
                 }
@@ -2112,5 +2118,120 @@ mod tests {
                 .code,
             RefusalCode::MaterialProcessHazard
         );
+    }
+
+    #[test]
+    fn vm_split_advances_transferred_course_without_hiding_stale_source_or_destination() {
+        let prof = MachineProfile::kniterate_7e();
+        let adult_ctx = test_context(&prof, WearerAgeClass::Adult);
+        let c1 = vec![CarrierId("1".to_string())];
+
+        // 1. A connected split increase in a 6-pass round (such as a 3-tube pullover) advances
+        //    the transferred loop to the split's pass so the next round sees lag 5, not 11.
+        let mut split_round_ops = vec![
+            KnitoutOp::In {
+                carriers: c1.clone(),
+            },
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            knit_at(CourseDir::Plus, Bed::Front, 20),
+        ];
+        for dir in [
+            CourseDir::Minus,
+            CourseDir::Plus,
+            CourseDir::Minus,
+            CourseDir::Plus,
+            CourseDir::Minus,
+        ] {
+            split_round_ops.push(knit_at(dir, Bed::Front, 20));
+        }
+        split_round_ops.push(KnitoutOp::Split {
+            dir: CourseDir::Plus,
+            from: Needle::new(Bed::Front, 10),
+            to: Needle::new(Bed::Back, 10),
+            carriers: c1.clone(),
+        });
+        split_round_ops.push(KnitoutOp::Rack { quarter_pitches: 4 });
+        split_round_ops.push(KnitoutOp::Xfer {
+            from: Needle::new(Bed::Back, 10),
+            to: Needle::new(Bed::Front, 11),
+        });
+        split_round_ops.push(KnitoutOp::Rack { quarter_pitches: 0 });
+        for dir in [
+            CourseDir::Minus,
+            CourseDir::Plus,
+            CourseDir::Minus,
+            CourseDir::Plus,
+            CourseDir::Minus,
+        ] {
+            split_round_ops.push(knit_at(dir, Bed::Front, 20));
+        }
+        split_round_ops.push(knit_at(CourseDir::Plus, Bed::Front, 10));
+        split_round_ops.push(knit_at(CourseDir::Plus, Bed::Front, 11));
+        split_round_ops.push(knit_at(CourseDir::Plus, Bed::Front, 20));
+        split_round_ops.push(KnitoutOp::Out {
+            carriers: c1.clone(),
+        });
+        let split_report =
+            verify_knitout_program(&minimal_program(&prof, split_round_ops), &prof, &adult_ctx)
+                .expect(
+                    "connected split knitted on the next 6-pass round must pass Kniterate 7E cap",
+                );
+        assert_eq!(split_report.max_roller_imbalance, 5);
+
+        // 2. A stale source loop held past the machine cap before `split` still refuses.
+        let mut tight = prof.clone();
+        tight.max_roller_imbalance_courses = 2;
+        tight.max_loops_per_hook = 4;
+        let stale_source_ops = vec![
+            KnitoutOp::In {
+                carriers: c1.clone(),
+            },
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            knit_at(CourseDir::Plus, Bed::Front, 20),
+            knit_at(CourseDir::Minus, Bed::Front, 20),
+            knit_at(CourseDir::Plus, Bed::Front, 20),
+            knit_at(CourseDir::Minus, Bed::Front, 20),
+            KnitoutOp::Split {
+                dir: CourseDir::Plus,
+                from: Needle::new(Bed::Front, 10),
+                to: Needle::new(Bed::Back, 10),
+                carriers: c1.clone(),
+            },
+            KnitoutOp::Out {
+                carriers: c1.clone(),
+            },
+        ];
+        let stale_src_err = verify_knitout_program(
+            &minimal_program(&tight, stale_source_ops),
+            &tight,
+            &adult_ctx,
+        )
+        .unwrap_err();
+        assert_eq!(stale_src_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(stale_src_err.message.contains("roller imbalance"));
+
+        // 3. Splitting a fresh loop onto a destination holding an older loop must never refresh
+        //    the destination's older held course.
+        let stale_dst_ops = vec![
+            KnitoutOp::In {
+                carriers: c1.clone(),
+            },
+            knit_at(CourseDir::Plus, Bed::Back, 10),
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            knit_at(CourseDir::Minus, Bed::Front, 10),
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            KnitoutOp::Split {
+                dir: CourseDir::Minus,
+                from: Needle::new(Bed::Front, 10),
+                to: Needle::new(Bed::Back, 10),
+                carriers: c1.clone(),
+            },
+            KnitoutOp::Out { carriers: c1 },
+        ];
+        let stale_dst_err =
+            verify_knitout_program(&minimal_program(&tight, stale_dst_ops), &tight, &adult_ctx)
+                .unwrap_err();
+        assert_eq!(stale_dst_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(stale_dst_err.message.contains("roller imbalance"));
     }
 }
