@@ -220,11 +220,11 @@ const USAGE: &str = "usage:
   ftx knit shell --body-fit ACCEPTED.json --model FILE --region REGION --ease EASE.json --out NEW_DIR [--pose drape|rest|arms-up] [--json]
   ftx knit poincloux [--mu MU] [--dataset published-sliding --fit-min-strain F --fit-max-strain F --check-max-strain F --rmse-limit-n N --max-error-limit-n N] [--json]
   ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]
-  ftx dye swatch --out DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath] [--yarn ID] [--json]
-  ftx dye plan [PATTERN.knit.json] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous] [--circular] [--json]
-  ftx dye optimize --out DIR [--machine piezo-cmyk|dip-3bath] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous] [--circular] [--image PNG] [--courses N] [--wales N] [--cells N] [--max-iters N] [--dye-qual Q.json] [--json]
-  ftx dye verify PROGRAM.json [--machine piezo-cmyk|dip-3bath] [--dye-qual Q.json] [--receipt RECEIPT.json] [--out DIR] [--json]
-  ftx dye export PROGRAM.json --out NEW_DIR [--machine piezo-cmyk|dip-3bath] [--qual Q.json] [--receipt RECEIPT.json] [--material-sha256 SHA256] [--json]
+  ftx dye swatch --out DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--yarn ID] [--json]
+  ftx dye plan [PATTERN.knit.json] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--circular] [--json]
+  ftx dye optimize --out DIR [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--circular] [--image PNG] [--courses N] [--wales N] [--cells N] [--max-iters N] [--dye-qual Q.json] [--json]
+  ftx dye verify PROGRAM.json [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--dye-qual Q.json] [--receipt RECEIPT.json] [--out DIR] [--json]
+  ftx dye export PROGRAM.json --out NEW_DIR [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--qual Q.json] [--receipt RECEIPT.json] [--material-sha256 SHA256] [--json]
   ftx --version";
 
 /// Parsed command line: the positional arguments and the `--flag value` options.

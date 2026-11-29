@@ -2214,7 +2214,47 @@ fn validate_dye_qualification_for_machine(
     Ok(())
 }
 
+const MAX_DYE_PRIMARY_CHANNELS: usize = 16;
+
+fn preflight_new_output(out: &Path, command: &str) -> Result<(), Refusal> {
+    if out.as_os_str().is_empty() {
+        return Err(bad_input(format!(
+            "`ftx {command}` requires a non-empty --out NEW_DIR"
+        )));
+    }
+    match crate::round::symlink_metadata(out) {
+        Ok(_) => Err(bad_input(format!(
+            "{}: {command} output already exists; use a new directory for every run",
+            out.display()
+        ))
+        .repair("choose a fresh --out path; completed and failed runs are never reused")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(workspace::io_error(out, e)),
+    }
+}
+
 fn resolve_dye_machine(args: &Args) -> Result<DyeMachineProfile, Refusal> {
+    if let Some(path) = args.options.get("machine-json") {
+        if args.options.contains_key("machine") || args.options.contains_key("applicator") {
+            return Err(bad_input(
+                "--machine-json cannot be combined with --machine or --applicator",
+            ));
+        }
+        let txt = read_utf8(Path::new(path), "dye machine profile")?;
+        let machine: DyeMachineProfile = serde_json::from_str(&txt)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+        if machine.primaries.len() > MAX_DYE_PRIMARY_CHANNELS {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!(
+                    "dye machine '{}' exceeds the {MAX_DYE_PRIMARY_CHANNELS}-primary-channel budget",
+                    machine.id
+                ),
+            ));
+        }
+        machine.validate()?;
+        return Ok(machine);
+    }
     let app_machine = match args.options.get("applicator").map(String::as_str) {
         None => None,
         Some("dip" | "dip-3bath" | "multi-bath-dip-v1") => Some("dip-3bath"),
@@ -2276,12 +2316,19 @@ fn cmd_dye_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
     known_options(
         args,
         "dye swatch",
-        &["machine", "applicator", "yarn", "material-sha256", "out"],
+        &[
+            "machine",
+            "machine-json",
+            "applicator",
+            "yarn",
+            "material-sha256",
+            "out",
+        ],
     )?;
     no_extra_positional(
         args,
         2,
-        "ftx dye swatch --out NEW_DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath] [--yarn ID] [--material-sha256 SHA256] [--json]",
+        "ftx dye swatch --out NEW_DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--yarn ID] [--material-sha256 SHA256] [--json]",
     )?;
     let machine = resolve_dye_machine(args)?;
     let yarn_id = args
@@ -2295,6 +2342,7 @@ fn cmd_dye_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .get("out")
             .ok_or_else(|| bad_input("`ftx dye swatch` requires --out NEW_DIR"))?,
     );
+    preflight_new_output(&out_dir, "dye swatch")?;
     let kit = export_exp4_bleed_swatch_kit(&machine, yarn_id, material_sha256)?;
     let prog_json = serde_json::to_string_pretty(&kit.program)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
@@ -2616,6 +2664,19 @@ fn parse_drape_dye_context(
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v > 0.0)
     {
+        if let (Some(expected), Some(actual)) = (
+            expected_pattern_sha256,
+            val.get("pattern_sha256").and_then(Value::as_str),
+        ) && actual != expected
+        {
+            return Err(Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!(
+                    "drape report pattern_sha256 '{actual}' does not match supplied knit pattern '{expected}'"
+                ),
+            )
+            .repair("pass the sim_report.json or drape_uncertainty_receipt.json generated from this exact knit pattern"));
+        }
         let s = stretch.max(1.0);
         let pore = (0.05 + 0.35 * (s - 1.0)).clamp(0.0, 0.95);
         return Ok((s, pore));
@@ -2685,15 +2746,21 @@ fn resolve_regime3_intake_timeline(
 }
 
 fn parse_dye_transport_model(args: &Args) -> Result<Stage1TransportModel, Refusal> {
-    match args.options.get("transport-model").map(String::as_str) {
-        None | Some("gaussian" | "gaussian_capillary") => {
+    let Some(raw) = args.options.get("transport-model").map(String::as_str) else {
+        return Ok(Stage1TransportModel::GaussianCapillary);
+    };
+    let norm = raw.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "gaussian" | "gaussian_capillary" | "gaussian_capillary_surrogate" => {
             Ok(Stage1TransportModel::GaussianCapillary)
         }
-        Some("porous" | "porous_pde" | "fs_transport") => {
-            Ok(Stage1TransportModel::porous_default())
-        }
-        Some(other) => Err(bad_input(format!(
-            "unknown --transport-model '{other}' (expected gaussian or porous)"
+        "porous"
+        | "porous_pde"
+        | "porous_yarn_pde"
+        | "fs_transport"
+        | "lifted_fs_transport_porous_pde" => Ok(Stage1TransportModel::porous_default()),
+        _ => Err(bad_input(format!(
+            "unknown --transport-model '{raw}' (expected gaussian or porous/porous_yarn_pde)"
         ))),
     }
 }
@@ -2704,6 +2771,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "dye plan",
         &[
             "machine",
+            "machine-json",
             "applicator",
             "age-class",
             "regime",
@@ -2730,10 +2798,16 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     if args.positional.len() != 2 && args.positional.len() != 3 {
         return Err(bad_input(
-            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous] [--knitout PROGRAM.k [--knit-machine ID]]",
+            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]]",
         ));
     }
     let transport_model = parse_dye_transport_model(args)?;
+    let out_dir = PathBuf::from(
+        args.options
+            .get("out")
+            .ok_or_else(|| bad_input("`ftx dye plan` requires --out NEW_DIR"))?,
+    );
+    preflight_new_output(&out_dir, "dye plan")?;
     let knit_doc: Option<KnitDoc> = match args.positional.get(2) {
         Some(path) => {
             let txt = read_utf8(Path::new(path), "knit pattern document")?;
@@ -2978,11 +3052,6 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
 
-    let out_dir = PathBuf::from(
-        args.options
-            .get("out")
-            .ok_or_else(|| bad_input("`ftx dye plan` requires --out NEW_DIR"))?,
-    );
     let prog_json = serde_json::to_string_pretty(&opt.program)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let receipt_json = serde_json::to_string_pretty(&opt.uncertainty_receipt)
@@ -3052,6 +3121,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "dye optimize",
         &[
             "machine",
+            "machine-json",
             "applicator",
             "age-class",
             "regime",
@@ -3077,9 +3147,15 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         2,
-        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID] [--age-class CLASS] [--regime R] [--transport-model gaussian|porous] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
+        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--age-class CLASS] [--regime R] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
     )?;
     let transport_model = parse_dye_transport_model(args)?;
+    let out_dir = PathBuf::from(
+        args.options
+            .get("out")
+            .ok_or_else(|| bad_input("`ftx dye optimize` requires --out NEW_DIR"))?,
+    );
+    preflight_new_output(&out_dir, "dye optimize")?;
     let machine = resolve_dye_machine(args)?;
     let age_str = args
         .options
@@ -3233,11 +3309,6 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     let pareto = rank_five_regime_pareto(&target, &stitch_map, &machine, drift, 4);
 
-    let out_dir = PathBuf::from(
-        args.options
-            .get("out")
-            .ok_or_else(|| bad_input("`ftx dye optimize` requires --out NEW_DIR"))?,
-    );
     let prog_json = serde_json::to_string_pretty(&opt.program)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let receipt_json = serde_json::to_string_pretty(&opt.uncertainty_receipt)
@@ -3283,6 +3354,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "machine": machine.id,
         "regime": regime,
         "stage1_transport_model": transport_model.metadata_tag(),
+        "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -3317,6 +3389,7 @@ fn cmd_dye_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "dye verify",
         &[
             "machine",
+            "machine-json",
             "applicator",
             "qual",
             "dye-qual",
@@ -3328,8 +3401,11 @@ fn cmd_dye_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         3,
-        "ftx dye verify PROGRAM.json [--applicator dip|piezo] [--machine ID] [--qual Q.json] [--receipt RECEIPT.json] [--material-sha256 SHA] [--out NEW_DIR] [--json]",
+        "ftx dye verify PROGRAM.json [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--qual Q.json] [--receipt RECEIPT.json] [--material-sha256 SHA] [--out NEW_DIR] [--json]",
     )?;
+    if let Some(out) = args.options.get("out") {
+        preflight_new_output(Path::new(out), "dye verify")?;
+    }
     let prog_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&prog_path, "dye program document")?;
     let prog: YarnDyeProgram = serde_json::from_str(&txt)
@@ -3382,6 +3458,7 @@ fn cmd_dye_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "dye export",
         &[
             "machine",
+            "machine-json",
             "applicator",
             "qual",
             "dye-qual",
@@ -3393,13 +3470,14 @@ fn cmd_dye_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         3,
-        "ftx dye export PROGRAM.json --out NEW_DIR [--qual Q.json] [--receipt RECEIPT.json] [--applicator dip|piezo] [--machine ID] [--material-sha256 SHA] [--json]",
+        "ftx dye export PROGRAM.json --out NEW_DIR [--qual Q.json] [--receipt RECEIPT.json] [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--material-sha256 SHA] [--json]",
     )?;
     let out_dir = PathBuf::from(
         args.options
             .get("out")
             .ok_or_else(|| bad_input("`ftx dye export` requires --out NEW_DIR"))?,
     );
+    preflight_new_output(&out_dir, "dye export")?;
     let prog_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&prog_path, "dye program document")?;
     let prog: YarnDyeProgram = serde_json::from_str(&txt)
@@ -5408,5 +5486,236 @@ mod tests {
             RefusalCode::InvalidDocument
         );
         assert!(!bad_out.exists());
+    }
+
+    #[test]
+    fn dye_cli_supports_custom_machine_json_fiducial_roundtrip_and_fail_fast_guards() {
+        let root = fresh_dir("dye-custom-machine");
+        let mut custom = DyeMachineProfile::benchtop_piezo_cmyk();
+        custom.id = "lab-fiducial-piezo-v1".to_string();
+        custom.has_optical_fiducial_sensor = true;
+        let machine_path = root.join("fiducial_rig.json");
+        std::fs::write(&machine_path, serde_json::to_vec_pretty(&custom).unwrap()).unwrap();
+
+        // 1. Combining --machine-json with --machine or --applicator must refuse fail-closed.
+        let conflict_out = root.join("never_conflict");
+        let conflict_args = parse(
+            &[
+                "dye",
+                "swatch",
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--machine",
+                "piezo-cmyk",
+                "--out",
+                conflict_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&conflict_args).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert!(!conflict_out.exists());
+
+        // 1b. Swatch kit supports --machine-json and refuses rigs above the 16-primary cap.
+        let swatch_dir = root.join("fiducial_swatch");
+        let swatch_args = parse(
+            &[
+                "dye",
+                "swatch",
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--out",
+                swatch_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (swatch_val, swatch_code, _) = cmd_dye(&swatch_args).unwrap();
+        assert_eq!(swatch_code, 0);
+        assert_eq!(swatch_val["machine"], "lab-fiducial-piezo-v1");
+        assert!(swatch_dir.join("exp4_controller.gcode").is_file());
+
+        let mut oversized = custom.clone();
+        while oversized.primaries.len() < 17 {
+            let mut p = oversized.primaries[0].clone();
+            p.id = format!("p{}", oversized.primaries.len());
+            oversized.primaries.push(p);
+        }
+        let oversized_path = root.join("oversized_rig.json");
+        std::fs::write(
+            &oversized_path,
+            serde_json::to_vec_pretty(&oversized).unwrap(),
+        )
+        .unwrap();
+        let oversized_out = root.join("never_oversized");
+        let oversized_args = parse(
+            &[
+                "dye",
+                "swatch",
+                "--machine-json",
+                oversized_path.to_str().unwrap(),
+                "--out",
+                oversized_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&oversized_args).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+        assert!(!oversized_out.exists());
+
+        // 2. End-to-end Regime II fiducial-synced plan (with porous_yarn_pde alias) -> verify -> export.
+        let plan_dir = root.join("fiducial_plan");
+        let plan_args = parse(
+            &[
+                "dye",
+                "plan",
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--regime",
+                "fiducial",
+                "--transport-model",
+                "porous_yarn_pde",
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--cells",
+                "8",
+                "--max-iters",
+                "6",
+                "--circular",
+                "--out",
+                plan_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (plan_val, plan_code, _) = cmd_dye(&plan_args).unwrap();
+        assert_eq!(plan_code, 0);
+        assert_eq!(plan_val["machine"], "lab-fiducial-piezo-v1");
+        assert_eq!(
+            plan_val["stage1_transport_model"],
+            "lifted_fs_transport_porous_pde"
+        );
+
+        let verify_args = parse(
+            &[
+                "dye",
+                "verify",
+                plan_dir.join("dye_program.json").to_str().unwrap(),
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--receipt",
+                plan_dir
+                    .join("dye_uncertainty_receipt.json")
+                    .to_str()
+                    .unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (verify_val, verify_code, _) = cmd_dye(&verify_args).unwrap();
+        assert_eq!(verify_code, 0);
+        assert_eq!(verify_val["verified"], true);
+
+        let export_dir = root.join("fiducial_export");
+        let export_args = parse(
+            &[
+                "dye",
+                "export",
+                plan_dir.join("dye_program.json").to_str().unwrap(),
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--receipt",
+                plan_dir
+                    .join("dye_uncertainty_receipt.json")
+                    .to_str()
+                    .unwrap(),
+                "--out",
+                export_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (export_val, export_code, _) = cmd_dye(&export_args).unwrap();
+        assert_eq!(export_code, 0);
+        assert_eq!(export_val["machine"], "lab-fiducial-piezo-v1");
+        let gcode = std::fs::read_to_string(export_dir.join("dye_controller.gcode")).unwrap();
+        assert!(
+            gcode.contains("M401"),
+            "Regime II export on optical-sensor custom rig must emit M401 fiducial marks"
+        );
+
+        // 3. `dye optimize` accepts --machine-json, reports regime3_intake_events, and fails fast on existing --out.
+        let opt_dir = root.join("fiducial_opt");
+        let opt_args = parse(
+            &[
+                "dye",
+                "optimize",
+                "--machine-json",
+                machine_path.to_str().unwrap(),
+                "--regime",
+                "fiducial",
+                "--transport-model",
+                "porous_yarn_pde",
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--cells",
+                "8",
+                "--max-iters",
+                "4",
+                "--circular",
+                "--out",
+                opt_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (opt_val, opt_code, _) = cmd_dye(&opt_args).unwrap();
+        assert_eq!(opt_code, 0);
+        assert_eq!(opt_val["machine"], "lab-fiducial-piezo-v1");
+        assert!(opt_val.get("regime3_intake_events").is_some());
+        assert_eq!(opt_val["emitted_controller_files"], true);
+
+        // Re-running with the existing --out fails fast before optimization/image reads.
+        let dup_opt_args = parse(
+            &[
+                "dye",
+                "optimize",
+                "--image",
+                root.join("nonexistent_image.png").to_str().unwrap(),
+                "--out",
+                opt_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let dup_err = cmd_dye(&dup_opt_args).unwrap_err();
+        assert_eq!(dup_err.code, RefusalCode::InvalidDocument);
+        assert!(dup_err.message.contains("already exists"));
+
+        // 4. Legacy knit_shell drape fallback refuses a mismatched pattern_sha256.
+        let legacy_drape = root.join("legacy_sim_report.json");
+        std::fs::write(
+            &legacy_drape,
+            serde_json::to_vec(&json!({
+                "pattern_sha256": "a".repeat(64),
+                "knit_shell": { "maximum_principal_stretch": 1.1 }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mismatch = parse_drape_dye_context(&legacy_drape, Some(&"b".repeat(64))).unwrap_err();
+        assert_eq!(mismatch.code, RefusalCode::VerificationMismatch);
+        let matched = parse_drape_dye_context(&legacy_drape, Some(&"a".repeat(64))).unwrap();
+        assert!((matched.0 - 1.1).abs() < 1e-12);
     }
 }
