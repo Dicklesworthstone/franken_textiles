@@ -338,9 +338,9 @@ export default function Exhibition({section}: {section?: string}) {
           <a className="thermal-callout" href="/experiments/multiscale-knit/">
             <CalloutStill name="multiscale-knit"/>
             <div>
-              <span className="mono">Rung 1 RVE · Rung 2 shell · Pullover draft</span>
+              <span className="mono">Stockinette loops · Rung 2 shell · Pullover draft</span>
               <h3>Multiscale yarn-to-garment bridge</h3>
-              <p>Follow a 4-stitch C-IPC yarn loop complex through its homogenized jamming hull to a raglan pullover drafted for a synthetic toddler.</p>
+              <p>Follow an illustrated 4-stitch stockinette loop through a homogenized jamming hull to a raglan pullover drafted for a synthetic toddler.</p>
             </div>
             <span className="thermal-callout-cta">Inspect the scales <Arrow diagonal/></span>
           </a>

@@ -158,14 +158,8 @@ function RveViewport({ state }: { state: RveState }) {
       scene.add(new THREE.Mesh(geom, mats[c.row % mats.length]));
     }
 
-    const contactMat = new THREE.MeshStandardMaterial({ color: 0xe55a3c, emissive: 0x551100 });
-    const contactForce = isFiniteNumber(state.ipc_contact_force_n) ? state.ipc_contact_force_n : 0;
-    const contactGeom = new THREE.SphereGeometry(0.18 + Math.min(0.16, contactForce * 0.12), 14, 14);
-    for (const pt of state.contacts) {
-      const m = new THREE.Mesh(contactGeom, contactMat);
-      m.position.set(pt.pos_mm[0], pt.pos_mm[1], pt.pos_mm[2]);
-      scene.add(m);
-    }
+    // The document's `contacts` are not drawn: those points lie 0.5 mm from one course and 1.0-1.2 mm from the
+    // other in this geometry, so they are not where the drawn yarns touch.
 
     let raf = 0;
     const render = () => {
@@ -196,7 +190,7 @@ function RveViewport({ state }: { state: RveState }) {
     return (
       <div className="mk-viewport" style={{ display: "grid", placeItems: "center", padding: 16 }}>
         <p style={{ margin: 0, fontSize: 13 }}>
-          WebGL unavailable — 4-stitch RVE clearance {isFiniteNumber(state?.min_clearance_mm) ? state.min_clearance_mm.toFixed(3) : "—"} mm.
+          WebGL unavailable: the 4-stitch loop illustration cannot be drawn.
         </p>
       </div>
     );
@@ -204,7 +198,7 @@ function RveViewport({ state }: { state: RveState }) {
   return (
     <div className="mk-viewport">
       <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
-      <span className="mk-viewport-note">Drag to orbit · red spheres = C-IPC contacts</span>
+      <span className="mk-viewport-note">Drag to orbit · illustration, not a solved yarn model</span>
     </div>
   );
 }
@@ -317,12 +311,12 @@ export default function MultiscaleKnitLab() {
         <div className="wrap mk-wrap">
           <div className="mk-heading">
             <div>
-              <p className="kicker">Rung 1 C-IPC RVE · Rung 2 shell · Pullover draft</p>
+              <p className="kicker">Stockinette loops · Rung 2 shell · Pullover draft</p>
               <h1>Multiscale <em>yarn-to-garment</em> bridge.</h1>
             </div>
             <p>
-              Trace how a 4-stitch stockinette yarn complex (Scale 1, certified crossing topology and C-IPC loop
-              contacts) feeds a homogenized `CoupledKnitMembrane` &amp; `C³` asymmetric bending card (Scale 2,{" "}
+              Trace how a 4-stitch stockinette loop (Scale 1, an illustration, not a solved yarn model) leads to a
+              homogenized `CoupledKnitMembrane` &amp; `C³` asymmetric bending card (Scale 2,{" "}
               <code>Evidence::Estimate</code> / <code>MODEL_FIT</code>), and the raglan pullover drafted for the
               public-prior 92 cm synthetic toddler (Scale 3). The drape engine does not yet drape a pullover&apos;s
               branched sleeve joins, so Scale 3 is the draft, not a drape.
@@ -331,38 +325,32 @@ export default function MultiscaleKnitLab() {
 
           {doc && rveState ? (
             <div className="mk-bridge">
-              {/* Scale 1: Rung 1 4-stitch C-IPC RVE */}
-              <section className="mk-card" aria-label="Scale 1: 4-stitch C-IPC yarn RVE">
+              {/* Scale 1: an illustration of the loops. No repository command produces this document's
+                  clearances, contact forces or Poisson strain, and the drawn centrelines come within 0.42 mm
+                  of themselves at the loop necks, under the 0.5 mm yarn diameter. */}
+              <section className="mk-card" aria-label="Scale 1: 4-stitch stockinette loop illustration">
                 <div className="mk-card-head">
-                  <strong>1. Rung 1 · 4-stitch RVE</strong>
-                  <span>fs-tangle + C-IPC</span>
+                  <strong>1. Rung 1 · 4-stitch loops</strong>
+                  <span>Illustration</span>
                 </div>
                 <RveViewport state={rveState} />
-                <div className="mk-controls" role="group" aria-label="RVE uniaxial wale stretch">
+                <div className="mk-controls" role="group" aria-label="Illustrated wale stretch">
                   {doc.scale1_rve.states.map((s, idx) => (
                     <button key={s.stretch_pct} type="button" aria-pressed={stretchIdx === idx} onClick={() => setStretchIdx(idx)}>
                       {s.stretch_pct}% stretch
                     </button>
                   ))}
                 </div>
-                <dl className="mk-metrics">
-                  <div>
-                    <dt>Isotopy &amp; linking</dt>
-                    <dd>{rveState.isotopy_valid ? `Valid (lk=${rveState.pairwise_linking_number})` : "Invalid"}</dd>
-                  </div>
-                  <div>
-                    <dt>Min yarn clearance</dt>
-                    <dd>{isFiniteNumber(rveState.min_clearance_mm) ? `${rveState.min_clearance_mm.toFixed(3)} mm` : "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>C-IPC barrier force</dt>
-                    <dd>{isFiniteNumber(rveState.ipc_contact_force_n) ? `${rveState.ipc_contact_force_n.toFixed(3)} N` : "—"}</dd>
-                  </div>
-                  <div>
-                    <dt>Transverse ε_c (Poisson)</dt>
-                    <dd>{isFiniteNumber(rveState.strain_course_free) ? `${(rveState.strain_course_free * 100).toFixed(2)}%` : "—"}</dd>
-                  </div>
-                </dl>
+                <ul className="mk-flags-list" aria-label="Loop illustration status" style={{ paddingTop: 14, color: "var(--ink)" }}>
+                  <li data-active="true">
+                    <strong>ILLUSTRATION · Not a solved yarn model</strong>
+                    <span>
+                      These loops are drawn, not solved, so no clearance, contact force or Poisson strain is quoted for
+                      them. The engine certifies loop topology and audits Rung-1 yarn patches inside knit drapes; those
+                      results are not shown here.
+                    </span>
+                  </li>
+                </ul>
               </section>
 
               {/* Scale 2: Rung 2 Homogenized Card & C011 Honesty */}
