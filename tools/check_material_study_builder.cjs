@@ -2838,6 +2838,56 @@ test('adaptive constraint restoration preserves explicit guard bases and origina
   assert.equal(Object.hasOwn(JSON.parse(build({...input,design:ordinary})).design_adaptive,'constraint_restoration'),false);
 });
 
+test('adaptive constraint interpolation preserves qualified policies, original sources and shared budgets', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  const input={...state(),constraints:[{metric:'stock_mass_kg',minimum:0.1,maximum:0.3,basis:'nominal'}],
+    design:adaptiveDesignInput({objective:'consumer_comparison',materialKey:'baseline',constraintRestoration:'componentwise',
+      interpolateConstraints:true,polling:'axis_and_joint',maxEvaluations:3,maxDesigns:1})};
+  const before=JSON.stringify(input),raw=build(input),result=JSON.parse(raw);
+  assert.equal(JSON.stringify(input),before);assert.equal(result.design_adaptive.interpolate_constraints,true);
+  assert.ok(raw.includes(input.design.fitSpec));assert.ok(raw.includes(input.candidates[0].selection));
+  const ordinary={...input.design};delete ordinary.interpolateConstraints;
+  delete result.design_adaptive.interpolate_constraints;
+  assert.deepEqual(result,JSON.parse(build({...input,design:ordinary})),
+    'Only Rust proposes and budgets intermediate designs; authoring does not expand trials');
+  const policies=[casePolicy('stock_area_m2','minimize'),casePolicy('stock_area_m2','minimize',{
+    constraints:[{metric:'assembly_mass_kg',minimum:0.2,maximum:0.25,basis:'reported_bounds'}]})];
+  const context=namedContext(policies.map((comparison,i)=>({key:i?'warm':'cold',surface:false,comparison})),20);
+  const original=JSON.stringify(context);
+  for(const objective of ['consumer_comparison','consumer_pareto','consumer_worst_case','consumer_matrix_pareto']) {
+    const several=objective==='consumer_pareto'||objective==='consumer_matrix_pareto';
+    const design={...input.design,objective,...(several?{materialKeys:['baseline','alternative']}:{}),
+      ...(objective==='consumer_comparison'||objective==='consumer_pareto'?{caseKey:'cold'}:{})};
+    if(several)delete design.materialKey;
+    const named=JSON.parse(build({...input,constraints:[],design},context));
+    assert.equal(named.design_adaptive.interpolate_constraints,true);
+    assert.equal(named.design_adaptive.max_evaluations,3);
+    assert.equal(JSON.stringify(context),original,'Every effective case keeps its original independent limits and basis');
+  }
+});
+
+test('adaptive constraint interpolation requires explicit restoration and effective limits before reading sources', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  let reads=0;const candidates=[{key:'alternative',get selection(){reads++;throw Error('Must not read source');}}];
+  const design=adaptiveDesignInput({objective:'consumer_comparison',materialKey:'baseline',maxEvaluations:2,maxDesigns:1,
+    constraintRestoration:'componentwise',interpolateConstraints:true});
+  const input={...state(),candidates,constraints:[{metric:'stock_mass_kg',maximum:0.3}],design};
+  for(const interpolateConstraints of [undefined,null,0,1,'true',[],{}]) {
+    assert.throws(()=>build({...input,design:{...design,interpolateConstraints}}),/interpolation requires a boolean/);
+  }
+  const unrestored={...design};delete unrestored.constraintRestoration;
+  assert.throws(()=>build({...input,design:unrestored}),/componentwise constraint restoration/);
+  assert.throws(()=>build({...input,design:adaptiveDesignInput({interpolateConstraints:true,constraintRestoration:'componentwise'})}),/comparison-guided/);
+  assert.throws(()=>build({...input,constraints:[]}),/explicit comparison limit/);
+  const noGuards=namedContext([{key:'cold',surface:false,comparison:casePolicy('stock_area_m2','minimize')}]);
+  assert.throws(()=>build({...input,design:{...design,caseKey:'cold'}},noGuards),/explicit comparison limit/);
+  assert.throws(()=>build({...input,design:multiDesignInput({interpolateConstraints:true})}),/unsupported/);
+  assert.equal(reads,0);
+  const plain={...state(),design:adaptiveDesignInput()};
+  assert.equal(build({...plain,design:{...plain.design,interpolateConstraints:false}}),build(plain));
+  assert.equal(Object.hasOwn(JSON.parse(build(plain)).design_adaptive,'interpolate_constraints'),false);
+});
+
 test('adaptive constraint restoration rejects missing effective limits and unsupported policies before reading sources', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
   let reads=0;const candidates=[{key:'alternative',get selection(){reads++;throw Error('Must not read source');}}];

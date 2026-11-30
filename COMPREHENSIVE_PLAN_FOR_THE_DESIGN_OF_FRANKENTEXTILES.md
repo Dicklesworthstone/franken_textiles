@@ -5657,6 +5657,13 @@ and retained-output replay remain authoritative. The guided workbench can author
 inspect each trial's original-unit violations. This advances `ftx-ds2`; bounded discovery still
 establishes neither global optimality nor independent measured garment qualification.
 
+The optional `interpolate_constraints` extension can propose an intermediate alteration when
+complete evaluated endpoints suggest a common interval for all declared production limits.
+Nominal and reported-bound guards retain their exact material, case, region and protocol context;
+their units are not combined. The estimated interval chooses coordinates only. Ordinary consumers
+reevaluate the actual proposal inside the same trial, cache and work limits, and may refuse it.
+The workbench exposes the option without calculating a second feasibility result.
+
 ### 25.190 Explore coordinated changes to independent alteration controls
 
 Optional joint-variable polling expands bounded adaptive discovery beyond one-coordinate neighbors.

@@ -522,7 +522,7 @@ function controls() {
   $("guidedDesign").disabled = !source;
   $("guidedDesignControls").hidden = !$("guidedDesign").checked;
   for (const id of ["guidedDesignPieces", "guidedDesignVertices", "guidedDesignCurveControls", ...Object.values(guidedDesignFields), "guidedDesignMax", "guidedDesignGridBudget",
-    "guidedDesignMode", "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations"]) {
+    "guidedDesignMode", "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignConstraintInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations"]) {
     $(id).disabled = !source || !$("guidedDesign").checked;
   }
   const adaptiveDesign = $("guidedDesignMode").value === "adaptive";
@@ -538,10 +538,12 @@ function controls() {
   for (const { button, unavailable } of guidedDesignRestartButtons) button.disabled = !restartActive || unavailable;
   for (const id of ["guidedDesignValues", "guidedDesignGridBudget"]) $(id).disabled ||= adaptiveDesign;
   for (const id of ["guidedDesignLower", "guidedDesignUpper", "guidedDesignInitial", "guidedDesignInitialStep", "guidedDesignMinimumStep",
-    "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations"]) $(id).disabled ||= !adaptiveDesign;
+    "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignConstraintInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations"]) $(id).disabled ||= !adaptiveDesign;
   const objective = $("guidedDesignObjective").value;
   const consumerDesign = ["consumer_comparison", "consumer_pareto", "consumer_worst_case", "consumer_matrix_pareto"].includes(objective);
   $("guidedDesignRestoreField").hidden = !adaptiveDesign;
+  $("guidedDesignConstraintInterpolateField").hidden = !adaptiveDesign || !consumerDesign;
+  $("guidedDesignConstraintInterpolate").disabled ||= !consumerDesign || !$("guidedDesignRestore").checked;
   const materialPareto = ["consumer_pareto", "consumer_matrix_pareto"].includes(objective);
   const severalMaterials = materialPareto && $("guidedDesignMultiple").checked;
   $("guidedDesignMultipleField").hidden = !materialPareto; $("guidedDesignMultiple").disabled ||= !materialPareto;
@@ -2524,6 +2526,14 @@ function designComparison(op, parent, study, casePolicies = {}) {
           "Intermediate designs remain excluded; all original seam and fit tolerances must pass before manufacturing or simulation runs. " +
           "This uses the same trial allowance and does not establish that a feasible design exists elsewhere.";
         parent.append(restoration);
+      }
+      if (grid.request?.interpolate_constraints === true) {
+        const interpolation = document.createElement("p");
+        interpolation.textContent = "Comparison-limit interpolation is enabled. Fully evaluated trial pairs may suggest an intermediate alteration " +
+          "where every declared limit overlaps, retaining each material, operating case and region separately. " +
+          "Every proposal is evaluated again with the actual consumers and original limits; interpolated readings never qualify a design. " +
+          "These proposals share the existing unique-trial allowance and do not prove feasibility or a global optimum.";
+        parent.append(interpolation);
       }
       const scope = document.createElement("p");
       scope.textContent = (guidance ?
@@ -8707,7 +8717,7 @@ $("clearGuidedInventory").onclick = () => {
 $("clearStockRequest").onclick = () => selectStockRequest(null);
 for (const id of ["studyTarget", "studyPieces", "guidedStockMode", "guidedCutting", "guidedCuttingSource", "guidedMass", "guidedInventoryComplete", "guidedInventory",
   "guidedDesign", "guidedDesignPieces", "guidedDesignVertices", "guidedDesignCurveControls", ...Object.values(guidedDesignFields), "guidedDesignMax", "guidedDesignGridBudget",
-  "guidedDesignMode", "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations", "guidedDesignDomainRestarts",
+  "guidedDesignMode", "guidedDesignJoint", "guidedDesignInterpolate", "guidedDesignConstraintInterpolate", "guidedDesignObjective", "guidedDesignRestore", "guidedDesignMaterial", "guidedDesignMultiple", "guidedDesignMaterials", "guidedDesignCase", "guidedDesignEvaluations", "guidedDesignDomainRestarts",
   "guidedSewing", "guidedPurchasing", "guidedCombinedCost", "guidedBasis", "guidedStudyMixed", "guidedLimitBasis", "guidedHeatDirection", "guidedHeatMinimumLimit",
   "guidedCopies", "guidedGap", "guidedEdge", "guidedEnd", "guidedAllowance",
   ...[...guidedMetrics, ...guidedDirectionalMetrics].flatMap(([prefix]) => [`${prefix}Goal`, `${prefix}Limit`]),
@@ -9167,6 +9177,8 @@ function guidedDesignInput(number, inScenario) {
   return { ...common, mode, objective, maxEvaluations: number("guidedDesignEvaluations", "unique discovery trial allowance"),
     ...(domainRestarts === 0 ? {} : { domainRestarts }),
     ...($("guidedDesignInterpolate").checked ? { interpolateFitBands: true } : {}),
+    ...(objective !== "fit_band_violation_mm" && $("guidedDesignRestore").checked && $("guidedDesignConstraintInterpolate").checked ?
+      { interpolateConstraints: true } : {}),
     ...($("guidedDesignJoint").checked ? { polling: "axis_and_joint" } : {}),
     ...($("guidedDesignRestore").checked ? { constraintRestoration: "componentwise" } : {}),
     ...(guidedDesignRestarts.length ? { restartPointsMm: guidedDesignRestarts.map(point => ({ ...point })) } : {}),
@@ -9190,6 +9202,7 @@ function resetGuidedDesign() {
   $("guidedDesignMode").value = "grid"; $("guidedDesignObjective").value = "fit_band_violation_mm";
   $("guidedDesignJoint").checked = false;
   $("guidedDesignInterpolate").checked = false;
+  $("guidedDesignConstraintInterpolate").checked = false;
   $("guidedDesignDomainRestarts").value = "0";
   $("guidedDesignRestore").checked = false;
   guidedDesignNomination = null;

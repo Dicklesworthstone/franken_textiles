@@ -1624,6 +1624,42 @@ incumbent while unvisited coordinates remain unknown. These authored numerical c
 no material failure limit, physiological comfort threshold, empirical garment-fit evidence or
 continuous/global optimum claim.
 
+### Find intermediate designs between production-limit trials
+
+Set `"interpolate_constraints": true` alongside `"constraint_restoration": "componentwise"` in a
+consumer-guided `design_adaptive` request when a narrow feasible interval may lie between the declared
+polling steps. Both options are explicit; omitted or false interpolation preserves the original
+request and search. Fit-only discovery and requests without an effective comparison limit refuse
+this option.
+
+For a constraint-excluded center and its polled neighbor, the engine requires complete qualified
+readings after geometry and selected-body fit have passed. Each original material, named case,
+region, metric, basis and unit stays separate. It estimates where each guard would pass along the
+segment, intersects those parameter intervals, and proposes their midpoint. Nominal guards use the
+actual nominal readings; reported-bound minima use lower endpoints and maxima use upper endpoints.
+The two input protocols must match even if ordinary ranking allows mixed protocols. Missing sources,
+unsupported ranges or disjoint intervals produce no proposal.
+
+Only the coordinates are interpolated. The proposed pattern is rebuilt and evaluated through the
+ordinary geometry, seam, body-fit, material, manufacturing and scenario consumers. Nonlinear or
+discontinuous results can reject the proposal; estimated readings never appear as accepted outputs.
+Each segment proposes at most one additional point, shared with fit-band interpolation. Coordinate
+deduplication, the unique-trial allowance, consumer reservations and retained-output caches are unchanged.
+A budget stop or an empty estimated interval does not prove an unvisited design infeasible.
+
+In the Materials Workbench, choose **Discover values within declared bounds**, select a comparison
+guidance mode, and enable **Approach seam tolerances and declared comparison limits**. Then select
+**Try intermediate alterations between comparison-limit trials**. Supply at least one explicit limit
+in the effective comparison policies. Switching to fit-only or grid mode, or disabling restoration,
+retains the draft checkbox but omits the inactive policy from the submitted request. Replacing the
+source pattern clears it. Editing the option cancels stale work; submitted requests and native trial
+results remain available for exact replay.
+
+The regression example uses two synthetic panels whose independently calculated cut mass is
+`2 × 40 × (120 + spread) × 10⁻⁶ × 0.18` kg. A declared narrow band around `0.00221328` kg lies at a
+`33.7` mm alteration between coarse `20` and `40` mm trials. This is a software calculation with
+authored material inputs, not measured garment fit or a claim that every feasible region can be found.
+
 ### Discover adaptive tradeoffs with several real objectives
 
 Use `objective: "consumer_pareto"` when improving one admitted outcome may worsen another and the

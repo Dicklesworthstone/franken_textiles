@@ -972,6 +972,12 @@ two or three variables together using each variable's declared step. These trial
 worsening any other. Every structural, outline, truing and measurement check still applies. Seams and fit must pass before
 manufacturing or simulation runs. Comparison-guided discovery also requires explicit limits and complete qualified results;
 the search keeps each limit separate and never relaxes its tolerance.</p>
+<div id="guidedDesignConstraintInterpolateField" hidden>
+<label><input id="guidedDesignConstraintInterpolate" type="checkbox">Try intermediate alterations between comparison-limit trials</label>
+<p class="note">Enable approaching comparison limits above. When two fully evaluated designs suggest an overlapping range
+for every declared limit, try a design inside that range. Useful for narrow feasible ranges between the declared step values.
+Each proposal is checked again with the actual materials and operating cases, using the same trial allowance.</p>
+</div>
 </div>
 <label id="guidedDesignMultipleField" hidden><input id="guidedDesignMultiple" type="checkbox">Let several materials guide tradeoff discovery</label>
 <label id="guidedDesignMaterialField">Material whose outcomes guide discovery <select id="guidedDesignMaterial">
