@@ -1,4 +1,5 @@
 // Local browser controller for web/knit.html (FTX-K18).
+import { BODY_KNIT_FIELDS, buildBodyKnitInput } from "./knit-body-design.js";
 const statusEl = document.getElementById("knitStatus");
 const errorEl = document.getElementById("error");
 const runSwatchBtn = document.getElementById("runSwatch");
@@ -358,12 +359,55 @@ function selectDyeExportMode() {
   document.getElementById("dyeExportMachine").disabled = customMachine;
 }
 
+function bodyDesignMode() {
+  const mode = document.getElementById("exportBodyDesignMode").value || "guided";
+  if (!["guided", "file"].includes(mode)) throw new Error("Choose design controls or an existing design JSON file.");
+  return mode;
+}
+
+function selectBodyDesignMode() {
+  const guided = (document.getElementById("exportBodyDesignMode").value || "guided") === "guided";
+  document.getElementById("bodyDesignControls").hidden = !guided;
+  document.getElementById("exportBodyDesignFile").hidden = guided;
+  document.getElementById("exportBodyDesign").disabled = guided;
+  const garment = document.getElementById("bodyDesign_garment").value || "pullover";
+  for (const family of ["pullover", "beanie", "trousers"]) {
+    document.getElementById(`bodyDesign_${family}`).hidden = family !== garment;
+  }
+}
+
+function guidedBodyDesignText() {
+  const garment = document.getElementById("bodyDesign_garment").value;
+  const values = {};
+  const booleans = new Set(["use_priors", "relaxed_after_wash", "has_hood_or_neck_drawstring"]);
+  for (const field of [...BODY_KNIT_FIELDS.common, ...BODY_KNIT_FIELDS.gauge]) {
+    const input = document.getElementById(`bodyDesign_${field}`);
+    values[field] = booleans.has(field) ? input.checked : input.value;
+  }
+  for (const field of BODY_KNIT_FIELDS[garment] || []) {
+    const input = document.getElementById(`bodyDesign_${garment}_${field}`);
+    values[field] = booleans.has(field) ? input.checked : input.value;
+  }
+  const text = JSON.stringify(buildBodyKnitInput(values), null, 2) + "\n";
+  if (new TextEncoder().encode(text).byteLength > 256 * 1024) {
+    throw new Error("The generated design exceeds the engine's 256 KiB design budget.");
+  }
+  return text;
+}
+
+function invalidateBodyDesign() {
+  clearDownloads(document.getElementById("bodyDesignDownloads"));
+  invalidateExport();
+  selectBodyDesignMode();
+}
+
 function selectExportMode() {
   const kind = document.getElementById("exportKind").value || "saved";
   document.getElementById("exportSavedInputs").hidden = kind !== "saved";
   document.getElementById("exportShapeInputs").hidden = kind !== "shape";
   document.getElementById("exportMeasuredInputs").hidden = kind !== "measured";
   document.getElementById("exportMachine").disabled = kind === "measured";
+  selectBodyDesignMode();
   updateExportPatternHandoffUi();
 }
 
@@ -765,6 +809,9 @@ function renderExport(res, exportContext) {
     "\n\n=== Virtual machine report ===\n" + JSON.stringify(res.vm_report, null, 2) +
     "\n\n=== Certificate ===\n" + JSON.stringify(res.cert, null, 2);
   makeDownload(document.getElementById("exportDownloads"), "knit-export.zip", archive, "application/zip");
+  if (typeof exportContext?.body_design_json === "string") {
+    makeDownload(document.getElementById("exportDownloads"), "design.json", exportContext.body_design_json, "application/json");
+  }
   const exportedPatternJson = typeof res.pattern_json === "string" && res.pattern_json.trim()
     ? res.pattern_json
     : (typeof exportContext?.saved_pattern_json === "string" && exportContext.saved_pattern_json.trim()
@@ -1836,6 +1883,10 @@ runExportBtn.addEventListener("click", async () => {
       if (!file) throw new Error(`Choose ${label}.`);
       return file;
     };
+    // Freeze authored choices before any asynchronous source read.
+    const guidedDesign = kind === "measured" && bodyDesignMode() === "guided"
+      ? guidedBodyDesignText()
+      : null;
     const qualification = document.getElementById("exportQualification").files[0];
     const drapeReceipt = document.getElementById("exportDrapeReceipt").files[0];
     const useHandedOffPattern = kind === "saved" && handedOffExportPattern !== null;
@@ -1853,7 +1904,7 @@ runExportBtn.addEventListener("click", async () => {
           gauge: requiredFile("exportShapeGauge", "relaxed gauge JSON"),
         }
         : {
-          input_json: requiredFile("exportBodyDesign", "a garment design JSON file"),
+          ...(guidedDesign === null ? { input_json: requiredFile("exportBodyDesign", "a garment design JSON file") } : {}),
           measurements_json: requiredFile("exportMeasurements", "a measurements JSON file"),
         };
     const bodyFit = kind === "measured" ? document.getElementById("exportBodyFit").files[0] : null;
@@ -1870,6 +1921,7 @@ runExportBtn.addEventListener("click", async () => {
     const limit = kind === "saved" ? MAX_EXPORT_INPUT_BYTES : MAX_DRAFT_INPUT_BYTES;
     const encoder = new TextEncoder();
     const handedOffBytes =
+      (guidedDesign !== null ? encoder.encode(guidedDesign).byteLength : 0) +
       (snapshotPatternJson !== null ? encoder.encode(snapshotPatternJson).byteLength : 0) +
       (snapshotShellJson !== null ? encoder.encode(snapshotShellJson).byteLength : 0);
     const files = Object.values(sources);
@@ -1894,6 +1946,7 @@ runExportBtn.addEventListener("click", async () => {
     const payload = {
       ...(kind === "measured" ? {} : { machine }),
       ...texts,
+      ...(guidedDesign !== null ? { input_json: guidedDesign } : {}),
       ...(snapshotPatternJson !== null ? { pattern_json: snapshotPatternJson } : {}),
       ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
@@ -1912,6 +1965,7 @@ runExportBtn.addEventListener("click", async () => {
     exportPatternByRequest.set(request, {
       kind,
       saved_pattern_json: kind === "saved" ? (snapshotPatternJson ?? texts.pattern_json) : null,
+      body_design_json: kind === "measured" ? payload.input_json : null,
     });
     statusEl.textContent = "Verifying the saved pattern and building local export artifacts…";
     worker.postMessage({
@@ -1994,6 +2048,59 @@ for (const id of [
   input.addEventListener("input", changed);
   input.addEventListener("change", changed);
 }
+
+const bodyDesignInputIds = [
+  "exportBodyDesignMode",
+  ...[...BODY_KNIT_FIELDS.common, ...BODY_KNIT_FIELDS.gauge].map((field) => `bodyDesign_${field}`),
+  ...["pullover", "beanie", "trousers"].flatMap((family) =>
+    BODY_KNIT_FIELDS[family].map((field) => `bodyDesign_${family}_${field}`)),
+];
+for (const id of bodyDesignInputIds) {
+  const changed = () => {
+    invalidateBodyDesign();
+    clearError();
+    statusEl.textContent = engineReady
+      ? "Design changed. Build again to review the current garment."
+      : "Waiting for the local engine…";
+  };
+  document.getElementById(id).addEventListener("input", changed);
+  document.getElementById(id).addEventListener("change", changed);
+}
+
+document.getElementById("bodyDesignUseMachinePitch").addEventListener("click", () => {
+  clearError();
+  const machine = document.getElementById("bodyDesign_machine").value.trim();
+  const aliases = {
+    hand: "hand-knit", kniterate: "kniterate-7e",
+    "brother-kh930": "brother-kh930-ayab", kh930: "brother-kh930-ayab",
+    "brother-kh270": "brother-kh270-ayab", kh270: "brother-kh270-ayab",
+    "shima-12e": "shima-seiki-12e-handoff", shima: "shima-seiki-12e-handoff",
+    "stoll-12e": "stoll-12e-handoff", stoll: "stoll-12e-handoff",
+  };
+  const custom = /^hand-knit-([1-9]\d?(?:\.\d)?)mm$/.exec(machine);
+  const pitch = PANEL_MACHINE_DEFAULTS[aliases[machine] || machine]?.needle_pitch_mm ??
+    (custom ? Number(custom[1]) : NaN);
+  if (!Number.isFinite(pitch) || pitch < 1 || pitch > 25) {
+    showError("Choose a listed machine or a hand-knit pitch from 1 to 25 mm.");
+    return;
+  }
+  document.getElementById("bodyDesign_needle_pitch_mm").value = String(pitch);
+  invalidateBodyDesign();
+  statusEl.textContent = "Needle pitch copied from the machine profile. Your measured gauge is unchanged.";
+});
+
+document.getElementById("saveBodyDesign").addEventListener("click", () => {
+  clearError();
+  const downloads = document.getElementById("bodyDesignDownloads");
+  clearDownloads(downloads);
+  try {
+    const source = guidedBodyDesignText();
+    makeDownload(downloads, "design.json", source, "application/json");
+    statusEl.textContent = "Design JSON prepared. Build the garment to check measurements, shaping and qualification.";
+  } catch (error) {
+    showError(String(error?.message || error));
+  }
+});
 
 clearExportPatternHandoffBtn.addEventListener("click", () => {
   const clearedSource = handedOffExportPattern?.source_section
@@ -2808,6 +2915,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     invalidateSwatch();
     invalidatePanel();
     invalidatePullover();
+    clearDownloads(document.getElementById("bodyDesignDownloads"));
     invalidateExport();
     invalidateDrape();
     invalidateDye();

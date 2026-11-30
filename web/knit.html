@@ -320,12 +320,123 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </p>
   </div>
   <div id="exportMeasuredInputs" hidden>
-    <p>The design file specifies the machine, gauge, signed ease, and garment lengths. Set <code>garment: "beanie"</code> to use head circumference, a ribbed brim and a shaped crown with permanent sewn finishing. Set <code>garment: "trousers"</code> to use waist, hip, thigh and ankle girths with signed ease, two leg carriers, and explicit leg, crotch-to-hip and hip-to-waist lengths. This bounded design joins two connected legs, then narrows through hip and waist stations; it uses symmetric legs. The default pullover uses chest, neck, upper-arm and wrist girths. To reuse an accepted body, choose both its report and matching model; model-derived values retain their MODEL_FIT basis.</p>
+    <p>Choose garment dimensions and signed circumference ease below, or open an existing design file. The local engine reads body girths from your original measurements or your accepted fitted body. Garment lengths remain your design choices.</p>
     <div class="row">
-      <label>Garment Design JSON <input id="exportBodyDesign" type="file" accept=".json,application/json"></label>
+      <label>Design Source
+        <select id="exportBodyDesignMode">
+          <option value="guided">Design controls</option>
+          <option value="file">Existing design JSON</option>
+        </select>
+      </label>
+      <label id="exportBodyDesignFile" hidden>Garment Design JSON <input id="exportBodyDesign" type="file" accept=".json,application/json"></label>
       <label>Measurements JSON <input id="exportMeasurements" type="file" accept=".json,application/json"></label>
       <label>Accepted Body Report (optional) <input id="exportBodyFit" type="file" accept=".json,application/json"></label>
       <label>Matching Body Model (optional) <input id="exportBodyModel" type="file"></label>
+    </div>
+    <p>An accepted report and matching model must be supplied together. Model-derived girths retain their MODEL_FIT basis; source measurements remain separate evidence.</p>
+    <div id="bodyDesignControls">
+      <div class="row">
+        <label>Garment
+          <select id="bodyDesign_garment">
+            <option value="pullover">Branched pullover</option>
+            <option value="beanie">Ribbed beanie</option>
+            <option value="trousers">Branched trousers</option>
+          </select>
+        </label>
+        <label>Design Name <input id="bodyDesign_name" type="text" placeholder="Name this garment"></label>
+        <label>Wearer Age Group
+          <select id="bodyDesign_wearer_age_class">
+            <option value="">Choose an age group</option>
+            <option value="infant_under3">Under 3 years</option>
+            <option value="child3_to14">3 through 14 years</option>
+            <option value="adult">15 years and older</option>
+          </select>
+        </label>
+        <label>Knitting Machine
+          <input id="bodyDesign_machine" type="text" list="bodyDesignMachines" value="hand-knit" aria-describedby="bodyDesignMachineHelp">
+          <datalist id="bodyDesignMachines">
+            <option value="hand-knit"></option>
+            <option value="hand-knit-5.5mm"></option>
+            <option value="kniterate-7e"></option>
+            <option value="generic-vbed-12e"></option>
+            <option value="generic-slider-12e"></option>
+            <option value="brother-kh930-ayab"></option>
+            <option value="brother-kh270-ayab"></option>
+            <option value="shima-seiki-12e-handoff"></option>
+            <option value="stoll-12e-handoff"></option>
+          </datalist>
+        </label>
+        <label>Yarn ID <input id="bodyDesign_yarn_id" type="text" placeholder="Your yarn identifier"></label>
+        <label>Cam Setting <input id="bodyDesign_cam_setting" type="number" step="any"></label>
+        <label><input id="bodyDesign_use_priors" type="checkbox"> Allow chart priors where evidence is missing</label>
+      </div>
+      <p id="bodyDesignMachineHelp">Use a listed machine identifier or <code>hand-knit-&lt;pitch&gt;mm</code>. Machine and measured-swatch checks still apply. Chart priors remain labelled as priors.</p>
+      <fieldset>
+        <legend>Your relaxed gauge</legend>
+        <p>Enter your actual gauge. Blank yarn density or thickness stays unknown. The wash/relaxation declaration does not replace a measured swatch qualification.</p>
+        <div class="row">
+          <label>Wales per 100 mm <input id="bodyDesign_wales_per_100mm" type="number" min="0" step="any"></label>
+          <label>Courses per 100 mm <input id="bodyDesign_courses_per_100mm" type="number" min="0" step="any"></label>
+          <label>Needle Pitch (mm) <input id="bodyDesign_needle_pitch_mm" type="number" min="0" step="any"></label>
+          <button id="bodyDesignUseMachinePitch" type="button">Use machine profile pitch</button>
+          <label>Yarn Density (tex, optional) <input id="bodyDesign_yarn_tex" type="number" min="0" step="any"></label>
+          <label>Thickness (mm, optional) <input id="bodyDesign_thickness_mm" type="number" min="0" step="any"></label>
+          <label><input id="bodyDesign_relaxed_after_wash" type="checkbox"> Gauge measured after washing and relaxation</label>
+        </div>
+      </fieldset>
+      <fieldset id="bodyDesign_pullover">
+        <legend>Pullover dimensions</legend>
+        <p>Uses chest, neck-base, upper-arm and wrist girths. Ease is added around the whole circumference; negative values remain negative. The sleeves are symmetric. Hem rib is included in body length; cuff and collar ribs add to the stated sleeve and yoke lengths.</p>
+        <div class="row">
+          <label>Chest Ease (mm) <input id="bodyDesign_pullover_chest_ease_mm" type="number" step="any"></label>
+          <label>Neck Ease (mm) <input id="bodyDesign_pullover_neck_ease_mm" type="number" step="any"></label>
+          <label>Upper-Arm Ease (mm) <input id="bodyDesign_pullover_upper_arm_ease_mm" type="number" step="any"></label>
+          <label>Wrist Ease (mm) <input id="bodyDesign_pullover_wrist_ease_mm" type="number" step="any"></label>
+          <label>Underarm-to-Neck Yoke (mm, before collar rib) <input id="bodyDesign_pullover_yoke_depth_mm" type="number" min="0" step="any"></label>
+          <label>Underarm-to-Hem Body (mm, including hem rib) <input id="bodyDesign_pullover_body_length_below_arm_mm" type="number" min="0" step="any"></label>
+          <label>Underarm Sleeve (mm, before cuff rib) <input id="bodyDesign_pullover_sleeve_length_below_arm_mm" type="number" min="0" step="any"></label>
+          <label>Hem Rib Courses <input id="bodyDesign_pullover_hem_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Collar Rib Courses <input id="bodyDesign_pullover_collar_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Cuff Rib Courses <input id="bodyDesign_pullover_cuff_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Body Carrier <input id="bodyDesign_pullover_body_carrier_id" type="text" value="2"></label>
+          <label>Left Sleeve Carrier <input id="bodyDesign_pullover_left_sleeve_carrier_id" type="text" value="1"></label>
+          <label>Right Sleeve Carrier <input id="bodyDesign_pullover_right_sleeve_carrier_id" type="text" value="3"></label>
+          <label><input id="bodyDesign_pullover_has_hood_or_neck_drawstring" type="checkbox"> Design includes a hood or neck drawstring</label>
+        </div>
+      </fieldset>
+      <fieldset id="bodyDesign_beanie" hidden>
+        <legend>Beanie dimensions</legend>
+        <p>Uses head circumference with signed ease. Height and crown depth are explicit design choices. Brim rib is included in body height. The bound crown opening requires a permanent sewn seam; no brim contraction or folded-brim allowance is inferred.</p>
+        <div class="row">
+          <label>Head Ease (mm) <input id="bodyDesign_beanie_head_ease_mm" type="number" step="any"></label>
+          <label>Body Height (mm, including brim rib) <input id="bodyDesign_beanie_body_height_mm" type="number" min="0" step="any"></label>
+          <label>Crown Depth (mm) <input id="bodyDesign_beanie_crown_depth_mm" type="number" min="0" step="any"></label>
+          <label>Brim Rib Courses <input id="bodyDesign_beanie_brim_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Carrier <input id="bodyDesign_beanie_carrier_id" type="text" value="1"></label>
+        </div>
+      </fieldset>
+      <fieldset id="bodyDesign_trousers" hidden>
+        <legend>Trouser dimensions</legend>
+        <p>Uses waist, hip, thigh and ankle girths with signed ease. Two symmetric legs join at the crotch, then narrow through the hip and waist stations. Cuff rib is included in leg length, and the join round is included in crotch-to-hip length. Waistband rib is added above the stated hip-to-waist length.</p>
+        <div class="row">
+          <label>Waist Ease (mm) <input id="bodyDesign_trousers_waist_ease_mm" type="number" step="any"></label>
+          <label>Hip Ease (mm) <input id="bodyDesign_trousers_hip_ease_mm" type="number" step="any"></label>
+          <label>Thigh Ease (mm) <input id="bodyDesign_trousers_thigh_ease_mm" type="number" step="any"></label>
+          <label>Ankle Ease (mm) <input id="bodyDesign_trousers_ankle_ease_mm" type="number" step="any"></label>
+          <label>Leg below Crotch (mm, including cuff rib) <input id="bodyDesign_trousers_leg_length_below_crotch_mm" type="number" min="0" step="any"></label>
+          <label>Crotch to Hip (mm) <input id="bodyDesign_trousers_crotch_to_hip_mm" type="number" min="0" step="any"></label>
+          <label>Hip to Waist (mm, before waistband rib) <input id="bodyDesign_trousers_hip_to_waist_mm" type="number" min="0" step="any"></label>
+          <label>Cuff Rib Courses <input id="bodyDesign_trousers_cuff_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Waistband Rib Courses <input id="bodyDesign_trousers_waist_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Left Leg Carrier <input id="bodyDesign_trousers_left_leg_carrier" type="text" value="1"></label>
+          <label>Right Leg Carrier <input id="bodyDesign_trousers_right_leg_carrier" type="text" value="2"></label>
+        </div>
+      </fieldset>
+      <div class="row">
+        <button id="saveBodyDesign" type="button">Prepare Design JSON Download</button>
+        <div id="bodyDesignDownloads" class="downloads"></div>
+      </div>
+      <p>Save the design for <code>ftx knit measured --input design.json --measurements measurements.json</code>, or build the garment with the button above. Design JSON alone has not passed the native drafting or qualification checks.</p>
     </div>
   </div>
   <p>Saved-pattern requests are limited to 4 MiB; geometry and measured-draft JSON requests to 24 MiB. An optional body model is supplied separately, up to 512 MiB. Evidence JSON is passed unchanged to the local engine.</p>

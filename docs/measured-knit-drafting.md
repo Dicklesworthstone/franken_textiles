@@ -196,3 +196,22 @@ Successful output follows the saved-knit export contract, including `pattern_jso
 ZIP bytes as `archive_base64`, `archive_sha256`, `vm_report`, `cert`, machine conversion status,
 `drafting` and `body_source`. This computation is local. The source strings and model bytes do
 not require an upload.
+
+### Guided browser designs
+
+In Knit Workbench Section 4, choose **Body measurements → pullover, beanie or trousers** and
+**Design controls**. Select the garment, machine and wearer age group; enter your relaxed gauge,
+signed circumference ease, garment lengths, rib counts and separate branch carriers. The machine-pitch
+button copies the exact profile pitch without rounding. Yarn density and thickness may remain unknown.
+The wash/relaxation and chart-prior choices are separate explicit declarations.
+
+Each garment keeps its inactive controls when you switch families. Existing design JSON remains a
+separate source mode and is passed unchanged, as are measurements, accepted reports and qualifications.
+An edit invalidates pending or displayed export results before they can be reused. The accepted-report
+and model pair remains mandatory when using model-derived girths.
+
+**Prepare Design JSON Download** saves the exact authored input for `ftx knit measured --input`;
+this action alone performs no native drafting or qualification. A successful measured export also offers
+its exact design beside the complete ZIP. Use the existing native reports to inspect stitch/course
+rounding, source readiness and finishing requirements. This authoring route adds no physical gauge,
+measurement, qualification or wearer-fit evidence.

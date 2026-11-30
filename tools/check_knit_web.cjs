@@ -8,6 +8,17 @@ const root = path.resolve(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "web/knit.html"), "utf8");
 const worker = fs.readFileSync(path.join(root, "web/knit-worker.js"), "utf8");
 const page = fs.readFileSync(path.join(root, "web/knit-page.js"), "utf8");
+const bodyDesignModule = fs.readFileSync(path.join(root, "web/knit-body-design.js"), "utf8");
+const bodyDesignImport = 'import { BODY_KNIT_FIELDS, buildBodyKnitInput } from "./knit-body-design.js";';
+assert(page.includes(bodyDesignImport), "page must use the shared guided design builder");
+const bodyDesignScript = bodyDesignModule
+  .replace("export const BODY_KNIT_FIELDS", "const BODY_KNIT_FIELDS")
+  .replace("export function buildBodyKnitInput", "function buildBodyKnitInput");
+const pageScript = "const { BODY_KNIT_FIELDS, buildBodyKnitInput } = (() => {\n" +
+  bodyDesignScript + "\nreturn { BODY_KNIT_FIELDS, buildBodyKnitInput };\n})();\n" +
+  page.replace(bodyDesignImport, "");
+const { BODY_KNIT_FIELDS, buildBodyKnitInput } = new Function(bodyDesignScript +
+  "\nreturn { BODY_KNIT_FIELDS, buildBodyKnitInput };")();
 const nav = fs.readFileSync(path.join(root, "web/atelier-assets/navigation.js"), "utf8");
 
 // 1. Navigation wiring
@@ -126,6 +137,112 @@ assert(!/\bfetch\s*\(/.test(worker), "worker must not perform network fetch call
 assert(!/\bfetch\s*\(/.test(page), "page must not perform network fetch calls");
 assert(!page.includes(".innerHTML"), "knit-page.js must not inject SVG or table HTML via innerHTML");
 
+// Guided BodyKnitInput matches native schemas without supplying body or material evidence.
+{
+  const values = {
+    garment: "beanie", machine: "hand-knit", use_priors: false,
+    name: "synthetic-guided-garment", wearer_age_class: "adult",
+    wales_per_100mm: "20", courses_per_100mm: "25", needle_pitch_mm: "4",
+    yarn_tex: "", thickness_mm: "", relaxed_after_wash: false,
+    cam_setting: "7", yarn_id: "synthetic-yarn",
+    head_ease_mm: "-21", body_height_mm: "101", crown_depth_mm: "91",
+    brim_rib_courses: "8", carrier_id: "1",
+  };
+  const expected = {
+    garment: "beanie", machine: "hand-knit", use_priors: false,
+    gauge: { wales_per_100mm: 20, courses_per_100mm: 25, needle_pitch_mm: 4, relaxed_after_wash: false },
+    design: {
+      name: "synthetic-guided-garment", wearer_age_class: "adult",
+      cam_setting: 7, yarn_id: "synthetic-yarn", head_ease_mm: -21,
+      body_height_mm: 101, crown_depth_mm: 91, brim_rib_courses: 8, carrier_id: "1",
+    },
+  };
+  const before = JSON.stringify(values);
+  assert.deepEqual(buildBodyKnitInput(values), expected);
+  assert.equal(JSON.stringify(values), before, "authoring must not mutate controls");
+  assert.deepEqual(buildBodyKnitInput({ ...values, yarn_tex: undefined, thickness_mm: null }), expected);
+  assert.deepEqual(buildBodyKnitInput({
+    ...values, chest_ease_mm: "NaN", body_carrier_id: "bad;", has_hood_or_neck_drawstring: "bad",
+  }), expected, "inactive garment controls must not enter a beanie");
+  assert.equal(buildBodyKnitInput({ ...values, head_ease_mm: "0" }).design.head_ease_mm, 0);
+  assert.deepEqual(buildBodyKnitInput({
+    ...values, use_priors: true, yarn_tex: "180.5", thickness_mm: ".75", relaxed_after_wash: true,
+  }).gauge, {
+    wales_per_100mm: 20, courses_per_100mm: 25, needle_pitch_mm: 4,
+    yarn_tex: 180.5, thickness_mm: 0.75, relaxed_after_wash: true,
+  });
+  assert.equal(buildBodyKnitInput({ ...values, use_priors: true }).use_priors, true);
+  assert.equal(buildBodyKnitInput({
+    ...values, machine: "kniterate-7e", needle_pitch_mm: String(25.4 / 7),
+  }).gauge.needle_pitch_mm, 25.4 / 7, "machine pitch must not be rounded by the builder");
+
+  const pullover = {
+    ...values, garment: "pullover", chest_ease_mm: "21", neck_ease_mm: "10",
+    upper_arm_ease_mm: "21", wrist_ease_mm: "-1", yoke_depth_mm: "40",
+    body_length_below_arm_mm: "80", sleeve_length_below_arm_mm: "60",
+    hem_rib_courses: "2", collar_rib_courses: "0", cuff_rib_courses: "2",
+    body_carrier_id: "2", left_sleeve_carrier_id: "1", right_sleeve_carrier_id: "3",
+    has_hood_or_neck_drawstring: false,
+  };
+  assert.deepEqual(buildBodyKnitInput(pullover), {
+    ...expected, garment: "pullover", design: {
+      name: "synthetic-guided-garment", wearer_age_class: "adult",
+      cam_setting: 7, yarn_id: "synthetic-yarn", chest_ease_mm: 21, neck_ease_mm: 10,
+      upper_arm_ease_mm: 21, wrist_ease_mm: -1, yoke_depth_mm: 40,
+      body_length_below_arm_mm: 80, sleeve_length_below_arm_mm: 60,
+      hem_rib_courses: 2, collar_rib_courses: 0, cuff_rib_courses: 2,
+      body_carrier_id: "2", left_sleeve_carrier_id: "1", right_sleeve_carrier_id: "3",
+      has_hood_or_neck_drawstring: false,
+    },
+  });
+  const trousers = {
+    ...values, garment: "trousers", waist_ease_mm: "0", hip_ease_mm: "20",
+    thigh_ease_mm: "10", ankle_ease_mm: "-2", leg_length_below_crotch_mm: "80",
+    crotch_to_hip_mm: "60", hip_to_waist_mm: "50", cuff_rib_courses: "2",
+    waist_rib_courses: "4", left_leg_carrier: "1", right_leg_carrier: "2",
+  };
+  assert.deepEqual(buildBodyKnitInput(trousers), {
+    ...expected, garment: "trousers", design: {
+      name: "synthetic-guided-garment", wearer_age_class: "adult",
+      cam_setting: 7, yarn_id: "synthetic-yarn", waist_ease_mm: 0, hip_ease_mm: 20,
+      thigh_ease_mm: 10, ankle_ease_mm: -2, leg_length_below_crotch_mm: 80,
+      crotch_to_hip_mm: 60, hip_to_waist_mm: 50, cuff_rib_courses: 2,
+      waist_rib_courses: 4, left_leg_carrier: "1", right_leg_carrier: "2",
+    },
+  });
+  for (const [key, invalidValues] of [
+    ["wales_per_100mm", ["", " ", 0, -1, NaN, Infinity, "NaN", "Infinity", "0x10", "2x", true, [], null]],
+    ["head_ease_mm", ["", " ", undefined, null, false]],
+    ["body_height_mm", ["0", "-1", ""]],
+    ["brim_rib_courses", ["1.5", "-1", "4294967296"]],
+    ["yarn_tex", ["0", "-1", false]], ["thickness_mm", ["0", "NaN"]],
+    ["use_priors", [undefined, "false", 0]], ["relaxed_after_wash", [null, "true"]],
+    ["name", ["", "  "]], ["yarn_id", [""]],
+    ["carrier_id", ["", "A B", "A;B", "A,B", "é"]],
+    ["wearer_age_class", ["calibration_swatch_only", "unknown"]],
+    ["garment", ["coat", "__proto__", ""]],
+    ["machine", ["unknown", "hand-knit-0.9mm", "hand-knit-25.1mm", "hand-knit-1.00mm", "hand-knit-01mm"]],
+  ]) {
+    for (const value of invalidValues) {
+      assert.throws(() => buildBodyKnitInput({ ...values, [key]: value }),
+        undefined, key + " must refuse " + String(value));
+    }
+  }
+  assert.throws(() => buildBodyKnitInput({ ...pullover, right_sleeve_carrier_id: "2" }), /distinct/);
+  assert.throws(() => buildBodyKnitInput({ ...trousers, right_leg_carrier: "1" }), /distinct/);
+  assert.throws(() => buildBodyKnitInput({ ...pullover, has_hood_or_neck_drawstring: undefined }), /explicitly/);
+  for (const input of [null, undefined, [], "beanie"]) assert.throws(() => buildBodyKnitInput(input));
+  for (const machine of ["hand", "hand-knit", "hand-knit-1mm", "hand-knit-1.0mm",
+    "hand-knit-5.5mm", "hand-knit-25mm", "hand-knit-25.0mm", "kniterate", "shima", "stoll-12e", "kh930"]) {
+    assert.equal(buildBodyKnitInput({ ...values, machine }).machine, machine);
+  }
+  assert.equal(buildBodyKnitInput({
+    ...values, brim_rib_courses: "4294967295",
+  }).design.brim_rib_courses, 4294967295, "native allocation gates remain authoritative");
+  assert(Object.isFrozen(BODY_KNIT_FIELDS));
+  for (const fields of Object.values(BODY_KNIT_FIELDS)) assert(Object.isFrozen(fields));
+}
+
 // 6. Behavioral VM checks for knit-page.js (input validation, stale refusal suppression, hazard refusal display, worker.onerror, pagehide)
 const vm = require("node:vm");
 class MockEl {
@@ -184,6 +301,8 @@ elMap.pulloverCuffRib.value = "0";
 elMap.pulloverSeamTolerance.value = "6";
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
+elMap.exportBodyDesignMode.value = "file";
+elMap.bodyDesign_garment.value = "pullover";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
 elMap.drapeAdaptiveBarrier.checked = false;
@@ -272,7 +391,7 @@ const ctx = vm.createContext({
 });
 
 async function checkBehavior() {
-vm.runInContext(page, ctx);
+vm.runInContext(pageScript, ctx);
 assert(workerInstance, "knit-page.js must construct a Worker");
 workerInstance.onmessage({ data: { type: "ready" } });
 assert.equal(elMap.runSwatch.disabled, false);
@@ -1067,6 +1186,128 @@ assert.equal(posted.length, beforeReadFailure);
 assert.match(elMap.error.textContent, /Local file could not be read/);
 assert.equal(elMap.exportDownloads.children.length, 0);
 
+// Guided measured drafting uses the exact existing BodyKnitInput request and source lifecycle.
+const bodyControl = (field, family) => elMap[family ? `bodyDesign_${family}_${field}` : `bodyDesign_${field}`];
+const setBodyFields = (values, family) => {
+  for (const [field, value] of Object.entries(values)) {
+    const input = bodyControl(field, family);
+    assert(input, `missing guided control ${family || "common"}/${field}`);
+    if (typeof value === "boolean") input.checked = value;
+    else input.value = value;
+  }
+};
+for (const field of [...BODY_KNIT_FIELDS.common, ...BODY_KNIT_FIELDS.gauge]) {
+  assert(seenIds.has(`bodyDesign_${field}`));
+}
+for (const family of ["pullover", "beanie", "trousers"]) {
+  for (const field of BODY_KNIT_FIELDS[family]) assert(seenIds.has(`bodyDesign_${family}_${field}`));
+}
+const guidedCommon = {
+  garment: "pullover", machine: "hand-knit", name: "synthetic-guided", wearer_age_class: "adult",
+  use_priors: false, wales_per_100mm: "20", courses_per_100mm: "25", needle_pitch_mm: "4",
+  yarn_tex: "", thickness_mm: "", relaxed_after_wash: true, cam_setting: "13", yarn_id: "synthetic-yarn",
+};
+const guidedFamilies = {
+  pullover: {
+    chest_ease_mm: "21", neck_ease_mm: "10", upper_arm_ease_mm: "21", wrist_ease_mm: "-1",
+    yoke_depth_mm: "40", body_length_below_arm_mm: "80", sleeve_length_below_arm_mm: "60",
+    hem_rib_courses: "2", collar_rib_courses: "2", cuff_rib_courses: "2",
+    body_carrier_id: "2", left_sleeve_carrier_id: "1", right_sleeve_carrier_id: "3",
+    has_hood_or_neck_drawstring: false,
+  },
+  beanie: { head_ease_mm: "-21", body_height_mm: "101", crown_depth_mm: "91", brim_rib_courses: "8", carrier_id: "1" },
+  trousers: {
+    waist_ease_mm: "-10", hip_ease_mm: "20", thigh_ease_mm: "8", ankle_ease_mm: "-2",
+    leg_length_below_crotch_mm: "200", crotch_to_hip_mm: "50", hip_to_waist_mm: "60",
+    cuff_rib_courses: "4", waist_rib_courses: "4", left_leg_carrier: "1", right_leg_carrier: "2",
+  },
+};
+elMap.exportKind.value = "measured";
+elMap.exportBodyDesignMode.value = "guided";
+elMap.exportKind.handlers.change();
+assert.equal(elMap.bodyDesignControls.hidden, false);
+assert.equal(elMap.exportBodyDesignFile.hidden, true);
+assert.equal(elMap.exportBodyDesign.disabled, true);
+setBodyFields(guidedCommon);
+for (const [family, values] of Object.entries(guidedFamilies)) setBodyFields(values, family);
+const guidedMeasurementText = ' { "records": [], "exact_integer": 9007199254740993 }\n';
+elMap.exportMeasurements.files = [localFile(guidedMeasurementText)];
+elMap.exportQualification.files = [localFile(rawQualification)];
+elMap.exportDrapeReceipt.files = [localFile(rawReceipt)];
+let lastGuided;
+for (const family of ["pullover", "beanie", "trousers"]) {
+  bodyControl("garment").value = family;
+  bodyControl("garment").handlers.change();
+  assert.equal(elMap[`bodyDesign_${family}`].hidden, false);
+  await elMap.runExport.handlers.click();
+  lastGuided = posted.at(-1);
+  assert.equal(lastGuided.type, "measured");
+  assert.deepEqual(JSON.parse(lastGuided.payload.input_json),
+    buildBodyKnitInput({ ...guidedCommon, ...guidedFamilies[family], garment: family }));
+  assert.equal(lastGuided.payload.measurements_json, guidedMeasurementText);
+  assert.equal(lastGuided.payload.qualification_json, rawQualification);
+  assert.equal(lastGuided.payload.drape_receipt_json, rawReceipt);
+  assert.equal(Object.hasOwn(lastGuided.payload, "machine"), false);
+  replyExport(lastGuided.request);
+  const designLink = elMap.exportDownloads.children.find((a) => a.download === "design.json");
+  assert(designLink, "completed measured export must retain its exact design text for native replay");
+  assert.equal(await blobByUrl.get(designLink.href).text(), lastGuided.payload.input_json);
+}
+// Blank values and invalid ribs are refused without dispatch or partial result.
+const beforeBadGuided = posted.length;
+bodyControl("hip_ease_mm", "trousers").value = "";
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeBadGuided);
+assert.match(elMap.error.textContent, /finite decimal/);
+bodyControl("hip_ease_mm", "trousers").value = "20";
+bodyControl("cuff_rib_courses", "trousers").value = "1.5";
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeBadGuided);
+assert.match(elMap.error.textContent, /whole number/);
+bodyControl("cuff_rib_courses", "trousers").value = "4";
+// A declaration change during source reading withdraws the entire old request.
+let finishGuidedRead;
+elMap.exportMeasurements.files = [{ size: 10, text: () => new Promise((resolve) => { finishGuidedRead = resolve; }) }];
+const guidedPending = elMap.runExport.handlers.click();
+bodyControl("waist_ease_mm", "trousers").value = "-11";
+bodyControl("waist_ease_mm", "trousers").handlers.input();
+finishGuidedRead(guidedMeasurementText);
+await guidedPending;
+assert.equal(posted.length, beforeBadGuided, "an edited guided request must not dispatch after its read completes");
+replyExport(lastGuided.request);
+assert.equal(elMap.exportOut.hidden, true, "old generated design results must remain withdrawn");
+// Save the exact declared design without requiring an engine response or changing source files.
+elMap.saveBodyDesign.handlers.click();
+const draftLink = elMap.bodyDesignDownloads.children.find((a) => a.download === "design.json");
+assert(draftLink);
+assert.equal(JSON.parse(await blobByUrl.get(draftLink.href).text()).design.waist_ease_mm, -11);
+bodyControl("garment").value = "beanie";
+bodyControl("garment").handlers.change();
+assert.equal(elMap.bodyDesignDownloads.children.length, 0);
+assert(!activeUrls.has(draftLink.href));
+assert.equal(bodyControl("waist_ease_mm", "trousers").value, "-11", "inactive family drafts must remain intact");
+bodyControl("machine").value = "kniterate-7e";
+elMap.bodyDesignUseMachinePitch.handlers.click();
+assert.equal(Number(bodyControl("needle_pitch_mm").value), 25.4 / 7, "profile pitch must not be display-rounded");
+bodyControl("machine").value = "hand";
+elMap.bodyDesignUseMachinePitch.handlers.click();
+assert.equal(bodyControl("needle_pitch_mm").value, "4", "native machine aliases share the same profile pitch");
+bodyControl("machine").value = "hand-knit-01mm";
+elMap.bodyDesignUseMachinePitch.handlers.click();
+assert.equal(bodyControl("needle_pitch_mm").value, "4", "an invalid custom machine must not overwrite the pitch");
+assert.match(elMap.error.textContent, /Choose a listed machine/);
+bodyControl("machine").value = "hand-knit-5.5mm";
+elMap.bodyDesignUseMachinePitch.handlers.click();
+assert.equal(bodyControl("needle_pitch_mm").value, "5.5");
+elMap.saveBodyDesign.handlers.click();
+assert.equal(elMap.bodyDesignDownloads.children.length, 1);
+// Switching to a design file preserves its original source and disables the guided fields.
+elMap.exportBodyDesignMode.value = "file";
+elMap.exportBodyDesignMode.handlers.change();
+assert.equal(elMap.bodyDesignControls.hidden, true);
+assert.equal(elMap.exportBodyDesignFile.hidden, false);
+assert.equal(elMap.exportBodyDesign.disabled, false);
+
 // New drafting sources use the same export lifecycle, retaining original source text.
 const rawShell = ' {"source_body_sha256":"synthetic","coordinate":1.0000000000000001}\n';
 const rawDesign = ' {"machine":"hand-knit","design":{"chest_ease_mm":1.0000000000000001}}\n';
@@ -1131,7 +1372,10 @@ replyExport(exportBeforePagehide.request);
 
 // pagehide revokes ALL Blob URLs cleanly; delayed responses cannot recreate those URLs.
 assert(activeUrls.size >= 9);
+elMap.saveBodyDesign.handlers.click();
+assert.equal(elMap.bodyDesignDownloads.children.length, 1);
 windowHandlers.pagehide();
+assert.equal(elMap.bodyDesignDownloads.children.length, 0, "pagehide must revoke standalone design downloads");
 assert.equal(activeUrls.size, 0, "pagehide must revoke download URLs");
 replyExport(exportBeforePagehide.request);
 assert.equal(activeUrls.size, 0, "a stale response after pagehide must not recreate a download");
