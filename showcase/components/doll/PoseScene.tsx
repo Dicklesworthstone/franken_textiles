@@ -13,8 +13,9 @@ import SETTINGS from "./pose-settings.json";
 // itself, from the same baked arm samples the solver uses. When the pose is set, a worker
 // (public/labs/pose-worker.mjs) sews and drapes the bolero onto the form in that pose with the production
 // cloth solver compiled to WebAssembly, and the page replays what the solver did, from the flat pieces to
-// the hung jacket. Nothing shown on the cloth is animated by hand. The opening pose alone is first shown from
-// the same sew precomputed with the staged engine (OPENING), until this tab's own sew of it lands.
+// the hung jacket. Nothing shown on the cloth is animated by hand. While this tab sews a pose, the same sew
+// precomputed with the staged engine is shown meanwhile: the opening with its fold-up (OPENING), any later
+// sampled pose as its final cloth (SEWN). Each is kept only if this tab's own sew lands identical.
 
 export type PoseStatus = {
   phase: "loading" | "sewing" | "moving" | "replay" | "ready" | "failed";
@@ -84,6 +85,8 @@ const FIT = "/exhibits/poses/fit-spec.json";
 // engine and these settings: <OPENING>-<l>-<r>.json (summary, counts, settings) and .bin.gz (cloth, flat, frames,
 // triangles as the worker posts them).
 const OPENING = "/exhibits/pose/opening";
+// Every sampled pose's final cloth, precomputed the same way by scripts/bake-pose-sewn.mjs: <SEWN>/<l>-<r>.json.
+const SEWN = "/exhibits/pose/sewn";
 // A change of pose up to 10° (the arm is sampled every 10-15°) moves the arm under the sewn jacket with the
 // solver's checked moving-body step; a larger one sews the jacket on again in the nearest sampled pose (timed in
 // Node on one thread, 2026-11-25: a 5° move at 20°/s 4.4-5.3 s; a 10° move 14.7 s; a fresh sew about 16 s).
@@ -124,6 +127,25 @@ async function readOpening(base: number): Promise<Sewn | null> {
     const take = (n: number) => { const a = new Float32Array(bytes, at, n); at += n * 4; return a; };
     const out = { cloth: take(cloth), flat: take(flat), frames: take(frames) };
     return { left: base, right: base, seconds: 0, summary: head.summary, ...out, triangles: new Uint32Array(bytes, at, triangles) };
+  } catch {
+    return null;
+  }
+}
+
+type StandIn = { left: number; right: number; cloth: Float32Array; flags: string[] };
+
+// A sampled pose's precomputed final cloth, or null when it is missing, refused by the engine, made for another
+// pose or other settings, or malformed (the page then waits for this tab's sew, as it always did).
+async function readStandIn(pose: [number, number]): Promise<StandIn | null> {
+  try {
+    const r = await fetch(`${SEWN}/${pose[0]}-${pose[1]}.json`);
+    if (!r.ok) return null;
+    const s = await r.json();
+    if (s.schema !== "ftx-pose-sewn/1" || s.refused || s.left !== pose[0] || s.right !== pose[1] ||
+      canonical(s.settings) !== canonical(SETTINGS) || typeof s.cloth_f32_base64 !== "string") return null;
+    const bytes = Uint8Array.from(atob(s.cloth_f32_base64), c => c.charCodeAt(0));
+    if (bytes.length !== s.cloth_vertices * 12) return null;
+    return { left: s.left, right: s.right, cloth: new Float32Array(bytes.buffer), flags: s.flags ?? [] };
   } catch {
     return null;
   }
@@ -247,6 +269,9 @@ export default function PoseScene({ onStatus, command }: {
     let sewn: Sewn | null = null;
     // The precomputed opening sew while it stands in for this tab's own (see dressOpening); then null.
     let opening: Sewn | null = null;
+    // A later sew's precomputed final cloth while it stands in for this tab's (see dressStandIn); then null.
+    let standIn: StandIn | null = null;
+    const standIns = new Map<string, Promise<StandIn | null>>();
     let replay: { began: number } | null = null;
     let worker: Worker | null = null, sewing: [number, number] | null = null;
     // A move under the sewn jacket: asked of the worker (`moving`), then played back (`carry`). `clothNow` is
@@ -305,6 +330,13 @@ export default function PoseScene({ onStatus, command }: {
       Object.assign(status, { phase: "sewing", sewingSince: performance.now(), lines: [], message: undefined });
       publish();
       worker.postMessage({ type: "sew", body: BODY, pattern: PATTERN, fit: FIT, settings: SETTINGS, left: pose[0], right: pose[1] });
+      // After the first sew the garment exists: a precomputed final cloth for this pose can go on at once.
+      standIn = null;
+      if (sewn) {
+        const key = `${pose[0]}-${pose[1]}`;
+        if (!standIns.has(key)) standIns.set(key, readStandIn(pose));
+        standIns.get(key)!.then(s => { if (alive && s) dressStandIn(s); });
+      }
     }
 
     // A nudge of at most MOVE_LIMIT_DEG from the sewn pose keeps the jacket on and moves the arm under it.
@@ -351,6 +383,12 @@ export default function PoseScene({ onStatus, command }: {
           opening = null;
           sewn = null;
           replay = null;
+          Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
+          if (garment) garment.mesh.visible = false;
+        }
+        // The same for a later pose's stand-in (the garment and the last live sew stay as they were).
+        if (standIn && same([standIn.left, standIn.right], [reply.left, reply.right])) {
+          standIn = null;
           Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
           if (garment) garment.mesh.visible = false;
         }
@@ -406,14 +444,23 @@ export default function PoseScene({ onStatus, command }: {
       // replay (running or done) stands, and this tab's sew only unlocks posing. Otherwise it is replaced.
       const shown = opening;
       opening = null;
+      const stood = standIn;
+      standIn = null;
       const samePose = !!shown && same([shown.left, shown.right], [next.left, next.right]);
       const equal = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.prototype.every.call(a, (v: number, i: number) => v === b[i]);
-      const matched = samePose && equal(shown!.cloth, next.cloth) && equal(shown!.triangles, next.triangles);
-      if (samePose && !matched) {
+      const openingMatched = samePose && equal(shown!.cloth, next.cloth) && equal(shown!.triangles, next.triangles);
+      if (samePose && !openingMatched) {
         console.warn("The posing room's precomputed opening differs from this engine's sew: run scripts/bake-pose-opening.mjs.");
       }
+      // A later pose's stand-in on show is this sew under the same test; its garment is the last live sew's.
+      const standPose = !!stood && same([stood.left, stood.right], [next.left, next.right]);
+      const standMatched = standPose && !!sewn && equal(stood!.cloth, next.cloth) && equal(sewn.triangles, next.triangles);
+      if (standPose && !standMatched) {
+        console.warn("The posing room's precomputed pose differs from this engine's sew: run scripts/bake-pose-sewn.mjs.");
+      }
+      const matched = openingMatched || standMatched;
       // A garment made from an opening that is not this sew carries that package's topology: make it again.
-      if (shown && !matched) sewn = null;
+      if (shown && !openingMatched) sewn = null;
       const worn = wear(next);
       sewn = next;
       clothNow = next.cloth;
@@ -455,6 +502,21 @@ export default function PoseScene({ onStatus, command }: {
       worn.mesh.visible = true;
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) replay = { began: -1 };
       else worn.update(toThree(next.cloth));
+      publish();
+      paint();
+    }
+
+    // A later sew's precomputed final cloth (no fold-up: the opening told that story) goes on the form at once
+    // while this tab sews the same pose, on the garment an earlier live sew made. Same rules as the opening: only
+    // while that sew runs with the arms in its pose, nothing movable until it lands, kept only if equal.
+    function dressStandIn(next: StandIn) {
+      if (!garment || !sewn || clothNow || !same(sewing, [next.left, next.right]) || !same(status.shown, [next.left, next.right])) return;
+      if (next.cloth.length !== sewn.summary.cloth_vertices * 3) return;
+      standIn = next;
+      replay = null;
+      Object.assign(status, { sewn: [next.left, next.right], precomputed: true, flags: next.flags });
+      garment.update(toThree(next.cloth));
+      garment.mesh.visible = true;
       publish();
       paint();
     }

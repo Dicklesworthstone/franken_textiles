@@ -61,8 +61,8 @@ export default function PoseRoom() {
           <p className="pose-lead">Drag an arm to where you want it. When you let go, the project&rsquo;s own cloth
             solver, running in this tab, lays the five pieces of the bolero round the form in that pose, sews the
             seams and lets the jacket hang. Nudge an arm by a few degrees instead and the solver carries the sewn
-            jacket along with it. Only the opening pose is shown first from the same solver&rsquo;s precomputed sew,
-            while this tab sews its own; every pose you set is solved here.</p>
+            jacket along with it. While this tab sews a pose, the same solver&rsquo;s precomputed sew of it is shown;
+            posing resumes once this tab&rsquo;s own sew lands, so every pose you set is solved here.</p>
         </header>
 
         <div className="pose-bench">
