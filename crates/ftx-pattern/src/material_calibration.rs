@@ -295,121 +295,166 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
     Ok(result)
 }
 
-// Cylinder /4 identifies only selected permanent coefficients. Their FIT support must follow
-// those quantities into ordinary mechanics without relabeling the independent elastic tensor,
-// unselected plastic observations or fixed Maxwell spectrum as results of this calibration.
+// Selected cylinder /4 and /5 coefficients retain their FIT support without relabeling fixed
+// observations. A joint receipt additionally binds its selected Maxwell and plastic quantities
+// to exactly the same source and domain; later independent receipts intersect that support.
 fn fitted_cylinder_plastic_domain(material: &Material) -> Result<Option<StrainDomain>, Refusal> {
     const MARKER: &str = "cylinder_plastic_fit_sha256";
     const PREFIX: &str = "local:ftx-cylinder-plastic-calibration/";
+    const JOINT_MARKER: &str = "cylinder_joint_fit_sha256";
+    const JOINT_PREFIX: &str = "local:ftx-cylinder-joint-calibration/";
     const DOMAIN: &str = "fitted_green_strain_range";
-    let mut receipts = BTreeMap::<&str, StrainDomain>::new();
-    let mut result: Option<StrainDomain> = None;
+    let mut quantities = Vec::new();
     for family in ["membrane_yield", "membrane_hardening"] {
         for axis in crate::material_membrane_plasticity::AXES {
             let key = format!("{family}_{axis}");
-            let Some(quantity) = material.properties.get(&key) else {
-                continue;
-            };
-            let marker = quantity.conditions.get(MARKER);
-            let source_digest = material
-                .sources
-                .get(&quantity.source)
-                .and_then(|source| source.reference.strip_prefix(PREFIX));
-            if marker.is_none() && source_digest.is_none() {
-                continue;
+            if let Some(quantity) = material.properties.get(&key) {
+                quantities.push((key, quantity, MARKER, false));
             }
-            let digest = marker.ok_or_else(|| {
-                invalid(format!(
-                    "fitted cylinder plastic {key} is missing its receipt digest"
-                ))
-            })?;
-            if digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                || source_digest != Some(digest.as_str())
-                || quantity
-                    .conditions
-                    .get("held_out_checks")
-                    .map(String::as_str)
-                    != Some("true")
-            {
-                return Err(invalid(
-                    "fitted cylinder plastic coefficients require matching SHA-256 marker/source and held-out receipt metadata",
-                ));
-            }
-            let ranges = quantity.conditions.get(DOMAIN).ok_or_else(|| {
-                invalid(format!(
-                    "fitted cylinder plastic {key} is missing its Green-strain domain"
-                ))
-            })?;
-            let domain = StrainDomain::new(serde_json::from_str(ranges).map_err(|error| {
-                invalid(format!("fitted cylinder plastic {key} domain: {error}"))
-            })?)?;
-            let law = material.membrane_relaxation.as_ref().ok_or_else(|| {
-                invalid("fitted cylinder plastic support requires its fixed Maxwell network")
-            })?;
-            if material
-                .structure
-                .get("membrane_plasticity_model")
-                .map(String::as_str)
-                != Some(crate::material_membrane_plasticity::MODEL)
-                || law
-                    .parallel_plasticity
-                    .as_ref()
-                    .map(|network| network.model.as_str())
-                    != Some(crate::material_relaxation::parallel::MODEL)
-                || !domain.contains([0.0; 3])
-                || domain
-                    .ranges()
-                    .iter()
-                    .zip(StrainDomain::new(law.strain_range)?.ranges())
-                    .any(|(fitted, acquired)| fitted[0] < acquired[0] || fitted[1] > acquired[1])
-            {
-                return Err(invalid(
-                    "fitted cylinder plastic support needs the qualified parallel model, its reference and original Maxwell domain",
-                ));
-            }
-            for (axis, fitted) in crate::material_membrane_plasticity::AXES
-                .into_iter()
-                .zip(domain.ranges())
-            {
-                let limit_key = format!("membrane_strain_limit_{axis}");
-                let limit = material.properties.get(&limit_key).ok_or_else(|| {
-                    invalid(format!("fitted cylinder plastic support lacks {limit_key}"))
-                })?;
-                // Material::validate also runs before normalization: retain the authored percent
-                // convention while checking the same physical limits as the compiled law.
-                let limit = match limit.unit.as_str() {
-                    "1" => limit.value,
-                    "%" => limit.value * 0.01,
-                    _ => return Err(invalid("plastic strain limits require dimensionless units")),
-                };
-                if !limit.is_finite() || limit <= 0.0 || fitted[0] < -limit || fitted[1] > limit {
-                    return Err(invalid(
-                        "fitted cylinder plastic support must remain inside independently characterized strain limits",
-                    ));
-                }
-            }
-            if receipts
-                .insert(digest, domain)
-                .is_some_and(|previous| previous != domain)
-            {
-                return Err(invalid(
-                    "plastic coefficients from one cylinder receipt must share the same FIT domain",
-                ));
-            }
-            result = Some(if let Some(prior) = result {
-                StrainDomain::new(std::array::from_fn(|axis| {
-                    [
-                        prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
-                        prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
-                    ]
-                }))?
-            } else {
-                domain
-            });
         }
+    }
+    if let Some(law) = &material.membrane_relaxation {
+        let recovery = law
+            .branches
+            .iter()
+            .flat_map(|branch| {
+                [
+                    (branch.id.as_str(), "ratio", &branch.stiffness_ratio),
+                    (branch.id.as_str(), "time", &branch.relaxation_time),
+                ]
+            })
+            .chain(
+                law.orthotropic_branches
+                    .iter()
+                    .map(|branch| (branch.id.as_str(), "time", &branch.relaxation_time)),
+            );
+        for (branch, name, quantity) in recovery {
+            if quantity.conditions.contains_key(JOINT_MARKER)
+                || material
+                    .sources
+                    .get(&quantity.source)
+                    .is_some_and(|source| source.reference.starts_with(JOINT_PREFIX))
+            {
+                quantities.push((
+                    format!("Maxwell {branch} {name}"),
+                    quantity,
+                    "cylinder_history_fit_sha256",
+                    true,
+                ));
+            }
+        }
+    }
+    let mut receipts = BTreeMap::<&str, StrainDomain>::new();
+    let mut result: Option<StrainDomain> = None;
+    for (key, quantity, marker_name, joint_only) in quantities {
+        let marker = quantity.conditions.get(marker_name);
+        let source = material.sources.get(&quantity.source);
+        let joint_digest = source.and_then(|source| source.reference.strip_prefix(JOINT_PREFIX));
+        let joint_marker = quantity.conditions.get(JOINT_MARKER);
+        let source_digest = joint_digest.or_else(|| {
+            if joint_only {
+                None
+            } else {
+                source.and_then(|source| source.reference.strip_prefix(PREFIX))
+            }
+        });
+        if marker.is_none() && source_digest.is_none() && joint_marker.is_none() {
+            continue;
+        }
+        let digest = marker.ok_or_else(|| {
+            invalid(format!(
+                "fitted cylinder coefficient {key} is missing its receipt digest"
+            ))
+        })?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || source_digest != Some(digest.as_str())
+            || quantity
+                .conditions
+                .get("held_out_checks")
+                .map(String::as_str)
+                != Some("true")
+            || ((joint_only || joint_digest.is_some() || joint_marker.is_some())
+                && (joint_digest != Some(digest.as_str())
+                    || joint_marker.map(String::as_str) != Some(digest.as_str())))
+        {
+            return Err(invalid(
+                "fitted cylinder coefficients require matching SHA-256 marker/source and held-out receipt metadata",
+            ));
+        }
+        let ranges = quantity.conditions.get(DOMAIN).ok_or_else(|| {
+            invalid(format!(
+                "fitted cylinder coefficient {key} is missing its Green-strain domain"
+            ))
+        })?;
+        let domain = StrainDomain::new(serde_json::from_str(ranges).map_err(|error| {
+            invalid(format!("fitted cylinder coefficient {key} domain: {error}"))
+        })?)?;
+        let law = material.membrane_relaxation.as_ref().ok_or_else(|| {
+            invalid("fitted cylinder plastic support requires its qualified Maxwell network")
+        })?;
+        if material
+            .structure
+            .get("membrane_plasticity_model")
+            .map(String::as_str)
+            != Some(crate::material_membrane_plasticity::MODEL)
+            || law
+                .parallel_plasticity
+                .as_ref()
+                .map(|network| network.model.as_str())
+                != Some(crate::material_relaxation::parallel::MODEL)
+            || !domain.contains([0.0; 3])
+            || domain
+                .ranges()
+                .iter()
+                .zip(StrainDomain::new(law.strain_range)?.ranges())
+                .any(|(fitted, acquired)| fitted[0] < acquired[0] || fitted[1] > acquired[1])
+        {
+            return Err(invalid(
+                "fitted cylinder plastic support needs the qualified parallel model, its reference and original Maxwell domain",
+            ));
+        }
+        for (axis, fitted) in crate::material_membrane_plasticity::AXES
+            .into_iter()
+            .zip(domain.ranges())
+        {
+            let limit_key = format!("membrane_strain_limit_{axis}");
+            let limit = material.properties.get(&limit_key).ok_or_else(|| {
+                invalid(format!("fitted cylinder plastic support lacks {limit_key}"))
+            })?;
+            // Material::validate also runs before normalization: retain the authored percent
+            // convention while checking the same physical limits as the compiled law.
+            let limit = match limit.unit.as_str() {
+                "1" => limit.value,
+                "%" => limit.value * 0.01,
+                _ => return Err(invalid("plastic strain limits require dimensionless units")),
+            };
+            if !limit.is_finite() || limit <= 0.0 || fitted[0] < -limit || fitted[1] > limit {
+                return Err(invalid(
+                    "fitted cylinder plastic support must remain inside independently characterized strain limits",
+                ));
+            }
+        }
+        if receipts
+            .insert(digest, domain)
+            .is_some_and(|previous| previous != domain)
+        {
+            return Err(invalid(
+                "coefficients from one cylinder receipt must share the same FIT domain",
+            ));
+        }
+        result = Some(if let Some(prior) = result {
+            StrainDomain::new(std::array::from_fn(|axis| {
+                [
+                    prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
+                    prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
+                ]
+            }))?
+        } else {
+            domain
+        });
     }
     Ok(result)
 }
@@ -872,6 +917,102 @@ mod tests {
             quantity
                 .conditions
                 .insert(DOMAIN_KEY.into(), serde_json::to_string(&ranges).unwrap());
+        }
+    }
+
+    #[test]
+    fn joint_cylinder_receipts_bind_both_families_to_one_source_and_fit_domain() {
+        let mut material = plastic_material();
+        mark_plastic_fit(
+            &mut material,
+            &["membrane_yield_warp", "membrane_hardening_warp"],
+            "joint",
+            PLASTIC_DOMAIN,
+        );
+        let source = material.properties["membrane_yield_warp"].source.clone();
+        let digest =
+            material.properties["membrane_yield_warp"].conditions["cylinder_plastic_fit_sha256"]
+                .clone();
+        material.sources.get_mut(&source).unwrap().reference =
+            format!("local:ftx-cylinder-joint-calibration/{digest}");
+        for key in ["membrane_yield_warp", "membrane_hardening_warp"] {
+            material
+                .properties
+                .get_mut(key)
+                .unwrap()
+                .conditions
+                .insert("cylinder_joint_fit_sha256".into(), digest.clone());
+        }
+        let branch = &mut material.membrane_relaxation.as_mut().unwrap().branches[0];
+        for quantity in [&mut branch.stiffness_ratio, &mut branch.relaxation_time] {
+            quantity.source.clone_from(&source);
+            quantity
+                .conditions
+                .insert("cylinder_history_fit_sha256".into(), digest.clone());
+            quantity
+                .conditions
+                .insert("cylinder_joint_fit_sha256".into(), digest.clone());
+            quantity
+                .conditions
+                .insert("held_out_checks".into(), "true".into());
+            quantity.conditions.insert(
+                DOMAIN_KEY.into(),
+                serde_json::to_string(&PLASTIC_DOMAIN).unwrap(),
+            );
+        }
+        material.validate().unwrap();
+        assert_eq!(
+            fitted_domain(&material).unwrap().unwrap().ranges(),
+            PLASTIC_DOMAIN
+        );
+        for maxwell in [false, true] {
+            let family_marker = if maxwell {
+                "cylinder_history_fit_sha256"
+            } else {
+                "cylinder_plastic_fit_sha256"
+            };
+            for missing in [
+                family_marker,
+                "cylinder_joint_fit_sha256",
+                DOMAIN_KEY,
+                "held_out_checks",
+            ] {
+                let mut invalid = material.clone();
+                let quantity = if maxwell {
+                    &mut invalid.membrane_relaxation.as_mut().unwrap().branches[0].relaxation_time
+                } else {
+                    invalid.properties.get_mut("membrane_yield_warp").unwrap()
+                };
+                quantity.conditions.remove(missing);
+                assert!(
+                    invalid.validate().is_err(),
+                    "family {maxwell}: missing {missing}"
+                );
+            }
+            for fault in ["digest", "source", "domain"] {
+                let mut invalid = material.clone();
+                let quantity = if maxwell {
+                    &mut invalid.membrane_relaxation.as_mut().unwrap().branches[0].relaxation_time
+                } else {
+                    invalid.properties.get_mut("membrane_yield_warp").unwrap()
+                };
+                match fault {
+                    "digest" => {
+                        quantity
+                            .conditions
+                            .insert("cylinder_joint_fit_sha256".into(), "0".repeat(64));
+                    }
+                    "source" => quantity.source = "spec".into(),
+                    "domain" => {
+                        quantity.conditions.insert(
+                            DOMAIN_KEY.into(),
+                            "[[-0.02,0.05],[-0.01,0.02],[-0.03,0.03]]".into(),
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(invalid.validate().is_err(), "family {maxwell}: {fault}");
+            }
         }
     }
 

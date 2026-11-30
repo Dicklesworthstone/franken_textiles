@@ -512,6 +512,53 @@ observations cannot be absorbed by refitting. Separate plastic and Maxwell losse
 the report; neither is automatically converted to heat. Joint recovery/plastic identification,
 damage, grip slip and empirical material or garment qualification remain outside this version.
 
+## Joint permanent-set and Maxwell identification
+
+Use `"schema": "ftx-cylinder-calibration/5"` when the acquired complete histories must identify
+both permanent deformation and delayed recovery. This is the same bounded three-dimensional
+cylinder inverse solver. It requires an existing source-qualified parallel network and explicit
+`replace_existing: true`; it does not create a plastic law, choose a branch count or infer missing
+observations. Select two to five targets, with at least one plastic yield/hardening target and at
+least one Maxwell ratio/time target. Keep the equilibrium tensor and all untargeted quantities fixed.
+
+For a synthetic example, retain the complete material, acquisitions, conditions and policies in
+`examples/cylinder-plastic-calibration.json`, select schema `/5`, and replace its targets with:
+
+```json
+"targets": [
+  {"parameter": "membrane_yield_warp", "bounds": [9, 15]},
+  {"parameter": "membrane_hardening_warp", "bounds": [0, 200]},
+  {"parameter": "maxwell_stiffness_ratio", "branch_id": "recovery", "bounds": [0.2, 0.9]},
+  {"parameter": "maxwell_relaxation_time", "branch_id": "recovery", "bounds": [0.05, 0.3]}
+]
+```
+
+The unchanged observations were calculated independently from scalar plastic return mapping and
+the exact Maxwell convolution under linear holder ramps. Their declared truth is 12 N/m warp
+yield, 100 N/m hardening, ratio 0.6 and recovery time 0.15 s. They are synthetic acquisitions,
+not measured fabric data. The native and portable `calibrate-cylinder` entry points and the
+materials workbench accept this same complete request.
+
+Every candidate advances both histories with one complete-material lock. The unchanged three-start,
+joint excitation, FIT/CHECK isolation, doubled spatial mesh, doubled time subdivisions, aggregate
+work and final frozen-domain replay gates still control publication. Subyield observations alone
+cannot identify permanent-set coefficients. A failed gate retains diagnostics without publishing
+a selection, and CHECK cannot adjust parameters or extend the fitted support.
+
+Selected quantities alone become estimates. They share
+`local:ftx-cylinder-joint-calibration/<digest>`, `cylinder_joint_fit_sha256` and the same
+`fitted_green_strain_range`, while retaining their plastic/history family receipt markers.
+Ordinary material admission checks marker/source agreement and equal support across that receipt.
+A later `/3` or `/4` fit may independently refine one family while retaining the other's source
+and intersecting its support. Exact request/report downloads and model-version checks prevent
+a stale browser engine from silently evaluating the request under a fixed-family model.
+
+The regressions specify four-parameter recovery, independent force predictions, physical influence
+of both families, held-out rejection, unexcited acquisitions and source-domain replay. Native
+execution is required to establish those numerical results; source review alone is not a passing
+calibration. This increment does not close raw Fabric-101 acquisition, damage, grip-slip,
+physical coupon or garment-fit qualification.
+
 ## Focused checks
 
 `crates/ftx-pattern/tests/fabric101_catalog.rs` verifies the 96-row subset, exact representative

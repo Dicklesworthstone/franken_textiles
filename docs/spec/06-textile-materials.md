@@ -163,6 +163,26 @@ changing directions affects the next actual cloth step. Exact qualifications rem
 result and comparison protocol. The scheduled result schema stays `ftx-coupled-liquid-mechanics-result/3`. Combining phase-specific `/4` fields with this `/3` contract is
 unsupported and refuses; neither model is silently averaged or interpolated.
 
+## Joint cylindrical permanent-set and recovery identification
+
+`ftx-cylinder-calibration/5` uses the existing cylindrical-holder inverse solver to identify
+two to five explicitly selected coefficients spanning both an existing permanent-set law and
+an existing Maxwell spectrum. At least one target must be a directional yield/hardening
+coefficient and at least one must name a Maxwell stiffness ratio or recovery time with its exact
+branch ID. The complete source-qualified `parallel_green_maxwell_plastic/1` network, fixed
+elastic tensor, untargeted observations, loading protocol and original validity domains remain
+authoritative. Missing laws, unqualified observations and absent replacement consent refuse.
+
+The same three-start, finite-difference excitation, independent FIT/CHECK, spatial and temporal
+refinement, aggregate-work and FIT-only support gates precede publication. A successful result
+marks only selected quantities as estimates and binds both families to the same joint-calibration
+SHA-256 receipt. Each selected quantity retains its family marker and
+`cylinder_joint_fit_sha256`; all quantities naming that receipt require identical FIT support.
+Ordinary material resolution enforces this support without the original inverse request. Later
+independent family refits retain the unchanged quantities and intersect their inherited domains.
+This identification does not establish measured material behavior, inside-clamp slip, damage,
+a same-branch viscoplastic law or garment fit.
+
 ## Thermal consumer
 
 `ThermalStack::evaluate` computes dry one-dimensional steady conduction through series layers, with
