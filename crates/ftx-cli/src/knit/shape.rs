@@ -34,6 +34,7 @@ pub(super) fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusa
         "ftx knit shape SHELL.json --config CONFIG.json --gauge GAUGE.json --out NEW_DIR [--machine ID] [--qual SWATCH.json --material-sha256 SHA]",
     )?;
     let out = PathBuf::from(crate::required(args, "out")?);
+    super::preflight_new_output(&out, "knit shape")?;
     let shell_json = read_utf8(&PathBuf::from(&args.positional[2]), "shaping shell")?;
     let config: AutoKnitConfig = read_optional_knit_json(args, "config", "shaping choices")?
         .ok_or_else(|| bad_input("`ftx knit shape` requires --config CONFIG.json"))?;

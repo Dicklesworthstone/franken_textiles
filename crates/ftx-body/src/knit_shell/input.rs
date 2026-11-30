@@ -161,6 +161,25 @@ pub struct AcceptedAnatomicalShellRequest {
     pub thumb_pose: Option<ThumbPose>,
 }
 
+/// Validate an accepted-body anatomical shell request before loading or posing an Anny model.
+///
+/// # Errors
+/// `OutOfRange` / `NonFinite` for an invalid ease profile, or `InvalidDocument` if `region` is the
+/// generic [`KnitShellRegion::Tube`] instead of a named body region.
+pub fn validate_accepted_anatomical_shell_request(
+    request: &AcceptedAnatomicalShellRequest,
+) -> Result<(), Refusal> {
+    super::validate_ease_profile(&request.ease)?;
+    if request.region == KnitShellRegion::Tube {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "an anatomical shell requires a named body region",
+        )
+        .repair("Use build_ease_shell_from_mesh for an explicitly supplied generic tube."));
+    }
+    Ok(())
+}
+
 /// Reuse the existing accepted-shape admission and actual posed Anny rig, with no tape refit.
 /// `model_sha256` must identify the same array-verified model bytes used to construct `model`.
 ///
@@ -172,7 +191,7 @@ pub fn build_accepted_anatomical_shell(
     accepted_report: &[u8],
     request: &AcceptedAnatomicalShellRequest,
 ) -> Result<EaseShellMesh, Refusal> {
-    super::validate_ease_profile(&request.ease)?;
+    validate_accepted_anatomical_shell_request(request)?;
     let (shape, _) = crate::accepted_shape::prepare(model, model_sha256, accepted_report, None)?;
     let rest = model.rest(&shape.params)?;
     let pose = request.pose.pose();
@@ -219,6 +238,42 @@ mod tests {
                 .unwrap_err()
                 .code,
             RefusalCode::InvalidDocument
+        );
+    }
+
+    #[test]
+    fn accepted_anatomical_request_validation_refuses_tube_and_bad_ease_before_model_use() {
+        let valid = AcceptedAnatomicalShellRequest {
+            region: KnitShellRegion::Torso,
+            ease: EaseProfile::relaxed_pullover(),
+            pose: AnatomicalBodyPose::Drape,
+            skinning: SkinningMode::default(),
+            thumb_pose: None,
+        };
+        validate_accepted_anatomical_shell_request(&valid).unwrap();
+
+        let tube = AcceptedAnatomicalShellRequest {
+            region: KnitShellRegion::Tube,
+            ..valid.clone()
+        };
+        let tube_err = validate_accepted_anatomical_shell_request(&tube).unwrap_err();
+        assert_eq!(tube_err.code, RefusalCode::InvalidDocument);
+        assert!(tube_err.message.contains("named body region"));
+
+        let neg_ease = AcceptedAnatomicalShellRequest {
+            ease: EaseProfile {
+                torso_radial_mm: -4.0,
+                limb_radial_mm: 2.0,
+                min_clearance_mm: 1.0,
+                allow_negative_ease: false,
+            },
+            ..valid
+        };
+        assert_eq!(
+            validate_accepted_anatomical_shell_request(&neg_ease)
+                .unwrap_err()
+                .code,
+            RefusalCode::OutOfRange
         );
     }
 }

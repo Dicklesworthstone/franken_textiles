@@ -2,11 +2,12 @@
 
 use ftx_body::knit_shell::{
     AcceptedAnatomicalShellRequest, AnatomicalShellRequest, MAX_ANATOMICAL_INPUT_BYTES,
-    build_accepted_anatomical_shell, serialize_anatomical_shell, validate_ease_profile,
+    build_accepted_anatomical_shell, serialize_anatomical_shell,
+    validate_accepted_anatomical_shell_request,
 };
 use ftx_body::{AnnyData, AnnyModel};
 use ftx_core::receipt::sha256_hex;
-use ftx_core::shaping::{EaseShellMesh, KnitShellRegion};
+use ftx_core::shaping::EaseShellMesh;
 use ftx_core::{Refusal, RefusalCode};
 
 const MAX_ANNY_MODEL_BYTES: usize = 512 * 1024 * 1024;
@@ -51,14 +52,7 @@ fn build_anny_shell(
             )
         })?;
     // Fail fast on ease/region/report errors before decoding up to 512 MiB of Anny model tensors.
-    validate_ease_profile(&request.ease)?;
-    if request.region == KnitShellRegion::Tube {
-        return Err(Refusal::new(
-            RefusalCode::InvalidDocument,
-            "an anatomical shell requires a named body region",
-        )
-        .repair("Use build_ease_shell_from_mesh for an explicitly supplied generic tube."));
-    }
+    validate_accepted_anatomical_shell_request(&request)?;
     let report_value: serde_json::Value = serde_json::from_str(accepted_report).map_err(|e| {
         Refusal::new(
             RefusalCode::InvalidDocument,

@@ -58,6 +58,7 @@ pub(super) fn cmd_knit_measured(args: &Args) -> Result<(Value, i32, String), Ref
         ));
     }
     let out = PathBuf::from(required(args, "out")?);
+    super::preflight_new_output(&out, "knit measured")?;
     let input_text = text(required(args, "input")?, 256 * 1024, "measured knit design")?;
     let input: BodyKnitInput = parse(&input_text, "measured knit design")?;
     let measurements_text = text(

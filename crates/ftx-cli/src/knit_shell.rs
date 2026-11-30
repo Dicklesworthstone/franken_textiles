@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use ftx_body::knit_shell::{
     AcceptedAnatomicalShellRequest, MAX_ANATOMICAL_INPUT_BYTES, anatomical_shell_json,
     build_accepted_anatomical_shell, serialize_anatomical_shell,
+    validate_accepted_anatomical_shell_request,
 };
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::EaseShellMesh;
@@ -85,6 +86,8 @@ pub(crate) fn cmd_knit_shell(args: &Args) -> Result<(Value, i32, String), Refusa
             skinning: crate::parse_skinning(args)?,
             thumb_pose: crate::parse_thumb_pose(args)?,
         };
+        // Fail fast on bad ease or generic tube region before decoding up to 512 MiB of Anny model bytes.
+        validate_accepted_anatomical_shell_request(&request)?;
         let (model, model_sha256, report) = body_source::accepted_inputs(args)?;
         let shell = build_accepted_anatomical_shell(&model, &model_sha256, &report, &request)?;
         let source_description = json!({

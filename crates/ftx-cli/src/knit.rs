@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use ftx_body::knit_shell::{
     AnnyAnatomicalShell, AnnyKnitShell, anatomical_shell_json, body_mesh_sha256,
+    validate_ease_profile,
 };
 use ftx_body::{BodyFrames, clothing_skin_with_hands, skin_mesh};
 use ftx_core::receipt::sha256_hex;
@@ -297,6 +298,7 @@ fn cmd_knit_swatch(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .get("out")
             .ok_or_else(|| bad_input("`ftx knit swatch` requires --out NEW_DIR"))?,
     );
+    preflight_new_output(&out_dir, "knit swatch")?;
 
     let material_sha256 = expected_knit_material(args)?.unwrap_or(SWATCH_MATERIAL_PLACEHOLDER);
     let kit = export_calibration_swatch_kit(
@@ -602,6 +604,12 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "sleeve dimensions and --cuff-rib require --style pullover",
         ));
     }
+    let out_dir = PathBuf::from(
+        args.options
+            .get("out")
+            .ok_or_else(|| bad_input("`ftx knit draft` requires --out NEW_DIR"))?,
+    );
+    preflight_new_output(&out_dir, "knit draft")?;
     let prepared_body =
         if args.options.contains_key("measurements") || args.options.contains_key("body-fit") {
             let meas = args
@@ -802,11 +810,6 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &created,
     )?;
 
-    let out_dir = PathBuf::from(
-        args.options
-            .get("out")
-            .ok_or_else(|| bad_input("`ftx knit draft` requires --out NEW_DIR"))?,
-    );
     reserve_output(&out_dir, "knit draft")?;
     for (name, bytes) in &bundle.files {
         write_file(&out_dir, name, bytes)?;
@@ -940,6 +943,7 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if args.options.contains_key("allow-proprietary-binary") {
         refuse_proprietary_binary_target(&profile, "proprietary_binary")?;
     }
+    preflight_new_output(&out_dir, "knit shape")?;
     let qual = read_knit_qualification(args)?;
     let expected_material_sha256 = expected_knit_material(args)?;
     let receipt: Option<DrapeUncertaintyReceipt> =
@@ -997,6 +1001,33 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let has_hood_or_neck_drawstring = args.options.contains_key("has-drawstring");
     let max_idt_flips = opt_u32(args, "max-idt-flips", 200)? as usize;
 
+    let has_shell = args.options.contains_key("shell");
+    let has_input = args.options.contains_key("input");
+    let has_body =
+        args.options.contains_key("measurements") || args.options.contains_key("body-fit");
+    if usize::from(has_shell) + usize::from(has_input) + usize::from(has_body) > 1 {
+        return Err(bad_input(
+            "`ftx knit shape` accepts exactly one geometry source: --shell, --input, or --measurements/--body-fit",
+        ));
+    }
+    if (has_shell || has_input)
+        && [
+            "model",
+            "pose",
+            "skinning",
+            "thumb-pose",
+            "region",
+            "ease",
+            "allow-negative-ease",
+        ]
+        .iter()
+        .any(|key| args.options.contains_key(*key))
+    {
+        return Err(bad_input(
+            "body/region/ease options (--model, --pose, --skinning, --thumb-pose, --region, --ease, --allow-negative-ease) apply only to the --measurements/--body-fit route",
+        ));
+    }
+
     let (shell, source_description) = if let Some(shell_path) = args.options.get("shell") {
         let txt = read_utf8(Path::new(shell_path), "ease shell mesh")?;
         let shell: EaseShellMesh = serde_json::from_str(&txt)
@@ -1010,7 +1041,7 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
         let desc = json!({"kind": "explicit_anatomy", "source_sha256": sha256_hex(txt.as_bytes())});
         (shell, desc)
-    } else if args.options.contains_key("measurements") || args.options.contains_key("body-fit") {
+    } else if has_body {
         let region_raw = args
             .options
             .get("region")
@@ -1018,6 +1049,7 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .unwrap_or("torso");
         let region = parse_shell_region(region_raw)?;
         let ease = parse_ease_profile(args)?;
+        validate_ease_profile(&ease)?;
         let pose = crate::drape_pose(args)?;
         let skinning = crate::parse_skinning(args)?;
         let thumbs = crate::parse_thumb_pose(args)?;
@@ -1216,6 +1248,7 @@ fn cmd_knit_pullover(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .get("out")
             .ok_or_else(|| bad_input("`ftx knit pullover` requires --out NEW_DIR"))?,
     );
+    preflight_new_output(&out_dir, "knit pullover")?;
     let spec: SeamedPulloverSpec = serde_json::from_str(&read_utf8(
         &PathBuf::from(&args.positional[2]),
         "seamed pullover specification",
@@ -1399,12 +1432,13 @@ fn cmd_knit_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .get("out")
             .ok_or_else(|| bad_input("`ftx knit export` requires --out NEW_DIR"))?,
     );
+    let profile = resolve_export_profile(args)?;
+    preflight_new_output(&out_dir, "knit export")?;
     let doc: KnitDoc = serde_json::from_str(&read_utf8(
         &PathBuf::from(&args.positional[2]),
         "knit pattern document",
     )?)
     .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
-    let profile = resolve_export_profile(args)?;
     let qualification: Option<KnitSwatchQualification> =
         read_optional_knit_json(args, "qual", "knit swatch qualification")?;
     let expected_material_sha256 = expected_knit_material(args)?;
@@ -1504,6 +1538,12 @@ fn cmd_knit_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let strict_knitout = args.options.contains_key("strict-knitout");
 
     if txt.trim_start().starts_with(";!knitout-2") {
+        if args.options.contains_key("qual") || args.options.contains_key("material-sha256") {
+            return Err(bad_input(
+                "--qual and --material-sha256 apply to PATTERN.knit.json verification; raw Knitout v2 streams do not carry swatch qualification or material identity metadata",
+            )
+            .repair("verify the source PATTERN.knit.json to check swatch qualification and material bindings"));
+        }
         let wearer_age_class = match args.options.get("age-class") {
             Some(raw) => parse_age_class(raw)?,
             None => WearerAgeClass::Adult,
@@ -1542,6 +1582,19 @@ fn cmd_knit_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
     let doc: KnitDoc = serde_json::from_str(&txt)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    if let Some(raw_age) = args.options.get("age-class") {
+        let expected_age = parse_age_class(raw_age)?;
+        if expected_age != doc.wearer_age_class {
+            return Err(Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!(
+                    "--age-class {:?} conflicts with knit document wearer_age_class {:?}",
+                    expected_age, doc.wearer_age_class
+                ),
+            )
+            .repair("omit --age-class to verify the document's declared wearer_age_class or match it exactly"));
+        }
+    }
     let qual = read_knit_qualification(args)?;
     let compiled = compile_knit_doc(
         &doc,
@@ -2216,6 +2269,24 @@ fn validate_dye_qualification_for_machine(
 
 const MAX_DYE_PRIMARY_CHANNELS: usize = 16;
 
+fn synthetic_optics_for_machine(machine: &DyeMachineProfile) -> Result<DyeOpticsModel, Refusal> {
+    let mut optics = DyeOpticsModel::synthetic_cmyk_cotton();
+    if machine.primaries.len() > optics.primaries.len() {
+        return Err(Refusal::new(
+            RefusalCode::UnqualifiedProcess,
+            format!(
+                "the synthetic K-M optics model provides {} primaries, but dye machine '{}' declares {} primaries",
+                optics.primaries.len(),
+                machine.id,
+                machine.primaries.len()
+            ),
+        )
+        .repair("use a dye machine profile with 1..=4 primaries until measured multi-primary K/S optics cards are supplied"));
+    }
+    optics.primaries.truncate(machine.primaries.len());
+    Ok(optics)
+}
+
 fn preflight_new_output(out: &Path, command: &str) -> Result<(), Refusal> {
     if out.as_os_str().is_empty() {
         return Err(bad_input(format!(
@@ -2844,6 +2915,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
 
     let machine = resolve_dye_machine(args)?;
+    let optics = synthetic_optics_for_machine(&machine)?;
     let wearer_age_class = match (args.options.get("age-class"), &knit_doc) {
         (Some(raw), Some(doc)) => {
             let parsed = parse_age_class(raw)?;
@@ -2968,8 +3040,6 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         )
     };
 
-    let mut optics = DyeOpticsModel::synthetic_cmyk_cotton();
-    optics.primaries.truncate(machine.primaries.len());
     let n_p = optics.primaries.len();
     let default_cells = stitch_map
         .courses
@@ -3157,6 +3227,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     );
     preflight_new_output(&out_dir, "dye optimize")?;
     let machine = resolve_dye_machine(args)?;
+    let optics = synthetic_optics_for_machine(&machine)?;
     let age_str = args
         .options
         .get("age-class")
@@ -3227,8 +3298,6 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     };
 
     let stitch_map = KnitStitchMap::regular_grid(0, courses, wales, 0.010, is_circular, 0.05);
-    let mut optics = DyeOpticsModel::synthetic_cmyk_cotton();
-    optics.primaries.truncate(machine.primaries.len());
     let n_p = optics.primaries.len();
     let default_cells = courses
         .saturating_mul(wales)
@@ -5717,5 +5786,331 @@ mod tests {
         assert_eq!(mismatch.code, RefusalCode::VerificationMismatch);
         let matched = parse_drape_dye_context(&legacy_drape, Some(&"a".repeat(64))).unwrap();
         assert!((matched.0 - 1.1).abs() < 1e-12);
+    }
+
+    #[test]
+    fn knit_and_dye_cli_fail_fast_guards_cover_verify_shape_shell_and_optics() {
+        let root = fresh_dir("knit-fail-fast");
+        let existing_out = root.join("existing_out");
+        std::fs::create_dir_all(&existing_out).unwrap();
+
+        // 1. Draft a minimal Adult hand-knit panel so we have real PATTERN.knit.json + .k files.
+        let panel_dir = root.join("adult_panel");
+        let draft_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--machine",
+                "hand-knit",
+                "--age-class",
+                "adult",
+                "--width-mm",
+                "160",
+                "--chest-mm",
+                "160",
+                "--length-mm",
+                "140",
+                "--armhole-mm",
+                "40",
+                "--armhole-inset-mm",
+                "12",
+                "--rib-courses",
+                "0",
+                "--out",
+                panel_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (_, draft_code, _) = cmd_knit(&draft_args).unwrap();
+        assert_eq!(draft_code, 0);
+        let pattern_path = panel_dir.join("pattern.knit.json");
+        let knitout_path = panel_dir.join("program.k");
+        assert!(pattern_path.is_file() && knitout_path.is_file());
+
+        // 1a. `knit verify` refuses `--age-class` conflicting with KnitDoc wearer_age_class.
+        let bad_age_args = parse(
+            &[
+                "knit",
+                "verify",
+                pattern_path.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+                "--age-class",
+                "infant",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let bad_age_err = cmd_knit(&bad_age_args).unwrap_err();
+        assert_eq!(bad_age_err.code, RefusalCode::VerificationMismatch);
+        assert!(bad_age_err.message.contains("wearer_age_class"));
+
+        // Matching `--age-class adult` verifies cleanly.
+        let ok_age_args = parse(
+            &[
+                "knit",
+                "verify",
+                pattern_path.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+                "--age-class",
+                "adult",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (ok_val, ok_code, _) = cmd_knit(&ok_age_args).unwrap();
+        assert_eq!(ok_code, 0);
+        assert_eq!(ok_val["verified"], true);
+
+        // 1b. `knit verify` on raw Knitout v2 refuses ignored `--qual` or `--material-sha256`.
+        let k_qual_args = parse(
+            &[
+                "knit",
+                "verify",
+                knitout_path.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+                "--qual",
+                root.join("missing_qual.json").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let k_qual_err = cmd_knit(&k_qual_args).unwrap_err();
+        assert_eq!(k_qual_err.code, RefusalCode::InvalidDocument);
+        assert!(k_qual_err.message.contains("raw Knitout v2"));
+
+        let k_sha_args = parse(
+            &[
+                "knit",
+                "verify",
+                knitout_path.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+                "--material-sha256",
+                &"a".repeat(64),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_knit(&k_sha_args).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // 2. `knit shape` refuses conflicting sources and body-only options with `--shell`.
+        let shape_conflict_out = root.join("shape_conflict");
+        let shape_conflict = parse(
+            &[
+                "knit",
+                "shape",
+                "--age-class",
+                "adult",
+                "--shell",
+                root.join("missing_shell.json").to_str().unwrap(),
+                "--input",
+                root.join("missing_input.json").to_str().unwrap(),
+                "--out",
+                shape_conflict_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_knit(&shape_conflict).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert!(!shape_conflict_out.exists());
+
+        let shape_mixed_opts = parse(
+            &[
+                "knit",
+                "shape",
+                "--age-class",
+                "adult",
+                "--shell",
+                root.join("missing_shell.json").to_str().unwrap(),
+                "--region",
+                "torso",
+                "--out",
+                shape_conflict_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_knit(&shape_mixed_opts).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // 3. `knit shell` fails fast on `--region tube` and negative ease before reading `--model`.
+        let good_ease_path = root.join("ease_ok.json");
+        std::fs::write(
+            &good_ease_path,
+            serde_json::to_vec(&EaseProfile::relaxed_pullover()).unwrap(),
+        )
+        .unwrap();
+        let shell_tube_out = root.join("shell_tube_out");
+        let shell_tube_args = parse(
+            &[
+                "knit",
+                "shell",
+                "--body-fit",
+                root.join("missing_fit.json").to_str().unwrap(),
+                "--model",
+                root.join("missing_model.anny").to_str().unwrap(),
+                "--region",
+                "tube",
+                "--ease",
+                good_ease_path.to_str().unwrap(),
+                "--out",
+                shell_tube_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let shell_tube_err = cmd_knit(&shell_tube_args).unwrap_err();
+        assert_eq!(shell_tube_err.code, RefusalCode::InvalidDocument);
+        assert!(shell_tube_err.message.contains("named body region"));
+        assert!(!shell_tube_out.exists());
+
+        let bad_ease_path = root.join("ease_bad.json");
+        std::fs::write(
+            &bad_ease_path,
+            serde_json::to_vec(&EaseProfile {
+                torso_radial_mm: -5.0,
+                limb_radial_mm: 2.0,
+                min_clearance_mm: 1.0,
+                allow_negative_ease: false,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let shell_bad_ease_args = parse(
+            &[
+                "knit",
+                "shell",
+                "--body-fit",
+                root.join("missing_fit.json").to_str().unwrap(),
+                "--model",
+                root.join("missing_model.anny").to_str().unwrap(),
+                "--region",
+                "torso",
+                "--ease",
+                bad_ease_path.to_str().unwrap(),
+                "--out",
+                shell_tube_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_knit(&shell_bad_ease_args).unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+
+        // 4. `dye plan` and `dye optimize` fail fast with UnqualifiedProcess on 5-primary rigs
+        //    before reading a missing `--image` and without creating `--out`.
+        let mut five_primary = DyeMachineProfile::benchtop_piezo_cmyk();
+        five_primary.id = "custom-5-primary-rig".to_string();
+        let mut orange = five_primary.primaries[0].clone();
+        orange.id = "orange".to_string();
+        five_primary.primaries.push(orange);
+        let five_path = root.join("five_primary.json");
+        std::fs::write(&five_path, serde_json::to_vec(&five_primary).unwrap()).unwrap();
+        let five_out = root.join("five_primary_out");
+        for sub in ["plan", "optimize"] {
+            let args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--machine-json",
+                    five_path.to_str().unwrap(),
+                    "--image",
+                    root.join("missing_target.png").to_str().unwrap(),
+                    "--out",
+                    five_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_dye(&args).unwrap_err();
+            assert_eq!(err.code, RefusalCode::UnqualifiedProcess);
+            assert!(err.message.contains("provides 4 primaries"));
+            assert!(!five_out.exists());
+        }
+
+        // 5. Knit commands preflight existing `--out` before reading missing inputs.
+        let missing_path = root.join("missing_input.json");
+        let missing_str = missing_path.to_str().unwrap();
+        let existing_str = existing_out.to_str().unwrap();
+        let preflight_cases: Vec<Vec<&str>> = vec![
+            vec!["knit", "swatch", "--out", existing_str],
+            vec![
+                "knit",
+                "draft",
+                "--age-class",
+                "adult",
+                "--measurements",
+                missing_str,
+                "--out",
+                existing_str,
+            ],
+            vec![
+                "knit",
+                "shape",
+                "--age-class",
+                "adult",
+                "--shell",
+                missing_str,
+                "--out",
+                existing_str,
+            ],
+            vec![
+                "knit",
+                "shape",
+                missing_str,
+                "--config",
+                missing_str,
+                "--gauge",
+                missing_str,
+                "--out",
+                existing_str,
+            ],
+            vec![
+                "knit",
+                "pullover",
+                missing_str,
+                "--gauge",
+                missing_str,
+                "--out",
+                existing_str,
+            ],
+            vec!["knit", "export", missing_str, "--out", existing_str],
+            vec![
+                "knit",
+                "measured",
+                "--input",
+                missing_str,
+                "--measurements",
+                missing_str,
+                "--out",
+                existing_str,
+            ],
+        ];
+        for argv in preflight_cases {
+            let parsed = parse(&argv.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()).unwrap();
+            let err = cmd_knit(&parsed).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "case {argv:?}");
+            assert!(
+                err.message.contains("already exists"),
+                "case {argv:?}: {}",
+                err.message
+            );
+        }
     }
 }
