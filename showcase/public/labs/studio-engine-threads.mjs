@@ -50,6 +50,10 @@ export function getStudioEngine({ identify = false } = {}) {
     .catch(() => {
       threads = 0;
       return getSingleThreaded({ identify });
+    })
+    .catch(error => {
+      ready = undefined;
+      throw error;
     });
   return ready;
 }

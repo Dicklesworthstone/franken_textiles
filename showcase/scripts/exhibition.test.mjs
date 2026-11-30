@@ -1178,6 +1178,22 @@ test("pose engine fingerprints follow actual initialization bytes and threaded f
     await loader.getStudioEngine({ identify: true });
     assert.equal(loader.studioEngineSha256(), poolFails ? "b".repeat(64) : sha(compressed));
   }
+  let attempts = 0;
+  const recovering = await posingLoader("studio-engine-threads", {
+    self: { crossOriginIsolated: false }, navigator: { hardwareConcurrency: 8 },
+    fingerprintBytes: single.fingerprintBytes, singleSha256: () => "c".repeat(64),
+    getSingleThreaded: async ({ identify }) => {
+      assert.equal(identify, true);
+      if (++attempts === 1) throw Error("transient download failure");
+      return { recovered: true };
+    },
+    fetch: async () => new Response(gzipSync(compressed)),
+    threadedModule: {},
+  });
+  await assert.rejects(() => recovering.getStudioEngine({ identify: true }), /transient download failure/);
+  assert.deepEqual(await recovering.getStudioEngine({ identify: true }), { recovered: true });
+  assert.equal(attempts, 2);
+  assert.equal(recovering.studioEngineSha256(), "c".repeat(64));
 });
 
 test("pose refusal cache is bounded and a terminated worker cannot reply into a replacement pose", async () => {
