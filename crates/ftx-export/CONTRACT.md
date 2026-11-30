@@ -192,6 +192,19 @@ and search. The guided workbench authors the opt-in and displays original-unit t
 Six regression groups in `tests/design_restarts.rs` cover actual manufacturing feasibility, independent
 guard sides and units, budgets/refusals, named cases, all material nominees and early admission.
 
+**Intermediate production-constraint proposals** (`design_adaptive.interpolate_constraints: true`).
+Consumer-guided componentwise restoration can inspect one interior point between a constraint-excluded
+center and a polled neighbor when their complete qualified readings suggest a common feasible interval.
+Every material/case/region/metric/basis/unit keeps its own guard; reported ranges use their lower and
+upper endpoints independently. Matching nonempty input protocols are required even when ordinary
+ranking permits mixed protocols. Linear half-space intersections determine only a proposed coordinate;
+ordinary geometry, fit, source and production consumers must evaluate and admit that actual design.
+No feasible estimated interval, missing evidence or an exhausted unique-trial allowance supplies no
+extra probe. Existing caches, case reservations, retained outputs and proof limits remain authoritative.
+Omission or false preserves the previous serialized request and search. Tests in `design_study/adaptive`
+cover a narrow independently calculated panel-mass band, real manufacturing replay, complete reported
+ranges, conflicting units/cases, nonlinear prediction failure, source loss and bounded admission.
+
 **Joint-variable polling** (`design_adaptive.polling: axis_and_joint`). The shared scalar/Pareto
 neighbor generator keeps authored negative/positive axis order, then polls signed pairs and triples
 of independently controlled variables. At most three variables yield at most 26 directions per
