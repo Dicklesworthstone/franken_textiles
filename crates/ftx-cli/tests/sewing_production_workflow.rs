@@ -3960,3 +3960,148 @@ fn parallel_feed_replays_exact_work_and_deadline_choices_through_both_clis_and_p
         );
     }
 }
+
+#[test]
+fn delivery_tardiness_selection_replays_deadlines_and_studies_through_both_clis_and_portable() {
+    let directory = workspace();
+    let mut options = routed_specialist_options();
+    options["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
+    options["production"]["routing"]["copy_windows"] = json!({
+        "model": "explicit_copy_release_and_completion/1",
+        "copies": [
+            {"copy": 1, "available_at_milliseconds": 0, "due_at_milliseconds": 7000},
+            {"copy": 0, "available_at_milliseconds": 0, "due_at_milliseconds": 20000}
+        ],
+        "source": {
+            "reference": "test:native-delivery-tardiness-selection",
+            "accessed_on": "2026-11-29",
+            "note": "Synthetic arrivals and authored copy due times; no empirical factory qualification"
+        },
+        "method": "Synthetic copy availability and soft due times at final unloading",
+        "conditions": {},
+        "evidence": "estimate",
+        "allow_estimates": true
+    });
+    let text = options.to_string();
+    let program = portable(ftx_wasm::manufacturing::sew_stitches(PATTERN, &text).unwrap());
+    let plan = &program["plan"];
+    let tardiness = &plan["production"]["routing"]["maximum_tardiness"];
+    let direct_tardiness = tardiness["selected_milliseconds"].as_u64().unwrap();
+    assert!(direct_tardiness > 0);
+    assert_eq!(tardiness["optimality_proven"], true);
+    let makespan = plan["production"]["routing"]["selected"]["makespan_milliseconds"]
+        .as_u64()
+        .unwrap();
+
+    let pass = &options["passes"][0];
+    let selection = json!({
+        "schema": "ftx-sewing-selection/10",
+        "options": options,
+        "objective": "minimize_maximum_tardiness_milliseconds",
+        "max_plan_evaluations": 2,
+        "completion_deadline_milliseconds": makespan,
+        "alternatives": [{
+            "operation": "join",
+            "recipes": [{
+                "id": "same-qualified-recipe",
+                "needle": pass["needle"],
+                "thread": pass["thread"],
+                "max_stitch_mm": pass["max_stitch_mm"],
+                "stitches_per_minute": pass["stitches_per_minute"]
+            }]
+        }]
+    });
+    let selected = portable(ftx_wasm::sew_select(PATTERN, &selection.to_string()).unwrap());
+    assert_eq!(
+        selected["report"]["schema"],
+        "ftx-sewing-selection-report/10"
+    );
+    assert_eq!(
+        selected["report"]["selected_maximum_tardiness_milliseconds"],
+        direct_tardiness
+    );
+    assert!(selected["report"]["selected_scheduled_feed_milliseconds"].is_null());
+    assert_eq!(selected["report"]["optimality_proven"], true);
+    assert!(
+        selected["report"]["request"]["options"]["production"]["routing"]["copy_windows"]["copies"]
+            [0]["complete_by_milliseconds"]
+            .is_null()
+    );
+    let selected_options = selected["selected_options_json"].as_str().unwrap();
+    let parsed_selected: Value = serde_json::from_str(selected_options).unwrap();
+    for copy in parsed_selected["production"]["routing"]["copy_windows"]["copies"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(copy["complete_by_milliseconds"], makespan);
+    }
+    let replay =
+        portable(ftx_wasm::manufacturing::sew_stitches(PATTERN, selected_options).unwrap());
+    assert_eq!(replay["plan"], selected["report"]["selected_plan"]);
+
+    let pattern: Value = serde_json::from_str(PATTERN).unwrap();
+    let study = json!({
+        "schema": "ftx-material-study/1",
+        "variants": [{
+            "key": "delivery",
+            "changes": {
+                "schema": "ftx-material-bindings/1",
+                "default": pattern["fabric"]["material"]
+            }
+        }],
+        "sewing_selection": selection,
+        "comparison": {
+            "basis": "nominal",
+            "required_consumers": ["sewing"],
+            "objectives": [{
+                "metric": "sewing_parallel_makespan_seconds",
+                "direction": "minimize"
+            }]
+        }
+    });
+    let studied = portable(ftx_wasm::materials::study(PATTERN, &study.to_string()).unwrap());
+    assert_eq!(studied["comparison"]["frontier"], json!(["delivery"]));
+    assert_eq!(
+        studied["alternatives"][0]["sewing_selection"]["result"]["selected_maximum_tardiness_milliseconds"],
+        direct_tardiness
+    );
+    for (name, body) in [
+        ("pattern.json", PATTERN.to_owned()),
+        ("options.json", text),
+        ("selection.json", selection.to_string()),
+        ("selected.json", selected_options.to_owned()),
+        ("study.json", study.to_string()),
+    ] {
+        fs::write(directory.join(name), body).unwrap();
+    }
+    for main in [false, true] {
+        assert_eq!(
+            run(main, &directory, "sew-plan", "pattern.json", "options.json"),
+            *plan
+        );
+        assert_eq!(
+            run(
+                main,
+                &directory,
+                "sew-stitches",
+                "pattern.json",
+                "selected.json"
+            ),
+            replay
+        );
+        assert_eq!(
+            run(
+                main,
+                &directory,
+                "sew-select",
+                "pattern.json",
+                "selection.json"
+            ),
+            selected
+        );
+        assert_eq!(
+            run(main, &directory, "study", "pattern.json", "study.json"),
+            studied
+        );
+    }
+}
