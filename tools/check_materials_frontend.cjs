@@ -10763,6 +10763,20 @@ test('automatic start results display exact native coordinates, cached starts an
   p.e.studyRequest.handlers.change();assert.equal(s.hidden,true);
 });
 
+test('guided fit interpolation is budgeted in the submitted search and cleared by replacing the pattern',async()=>{
+  const {p}=await adaptiveDesignSetup();
+  assert.equal(p.e.guidedDesignInterpolate.checked,false);
+  p.e.guidedDesignInterpolate.checked=true;p.e.guidedDesignInterpolate.handlers.change();
+  await p.e.study.onclick();
+  const search=JSON.parse(p.current().messages.at(-1).studyRequest).design_adaptive;
+  assert.equal(search.interpolate_fit_bands,true);assert.equal(search.max_evaluations,24);
+  p.emit(studyReport());
+  guidedDesignField(p,'guidedDesignMode','grid','change');
+  assert.equal(p.e.guidedDesignInterpolate.disabled,true);
+  p.select('patternFile',coupledDesignPattern);await p.e.patternFile.onchange();
+  assert.equal(p.e.guidedDesignInterpolate.checked,false);
+});
+
 test('guided joint polling is explicit across fit and consumer modes, inactive in grids and reset by new sources',async()=>{
   const {p}=await adaptiveDesignSetup();
   assert.equal(p.e.guidedDesignJoint.checked,false);assert.equal(p.e.guidedDesignJoint.disabled,false);

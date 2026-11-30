@@ -78,6 +78,10 @@ pub struct Request {
     /// qualification and consume the same unique-trial allowance; no intermediate is admitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub polling: Option<Polling>,
+    /// Between polled endpoints on opposite sides of an authored fit band, also evaluate a
+    /// secant estimate of its nominal ease. Every proposal uses the same unique trial budget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interpolate_fit_bands: bool,
     /// Exact material variant used to guide consumer polling. Required only for consumer guidance;
     /// selected geometries still cross every authored material alternative after discovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1045,14 +1049,17 @@ impl Request {
                     let center = discovery.coordinates[current].clone();
                     let mut best = current;
                     for point in self.neighbors(&center, &steps) {
-                        let Some(index) = discovery.inspect(point)? else {
-                            break 'search StopReason::EvaluationBudget;
-                        };
-                        if discovery.improves(&discovery.rows[index], &discovery.rows[best]) {
-                            best = index;
-                        }
-                        if !self.consumer_guided() && discovery.chosen.len() > self.max_designs {
-                            break 'search StopReason::QualifiedDesignLimit;
+                        for inspected in discovery.inspect_neighbor(current, point)? {
+                            let Some(index) = inspected else {
+                                break 'search StopReason::EvaluationBudget;
+                            };
+                            if discovery.improves(&discovery.rows[index], &discovery.rows[best]) {
+                                best = index;
+                            }
+                            if !self.consumer_guided() && discovery.chosen.len() > self.max_designs
+                            {
+                                break 'search StopReason::QualifiedDesignLimit;
+                            }
                         }
                     }
                     if best != current {
@@ -1694,21 +1701,23 @@ impl<T> Discovery<'_, '_, '_, T> {
             let center = self.coordinates[center_index].clone();
             let mut best_fit = fit_center;
             for point in request.neighbors(&center, steps) {
-                let Some(index) = self.inspect(point)? else {
-                    return Ok(StopReason::EvaluationBudget);
-                };
-                let candidate = &self.rows[index];
-                let previous = &self.rows[best_fit];
-                let improved = if request.constraint_restoration.is_some()
-                    && !candidate.consumer_admitted()
-                    && !previous.consumer_admitted()
-                {
-                    self.improves(candidate, previous)
-                } else {
-                    improves(candidate, previous)
-                };
-                if improved {
-                    best_fit = index;
+                for inspected in self.inspect_neighbor(center_index, point)? {
+                    let Some(index) = inspected else {
+                        return Ok(StopReason::EvaluationBudget);
+                    };
+                    let candidate = &self.rows[index];
+                    let previous = &self.rows[best_fit];
+                    let improved = if request.constraint_restoration.is_some()
+                        && !candidate.consumer_admitted()
+                        && !previous.consumer_admitted()
+                    {
+                        self.improves(candidate, previous)
+                    } else {
+                        improves(candidate, previous)
+                    };
+                    if improved {
+                        best_fit = index;
+                    }
                 }
             }
             // Each start can approach the admissible region through its own raw fit readings.
@@ -1880,6 +1889,62 @@ impl<T> Discovery<'_, '_, '_, T> {
             (false, false) => improves(candidate, current),
             (false, true) => false,
         }
+    }
+
+    // A neighbor can bracket a narrow fit band even when neither actual geometry passes. Try
+    // one interior point, spending the same budget and retaining both original trial receipts.
+    fn inspect_neighbor(
+        &mut self,
+        center: usize,
+        point: Vec<f64>,
+    ) -> Result<impl Iterator<Item = Option<usize>> + use<T>, Refusal> {
+        let end = self.inspect(point)?;
+        let proposal = end.and_then(|end| self.fit_interpolation(center, end));
+        let interior = proposal.map(|point| self.inspect(point)).transpose()?;
+        Ok(std::iter::once(end).chain(interior))
+    }
+
+    fn fit_interpolation(&self, center: usize, end: usize) -> Option<Vec<f64>> {
+        if !self.request.interpolate_fit_bands {
+            return None;
+        }
+        let (a, b) = (&self.rows[center], &self.rows[end]);
+        // A raw reading obtained solely for seam restoration cannot establish a bracket.
+        a.score()?;
+        b.score()?;
+        let mut best = None;
+        let mut largest_violation = 0.0;
+        for (left, right) in a.raw_fit.value()?.iter().zip(b.raw_fit.value()?) {
+            let (p, q) = (&left.measurement, &right.measurement);
+            if !((p.residual_mm < 0.0 && q.residual_mm > 0.0)
+                || (p.residual_mm > 0.0 && q.residual_mm < 0.0))
+            {
+                continue;
+            }
+            // Both readings come from the same immutable ordered specification. Prioritize the
+            // largest crossed violation at the center, breaking ties by declared point order.
+            let fraction = (p.target_mm[1] - p.ease_mm) / (q.ease_mm - p.ease_mm);
+            if fraction > 0.0 && fraction < 1.0 && p.residual_mm.abs() > largest_violation {
+                largest_violation = p.residual_mm.abs();
+                best = Some(fraction);
+            }
+        }
+        let t = best?;
+        let start = &self.coordinates[center];
+        let finish = &self.coordinates[end];
+        let mut point = Vec::with_capacity(start.len());
+        for (&x, &y) in start.iter().zip(finish) {
+            let value = if t <= 0.5 {
+                x + t * (y - x)
+            } else {
+                y + (1.0 - t) * (x - y)
+            };
+            if !(x.min(y)..=x.max(y)).contains(&value) {
+                return None;
+            }
+            point.push(value);
+        }
+        (point != *start && point != *finish).then_some(point)
     }
 
     fn inspect(&mut self, point: Vec<f64>) -> Result<Option<usize>, Refusal> {

@@ -1972,13 +1972,16 @@ function linkedDesign(value, pieces, candidates, comparison, matrix, seamIds) {
   const fields = multiple ? ["variables", "maxDesigns", "fitSpec"] :
     ["pieceIds", "axis", "atMm", "multiplier", "values", "maxDesigns", "fitSpec"];
   const required = adaptive ? [...fields, "mode", "objective", "maxEvaluations"] : fields;
-  const allowed = adaptive ? [...required, "materialKey", "materialKeys", "caseKey", "restartPointsMm", "domainRestarts", "constraintRestoration", "polling"] : multiple ? [...fields, "mode", "maxCandidates"] : fields;
+  const allowed = adaptive ? [...required, "materialKey", "materialKeys", "caseKey", "restartPointsMm", "domainRestarts", "constraintRestoration", "polling", "interpolateFitBands"] : multiple ? [...fields, "mode", "maxCandidates"] : fields;
   const design = object(value, [...allowed, "after"], required, "Linked design");
   const after = own(design, "after") ? buildGuidedDesignAfterOperations(design.after, [...pieces], seamIds) : undefined;
   if (adaptive) {
     if (own(design, "domainRestarts") && (!Number.isSafeInteger(design.domainRestarts) ||
       design.domainRestarts < 1 || design.domainRestarts > 32)) {
       throw Error("Automatic adaptive starting points must be an integer from 1 to 32.");
+    }
+    if (own(design, "interpolateFitBands") && typeof design.interpolateFitBands !== "boolean") {
+      throw Error("Fit-band interpolation requires a boolean.");
     }
     if (own(design, "polling") && design.polling !== "axis_and_joint") {
       throw Error("Combined adaptive changes require the axis_and_joint polling policy.");
@@ -2040,6 +2043,7 @@ function linkedDesign(value, pieces, candidates, comparison, matrix, seamIds) {
     throw Error("Design fit needs 1–32 explicit points and fabric-fit/1 when a schema is supplied.");
   }
   const searchValue = adaptive ? { objective: design.objective,
+    ...(design.interpolateFitBands ? { interpolate_fit_bands: true } : {}),
     ...(own(design, "polling") ? { polling: design.polling } : {}),
     ...(own(design, "constraintRestoration") ? { constraint_restoration: design.constraintRestoration } : {}),
     ...(own(design, "materialKey") ? { material_key: design.materialKey } : {}),

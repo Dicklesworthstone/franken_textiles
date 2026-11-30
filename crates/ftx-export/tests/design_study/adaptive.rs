@@ -1068,6 +1068,79 @@ fn adaptive_finds_between_grid_values_and_replays_actual_cutting_sewing_and_mass
 }
 
 #[test]
+fn fit_interpolation_reaches_an_off_grid_target_with_three_actual_designs() {
+    let body = Measurements(json!({"desired_length":113.7}));
+    let mut request = adaptive_request(3, 1);
+    for initial in [0.0, 20.0] {
+        let adaptive = request.design_adaptive.as_mut().unwrap();
+        adaptive.variables[0].initial_mm = initial;
+        adaptive.variables[0].minimum_step_mm = 20.0;
+        adaptive.interpolate_fit_bands = false;
+        assert_eq!(run(&request, &body)["design_search"]["selected_designs"], 0);
+        request
+            .design_adaptive
+            .as_mut()
+            .unwrap()
+            .interpolate_fit_bands = true;
+        let report = run(&request, &body);
+        let search = &report["design_search"];
+        assert_eq!(search["evaluations"], 3);
+        assert_eq!(search["selected_designs"], 1);
+        assert_eq!(search["global_optimum_claim"], false);
+        let selected = &search["rows"][2];
+        assert_eq!(selected["selected"], true);
+        assert_eq!(selected["raw_fit"]["result"][0]["finished_mm"], 113.7);
+        for material in ["light-sheet", "heavy-sheet"] {
+            let candidate = row(
+                &report,
+                selected["design"]["key"].as_str().unwrap(),
+                material,
+            );
+            let bound = Pattern::new(candidate["binding"]["result"]["pattern"].clone());
+            assert_eq!(
+                candidate["cutting"]["result"],
+                serde_json::to_value(
+                    CutPlan::build(&bound, request.cutting.as_ref().unwrap()).unwrap()
+                )
+                .unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn fit_interpolation_obeys_the_trial_budget_and_requires_complete_geometry_and_body() {
+    let body = Measurements(json!({"desired_length":113.7}));
+    let mut request = adaptive_request(2, 1);
+    request
+        .design_adaptive
+        .as_mut()
+        .unwrap()
+        .interpolate_fit_bands = true;
+    let search = &run(&request, &body)["design_search"];
+    assert_eq!(search["evaluations"], 2);
+    assert_eq!(search["budget_exhausted"], true);
+    assert_eq!(search["selected_designs"], 0);
+
+    let adaptive = request.design_adaptive.as_mut().unwrap();
+    adaptive.max_evaluations = 8;
+    adaptive.variables[0].minimum_step_mm = 20.0;
+    let missing = &run(&request, &Measurements(json!({})))["design_search"];
+    assert_eq!(missing["selected_designs"], 0);
+    assert_eq!(missing["evaluations"], 2);
+
+    // Changing just the front breaks its seam to the unchanged back. Even if the
+    // restoration policy exposes its raw reading, that endpoint cannot supply a fit bracket.
+    let adaptive = request.design_adaptive.as_mut().unwrap();
+    adaptive.variables[0].sites.truncate(1);
+    adaptive.constraint_restoration = Some(serde_json::from_value(json!("componentwise")).unwrap());
+    let failed = &run(&request, &body)["design_search"];
+    assert_eq!(failed["selected_designs"], 0);
+    assert_eq!(failed["evaluations"], 2);
+    assert!(failed["rows"][1]["max_fit_band_violation_mm"].is_null());
+}
+
+#[test]
 fn exact_requested_spread_replays_the_canonical_rounded_geometry() {
     let mut request = adaptive_request(1, 1);
     let spread = 33.69873046875;
