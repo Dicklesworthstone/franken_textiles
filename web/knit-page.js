@@ -1779,6 +1779,9 @@ runDyeBtn.addEventListener("click", () => {
     if (knitoutFile && regime !== "regime3_inline_dancer") {
       throw new Error("A Knitout v2 program is only valid with Regime 3 (Inline Dancer-Arm).");
     }
+    if (regime === "regime3_inline_dancer" && !knitoutFile) {
+      throw new Error("Regime 3 (Inline Dancer-Arm) requires choosing a Knitout v2 (.k) program file.");
+    }
     if (knitMachine && !knitoutFile) {
       throw new Error("Knitting Machine Override requires choosing a Knitout v2 (.k) file.");
     }

@@ -1579,6 +1579,11 @@ assert.equal(posted.length, beforeBadRegime3, "knit_machine without Knitout file
 assert.match(elMap.error.textContent, /requires choosing a Knitout/);
 
 elMap.dyeRegime.value = "regime3_inline_dancer";
+elMap.dyeKnitMachine.value = "";
+await elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeBadRegime3, "Regime 3 without Knitout file must refuse fail-fast");
+assert.match(elMap.error.textContent, /requires choosing a Knitout/);
+
 elMap.dyeMachineFile.files = [localFile(rawCustomDyeMachine)];
 elMap.dyeMachineFile.handlers.change();
 assert.equal(elMap.dyeMachine.disabled, true, "Section 6 custom dye rig JSON must disable preset dropdown");
