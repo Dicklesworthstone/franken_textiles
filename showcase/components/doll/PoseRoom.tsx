@@ -117,7 +117,8 @@ export default function PoseRoom() {
             {!!status.flags?.length && <p className="pose-note">These are the solver&rsquo;s own words. The
               thickness ramp is short when cloth is pinched somewhere, usually under an arm, so it sits closer
               to the form there than the cloth&rsquo;s full thickness. &ldquo;Not numerically settled&rdquo; means
-              the jacket was still moving a few millimetres a second when the run stopped.</p>}
+              some of the cloth was still moving faster than 1 mm a second in the run&rsquo;s last three
+              steps; the speed quoted is the fastest of them.</p>}
           </aside>
         </div>
 
