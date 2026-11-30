@@ -627,6 +627,325 @@ fn eligible_delivery_tardiness_agrees_with_independent_deadline_enumeration() {
     }
 }
 
+fn delivery_selection() -> (Pattern, Value) {
+    let (pattern, mut request) = route_selection();
+    let options = copy_windows(
+        request["options"].clone(),
+        json!([
+            {"copy":1,"available_at_milliseconds":0,"due_at_milliseconds":8000},
+            {"copy":0,"available_at_milliseconds":0}
+        ]),
+    );
+    request["options"] = options;
+    let windows = request["options"]["production"]["routing"]["copy_windows"].clone();
+    request["options"]["production"]["routing"]["objective"] =
+        json!("minimize_maximum_tardiness");
+    let candidate = &mut request["route_candidates"][0]["routing"];
+    candidate["objective"] = json!("minimize_maximum_tardiness");
+    candidate["copy_windows"] = windows;
+    request["objective"] = json!("minimize_maximum_tardiness_milliseconds");
+    (pattern, request)
+}
+
+#[test]
+fn delivery_selection_chooses_actual_delay_and_replays_the_winning_complete_route() {
+    use ftx_export::sewing_selection::{Request, select_json};
+
+    let (pattern, raw) = delivery_selection();
+    let request: Request = serde_json::from_value(raw.clone()).unwrap();
+    let original = serde_json::to_value(&request).unwrap();
+    let report = request.select(&pattern).unwrap();
+    assert_eq!(report.schema, "ftx-sewing-selection-report/10");
+    assert_eq!(
+        report.selected_route.as_deref(),
+        Some("available-specialists")
+    );
+    assert_eq!(report.trials[0].maximum_tardiness_milliseconds, Some(12800));
+    assert_eq!(report.trials[1].maximum_tardiness_milliseconds, Some(1300));
+    assert_eq!(report.selected_maximum_tardiness_milliseconds, Some(1300));
+    assert!(report.selected_objective_seconds.is_none());
+    assert!(report.selected_scheduled_feed_milliseconds.is_none());
+    assert!(report.selected_thread_order_cost.is_none());
+    assert!(report.search_complete && report.optimality_proven);
+    for trial in &report.trials {
+        assert_eq!(trial.tardiness_optimality_proven, Some(true));
+        assert!(trial.ordering_optimality_proven.is_none());
+        assert!(trial.feed_optimality_proven.is_none());
+    }
+    let plan = report.selected_plan.as_ref().unwrap();
+    let route = plan.production.as_ref().unwrap().routing.as_ref().unwrap();
+    assert_eq!(route.selected.makespan_milliseconds, 13100);
+    assert_eq!(
+        route.copy_windows.as_ref().unwrap().selected[1].finish_milliseconds,
+        9300
+    );
+    let replay = SewProgram::build(&pattern, &plan.options).unwrap();
+    assert_eq!(replay.stitches.len(), 130);
+    assert_eq!(
+        serde_json::to_value(&replay.plan).unwrap(),
+        serde_json::to_value(plan).unwrap()
+    );
+    let portable: Value =
+        serde_json::from_str(&select_json(&pattern.raw().to_string(), &raw.to_string()).unwrap())
+            .unwrap();
+    assert_eq!(portable["report"], serde_json::to_value(report).unwrap());
+    let options: SewOptions =
+        serde_json::from_str(portable["selected_options_json"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(SewProgram::build(&pattern, &options).unwrap()).unwrap(),
+        serde_json::to_value(replay).unwrap()
+    );
+    assert_eq!(serde_json::to_value(request).unwrap(), original);
+}
+
+#[test]
+fn delivery_selection_preserves_promises_source_policy_and_canonical_copy_identity() {
+    use ftx_export::sewing_selection::Request;
+
+    let (pattern, original) = delivery_selection();
+    let mut reordered = original.clone();
+    reordered["route_candidates"][0]["routing"]["copy_windows"]["copies"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let report = serde_json::from_value::<Request>(reordered)
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    assert_eq!(report.selected_maximum_tardiness_milliseconds, Some(1300));
+    for (pointer, replacement) in [
+        ("/copies/0/due_at_milliseconds", json!(9000)),
+        ("/copies/0/available_at_milliseconds", json!(1)),
+        ("/copies/0/complete_by_milliseconds", json!(15000)),
+        ("/source/note", json!("Changed waiting qualification")),
+        ("/method", json!("Different unloaded waiting protocol")),
+        ("/allow_estimates", json!(false)),
+    ] {
+        let mut changed = original.clone();
+        let windows = &mut changed["route_candidates"][0]["routing"]["copy_windows"];
+        if pointer == "/copies/0/complete_by_milliseconds" {
+            windows["copies"][0]["complete_by_milliseconds"] = replacement;
+        } else {
+            *windows.pointer_mut(pointer).unwrap() = replacement;
+        }
+        let refusal = serde_json::from_value::<Request>(changed)
+            .unwrap()
+            .select(&pattern)
+            .unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::InvalidDocument);
+        assert!(
+            refusal.message.contains("same source-qualified copy"),
+            "{pointer}: {}",
+            refusal.message
+        );
+    }
+    for (schema, objective) in [
+        ("ftx-sewing-selection/6", "minimize_parallel_makespan"),
+        ("ftx-sewing-selection/6", "minimize_routed_feed_milliseconds"),
+        (
+            "ftx-sewing-selection/10",
+            "minimize_maximum_tardiness_milliseconds",
+        ),
+    ] {
+        let mut changed = original.clone();
+        changed["schema"] = json!(schema);
+        changed["objective"] = json!(objective);
+        assert!(
+            serde_json::from_value::<Request>(changed)
+                .unwrap()
+                .select(&pattern)
+                .is_err()
+        );
+    }
+    let mut changed = original;
+    changed["route_candidates"][0]["routing"]["objective"] = json!("minimize_makespan");
+    assert!(
+        serde_json::from_value::<Request>(changed)
+            .unwrap()
+            .select(&pattern)
+            .is_err()
+    );
+}
+
+#[test]
+fn delivery_selection_keeps_bounded_incumbents_and_independent_source_refusals() {
+    use ftx_export::sewing_selection::Request;
+
+    let (pattern, mut raw) = delivery_selection();
+    raw["options"]["production"]["routing"]["max_search_nodes"] = json!(4);
+    raw["route_candidates"][0]["routing"]["max_search_nodes"] = json!(4);
+    let report = serde_json::from_value::<Request>(raw.clone())
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    assert!(report.selected_plan.is_some() && report.search_complete);
+    assert_eq!(report.unresolved_trials, 2);
+    assert!(!report.optimality_proven && !report.no_feasible_listed_recipe);
+    assert!(
+        report
+            .trials
+            .iter()
+            .all(|trial| trial.tardiness_optimality_proven == Some(false))
+    );
+    raw["max_plan_evaluations"] = json!(1);
+    let report = serde_json::from_value::<Request>(raw.clone())
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    assert!(report.budget_exhausted && !report.search_complete && report.selected_plan.is_some());
+    assert!(!report.optimality_proven && !report.no_feasible_listed_recipe);
+
+    raw["max_plan_evaluations"] = json!(2);
+    raw["route_candidates"][0]["routing"]["cells"][1]["configuration"]["recipes"]["reinforce"]
+        ["max_stitch_mm"] = json!(4.5);
+    let report = serde_json::from_value::<Request>(raw)
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    assert!(report.selected_plan.is_some());
+    assert_eq!(
+        report.trials[1].refusal.as_ref().unwrap().code,
+        RefusalCode::InvalidDocument
+    );
+    assert!(report.trials[1].maximum_tardiness_milliseconds.is_none());
+    assert!(report.trials[1].tardiness_optimality_proven.is_none());
+}
+
+#[test]
+fn delivery_recipe_deadlines_enter_search_and_exact_selected_options_without_changing_requests() {
+    use ftx_export::sewing_selection::{Request, deadline::Status};
+
+    let (pattern, options) = fixture(2);
+    let mut options = copy_windows(
+        options,
+        json!([
+            {"copy":0,"available_at_milliseconds":0,"complete_by_milliseconds":8800},
+            {"copy":1,"available_at_milliseconds":0,"due_at_milliseconds":8000}
+        ]),
+    );
+    options["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
+    let pass = options["passes"][0].clone();
+    let raw = json!({"schema":"ftx-sewing-selection/10","options":options,
+        "objective":"minimize_maximum_tardiness_milliseconds","max_plan_evaluations":2,
+        "completion_deadline_milliseconds":13000,
+        "alternatives":[{"operation":"join","recipes":[{"id":"same-recipe",
+            "needle":pass["needle"],"thread":pass["thread"],"max_stitch_mm":pass["max_stitch_mm"],
+            "stitches_per_minute":pass["stitches_per_minute"]}]}]});
+    let request: Request = serde_json::from_value(raw).unwrap();
+    let original = serde_json::to_value(&request).unwrap();
+    let report = request.select(&pattern).unwrap();
+    assert_eq!(report.schema, "ftx-sewing-selection-report/10");
+    assert_eq!(report.selected_maximum_tardiness_milliseconds, Some(4600));
+    assert!(report.optimality_proven);
+    assert_eq!(report.selected_choices.as_ref().unwrap()["join"], "template");
+    assert!(report.selected_route.is_none());
+    assert!(
+        report.trials.iter().all(|trial| trial
+            .completion_deadline
+            .as_ref()
+            .unwrap()
+            .status
+            == Status::Feasible)
+    );
+    let plan = report.selected_plan.as_ref().unwrap();
+    let mut direct_options = request.options.clone();
+    let copies = &mut direct_options
+        .production
+        .as_mut()
+        .unwrap()
+        .routing
+        .as_mut()
+        .unwrap()
+        .copy_windows
+        .as_mut()
+        .unwrap()
+        .copies;
+    assert_eq!(copies[0].complete_by_milliseconds, Some(8800));
+    assert_eq!(copies[1].complete_by_milliseconds, None);
+    copies[1].complete_by_milliseconds = Some(13000);
+    let direct = SewProgram::build(&pattern, &direct_options).unwrap();
+    assert_eq!(
+        serde_json::to_value(&direct.plan).unwrap(),
+        serde_json::to_value(plan).unwrap()
+    );
+    assert_eq!(serde_json::to_value(&request).unwrap(), original);
+
+    let mut invalid = request.clone();
+    invalid
+        .options
+        .production
+        .as_mut()
+        .unwrap()
+        .routing
+        .as_mut()
+        .unwrap()
+        .copy_windows
+        .as_mut()
+        .unwrap()
+        .copies[1]
+        .complete_by_milliseconds = Some(9_007_199_254_740_992);
+    let refusal = invalid.select(&pattern).unwrap_err();
+    assert!(refusal.message.contains("authored copy completion limit"));
+
+    let mut capped = request;
+    capped.completion_deadline_milliseconds = Some(12000);
+    let report = capped.select(&pattern).unwrap();
+    assert!(report.selected_plan.is_none());
+    assert!(report.trials.iter().all(|trial| trial.refusal.is_some()));
+    assert!(!report.optimality_proven);
+}
+
+#[test]
+fn delivery_selection_keeps_large_exact_integer_clocks_and_omits_fields_in_legacy_modes() {
+    use ftx_export::sewing_selection::Request;
+
+    let (pattern, options) = fixture(1);
+    let arrival = 9_007_199_254_720_991_u64;
+    let mut options = copy_windows(
+        options,
+        json!([
+            {"copy":0,"available_at_milliseconds":arrival,"due_at_milliseconds":0}
+        ]),
+    );
+    options["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
+    let pass = options["passes"][0].clone();
+    let raw = json!({"schema":"ftx-sewing-selection/10","options":options,
+        "objective":"minimize_maximum_tardiness_milliseconds","max_plan_evaluations":2,
+        "alternatives":[{"operation":"join","recipes":[{"id":"same-recipe",
+            "needle":pass["needle"],"thread":pass["thread"],"max_stitch_mm":pass["max_stitch_mm"],
+            "stitches_per_minute":pass["stitches_per_minute"]}]}]});
+    let report = serde_json::from_value::<Request>(raw)
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    assert_eq!(
+        report.selected_maximum_tardiness_milliseconds,
+        Some(arrival + 8800)
+    );
+    assert_eq!(report.selected_choices.as_ref().unwrap()["join"], "template");
+    let encoded = serde_json::to_value(report).unwrap();
+    assert_eq!(
+        encoded["selected_maximum_tardiness_milliseconds"].as_u64(),
+        Some(arrival + 8800)
+    );
+
+    let (pattern, legacy) = route_selection();
+    let report = serde_json::from_value::<Request>(legacy)
+        .unwrap()
+        .select(&pattern)
+        .unwrap();
+    let encoded = serde_json::to_value(report).unwrap();
+    assert!(
+        encoded
+            .get("selected_maximum_tardiness_milliseconds")
+            .is_none()
+    );
+    assert!(encoded["trials"].as_array().unwrap().iter().all(|trial| {
+        trial.get("maximum_tardiness_milliseconds").is_none()
+            && trial.get("tardiness_optimality_proven").is_none()
+    }));
+}
+
 #[test]
 fn routed_copy_windows_require_complete_identities_and_explicit_waiting_evidence() {
     let (pattern, raw) = fixture(2);

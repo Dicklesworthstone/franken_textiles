@@ -80,6 +80,9 @@ pub enum Objective {
     /// Minimize the exact sum of independently ceiled configured cell-feed milliseconds. Requires
     /// matching feed-directed whole-garment allocation; elapsed completion remains separate.
     MinimizeParallelFeedMilliseconds,
+    /// Minimize the worst positive delay beyond authored garment due times at final unloading.
+    /// Requires matching tardiness-directed routes with the same qualified copy-window policy.
+    MinimizeMaximumTardinessMilliseconds,
     /// Minimize generated feed plus source-qualified setup seconds, including initial setup.
     /// Requires the timed ordering objective; neither term includes handling or final reset.
     MinimizeFeedAndSetupSeconds,
@@ -98,9 +101,10 @@ pub enum Objective {
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// `/1` feed; `/2` feed plus setup; `/3` thread cost; `/4` serial time; `/5` parallel makespan;
-    /// `/6` makespan, exact routed feed or complete thread cost across authored specialist routes;
+    /// `/6` makespan, exact routed feed, complete thread cost or delivery delay across authored routes;
     /// `/8` exact routed feed across recipe alternatives on one route;
-    /// `/9` exact configured-cell parallel feed across recipe alternatives.
+    /// `/9` exact configured-cell parallel feed across recipe alternatives;
+    /// `/10` maximum routed delivery tardiness, or `/6` with authored route alternatives.
     pub schema: String,
     /// Complete template job. `require_qualification` must be true; it is never silently enabled.
     pub options: SewOptions,
@@ -110,7 +114,7 @@ pub struct Request {
     /// One to fifteen complete alternative routes in `/6`; omission preserves existing selection.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route_candidates: Vec<RouteCandidate>,
-    /// Explicit feed, feed-plus-setup or complete observed thread-order objective.
+    /// Explicit feed, setup/handling, completion, delivery-delay or complete thread-order objective.
     pub objective: Objective,
     /// Maximum complete-plan evaluations, including refused trials and the original template, 1..64.
     pub max_plan_evaluations: usize,
@@ -136,6 +140,12 @@ pub struct Trial {
     /// Inner feed-work proof in its declared dispatch scope, separate from makespan optimality.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feed_optimality_proven: Option<bool>,
+    /// Exact worst positive delay at final unloading, only for the explicit tardiness objective.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum_tardiness_milliseconds: Option<u64>,
+    /// Inner delivery proof in its declared dispatch scope, independently of batch makespan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tardiness_optimality_proven: Option<bool>,
     /// Total traversed intervals, including backtacks, when admitted.
     pub stitch_intervals: Option<usize>,
     /// Original shared-planner refusal; no weakened retry or manufactured feasible result.
@@ -169,7 +179,7 @@ pub struct Report {
     /// `/1` feed; `/2` feed/setup time; `/3` thread cost; `/4` serial time; `/5` parallel time;
     /// `/6` complete authored route and recipe selection; `/7` a completion-constrained search;
     /// `/8` exact routed-feed selection; `/9` exact configured-cell parallel-feed selection,
-    /// with or without an authored completion limit.
+    /// with or without an authored completion limit; `/10` maximum delivery tardiness.
     pub schema: &'static str,
     /// Original request, including all candidate settings and independent qualification evidence.
     pub request: Request,
@@ -192,6 +202,9 @@ pub struct Report {
     /// Exact integer feed objective for the incumbent, absent for every other objective.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_scheduled_feed_milliseconds: Option<u64>,
+    /// Exact maximum delay across targeted garments; absent for every other objective.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_maximum_tardiness_milliseconds: Option<u64>,
     /// Canonical complete thread-order total for the incumbent, omitted for time objectives.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_thread_order_cost: Option<f64>,
@@ -317,6 +330,26 @@ fn check_candidate_timing(options: &SewOptions) -> Result<(), Refusal> {
     check_route_timing(options, &[])
 }
 
+fn delivery_window_identity(route: &routing::Policy) -> Result<Vec<u8>, Refusal> {
+    let mut windows = route.copy_windows.clone().ok_or_else(|| {
+        invalid("delivery selection requires explicit source-qualified copy windows and due times")
+    })?;
+    if windows.copies.iter().any(|window| {
+        window
+            .complete_by_milliseconds
+            .is_some_and(|limit| limit > deadline::MAX_MILLISECONDS)
+    }) {
+        return Err(invalid(
+            "authored copy completion limit exceeds the exact native/browser millisecond clock",
+        ));
+    }
+    // Copy identity, not authored row order, determines the arrival and delivery requirement.
+    // Keep the complete qualification so an alternative cannot improve its score by changing
+    // either the promises or the availability/waiting evidence that makes them comparable.
+    windows.copies.sort_by_key(|window| window.copy);
+    serde_json::to_vec(&windows).map_err(|error| invalid(error.to_string()))
+}
+
 impl Request {
     fn options_for_route(&self, candidate: &RouteCandidate) -> Result<SewOptions, Refusal> {
         let mut options = self.options.clone();
@@ -414,6 +447,10 @@ impl Request {
             Objective::MinimizeRoutedFeedMilliseconds if route_search => "ftx-sewing-selection/6",
             Objective::MinimizeRoutedFeedMilliseconds => "ftx-sewing-selection/8",
             Objective::MinimizeParallelFeedMilliseconds => "ftx-sewing-selection/9",
+            Objective::MinimizeMaximumTardinessMilliseconds if route_search => {
+                "ftx-sewing-selection/6"
+            }
+            Objective::MinimizeMaximumTardinessMilliseconds => "ftx-sewing-selection/10",
             Objective::MinimizeFeedAndSetupSeconds => "ftx-sewing-selection/2",
             Objective::MinimizeModeledProductionSeconds => "ftx-sewing-selection/4",
             Objective::MinimizeParallelMakespan if route_search => "ftx-sewing-selection/6",
@@ -423,7 +460,7 @@ impl Request {
         };
         if self.schema != schema || !self.options.require_qualification {
             return Err(invalid(
-                "sewing selection needs schema /1 for raw feed, /2 for feed plus setup, /3 for thread cost, /4 for serial production time, /5 for parallel makespan, /6 for authored-route makespan/feed/cost, /8 for exact routed feed or /9 for exact parallel feed, and explicit require_qualification=true",
+                "sewing selection needs schema /1 for raw feed, /2 for feed plus setup, /3 for thread cost, /4 for serial production time, /5 for parallel makespan, /6 for authored-route makespan/feed/cost/tardiness, /8 for exact routed feed, /9 for exact parallel feed or /10 for maximum delivery tardiness, and explicit require_qualification=true",
             ));
         }
         if route_search == self.route_candidates.is_empty() {
@@ -453,10 +490,27 @@ impl Request {
                     .map(|candidate| &candidate.routing),
             )
             .collect();
-        if routes.iter().any(|route| route.tardiness_directed()) {
+        let tardiness = self.objective == Objective::MinimizeMaximumTardinessMilliseconds;
+        if routes
+            .iter()
+            .any(|route| route.tardiness_directed() != tardiness)
+        {
             return Err(invalid(
-                "recipe selection does not optimize garment delivery tardiness; use the authored route directly",
+                "maximum delivery tardiness selection requires matching tardiness-directed routes; other objectives cannot reinterpret a delivery-directed schedule",
             ));
+        }
+        if tardiness {
+            let route = routes.first().ok_or_else(|| {
+                invalid("maximum delivery tardiness selection requires production.routing")
+            })?;
+            let identity = delivery_window_identity(route)?;
+            for candidate in routes.iter().skip(1) {
+                if delivery_window_identity(candidate)? != identity {
+                    return Err(invalid(
+                        "delivery route alternatives must preserve the same source-qualified copy arrivals, hard completion requirements and soft due times",
+                    ));
+                }
+            }
         }
         let cost = self.objective == Objective::MinimizeThreadObservedOrderCost;
         let routed_feed = self.objective == Objective::MinimizeRoutedFeedMilliseconds;
@@ -673,6 +727,7 @@ impl Request {
         let cost = self.objective == Objective::MinimizeThreadObservedOrderCost;
         let routed_feed = self.objective == Objective::MinimizeRoutedFeedMilliseconds;
         let parallel_feed = self.objective == Objective::MinimizeParallelFeedMilliseconds;
+        let tardiness = self.objective == Objective::MinimizeMaximumTardinessMilliseconds;
         let objective_currency = if cost {
             Some(
                 thread_cost::purchasing(&self.options)?
@@ -685,6 +740,7 @@ impl Request {
         };
         let mut selected_score = None;
         let mut selected_scheduled_feed_milliseconds = None;
+        let mut selected_maximum_tardiness_milliseconds = None;
         let mut indices = vec![0; groups.len()];
         let mut route_index = 0;
         loop {
@@ -693,6 +749,24 @@ impl Request {
             } else {
                 self.options_for_route(routes[route_index - 1])?
             };
+            if tardiness && let Some(deadline) = self.completion_deadline_milliseconds {
+                let windows = options
+                    .production
+                    .as_mut()
+                    .and_then(|production| production.routing.as_mut())
+                    .and_then(|route| route.copy_windows.as_mut())
+                    .ok_or_else(|| invalid("delivery recipe lost its admitted copy windows"))?;
+                // Optimize delay inside the completion constraint, rather than rejecting one
+                // unconstrained incumbent that might have a feasible alternative ordering.
+                // The original request stays unchanged; exact selected options retain these caps.
+                for window in &mut windows.copies {
+                    window.complete_by_milliseconds = Some(
+                        window
+                            .complete_by_milliseconds
+                            .map_or(deadline, |inner| inner.min(deadline)),
+                    );
+                }
+            }
             if let Some(search) = options
                 .production
                 .as_mut()
@@ -768,6 +842,8 @@ impl Request {
                 feed_seconds: None,
                 scheduled_feed_milliseconds: None,
                 feed_optimality_proven: None,
+                maximum_tardiness_milliseconds: None,
+                tardiness_optimality_proven: None,
                 stitch_intervals: None,
                 refusal: None,
                 objective_seconds: None,
@@ -792,7 +868,20 @@ impl Request {
                 Ok(plan) => {
                     trial.feed_seconds = Some(plan.total_feed_seconds());
                     trial.stitch_intervals = Some(plan.total_stitch_intervals());
-                    let score = if routed_feed || parallel_feed {
+                    let score = if tardiness {
+                        let delivery = plan
+                            .production
+                            .as_ref()
+                            .and_then(|production| production.routing.as_ref())
+                            .and_then(|route| route.maximum_tardiness.as_ref())
+                            .ok_or_else(|| {
+                                invalid("admitted delivery recipe lost its tardiness proof")
+                            })?;
+                        trial.maximum_tardiness_milliseconds = Some(delivery.selected_milliseconds);
+                        trial.tardiness_optimality_proven = Some(delivery.optimality_proven);
+                        // The route's exact millisecond clock is bounded to 2^53 - 1.
+                        Some(delivery.selected_milliseconds as f64)
+                    } else if routed_feed || parallel_feed {
                         let (milliseconds, proved) = if routed_feed {
                             let feed = plan
                                 .production
@@ -876,6 +965,8 @@ impl Request {
                     {
                         selected_score = Some(score);
                         selected_scheduled_feed_milliseconds = trial.scheduled_feed_milliseconds;
+                        selected_maximum_tardiness_milliseconds =
+                            trial.maximum_tardiness_milliseconds;
                         selected_choices = Some(trial.choices.clone());
                         selected_route.clone_from(&trial.route_choice);
                         selected_plan = Some(plan);
@@ -924,12 +1015,15 @@ impl Request {
                     )
                 }) || trial.ordering_optimality_proven == Some(false)
                     || trial.feed_optimality_proven == Some(false)
+                    || trial.tardiness_optimality_proven == Some(false)
                     || trial.thread_order_optimality_proven == Some(false)
                     || trial.objective_unavailable.is_some()
             })
             .count();
         Ok(Report {
-            schema: if parallel_feed {
+            schema: if tardiness {
+                "ftx-sewing-selection-report/10"
+            } else if parallel_feed {
                 "ftx-sewing-selection-report/9"
             } else if routed_feed {
                 "ftx-sewing-selection-report/8"
@@ -957,6 +1051,7 @@ impl Request {
             selected_plan,
             selected_objective_seconds: if timed { selected_score } else { None },
             selected_scheduled_feed_milliseconds,
+            selected_maximum_tardiness_milliseconds,
             selected_thread_order_cost: if cost { selected_score } else { None },
             objective_currency,
             unresolved_trials,
@@ -964,7 +1059,11 @@ impl Request {
             budget_exhausted: !search_complete,
             optimality_proven: search_complete && has_plan && unresolved_trials == 0,
             no_feasible_listed_recipe: search_complete && !has_plan && unresolved_trials == 0,
-            tie_break: if routed_feed && route_search {
+            tie_break: if tardiness && route_search {
+                "template route first, then route ID, operation ID and recipe ID lexicographic; retain first equal exact maximum delivery tardiness milliseconds"
+            } else if tardiness {
+                "template first, then operation ID / recipe ID lexicographic; retain first equal exact maximum delivery tardiness milliseconds"
+            } else if routed_feed && route_search {
                 "template route first, then route ID, operation ID and recipe ID lexicographic; retain first equal exact summed routed feed milliseconds"
             } else if routed_feed {
                 "template first, then operation ID / recipe ID lexicographic; retain first equal exact summed routed feed milliseconds"

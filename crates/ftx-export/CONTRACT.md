@@ -775,6 +775,16 @@ routes prohibit optimum claims. Omitted candidates preserve prior schemas and se
 This is finite declared-route selection, not inferred machine eligibility, unrestricted routing
 optimality, measured factory performance or hardware authorization. See `docs/sewing-selection.md`.
 
+**Delivery-directed recipe selection** (`sewing_selection`, `ftx-pb2`). Selection `/10`, or
+authored-route `/6`, can minimize exact maximum final-unloading tardiness through the existing
+qualified specialist scheduler. Original arrival/due/hard-limit/source policies must agree across
+routes by physical copy identity. An outer completion limit tightens the candidate's hard copy
+limits before dispatch and remains in replayable selected options; original invalid limits refuse.
+Report `/10` and compact study receipts retain the exact selected delay and independent per-trial
+tardiness proof. Bounded complete incumbents remain usable; unresolved inner schedules prevent
+outer optimality. Existing objective fields remain absent when unrequested. Tests are in
+`sewing_routing`; usage is in `docs/sewing-selection.md`. No factory or hardware claim follows.
+
 **Complete thread-cost recipe selection** (`sewing_selection`, plan §25.4 / `ftx-tm7`). The explicit
 `ftx-sewing-selection/3` objective `minimize_thread_observed_order_cost` requires dated thread
 purchasing and consumes only the complete canonical order total from each freshly admitted
