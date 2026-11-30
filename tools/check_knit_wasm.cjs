@@ -569,10 +569,93 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   });
   assert.equal(misplacedKnitoutRefusal.code, 'invalid_document');
 
+  // 11. Real KnitDoc stitch-map dyeing (9413d34b) + fail-fast optics/hardware guards (900feff4).
+  const dyeFromKnitDoc = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      pattern_json: kniterateSwatch.pattern_json,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.match(dyeFromKnitDoc.knit_pattern_sha256, /^[a-f0-9]{64}$/);
+  assert(Number.isInteger(dyeFromKnitDoc.mapped_stitches) && dyeFromKnitDoc.mapped_stitches > 0);
+  assert.equal(dyeFromKnitDoc.source_yarn_run.run_id, 0);
+  assert.equal(dyeFromKnitDoc.aspect_ratio_stretch_bound, 1.0);
+  assert.equal(dyeFromKnitDoc.predicted_stitch_srgb.length, dyeFromKnitDoc.grid[0] * dyeFromKnitDoc.grid[1]);
+  assert.equal(dyeFromKnitDoc.hardware_execution_authorized, false);
+  assert.equal(dyeFromKnitDoc.physical_dyeing_validated, false);
+  assert.equal(dyeFromKnitDoc.fit_claimed, false);
+
+  const ageMismatchRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      wearer_age_class: 'adult',
+      pattern_json: kniterateSwatch.pattern_json,
+    },
+  });
+  assert.equal(ageMismatchRefusal.code, 'verification_mismatch');
+
+  const strayRunIdRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeBase, yarn_run_id: 0},
+  });
+  assert.equal(strayRunIdRefusal.code, 'invalid_document');
+
+  const strayReceiptRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeBase, drape_receipt_json: '{}'},
+  });
+  assert.equal(strayReceiptRefusal.code, 'invalid_document');
+
+  const badReceiptRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeBase, pattern_json: kniterateSwatch.pattern_json, drape_receipt_json: '{}'},
+  });
+  assert.equal(badReceiptRefusal.code, 'invalid_document');
+
+  // Fail-fast guards (900feff4) must refuse >4 primaries and missing Regime II/III hardware before pattern_json parsing.
+  const fivePrimaryMachine = structuredClone(inlineMachine);
+  fivePrimaryMachine.id = 'wasm-five-primary';
+  fivePrimaryMachine.primaries.push({...fivePrimaryMachine.primaries[0], id: 'extra'});
+  const fivePrimaryRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: JSON.stringify(fivePrimaryMachine),
+      pattern_json: '{',
+    },
+  });
+  assert.equal(fivePrimaryRefusal.code, 'unqualified_process');
+
+  const sensorlessR2Refusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      regime: 'regime2_fiducial_synced',
+      pattern_json: '{',
+    },
+  });
+  assert.equal(sensorlessR2Refusal.code, 'machine_state_infeasible');
+
+  const noAccumR3Refusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine: 'dip-3bath',
+      regime: 'regime3_inline_dancer',
+      knitout_text: kniterateSwatch.knitout_text,
+      knit_machine: 'kniterate-7e',
+      pattern_json: '{',
+    },
+  });
+  assert.equal(noAccumR3Refusal.code, 'machine_state_infeasible');
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `13 live workflows + 8 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `14 live workflows + 15 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);
