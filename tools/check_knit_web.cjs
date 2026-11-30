@@ -98,6 +98,7 @@ assert(html.includes('value="gaussian_capillary"') && html.includes('value="poro
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
+assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
@@ -181,6 +182,8 @@ elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeTimeSubdivision.checked = false;
 elMap.dyeMachine.value = "piezo-cmyk";
 elMap.dyeKnitMachine.value = "";
 elMap.dyeTransportModel.value = "gaussian_capillary";
@@ -1237,6 +1240,8 @@ assert.match(elMap.error.textContent, /Rung-1 local yarn patch zoom/);
 elMap.drapePatchRung1.value = "selvedge";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeTimeSubdivision.checked = false;
 await elMap.runDrape.handlers.click();
 const drapeReq = posted.at(-1);
 assert.equal(drapeReq.type, "drape");
@@ -1246,10 +1251,28 @@ assert.equal(drapeReq.payload.measurements_json, rawMeasurements);
 assert.equal(drapeReq.payload.body_fit_json, rawBodyFit);
 assert.deepEqual(Array.from(drapeReq.model_bytes), [0, 128, 255, 1]);
 assert.equal(drapeReq.payload.settings.self_contact, true);
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "adaptive_barrier"), false, "unchecked drapeAdaptiveBarrier must be omitted from drape payload");
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "time_subdivision"), false, "unchecked drapeTimeSubdivision must be omitted from drape payload");
 assert.equal(drapeReq.payload.use_priors, false);
 assert.equal(Object.hasOwn(drapeReq.payload, "skinning"), false, "default lbs must be omitted from drape payload");
 assert.equal(Object.hasOwn(drapeReq.payload, "hand_collider"), false, "default wrist collider must be omitted from drape payload");
 assert.equal(drapeReq.payload.audit_patch_rung1, "selvedge");
+// Opt-in adaptive_barrier + time_subdivision forward exact Rust schema fields and invalidate on change.
+elMap.drapeAdaptiveBarrier.checked = true;
+elMap.drapeTimeSubdivision.checked = true;
+await elMap.runDrape.handlers.click();
+const adaptiveDrapeReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.adaptive_barrier)), {
+  target_gap_fraction: 0.5,
+  min_gap_fraction: 0.05,
+  growth_factor: 2.0,
+  membrane_floor_scale: 1e-5,
+  kappa_min: 1e-3,
+  kappa_max: 1e5,
+});
+assert.equal(adaptiveDrapeReq.payload.settings.time_subdivision, true);
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeTimeSubdivision.checked = false;
 // Invalid skinning/hand_collider values must refuse before posting; opt-in dqs + knuckle must forward cleanly.
 const beforeBadDrapeBody = posted.length;
 elMap.drapeSkinning.value = "invalid";
@@ -1268,6 +1291,8 @@ assert.equal(dqsDrapeReq.payload.skinning, "dqs");
 assert.equal(dqsDrapeReq.payload.hand_collider, "knuckle");
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeTimeSubdivision.checked = false;
 await elMap.runDrape.handlers.click();
 const drapeReqDefault = posted.at(-1);
 assert.equal(Object.hasOwn(drapeReqDefault.payload, "skinning"), false);
@@ -1302,6 +1327,7 @@ const replyDrape = (request, result = drapeResult) => workerInstance.onmessage({
   data: { type: "result", kind: "drape", request, result },
 });
 replyDrape(drapeReq.request);
+replyDrape(adaptiveDrapeReq.request);
 replyDrape(dqsDrapeReq.request);
 replyDrape(drapeReqDefault.request);
 assert.equal(elMap.drapeOut.hidden, false);
@@ -1396,6 +1422,49 @@ elMap.drapePatch.value = "";
 elMap.drapePatchRung1.value = "";
 elMap.drapePatchRung1.handlers.change();
 assert.equal(elMap.drapeOut.hidden, true, "changing drapePatchRung1 must invalidate stale drape results");
+// Adaptive barrier & time subdivision summary tags and toggle invalidation.
+elMap.drapePatch.value = "";
+elMap.drapePatchRung1.value = "";
+elMap.drapeAdaptiveBarrier.checked = true;
+elMap.drapeTimeSubdivision.checked = true;
+await elMap.runDrape.handlers.click();
+const solverReport = {
+  settled: true,
+  gating: [],
+  pattern_name: "adaptive_panel",
+  pattern_sha256: "b".repeat(64),
+  settings: { adaptive_barrier: { kappa_min: 1e-3, kappa_max: 1e5 }, time_subdivision: true },
+};
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: posted.at(-1).request,
+    result: {
+      report: solverReport,
+      report_json: JSON.stringify(solverReport),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.equal(elMap.drapeOut.hidden, false);
+assert.match(elMap.drapeSummary.textContent, /solver=adaptive_barrier\+time_subdivision/);
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeAdaptiveBarrier.handlers.change();
+assert.equal(elMap.drapeOut.hidden, true, "toggling drapeAdaptiveBarrier must invalidate stale drape results");
+elMap.drapeTimeSubdivision.checked = false;
+elMap.drapeTimeSubdivision.handlers.change();
 assert(!activeUrls.has(drapeRung1Link.href));
 assert(!activeUrls.has(drapeReceiptLink.href));
 replyDrape(drapeReq.request);

@@ -821,10 +821,68 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   });
   assert.equal(oversizedInlineRefusal.code, 'budget_exceeded');
 
+  // 15. KnitDrapeSettings adaptive_barrier + time_subdivision live WASM validation (refuses invalid bounds before model loading).
+  const badAdaptiveBarrierRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: '{}',
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        adaptive_barrier: {
+          target_gap_fraction: 0.5,
+          min_gap_fraction: 0.05,
+          growth_factor: 2.0,
+          membrane_floor_scale: 1e-5,
+          kappa_min: 100.0,
+          kappa_max: 10.0,
+        },
+        time_subdivision: true,
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(badAdaptiveBarrierRefusal.code, 'out_of_range');
+
+  const validAdaptiveBarrierReachesMaterialCheck = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: '{}',
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        adaptive_barrier: {
+          target_gap_fraction: 0.5,
+          min_gap_fraction: 0.05,
+          growth_factor: 2.0,
+          membrane_floor_scale: 1e-5,
+          kappa_min: 1e-3,
+          kappa_max: 1e5,
+        },
+        time_subdivision: true,
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(validAdaptiveBarrierReachesMaterialCheck.code, 'invalid_document');
+  assert.match(validAdaptiveBarrierReachesMaterialCheck.message, /knit material selection/);
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `17 live workflows + 23 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `17 live workflows + 25 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);

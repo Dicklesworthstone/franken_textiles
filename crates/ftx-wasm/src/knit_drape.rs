@@ -2,9 +2,11 @@
 
 use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
+use ftx_drape::AdaptiveBarrierPolicy;
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc};
 use ftx_drape::run::DrapeOptions;
+use ftx_drape::stepping::SubdivisionOptions;
 use ftx_drape::study::fitted::{BodyRequest, FittedBody};
 use ftx_pattern::knit::KnitDoc;
 use ftx_pattern::material_catalog::Selection;
@@ -36,6 +38,12 @@ pub struct KnitDrapeSettings {
     pub newton_tolerance_m_s: f64,
     /// Enable cloth self-contact using the selected source's thickness and friction.
     pub self_contact: bool,
+    /// Opt-in Li et al. (2020) adaptive IPC barrier stiffness scaling (`None` preserves fixed `kappa`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptive_barrier: Option<AdaptiveBarrierPolicy>,
+    /// Opt-in automatic step-halving when a physical interval hits contact or Newton difficulty.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub time_subdivision: bool,
 }
 
 impl Default for KnitDrapeSettings {
@@ -48,6 +56,8 @@ impl Default for KnitDrapeSettings {
             step_s: options.step,
             newton_tolerance_m_s: options.tol,
             self_contact: true,
+            adaptive_barrier: options.adaptive_barrier,
+            time_subdivision: false,
         }
     }
 }
@@ -77,6 +87,8 @@ impl KnitDrapeSettings {
             step: self.step_s,
             tol: self.newton_tolerance_m_s,
             self_contact: self.self_contact.then_some(defaults.contact),
+            adaptive_barrier: self.adaptive_barrier,
+            time_subdivision: self.time_subdivision.then(SubdivisionOptions::default),
             ..defaults
         };
         options.validate()?;
@@ -546,11 +558,41 @@ mod tests {
         assert!(parsed_default.hand_collider.is_wrist());
 
         let parsed_opt_in: KnitDrapeRequest = parse(
-            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"dqs","hand_collider":"knuckle"}"#,
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"dqs","hand_collider":"knuckle","settings":{"adaptive_barrier":{},"time_subdivision":true}}"#,
             "req",
         )
         .unwrap();
         assert_eq!(parsed_opt_in.skinning, SkinningMode::DualQuaternion);
         assert_eq!(parsed_opt_in.hand_collider, HandCollider::Knuckle);
+        assert_eq!(
+            parsed_opt_in.settings.adaptive_barrier,
+            Some(AdaptiveBarrierPolicy::default())
+        );
+        assert!(parsed_opt_in.settings.time_subdivision);
+        let opt_in_drape = parsed_opt_in.settings.options(64).unwrap();
+        assert_eq!(
+            opt_in_drape.adaptive_barrier,
+            Some(AdaptiveBarrierPolicy::default())
+        );
+        assert!(opt_in_drape.time_subdivision.is_some());
+
+        // Legacy default settings omit adaptive_barrier and time_subdivision in serialized JSON.
+        let default_json = serde_json::to_value(parsed_default.settings).unwrap();
+        assert!(default_json.get("adaptive_barrier").is_none());
+        assert!(default_json.get("time_subdivision").is_none());
+
+        // Invalid adaptive_barrier bounds refuse fail-closed during option validation.
+        let bad_barrier = KnitDrapeSettings {
+            adaptive_barrier: Some(AdaptiveBarrierPolicy {
+                kappa_min: 100.0,
+                kappa_max: 10.0,
+                ..AdaptiveBarrierPolicy::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            bad_barrier.options(64).unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
     }
 }

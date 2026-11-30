@@ -40,6 +40,14 @@ const MAX_SHELL_INPUT_BYTES = 16 * 1024 * 1024;
 const MAX_DRAFT_INPUT_BYTES = 24 * 1024 * 1024;
 const MAX_DRAPE_INPUT_BYTES = 32 * 1024 * 1024;
 const MAX_ANNY_MODEL_BYTES = 512 * 1024 * 1024;
+const DEFAULT_ADAPTIVE_BARRIER = Object.freeze({
+  target_gap_fraction: 0.5,
+  min_gap_fraction: 0.05,
+  growth_factor: 2.0,
+  membrane_floor_scale: 1e-5,
+  kappa_min: 1e-3,
+  kappa_max: 1e5,
+});
 let drapeMesh = null;
 let latestExportedKnit = null;
 let handedOffDrapePattern = null;
@@ -824,8 +832,12 @@ function renderDrape(res, drapeContext) {
   const rung1Summary = rung1
     ? ` · Rung-1 zoom (${rung1.zone_id || "unknown"}): evidence=${rung1.evidence || "unknown"}`
     : "";
+  const solverTags = [];
+  if (report.settings?.adaptive_barrier) solverTags.push("adaptive_barrier");
+  if (report.settings?.time_subdivision === true) solverTags.push("time_subdivision");
+  const solverSuffix = solverTags.length ? ` · solver=${solverTags.join("+")}` : "";
   document.getElementById("drapeSummary").textContent =
-    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;
+    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${solverSuffix}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;
   document.getElementById("drapePre").textContent = res.report_json;
   const downloads = document.getElementById("drapeDownloads");
   makeDownload(downloads, "knit-drape.zip", archive, "application/zip");
@@ -1779,6 +1791,12 @@ runDrapeBtn.addEventListener("click", async () => {
       step_s: parseFiniteInput("drapeStep", "Seconds per Step"),
       newton_tolerance_m_s: parseFiniteInput("drapeTolerance", "Newton Correction Tolerance"),
       self_contact: document.getElementById("drapeSelfContact").value === "true",
+      ...(document.getElementById("drapeAdaptiveBarrier").checked
+        ? { adaptive_barrier: { ...DEFAULT_ADAPTIVE_BARRIER } }
+        : {}),
+      ...(document.getElementById("drapeTimeSubdivision").checked
+        ? { time_subdivision: true }
+        : {}),
     };
     const steps = settings.sew_steps + settings.drape_steps + settings.max_settle_steps;
     if (settings.sew_steps + settings.drape_steps < 6 || steps > 512) {
@@ -1845,7 +1863,7 @@ clearDrapePatternHandoffBtn.addEventListener("click", () => {
 });
 
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
-  "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapePatch", "drapePatchRung1"]) {
+  "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapeAdaptiveBarrier", "drapeTimeSubdivision", "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
     if (id === "drapePattern") clearDrapePatternHandoff();
     invalidateDrape();
@@ -1914,7 +1932,7 @@ runDyeBtn.addEventListener("click", () => {
     const rawYarnRun = document.getElementById("dyeYarnRun").value.trim();
     if (rawYarnRun !== "") {
       if (!hasPattern) {
-        throw new Error("Yarn Run ID requires choosing a Knit Pattern JSON file (or handing one off from Section 5).");
+        throw new Error("Yarn Run ID requires choosing a Knit Pattern JSON file (or handing one off from Section 4 or Section 5).");
       }
       if (!/^\d+$/.test(rawYarnRun)) {
         throw new Error("Yarn Run ID must be a non-negative integer.");
@@ -1928,7 +1946,7 @@ runDyeBtn.addEventListener("click", () => {
       yarnRunId = null;
     }
     if (drapeReceiptFile && !hasPattern) {
-      throw new Error("A Drape Receipt JSON requires choosing a Knit Pattern JSON file (or handing one off from Section 5).");
+      throw new Error("A Drape Receipt JSON requires choosing a Knit Pattern JSON file (or handing one off from Section 4 or Section 5).");
     }
     driftEps = parseFiniteInput("dyeEps", "Systematic Drift ε");
     driftSigma = parseFiniteInput("dyeSigma", "Brownian σ_η");

@@ -741,7 +741,9 @@ torso tubes retain their actual loop vertices, parent-derived faces and intrinsi
 branched garments, anchored short rows, cable cells and unplaced annuli retain the shared refusal.
 
 `settings` contains `sew_steps`, `drape_steps`, `max_settle_steps`, `step_s`,
-`newton_tolerance_m_s`, and `self_contact`. Thickness, mass, friction, nonlinear response, bending
+`newton_tolerance_m_s`, and `self_contact`, plus opt-in `adaptive_barrier` (Li et al. 2020 adaptive
+IPC barrier stiffness scaling; omitted by default) and `time_subdivision` (automatic step halving
+with default `SubdivisionOptions`; false and omitted by default). Thickness, mass, friction, nonlinear response, bending
 and optional history come from the selected material, never gauge defaults. The optional
 `audit_patch` (`all`, `boundary`, `selvedge`) samples that same continuum law and is not an
 independent yarn-level audit. The optional `audit_patch_rung1` (`all`, `boundary`, `selvedge`,
@@ -861,3 +863,9 @@ the page displays identified plastic parameters, fixed recovery scope and separa
 Existing spatial, temporal, excitation, source and held-out gates remain required; rejected or
 stale results cannot supply a selection. This synthetic numerical capability does not establish
 measured material behavior.
+
+The `/5` request and report jointly identify explicitly selected permanent-set yield/hardening and
+exact-branch Maxwell ratio/recovery-time coefficients in the same qualified parallel network,
+binding both families under one FIT-only source receipt while retaining the elastic tensor and all
+unselected observations. The worker requires the exact `/5` report, retains source/report/selection
+bytes, and the page displays both identified families without labeling them as a fixed spectrum.
