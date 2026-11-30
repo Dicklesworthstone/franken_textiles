@@ -69,3 +69,67 @@ fn posing_session_timing() {
         }
     }
 }
+
+#[test]
+#[ignore = "diagnoses ftx-01l6 (135/135 bolero refusal) natively in release mode"]
+fn posing_bolero_135_135_diagnose() {
+    let site = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../showcase/public");
+    let read = |p: &str| std::fs::read(site.join(p)).expect("a published file");
+    let header = String::from_utf8(read("exhibits/pose/child-520.json")).expect("utf-8");
+    let packed = read("exhibits/pose/child-520.bin.gz");
+    let data =
+        miniz_oxide::inflate::decompress_to_vec(&packed[10..packed.len() - 8]).expect("gzip body");
+    let pattern: Value =
+        serde_json::from_slice(&read("exhibits/poses/bolero-start.json")).expect("pattern");
+    let fit: Value = serde_json::from_slice(&read("exhibits/poses/fit-spec.json")).expect("fit");
+    let settings: SessionSettings = serde_json::from_slice(
+        &std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../showcase/components/doll/pose-settings.json"),
+        )
+        .expect("pose-settings"),
+    )
+    .expect("settings");
+
+    // 1. Run exact default pose-settings at (135, 135) with progress timestamps.
+    {
+        let body = PosableBody::parse(&header, &data).expect("baked body");
+        let t0 = Instant::now();
+        let res = Session::start_posed(
+            body,
+            &pattern,
+            &fit,
+            settings.clone(),
+            135.0,
+            135.0,
+            |msg| println!("[default {:.2}s] {msg}", t0.elapsed().as_secs_f64()),
+        );
+        match res {
+            Ok(s) => println!(
+                "[default {:.2}s] OK flags={:?}",
+                t0.elapsed().as_secs_f64(),
+                s.summary()["report"]["gating"]
+            ),
+            Err(e) => println!("[default {:.2}s] ERR {e}", t0.elapsed().as_secs_f64()),
+        }
+    }
+
+    // 2. Run with adaptive_barrier enabled at (135, 135).
+    {
+        let body = PosableBody::parse(&header, &data).expect("baked body");
+        let mut s_ab = settings.clone();
+        s_ab.adaptive_barrier = Some(ftx_drape::contact::AdaptiveBarrierPolicy::default());
+        let t0 = Instant::now();
+        let res = Session::start_posed(body, &pattern, &fit, s_ab, 135.0, 135.0, |msg| {
+            println!("[adaptive_barrier {:.2}s] {msg}", t0.elapsed().as_secs_f64())
+        });
+        match res {
+            Ok(s) => println!(
+                "[adaptive_barrier {:.2}s] OK flags={:?}",
+                t0.elapsed().as_secs_f64(),
+                s.summary()["report"]["gating"]
+            ),
+            Err(e) => println!("[adaptive_barrier {:.2}s] ERR {e}", t0.elapsed().as_secs_f64()),
+        }
+    }
+}
