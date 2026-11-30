@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { after, before, test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { createHash, webcrypto } from "node:crypto";
 import ts from "typescript";
 import { chromium } from "playwright-core";
 
@@ -991,7 +992,7 @@ test("a sew that leaves a precomputed jacket behind for another pose takes its p
   const run = async precomputed => {
     const posted = [], fetched = [];
     const sandbox = {
-      Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SETTINGS: {},
+      Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SEWN: "s", SETTINGS: {}, refusals: new Map(),
       same: (a, b) => !!a && !!b && String(a) === String(b),
       worker: null, sewing: [135, 120], moving: null, carry: null, replay: null, clothNow: null,
       sewn: { summary: { cloth_vertices: 1 } }, standIn: precomputed ? { left: 135, right: 120 } : null, standIns: new Map(),
@@ -1055,4 +1056,157 @@ test("the posing room's precomputed opening was made with the staged engine and 
   // The stand-in for the opening pose is the opening's own cloth.
   const opening = JSON.parse(await readFile(new URL(`exhibits/pose/sewn/${base}-${base}.json`, site), "utf8"));
   assert.equal(opening.cloth_sha256, head.cloth_sha256);
+});
+
+// Exercise the actual loader and worker with synthetic bytes and a stub numerical solve. No real
+// garment refusal is manufactured: these tests establish cache identity and lifecycle behavior only.
+async function posingLoader(name, globals = {}) {
+  const source = await readFile(new URL("../public/labs/" + name + ".mjs", import.meta.url), "utf8");
+  const sandbox = { URL, Response, DecompressionStream, Uint8Array, crypto: webcrypto, ...globals };
+  const code = source.replace(/^import .*;\n/gm, "").replace(/^export \{.*;\n/gm, "")
+    .replace(/^export /gm, "").replaceAll("import.meta.url", JSON.stringify("https://example.test/labs/" + name + ".mjs"))
+    .replace('await import("../workbench/pkg-threads/ftx_wasm.js")', "threadedModule");
+  runInNewContext(code + "\nglobalThis.subject = { getStudioEngine, studioEngineSha256, fingerprintBytes };", sandbox);
+  return sandbox.subject;
+}
+
+async function posingWorker(options = {}) {
+  const inputs = { body_header: "header", body_data: new Uint8Array([1, 2, 3]), pattern: "pattern", fit: "fit", ...options.inputs };
+  const messages = [], calls = [], moves = [];
+  const loader = await posingLoader("studio-engine", options.noCrypto ? { crypto: undefined } : {});
+  const points = () => new Float32Array([1, 2, 3]);
+  const session = { summary: () => "{}", cloth: points, cloth_triangles: () => new Uint32Array([0]),
+    cloth_pattern_mm: points, replay: points, free() {}, advance: (...args) => { moves.push(args); return points(); } };
+  const wasm = { wasm_interface_stamp: () => "same-interface-stamp", WebDrapeSession: { posed: (...args) => {
+    calls.push(args);
+    const failure = options.failure ?? "refused (not_converged): synthetic numerical case";
+    if (failure) throw Error(failure);
+    return session;
+  } } };
+  const sandbox = { Uint8Array, TextEncoder, Response, DecompressionStream, performance, self: {},
+    postMessage: message => messages.push(message), fingerprintBytes: loader.fingerprintBytes,
+    studioEngineSha256: () => options.engine ?? "a".repeat(64), solverThreads: () => 0,
+    getStudioEngine: async ({ identify }) => { assert.equal(identify, true); return wasm; },
+    fetch: async url => {
+      if (url === "recorded") return options.stalledRecord ? new Promise(() => {})
+        : new Response(JSON.stringify(options.baked ?? null));
+      if (url === "body.bin.gz") return new Response(gzipSync(inputs.body_data));
+      return new Response(inputs[{ "body.json": "body_header", pattern: "pattern", fit: "fit" }[url]]);
+    },
+  };
+  const source = await readFile(new URL("../public/labs/pose-worker.mjs", import.meta.url), "utf8");
+  runInNewContext(source.replace(/^import .*;\n/m, ""), sandbox);
+  return { calls, messages, moves, move: data => sandbox.move(data),
+    sew: overrides => sandbox.sew({ body: "body", pattern: "pattern", fit: "fit", settings: { spacing_mm: 16 },
+      left: 135, right: 135, ...overrides }) };
+}
+
+test("pose refusals reuse only the exact engine and input bytes, including across replaced workers", { timeout: 10000 }, async () => {
+  const first = await posingWorker();
+  await first.sew();
+  assert.equal(first.calls.length, 1);
+  const receipt = first.messages.at(-1).refusal;
+  assert.ok(receipt);
+  assert.equal(receipt.source_sha256.body_data, createHash("sha256").update(new Uint8Array([1, 2, 3])).digest("hex"));
+  for (const baked of [false, true]) {
+    const next = await posingWorker({ failure: "", baked: baked ? receipt : undefined });
+    await next.sew(baked ? { recorded: "recorded" } : { previousRefusal: receipt });
+    assert.equal(next.calls.length, 0, "reuse must skip the numerical solve");
+    assert.equal(next.messages.at(-1).reused, true);
+  }
+  const stalled = await posingWorker({ failure: "", stalledRecord: true });
+  await stalled.sew({ recorded: "recorded" });
+  assert.equal(stalled.calls.length, 1, "optional recorded evidence cannot delay the live solve");
+  const edits = [
+    [{ engine: "b".repeat(64) }, {}], [{ inputs: { body_header: "changed" } }, {}],
+    [{ inputs: { body_data: new Uint8Array([1, 2, 4]) } }, {}], [{ inputs: { pattern: "changed" } }, {}],
+    [{ inputs: { fit: "changed" } }, {}], [{}, { settings: { spacing_mm: 17 } }],
+    [{}, { left: 120 }], [{ noCrypto: true }, {}],
+  ];
+  for (const [options, request] of edits) {
+    const next = await posingWorker({ failure: "", ...options });
+    await next.sew({ previousRefusal: receipt, ...request });
+    assert.equal(next.calls.length, 1, JSON.stringify([options, request]));
+    assert.equal(next.messages.at(-1).type, "sewn");
+  }
+  for (const change of [r => { delete r.source_sha256; }, r => { r.settings = {}; },
+    r => { r.settings = r; }, r => { r.refused = "RuntimeError: out of memory"; }, r => { r.schema = "unknown"; }]) {
+    const stale = structuredClone(receipt);
+    change(stale);
+    const next = await posingWorker({ failure: "" });
+    await next.sew({ previousRefusal: stale });
+    assert.equal(next.calls.length, 1, "invalid or stamp-only records must run live");
+  }
+  for (const failure of ["RuntimeError: unreachable", "refused (budget_exceeded): worker budget", "download failed"]) {
+    const next = await posingWorker({ failure });
+    await next.sew();
+    assert.equal(next.messages.at(-1).refusal, undefined, failure);
+  }
+  const movable = await posingWorker({ failure: "" });
+  await movable.sew({ left: 35, right: 35 });
+  await movable.sew({ previousRefusal: receipt });
+  movable.move({ left: 40, right: 35, seconds: 0.25 });
+  assert.equal(movable.moves.length, 1, "a fresh-sew refusal must not reject a move from accepted cloth");
+});
+
+test("pose engine fingerprints follow actual initialization bytes and threaded fallback", async () => {
+  const compressed = new Uint8Array([1, 2, 3]), raw = new Uint8Array([4, 5, 6]);
+  const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+  for (const failCompressed of [false, true]) for (const noCrypto of [false, true]) {
+    const initialized = [];
+    const loader = await posingLoader("studio-engine", { wasm: {}, crypto: noCrypto ? undefined : webcrypto,
+      fetch: async url => new Response(String(url).endsWith(".gz") ? gzipSync(compressed) : raw),
+      init: async ({ module_or_path: source }) => {
+        initialized.push(new Uint8Array(source instanceof Response ? await source.arrayBuffer() : source));
+        if (failCompressed && initialized.length === 1) throw Error("streaming compile failed");
+      },
+    });
+    await loader.getStudioEngine({ identify: true });
+    assert.equal(loader.studioEngineSha256(), noCrypto ? null : sha(failCompressed ? raw : compressed));
+    assert.deepEqual(initialized.at(-1), failCompressed ? raw : compressed);
+  }
+  const single = await posingLoader("studio-engine");
+  for (const poolFails of [false, true]) {
+    const loader = await posingLoader("studio-engine-threads", {
+      self: { crossOriginIsolated: true }, navigator: { hardwareConcurrency: 8 },
+      fingerprintBytes: single.fingerprintBytes, singleSha256: () => "b".repeat(64),
+      getSingleThreaded: async ({ identify }) => { assert.equal(identify, true); return {}; },
+      fetch: async () => new Response(gzipSync(compressed)),
+      threadedModule: { default: async ({ module_or_path: source }) => { await source.arrayBuffer(); },
+        initThreadPool: async () => { if (poolFails) throw Error("pool unavailable"); } },
+    });
+    await loader.getStudioEngine({ identify: true });
+    assert.equal(loader.studioEngineSha256(), poolFails ? "b".repeat(64) : sha(compressed));
+  }
+});
+
+test("pose refusal cache is bounded and a terminated worker cannot reply into a replacement pose", async () => {
+  const workers = [], replies = [];
+  const sandbox = {
+    Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SEWN: "s", SETTINGS: {}, refusals: new Map(),
+    same: (a, b) => !!a && !!b && String(a) === String(b), worker: null, sewing: null, moving: null,
+    carry: null, replay: null, clothNow: null, sewn: null, garment: null, opening: null, standIn: null,
+    status: { phase: "ready", shown: [135, 135] }, publish() {},
+    Worker: class { constructor() { workers.push(this); } postMessage() {} terminate() {} },
+    onWorker: event => replies.push(event.data),
+  };
+  await posingRoomFunctions(["sew"], sandbox);
+  sandbox.sew([135, 135]);
+  sandbox.sew([35, 35]);
+  sandbox.sew([135, 135]);
+  workers[0].onmessage({ data: { type: "failed", left: 135, right: 135 } });
+  workers[0].onerror({ message: "late old error" });
+  assert.equal(replies.length, 0);
+  assert.equal(sandbox.status.phase, "sewing");
+  workers[2].onmessage({ data: { type: "progress" } });
+  assert.equal(replies.length, 1);
+  await posingRoomFunctions(["onWorker"], sandbox);
+  for (let i = 0; i < 130; i++) {
+    sandbox.sewing = [i, 35];
+    sandbox.onWorker({ data: { type: "failed", left: i, right: 35, refusal: { id: i }, message: "synthetic" } });
+  }
+  assert.equal(sandbox.refusals.size, 128);
+  assert.equal(sandbox.refusals.has("0-35"), false);
+  assert.equal(sandbox.refusals.has("129-35"), true);
+  assert.equal(sandbox.status.sewingSince, undefined);
 });

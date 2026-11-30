@@ -278,6 +278,9 @@ export default function PoseScene({ onStatus, command }: {
     // A later sew's precomputed final cloth while it stands in for this tab's (see dressStandIn); then null.
     let standIn: StandIn | null = null;
     const standIns = new Map<string, Promise<StandIn | Refusal | null>>();
+    // Actual worker refusals survive replacement workers, but are rechecked against current engine
+    // and input bytes before reuse. Bounded to 128 poses, with no persistent user-data cache.
+    const refusals = new Map<string, unknown>();
     // The note `noteRefusal` put up, so a sew of that pose that lands after all takes that note (only) down.
     let refusalNote: string | null = null;
     let replay: { began: number } | null = null;
@@ -331,8 +334,12 @@ export default function PoseScene({ onStatus, command }: {
       if (garment) garment.mesh.visible = settled;
       worker?.terminate();
       worker = new Worker("/labs/pose-worker.mjs", { type: "module" });
-      worker.onmessage = onWorker;
-      worker.onerror = (e) => { Object.assign(status, { phase: "failed", message: e.message || "The solver worker stopped." }); publish(); };
+      const activeWorker = worker;
+      worker.onmessage = event => { if (worker === activeWorker) onWorker(event); };
+      worker.onerror = (e) => {
+        if (!alive || worker !== activeWorker) return;
+        Object.assign(status, { phase: "failed", message: e.message || "The solver worker stopped." }); publish();
+      };
       sewing = pose;
       replay = null;
       // A precomputed jacket left behind for another pose is off the form: its pose and warnings go with it, so
@@ -340,11 +347,12 @@ export default function PoseScene({ onStatus, command }: {
       if (status.precomputed && !settled) Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
       Object.assign(status, { phase: "sewing", sewingSince: performance.now(), lines: [], message: undefined });
       publish();
-      worker.postMessage({ type: "sew", body: BODY, pattern: PATTERN, fit: FIT, settings: SETTINGS, left: pose[0], right: pose[1] });
+      const key = `${pose[0]}-${pose[1]}`;
+      worker.postMessage({ type: "sew", body: BODY, pattern: PATTERN, fit: FIT, settings: SETTINGS, left: pose[0], right: pose[1],
+        recorded: `${SEWN}/${key}.json`, previousRefusal: refusals.get(key) });
       // After the first sew the garment exists: a precomputed final cloth for this pose can go on at once.
       standIn = null;
       if (sewn) {
-        const key = `${pose[0]}-${pose[1]}`;
         if (!standIns.has(key)) standIns.set(key, readStandIn(pose));
         standIns.get(key)!.then(s => { if (!alive || !s) return; if ("refused" in s) noteRefusal(s); else dressStandIn(s); });
       }
@@ -388,6 +396,12 @@ export default function PoseScene({ onStatus, command }: {
         publish();
       } else if (reply.type === "failed") {
         if (!same([reply.left, reply.right], sewing)) return;
+        if (reply.refusal) {
+          const key = `${reply.left}-${reply.right}`;
+          refusals.delete(key);
+          refusals.set(key, reply.refusal);
+          if (refusals.size > 128) refusals.delete(refusals.keys().next().value!);
+        }
         sewing = null;
         // This tab's engine refused the pose the precomputed opening shows: take that jacket off the form too.
         if (opening && same([opening.left, opening.right], [reply.left, reply.right])) {
@@ -403,10 +417,13 @@ export default function PoseScene({ onStatus, command }: {
           Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
           if (garment) garment.mesh.visible = false;
         }
-        Object.assign(status, { phase: "ready", message: `The solver refused to sew the jacket on in this pose: ${reply.message}` });
+        Object.assign(status, { phase: "ready", sewingSince: undefined, message: reply.reused
+          ? `The solver already refused this pose with these exact inputs; the recorded result was reused without repeating the solve: ${reply.message}`
+          : `The solver refused to sew the jacket on in this pose: ${reply.message}` });
         publish();
       } else if (reply.type === "sewn") {
         if (!same([reply.left, reply.right], sewing)) return;
+        refusals.delete(`${reply.left}-${reply.right}`);
         sewing = null;
         dress(reply as Sewn);
       } else if (reply.type === "moved") {
@@ -534,12 +551,12 @@ export default function PoseScene({ onStatus, command }: {
       paint();
     }
 
-    // A pose the same solver refused when it was precomputed: say so at once instead of after a sew that can run
-    // for minutes. This tab still sews it and reports its own outcome; choosing another pose drops that sew.
+    // A prior refusal is a hint until the worker checks every source hash. Old records without hashes
+    // never prevent a fresh solve; choosing another pose cancels the check or the running solver.
     function noteRefusal(next: Refusal) {
       if (!same(sewing, [next.left, next.right]) || status.message) return;
-      refusalNote = `The same solver refused this pose when it was precomputed (${next.refused}). This tab is ` +
-        "sewing it too and will report its own result; choose another pose to stop.";
+      refusalNote = `A previous sew refused this pose when it was precomputed (${next.refused}). This tab reuses ` +
+        "that result only if the solver and all inputs still match; otherwise it retries. Choose another pose to stop.";
       status.message = refusalNote;
       publish();
     }

@@ -16,7 +16,8 @@ const site = new URL("public/", here);
 const pkg = arg("--pkg") ? new URL(`file://${arg("--pkg").replace(/\/?$/, "/")}`) : new URL("workbench/pkg/", site);
 const wasm = await import(new URL("ftx_wasm.js", pkg).href);
 globalThis.ftxProgress = () => {};
-await wasm.default({ module_or_path: readFileSync(new URL("ftx_wasm_bg.wasm", pkg)) });
+const engine = readFileSync(new URL("ftx_wasm_bg.wasm", pkg));
+await wasm.default({ module_or_path: engine });
 
 const settings = JSON.parse(readFileSync(new URL("components/doll/pose-settings.json", here), "utf8"));
 const headerText = readFileSync(new URL("exhibits/pose/child-520.json", site), "utf8");
@@ -27,11 +28,18 @@ const angles = JSON.parse(headerText).arm_angles_deg;
 const dir = new URL("exhibits/pose/sewn/", site);
 mkdirSync(dir, { recursive: true });
 const stamp = wasm.wasm_interface_stamp();
+// Record the exact initialized engine and actual posed() arguments. Old stamp-only records remain
+// display hints; they cannot suppress a fresh solve. New refusals can be reused only for these bytes.
+const sha256 = value => createHash("sha256").update(value).digest("hex");
+const source_sha256 = {
+  wasm: sha256(engine), body_header: sha256(headerText), body_data: sha256(body),
+  pattern: sha256(pattern), fit: sha256(fit), settings: sha256(JSON.stringify(settings)),
+};
 
 const poses = angles.flatMap(l => angles.map(r => [l, r])).filter((_, i) => i % shards === shard);
 for (const [left, right] of poses) {
   const began = performance.now();
-  const out = { schema: "ftx-pose-sewn/1", wasm_interface_stamp: stamp, settings, left, right };
+  const out = { schema: "ftx-pose-sewn/1", wasm_interface_stamp: stamp, source_sha256, settings, left, right };
   try {
     const session = wasm.WebDrapeSession.posed(headerText, body, pattern, fit, JSON.stringify(settings), left, right);
     const cloth = session.cloth();
