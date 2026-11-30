@@ -1764,6 +1764,9 @@ impl Solver {
     /// steps, the first-order world-coordinate quantization scale `Σ c_m m ‖x − x̃‖ max(‖x‖, ‖x̃‖)`
     /// of the inertial term `½ c_m m ‖x − x̃‖²` (which dominates when a moving or translated garment
     /// sits far from the origin relative to `‖x − x̃‖`).
+    /// Paired membrane histories also retain their separate element gradient-coordinate scales:
+    /// small Green/elastic strains can lose precision before their nonzero stresses cancel at
+    /// shared vertices. The assembled residual and stored energy alone miss that evaluation scale.
     fn energy_roundoff_scale(
         &self,
         x: &[Vec3],
@@ -1788,6 +1791,36 @@ impl Solver {
             }
             if inertia_coord.is_finite() {
                 scale = scale.max(inertia_coord);
+            }
+        }
+        if let StepContext::ImplicitEuler { h, .. } = ctx
+            && let (Some(plastic), Some(maxwell)) = (&self.membrane_plasticity, &self.relaxation)
+        {
+            for pose in [x, trial] {
+                let mut membrane_coord = 0.0;
+                for (i, element) in self.model.membranes.iter().enumerate() {
+                    if !plastic.has(i) || !maxwell.has(i) {
+                        continue;
+                    }
+                    // Keep branch and element contributions separate before taking absolutes;
+                    // their physical force cancellation is not cancellation of evaluation error.
+                    for local in [
+                        plastic.local(i, pose, true),
+                        maxwell.local(i, pose, Some(h)),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        for (component, gradient) in local.grad.into_iter().enumerate() {
+                            membrane_coord += gradient.abs()
+                                * pose[element.v[component / 3]][component % 3].abs();
+                        }
+                    }
+                }
+                if !membrane_coord.is_finite() {
+                    return f64::INFINITY;
+                }
+                scale = scale.max(membrane_coord);
             }
         }
         scale

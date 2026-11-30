@@ -2827,6 +2827,61 @@ mod tests {
     }
 
     #[test]
+    fn parallel_calibration_resolves_small_history_steps_without_relaxing_tolerances() {
+        let mut input = parallel_input();
+        input.controls.velocity_tolerance_m_s = 1e-9;
+        let law = input.material.membrane_relaxation.as_mut().unwrap();
+        law.branches[0].stiffness_ratio.value = 0.6000000000000001;
+        law.branches[0].relaxation_time.value = 0.175;
+        let experiment = input
+            .experiments
+            .iter()
+            .find(|experiment| experiment.id == "fit-bidirectional-torsion")
+            .unwrap();
+        let report = cylinder::evaluate(&cylinder::Request {
+            schema: cylinder::REQUEST_SCHEMA.into(),
+            geometry_output: cylinder::GeometryOutput::EveryStep,
+            material: Selection {
+                id: input.material.id.clone(),
+                record: Some(input.material.clone()),
+                allow_estimates: true,
+                ..Selection::default()
+            },
+            fixture: experiment.fixture.clone(),
+            loading: experiment.loading.clone(),
+            nominal_protocol: experiment.nominal_protocol.clone(),
+            controls: input.controls.clone(),
+        })
+        .unwrap();
+        // This exact search center previously stagnated at t=.38, h=.02: its full Newton
+        // correction reduced the residual from 5.79e-9 to 1.61e-14 N, but the apparent
+        // 7.59e-18 J energy rise exceeded the incomplete 1.83e-18 J cancellation allowance.
+        let critical = report
+            .states
+            .iter()
+            .find(|state| (state.time_s - 0.38).abs() < 1e-14)
+            .unwrap();
+        assert!((critical.time_step_s - 0.02).abs() < 1e-14);
+        assert!(report.states.iter().any(|state| {
+            state
+                .solve
+                .as_ref()
+                .is_some_and(|solve| solve.roundoff_steps > 0)
+        }));
+        for (step, state) in report.states.iter().enumerate().skip(1) {
+            let solve = state.solve.as_ref().unwrap();
+            assert!(solve.converged);
+            assert!(solve.last_step / state.time_step_s < input.controls.velocity_tolerance_m_s);
+            assert!(state.free_dynamic_residual_n <= input.controls.force_tolerance_n);
+            assert_eq!(state.relaxation.as_ref().unwrap()["accepted_steps"], step);
+            assert_eq!(
+                state.membrane_plasticity.as_ref().unwrap()["accepted_steps"],
+                step
+            );
+        }
+    }
+
+    #[test]
     fn parallel_calibration_identifies_recovery_time_without_refitting_permanent_set() {
         let mut input = parallel_input();
         input.targets.remove(0);

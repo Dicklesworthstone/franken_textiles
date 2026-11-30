@@ -658,7 +658,7 @@
     "max_step_s": 0.025,
     "max_steps": 128,
     "force_tolerance_n": 0.000001,
-    "velocity_tolerance_m_s": 1e-8
+    "velocity_tolerance_m_s": 1e-9
   },
   "policy": {
     "max_rms_scaled": 0.2,
