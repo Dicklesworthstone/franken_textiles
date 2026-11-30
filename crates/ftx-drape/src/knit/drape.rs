@@ -565,14 +565,16 @@ fn relax_shaped_tube_isometric(
     let mut rhs = vec![[0.0_f64; 3]; n];
     let mut prev_pos = local_pos.to_vec();
     let mut next_pos = vec![[0.0_f64; 3]; n];
+    let mut accel_pos = vec![[0.0_f64; 3]; n];
     let mut x = vec![0.0_f64; n];
     let mut r = vec![0.0_f64; n];
     let mut z = vec![0.0_f64; n];
     let mut p_cg = vec![0.0_f64; n];
     let mut ap = vec![0.0_f64; n];
     let mut omega = 1.0_f64;
+    let mut cheby_step = 0_usize;
 
-    for iter in 0..OUTER_ITERS {
+    for _ in 0..OUTER_ITERS {
         for i in 0..n {
             rhs[i] = [
                 REG * local_pos[i][0],
@@ -709,9 +711,17 @@ fn relax_shaped_tube_isometric(
 
         // Chebyshev semi-iterative acceleration (Wang 2015) after 3 warmup PD iterations so
         // adult-scale shaped tubes (3,000+ vertices) converge cleanly inside the jamming hull.
-        if iter < 3 {
+        let unaccel_finite = next_pos
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite());
+        if !unaccel_finite {
             omega = 1.0;
-        } else if iter == 3 {
+            cheby_step = 0;
+            continue;
+        }
+        if cheby_step < 3 {
+            omega = 1.0;
+        } else if cheby_step == 3 {
             omega = 2.0 / (2.0 - CHEBY_RHO * CHEBY_RHO);
         } else {
             omega = 4.0 / (4.0 - CHEBY_RHO * CHEBY_RHO * omega);
@@ -724,13 +734,19 @@ fn relax_shaped_tube_isometric(
                     if !v.is_finite() {
                         all_finite = false;
                     }
-                    next_pos[i][d] = v;
+                    accel_pos[i][d] = v;
                 }
             }
-            if !all_finite {
+            if all_finite {
+                next_pos.copy_from_slice(&accel_pos);
+                cheby_step += 1;
+            } else {
+                // Keep the unaccelerated PD iterate in `next_pos` and restart Chebyshev warmup.
                 omega = 1.0;
-                next_pos.copy_from_slice(local_pos);
+                cheby_step = 0;
             }
+        } else {
+            cheby_step += 1;
         }
         prev_pos.copy_from_slice(local_pos);
         local_pos.copy_from_slice(&next_pos);
