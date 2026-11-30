@@ -2085,12 +2085,15 @@ runDyeBtn.addEventListener("click", () => {
 });
 
 clearDyePatternHandoffBtn.addEventListener("click", () => {
+  const clearedSource = handedOffDyePattern?.source_section
+    ? `${handedOffDyePattern.source_section} knit pattern`
+    : "knit pattern";
   clearDyePatternHandoff();
   invalidateDye();
   selectDyeMode();
   clearError();
   statusEl.textContent = engineReady
-    ? "Cleared Section 5 knit pattern handoff. Choose a local Knit Pattern JSON file or use the grid dimensions."
+    ? `Cleared ${clearedSource} handoff. Choose a local Knit Pattern JSON file or use the grid dimensions.`
     : "Waiting for the local engine…";
 });
 

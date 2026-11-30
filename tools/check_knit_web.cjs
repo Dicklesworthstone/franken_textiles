@@ -2067,6 +2067,14 @@ assert.equal(s4DyeReq.payload.pattern_json, shapedPatternFromS4);
 assert.equal(s4DyeReq.payload.is_circular, false);
 assert.equal("drape_receipt_json" in s4DyeReq.payload, false);
 
+// Clearing a Section 4 -> Section 6 handoff reports Section 4 accurately, then re-handoff for cascading test.
+elMap.clearDyePatternHandoff.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, true);
+assert.match(elMap.knitStatus.textContent, /Cleared Section 4 knit pattern handoff/);
+elMap.useExportedForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.equal(elMap.dyeMode.value, "auto");
+
 // Editing Section 8 cascades through Section 4 -> Section 5 & Section 6, withdrawing all dependent handoffs.
 elMap.shellTorsoEase.value = "14";
 elMap.shellTorsoEase.handlers.input();
