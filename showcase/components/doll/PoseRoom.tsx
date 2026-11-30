@@ -21,7 +21,9 @@ const presets: [string, number, number][] = [
 function phaseLine(status: PoseStatus, elapsed: number) {
   switch (status.phase) {
     case "loading": return "Loading the form";
-    case "sewing": return `Sewing the jacket on in this pose · ${elapsed.toFixed(0)} s`;
+    case "sewing": return status.precomputed
+      ? `Shown from a precomputed sew; this tab is sewing its own so you can pose it · ${elapsed.toFixed(0)} s`
+      : `Sewing the jacket on in this pose · ${elapsed.toFixed(0)} s`;
     case "moving": return `Moving the arm under the jacket · ${elapsed.toFixed(0)} s`;
     case "replay": return "Replaying what the solver did";
     case "failed": return "The solver could not start";
@@ -59,7 +61,8 @@ export default function PoseRoom() {
           <p className="pose-lead">Drag an arm to where you want it. When you let go, the project&rsquo;s own cloth
             solver, running in this tab, lays the five pieces of the bolero round the form in that pose, sews the
             seams and lets the jacket hang. Nudge an arm by a few degrees instead and the solver carries the sewn
-            jacket along with it. Nothing is recorded in advance.</p>
+            jacket along with it. Only the opening pose is shown first from the same solver&rsquo;s precomputed sew,
+            while this tab sews its own; every pose you set is solved here.</p>
         </header>
 
         <div className="pose-bench">
@@ -100,7 +103,9 @@ export default function PoseRoom() {
             {status.message && status.phase !== "failed" && <p className="pose-refused" role="alert">{status.message}</p>}
 
             <dl className="pose-readout">
-              <div><dt>Last sewn</dt><dd>{status.sewSeconds === undefined ? "…" :
+              <div><dt>Last sewn</dt><dd>{status.precomputed
+                ? `${status.clothVertices?.toLocaleString("en-GB")} cloth points, precomputed by this solver; this tab is sewing its own before you can pose`
+                : status.sewSeconds === undefined ? "…" :
                 `${status.clothVertices?.toLocaleString("en-GB")} cloth points, sewn and hung in ${status.sewSeconds.toFixed(1)} s in this tab`}</dd></div>
               {status.moveSeconds !== undefined && <div><dt>Last move</dt><dd>
                 {`${status.moveSubsteps} checked steps, solved in ${status.moveSeconds.toFixed(1)} s in this tab`}</dd></div>}

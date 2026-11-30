@@ -110,8 +110,8 @@ export default function Home() {
         <h2 id="pose-title">Move an arm. The jacket is sewn on again.</h2>
         <p>In the posing room the form&rsquo;s arms move like a doll&rsquo;s. Drag one and let go: the project&rsquo;s
           cloth solver, compiled to WebAssembly and running in your tab, lays the bolero&rsquo;s five flat pieces round
-          the form in the new pose, sews the seams and lets the jacket hang. Nothing is recorded in advance, and the
-          solver&rsquo;s own warnings are shown with every drape.</p>
+          the form in the new pose, sews the seams and lets the jacket hang. Every pose you set is solved there, and
+          the solver&rsquo;s own warnings are shown with every drape.</p>
         <a className="hm-link" href="/studies/pose/">Open the posing room <Arrow/></a>
       </div>
       {/* Both pictures are the posing room's own canvas in headless Chromium: after its first drape, then after

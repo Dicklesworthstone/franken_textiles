@@ -7,12 +7,14 @@ import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atel
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
 import { fabrics } from "../atelier3d/weave";
+import SETTINGS from "./pose-settings.json";
 
 // The posing room. The visitor poses a baked synthetic form by dragging its arms; the page moves the form
 // itself, from the same baked arm samples the solver uses. When the pose is set, a worker
 // (public/labs/pose-worker.mjs) sews and drapes the bolero onto the form in that pose with the production
 // cloth solver compiled to WebAssembly, and the page replays what the solver did, from the flat pieces to
-// the hung jacket. Nothing shown on the cloth is animated by hand.
+// the hung jacket. Nothing shown on the cloth is animated by hand. The opening pose alone is first shown from
+// the same sew precomputed with the staged engine (OPENING), until this tab's own sew of it lands.
 
 export type PoseStatus = {
   phase: "loading" | "sewing" | "moving" | "replay" | "ready" | "failed";
@@ -24,6 +26,8 @@ export type PoseStatus = {
   shown: [number, number];
   /** The pose the jacket on show was sewn in. */
   sewn?: [number, number];
+  /** The jacket on show is the precomputed opening sew (same engine and settings); this tab's own is running. */
+  precomputed?: boolean;
   /** How long the last sew took in this tab (s). */
   sewSeconds?: number;
   /** How long the last move under the sewn jacket took in this tab (s), and its accepted substeps. */
@@ -75,8 +79,11 @@ const FIT = "/exhibits/poses/fit-spec.json";
 // average (0.05-1.23 mm without the setting): within the default's own spread, though on a move where no
 // fold flips it was up to 0.2 mm further on average (1.1 mm further at the 95th percentile). The bolero's
 // folds can settle either way, 12-18 mm apart at a few vertices, with or without it.
-const SETTINGS = { spacing_mm: 16, sew_steps: 12, drape_steps: 36, max_settle_steps: 48, time_subdivision: true, self_contact_mm: 0,
-  motion_carry_mm: 20, motion_step_s: 0.05, motion_intermediate_tol_m_s: 5e-3 };
+// They live in pose-settings.json, which scripts/bake-pose-opening.mjs also reads.
+// The opening sew (both arms at the base angle), precomputed by scripts/bake-pose-opening.mjs with the staged
+// engine and these settings: <OPENING>-<l>-<r>.json (summary, counts, settings) and .bin.gz (cloth, flat, frames,
+// triangles as the worker posts them).
+const OPENING = "/exhibits/pose/opening";
 // A change of pose up to 10° (the arm is sampled every 10-15°) moves the arm under the sewn jacket with the
 // solver's checked moving-body step; a larger one sews the jacket on again in the nearest sampled pose (timed in
 // Node on one thread, 2026-11-25: a 5° move at 20°/s 4.4-5.3 s; a 10° move 14.7 s; a fresh sew about 16 s).
@@ -97,6 +104,31 @@ function toThree(source: ArrayLike<number>, target: Float32Array = new Float32Ar
 }
 
 /** The baked form (ftx-posable-body/1) as the page needs it: the displayed surface and each arm's samples. */
+// Settings compared key by key, whatever order the JSON lists them in.
+const canonical = (o: Record<string, unknown>) => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
+
+// The precomputed opening sew for both arms at `base`, or null when it is missing, made for another pose or other
+// settings, or malformed: the page then simply waits for this tab's sew, as it always did.
+async function readOpening(base: number): Promise<Sewn | null> {
+  try {
+    const stem = `${OPENING}-${base}-${base}`;
+    const [head, packed] = await Promise.all([
+      fetch(stem + ".json").then(r => (r.ok ? r.json() : null)),
+      fetch(stem + ".bin.gz").then(r => (r.ok && r.body ? r.body : null)),
+    ]);
+    if (!head || !packed || head.left !== base || head.right !== base || canonical(head.settings) !== canonical(SETTINGS)) return null;
+    const bytes = await new Response(packed.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+    const { cloth, flat, frames, triangles } = head.counts as Record<string, number>;
+    if ((cloth + flat + frames + triangles) * 4 !== bytes.byteLength || cloth !== head.summary.cloth_vertices * 3) return null;
+    let at = 0;
+    const take = (n: number) => { const a = new Float32Array(bytes, at, n); at += n * 4; return a; };
+    const out = { cloth: take(cloth), flat: take(flat), frames: take(frames) };
+    return { left: base, right: base, seconds: 0, summary: head.summary, ...out, triangles: new Uint32Array(bytes, at, triangles) };
+  } catch {
+    return null;
+  }
+}
+
 async function readForm(): Promise<Form> {
   const [header, packed] = await Promise.all([
     fetch(BODY + ".json").then(r => { if (!r.ok) throw Error("Could not load the form"); return r.json(); }),
@@ -213,6 +245,8 @@ export default function PoseScene({ onStatus, command }: {
     let armOf = Uint8Array.from([]);
     let garment: ReturnType<typeof dressCloth> | null = null;
     let sewn: Sewn | null = null;
+    // The precomputed opening sew while it stands in for this tab's own (see dressOpening); then null.
+    let opening: Sewn | null = null;
     let replay: { began: number } | null = null;
     let worker: Worker | null = null, sewing: [number, number] | null = null;
     // A move under the sewn jacket: asked of the worker (`moving`), then played back (`carry`). `clothNow` is
@@ -312,6 +346,14 @@ export default function PoseScene({ onStatus, command }: {
       } else if (reply.type === "failed") {
         if (!same([reply.left, reply.right], sewing)) return;
         sewing = null;
+        // This tab's engine refused the pose the precomputed opening shows: take that jacket off the form too.
+        if (opening && same([opening.left, opening.right], [reply.left, reply.right])) {
+          opening = null;
+          sewn = null;
+          replay = null;
+          Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
+          if (garment) garment.mesh.visible = false;
+        }
         Object.assign(status, { phase: "ready", message: `The solver refused to sew the jacket on in this pose: ${reply.message}` });
         publish();
       } else if (reply.type === "sewn") {
@@ -343,34 +385,76 @@ export default function PoseScene({ onStatus, command }: {
       }
     }
 
+    // The garment mesh for a sew (made again only when the cloth's vertex count changes).
+    function wear(next: Sewn) {
+      const n = next.summary.cloth_vertices;
+      if (garment && sewn && sewn.summary.cloth_vertices === n) return garment;
+      if (garment) { scene.remove(garment.mesh); garment.dispose(); }
+      garment = dressCloth({
+        vertices: n, triangles: next.triangles,
+        seams: next.summary.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
+        panels: Object.fromEntries(next.summary.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
+      }, Float32Array.from(next.flat, v => v / 1000), fabrics.greenWool, { sewn: toThree(next.cloth), edge: "braid" });
+      garment.tintAmount.value = 0;
+      scene.add(garment.mesh);
+      return garment;
+    }
+
     function dress(next: Sewn) {
       const n = next.summary.cloth_vertices;
-      if (!garment || !sewn || sewn.summary.cloth_vertices !== n) {
-        if (garment) { scene.remove(garment.mesh); garment.dispose(); }
-        garment = dressCloth({
-          vertices: n, triangles: next.triangles,
-          seams: next.summary.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
-          panels: Object.fromEntries(next.summary.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
-        }, Float32Array.from(next.flat, v => v / 1000), fabrics.greenWool, { sewn: toThree(next.cloth), edge: "braid" });
-        garment.tintAmount.value = 0;
-        scene.add(garment.mesh);
+      // The precomputed opening on show is this very sew when the pose and every cloth coordinate agree: its
+      // replay (running or done) stands, and this tab's sew only unlocks posing. Otherwise it is replaced.
+      const shown = opening;
+      opening = null;
+      const samePose = !!shown && same([shown.left, shown.right], [next.left, next.right]);
+      const equal = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.prototype.every.call(a, (v: number, i: number) => v === b[i]);
+      const matched = samePose && equal(shown!.cloth, next.cloth) && equal(shown!.triangles, next.triangles);
+      if (samePose && !matched) {
+        console.warn("The posing room's precomputed opening differs from this engine's sew: run scripts/bake-pose-opening.mjs.");
       }
+      // A garment made from an opening that is not this sew carries that package's topology: make it again.
+      if (shown && !matched) sewn = null;
+      const worn = wear(next);
       sewn = next;
       clothNow = next.cloth;
       Object.assign(status, {
         sewn: [next.left, next.right], sewSeconds: next.seconds, clothVertices: n, sewingSince: undefined,
-        flags: next.summary.report?.gating ?? [],
+        flags: next.summary.report?.gating ?? [], precomputed: undefined,
       });
       // An arm still held away when the sew lands: the jacket stays off the form (as in setBody) until the arm
       // is back in the sewn pose; letting go elsewhere moves it there or sews it on again (`up`).
-      garment.mesh.visible = same(status.shown, status.sewn ?? null);
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      worn.mesh.visible = same(status.shown, status.sewn ?? null);
+      if (matched) {
+        if (!replay) worn.update(toThree(next.cloth));
+        status.phase = replay ? "replay" : "ready";
+      } else if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
         replay = { began: -1 };
         status.phase = "replay";
       } else {
-        garment.update(toThree(next.cloth));
+        worn.update(toThree(next.cloth));
         status.phase = "ready";
       }
+      publish();
+      paint();
+    }
+
+    // The opening sew, precomputed with the staged engine and these settings, stands in while this tab sews the
+    // same pose: the form is dressed and the fold-up plays at once, instead of a bare form until the sew lands.
+    // It is used only while that very sew runs, nothing has landed and the arms have not moved. Nothing can be
+    // moved before this tab's sew lands (`clothNow` stays null, so `canMove` and `sew`'s no-op both refuse),
+    // and `dress` keeps it only if every coordinate agrees.
+    function dressOpening(next: Sewn) {
+      if (sewn || !same(sewing, [next.left, next.right]) || !same(status.shown, [next.left, next.right])) return;
+      const worn = wear(next);
+      opening = next;
+      sewn = next;
+      Object.assign(status, {
+        sewn: [next.left, next.right], clothVertices: next.summary.cloth_vertices, precomputed: true,
+        flags: next.summary.report?.gating ?? [],
+      });
+      worn.mesh.visible = true;
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) replay = { began: -1 };
+      else worn.update(toThree(next.cloth));
       publish();
       paint();
     }
@@ -442,6 +526,7 @@ export default function PoseScene({ onStatus, command }: {
       look.setHome();
       studio.frame(new THREE.Vector3(centre.x, (box.max.y + floorY) / 2, centre.z), Math.max(0.5, (box.max.y - floorY) * 0.7));
       sew([f.baseDeg, f.baseDeg]);
+      readOpening(f.baseDeg).then(pkg => { if (alive && pkg) dressOpening(pkg); });
     }).catch(error => {
       Object.assign(status, { phase: "failed", message: String(error?.message ?? error) });
       publish();

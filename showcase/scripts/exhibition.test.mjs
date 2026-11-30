@@ -789,7 +789,7 @@ test("selecting the accepted pose finishes sew and move replays without losing t
     const updates = [], published = [];
     const sandbox = {
       Float32Array, worker, sewing: null, moving: null,
-      same: (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1],
+      same: (a, b) => !!a && !!b && String(a) === String(b),
       status: { phase: "replay", shown: [40, 35], sewn: pose },
       clothNow: kind === "move" ? start : final,
       replay: kind === "sew" ? { began: 1 } : null,
@@ -815,15 +815,107 @@ test("a sew that lands while an arm is held elsewhere keeps the jacket off the f
   for (const [shown, visible] of [[[50, 35], false], [[35, 35], true]]) {
     const garment = { mesh: { visible: true }, update: () => {} };
     const sandbox = {
-      Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null,
+      Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null, opening: null,
       status: { phase: "sewing", shown, sewn: [45, 45] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {},
     };
-    await posingRoomFunctions(["dress"], sandbox);
+    await posingRoomFunctions(["dress", "wear"], sandbox);
     sandbox.dress({ left: 35, right: 35, seconds: 1, cloth: new Float32Array(3), summary: { cloth_vertices: 1 } });
     assert.equal(garment.mesh.visible, visible, `arm shown at ${shown}, sewn at 35, 35`);
     assert.deepEqual(Array.from(sandbox.status.sewn), [35, 35]);
     assert.equal(sandbox.status.phase, "replay");
   }
+});
+
+test("the precomputed opening stands in until this tab's sew lands, and only an identical sew keeps it", async () => {
+  const pkg = (cloth, triangles = [0, 1, 2]) => ({
+    left: 35, right: 35, seconds: 0, cloth: new Float32Array(cloth), triangles: new Uint32Array(triangles),
+    flat: new Float32Array(3), frames: new Float32Array(6), summary: { cloth_vertices: 1, seams: [], pieces: [], report: { gating: [] } },
+  });
+  const setup = async () => {
+    const made = [], warnings = [], updates = [];
+    const sandbox = {
+      Float32Array, Uint32Array, garment: null, sewn: null, clothNow: null, replay: null, opening: null, sewing: [35, 35],
+      status: { phase: "sewing", shown: [35, 35] },
+      same: (a, b) => !!a && !!b && String(a) === String(b),
+      matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {}, toThree: x => x,
+      fabrics: { greenWool: {} }, scene: { add() {}, remove() {} },
+      dressCloth: () => { const g = { mesh: { visible: false }, tintAmount: {}, dispose() {}, update: x => updates.push(Array.from(x)) }; made.push(g); return g; },
+      console: { warn: message => warnings.push(message) },
+    };
+    await posingRoomFunctions(["dress", "wear", "dressOpening"], sandbox);
+    return { sandbox, made, warnings, updates };
+  };
+
+  // Shown at once while the same pose sews; nothing can move yet (clothNow stays null), the readout says so.
+  {
+    const { sandbox, made } = await setup();
+    sandbox.dressOpening(pkg([1, 2, 3]));
+    assert.equal(made.length, 1);
+    assert.equal(sandbox.garment.mesh.visible, true);
+    assert.equal(sandbox.status.phase, "sewing");
+    assert.equal(sandbox.status.precomputed, true);
+    assert.deepEqual(Array.from(sandbox.status.sewn), [35, 35]);
+    assert.equal(sandbox.clothNow, null);
+    assert.ok(sandbox.replay, "the fold-up plays at once");
+
+    // This tab's identical sew lands while that replay runs: the replay stands, no second one, posing unlocks after it.
+    const running = sandbox.replay;
+    sandbox.dress(pkg([1, 2, 3]));
+    assert.equal(sandbox.replay, running);
+    assert.equal(sandbox.status.phase, "replay");
+    assert.equal(sandbox.status.precomputed, undefined);
+    assert.deepEqual(Array.from(sandbox.clothNow), [1, 2, 3]);
+    assert.equal(made.length, 1, "the same garment is kept");
+    assert.equal(sandbox.opening, null);
+  }
+  // The identical sew lands after the replay ended: ready at once, on this tab's cloth.
+  {
+    const { sandbox, updates } = await setup();
+    sandbox.dressOpening(pkg([1, 2, 3]));
+    sandbox.replay = null;
+    sandbox.dress(pkg([1, 2, 3]));
+    assert.equal(sandbox.status.phase, "ready");
+    assert.deepEqual(updates.at(-1), [1, 2, 3]);
+  }
+  // A sew that differs in one coordinate (or in topology) replaces it: warning, new garment, its own replay.
+  for (const [cloth, triangles] of [[[1, 2, 3.5], [0, 1, 2]], [[1, 2, 3], [0, 2, 1]]]) {
+    const { sandbox, made, warnings } = await setup();
+    sandbox.dressOpening(pkg([1, 2, 3]));
+    const running = sandbox.replay;
+    sandbox.dress(pkg(cloth, triangles));
+    assert.equal(warnings.length, 1);
+    assert.equal(made.length, 2);
+    assert.notEqual(sandbox.replay, running);
+    assert.equal(sandbox.status.phase, "replay");
+    assert.deepEqual(Array.from(sandbox.clothNow), cloth);
+  }
+  // Not used when another pose is being sewn, the arms have moved, or a sew has already landed.
+  for (const change of [s => { s.sewing = [45, 35]; }, s => { s.status.shown = [45, 35]; }, s => { s.sewn = pkg([9, 9, 9]); }]) {
+    const { sandbox, made } = await setup();
+    change(sandbox);
+    sandbox.dressOpening(pkg([1, 2, 3]));
+    assert.equal(made.length, 0);
+    assert.equal(sandbox.opening, null);
+    assert.equal(sandbox.status.precomputed, undefined);
+  }
+});
+
+test("the posing room's precomputed opening was made with the staged engine and the page's settings", async () => {
+  const site = new URL("../public/", import.meta.url);
+  const settings = JSON.parse(await readFile(new URL("../components/doll/pose-settings.json", import.meta.url), "utf8"));
+  const form = JSON.parse(await readFile(new URL("exhibits/pose/child-520.json", site), "utf8"));
+  const base = form.base_arm_deg;
+  const head = JSON.parse(await readFile(new URL(`exhibits/pose/opening-${base}-${base}.json`, site), "utf8"));
+  assert.deepEqual(head.settings, settings);
+  assert.equal(head.left, base);
+  assert.equal(head.right, base);
+  const engine = (await readFile(new URL("workbench/pkg/ftx_wasm_bg.wasm", site))).toString("latin1");
+  const stamps = [...new Set(engine.match(/ftx-wasm-interface\/[0-9.-]+/g))];
+  assert.deepEqual(stamps, [head.wasm_interface_stamp], "re-run scripts/bake-pose-opening.mjs after a restage");
+  const packed = gunzipSync(await readFile(new URL(`exhibits/pose/opening-${base}-${base}.bin.gz`, site)));
+  const { cloth, flat, frames, triangles } = head.counts;
+  assert.equal(packed.length, (cloth + flat + frames + triangles) * 4);
+  assert.equal(cloth, head.summary.cloth_vertices * 3);
 });
