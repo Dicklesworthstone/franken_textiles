@@ -118,7 +118,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-caps ul{margin:0;padding-left:1.1em;display:grid;gap:8px;font-size:13.5px;line-height:1.5;color:#3f4b50}
 
 /* 05 */
-.kn-pullover{display:grid;gap:16px}
+.kn-pullover{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .kn-pullover-board{padding:clamp(14px,2vw,24px);border-radius:10px;background:#f1ebdf}
 .kn-pullover-board canvas{display:block}
 .kn-seams{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:12px 0 0;padding:0}
@@ -158,14 +158,16 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-claims-grid p{margin:0;font-size:14px;line-height:1.55;color:#3f4b50}
 .kn-links{display:grid;gap:8px;margin-top:18px;font-size:15px}
 
+/* Single columns are minmax(0,1fr), never 1fr: a canvas keeps its drawn pixel width until it is redrawn, and a
+   1fr track would grow to fit it, so a phone turned from landscape to portrait would never shrink the stage. */
 @media(max-width:960px){
-  .kn-hero,.kn-shaper,.kn-machine,.kn-machines,.kn-dye,.kn-dye-read{grid-template-columns:1fr}
-  .kn-bed-read{grid-template-columns:1fr}
-  .kn-bed-controls{grid-template-columns:1fr;justify-items:stretch}
+  .kn-hero,.kn-shaper,.kn-machine,.kn-machines,.kn-dye,.kn-dye-read{grid-template-columns:minmax(0,1fr)}
+  .kn-bed-read{grid-template-columns:minmax(0,1fr)}
+  .kn-bed-controls{grid-template-columns:minmax(0,1fr);justify-items:stretch}
 }
 @media(max-width:560px){
-  .kn-dye-stage{grid-template-columns:1fr}
-  .kn-ayab{grid-template-columns:1fr}
-  .kn-hero-cap{grid-template-columns:1fr}
+  .kn-dye-stage{grid-template-columns:minmax(0,1fr)}
+  .kn-ayab{grid-template-columns:minmax(0,1fr)}
+  .kn-hero-cap{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.kn-engine::before{animation:none!important}}
