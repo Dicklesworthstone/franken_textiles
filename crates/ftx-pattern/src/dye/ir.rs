@@ -182,6 +182,15 @@ impl YarnDyeProgram {
                 "dye program requires non-empty name, yarn_id, and machine_sha256",
             ));
         }
+        if self.name.chars().any(char::is_control)
+            || self.yarn_id.chars().any(char::is_control)
+            || self.machine_sha256.chars().any(char::is_control)
+        {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "dye program name, yarn_id, and machine_sha256 cannot contain control characters or line breaks",
+            ));
+        }
         if self.wearer_age_class == WearerAgeClass::CalibrationSwatchOnly
             && !self.not_for_garment_wear
         {
@@ -350,5 +359,62 @@ impl YarnDyeProgram {
     /// Same as [`canonical_json_sha256`].
     pub fn canonical_sha256(&self) -> Result<String, Refusal> {
         canonical_json_sha256(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dye_program_validate_refuses_control_chars_in_identifiers() {
+        let base = YarnDyeProgram {
+            schema: DYE_PROGRAM_SCHEMA.to_string(),
+            name: "clean-swatch".to_string(),
+            run_id: 0,
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+            regime: DyeingRegime::Regime1AStripes,
+            machine_sha256: "a".repeat(64),
+            qualification_sha256: None,
+            startup_leader_m: 1.0,
+            shutdown_trailer_m: 0.5,
+            segments: vec![DyeSegment {
+                s_start_m: 0.0,
+                s_end_m: 1.0,
+                target_speed_m_s: 0.1,
+                doses: vec![0.2],
+                fiducial_mark: false,
+            }],
+            regime3_intake_timeline: None,
+            expected_delta_e00_p50: None,
+            expected_delta_e00_p95: None,
+            gamut_floor_delta_e00: None,
+            unreproducible_energy_fraction: None,
+            not_for_garment_wear: true,
+            metadata: BTreeMap::new(),
+        };
+        base.validate().unwrap();
+
+        let mut bad_name = base.clone();
+        bad_name.name = "swatch\nM104 S999".to_string();
+        assert_eq!(
+            bad_name.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut bad_yarn = base.clone();
+        bad_yarn.yarn_id = "cotton\r".to_string();
+        assert_eq!(
+            bad_yarn.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut bad_sha = base;
+        bad_sha.machine_sha256 = "abc\0def".to_string();
+        assert_eq!(
+            bad_sha.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
     }
 }

@@ -329,6 +329,12 @@ impl DyeMachineProfile {
                 "dye machine profile requires non-empty id and >= 1 primary channel",
             ));
         }
+        if self.id.chars().any(char::is_control) {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "dye machine profile id cannot contain control characters or line breaks",
+            ));
+        }
         for (name, v) in [
             ("bath_contact_length_m", self.bath_contact_length_m),
             ("oven_length_m", self.oven_length_m),
@@ -365,10 +371,10 @@ impl DyeMachineProfile {
         }
         let mut seen_primaries = std::collections::BTreeSet::new();
         for p in &self.primaries {
-            if p.id.trim().is_empty() {
+            if p.id.trim().is_empty() || p.id.chars().any(|c| c.is_control() || c == ',') {
                 return Err(Refusal::new(
                     RefusalCode::InvalidDocument,
-                    "dye primary requires a non-empty id",
+                    "dye primary requires a non-empty id without commas or control characters",
                 ));
             }
             if !seen_primaries.insert(p.id.as_str()) {
@@ -412,10 +418,10 @@ impl DyeMachineProfile {
             }
         }
         for pin in &self.guide_capstan_pins {
-            if pin.label.trim().is_empty() {
+            if pin.label.trim().is_empty() || pin.label.chars().any(char::is_control) {
                 return Err(Refusal::new(
                     RefusalCode::InvalidDocument,
-                    "capstan pin requires a non-empty label",
+                    "capstan pin requires a non-empty label without control characters",
                 ));
             }
             Refusal::finite("wrap_angle_rad", pin.wrap_angle_rad)?;
@@ -466,5 +472,41 @@ impl DyeMachineProfile {
     /// Same as [`canonical_json_sha256`].
     pub fn canonical_sha256(&self) -> Result<String, Refusal> {
         canonical_json_sha256(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn machine_profile_validate_refuses_control_chars_and_csv_commas_in_ids() {
+        let mut bad_id = DyeMachineProfile::benchtop_piezo_cmyk();
+        bad_id.id = "rig\nM104 S999".to_string();
+        assert_eq!(
+            bad_id.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut bad_primary_comma = DyeMachineProfile::benchtop_piezo_cmyk();
+        bad_primary_comma.primaries[0].id = "cyan,extra".to_string();
+        assert_eq!(
+            bad_primary_comma.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut bad_primary_ctrl = DyeMachineProfile::benchtop_piezo_cmyk();
+        bad_primary_ctrl.primaries[0].id = "cyan\r\n".to_string();
+        assert_eq!(
+            bad_primary_ctrl.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut bad_pin = DyeMachineProfile::benchtop_piezo_cmyk();
+        bad_pin.guide_capstan_pins[0].label = "pin\0bad".to_string();
+        assert_eq!(
+            bad_pin.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
     }
 }

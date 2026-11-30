@@ -789,10 +789,16 @@ pub fn verify_dye_export_readback(
     program: &YarnDyeProgram,
     machine: &DyeMachineProfile,
 ) -> Result<(), Refusal> {
-    if program.segments.is_empty() {
+    program.validate()?;
+    machine.validate()?;
+    if program
+        .segments
+        .iter()
+        .any(|seg| seg.doses.len() != machine.primaries.len())
+    {
         return Err(Refusal::new(
             RefusalCode::VerificationMismatch,
-            "dye read-back failed: program has no segments",
+            "dye read-back failed: segment dose channel count disagrees with machine primaries",
         ));
     }
     let req_fix_dwell = machine
@@ -950,10 +956,16 @@ pub fn verify_dye_export_readback(
     // 2. Parse and verify G-code ordering, monotonicity, dosing, feed/dwell, and end position
     let leader_mm = program.startup_leader_m * 1000.0;
     let first_seg = &program.segments[0];
+    let last_seg = program
+        .segments
+        .last()
+        .expect("validated non-empty segments");
+    let init_feed_mm_min = first_seg.target_speed_m_s * 60_000.0;
+    let last_feed_mm_min = last_seg.target_speed_m_s * 60_000.0;
     let has_pre_offset = first_seg.s_start_m > 1e-12;
     let seg_g1_start = 1 + usize::from(has_pre_offset);
     let expected_g1 = seg_g1_start + program.segments.len() + 1;
-    let last_end_m = program.segments.last().map_or(0.0, |s| s.s_end_m);
+    let last_end_m = last_seg.s_end_m;
     let expected_total_e_mm = leader_mm + last_end_m * 1000.0 + program.shutdown_trailer_m * 1000.0;
     let expected_fiducials = program
         .segments
@@ -1154,7 +1166,13 @@ pub fn verify_dye_export_readback(
                             format!("dye G-code line {line_no}: duplicate E parameter"),
                         ));
                     }
-                    e_val = rest.parse().ok();
+                    let parsed: f64 = rest.parse().map_err(|_| {
+                        Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!("dye G-code line {line_no}: malformed E token '{tok}'"),
+                        )
+                    })?;
+                    e_val = Some(parsed);
                 } else if let Some(rest) = tok.strip_prefix('F') {
                     if f_val.is_some() {
                         return Err(Refusal::new(
@@ -1162,7 +1180,13 @@ pub fn verify_dye_export_readback(
                             format!("dye G-code line {line_no}: duplicate F parameter"),
                         ));
                     }
-                    f_val = rest.parse().ok();
+                    let parsed: f64 = rest.parse().map_err(|_| {
+                        Refusal::new(
+                            RefusalCode::VerificationMismatch,
+                            format!("dye G-code line {line_no}: malformed F token '{tok}'"),
+                        )
+                    })?;
+                    f_val = Some(parsed);
                 } else {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
@@ -1204,7 +1228,10 @@ pub fn verify_dye_export_readback(
                 ));
             }
             if g1_count == 0 {
-                if !valves_off || (e_mm - leader_mm).abs() > 0.01 {
+                if !valves_off
+                    || (e_mm - leader_mm).abs() > 0.01
+                    || (feed - init_feed_mm_min).abs() > 0.5
+                {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
                         format!("dye G-code line {line_no}: startup leader move mismatch"),
@@ -1212,7 +1239,10 @@ pub fn verify_dye_export_readback(
                 }
             } else if has_pre_offset && g1_count == 1 {
                 let expected_pre = leader_mm + first_seg.s_start_m * 1000.0;
-                if !valves_off || (e_mm - expected_pre).abs() > 0.01 {
+                if !valves_off
+                    || (e_mm - expected_pre).abs() > 0.01
+                    || (feed - init_feed_mm_min).abs() > 0.5
+                {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
                         format!("dye G-code line {line_no}: undyed pre-offset move mismatch"),
@@ -1244,6 +1274,7 @@ pub fn verify_dye_export_readback(
                 if !valves_off
                     || pending_m400_for_seg.is_some()
                     || (e_mm - expected_total_e_mm).abs() > 0.01
+                    || (feed - last_feed_mm_min).abs() > 0.5
                 {
                     return Err(Refusal::new(
                         RefusalCode::VerificationMismatch,
@@ -2079,6 +2110,67 @@ mod tests {
             )
             .unwrap_err()
             .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 7. Malformed E/F tokens followed by a valid E/F on the same G1 line must fail read-back
+        //    instead of being silently overwritten by parse().ok().
+        let malformed_e = gcode.replacen("G1 E", "G1 Ebad E", 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &malformed_e, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+        let malformed_f = gcode.replacen(&orig_feed, &format!("Fbad {orig_feed}"), 1);
+        assert_eq!(
+            verify_dye_export_readback(csv, &malformed_f, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 8. In-envelope tampered startup-leader or shutdown-trailer feed must fail read-back.
+        let shifted_speed = if (seg0.target_speed_m_s - machine.min_line_speed_m_s).abs() > 0.01 {
+            machine.min_line_speed_m_s
+        } else {
+            machine.max_line_speed_m_s
+        };
+        let shifted_feed = format!("F{:.1}", shifted_speed * 60_000.0);
+        assert_ne!(shifted_feed, orig_feed);
+        let bad_leader_feed = gcode.replacen(
+            &format!("{orig_feed} ; sacrificial startup leader"),
+            &format!("{shifted_feed} ; sacrificial startup leader"),
+            1,
+        );
+        assert_eq!(
+            verify_dye_export_readback(csv, &bad_leader_feed, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+        let bad_trailer_feed = gcode.replacen(
+            &format!("{orig_feed} ; sacrificial shutdown trailer"),
+            &format!("{shifted_feed} ; sacrificial shutdown trailer"),
+            1,
+        );
+        assert_eq!(
+            verify_dye_export_readback(csv, &bad_trailer_feed, &kit.program, &machine)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 9. Mismatched program dose count vs machine primaries refuses VerificationMismatch cleanly
+        //    instead of panicking on out-of-bounds indexing inside verify_dye_export_readback.
+        let mut fewer_channels = kit.program.clone();
+        for seg in &mut fewer_channels.segments {
+            seg.doses.truncate(1);
+        }
+        assert_eq!(
+            verify_dye_export_readback(csv, gcode, &fewer_channels, &machine)
+                .unwrap_err()
+                .code,
             RefusalCode::VerificationMismatch
         );
     }
