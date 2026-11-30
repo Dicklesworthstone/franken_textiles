@@ -829,12 +829,15 @@ pub fn verify_knitout_program(
                         .max(estimated_courses.saturating_sub(source.last_active_course + 1));
                 }
                 if source.loops > 0 {
-                    // `split` actively knits new yarn through `from` on this pass, advancing the
-                    // stitch column into the roller; the transferred loop therefore enters `to`
-                    // at `estimated_courses` while preserving `tuck_depth` and never refreshing
-                    // any older held loop already sitting on `to`.
+                    // A single-loop `split` actively knits new yarn through `from` on this pass,
+                    // advancing that stitch column into the roller; the transferred loop therefore
+                    // enters `to` at `estimated_courses` without refreshing any older held loop
+                    // already sitting on `to`. Multi-loop tucked stacks retain their original
+                    // `last_active_course`, matching the independent Kniterate take-down replay.
                     let mut transferred = source;
-                    transferred.last_active_course = estimated_courses;
+                    if source.loops == 1 && source.tuck_depth == 0 {
+                        transferred.last_active_course = estimated_courses;
+                    }
                     let dst = hooks.entry((to.bed, to.index)).or_default();
                     merge_transferred_hooks(dst, &transferred, *to, profile, step)?;
                     max_loops_on_hook = max_loops_on_hook.max(dst.loops);
@@ -2226,12 +2229,45 @@ mod tests {
                 to: Needle::new(Bed::Back, 10),
                 carriers: c1.clone(),
             },
-            KnitoutOp::Out { carriers: c1 },
+            KnitoutOp::Out {
+                carriers: c1.clone(),
+            },
         ];
         let stale_dst_err =
             verify_knitout_program(&minimal_program(&tight, stale_dst_ops), &tight, &adult_ctx)
                 .unwrap_err();
         assert_eq!(stale_dst_err.code, RefusalCode::MaterialProcessHazard);
         assert!(stale_dst_err.message.contains("roller imbalance"));
+
+        // 4. Splitting a multi-loop tucked stack must retain the older held course age rather than
+        //    refreshing it to the split pass (matching Kniterate take-down replay).
+        let multi_loop_split_ops = vec![
+            KnitoutOp::In {
+                carriers: c1.clone(),
+            },
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            KnitoutOp::Tuck {
+                dir: CourseDir::Minus,
+                needle: Needle::new(Bed::Front, 10),
+                carriers: c1.clone(),
+            },
+            KnitoutOp::Split {
+                dir: CourseDir::Plus,
+                from: Needle::new(Bed::Front, 10),
+                to: Needle::new(Bed::Back, 10),
+                carriers: c1.clone(),
+            },
+            knit_at(CourseDir::Minus, Bed::Front, 10),
+            knit_at(CourseDir::Plus, Bed::Front, 10),
+            KnitoutOp::Out { carriers: c1 },
+        ];
+        let multi_loop_err = verify_knitout_program(
+            &minimal_program(&tight, multi_loop_split_ops),
+            &tight,
+            &adult_ctx,
+        )
+        .unwrap_err();
+        assert_eq!(multi_loop_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(multi_loop_err.message.contains("roller imbalance"));
     }
 }
