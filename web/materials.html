@@ -640,7 +640,10 @@ uses <code>ceil_operation_feed_milliseconds/1</code> and keeps each operation's 
 the operator's attendance, calendars and any shared fixture pools. Completion, setup and handling remain separate.
 Use <code>ftx-sewing-selection/9</code> with <code>objective: "minimize_parallel_feed_milliseconds"</code>
 to compare qualified recipes using the same allocation objective. The result shows the selected feed, its independent
-lower bound and proof separately from makespan. A completed search over retained operation orders alone does not prove a global minimum.</p>
+lower bound and proof separately from makespan. A completed search over retained operation orders alone does not prove a global minimum.
+Use <code>ftx-sewing-selection/10</code> (or <code>ftx-sewing-selection/6</code> with authored route alternatives) and
+<code>objective: "minimize_maximum_tardiness_milliseconds"</code> to compare qualified recipes and routes by worst garment
+delivery delay beyond authored <code>copy_windows</code> due times while keeping arrivals, hard completion caps, and batch makespan separate.</p>
 <p class="note">To minimize a complete thread purchase with one operator tending several configured cells, use
 <code>objective: "minimize_thread_observed_order_cost"</code>, a bounded <code>thread_order_search</code>,
 the qualified <code>shared_operator</code> policy and complete <code>consumables.purchasing</code> inputs.

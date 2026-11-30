@@ -2913,6 +2913,43 @@ function sewingSelection(parent, alternatives) {
         "is proved; unresolved trials prevent proof across all declared recipes and allocations.";
       parent.append(scope);
     }
+    const tardinessSearches = alternatives.filter(row => {
+      const result = available(row.sewing_selection);
+      return result?.request?.objective === "minimize_maximum_tardiness_milliseconds" ||
+        result?.schema === "ftx-sewing-selection-report/10" ||
+        result?.selected_maximum_tardiness_milliseconds != null;
+    });
+    if (tardinessSearches.length) {
+      const milliseconds = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : "Unknown";
+      const selected = table(parent, "Maximum delivery tardiness recipe search",
+        ["Alternative", "Selected maximum tardiness (ms)", "Listed delivery optimum proved", "Unresolved trials"]);
+      const trials = table(parent, "Maximum delivery tardiness by recipe and route",
+        ["Alternative", "Route and recipes", "Maximum tardiness (ms)", "Raw feed work (s)",
+          "Delivery optimum proved", "Availability", "Reason"]);
+      for (const row of tardinessSearches) {
+        const result = available(row.sewing_selection);
+        cells(selected, [row.key, milliseconds(result.selected_maximum_tardiness_milliseconds),
+          String(result.optimality_proven), metric(result.unresolved_trials)]);
+        for (const trial of result.trials || []) {
+          const recipes = Object.entries(trial.choices || {})
+            .map(([operation, recipe]) => operation + ": " + recipe).join("; ") || "Original recipes";
+          cells(trials, [row.key, [trial.route_choice, recipes].filter(Boolean).join("; "),
+            milliseconds(trial.maximum_tardiness_milliseconds), metric(trial.feed_seconds),
+            trial.tardiness_optimality_proven == null ? "Unknown" : String(trial.tardiness_optimality_proven),
+            trial.refusal ? "Plan refused" : trial.objective_unavailable || trial.maximum_tardiness_milliseconds == null ?
+              "Unresolved" : trial.completion_deadline?.status === "excluded" ? "Misses deadline (proved)" :
+              trial.completion_deadline?.status === "unresolved" ? "Deadline unresolved" : "Complete candidate",
+            trial.refusal?.message || trial.objective_unavailable?.message ||
+              trial.completion_deadline?.reason || "Inspect retained copy delivery timing"]);
+        }
+      }
+      const scope = document.createElement("p");
+      scope.textContent = "This objective minimizes the worst positive delay beyond authored garment due times at complete final unloading, " +
+        "preserving the same source-qualified copy arrivals and windows across every candidate. Early deliveries score zero. " +
+        "Batch makespan and raw feed seconds remain separate quantities. A retained candidate can be usable before the minimum tardiness " +
+        "is proved; unresolved trials prevent proof across all declared recipes and routes.";
+      parent.append(scope);
+    }
     const deadlineSearches = alternatives.filter(row => {
       const result = available(row.sewing_selection);
       return result?.request?.completion_deadline_milliseconds != null ||

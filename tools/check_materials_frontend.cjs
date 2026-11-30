@@ -711,6 +711,34 @@ test('direct routed and parallel feed selection preserve exact requests and inte
   }
 });
 
+test('direct delivery tardiness selection preserves exact requests and integer tardiness receipts', async () => {
+  const pattern=' {"original":-0.0}\n';
+  const options=' {"chosen":1.0,"seed":18446744073709551615}\n';
+  for(const schema of ['ftx-sewing-selection/10','ftx-sewing-selection/6']) for(const selected of [true,false]) {
+    const request=' {"schema":"'+schema+'","objective":"minimize_maximum_tardiness_milliseconds",'+
+      '"options":{"production":{"routing":{"objective":"minimize_maximum_tardiness",'+
+      '"copy_windows":{"copies":[{"copy":0,"available_at_milliseconds":0,"due_at_milliseconds":18446744073709551615}]}}}},'+
+      '"max_plan_evaluations":1.0}\r\n';
+    const selection={report:{schema:'ftx-sewing-selection-report/10',
+      selected_route:schema==='ftx-sewing-selection/6'&&selected?'<expedited>':null,
+      selected_maximum_tardiness_milliseconds:selected?9007199254740991:null,
+      trials:[{route_choice:schema==='ftx-sewing-selection/6'?'<expedited>':null,
+        maximum_tardiness_milliseconds:9007199254740991,tardiness_optimality_proven:false}]},
+      selected_options_json:selected?options:null};
+    const raw=JSON.stringify(selection),program=' {"schema":"ftx-sewing-program/1","stitches":[]}\n';
+    let calls=0;
+    const w=await workerModule({bindings:{default:()=>Promise.resolve(),
+      sew_select:(p,r)=>{assert.equal(p,pattern);assert.equal(r,request);return raw;},
+      sew_stitches:(p,o)=>{calls++;assert.equal(p,pattern);assert.equal(o,options);return program;}}});
+    const result=await w.send({type:'sew',request:8201,pattern,options:request,selectRecipes:true});
+    assert.equal(result.type,'result',result.message);assert.deepEqual(plain(result.result.selection),selection);
+    assert.equal(result.files.find(f=>f.name==='sewing-selection-request.json').text,request);
+    assert.equal(result.files.find(f=>f.name==='sewing-selection.json').text,raw);
+    assert.equal(calls,selected?1:0);
+    assert.equal(result.files.some(f=>f.name==='selected-sewing-options.json'),selected);
+  }
+});
+
 test('sewing preview worker preserves exact source bytes and dispatches the explicitly chosen operation and cell', async () => {
   const pattern=' {"source":-0.0,"seed":18446744073709551615}\n', options=' {"qualified":1.0,"label":"évidence"}\n';
   for(const cell of [undefined,'<specialist cell>']) {
@@ -12405,6 +12433,60 @@ test('routed feed recipe searches display exact scheduled work and separate boun
   p.e.studyRequest.handlers.change();
   assert.equal(section(p,'Fixed-pattern manufacturing alternatives').hidden,true);
   assert.equal(section(p,'Fresh drape and heat alternatives').hidden,true);
+});
+
+test('delivery tardiness recipe searches display exact delay and separate bounded proof in direct and study views', async () => {
+  const p=await pageModule();await p.load();scenarioInputs(p);
+  const exact=studyRow('exact delivery'),bounded=studyRow('bounded route'),missing=studyRow('unresolved');
+  exact.sewing_selection=outcome({schema:'ftx-sewing-selection-report/10',
+    request:{schema:'ftx-sewing-selection/10',objective:'minimize_maximum_tardiness_milliseconds'},
+    selected_choices:{join:'qualified'},selected_maximum_tardiness_milliseconds:9007199254740991,
+    search_complete:true,budget_exhausted:false,optimality_proven:true,unresolved_trials:0,
+    trials:[{choices:{join:'qualified'},feed_seconds:12.5,maximum_tardiness_milliseconds:9007199254740991,tardiness_optimality_proven:true}]});
+  bounded.sewing_selection=outcome({schema:'ftx-sewing-selection-report/10',
+    request:{schema:'ftx-sewing-selection/6',objective:'minimize_maximum_tardiness_milliseconds'},
+    selected_route:'<expedited>',selected_choices:{},selected_maximum_tardiness_milliseconds:4600,
+    search_complete:false,budget_exhausted:true,optimality_proven:false,unresolved_trials:1,
+    trials:[{route_choice:'<expedited>',choices:{},feed_seconds:8.25,maximum_tardiness_milliseconds:4600,tardiness_optimality_proven:false}]});
+  missing.sewing_selection=outcome({schema:'ftx-sewing-selection-report/10',
+    request:{schema:'ftx-sewing-selection/10',objective:'minimize_maximum_tardiness_milliseconds'},
+    selected_choices:null,selected_maximum_tardiness_milliseconds:null,
+    search_complete:true,budget_exhausted:false,optimality_proven:false,unresolved_trials:1,
+    trials:[{choices:{join:'missing'},feed_seconds:1.5,objective_unavailable:{message:'Missing <copy> window evidence'}},
+      {choices:{join:'refused'},refusal:{message:'Changed qualified cell source'}},
+      {choices:{join:'late'},feed_seconds:1.5,maximum_tardiness_milliseconds:0,tardiness_optimality_proven:true,
+        completion_deadline:{status:'excluded',limit_milliseconds:100,selected_makespan_milliseconds:200,
+          lower_bound_makespan_milliseconds:200,timing_optimality_proven:true,reason:'Complete route misses deadline'}}]});
+  for(const op of ['study','scenario']) {
+    await p.e[op].onclick();const report=studyReport([exact,bounded,missing]);
+    p.emit(op==='study'?report:{...scenarioReport(),manufacturing:report});
+    const s=section(p,op==='study'?'Fixed-pattern manufacturing alternatives':'Fresh drape and heat alternatives');
+    const table=name=>descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent===name);
+    assert.deepEqual(plain(table('Maximum delivery tardiness recipe search').children.slice(2).map(row=>row.children.map(n=>n.textContent))),[
+      ['exact delivery','9007199254740991','true','0'],['bounded route','4600','false','1'],['unresolved','Unknown','false','1']]);
+    assert.deepEqual(plain(table('Maximum delivery tardiness by recipe and route').children.slice(2).map(row=>row.children.map(n=>n.textContent))),[
+      ['exact delivery','join: qualified','9007199254740991','12.5','true','Complete candidate','Inspect retained copy delivery timing'],
+      ['bounded route','<expedited>; Original recipes','4600','8.25','false','Complete candidate','Inspect retained copy delivery timing'],
+      ['unresolved','join: missing','Unknown','1.5','Unknown','Unresolved','Missing <copy> window evidence'],
+      ['unresolved','join: refused','Unknown','Unknown','Unknown','Plan refused','Changed qualified cell source'],
+      ['unresolved','join: late','0','1.5','true','Misses deadline (proved)','Complete route misses deadline']]);
+    assert.match(visibleText(s),/worst positive delay beyond authored garment due times at complete final unloading/);
+    assert.match(visibleText(s),/Early deliveries score zero/);
+    assert.match(visibleText(s),/Batch makespan and raw feed seconds remain separate quantities/);
+    assert.equal(descendants(s).some(n=>'innerHTML' in n),false);
+  }
+  p.e.studyRequest.handlers.change();
+  assert.equal(section(p,'Fixed-pattern manufacturing alternatives').hidden,true);
+  assert.equal(section(p,'Fresh drape and heat alternatives').hidden,true);
+  await p.bind(); p.select('sewOptions',' {"schema":"ftx-sewing-selection/10"}\n');
+  p.e.sewOptimize.checked=true; p.e.sewOptimize.handlers.change();
+  await p.e.sew.onclick();
+  p.emit({selection:{report:bounded.sewing_selection.result},program:null});
+  const direct=section(p,'sew');
+  const directTable=descendants(direct).find(n=>n.tag==='table'&&n.children[0].textContent==='Maximum delivery tardiness recipe search');
+  assert.deepEqual(plain(directTable.children[2].children.map(n=>n.textContent)),['Current bound pattern','4600','false','1']);
+  assert.match(visibleText(direct),/No complete sewing candidate was selected/);
+  p.e.sewOptions.handlers.change(); assert.equal(direct.hidden,true);
 });
 
 test('thread-cost recipe selection displays only the canonical complete incumbent and its proof scope', async () => {

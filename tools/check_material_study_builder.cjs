@@ -370,6 +370,25 @@ test('routed feed selection preserves exact recipe and route objective sources i
   }
 });
 
+test('delivery tardiness selection preserves exact recipe and route copy-window sources in ordinary studies', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  for(const schema of ['ftx-sewing-selection/10','ftx-sewing-selection/6']) {
+    const input=state();delete input.cutting;
+    input.sewingSelection=' {"schema":"'+schema+'","objective":"minimize_maximum_tardiness_milliseconds",'+
+      '"options":{"production":{"routing":{"objective":"minimize_maximum_tardiness",'+
+      '"copy_windows":{"copies":[{"copy":0,"available_at_milliseconds":0,"due_at_milliseconds":18446744073709551615}]}}}},'+
+      '"max_plan_evaluations":1.0}\r\n';
+    input.objectives=[{metric:'sewing_parallel_makespan_seconds',direction:'minimize'}];
+    input.requiredConsumers=['sewing'];
+    const before=JSON.stringify(input),raw=build(input),result=JSON.parse(raw);
+    assert.equal(JSON.stringify(input),before);assert.ok(raw.includes(input.sewingSelection));
+    assert.equal(result.sewing_selection.schema,schema);
+    assert.equal(result.sewing_selection.objective,'minimize_maximum_tardiness_milliseconds');
+    assert.match(raw,/18446744073709551615/);assert.match(raw,/"max_plan_evaluations":1\.0/);
+    assert.equal(Object.hasOwn(result,'sewing'),false);assert.equal(Object.hasOwn(result,'cutting'),false);
+  }
+});
+
 test('scheduled sewing feed is an independent nominal batch objective and inclusive guard', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
   const metric='sewing_scheduled_feed_milliseconds';

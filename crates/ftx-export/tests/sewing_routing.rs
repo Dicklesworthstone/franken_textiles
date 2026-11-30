@@ -638,8 +638,7 @@ fn delivery_selection() -> (Pattern, Value) {
     );
     request["options"] = options;
     let windows = request["options"]["production"]["routing"]["copy_windows"].clone();
-    request["options"]["production"]["routing"]["objective"] =
-        json!("minimize_maximum_tardiness");
+    request["options"]["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
     let candidate = &mut request["route_candidates"][0]["routing"];
     candidate["objective"] = json!("minimize_maximum_tardiness");
     candidate["copy_windows"] = windows;
@@ -741,7 +740,10 @@ fn delivery_selection_preserves_promises_source_policy_and_canonical_copy_identi
     }
     for (schema, objective) in [
         ("ftx-sewing-selection/6", "minimize_parallel_makespan"),
-        ("ftx-sewing-selection/6", "minimize_routed_feed_milliseconds"),
+        (
+            "ftx-sewing-selection/6",
+            "minimize_routed_feed_milliseconds",
+        ),
         (
             "ftx-sewing-selection/10",
             "minimize_maximum_tardiness_milliseconds",
@@ -796,8 +798,8 @@ fn delivery_selection_keeps_bounded_incumbents_and_independent_source_refusals()
     assert!(!report.optimality_proven && !report.no_feasible_listed_recipe);
 
     raw["max_plan_evaluations"] = json!(2);
-    raw["route_candidates"][0]["routing"]["cells"][1]["configuration"]["recipes"]["reinforce"]
-        ["max_stitch_mm"] = json!(4.5);
+    raw["route_candidates"][0]["routing"]["cells"][1]["configuration"]["recipes"]["reinforce"]["max_stitch_mm"] =
+        json!(4.5);
     let report = serde_json::from_value::<Request>(raw)
         .unwrap()
         .select(&pattern)
@@ -837,15 +839,16 @@ fn delivery_recipe_deadlines_enter_search_and_exact_selected_options_without_cha
     assert_eq!(report.schema, "ftx-sewing-selection-report/10");
     assert_eq!(report.selected_maximum_tardiness_milliseconds, Some(4600));
     assert!(report.optimality_proven);
-    assert_eq!(report.selected_choices.as_ref().unwrap()["join"], "template");
+    assert_eq!(
+        report.selected_choices.as_ref().unwrap()["join"],
+        "template"
+    );
     assert!(report.selected_route.is_none());
     assert!(
-        report.trials.iter().all(|trial| trial
-            .completion_deadline
-            .as_ref()
-            .unwrap()
-            .status
-            == Status::Feasible)
+        report
+            .trials
+            .iter()
+            .all(|trial| trial.completion_deadline.as_ref().unwrap().status == Status::Feasible)
     );
     let plan = report.selected_plan.as_ref().unwrap();
     let mut direct_options = request.options.clone();
@@ -922,7 +925,10 @@ fn delivery_selection_keeps_large_exact_integer_clocks_and_omits_fields_in_legac
         report.selected_maximum_tardiness_milliseconds,
         Some(arrival + 8800)
     );
-    assert_eq!(report.selected_choices.as_ref().unwrap()["join"], "template");
+    assert_eq!(
+        report.selected_choices.as_ref().unwrap()["join"],
+        "template"
+    );
     let encoded = serde_json::to_value(report).unwrap();
     assert_eq!(
         encoded["selected_maximum_tardiness_milliseconds"].as_u64(),

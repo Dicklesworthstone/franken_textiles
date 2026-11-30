@@ -265,7 +265,8 @@ fn fixed_route_cost_keeps_unknown_consumption_and_timing_unresolved() {
     for missing in ["consumption", "timing"] {
         let mut changed = raw.clone();
         if missing == "consumption" {
-            changed["options"]["production"]["routing"]["cells"][0]["configuration"]["qualifications"][0]
+            changed["options"]["production"]["routing"]["cells"][0]["configuration"]
+                ["qualifications"][0]
                 .as_object_mut()
                 .unwrap()
                 .remove("thread_consumption");
