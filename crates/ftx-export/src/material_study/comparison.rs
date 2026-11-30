@@ -4786,6 +4786,21 @@ fn admit_motion<'a>(descriptor: &Value, simulation: &'a Value) -> Result<&'a Val
             "motion comparison needs the final requested endpoint, without extra samples",
         ));
     }
+    // Detailed solver receipts repeat the final cloth and collider identities. Bind both to
+    // the endpoint whose coordinates and connectivity were verified above. Compact callbacks
+    // that report only the checked endpoint retain their existing representation.
+    if motion.get("final_positions_sha256").is_some()
+        || motion.get("final_body_collision_sha256").is_some()
+    {
+        let last = endpoints.last().expect("nonempty requested frames");
+        if motion["final_positions_sha256"] != last["positions_sha256"]
+            || motion["final_body_collision_sha256"] != last["body_collision_sha256"]
+        {
+            return Err(invalid(
+                "motion comparison requires both final geometry identities to match the last checked endpoint",
+            ));
+        }
+    }
     admit_pose_sampling(request, motion, frames, samples)?;
     admit_air_velocity(descriptor, motion, frames, samples, endpoints)?;
     admit_carry_radius(request, motion)?;
