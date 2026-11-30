@@ -10825,8 +10825,13 @@ test('joint polling results display native policy and preserve excluded trial de
   const s=section(p,'Fixed-pattern manufacturing alternatives');
   assert.match(visibleText(s),/changing two or three independent variables together/);
   assert.match(visibleText(s),/existing unique-trial allowance/);assert.match(visibleText(s),/Original seam tolerance exceeded/);
+  assert.doesNotMatch(visibleText(s),/Fit-band interpolation is enabled/);
   const trials=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent==='Adaptive alteration trials').children.slice(2);
   assert.equal(trials[0].children[5].textContent,'Not selected');assert.equal(trials[1].children[5].textContent,'Selected');
+  report.design_search.request.interpolate_fit_bands=true;
+  await p.e.study.onclick();p.emit(report);
+  assert.match(visibleText(s),/Fit-band interpolation is enabled/);
+  assert.match(visibleText(s),/opposite sides of an authored fit band/);
   p.e.studyRequest.handlers.change();assert.equal(s.hidden,true);
 });
 

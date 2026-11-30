@@ -2396,6 +2396,13 @@ function designComparison(op, parent, study, casePolicies = {}) {
           "Only native results determine which designs qualify; a bounded search can still leave feasible combinations unexplored.";
         parent.append(polling);
       }
+      if (grid.request?.interpolate_fit_bands === true) {
+        const interpolation = document.createElement("p");
+        interpolation.textContent = "Fit-band interpolation is enabled. When two polled neighbors land on opposite sides of an authored fit band, " +
+          "the search also tries one interior secant alteration toward the nominal ease using the same unique-trial allowance and geometry, " +
+          "seam, fit and consumer checks. Interpolated trials do not assume linear fit response or prove feasibility elsewhere.";
+        parent.append(interpolation);
+      }
       const guidance = grid.consumer_guidance;
       const pareto = guidance?.pareto_frontier;
       const severalMaterials = guidance?.material_aggregation === "union_of_material_frontiers/1";
