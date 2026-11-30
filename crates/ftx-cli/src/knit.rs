@@ -1952,12 +1952,7 @@ pub(super) fn cmd_drape_knit(
         "physical_knitting_validated": false,
         "fit_claimed": false,
     });
-    if let Some(policy) = opts.adaptive_barrier {
-        report["adaptive_barrier"] = json!(policy);
-    }
-    if let Some(policy) = opts.time_subdivision {
-        report["time_subdivision"] = json!(policy);
-    }
+    attach_knit_drape_solver_options(&mut report, opts);
     if let Some(audit) = &patch_audit_val {
         report["patch_audit"] = audit.clone();
     }
@@ -1998,12 +1993,7 @@ pub(super) fn cmd_drape_knit(
         "physical_knitting_validated": false,
         "fit_claimed": false,
     });
-    if let Some(policy) = opts.adaptive_barrier {
-        result["adaptive_barrier"] = json!(policy);
-    }
-    if let Some(policy) = opts.time_subdivision {
-        result["time_subdivision"] = json!(policy);
-    }
+    attach_knit_drape_solver_options(&mut result, opts);
     if let Some(audit) = patch_audit_val {
         result["patch_audit"] = audit;
     }
@@ -2020,6 +2010,27 @@ pub(super) fn cmd_drape_knit(
         out.display()
     );
     Ok((result, code, text))
+}
+
+fn attach_knit_drape_solver_options(target: &mut Value, opts: &ftx_drape::run::DrapeOptions) {
+    if !opts.newton_strategy.is_default() {
+        target["newton_strategy"] = json!(opts.newton_strategy);
+    }
+    if !opts.integrator.is_default() {
+        target["integrator"] = json!(opts.integrator);
+    }
+    if !opts.bending_model.is_default() {
+        target["bending_model"] = json!(opts.bending_model);
+    }
+    if !opts.damping.is_default() {
+        target["damping"] = json!(opts.damping);
+    }
+    if let Some(policy) = opts.adaptive_barrier {
+        target["adaptive_barrier"] = json!(policy);
+    }
+    if let Some(policy) = opts.time_subdivision {
+        target["time_subdivision"] = json!(policy);
+    }
 }
 
 fn cmd_knit_poincloux(args: &Args) -> Result<(Value, i32, String), Refusal> {
@@ -6482,7 +6493,7 @@ mod tests {
         assert_eq!(swatch_code, 0);
 
         let mut dancer_rig = ftx_pattern::dye::DyeMachineProfile::benchtop_piezo_cmyk();
-        dancer_rig.buffer_capacity_m = 5.0;
+        dancer_rig.accumulator = Some(ftx_pattern::dye::DancerAccumulatorSpec::standard(5.0, 0.25));
         let rig_path = root.join("dancer_rig.json");
         std::fs::write(&rig_path, serde_json::to_vec(&dancer_rig).unwrap()).unwrap();
 
@@ -6509,5 +6520,35 @@ mod tests {
         assert!(val["regime3_intake_events"].as_u64().unwrap() > 0);
         assert_eq!(val["hardware_execution_authorized"], false);
         assert_eq!(val["physical_dyeing_validated"], false);
+    }
+
+    #[test]
+    fn knit_drape_solver_options_metadata_omits_defaults_and_records_opt_in_controls() {
+        let defaults = ftx_drape::run::DrapeOptions::default();
+        let mut baseline = json!({});
+        attach_knit_drape_solver_options(&mut baseline, &defaults);
+        assert_eq!(baseline, json!({}));
+
+        let configured = ftx_drape::run::DrapeOptions {
+            newton_strategy: ftx_drape::NewtonStrategy::adaptive_ilu_default(),
+            integrator: ftx_drape::TimeIntegrator::GeneralizedAlpha { rho_inf: 0.75 },
+            bending_model: ftx_drape::BendingModel::DiscreteShells,
+            damping: ftx_drape::DampingOptions {
+                rayleigh_membrane_s: 0.002,
+                ..ftx_drape::DampingOptions::default()
+            },
+            adaptive_barrier: Some(ftx_drape::AdaptiveBarrierPolicy::default()),
+            time_subdivision: Some(ftx_drape::stepping::SubdivisionOptions::default()),
+            ..defaults
+        };
+        let mut report = json!({});
+        attach_knit_drape_solver_options(&mut report, &configured);
+        assert_eq!(report["newton_strategy"]["kind"], "adaptive_ilu");
+        assert_eq!(report["integrator"]["kind"], "generalized_alpha");
+        assert_eq!(report["integrator"]["rho_inf"], 0.75);
+        assert_eq!(report["bending_model"], "discrete_shells");
+        assert_eq!(report["damping"]["rayleigh_membrane_s"], 0.002);
+        assert!(report["adaptive_barrier"].is_object());
+        assert!(report["time_subdivision"].is_object());
     }
 }
