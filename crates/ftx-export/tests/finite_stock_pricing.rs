@@ -370,7 +370,6 @@ fn whole_item_aliases_use_only_current_comparable_supplier_observations() {
                 let mut old = bridge.clone();
                 old.observed_on = "2026-10-19".into();
                 r.quotes.quotes.push(old);
-                bridge.sku = "new-unrelated-stock".into();
                 bridge.price_breaks.clear();
             }
             2 => bridge.terms = "another cost basis".into(),
@@ -378,6 +377,9 @@ fn whole_item_aliases_use_only_current_comparable_supplier_observations() {
             _ => bridge.supplier = "another supplier".into(),
         }
         r.quotes.quotes.push(bridge);
+        r.quotes.validate().unwrap_or_else(|error| {
+            panic!("case {case} must retain a valid quote history: {error:?}")
+        });
         let out = finite::evaluate(&p, &r).unwrap();
         assert!(out.complete_offer_coverage, "case {case}");
         assert!(out.complete_observed_quantity_coverage, "case {case}");
