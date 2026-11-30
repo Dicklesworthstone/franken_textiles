@@ -1283,9 +1283,18 @@ fn add_numerical_report(
         });
     }
     if settled == Some(false) {
+        // The fastest point over the steps that had to be quiet, not only the last step's: a step
+        // whose Newton correction from the accepted state is already within tolerance ends exactly
+        // at rest, so after a fast step the last speed alone can read 0 m/s.
+        let window_speed = drape
+            .samples
+            .iter()
+            .rev()
+            .take(SETTLE_QUIET_STEPS)
+            .map(|s| s.max_speed_m_s)
+            .fold(drape.max_speed, f64::max);
         let flag = format!(
-            "not numerically settled (maximum speed {} m/s; need {SETTLE_QUIET_STEPS} consecutive steps <= {SETTLE_SPEED_M_S} m/s): rerun with more drape steps",
-            drape.max_speed
+            "not numerically settled (maximum speed over the last {SETTLE_QUIET_STEPS} steps {window_speed} m/s; need {SETTLE_QUIET_STEPS} consecutive steps <= {SETTLE_SPEED_M_S} m/s): rerun with more drape steps"
         );
         for key in ["flags", "gating"] {
             if let Some(flags) = report[key].as_array_mut() {
@@ -2019,6 +2028,45 @@ mod self_contact_tests {
             );
             assert_eq!(offset["flags"], offset["gating"]);
         }
+    }
+
+    #[test]
+    fn unsettled_flag_quotes_the_fastest_step_of_the_quiet_window_not_the_last() {
+        // A creeping step, a fast one, then a step that ends exactly at rest (its Newton correction
+        // from the accepted state was within tolerance): the last speed alone would read 0 m/s.
+        let mut phase = PhaseReport::default();
+        for speed in [0.0011, 0.0038, 0.0] {
+            phase.samples.push(PhaseStep {
+                solve: SolveReport {
+                    converged: true,
+                    ..SolveReport::default()
+                },
+                max_speed_m_s: speed,
+                contact: None,
+                time_subdivision: None,
+            });
+            phase.steps += 1;
+            phase.max_speed = speed;
+        }
+        let mut report = json!({"settled":true,"flags":[],"gating":[]});
+        add_numerical_report(
+            &mut report,
+            None,
+            &PhaseReport::default(),
+            &phase,
+            &DrapeOptions::default(),
+            None,
+            0.0,
+        );
+        assert_eq!(report["numerical"]["settled"], false);
+        assert_eq!(report["numerical"]["consecutive_quiet_steps"], 1);
+        assert_eq!(
+            report["gating"],
+            json!([
+                "not numerically settled (maximum speed over the last 3 steps 0.0038 m/s; need 3 consecutive steps <= 0.001 m/s): rerun with more drape steps"
+            ])
+        );
+        assert_eq!(report["flags"], report["gating"]);
     }
 
     #[test]
