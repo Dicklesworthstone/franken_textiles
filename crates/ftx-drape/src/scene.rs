@@ -4122,7 +4122,7 @@ mod grain_tests {
 
     #[test]
     fn per_piece_material_offset_recovers_a_clear_earlier_production_start() {
-        let sheet = |thickness: f64| {
+        let sheet = |id: &str, thickness: f64| {
             let mut properties = serde_json::Map::new();
             for (key, value, unit) in [
                 ("areal_density", 0.2, "kg/m2"),
@@ -4141,11 +4141,14 @@ mod grain_tests {
                     "method":"Synthetic start-clearance regression, not measured textile data"}),
                 );
             }
-            json!({"material":{"id":"start-clearance","allow_estimates":true,"record":{
-                "id":"start-clearance","name":"Synthetic clearance sheet","form":"woven",
+            json!({"material":{"id":id,"allow_estimates":true,"record":{
+                "id":id,"name":"Synthetic clearance sheet","form":"woven",
                 "properties":properties,"sources":{"test":{"reference":"test:start-clearance",
                     "note":"Independent synthetic inputs","accessed_on":"2026-11-30"}}}}})
         };
+        // Two distinct active piece materials activate per-piece ContactMaterials (hashes.len() > 1).
+        // `trim` sits at +x = +0.12 m (well clear of the x = -0.06 m body plane) so only `panel`
+        // challenges the body offset during relaxation.
         let mut raw = json!({"schema":"fabric-pattern/1","units":"mm","pieces":[{
             "id":"panel","cut":{"qty":1},"grain":[[0,0],[0,100]],
             "vertices":{"a":[-50,0],"b":[50,0],"c":[50,100],"d":[-50,100]},
@@ -4153,19 +4156,31 @@ mod grain_tests {
                 {"id":"right","from":"b","to":"c"},
                 {"id":"top","from":"c","to":"d"},
                 {"id":"left","from":"d","to":"a"}],
-            "placement":{"part":"torso","radius_mm":80},"fabric":sheet(0.0006)
+            "placement":{"part":"torso","radius_mm":80},"fabric":sheet("start-clearance-panel", 0.0006)
+        },{
+            "id":"trim","cut":{"qty":1},"grain":[[0,0],[0,20]],
+            "vertices":{"a":[0,0],"b":[20,0],"c":[20,20],"d":[0,20]},
+            "edges":[{"id":"bottom","from":"a","to":"b"},
+                {"id":"right","from":"b","to":"c"},
+                {"id":"top","from":"c","to":"d"},
+                {"id":"left","from":"d","to":"a"}],
+            "placement":{"part":"torso","radius_mm":120,"theta_deg":90},"fabric":sheet("start-clearance-trim", 0.0006)
         }],"seams":[]});
         let mesh = GarmentMesh {
-            instances: vec!["panel".into()],
+            instances: vec!["panel".into(), "trim".into()],
             verts2d: vec![
                 Vec2::new(-50., 0.),
                 Vec2::new(50., 0.),
                 Vec2::new(50., 100.),
                 Vec2::new(-50., 100.),
+                Vec2::new(0., 0.),
+                Vec2::new(20., 0.),
+                Vec2::new(20., 20.),
+                Vec2::new(0., 20.),
             ],
-            faces: vec![[0, 1, 2], [0, 2, 3]],
-            owner: vec![0; 4],
-            inst_range: vec![(0, 4)],
+            faces: vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [4, 6, 7]],
+            owner: vec![0, 0, 0, 0, 1, 1, 1, 1],
+            inst_range: vec![(0, 4), (4, 8)],
             pairs: Vec::new(),
             seams: Vec::new(),
             corner: BTreeMap::new(),
@@ -4208,10 +4223,12 @@ mod grain_tests {
         assert!(gap(&original.solver.x) < half_thickness);
         assert!(gap(&original.solver.x) > crate::start::RELAX_CLEARANCE);
 
-        raw["pieces"][0]["fabric"] = sheet(2. * half_thickness);
+        raw["pieces"][0]["fabric"] = sheet("start-clearance-panel", 2. * half_thickness);
         let pattern = Pattern::new(raw);
         let material = crate::material::resolve(&pattern, &options).unwrap();
         let field = material.contact_materials.as_ref().unwrap();
+        let panel_surface = field.piece_ids[0].expect("panel surface identity");
+        let trim_surface = field.piece_ids[1].expect("trim surface identity");
         let old_refusal = original
             .solver
             .contact
@@ -4220,7 +4237,7 @@ mod grain_tests {
             .clone()
             .with_surface_materials(
                 &original.solver.x,
-                &[0, 0],
+                &[panel_surface, panel_surface, trim_surface, trim_surface],
                 &field.surfaces,
                 field.friction.as_deref(),
             )
@@ -4282,7 +4299,17 @@ mod grain_tests {
         assert_eq!(explicit.message, old_refusal.message);
 
         let mut invalid_material = crate::material::resolve(&pattern, &options).unwrap();
-        invalid_material.contact_materials.as_mut().unwrap().piece_ids[0] = Some(1);
+        let oob_surface = invalid_material
+            .contact_materials
+            .as_ref()
+            .unwrap()
+            .surfaces
+            .len();
+        invalid_material
+            .contact_materials
+            .as_mut()
+            .unwrap()
+            .piece_ids[0] = Some(oob_surface);
         let invalid = build_scene_resolved_with_options(
             &pattern,
             recovered.mesh.clone(),
