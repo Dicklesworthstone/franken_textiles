@@ -674,9 +674,108 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     dyeFromPng.target_preview_grid[0] * dyeFromPng.target_preview_grid[1],
   );
   assert.equal(dyeFromPng.is_circular, false);
+  assert.equal(dyeFromPng.uses_machine_spectra, false);
   assert.equal(dyeFromPng.hardware_execution_authorized, false);
   assert.equal(dyeFromPng.physical_dyeing_validated, false);
   assert.equal(dyeFromPng.fit_claimed, false);
+
+  // 13. Five-primary custom 31-node K/S spectra machine (38bbf9ae / 9e622989) + fail-fast guards.
+  const partialKsMachine = structuredClone(inlineMachine);
+  partialKsMachine.id = 'wasm-partial-ks';
+  partialKsMachine.primaries = partialKsMachine.primaries.slice(0, 3);
+  partialKsMachine.primaries[0].k_spectrum = Array(31).fill(1.0);
+  partialKsMachine.primaries[0].s_spectrum = Array(31).fill(0.0);
+  const partialKsRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: JSON.stringify(partialKsMachine),
+      pattern_json: '{',
+    },
+  });
+  assert.equal(partialKsRefusal.code, 'invalid_document');
+
+  const wrongLenKsMachine = structuredClone(inlineMachine);
+  wrongLenKsMachine.id = 'wasm-wrong-len-ks';
+  for (const p of wrongLenKsMachine.primaries) {
+    p.k_spectrum = Array(15).fill(1.0);
+    p.s_spectrum = Array(15).fill(0.0);
+  }
+  const wrongLenKsRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: JSON.stringify(wrongLenKsMachine),
+      pattern_json: '{',
+    },
+  });
+  assert.equal(wrongLenKsRefusal.code, 'invalid_document');
+
+  const fiveKsMachine = structuredClone(fivePrimaryMachine);
+  fiveKsMachine.id = 'wasm-five-primary-ks';
+  fiveKsMachine.primaries.forEach((p, idx) => {
+    p.k_spectrum = Array.from({length: 31}, (_, i) => {
+      if (idx === 0) return i >= 18 ? 8.0 : 0.2; // cyan
+      if (idx === 1) return i >= 8 && i <= 18 ? 8.0 : 0.2; // magenta
+      if (idx === 2) return i <= 10 ? 8.0 : 0.2; // yellow
+      if (idx === 3) return 4.5; // black
+      return i <= 14 ? 10.0 : 0.3; // orange spot primary
+    });
+    p.s_spectrum = Array(31).fill(0.0);
+  });
+  const fiveKsRes = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: JSON.stringify(fiveKsMachine),
+      width: 2,
+      height: 2,
+      srgb_u8: [
+        [210, 130, 50],
+        [210, 130, 50],
+        [35, 130, 185],
+        [35, 130, 185],
+      ],
+      max_iters: 4,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(fiveKsRes.uses_machine_spectra, true);
+  assert.equal(fiveKsRes.program.segments[0].doses.length, 5);
+  assert(fiveKsRes.controller_gcode.includes('P4='), '5-primary controller_gcode must emit P4=');
+  assert.equal(fiveKsRes.hardware_execution_authorized, false);
+  assert.equal(fiveKsRes.physical_dyeing_validated, false);
+  assert.equal(fiveKsRes.fit_claimed, false);
+
+  // 14. Section 4 shaped KnitDoc handed into Section 6 dye_optimize_json (9c8ff662).
+  const shapedAgeMismatchRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      pattern_json: shapeRes.pattern_json,
+      max_iters: 4,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(shapedAgeMismatchRefusal.code, 'verification_mismatch');
+
+  const dyeFromShaped = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      wearer_age_class: 'adult',
+      pattern_json: shapeRes.pattern_json,
+      max_iters: 4,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(dyeFromShaped.knit_pattern_sha256, shapeRes.pattern_sha256);
+  // Shaped sleeve KnitDoc is circular; dye_optimize_json must preserve its topology over dyeBase.is_circular=false.
+  assert.equal(dyeFromShaped.is_circular, true);
+  assert.equal(dyeFromShaped.uses_machine_spectra, false);
+  assert.equal(dyeFromShaped.hardware_execution_authorized, false);
+  assert.equal(dyeFromShaped.physical_dyeing_validated, false);
+  assert.equal(dyeFromShaped.fit_claimed, false);
 
   const imageConflictRefusal = await sendRefusal({
     type: 'dye',
@@ -725,7 +824,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `15 live workflows + 20 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `17 live workflows + 23 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);

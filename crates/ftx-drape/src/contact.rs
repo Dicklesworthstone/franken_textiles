@@ -2643,7 +2643,8 @@ fn accd_probing(
         }
     };
     let mut q = pts;
-    let mut d2 = dist2(&q);
+    let (kind0, w0) = classify(pair, &q);
+    let mut d2 = squared_distance_f64(q, kind0);
     let gap0 = gap_of(d2);
     if !(gap0.is_finite() && gap0 > 0.0) {
         return 0.0;
@@ -2652,6 +2653,49 @@ fn accd_probing(
         return t_max;
     }
     let target = s * gap0;
+    // Exact nearest-point separating-plane certificate at t = 0: for convex primitives A and B,
+    // sep = p_a - p_b separates A and B. If every vertex of A lies ahead of every vertex of B
+    // along n = sep / |sep| beyond xi + target, and the minimum relative velocity along n never
+    // closes that plane separation, then gap(t) > target across all of [0, t_max]. This avoids
+    // exhausting the 10_000-probe loop (and falsely returning a tiny t < t_max) when a tightly
+    // compressed pair slides tangentially or separates while another vertex moves fast.
+    let (pts_a, pts_b): (&[Vec3], &[Vec3]) = match pair {
+        Pair::VertexTri { .. } | Pair::TriVertex { .. } | Pair::SelfVertexTri { .. } => {
+            (&pts[..1], &pts[1..])
+        }
+        Pair::EdgeEdge { .. } | Pair::SelfEdgeEdge { .. } => (&pts[..2], &pts[2..]),
+    };
+    let sep = pts[0] * w0[0] + pts[1] * w0[1] + pts[2] * w0[2] + pts[3] * w0[3];
+    let sep_len = sep.norm();
+    if sep_len.is_finite() && sep_len > 0.0 {
+        let n = sep * (1.0 / sep_len);
+        let n_len = n.norm();
+        if n_len.is_finite() && n_len > 0.0 {
+            let coord_scale = pts.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+            let min_a0 = pts_a.iter().map(|v| v.dot(n)).fold(f64::INFINITY, f64::min);
+            let max_b0 = pts_b
+                .iter()
+                .map(|v| v.dot(n))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let min_da = ga.iter().map(|v| v.dot(n)).fold(f64::INFINITY, f64::min);
+            let max_db = gb
+                .iter()
+                .map(|v| v.dot(n))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let plane_gap0_lo =
+                (min_a0 - max_b0) / n_len - xi - 32.0 * f64::EPSILON * (coord_scale + xi);
+            let v_sep = (min_da - max_db) / n_len;
+            if plane_gap0_lo.is_finite()
+                && v_sep.is_finite()
+                && ((plane_gap0_lo > target && v_sep >= 16.0 * f64::EPSILON * lp)
+                    || (t_max <= 1.0
+                        && v_sep >= 0.0
+                        && plane_gap0_lo > target + 32.0 * f64::EPSILON * lp))
+            {
+                return t_max;
+            }
+        }
+    }
     let mut t = 0.0;
     let mut tl = (1.0 - s) * gap0 / lp;
     for _ in 0..10_000 {
@@ -3444,6 +3488,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn accd_separating_and_tangential_tiny_gap_does_not_timeout() {
+        let gap = 1e-10;
+        let xi = 1.5e-3;
+        let z = xi + gap;
+        let tri_pts = [
+            Vec3::new(0.0, 0.0, z),
+            Vec3::new(-0.02, -0.02, 0.0),
+            Vec3::new(0.02, -0.02, 0.0),
+            Vec3::new(0.0, 0.02, 0.0),
+        ];
+        let edge_pts = [
+            Vec3::new(-0.01, 0.0, z),
+            Vec3::new(0.01, 0.0, z),
+            Vec3::new(0.0, -0.01, 0.0),
+            Vec3::new(0.0, 0.01, 0.0),
+        ];
+        // Fast tangential motion (5 mm vs 0.1 nm gap): previously exhausted 10_000 ACCD probes
+        // around t ≈ 1.8e-4 despite never closing the gap.
+        let slide_vt = [
+            Vec3::new(5e-3, 0.0, 0.0),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ];
+        let slide_ee = [
+            Vec3::new(5e-3, 0.0, 0.0),
+            Vec3::new(5e-3, 0.0, 0.0),
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ];
+        let separate_vt = [
+            Vec3::new(5e-3, 0.0, 1e-4),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ];
+        let separate_ee = [
+            Vec3::new(5e-3, 0.0, 1e-4),
+            Vec3::new(5e-3, 0.0, 1e-4),
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ];
+        for pair in [
+            Pair::VertexTri { cv: 0, bt: 0 },
+            Pair::TriVertex { ct: 0, bv: 0 },
+            Pair::SelfVertexTri { cv: 0, ct: 0 },
+        ] {
+            assert_eq!(accd(pair, tri_pts, slide_vt, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, tri_pts, slide_vt, xi, 0.25), 0.25);
+            assert_eq!(accd_chord(pair, tri_pts, slide_vt, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, tri_pts, separate_vt, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, tri_pts, separate_vt, xi, 2.5), 2.5);
+        }
+        for pair in [
+            Pair::EdgeEdge { ce: 0, be: 0 },
+            Pair::SelfEdgeEdge { a: 0, b: 1 },
+        ] {
+            assert_eq!(accd(pair, edge_pts, slide_ee, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, edge_pts, slide_ee, xi, 0.25), 0.25);
+            assert_eq!(accd_chord(pair, edge_pts, slide_ee, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, edge_pts, separate_ee, xi, 1.0), 1.0);
+            assert_eq!(accd(pair, edge_pts, separate_ee, xi, 2.5), 2.5);
+        }
+        // Approaching motion must still be capped strictly below 1.0.
+        let approach = [
+            Vec3::new(5e-3, 0.0, -1e-6),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        ];
+        let bound = accd(Pair::VertexTri { cv: 0, bt: 0 }, tri_pts, approach, xi, 1.0);
+        assert!(bound > 0.0 && bound < 1e-3, "unexpected bound {bound}");
     }
 
     // Two textile sheets above a curved body patch: all five candidate types, moving cloth on
