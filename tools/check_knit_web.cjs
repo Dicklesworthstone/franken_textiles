@@ -1672,8 +1672,15 @@ elMap.dyeExportKind.handlers.change();
 assert.equal(elMap.dyeExportOut.hidden, true, "switching dye export mode must withdraw prior archive");
 assert.equal(elMap.dyeExportMachine.disabled, false);
 elMap.dyeExportProgram.files = [localFile(rawRustDyeProgram)];
-elMap.dyeExportQualification.files = [localFile(rawDyeQual)];
+elMap.dyeExportQualification.files = [];
 elMap.dyeExportReceipt.files = [localFile(rawRustDyeReceipt)];
+elMap.dyeExportMaterialSha256.value = dyeMatSha;
+const beforeOrphanDyeMat = posted.length;
+await elMap.runDyeExport.handlers.click();
+assert.equal(posted.length, beforeOrphanDyeMat, "saved dye export material_sha256 without qualification must refuse before worker");
+assert.match(elMap.error.textContent, /requires choosing an Exp-4 Dye Qualification JSON/);
+
+elMap.dyeExportQualification.files = [localFile(rawDyeQual)];
 elMap.dyeExportMaterialSha256.value = "";
 const beforeMissingDyeMat = posted.length;
 await elMap.runDyeExport.handlers.click();
@@ -2473,13 +2480,22 @@ elMap.drapeStep.value = "0.04";
 elMap.drapeTolerance.value = "0.001";
 await elMap.runDrape.handlers.click();
 assert.equal(posted.at(-1).payload.pattern_json, panelHandoffJson);
+// Stale Regime 3 Knitout/machine/regime state must be cleared by Section 2 -> Section 6 handoff.
+elMap.dyeRegime.value = "regime3_inline_dancer";
+elMap.dyeKnitoutFile.files = [localFile(";!knitout-2\n;!Machine: kniterate-7e\n")];
+elMap.dyeKnitMachine.value = "kniterate-7e";
 elMap.usePanelForDyeBtn.handlers.click();
 assert.equal(elMap.dyePatternHandoff.hidden, false);
 assert.match(elMap.dyePatternHandoffText.textContent, /workbench_panel_s2 from Section 2/);
 assert.equal(elMap.dyeMode.value, "auto");
+assert.equal(elMap.dyeRegime.value, "auto", "Section 2 handoff without Knitout must reset stale Regime 3 to auto");
+assert.equal(elMap.dyeKnitoutFile.value, "");
+assert.equal(elMap.dyeKnitMachine.value, "");
 assert.equal(elMap.dyeAgeClass.value, "child3_to14");
 await elMap.runDye.handlers.click();
 assert.equal(posted.at(-1).payload.pattern_json, panelHandoffJson);
+assert.equal(posted.at(-1).payload.knitout_text, undefined);
+assert.equal(posted.at(-1).payload.knit_machine, undefined);
 
 // Editing a Section 2 input cascades cleanly across Section 4, Section 5, and Section 6 handoffs.
 elMap.panelChest.value = "240";
@@ -2536,6 +2552,14 @@ assert.equal(elMap.cancelExport.disabled, false, "superseded export completion m
 replyExport(pendingExport2.request);
 assert.equal(elMap.exportOut.hidden, false);
 assert.equal(elMap.cancelExport.disabled, true, "completing all in-flight exports must release Cancel");
+// Section 4 -> Section 6 handoff also clears stale Regime 3 inputs cleanly.
+elMap.dyeRegime.value = "regime3_inline_dancer";
+elMap.dyeKnitoutFile.files = [localFile(";!knitout-2\n;!Machine: kniterate-7e\n")];
+elMap.dyeKnitMachine.value = "kniterate-7e";
+elMap.useExportedForDyeBtn.handlers.click();
+assert.equal(elMap.dyeRegime.value, "auto", "Section 4 handoff must reset stale Regime 3 to auto");
+assert.equal(elMap.dyeKnitoutFile.value, "");
+assert.equal(elMap.dyeKnitMachine.value, "");
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker

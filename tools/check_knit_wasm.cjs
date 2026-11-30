@@ -1011,10 +1011,70 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(Object.keys(shapedNeckPullover.pieces).length, 4);
   assert(shapedNeckPullover.seam_count > 0);
 
+  // 19. Parameterized hand-knit-<pitch>mm resolution + Regime 3 inference and orphan dye_export material_sha256 refusal.
+  const handKnit5Swatch = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'hand-knit-5.0mm',
+      yarn_id: 'merino-200tex',
+      needles: 10,
+      courses_per_zone: 6,
+      cam_settings: [7.0],
+    },
+  });
+  assert.equal(handKnit5Swatch.machine, 'hand-knit-5.0mm');
+  const handKnit5Regime3 = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: bufferedMachineJson,
+      regime: 'regime3_inline_dancer',
+      pattern_json: handKnit5Swatch.pattern_json,
+      knitout_text: handKnit5Swatch.knitout_text,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(handKnit5Regime3.knit_pattern_sha256, handKnit5Swatch.pattern_sha256);
+  assert(Number.isInteger(handKnit5Regime3.regime3_intake_events) && handKnit5Regime3.regime3_intake_events > 0);
+
+  const clampedHandKnitRefusal = await sendRefusal({
+    type: 'swatch',
+    payload: {
+      machine: 'hand-knit-0.5mm',
+      yarn_id: 'merino-200tex',
+      needles: 10,
+      courses_per_zone: 6,
+      cam_settings: [7.0],
+    },
+  });
+  assert.equal(clampedHandKnitRefusal.code, 'unknown_parameter');
+
+  const bogusHandKnitRefusal = await sendRefusal({
+    type: 'swatch',
+    payload: {
+      machine: 'hand-knit-bogus',
+      yarn_id: 'merino-200tex',
+      needles: 10,
+      courses_per_zone: 6,
+      cam_settings: [7.0],
+    },
+  });
+  assert.equal(bogusHandKnitRefusal.code, 'unknown_parameter');
+
+  const orphanDyeMatRefusal = await sendRefusal({
+    type: 'dye_export',
+    payload: {
+      machine: 'piezo-cmyk',
+      program_json: dyeSwatch.program_json,
+      material_sha256: 'a'.repeat(64),
+    },
+  });
+  assert.equal(orphanDyeMatRefusal.code, 'invalid_document');
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `21 live workflows + 27 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `23 live workflows + 30 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);
