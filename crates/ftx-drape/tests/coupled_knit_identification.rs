@@ -386,6 +386,29 @@ fn prior_history_mixed_models_evidence_and_unstable_boxes_refuse() {
             .message
             .contains("previous fitted law")
     );
+    for prefix in [
+        "local:ftx-cylinder-history-calibration/",
+        "local:ftx-cylinder-plastic-calibration/",
+        "local:ftx-cylinder-joint-calibration/",
+    ] {
+        value = input();
+        let src = value
+            .material
+            .knit_response
+            .as_ref()
+            .unwrap()
+            .membrane
+            .source
+            .clone();
+        value.material.sources.get_mut(&src).unwrap().reference = format!("{prefix}previous-fit");
+        assert!(
+            fit::calibrate(&value)
+                .unwrap_err()
+                .message
+                .contains("previous fitted law"),
+            "{prefix}"
+        );
+    }
     value = input();
     value
         .experiments

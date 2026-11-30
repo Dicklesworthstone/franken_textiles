@@ -722,6 +722,48 @@ fn fixed_area_evidence_is_preserved_while_directional_coefficients_are_identifie
             .message
             .contains("independent area prior")
     );
+    for prefix in [
+        "local:ftx-cylinder-history-calibration/",
+        "local:ftx-cylinder-plastic-calibration/",
+        "local:ftx-cylinder-joint-calibration/",
+        "local:ftx-strip-coupled-knit-calibration/",
+    ] {
+        let mut ref_only = report.input.clone();
+        let area_src = ref_only
+            .material
+            .membrane_response
+            .as_ref()
+            .unwrap()
+            .area_response
+            .as_ref()
+            .unwrap()
+            .quadratic
+            .source
+            .clone();
+        let mut prior_src = ref_only.material.sources[&area_src].clone();
+        prior_src.reference = format!("{prefix}synthetic-prior-receipt");
+        ref_only
+            .material
+            .sources
+            .insert("fitted-area-prior".into(), prior_src);
+        ref_only
+            .material
+            .membrane_response
+            .as_mut()
+            .unwrap()
+            .area_response
+            .as_mut()
+            .unwrap()
+            .quadratic
+            .source = "fitted-area-prior".into();
+        assert!(
+            calibrate(&ref_only)
+                .unwrap_err()
+                .message
+                .contains("independent area prior"),
+            "{prefix}"
+        );
+    }
 }
 
 #[test]
@@ -1135,19 +1177,28 @@ fn supplied_shapes_and_entire_parameter_box_remain_authoritative() {
     );
     // Stripping the range does not turn previously fitted source evidence into an unrestricted
     // shape declaration. The original complete coupled authority must remain distinguishable.
-    let mut stripped = original;
-    stripped
-        .material
-        .sources
-        .get_mut("shape")
-        .unwrap()
-        .reference = "local:ftx-strip-calibration/synthetic-prior-receipt".into();
-    assert!(
-        calibrate(&stripped)
-            .unwrap_err()
-            .message
-            .contains("coupling/support group")
-    );
+    for prefix in [
+        "local:ftx-strip-calibration/",
+        "local:ftx-strip-coupled-knit-calibration/",
+        "local:ftx-cylinder-history-calibration/",
+        "local:ftx-cylinder-plastic-calibration/",
+        "local:ftx-cylinder-joint-calibration/",
+    ] {
+        let mut stripped = original.clone();
+        stripped
+            .material
+            .sources
+            .get_mut("shape")
+            .unwrap()
+            .reference = format!("{prefix}synthetic-prior-receipt");
+        assert!(
+            calibrate(&stripped)
+                .unwrap_err()
+                .message
+                .contains("coupling/support group"),
+            "{prefix}"
+        );
+    }
 }
 
 #[test]

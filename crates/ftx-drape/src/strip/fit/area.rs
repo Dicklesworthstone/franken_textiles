@@ -179,7 +179,11 @@ impl Area {
                                 || [
                                     "local:ftx-strip-calibration/",
                                     "local:ftx-strip-area-calibration/",
+                                    "local:ftx-strip-coupled-knit-calibration/",
                                     "local:ftx-cylinder-calibration/",
+                                    "local:ftx-cylinder-history-calibration/",
+                                    "local:ftx-cylinder-plastic-calibration/",
+                                    "local:ftx-cylinder-joint-calibration/",
                                     "local:ftx-swatch-calibration/",
                                     "local:ftx-nonlinear-swatch-calibration/",
                                     "local:ftx-nonlinear-swatch-area-calibration/",

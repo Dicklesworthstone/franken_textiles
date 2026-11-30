@@ -137,6 +137,8 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
                             "local:ftx-strip-calibration/",
                             "local:ftx-cylinder-calibration/",
                             "local:ftx-cylinder-history-calibration/",
+                            "local:ftx-cylinder-plastic-calibration/",
+                            "local:ftx-cylinder-joint-calibration/",
                             "local:ftx-nonlinear-swatch-area-calibration/",
                             "local:ftx-strip-area-calibration/",
                         ]
@@ -1501,5 +1503,27 @@ mod tests {
         let tangent = [[1000.0, 50.0, 0.0], [50.0, 600.0, 0.0], [0.0, 0.0, 150.0]];
         assert!(law.compile(&material.sources, false, tangent).is_err());
         assert!(law.compile(&material.sources, true, tangent).is_ok());
+    }
+
+    #[test]
+    fn cylinder_plastic_and_joint_source_prefixes_require_membrane_domain() {
+        for prefix in [
+            "local:ftx-cylinder-plastic-calibration/",
+            "local:ftx-cylinder-joint-calibration/",
+        ] {
+            let mut material = plastic_material();
+            let mut source = material.sources["spec"].clone();
+            source.reference = format!("{prefix}synthetic-membrane-ref");
+            material.sources.insert("cyl-membrane".into(), source);
+            material
+                .properties
+                .get_mut("warp_stiffness")
+                .unwrap()
+                .source = "cyl-membrane".into();
+            assert!(
+                fitted_domain(&material).is_err(),
+                "missing fitted_green_strain_range must refuse {prefix}"
+            );
+        }
     }
 }
