@@ -1474,6 +1474,7 @@ pub fn optimize_yarn_dye_program_with_transport(
         .map(|(i, g)| g.abs() / upper[i])
         .fold(0.0_f64, f64::max);
     let obj_scale = (4.0 * init_step_ratio).max(1.0);
+    Refusal::finite("initial objective scale", obj_scale)?;
     let inv_scale = 1.0 / obj_scale;
     let lbfgs_cfg = BertsekasLbfgsConfig {
         max_iters: cfg.max_iters,
@@ -1592,10 +1593,16 @@ pub fn optimize_yarn_dye_program_with_transport(
         }
     }
     for (p, &c_hi) in c_dry_max.iter().enumerate().skip(4) {
-        let mut vec_c = vec![0.0; n_p];
-        vec_c[p] = c_hi;
-        if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
-            gamut_samples.push(linear_xyz_to_lab(xyz).0);
+        for &frac in &[0.35, 1.0] {
+            let mut vec_c = vec![0.0; n_p];
+            vec_c[p] = frac * c_hi;
+            if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
+                gamut_samples.push(linear_xyz_to_lab(xyz).0);
+            }
+            vec_c[3] = 0.35 * c_dry_max[3];
+            if let Ok((xyz, _)) = optics.concentrations_to_xyz_and_jac(&vec_c) {
+                gamut_samples.push(linear_xyz_to_lab(xyz).0);
+            }
         }
     }
     let mut gamut_sum = 0.0;
@@ -3228,5 +3235,127 @@ mod tests {
             .code,
             RefusalCode::NonFinite
         );
+    }
+
+    #[test]
+    fn optimize_five_primary_custom_ks_machine_converges_and_keeps_claims_false() {
+        let base = DyeMachineProfile::benchtop_piezo_cmyk();
+        let synth = DyeOpticsModel::synthetic_cmyk_cotton();
+        let mut machine = base.clone();
+        machine.id = "piezo-cmyk-orange-5ch".to_string();
+        let mut orange = base.primaries[0].clone();
+        orange.id = "orange".to_string();
+        orange.rf_retardation = 0.88;
+        machine.primaries.push(orange);
+        for (idx, p) in machine.primaries.iter_mut().enumerate() {
+            if idx < synth.primaries.len() {
+                p.k_spectrum = synth.primaries[idx].k_unit.to_vec();
+                p.s_spectrum = synth.primaries[idx].s_unit.to_vec();
+            } else {
+                p.k_spectrum = (0..super::super::optics::SPECTRAL_NODES)
+                    .map(|i| if i <= 14 { 11.0 } else { 0.3 })
+                    .collect();
+                p.s_spectrum = vec![0.0; super::super::optics::SPECTRAL_NODES];
+            }
+        }
+        let resolved = DyeOpticsModel::from_machine_profile(&machine).unwrap();
+        assert!(resolved.uses_machine_spectra);
+        assert_eq!(resolved.model.primaries.len(), 5);
+
+        // Build an in-gamut two-band target directly from the 5th custom orange primary and cyan.
+        let (orange_xyz, _) = resolved
+            .model
+            .concentrations_to_xyz_and_jac(&[0.0, 0.0, 0.0, 0.0, 0.25])
+            .unwrap();
+        let (cyan_xyz, _) = resolved
+            .model
+            .concentrations_to_xyz_and_jac(&[0.25, 0.0, 0.0, 0.0, 0.0])
+            .unwrap();
+        let orange_srgb = super::super::optics::xyz_d65_to_srgb_u8(orange_xyz);
+        let cyan_srgb = super::super::optics::xyz_d65_to_srgb_u8(cyan_xyz);
+
+        let mut pixels = Vec::with_capacity(16);
+        for y in 0..4 {
+            for _x in 0..4 {
+                pixels.push(if y < 2 { orange_srgb } else { cyan_srgb });
+            }
+        }
+        let target = TargetRaster::from_opaque_srgb(4, 4, pixels).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 4, 4, 0.010, true, 0.05);
+        let tr_cfg = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / (8.0 * 0.98),
+            sigma_wick_m: 0.0015,
+            rf_retardations: machine.primaries.iter().map(|p| p.rf_retardation).collect(),
+            fixation_efficiency: vec![0.94; 5],
+            shrinkage_axial_frac: 0.02,
+        };
+        let cfg = DyeInverseConfig {
+            name: "five-primary-orange".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+            regime: DyeingRegime::Regime1AStripes,
+            n_cells: 8,
+            n_sobol_scenarios: 4,
+            cvar_alpha: 0.90,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.05,
+            lambda_switch: 0.02,
+            max_iters: 25,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.01,
+            },
+        };
+        let init_eval = evaluate_dye_objective_and_grad(
+            &vec![0.0; cfg.n_cells * 5],
+            &target,
+            &stitch_map,
+            &machine,
+            &resolved.model,
+            &tr_cfg,
+            &cfg,
+        )
+        .unwrap();
+        let res = optimize_yarn_dye_program(
+            &target,
+            &stitch_map,
+            &machine,
+            &resolved.model,
+            &tr_cfg,
+            &cfg,
+        )
+        .unwrap();
+        assert_eq!(res.program.segments[0].doses.len(), 5);
+        assert!(
+            res.final_objective < 0.5 * init_eval.objective,
+            "5-primary optimizer must reduce objective from undyed yarn ({} -> {})",
+            init_eval.objective,
+            res.final_objective
+        );
+        let max_orange_dose = res
+            .program
+            .segments
+            .iter()
+            .map(|seg| seg.doses[4])
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_orange_dose > 0.01,
+            "5th custom orange spectral primary must be activated (max_orange_dose={max_orange_dose})"
+        );
+        assert!(
+            res.delta_e00_p50.is_finite() && res.delta_e00_p50 < 20.0,
+            "expected 5-primary p50 < 20.0, got {}",
+            res.delta_e00_p50
+        );
+        assert!(res.gamut_floor_delta_e00.is_finite() && res.gamut_floor_delta_e00 >= 0.0);
+        assert!(!res.uncertainty_receipt.four_claims.color_fidelity_claimed);
+        assert!(
+            !res.uncertainty_receipt
+                .four_claims
+                .hardware_execution_authorized
+        );
+        assert!(!res.uncertainty_receipt.four_claims.fit_claimed);
     }
 }

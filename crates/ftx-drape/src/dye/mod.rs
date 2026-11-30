@@ -35,9 +35,9 @@ pub use lifted_transport::{
     compute_ftx_golden_digests, run_yarn_porous_transport, vjp_yarn_porous_transport,
 };
 pub use optics::{
-    CieLab, CieXyz, DyeOpticsModel, PrimarySpectralCard, ciede2000_exact, ciede2000_sq_smooth,
-    ciede2000_sq_smooth_grad, kubelka_munk_finite_slab, kubelka_munk_r_inf, linear_xyz_to_lab,
-    saunderson_correct, srgb_u8_to_xyz_d65, xyz_d65_to_srgb_u8,
+    CieLab, CieXyz, DyeOpticsModel, PrimarySpectralCard, ResolvedDyeOptics, ciede2000_exact,
+    ciede2000_sq_smooth, ciede2000_sq_smooth_grad, kubelka_munk_finite_slab, kubelka_munk_r_inf,
+    linear_xyz_to_lab, saunderson_correct, srgb_u8_to_xyz_d65, xyz_d65_to_srgb_u8,
 };
 pub use transport::{
     CapillaryTransportConfig, CapillaryTransportOutput, forward_capillary_transport,
