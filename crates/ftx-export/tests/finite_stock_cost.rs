@@ -261,3 +261,57 @@ fn missing_policy_all_unknown_prices_and_unrequested_cost_inputs_refuse() {
     assert!(v["request"].get("pricing").is_none());
     assert!(v["optimization"]["selected"].get("purchase_cost").is_none());
 }
+
+#[test]
+fn aliased_whole_item_prices_cannot_create_a_cheaper_lattice_optimum() {
+    let (p, mut r) = setup();
+    for through_bridge in [false, true] {
+        prices(&p, &mut r, [100., 3., 4.]);
+        let pricing = r.pricing.as_mut().unwrap();
+        if through_bridge {
+            let mut bridge = pricing.quotes.quotes[1].clone();
+            bridge.offer_id = "unused/alias-bridge".into();
+            bridge.available = false;
+            bridge.price_breaks = vec![ftx_pattern::material_cost::PriceBreak {
+                minimum_quantity: bridge.quantity * 2.0,
+                price: bridge.price,
+                sku: Some(pricing.quotes.quotes[2].sku.clone()),
+            }];
+            pricing.quotes.quotes.push(bridge);
+        } else {
+            pricing.quotes.quotes[2].sku = pricing.quotes.quotes[1].sku.clone();
+        }
+        let plan = r.build(&p).unwrap();
+        let v = serde_json::to_value(&plan).unwrap();
+        near(cost(&v), 100.);
+        assert_eq!(v["used_stock_count"], 1);
+        assert_eq!(v["optimization"]["lattice_optimal"], true);
+        assert_eq!(
+            v["purchasing"]["least_observed_independent_order_total"],
+            100.
+        );
+        assert_eq!(v["purchasing"]["complete_observed_quantity_coverage"], true);
+        for item in v["purchasing"]["stocks"].as_array().unwrap().iter().skip(1) {
+            assert_eq!(item["identity"]["used"], false);
+            assert!(item["least_observed_order_cost"].is_null());
+            assert!(
+                item["stock_exclusions"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("independent inventory is unproven")
+            );
+        }
+        let replay = finite::evaluate(&plan, r.pricing.as_ref().unwrap()).unwrap();
+        assert!(replay.complete_offer_coverage && replay.complete_observed_quantity_coverage);
+        near(replay.least_observed_independent_order_total.unwrap(), 100.);
+        assert_eq!(v, solve(&p, plan.request()));
+        // Unproven source capacity cannot replace the independent sheet with a cheap partial order.
+        r.pricing.as_mut().unwrap().quotes.quotes[0].available = false;
+        assert!(
+            r.build(&p)
+                .unwrap_err()
+                .message
+                .contains("unknown prices are not zero")
+        );
+    }
+}

@@ -41,6 +41,19 @@ comparable `market`, and `bindings`. Each binding explicitly links one `stock_id
 bound to two physical items. The supplier/stock association is caller-supplied evidence; the program
 does not authenticate it or invent it from a product name. See the executable fixture for full syntax.
 
+The shared quote authority treats current offers sharing a supplier's base or quantity-tier SKU as
+one source stock component, including transitive links through unused current observations. A
+binding alone does not establish independent supplier quantities for aliases: offers in a component
+bound to different physical stock IDs are excluded as ambiguous, while independent alternatives
+remain eligible. All declared bindings participate, including unused inventory, so cost search and
+selected-layout pricing share the same identity rule. Future, superseded and other-market
+observations do not introduce aliases; the same SKU at different suppliers remains independent.
+Distinct physical items can legitimately share a SKU, but these bindings do not carry separately
+qualified lot capacities. Their independent orders remain unproven and outside the admitted priced
+subset even when the selected layout uses only one of the aliased items. Resolve ambiguity with
+source-issued exact item or variant locators and independently qualified whole-item observations;
+do not invent or rename SKUs to create apparent inventory.
+
 Every admitted whole-item quote must carry the exact material digest and explicitly normalize the
 source's whole-item price to the known stock area: `unit` is `square_meter`, while `quantity`,
 `minimum_quantity` and `order_increment` each equal the identity's **gross area**. `price` remains

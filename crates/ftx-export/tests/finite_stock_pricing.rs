@@ -3,7 +3,10 @@ use ftx_export::cutting::{
     procurement::finite::{self, Request},
     stock,
 };
-use ftx_pattern::Pattern;
+use ftx_pattern::{
+    Pattern,
+    material_cost::{PriceBreak, Quote},
+};
 use serde_json::{Value, json};
 
 const PATTERN: &str =
@@ -265,4 +268,189 @@ fn unknown_and_duplicate_identity_links_invalid_histories_and_budgets_refuse() {
         }
         assert!(finite::evaluate(&p, &r).is_err(), "case {case}");
     }
+}
+
+fn alias_bridge(request: &Request) -> Quote {
+    let mut bridge = request.quotes.quotes[0].clone();
+    bridge.offer_id = "unused/alias-bridge".into();
+    bridge.material_id = "unused-material".into();
+    bridge.available = false;
+    bridge.price_breaks = vec![PriceBreak {
+        minimum_quantity: bridge.quantity * 2.0,
+        price: bridge.price,
+        sku: Some(request.quotes.quotes[1].sku.clone()),
+    }];
+    bridge
+}
+
+#[test]
+fn alternative_aliases_for_one_physical_item_retain_complete_prices() {
+    let p = plan(true);
+    for through_tier in [false, true] {
+        let mut r = pricing(&p);
+        for index in 0..2 {
+            let mut other = r.quotes.quotes[index].clone();
+            other.offer_id = format!("alternative/{index}");
+            other.price = 14.0 + index as f64;
+            if through_tier {
+                other.price_breaks.push(PriceBreak {
+                    minimum_quantity: other.quantity * 2.0,
+                    price: other.price,
+                    sku: Some(other.sku.clone()),
+                });
+                other.sku = format!("alternative-item-{index}");
+            }
+            r.bindings[index].offer_ids.push(other.offer_id.clone());
+            r.quotes.quotes.push(other);
+        }
+        let out = finite::evaluate(&p, &r).unwrap();
+        assert!(out.complete_offer_coverage && out.complete_observed_quantity_coverage);
+        assert!((out.least_observed_independent_order_total.unwrap() - 29.0).abs() < 1e-12);
+        for item in &out.stocks {
+            assert_eq!(item.offers.len(), 2);
+            assert!(item.stock_exclusions.is_empty());
+        }
+    }
+}
+
+#[test]
+fn current_supplier_stock_aliases_cannot_price_distinct_physical_items() {
+    let p = plan(true);
+    for case in 0..3 {
+        let mut r = pricing(&p);
+        let first_sku = r.quotes.quotes[0].sku.clone();
+        match case {
+            0 => r.quotes.quotes[1].sku = first_sku,
+            1 => {
+                let other = &mut r.quotes.quotes[1];
+                other.price_breaks.push(PriceBreak {
+                    minimum_quantity: other.quantity * 2.0,
+                    price: other.price,
+                    sku: Some(first_sku),
+                });
+            }
+            _ => {
+                let bridge = alias_bridge(&r);
+                r.quotes.quotes.push(bridge);
+            }
+        }
+        let before = serde_json::to_value(&r).unwrap();
+        let out = finite::evaluate(&p, &r).unwrap();
+        assert!(!out.complete_offer_coverage, "case {case}");
+        assert!(!out.complete_observed_quantity_coverage, "case {case}");
+        assert_eq!(out.least_observed_independent_order_total, None);
+        for item in &out.stocks {
+            assert!(item.identity.used);
+            assert!(item.offers.is_empty());
+            assert_eq!(item.stock_exclusions.len(), 1);
+            assert!(
+                item.stock_exclusions[0]
+                    .reason
+                    .contains("independent inventory is unproven")
+            );
+            assert!(item.least_observed_order_cost.is_none());
+        }
+        assert_eq!(serde_json::to_value(&r).unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(finite::evaluate(&p, &out.request).unwrap()).unwrap(),
+            serde_json::to_value(out).unwrap()
+        );
+    }
+}
+
+#[test]
+fn whole_item_aliases_use_only_current_comparable_supplier_observations() {
+    let p = plan(true);
+    for case in 0..5 {
+        let mut r = pricing(&p);
+        let mut bridge = alias_bridge(&r);
+        match case {
+            0 => bridge.observed_on = "2026-10-21".into(),
+            1 => {
+                let mut old = bridge.clone();
+                old.observed_on = "2026-10-19".into();
+                r.quotes.quotes.push(old);
+                bridge.sku = "new-unrelated-stock".into();
+                bridge.price_breaks.clear();
+            }
+            2 => bridge.terms = "another cost basis".into(),
+            3 => bridge.region = "another market".into(),
+            _ => bridge.supplier = "another supplier".into(),
+        }
+        r.quotes.quotes.push(bridge);
+        let out = finite::evaluate(&p, &r).unwrap();
+        assert!(out.complete_offer_coverage, "case {case}");
+        assert!(out.complete_observed_quantity_coverage, "case {case}");
+        assert_eq!(out.least_observed_independent_order_total, Some(35.0));
+        assert!(
+            out.stocks
+                .iter()
+                .all(|item| item.stock_exclusions.is_empty())
+        );
+    }
+    let mut r = pricing(&p);
+    r.quotes.quotes[1].sku = r.quotes.quotes[0].sku.clone();
+    r.quotes.quotes[1].supplier = "independent supplier".into();
+    assert_eq!(total(&p, &r), Some(35.0));
+}
+
+#[test]
+fn independent_whole_item_offers_survive_shared_stock_exclusions() {
+    let p = plan(true);
+    let mut r = pricing(&p);
+    r.quotes.quotes[1].sku = r.quotes.quotes[0].sku.clone();
+    for index in 0..2 {
+        let mut independent = r.quotes.quotes[index].clone();
+        independent.offer_id = format!("independent/{index}");
+        independent.sku = format!("independent-item-{index}");
+        independent.price = 20.0 + index as f64;
+        r.bindings[index]
+            .offer_ids
+            .push(independent.offer_id.clone());
+        r.quotes.quotes.push(independent);
+    }
+    let out = finite::evaluate(&p, &r).unwrap();
+    assert!(out.complete_offer_coverage && out.complete_observed_quantity_coverage);
+    assert!((out.least_observed_independent_order_total.unwrap() - 41.0).abs() < 1e-12);
+    for (index, item) in out.stocks.iter().enumerate() {
+        assert_eq!(
+            item.least_observed_offer_id.as_deref(),
+            Some(format!("independent/{index}").as_str())
+        );
+        assert_eq!(item.offers.len(), 1);
+        assert_eq!(item.stock_exclusions.len(), 1);
+        assert!(
+            item.stock_exclusions[0]
+                .reason
+                .contains("independent inventory is unproven")
+        );
+    }
+}
+
+#[test]
+fn unused_inventory_bindings_preserve_source_ambiguity() {
+    let p = plan(false);
+    let mut r = pricing(&p);
+    let unused = finite::identities(&p).unwrap().remove(1);
+    assert!(!unused.used);
+    let mut other = r.quotes.quotes[0].clone();
+    other.offer_id = "supplier/unused-item".into();
+    r.bindings.push(
+        serde_json::from_value(json!({
+            "stock_id": unused.stock_id,
+            "stock_sha256": unused.stock_sha256,
+            "offer_ids": [other.offer_id.clone()]
+        }))
+        .unwrap(),
+    );
+    r.quotes.quotes.push(other);
+    let out = finite::evaluate(&p, &r).unwrap();
+    assert!(!out.complete_offer_coverage);
+    assert_eq!(out.least_observed_independent_order_total, None);
+    assert_eq!(out.stocks[0].stock_exclusions.len(), 1);
+    assert!(!out.stocks[1].identity.used);
+    assert!(out.stocks[1].offers.is_empty());
+    // The same SKU at a different supplier is an independent identity.
+    r.quotes.quotes[1].supplier = "independent supplier".into();
+    assert_eq!(total(&p, &r), Some(17.0));
 }

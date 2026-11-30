@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     super::stock::{Marker, Plan, Stock},
-    Market,
+    Market, stock_components,
 };
 
 /// Explicit association of supplier offer histories with one physical stock snapshot.
@@ -280,6 +280,50 @@ pub(crate) fn validate_bindings<'a>(
     Ok(bindings)
 }
 
+// A current supplier stock component may have several offers for the same physical item, but
+// cannot establish independent inventory for distinct items. Inspect every declared binding,
+// including unused inventory, so price-directed search and selected-layout replay share one basis.
+fn ambiguous_stock_offers(
+    request: &Request,
+    bindings: &BTreeMap<&str, &Binding>,
+) -> Result<BTreeSet<String>, Refusal> {
+    let market = &request.market;
+    let current = request.quotes.latest_observations(&Scope {
+        currency: market.currency.clone(),
+        region: market.region.clone(),
+        quality: market.quality.clone(),
+        terms: market.terms.clone(),
+        as_of: market.as_of.clone(),
+        as_of_at: market.as_of_at.clone(),
+        max_age_days: market.max_age_days,
+        requirement: 1.0,
+        basis: Basis::Area,
+        require_observed_quantity: market.require_observed_quantity,
+        continuous_length_m: None,
+        require_observed_continuous_length: market.require_observed_continuous_length,
+    })?;
+    // Include unused current observations: their base/tier SKUs can join otherwise separate
+    // offers. Future, superseded and foreign-market identities stay outside this canonical set.
+    let (components, _) = stock_components(&current);
+    let mut owners = BTreeMap::new();
+    let mut shared = BTreeSet::new();
+    for binding in bindings.values() {
+        for id in &binding.offer_ids {
+            if let Some(&component) = components.get(id)
+                && owners
+                    .insert(component, binding.stock_id.as_str())
+                    .is_some_and(|owner| owner != binding.stock_id.as_str())
+            {
+                shared.insert(component);
+            }
+        }
+    }
+    Ok(components
+        .into_iter()
+        .filter_map(|(offer, component)| shared.contains(&component).then_some(offer))
+        .collect())
+}
+
 fn price_inventory(
     inventory: &[Stock],
     markers: &[Marker],
@@ -292,6 +336,7 @@ fn price_inventory(
     let ids = inventory_identities(inventory, markers)?;
     let stock_ids: BTreeSet<_> = ids.iter().map(|i| i.stock_id.as_str()).collect();
     let bindings = validate_bindings(&request.quotes, &request.bindings, &stock_ids)?;
+    let ambiguous_offers = ambiguous_stock_offers(request, &bindings)?;
     let market = &request.market;
     let mut stocks = Vec::new();
     for identity in ids {
@@ -374,6 +419,10 @@ fn price_inventory(
                             let area = row.identity.gross_area_m2;
                             let reason = if q.material_sha256.is_none() {
                                 Some("whole-stock offers require an exact material SHA-256")
+                            } else if ambiguous_offers.contains(&q.offer_id) {
+                                Some(
+                                    "ambiguous supplier stock bindings: current supplier/SKU aliases name multiple stock IDs; independent inventory is unproven",
+                                )
                             } else if q.unit != SaleUnit::SquareMeter
                                 || q.quantity != area
                                 || q.minimum_quantity != area
