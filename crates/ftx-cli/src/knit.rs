@@ -83,25 +83,11 @@ pub(super) const BOOLEAN_OPTIONS: &[&str] = &[
 ];
 
 fn parse_machine(id: &str) -> Result<MachineProfile, Refusal> {
-    match id {
-        "kniterate-7e" | "kniterate" => Ok(MachineProfile::kniterate_7e()),
-        "brother-kh930-ayab" | "brother-kh930" | "kh930" => {
-            Ok(MachineProfile::brother_kh930_ayab())
-        }
-        "brother-kh270-ayab" | "brother-kh270" | "kh270" => {
-            Ok(MachineProfile::brother_kh270_ayab())
-        }
-        "generic-vbed-12e" => Ok(MachineProfile::generic_vbed_12e()),
-        "generic-slider-12e" => Ok(MachineProfile::generic_slider_12e()),
-        "shima-seiki-12e-handoff" | "shima-12e" | "shima" => {
-            Ok(MachineProfile::shima_seiki_12e_handoff())
-        }
-        "stoll-12e-handoff" | "stoll-12e" | "stoll" => Ok(MachineProfile::stoll_12e_handoff()),
-        "hand-knit" | "hand" => Ok(MachineProfile::hand_knit(4.0)),
-        _ => Err(bad_input(format!(
-            "unknown --machine '{id}' (expected kniterate-7e, brother-kh930, brother-kh270, generic-vbed-12e, generic-slider-12e, shima-12e, stoll-12e, or hand-knit)"
-        ))),
-    }
+    MachineProfile::from_id(id).ok_or_else(|| {
+        bad_input(format!(
+            "unknown --machine '{id}' (expected kniterate-7e, brother-kh930, brother-kh270, generic-vbed-12e, generic-slider-12e, shima-12e, stoll-12e, hand-knit, or hand-knit-<pitch>mm)"
+        ))
+    })
 }
 
 fn default_cam_setting(profile: &MachineProfile) -> f64 {
@@ -1678,11 +1664,7 @@ fn validate_drape_material_binding(
         return Ok(());
     };
     let family = &doc.stitches[0].cam_stitch_setting.machine_family;
-    let profile = if family.starts_with("hand-knit-") {
-        MachineProfile::hand_knit(doc.gauge.needle_pitch_mm)
-    } else {
-        parse_machine(family)?
-    };
+    let profile = parse_machine(family)?;
     qualification.validate_for_production(material.sha256(), &profile.canonical_sha256()?)?;
     if !doc.gauge.relaxed_after_wash {
         return Err(Refusal::new(
@@ -6446,5 +6428,86 @@ mod tests {
                     .unwrap();
             assert_eq!(prog.segments[0].doses.len(), 5);
         }
+    }
+
+    #[test]
+    fn hand_knit_parameterized_machine_ids_infer_cleanly_in_regime3_dye_planning() {
+        assert_eq!(
+            parse_machine("hand-knit-4.0mm").unwrap().id,
+            "hand-knit-4.0mm"
+        );
+        assert_eq!(
+            parse_machine("hand-knit-5.5mm").unwrap().needle_pitch_mm,
+            5.5
+        );
+        assert_eq!(
+            parse_machine("hand-knit-bogus").unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(
+            parse_machine("hand-knit-0.5mm").unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "ftx_cli_hand_knit_r3_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let swatch_dir = root.join("swatch_5mm");
+        let swatch_args = parse(
+            &[
+                "knit",
+                "swatch",
+                "--machine",
+                "hand-knit-5.0mm",
+                "--needles",
+                "8",
+                "--courses-per-zone",
+                "4",
+                "--cams",
+                "7.0",
+                "--out",
+                swatch_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (_, swatch_code, _) = cmd_knit(&swatch_args).unwrap();
+        assert_eq!(swatch_code, 0);
+
+        let mut dancer_rig = ftx_pattern::dye::DyeMachineProfile::benchtop_piezo_cmyk();
+        dancer_rig.buffer_capacity_m = 5.0;
+        let rig_path = root.join("dancer_rig.json");
+        std::fs::write(&rig_path, serde_json::to_vec(&dancer_rig).unwrap()).unwrap();
+
+        let dye_out = root.join("dye_r3_inferred");
+        let dye_args = parse(
+            &[
+                "dye",
+                "plan",
+                swatch_dir.join("swatch.knit.json").to_str().unwrap(),
+                "--machine-json",
+                rig_path.to_str().unwrap(),
+                "--regime",
+                "inline",
+                "--knitout",
+                swatch_dir.join("swatch.k").to_str().unwrap(),
+                "--out",
+                dye_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (val, code, _) = cmd_dye(&dye_args).unwrap();
+        assert_eq!(code, 0);
+        assert!(val["regime3_intake_events"].as_u64().unwrap() > 0);
+        assert_eq!(val["hardware_execution_authorized"], false);
+        assert_eq!(val["physical_dyeing_validated"], false);
     }
 }

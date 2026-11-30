@@ -229,6 +229,56 @@ pub struct MachineProfile {
 }
 
 impl MachineProfile {
+    /// Resolves a built-in knitting machine profile by canonical ID or alias, including
+    /// parameterized hand-knitting IDs (`"hand-knit-4.0mm"`, `"hand-knit-5.5mm"`, etc., in
+    /// `0.1 mm` steps from `1.0 mm` to `25.0 mm`).
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "kniterate-7e" | "kniterate" => Some(Self::kniterate_7e()),
+            "brother-kh930-ayab" | "brother-kh930" | "kh930" => Some(Self::brother_kh930_ayab()),
+            "brother-kh270-ayab" | "brother-kh270" | "kh270" => Some(Self::brother_kh270_ayab()),
+            "generic-vbed-12e" => Some(Self::generic_vbed_12e()),
+            "generic-slider-12e" => Some(Self::generic_slider_12e()),
+            "shima-seiki-12e-handoff" | "shima-12e" | "shima" => {
+                Some(Self::shima_seiki_12e_handoff())
+            }
+            "stoll-12e-handoff" | "stoll-12e" | "stoll" => Some(Self::stoll_12e_handoff()),
+            "hand-knit" | "hand" => Some(Self::hand_knit(4.0)),
+            _ => Self::parse_hand_knit_id(id),
+        }
+    }
+
+    fn parse_hand_knit_id(id: &str) -> Option<Self> {
+        let raw = id.strip_prefix("hand-knit-")?.strip_suffix("mm")?;
+        let (whole_str, frac_digit) = match raw.split_once('.') {
+            Some((whole, frac)) => {
+                if frac.len() != 1 {
+                    return None;
+                }
+                let digit = frac.as_bytes()[0];
+                if !digit.is_ascii_digit() {
+                    return None;
+                }
+                (whole, u32::from(digit - b'0'))
+            }
+            None => (raw, 0),
+        };
+        if whole_str.is_empty()
+            || whole_str.len() > 2
+            || (whole_str.len() > 1 && whole_str.starts_with('0'))
+            || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let whole: u32 = whole_str.parse().ok()?;
+        let tenths = whole * 10 + frac_digit;
+        if !(10..=250).contains(&tenths) {
+            return None;
+        }
+        Some(Self::hand_knit(f64::from(tenths) / 10.0))
+    }
+
     /// Kniterate 7E flatbed V-bed profile (`252` needles, 6 gripper carriers, `±4` whole pitches, dial `0..=15`).
     #[must_use]
     pub fn kniterate_7e() -> Self {
@@ -659,5 +709,51 @@ mod tests {
             bad_timing.validate().unwrap_err().code,
             RefusalCode::OutOfRange
         );
+    }
+
+    #[test]
+    fn machine_profile_from_id_resolves_canonical_and_parameterized_hand_knit_ids() {
+        for (id, expected_id, expected_pitch) in [
+            ("hand-knit", "hand-knit-4.0mm", 4.0),
+            ("hand", "hand-knit-4.0mm", 4.0),
+            ("hand-knit-4.0mm", "hand-knit-4.0mm", 4.0),
+            ("hand-knit-4mm", "hand-knit-4.0mm", 4.0),
+            ("hand-knit-3.5mm", "hand-knit-3.5mm", 3.5),
+            ("hand-knit-1.0mm", "hand-knit-1.0mm", 1.0),
+            ("hand-knit-25.0mm", "hand-knit-25.0mm", 25.0),
+            ("kniterate-7e", "kniterate-7e", 25.4 / 7.0),
+            ("brother-kh930", "brother-kh930-ayab", 4.5),
+            ("shima", "shima-seiki-12e-handoff", 25.4 / 12.0),
+            ("stoll", "stoll-12e-handoff", 25.4 / 12.0),
+        ] {
+            let profile = MachineProfile::from_id(id).expect(id);
+            assert_eq!(profile.id, expected_id);
+            assert!((profile.needle_pitch_mm - expected_pitch).abs() <= 1e-12);
+            profile.validate().unwrap();
+        }
+        for invalid in [
+            "",
+            "hand-knit-",
+            "hand-knit-mm",
+            "hand-knit-0.9mm",
+            "hand-knit-0.5mm",
+            "hand-knit-25.1mm",
+            "hand-knit-4.25mm",
+            "hand-knit-4.00mm",
+            "hand-knit-04.0mm",
+            "hand-knit-4.mm",
+            "hand-knit-.5mm",
+            "hand-knit-+4.0mm",
+            "hand-knit--4.0mm",
+            "hand-knit- 4.0mm",
+            "hand-knit-4.0mm ",
+            "hand-knit-NaNmm",
+            "hand-knit-bogus",
+        ] {
+            assert!(
+                MachineProfile::from_id(invalid).is_none(),
+                "expected invalid machine ID '{invalid}' to refuse"
+            );
+        }
     }
 }

@@ -44,8 +44,8 @@ silently forced into circular mode), and Section 6 emits `fit_claimed: false` al
 `hardware_execution_authorized: false` and `physical_dyeing_validated: false` with one-click lossless handoff of exact
 Rust `program_json` and `uncertainty_receipt_json` (plus any custom machine JSON) into Section 7 verification. `knit::dye_export_json` verifies saved programs through the native
 dye exporter, including source/machine/qualification/receipt binding, wearer gates, hazards and
-independent CSV/G-code read-back. A supplied qualification requires an independently selected
-material identity. `knit::dye_swatch_json` exposes the same capped Exp-4 calibration kit as the CLI;
+independent CSV/G-code read-back. A supplied qualification and material identity must be paired;
+neither is silently accepted without the other. `knit::dye_swatch_json` exposes the same capped Exp-4 calibration kit as the CLI;
 its template remains unmeasured and its program is not for garment wear. An explicit custom
 machine JSON replaces the preset and is validated without fallback. Both routes accept at most
 4 MiB of request JSON and 16 primary channels, with 16 MiB uncompressed-artifact and response

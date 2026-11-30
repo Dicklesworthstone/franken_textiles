@@ -274,23 +274,13 @@ const fn default_iters() -> usize {
 /// # Errors
 /// [`RefusalCode::UnknownParameter`] for unrecognized machine IDs.
 pub fn resolve_knit_machine(id: &str) -> Result<MachineProfile, Refusal> {
-    match id {
-        "kniterate-7e" | "kniterate" => Ok(MachineProfile::kniterate_7e()),
-        "brother-kh930-ayab" | "brother-kh930" | "kh930" => Ok(MachineProfile::brother_kh930_ayab()),
-        "brother-kh270-ayab" | "brother-kh270" | "kh270" => Ok(MachineProfile::brother_kh270_ayab()),
-        "generic-vbed-12e" => Ok(MachineProfile::generic_vbed_12e()),
-        "generic-slider-12e" => Ok(MachineProfile::generic_slider_12e()),
-        "shima-seiki-12e-handoff" | "shima-12e" | "shima" => {
-            Ok(MachineProfile::shima_seiki_12e_handoff())
-        }
-        "stoll-12e-handoff" | "stoll-12e" | "stoll" => Ok(MachineProfile::stoll_12e_handoff()),
-        "hand-knit" | "hand" | "hand-knit-4.0mm" => Ok(MachineProfile::hand_knit(4.0)),
-        _ => Err(Refusal::new(
+    MachineProfile::from_id(id).ok_or_else(|| {
+        Refusal::new(
             RefusalCode::UnknownParameter,
             format!("unknown knitting machine profile '{id}'"),
         )
-        .repair("choose one of: kniterate-7e, brother-kh930-ayab, brother-kh270-ayab, generic-vbed-12e, generic-slider-12e, shima-seiki-12e-handoff, stoll-12e-handoff, hand-knit")),
-    }
+        .repair("choose one of: kniterate-7e, brother-kh930-ayab, brother-kh270-ayab, generic-vbed-12e, generic-slider-12e, shima-seiki-12e-handoff, stoll-12e-handoff, hand-knit, or hand-knit-<pitch>mm")
+    })
 }
 
 /// Resolves a named built-in [`DyeMachineProfile`].
@@ -765,6 +755,12 @@ pub fn dye_export_json(request_json: &str) -> Result<String, Refusal> {
         return Err(Refusal::new(
             RefusalCode::InvalidDocument,
             "a dye qualification requires an independently selected material_sha256",
+        ));
+    }
+    if qualification.is_none() && material_sha256.is_some() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "material_sha256 requires a dye qualification_json to verify against",
         ));
     }
     let bundle = verify_and_export_dye_program_with_receipt(
@@ -1726,6 +1722,19 @@ mod tests {
         let machine = resolve_dye_machine("piezo-cmyk").unwrap();
         let kit =
             export_exp4_bleed_swatch_kit(&machine, "synthetic-yarn", "synthetic-material").unwrap();
+        // A caller-supplied material_sha256 must never be silently ignored and echoed unverified
+        // on a CalibrationSwatchOnly export without a qualification_json.
+        let orphan_material_request = json!({
+            "machine": "piezo-cmyk",
+            "program_json": serde_json::to_string_pretty(&kit.program).unwrap(),
+            "material_sha256": "synthetic-material",
+        });
+        assert_eq!(
+            dye_export_json(&orphan_material_request.to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
         let mut program = kit.program;
         program.wearer_age_class = WearerAgeClass::Child3To14;
         program.not_for_garment_wear = false;
@@ -2126,6 +2135,20 @@ mod tests {
         assert_eq!(
             resolve_knit_machine("hand-knit-4.0mm").unwrap().id,
             "hand-knit-4.0mm"
+        );
+        assert_eq!(
+            resolve_knit_machine("hand-knit-5.5mm")
+                .unwrap()
+                .needle_pitch_mm,
+            5.5
+        );
+        assert_eq!(
+            resolve_knit_machine("hand-knit-0.5mm").unwrap_err().code,
+            RefusalCode::UnknownParameter
+        );
+        assert_eq!(
+            resolve_knit_machine("hand-knit-bogus").unwrap_err().code,
+            RefusalCode::UnknownParameter
         );
         assert_eq!(
             knit_export_json(&" ".repeat(MAX_INPUT_BYTES + 1))
