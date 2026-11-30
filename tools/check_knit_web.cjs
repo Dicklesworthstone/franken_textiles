@@ -97,6 +97,7 @@ assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransp
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
+assert(html.includes('id="useSwatchForDyeBtn"') && html.includes('id="usePanelForExportBtn"') && html.includes('id="usePanelForDrapeBtn"') && html.includes('id="usePanelForDyeBtn"') && html.includes('id="exportPatternHandoff"') && html.includes('id="clearExportPatternHandoff"'), "web/knit.html missing Section 1/2 -> Section 4/5/6 handoff controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
@@ -1460,6 +1461,59 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.drapeOut.hidden, false);
 assert.match(elMap.drapeSummary.textContent, /solver=adaptive_barrier\+time_subdivision/);
+// Stale WASM omitting requested adaptive_barrier or time_subdivision must refuse fail-closed.
+await elMap.runDrape.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: posted.at(-1).request,
+    result: {
+      report: { settled: true, gating: [], settings: { time_subdivision: true } },
+      report_json: JSON.stringify({ settled: true, gating: [], settings: { time_subdivision: true } }),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /omitted the requested adaptive IPC barrier policy/);
+assert.equal(elMap.drapeOut.hidden, true);
+await elMap.runDrape.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: posted.at(-1).request,
+    result: {
+      report: { settled: true, gating: [], settings: { adaptive_barrier: { kappa_min: 1e-3 } } },
+      report_json: JSON.stringify({ settled: true, gating: [], settings: { adaptive_barrier: { kappa_min: 1e-3 } } }),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /omitted the requested automatic step halving setting/);
+assert.equal(elMap.drapeOut.hidden, true);
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeAdaptiveBarrier.handlers.change();
 assert.equal(elMap.drapeOut.hidden, true, "toggling drapeAdaptiveBarrier must invalidate stale drape results");
@@ -2208,6 +2262,220 @@ assert(activeUrls.size >= 2);
 windowHandlers.pagehide();
 assert.equal(activeUrls.size, 0, "pagehide must revoke Section 8 shell URLs");
 assert.equal(elMap.shellOut.hidden, true);
+
+// Fail-closed engine readiness guards on Section 1 & Section 2 (no postMessage or crash while worker is down).
+workerInstance.onerror({ message: "simulated outage" });
+const postedDuringOutage = posted.length;
+elMap.runSwatch.handlers.click();
+await elMap.runPanel.handlers.click();
+assert.equal(posted.length, postedDuringOutage, "runSwatch and runPanel must refuse before postMessage when engineReady is false");
+assert.match(elMap.error.textContent, /Wait for the local engine/);
+workerInstance.onmessage({ data: { type: "ready" } });
+
+// Section 1 Swatch -> Section 6 Yarn Dyeing (auto + Regime 3 inline dancer Knitout v2) + cascade invalidation.
+const swatchPatternJson = '{"schema":"ftx-knit/1","name":"exp3_swatch_7e","wearer_age_class":"calibration_swatch_only","stitches":[]}\n';
+const swatchKnitoutText = ";!knitout-2\n;;Machine: kniterate-7e\ninhook 1\n";
+const swatchSha = "1".repeat(64);
+elMap.swatchMachine.value = "kniterate-7e";
+elMap.swatchYarn.value = "merino-200tex";
+elMap.swatchNeedles.value = "24";
+elMap.swatchCourses.value = "8";
+elMap.swatchCams.value = "5.0,7.0";
+elMap.runSwatch.handlers.click();
+const s1Req = posted.at(-1);
+assert.equal(s1Req.type, "swatch");
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "swatch",
+    request: s1Req.request,
+    result: {
+      machine: { id: "kniterate-7e" },
+      pattern_json: swatchPatternJson,
+      pattern_sha256: swatchSha,
+      knitout_text: swatchKnitoutText,
+      knitout_sha256: "2".repeat(64),
+      chart_svg: "<svg></svg>",
+      cert: { hardware_execution_authorized: false, machine_sha256: "3".repeat(64) },
+      qualification_template: { evidence: "estimate" },
+      machine_executable: false,
+    },
+  },
+});
+assert.equal(elMap.swatchOut.hidden, false);
+assert.equal(elMap.useSwatchForDyeBtn.disabled, false, "completed swatch must enable Section 6 handoff");
+elMap.useSwatchForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.match(elMap.dyePatternHandoffText.textContent, /exp3_swatch_7e \+ swatch\.k \(Knitout v2 for Regime 3\) from Section 1/);
+assert.equal(elMap.dyeMode.value, "auto");
+assert.equal(elMap.dyeAgeClass.value, "calibration_swatch_only");
+// Regime Auto omits handed-off knitout_text while forwarding exact swatch pattern_json.
+elMap.dyeRegime.value = "auto";
+await elMap.runDye.handlers.click();
+const s1DyeAutoReq = posted.at(-1);
+assert.equal(s1DyeAutoReq.type, "dye");
+assert.equal(s1DyeAutoReq.payload.pattern_json, swatchPatternJson);
+assert.equal("knitout_text" in s1DyeAutoReq.payload, false, "non-Regime-3 optimization must not forward swatch knitout_text");
+assert.equal("knit_machine" in s1DyeAutoReq.payload, false);
+// Regime 3 forwards both swatch pattern_json AND swatch knitout_text + knit_machine without needing a manual file upload.
+elMap.dyeRegime.value = "regime3_inline_dancer";
+elMap.dyeMachineFile.files = [localFile(rawCustomDyeMachine)];
+await elMap.runDye.handlers.click();
+const s1DyeR3Req = posted.at(-1);
+assert.equal(s1DyeR3Req.type, "dye");
+assert.equal(s1DyeR3Req.payload.pattern_json, swatchPatternJson);
+assert.equal(s1DyeR3Req.payload.knitout_text, swatchKnitoutText, "Regime 3 must forward exact handed-off swatch knitout_text");
+assert.equal(s1DyeR3Req.payload.knit_machine, "kniterate-7e", "Regime 3 must carry swatch machine id when override is blank");
+// Unrelated Section 4 & Section 5 edits must NOT wipe an active Section 1 -> Section 6 handoff.
+elMap.exportMaterialSha256.handlers.input();
+elMap.drapeArm.handlers.input();
+assert.equal(elMap.dyePatternHandoff.hidden, false, "Section 4/5 edits must not wipe a Section 1 -> Section 6 handoff");
+// Manual #dyeKnitoutFile overrides only the handed-off Knitout while keeping the swatch pattern.
+const manualKnitoutOverride = ";!knitout-2\n;;Machine: kniterate-7e\n;manual\n";
+elMap.dyeKnitoutFile.files = [localFile(manualKnitoutOverride)];
+elMap.dyeKnitoutFile.handlers.change();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert(!elMap.dyePatternHandoffText.textContent.includes("swatch.k"), "manual Knitout must clear handed-off swatch.k indicator");
+await elMap.runDye.handlers.click();
+assert.equal(posted.at(-1).payload.knitout_text, manualKnitoutOverride);
+assert.equal(posted.at(-1).payload.pattern_json, swatchPatternJson);
+// Editing a Section 1 input cascades to withdraw Section 1 downloads AND Section 1 -> Section 6 handoff.
+elMap.dyeKnitoutFile.value = "";
+elMap.dyeMachineFile.value = "";
+elMap.dyeRegime.value = "auto";
+elMap.swatchNeedles.value = "28";
+elMap.swatchNeedles.handlers.input();
+assert.equal(elMap.swatchOut.hidden, true);
+assert.equal(elMap.useSwatchForDyeBtn.disabled, true);
+assert.equal(elMap.dyePatternHandoff.hidden, true, "editing Section 1 inputs must cascade-clear Section 1 -> Section 6 handoff");
+assert.equal(elMap.dyeMode.value, "circular");
+
+// Section 2 Panel -> Section 4 (Export), Section 5 (Drape), and Section 6 (Dye) + render error cleanup + cascade invalidation.
+const panelHandoffJson = '{"schema":"ftx-knit/1","name":"workbench_panel_s2","wearer_age_class":"child3_to14","stitches":[]}\n';
+const panelHandoffSha = "9".repeat(64);
+elMap.panelMachine.value = "hand-knit";
+elMap.panelAgeClass.value = "child3_to14";
+elMap.panelHem.value = "200";
+elMap.panelChest.value = "220";
+elMap.panelLength.value = "240";
+elMap.panelRib.value = "0";
+elMap.panelNeckWidth.value = "0";
+elMap.panelNeckDepth.value = "0";
+elMap.panelShoulderPairs.value = "0";
+elMap.panelIncreases.value = "cast_on";
+await elMap.runPanel.handlers.click();
+const s2PanelReq = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "panel",
+    request: s2PanelReq.request,
+    result: {
+      pattern_json: panelHandoffJson,
+      doc_sha256: panelHandoffSha,
+      stitch_count: 88,
+      short_row_turns: 0,
+      chart_svg: "<svg></svg>",
+      instructions_text: "Knit flat.",
+      svg_checks_passed: true,
+      fit_claimed: false,
+      metadata: { pathway: "measured_fully_fashioned_panel" },
+    },
+  },
+});
+assert.equal(elMap.panelOut.hidden, false);
+assert.equal(elMap.usePanelForExportBtn.disabled, false);
+assert.equal(elMap.usePanelForDrapeBtn.disabled, false);
+assert.equal(elMap.usePanelForDyeBtn.disabled, false);
+
+// Section 2 -> Section 4 (Export ZIP): sets saved mode + machine, hides on mode switch, forwards exact pattern_json, and enables S4 -> S5/S6.
+elMap.usePanelForExportBtn.handlers.click();
+assert.equal(elMap.exportKind.value, "saved");
+assert.equal(elMap.exportMachine.value, "hand-knit");
+assert.equal(elMap.exportPatternHandoff.hidden, false);
+assert.match(elMap.exportPatternHandoffText.textContent, /workbench_panel_s2 from Section 2/);
+elMap.exportKind.value = "shape";
+elMap.exportKind.handlers.change();
+assert.equal(elMap.exportPatternHandoff.hidden, true, "Section 4 saved-pattern handoff banner must hide in shape mode");
+elMap.exportKind.value = "saved";
+elMap.exportKind.handlers.change();
+assert.equal(elMap.exportPatternHandoff.hidden, false, "Section 4 saved-pattern handoff banner must reappear in saved mode");
+await elMap.runExport.handlers.click();
+const s2ExportReq = posted.at(-1);
+assert.equal(s2ExportReq.type, "export");
+assert.equal(s2ExportReq.payload.machine, "hand-knit");
+assert.equal(s2ExportReq.payload.pattern_json, panelHandoffJson);
+replyExport(s2ExportReq.request, { ...exportResult, machine: "hand-knit", pattern_sha256: panelHandoffSha });
+assert.equal(elMap.useExportedForDrapeBtn.disabled, false, "exporting a handed-off Section 2 panel must still populate Section 4 -> 5 handoff");
+assert.equal(elMap.useExportedForDyeBtn.disabled, false, "exporting a handed-off Section 2 panel must still populate Section 4 -> 6 handoff");
+elMap.clearExportPatternHandoff.handlers.click();
+assert.equal(elMap.exportPatternHandoff.hidden, true);
+assert.match(elMap.knitStatus.textContent, /Cleared Section 2 knit pattern handoff/);
+
+// Section 2 -> Section 5 (Drape) & Section 2 -> Section 6 (Dye) survive unrelated Section 4 edits.
+elMap.usePanelForExportBtn.handlers.click();
+elMap.usePanelForDrapeBtn.handlers.click();
+assert.equal(elMap.drapePatternHandoff.hidden, false);
+assert.match(elMap.drapePatternHandoffText.textContent, /workbench_panel_s2 from Section 2/);
+elMap.exportMaterialSha256.handlers.input();
+assert.equal(elMap.drapePatternHandoff.hidden, false, "Section 4 edits must NOT wipe a Section 2 -> Section 5 handoff");
+elMap.drapeMaterial.files = [localFile('{"material":"synthetic"}')];
+elMap.drapeMeasurements.files = [localFile('{"records":[]}')];
+elMap.drapeModel.files = [new Blob([new Uint8Array([1, 2, 3, 4])])];
+elMap.drapeBodyFit.value = "";
+elMap.drapeArm.value = "35";
+elMap.drapeSewSteps.value = "6";
+elMap.drapeGravitySteps.value = "6";
+elMap.drapeSettleSteps.value = "0";
+elMap.drapeStep.value = "0.04";
+elMap.drapeTolerance.value = "0.001";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.at(-1).payload.pattern_json, panelHandoffJson);
+elMap.usePanelForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.match(elMap.dyePatternHandoffText.textContent, /workbench_panel_s2 from Section 2/);
+assert.equal(elMap.dyeMode.value, "auto");
+assert.equal(elMap.dyeAgeClass.value, "child3_to14");
+await elMap.runDye.handlers.click();
+assert.equal(posted.at(-1).payload.pattern_json, panelHandoffJson);
+
+// Editing a Section 2 input cascades cleanly across Section 4, Section 5, and Section 6 handoffs.
+elMap.panelChest.value = "240";
+elMap.panelChest.handlers.input();
+assert.equal(elMap.panelOut.hidden, true);
+assert.equal(elMap.usePanelForExportBtn.disabled, true);
+assert.equal(elMap.usePanelForDrapeBtn.disabled, true);
+assert.equal(elMap.usePanelForDyeBtn.disabled, true);
+assert.equal(elMap.exportPatternHandoff.hidden, true, "Section 2 edit must clear Section 2 -> Section 4 handoff");
+assert.equal(elMap.drapePatternHandoff.hidden, true, "Section 2 edit must clear Section 2 -> Section 5 handoff");
+assert.equal(elMap.dyePatternHandoff.hidden, true, "Section 2 edit must clear Section 2 -> Section 6 handoff");
+assert.equal(elMap.dyeMode.value, "circular");
+
+// Panel render refusal clears panelOut, downloads, and panel handoff buttons fail-closed.
+await elMap.runPanel.handlers.click();
+const badPanelReq = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "panel",
+    request: badPanelReq.request,
+    result: {
+      pattern_json: panelHandoffJson,
+      doc_sha256: panelHandoffSha,
+      stitch_count: 88,
+      chart_svg: "<svg><script>alert(1)</script></svg>",
+      instructions_text: "bad",
+      svg_checks_passed: true,
+      fit_claimed: false,
+      metadata: {},
+    },
+  },
+});
+assert.match(elMap.error.textContent, /unsafe SVG/);
+assert.equal(elMap.panelOut.hidden, true);
+assert.equal(elMap.panelDownloads.children.length, 0);
+assert.equal(elMap.usePanelForExportBtn.disabled, true);
+elMap.dyeAgeClass.value = "calibration_swatch_only";
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker

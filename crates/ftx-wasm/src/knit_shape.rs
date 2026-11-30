@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
+const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 96 * 1024 * 1024;
 
 /// Local source and explicit shaping settings. Sealed evidence remains raw JSON text.
@@ -87,6 +88,12 @@ pub fn knit_shape_json(request_json: &str) -> Result<String, Refusal> {
         .map_err(|error| Refusal::new(RefusalCode::InvalidDocument, error.to_string()))?
         .to_owned();
     let files: Vec<_> = bundle.export.files.into_iter().collect();
+    if files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>() > MAX_ARTIFACT_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "knit shaping artifacts exceed 64 MiB uncompressed budget",
+        ));
+    }
     let manifest: Vec<_> = files
         .iter()
         .map(|(name, bytes)| {

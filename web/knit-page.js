@@ -2,10 +2,15 @@
 const statusEl = document.getElementById("knitStatus");
 const errorEl = document.getElementById("error");
 const runSwatchBtn = document.getElementById("runSwatch");
+const useSwatchForDyeBtn = document.getElementById("useSwatchForDyeBtn");
 const runPanelBtn = document.getElementById("runPanel");
+const usePanelForExportBtn = document.getElementById("usePanelForExportBtn");
+const usePanelForDrapeBtn = document.getElementById("usePanelForDrapeBtn");
+const usePanelForDyeBtn = document.getElementById("usePanelForDyeBtn");
 const runPulloverBtn = document.getElementById("runPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
+const clearExportPatternHandoffBtn = document.getElementById("clearExportPatternHandoff");
 const useExportedForDrapeBtn = document.getElementById("useExportedForDrapeBtn");
 const useExportedForDyeBtn = document.getElementById("useExportedForDyeBtn");
 const clearDrapePatternHandoffBtn = document.getElementById("clearDrapePatternHandoff");
@@ -31,6 +36,8 @@ const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
 const targetByRequest = new Map();
+const swatchContextByRequest = new Map();
+const panelContextByRequest = new Map();
 const exportPatternByRequest = new Map();
 const drapePatternByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
@@ -49,6 +56,9 @@ const DEFAULT_ADAPTIVE_BARRIER = Object.freeze({
   kappa_max: 1e5,
 });
 let drapeMesh = null;
+let latestSwatchKnit = null;
+let latestPanelKnit = null;
+let handedOffExportPattern = null;
 let latestExportedKnit = null;
 let handedOffDrapePattern = null;
 let latestDrapedKnit = null;
@@ -131,6 +141,30 @@ function invalidatePullover() {
   clearPulloverResult();
 }
 
+function updateExportPatternHandoffUi() {
+  const box = document.getElementById("exportPatternHandoff");
+  const text = document.getElementById("exportPatternHandoffText");
+  const isSaved = (document.getElementById("exportKind").value || "saved") === "saved";
+  if (handedOffExportPattern && isSaved) {
+    const shaSuffix = handedOffExportPattern.pattern_sha256
+      ? ` (SHA-256 ${handedOffExportPattern.pattern_sha256.slice(0, 12)}…)`
+      : "";
+    const origin = handedOffExportPattern.source_section || "Section 2";
+    text.textContent = `Using ${handedOffExportPattern.pattern_name || "panel.knit.json"} from ${origin}${shaSuffix}. Choose a local Pattern JSON file above to override.`;
+    box.hidden = false;
+  } else {
+    text.textContent = "";
+    box.hidden = true;
+  }
+}
+
+function clearExportPatternHandoff() {
+  const hadHandoff = handedOffExportPattern !== null;
+  handedOffExportPattern = null;
+  updateExportPatternHandoffUi();
+  return hadHandoff;
+}
+
 function updateDrapePatternHandoffUi() {
   const box = document.getElementById("drapePatternHandoff");
   const text = document.getElementById("drapePatternHandoffText");
@@ -138,7 +172,8 @@ function updateDrapePatternHandoffUi() {
     const shaSuffix = handedOffDrapePattern.pattern_sha256
       ? ` (SHA-256 ${handedOffDrapePattern.pattern_sha256.slice(0, 12)}…)`
       : "";
-    text.textContent = `Using ${handedOffDrapePattern.pattern_name || "pattern.knit.json"} from Section 4${shaSuffix}. Choose a local Knit Pattern JSON file above to override.`;
+    const origin = handedOffDrapePattern.source_section || "Section 4";
+    text.textContent = `Using ${handedOffDrapePattern.pattern_name || "pattern.knit.json"} from ${origin}${shaSuffix}. Choose a local Knit Pattern JSON file above to override.`;
     box.hidden = false;
   } else {
     text.textContent = "";
@@ -168,7 +203,7 @@ function invalidateExport() {
   latestRequestByKind.export = ++reqId;
   exportPatternByRequest.clear();
   clearExportResult();
-  if (clearDrapePatternHandoff()) {
+  if (handedOffDrapePattern?.source_section === "Section 4" && clearDrapePatternHandoff()) {
     invalidateDrape();
   }
   if (handedOffDyePattern?.source_section === "Section 4" && clearDyePatternHandoff()) {
@@ -183,6 +218,7 @@ function updateDyePatternHandoffUi() {
   if (handedOffDyePattern) {
     const parts = [handedOffDyePattern.pattern_name || "pattern.knit.json"];
     if (handedOffDyePattern.receipt_json) parts.push("sealed knit_drape_receipt.json");
+    if (handedOffDyePattern.knitout_text) parts.push("swatch.k (Knitout v2 for Regime 3)");
     const shaSuffix = handedOffDyePattern.pattern_sha256
       ? ` (SHA-256 ${handedOffDyePattern.pattern_sha256.slice(0, 12)}…)`
       : "";
@@ -218,13 +254,15 @@ function invalidateDrape() {
   latestRequestByKind.drape = ++reqId;
   drapePatternByRequest.clear();
   clearDrapeResult();
-  if (handedOffDyePattern?.source_section !== "Section 4" && clearDyePatternHandoff()) {
+  if (handedOffDyePattern?.source_section === "Section 5" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
   }
 }
 
 function clearSwatchResult() {
+  latestSwatchKnit = null;
+  useSwatchForDyeBtn.disabled = true;
   clearDownloads(document.getElementById("swatchDownloads"));
   document.getElementById("swatchSvgBox").replaceChildren();
   document.getElementById("swatchPre").textContent = "";
@@ -233,7 +271,12 @@ function clearSwatchResult() {
 
 function invalidateSwatch() {
   latestRequestByKind.swatch = ++reqId;
+  swatchContextByRequest.clear();
   clearSwatchResult();
+  if (handedOffDyePattern?.source_section === "Section 1" && clearDyePatternHandoff()) {
+    invalidateDye();
+    selectDyeMode();
+  }
 }
 
 function updateDyeExportHandoffUi() {
@@ -320,6 +363,7 @@ function selectExportMode() {
   document.getElementById("exportShapeInputs").hidden = kind !== "shape";
   document.getElementById("exportMeasuredInputs").hidden = kind !== "measured";
   document.getElementById("exportMachine").disabled = kind === "measured";
+  updateExportPatternHandoffUi();
 }
 
 function updateShellHandoffUi() {
@@ -462,12 +506,14 @@ function parseIntRange(id, label, min, max) {
   return value;
 }
 
-function renderSwatch(res) {
+function renderSwatch(res, swatchContext) {
   const out = document.getElementById("swatchOut");
   const dl = document.getElementById("swatchDownloads");
   const svgBox = document.getElementById("swatchSvgBox");
   const pre = document.getElementById("swatchPre");
   // Retire prior downloads even when an outdated engine's response is refused.
+  latestSwatchKnit = null;
+  useSwatchForDyeBtn.disabled = true;
   clearDownloads(dl);
   out.hidden = true;
   if (res.machine_executable !== false || res.cert?.hardware_execution_authorized !== false) {
@@ -532,21 +578,65 @@ function renderSwatch(res) {
     JSON.stringify(res.cert, null, 2) +
     "\n\n=== Knitout v2 (first 40 lines) ===\n" +
     res.knitout_text.split("\n").slice(0, 40).join("\n");
+  if (typeof res.pattern_json === "string" && res.pattern_json.trim()) {
+    let swatchName = "swatch.knit.json";
+    try {
+      const parsedDoc = JSON.parse(res.pattern_json);
+      if (typeof parsedDoc?.name === "string" && parsedDoc.name.trim()) {
+        swatchName = parsedDoc.name.trim();
+      }
+    } catch {
+      swatchName = "swatch.knit.json";
+    }
+    const knitMachine = swatchContext?.machine ||
+      (typeof res.machine?.id === "string" ? res.machine.id : "");
+    latestSwatchKnit = {
+      pattern_json: res.pattern_json,
+      pattern_sha256: typeof res.pattern_sha256 === "string" ? res.pattern_sha256 : "",
+      pattern_name: swatchName,
+      knitout_text: typeof res.knitout_text === "string" && res.knitout_text.trim() ? res.knitout_text : null,
+      knit_machine: knitMachine || null,
+      wearer_age_class: "calibration_swatch_only",
+      receipt_json: null,
+      source_section: "Section 1",
+    };
+    useSwatchForDyeBtn.disabled = false;
+  }
   out.hidden = false;
+}
+
+function clearPanelResult() {
+  latestPanelKnit = null;
+  usePanelForExportBtn.disabled = true;
+  usePanelForDrapeBtn.disabled = true;
+  usePanelForDyeBtn.disabled = true;
+  clearDownloads(document.getElementById("panelDownloads"));
+  document.getElementById("panelSvgBox").replaceChildren();
+  document.getElementById("panelSummary").textContent = "";
+  document.getElementById("panelPre").textContent = "";
+  document.getElementById("panelOut").hidden = true;
 }
 
 function invalidatePanel() {
   latestRequestByKind.panel = ++reqId;
-  clearDownloads(document.getElementById("panelDownloads"));
-  document.getElementById("panelSvgBox").replaceChildren();
-  document.getElementById("panelOut").hidden = true;
+  panelContextByRequest.clear();
+  clearPanelResult();
+  if (handedOffExportPattern?.source_section === "Section 2" && clearExportPatternHandoff()) {
+    invalidateExport();
+  }
+  if (handedOffDrapePattern?.source_section === "Section 2" && clearDrapePatternHandoff()) {
+    invalidateDrape();
+  }
+  if (handedOffDyePattern?.source_section === "Section 2" && clearDyePatternHandoff()) {
+    invalidateDye();
+    selectDyeMode();
+  }
 }
 
-function renderPanel(res) {
+function renderPanel(res, panelContext) {
   const out = document.getElementById("panelOut");
   const dl = document.getElementById("panelDownloads");
-  clearDownloads(dl);
-  out.hidden = true;
+  clearPanelResult();
   if (typeof res.pattern_json !== "string") {
     throw new Error("This engine omitted the saved pattern. Rebuild and reload the current WASM bundle.");
   }
@@ -579,6 +669,32 @@ function renderPanel(res) {
     `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
   document.getElementById("panelPre").textContent =
     JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
+  if (res.pattern_json.trim()) {
+    let panelName = "panel.knit.json";
+    let parsedAgeClass = null;
+    try {
+      const parsedDoc = JSON.parse(res.pattern_json);
+      if (typeof parsedDoc?.name === "string" && parsedDoc.name.trim()) {
+        panelName = parsedDoc.name.trim();
+      }
+      if (["calibration_swatch_only", "infant_under3", "child3_to14", "adult"].includes(parsedDoc?.wearer_age_class)) {
+        parsedAgeClass = parsedDoc.wearer_age_class;
+      }
+    } catch {
+      parsedAgeClass = null;
+    }
+    latestPanelKnit = {
+      pattern_json: res.pattern_json,
+      pattern_sha256: typeof res.doc_sha256 === "string" ? res.doc_sha256 : "",
+      pattern_name: panelName,
+      wearer_age_class: parsedAgeClass,
+      machine: panelContext?.machine || null,
+      source_section: "Section 2",
+    };
+    usePanelForExportBtn.disabled = false;
+    usePanelForDrapeBtn.disabled = false;
+    usePanelForDyeBtn.disabled = false;
+  }
   out.hidden = false;
 }
 
@@ -761,6 +877,15 @@ function renderDrape(res, drapeContext) {
   const archive = decodeBase64Bytes(res.archive_base64);
   if (archive.length < 22) throw new Error("The engine returned an incomplete drape ZIP.");
   const report = res.report || JSON.parse(res.report_json);
+  const requestedAdaptiveBarrier = Boolean(document.getElementById("drapeAdaptiveBarrier").checked);
+  const requestedTimeSubdivision = Boolean(document.getElementById("drapeTimeSubdivision").checked);
+  if (requestedAdaptiveBarrier &&
+      (!report.settings?.adaptive_barrier || typeof report.settings.adaptive_barrier !== "object")) {
+    throw new Error("This engine omitted the requested adaptive IPC barrier policy. Rebuild and reload the current WASM bundle.");
+  }
+  if (requestedTimeSubdivision && report.settings?.time_subdivision !== true) {
+    throw new Error("This engine omitted the requested automatic step halving setting. Rebuild and reload the current WASM bundle.");
+  }
   const requestedPatch = document.getElementById("drapePatch").value;
   const requestedRung1 = document.getElementById("drapePatchRung1").value;
   const patchAudit = report.patch_audit;
@@ -1206,10 +1331,13 @@ function startWorker() {
       failEngine(msg.message);
     } else if (msg.type === "refusal") {
       targetByRequest.delete(msg.request);
+      swatchContextByRequest.delete(msg.request);
+      panelContextByRequest.delete(msg.request);
       exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
+      if (msg.kind === "panel") clearPanelResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "drape") clearDrapeResult();
@@ -1220,10 +1348,13 @@ function startWorker() {
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
       targetByRequest.delete(msg.request);
+      swatchContextByRequest.delete(msg.request);
+      panelContextByRequest.delete(msg.request);
       exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
+      if (msg.kind === "panel") clearPanelResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "drape") clearDrapeResult();
@@ -1235,6 +1366,10 @@ function startWorker() {
     } else if (msg.type === "result") {
       const target = targetByRequest.get(msg.request);
       targetByRequest.delete(msg.request);
+      const swatchContext = swatchContextByRequest.get(msg.request);
+      swatchContextByRequest.delete(msg.request);
+      const panelContext = panelContextByRequest.get(msg.request);
+      panelContextByRequest.delete(msg.request);
       const exportContext = exportPatternByRequest.get(msg.request);
       exportPatternByRequest.delete(msg.request);
       const drapeContext = drapePatternByRequest.get(msg.request);
@@ -1243,8 +1378,8 @@ function startWorker() {
       clearError();
       statusEl.textContent = `Completed ${msg.kind}.`;
       try {
-        if (msg.kind === "swatch") renderSwatch(msg.result);
-        else if (msg.kind === "panel") renderPanel(msg.result);
+        if (msg.kind === "swatch") renderSwatch(msg.result, swatchContext);
+        else if (msg.kind === "panel") renderPanel(msg.result, panelContext);
         else if (msg.kind === "pullover") renderPullover(msg.result);
         else if (msg.kind === "export") renderExport(msg.result, exportContext);
         else if (msg.kind === "drape") renderDrape(msg.result, drapeContext);
@@ -1253,6 +1388,7 @@ function startWorker() {
         else if (msg.kind === "shell") renderShell(msg.result);
       } catch (err) {
         if (msg.kind === "swatch") clearSwatchResult();
+        if (msg.kind === "panel") clearPanelResult();
         if (msg.kind === "export") clearExportResult();
         if (msg.kind === "pullover") clearPulloverResult();
         if (msg.kind === "drape") clearDrapeResult();
@@ -1269,6 +1405,11 @@ function startWorker() {
 runSwatchBtn.addEventListener("click", () => {
   clearError();
   invalidateSwatch();
+  if (!engineReady) {
+    statusEl.textContent = "Engine unavailable.";
+    showError("Wait for the local engine to finish loading.");
+    return;
+  }
   let needles;
   let coursesPerZone;
   let cams;
@@ -1288,14 +1429,16 @@ runSwatchBtn.addEventListener("click", () => {
     showError(String(err?.message || err));
     return;
   }
+  const machine = document.getElementById("swatchMachine").value;
   const materialSha256 = document.getElementById("swatchMaterialSha256").value.trim();
   const request = latestRequestByKind.swatch;
+  swatchContextByRequest.set(request, { machine });
   statusEl.textContent = "Generating verified calibration swatch kit…";
   worker.postMessage({
     type: "swatch",
     request,
     payload: {
-      machine: document.getElementById("swatchMachine").value,
+      machine,
       yarn_id: document.getElementById("swatchYarn").value.trim() || "merino-200tex",
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       needles,
@@ -1303,6 +1446,27 @@ runSwatchBtn.addEventListener("click", () => {
       cam_settings: cams,
     },
   });
+});
+
+useSwatchForDyeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestSwatchKnit) {
+    showError("Generate a calibration swatch kit in Section 1 first before sending it to Section 6 yarn dyeing.");
+    return;
+  }
+  handedOffDyePattern = { ...latestSwatchKnit };
+  document.getElementById("dyePatternFile").value = "";
+  document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeKnitMachine").value = "";
+  document.getElementById("dyeYarnRun").value = "";
+  document.getElementById("dyeMode").value = "auto";
+  document.getElementById("dyeAgeClass").value = "calibration_swatch_only";
+  invalidateDye();
+  selectDyeMode();
+  updateDyePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDyePattern.pattern_name}${handedOffDyePattern.knitout_text ? " and its Knitout v2 program" : ""} from Section 1 into Section 6 Yarn Dyeing (mode: auto). Optimize directly, or switch to Regime 3 with a dancer-arm rig JSON to synthesize its inline intake timeline.`;
 });
 
 for (const id of ["swatchMachine", "swatchYarn", "swatchMaterialSha256", "swatchNeedles", "swatchCourses", "swatchCams"]) {
@@ -1314,6 +1478,11 @@ for (const id of ["swatchMachine", "swatchYarn", "swatchMaterialSha256", "swatch
 runPanelBtn.addEventListener("click", async () => {
   clearError();
   invalidatePanel();
+  if (!engineReady) {
+    statusEl.textContent = "Engine unavailable.";
+    showError("Wait for the local engine to finish loading.");
+    return;
+  }
   const request = latestRequestByKind.panel;
   const connectedIncreases = document.getElementById("panelIncreases").value === "connected";
   let hem;
@@ -1405,6 +1574,7 @@ runPanelBtn.addEventListener("click", async () => {
     if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
       throw new Error("The encoded panel request exceeds the 4 MiB budget.");
     }
+    panelContextByRequest.set(request, { machine });
     statusEl.textContent = "Drafting shaped panel…";
     worker.postMessage({ type: "panel", request, payload });
   } catch (err) {
@@ -1412,6 +1582,67 @@ runPanelBtn.addEventListener("click", async () => {
     statusEl.textContent = "Panel draft refused.";
     showError(String(err?.message || err));
   }
+});
+
+usePanelForExportBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestPanelKnit) {
+    showError("Draft a shaped panel in Section 2 first before sending it to Section 4 export.");
+    return;
+  }
+  handedOffExportPattern = { ...latestPanelKnit };
+  document.getElementById("exportPattern").value = "";
+  document.getElementById("exportKind").value = "saved";
+  if (handedOffExportPattern.machine && Object.hasOwn(PANEL_MACHINE_DEFAULTS, handedOffExportPattern.machine)) {
+    document.getElementById("exportMachine").value = handedOffExportPattern.machine;
+  }
+  invalidateExport();
+  selectExportMode();
+  updateExportPatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffExportPattern.pattern_name} from Section 2 into Section 4 Export (saved pattern). Add swatch qualification or drape receipt if required, then verify and build ZIP.`;
+});
+
+usePanelForDrapeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestPanelKnit) {
+    showError("Draft a shaped panel in Section 2 first before sending it to Section 5 drape.");
+    return;
+  }
+  handedOffDrapePattern = { ...latestPanelKnit };
+  document.getElementById("drapePattern").value = "";
+  invalidateDrape();
+  updateDrapePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDrapePattern.pattern_name} from Section 2 into Section 5 Drape. Supply material, measurements, and body model, then simulate.`;
+});
+
+usePanelForDyeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestPanelKnit) {
+    showError("Draft a shaped panel in Section 2 first before sending it to Section 6 yarn dyeing.");
+    return;
+  }
+  handedOffDyePattern = {
+    ...latestPanelKnit,
+    receipt_json: null,
+    knitout_text: null,
+    knit_machine: null,
+    source_section: "Section 2",
+  };
+  document.getElementById("dyePatternFile").value = "";
+  document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeYarnRun").value = "";
+  document.getElementById("dyeMode").value = "auto";
+  if (handedOffDyePattern.wearer_age_class) {
+    document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
+  }
+  invalidateDye();
+  selectDyeMode();
+  updateDyePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDyePattern.pattern_name} from Section 2 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
@@ -1577,10 +1808,14 @@ runExportBtn.addEventListener("click", async () => {
     };
     const qualification = document.getElementById("exportQualification").files[0];
     const drapeReceipt = document.getElementById("exportDrapeReceipt").files[0];
+    const useHandedOffPattern = kind === "saved" && handedOffExportPattern !== null;
+    const snapshotPatternJson = useHandedOffPattern ? handedOffExportPattern.pattern_json : null;
     const useHandedOffShell = kind === "shape" && handedOffShell !== null;
     const snapshotShellJson = useHandedOffShell ? handedOffShell.shell_json : null;
     const sources = kind === "saved"
-      ? { pattern_json: requiredFile("exportPattern", "a saved pattern JSON file") }
+      ? (useHandedOffPattern
+        ? {}
+        : { pattern_json: requiredFile("exportPattern", "a saved pattern JSON file (or hand one off from Section 2)") })
       : kind === "shape"
         ? {
           ...(useHandedOffShell ? {} : { shell_json: requiredFile("exportShell", "a 3D shell JSON file (or hand one off from Section 8)") }),
@@ -1603,12 +1838,13 @@ runExportBtn.addEventListener("click", async () => {
     if (qualification) sources.qualification_json = qualification;
     if (drapeReceipt) sources.drape_receipt_json = drapeReceipt;
     const limit = kind === "saved" ? MAX_EXPORT_INPUT_BYTES : MAX_DRAFT_INPUT_BYTES;
-    const handedOffShellBytes = snapshotShellJson !== null
-      ? new TextEncoder().encode(snapshotShellJson).byteLength
-      : 0;
+    const encoder = new TextEncoder();
+    const handedOffBytes =
+      (snapshotPatternJson !== null ? encoder.encode(snapshotPatternJson).byteLength : 0) +
+      (snapshotShellJson !== null ? encoder.encode(snapshotShellJson).byteLength : 0);
     const files = Object.values(sources);
     if (files.some((file) => !Number.isSafeInteger(file.size) || file.size < 0) ||
-        files.reduce((total, file) => total + file.size, handedOffShellBytes) > limit) {
+        files.reduce((total, file) => total + file.size, handedOffBytes) > limit) {
       throw new Error(`Source and evidence files exceed the combined ${limit / (1024 * 1024)} MiB budget.`);
     }
     const machine = document.getElementById("exportMachine").value;
@@ -1627,6 +1863,7 @@ runExportBtn.addEventListener("click", async () => {
     const payload = {
       ...(kind === "measured" ? {} : { machine }),
       ...texts,
+      ...(snapshotPatternJson !== null ? { pattern_json: snapshotPatternJson } : {}),
       ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       ...(created ? { created } : {}),
@@ -1636,14 +1873,14 @@ runExportBtn.addEventListener("click", async () => {
       payload.gauge = JSON.parse(texts.gauge);
     }
     // JSON string escaping also counts against the WASM request's UTF-8 byte budget.
-    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > limit) {
+    if (encoder.encode(JSON.stringify(payload)).byteLength > limit) {
       throw new Error(`The encoded source and evidence request exceeds the ${limit / (1024 * 1024)} MiB budget.`);
     }
     const modelBytes = model ? new Uint8Array(await model.arrayBuffer()) : null;
     if (request !== latestRequestByKind.export || !engineReady) return;
     exportPatternByRequest.set(request, {
       kind,
-      saved_pattern_json: kind === "saved" ? texts.pattern_json : null,
+      saved_pattern_json: kind === "saved" ? (snapshotPatternJson ?? texts.pattern_json) : null,
     });
     statusEl.textContent = "Verifying the saved pattern and building local export artifacts…";
     worker.postMessage({
@@ -1699,6 +1936,7 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
+    if (id === "exportPattern") clearExportPatternHandoff();
     if (id === "exportShell") clearShellHandoff();
     invalidateExport();
     selectExportMode();
@@ -1710,6 +1948,18 @@ for (const id of [
   input.addEventListener("input", changed);
   input.addEventListener("change", changed);
 }
+
+clearExportPatternHandoffBtn.addEventListener("click", () => {
+  const clearedSource = handedOffExportPattern?.source_section
+    ? `${handedOffExportPattern.source_section} knit pattern`
+    : "knit pattern";
+  clearExportPatternHandoff();
+  invalidateExport();
+  clearError();
+  statusEl.textContent = engineReady
+    ? `Cleared ${clearedSource} handoff. Choose a local Pattern JSON file to verify and export.`
+    : "Waiting for the local engine…";
+});
 
 clearShellHandoffBtn.addEventListener("click", () => {
   clearShellHandoff();
@@ -1762,7 +2012,7 @@ runDrapeBtn.addEventListener("click", async () => {
     const patternFile = document.getElementById("drapePattern").files[0] || null;
     const snapshotDrapePattern = (!patternFile && handedOffDrapePattern) ? { ...handedOffDrapePattern } : null;
     if (!patternFile && !snapshotDrapePattern) {
-      throw new Error("Choose a saved knit pattern (or hand one off from Section 4).");
+      throw new Error("Choose a saved knit pattern (or hand one off from Section 2 or Section 4).");
     }
     const sources = {
       ...(patternFile ? { pattern_json: patternFile } : {}),
@@ -1854,11 +2104,14 @@ runDrapeBtn.addEventListener("click", async () => {
 });
 
 clearDrapePatternHandoffBtn.addEventListener("click", () => {
+  const clearedSource = handedOffDrapePattern?.source_section
+    ? `${handedOffDrapePattern.source_section} knit pattern`
+    : "knit pattern";
   clearDrapePatternHandoff();
   invalidateDrape();
   clearError();
   statusEl.textContent = engineReady
-    ? "Cleared Section 4 knit pattern handoff. Choose a local Knit Pattern JSON file to drape."
+    ? `Cleared ${clearedSource} handoff. Choose a local Knit Pattern JSON file to drape.`
     : "Waiting for the local engine…";
 });
 
@@ -1920,6 +2173,7 @@ runDyeBtn.addEventListener("click", () => {
   let drapeReceiptFile;
   let yarnRunId;
   let snapshotPattern;
+  let useHandedOffKnitout = false;
   try {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
     imageFile = document.getElementById("dyeImageFile").files[0] || null;
@@ -1932,7 +2186,7 @@ runDyeBtn.addEventListener("click", () => {
     const rawYarnRun = document.getElementById("dyeYarnRun").value.trim();
     if (rawYarnRun !== "") {
       if (!hasPattern) {
-        throw new Error("Yarn Run ID requires choosing a Knit Pattern JSON file (or handing one off from Section 4 or Section 5).");
+        throw new Error("Yarn Run ID requires choosing a Knit Pattern JSON file (or handing one off from Sections 1, 2, 4, or 5).");
       }
       if (!/^\d+$/.test(rawYarnRun)) {
         throw new Error("Yarn Run ID must be a non-negative integer.");
@@ -1946,7 +2200,7 @@ runDyeBtn.addEventListener("click", () => {
       yarnRunId = null;
     }
     if (drapeReceiptFile && !hasPattern) {
-      throw new Error("A Drape Receipt JSON requires choosing a Knit Pattern JSON file (or handing one off from Section 4 or Section 5).");
+      throw new Error("A Drape Receipt JSON requires choosing a Knit Pattern JSON file (or handing one off from Sections 1, 2, 4, or 5).");
     }
     driftEps = parseFiniteInput("dyeEps", "Systematic Drift ε");
     driftSigma = parseFiniteInput("dyeSigma", "Brownian σ_η");
@@ -1985,14 +2239,15 @@ runDyeBtn.addEventListener("click", () => {
     machineFile = document.getElementById("dyeMachineFile").files[0] || null;
     knitoutFile = document.getElementById("dyeKnitoutFile").files[0] || null;
     knitMachine = document.getElementById("dyeKnitMachine").value.trim();
+    useHandedOffKnitout = !knitoutFile && regime === "regime3_inline_dancer" && Boolean(snapshotPattern?.knitout_text);
     if (knitoutFile && regime !== "regime3_inline_dancer") {
       throw new Error("A Knitout v2 program is only valid with Regime 3 (Inline Dancer-Arm).");
     }
-    if (regime === "regime3_inline_dancer" && !knitoutFile) {
-      throw new Error("Regime 3 (Inline Dancer-Arm) requires choosing a Knitout v2 (.k) program file.");
+    if (regime === "regime3_inline_dancer" && !knitoutFile && !useHandedOffKnitout) {
+      throw new Error("Regime 3 (Inline Dancer-Arm) requires choosing a Knitout v2 (.k) program file (or handing off a swatch from Section 1).");
     }
-    if (knitMachine && !knitoutFile) {
-      throw new Error("Knitting Machine Override requires choosing a Knitout v2 (.k) file.");
+    if (knitMachine && !knitoutFile && !useHandedOffKnitout) {
+      throw new Error("Knitting Machine Override requires choosing a Knitout v2 (.k) file (or handing off a swatch from Section 1 for Regime 3).");
     }
     if (imageFile && (!Number.isSafeInteger(imageFile.size) || imageFile.size <= 0 || imageFile.size > MAX_TARGET_IMAGE_BYTES)) {
       throw new Error("Target motif image must be a nonempty PNG, JPEG, or WebP file within the 2 MiB browser budget.");
@@ -2002,6 +2257,9 @@ runDyeBtn.addEventListener("click", () => {
       ? encoder.encode(snapshotPattern.pattern_json).byteLength +
         (!drapeReceiptFile && snapshotPattern.receipt_json
           ? encoder.encode(snapshotPattern.receipt_json).byteLength
+          : 0) +
+        (useHandedOffKnitout && snapshotPattern.knitout_text
+          ? encoder.encode(snapshotPattern.knitout_text).byteLength
           : 0)
       : 0;
     const imageBase64Bytes = imageFile ? Math.ceil(imageFile.size / 3) * 4 : 0;
@@ -2054,7 +2312,9 @@ runDyeBtn.addEventListener("click", () => {
       const [imageBuf, customMachineJson, knitoutText, patternJson, drapeReceiptJson] = await Promise.all([
         imageFile ? imageFile.arrayBuffer() : Promise.resolve(null),
         machineFile ? machineFile.text() : Promise.resolve(null),
-        knitoutFile ? knitoutFile.text() : Promise.resolve(null),
+        knitoutFile
+          ? knitoutFile.text()
+          : Promise.resolve(useHandedOffKnitout ? (snapshotPattern?.knitout_text ?? null) : null),
         patternFile ? patternFile.text() : Promise.resolve(snapshotPattern?.pattern_json ?? null),
         drapeReceiptFile ? drapeReceiptFile.text() : Promise.resolve(snapshotPattern?.receipt_json ?? null),
       ]);
@@ -2067,12 +2327,13 @@ runDyeBtn.addEventListener("click", () => {
         }
         targetImageBase64 = encodeBytesBase64(imageBytes);
       }
+      const resolvedKnitMachine = knitMachine || (useHandedOffKnitout ? (snapshotPattern?.knit_machine || "") : "");
       const payload = {
         ...basePayload,
         ...(targetImageBase64 !== null ? { target_image_base64: targetImageBase64 } : {}),
         ...(customMachineJson !== null ? { machine_json: customMachineJson } : {}),
         ...(knitoutText !== null ? { knitout_text: knitoutText } : {}),
-        ...(knitMachine ? { knit_machine: knitMachine } : {}),
+        ...(resolvedKnitMachine ? { knit_machine: resolvedKnitMachine } : {}),
         ...(patternJson !== null ? { pattern_json: patternJson } : {}),
         ...(yarnRunId !== null ? { yarn_run_id: yarnRunId } : {}),
         ...(drapeReceiptJson !== null ? { drape_receipt_json: drapeReceiptJson } : {}),
@@ -2165,6 +2426,10 @@ for (const id of [
       }
     } else if (id === "dyeDrapeReceiptFile" && handedOffDyePattern) {
       handedOffDyePattern.receipt_json = null;
+      updateDyePatternHandoffUi();
+    } else if (id === "dyeKnitoutFile" && handedOffDyePattern?.knitout_text) {
+      handedOffDyePattern.knitout_text = null;
+      handedOffDyePattern.knit_machine = null;
       updateDyePatternHandoffUi();
     }
     invalidateDye();
@@ -2492,6 +2757,7 @@ selectExportMode();
 selectDyeMode();
 selectDyeExportMode();
 selectShellMode();
+updateExportPatternHandoffUi();
 updateShellHandoffUi();
 updateDrapePatternHandoffUi();
 updateDyePatternHandoffUi();

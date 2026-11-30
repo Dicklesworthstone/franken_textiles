@@ -879,10 +879,100 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(validAdaptiveBarrierReachesMaterialCheck.code, 'invalid_document');
   assert.match(validAdaptiveBarrierReachesMaterialCheck.message, /knit material selection/);
 
+  // 16. Blank material_sha256 fail-closed refusals on knit_export_json and knit_pullover_json.
+  const blankMatExportRefusal = await sendRefusal({
+    type: 'export',
+    payload: {
+      machine: 'hand-knit',
+      pattern_json: kniterateSwatch.pattern_json,
+      material_sha256: '   ',
+    },
+  });
+  assert.equal(blankMatExportRefusal.code, 'invalid_document');
+
+  const blankMatPulloverRefusal = await sendRefusal({
+    type: 'pullover',
+    payload: {
+      machine: 'hand-knit',
+      material_sha256: '   ',
+      spec: {
+        name: 'wasm_pullover_blank_mat',
+        wearer_age_class: 'child3_to14',
+        chest_girth_mm: 560,
+        hem_girth_mm: 520,
+        body_length_mm: 320,
+        armhole_depth_mm: 120,
+        sleeve_length_mm: 240,
+        cuff_girth_mm: 150,
+        neck_width_mm: 120,
+        front_neck_depth_mm: 0.0,
+        back_neck_depth_mm: 0.0,
+        body_rib_courses: 0,
+        cuff_rib_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        max_seam_length_mismatch_mm: 6.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  assert.equal(blankMatPulloverRefusal.code, 'invalid_document');
+
+  // 17. Section 1 Swatch -> Section 6 Regime 3 live round-trip (pattern_json + knitout_text, plus hand-knit-4.0mm header inference).
+  const swatchRegime3 = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: bufferedMachineJson,
+      regime: 'regime3_inline_dancer',
+      pattern_json: kniterateSwatch.pattern_json,
+      knitout_text: kniterateSwatch.knitout_text,
+      knit_machine: 'kniterate-7e',
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(swatchRegime3.knit_pattern_sha256, kniterateSwatch.pattern_sha256);
+  assert(Number.isInteger(swatchRegime3.regime3_intake_events) && swatchRegime3.regime3_intake_events > 0);
+  assert.equal(swatchRegime3.hardware_execution_authorized, false);
+  assert.equal(swatchRegime3.physical_dyeing_validated, false);
+
+  const handKnitSwatch = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'hand-knit',
+      yarn_id: 'merino-200tex',
+      needles: 10,
+      courses_per_zone: 6,
+      cam_settings: [7.0],
+    },
+  });
+  const handKnitRegime3Inferred = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: bufferedMachineJson,
+      regime: 'regime3_inline_dancer',
+      pattern_json: handKnitSwatch.pattern_json,
+      knitout_text: handKnitSwatch.knitout_text,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(handKnitRegime3Inferred.knit_pattern_sha256, handKnitSwatch.pattern_sha256);
+  assert(Number.isInteger(handKnitRegime3Inferred.regime3_intake_events) && handKnitRegime3Inferred.regime3_intake_events > 0);
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `17 live workflows + 25 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `20 live workflows + 27 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);

@@ -12,8 +12,15 @@ return exact Rust-generated `shell_json` (never re-serialized through JavaScript
 `fit_claimed: false` flags. Users can download `shell.json` or hand that exact string directly
 into Section 4 (`knit_shape_json`); selecting a manual `#exportShell` file overrides the handoff,
 and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw downloads and any
-active handoff. Section 4 (`knit_shape_json`, `knit_body_json`, and saved `knit_export_json`)
-exposes exact Rust `pattern_json` alongside its ZIP archive and can hand that exact pattern directly
+active handoff. Section 1 (`knit_swatch_json`) can hand its exact Rust `pattern_json` and
+`knitout_text` directly into Section 6 (`dye_optimize_json`, forwarding `knitout_text` + machine ID
+automatically in Regime III inline dancer-arm mode), and Section 2 (`knit_panel_preview_json`) can
+hand its exact `pattern_json` into Section 4 (`knit_export_json`), Section 5 (`knit_drape_json`),
+or Section 6 (`dye_optimize_json`), with automatic cascade withdrawal on upstream edits or manual
+file overrides. Section 4 (`knit_shape_json`, `knit_body_json`, and saved `knit_export_json`)
+exposes exact Rust `pattern_json` alongside its ZIP archive (bounding `knit_shape_json` uncompressed
+artifacts at 64 MiB before ZIP/base64 and refusing blank `material_sha256` across `knit_export_json`
+and `knit_pullover_json` as well as sibling endpoints) and can hand that exact pattern directly
 into Section 5 (`knit_drape_json`) or Section 6 (`dye_optimize_json`) with automatic withdrawal on
 upstream edits or manual file override. These geometric offset shells do not establish cloth clearance, knitting
 qualification, or wearer fit.

@@ -284,7 +284,7 @@ pub fn resolve_knit_machine(id: &str) -> Result<MachineProfile, Refusal> {
             Ok(MachineProfile::shima_seiki_12e_handoff())
         }
         "stoll-12e-handoff" | "stoll-12e" | "stoll" => Ok(MachineProfile::stoll_12e_handoff()),
-        "hand-knit" | "hand" => Ok(MachineProfile::hand_knit(4.0)),
+        "hand-knit" | "hand" | "hand-knit-4.0mm" => Ok(MachineProfile::hand_knit(4.0)),
         _ => Err(Refusal::new(
             RefusalCode::UnknownParameter,
             format!("unknown knitting machine profile '{id}'"),
@@ -507,6 +507,16 @@ pub fn knit_export_json(request_json: &str) -> Result<String, Refusal> {
     }
     let req: KnitExportRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    if req
+        .material_sha256
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "material_sha256 must identify the independently selected source material",
+        ));
+    }
     let doc: KnitDoc = serde_json::from_str(&req.pattern_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let qualification: Option<KnitSwatchQualification> = req
@@ -581,6 +591,16 @@ pub fn knit_pullover_json(request_json: &str) -> Result<String, Refusal> {
     }
     let req: KnitPulloverRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    if req
+        .material_sha256
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "material_sha256 must identify the independently selected source material",
+        ));
+    }
     let qualification: Option<KnitSwatchQualification> = req
         .qualification_json
         .as_deref()
@@ -1887,6 +1907,12 @@ mod tests {
                     .any(|file| { file["name"].as_str() == Some(path.as_str()) })
             );
         }
+        let mut blank_mat = request.clone();
+        blank_mat["material_sha256"] = json!("   ");
+        assert_eq!(
+            knit_pullover_json(&blank_mat.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
         request["spec"]["max_seam_length_mismatch_mm"] = json!(0.5);
         assert_eq!(
             knit_pullover_json(&request.to_string()).unwrap_err().code,
@@ -2081,6 +2107,25 @@ mod tests {
         assert_eq!(
             knit_export_json(&stale.to_string()).unwrap_err().code,
             RefusalCode::VerificationMismatch
+        );
+        let mut blank_mat = json!({
+            "machine": "hand-knit",
+            "pattern_json": serde_json::to_string_pretty(&doc).unwrap(),
+            "material_sha256": "   ",
+            "created": created,
+        });
+        assert_eq!(
+            knit_export_json(&blank_mat.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        blank_mat["material_sha256"] = json!("");
+        assert_eq!(
+            knit_export_json(&blank_mat.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(
+            resolve_knit_machine("hand-knit-4.0mm").unwrap().id,
+            "hand-knit-4.0mm"
         );
         assert_eq!(
             knit_export_json(&" ".repeat(MAX_INPUT_BYTES + 1))

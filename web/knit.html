@@ -90,6 +90,9 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   <div id="swatchOut" hidden>
     <h3>Swatch Verification &amp; Downloads</h3>
     <div id="swatchDownloads" class="downloads"></div>
+    <div class="row">
+      <button id="useSwatchForDyeBtn" type="button" disabled>Use Swatch &amp; Knitout in Section 6 (Yarn Dyeing / Regime 3)</button>
+    </div>
     <div class="grid-2">
       <div class="preview-box" id="swatchSvgBox" aria-label="CYC Swatch Vector Chart"></div>
       <div>
@@ -162,6 +165,11 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   <div id="panelOut" hidden>
     <p id="panelSummary"></p>
     <div id="panelDownloads" class="downloads"></div>
+    <div class="row">
+      <button id="usePanelForExportBtn" type="button" disabled>Use Panel in Section 4 (Export ZIP)</button>
+      <button id="usePanelForDrapeBtn" type="button" disabled>Use Panel in Section 5 (Drape)</button>
+      <button id="usePanelForDyeBtn" type="button" disabled>Use Panel in Section 6 (Yarn Dyeing)</button>
+    </div>
     <div class="grid-2">
       <div class="preview-box" id="panelSvgBox" aria-label="Panel CYC Vector Chart"></div>
       <div>
@@ -286,6 +294,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <button id="runExport" class="primary" type="button" disabled>Verify &amp; Build ZIP</button>
     <button id="cancelExport" type="button" disabled>Cancel current work</button>
   </div>
+  <p id="exportPatternHandoff" hidden>
+    <span id="exportPatternHandoffText"></span>
+    <button id="clearExportPatternHandoff" type="button">Clear handed-off pattern</button>
+  </p>
   <div id="exportShapeInputs" hidden>
     <p>Choose a local <code>shell.json</code> file or extract one in Section 8 below, then supply explicit shaping choices and your relaxed gauge. This route supports one sleeve or tube with two openings. Full upper-body branching is refused; use the measured pullover route for a branched garment.</p>
     <div class="row">
@@ -494,7 +506,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   </div>
   <p id="dyePatternHandoff" hidden>
     <span id="dyePatternHandoffText"></span>
-    <button id="clearDyePatternHandoff" type="button">Clear handed-off knit &amp; receipt</button>
+    <button id="clearDyePatternHandoff" type="button">Clear handed-off knit inputs</button>
   </p>
 
   <div id="dyeOut" hidden>
