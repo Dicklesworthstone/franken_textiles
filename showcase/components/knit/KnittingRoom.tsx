@@ -1,0 +1,636 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import SiteHeader from "../site/SiteHeader";
+import SiteFooter from "../site/SiteFooter";
+import Crumbs from "../site/Crumbs";
+import { repo, workbench } from "../site/links";
+import KnitFabric, { CAM_COLOURS, drawFabric, fabricBox, innerWidth, type FabricLook } from "./KnitFabric";
+import NeedleBed from "./NeedleBed";
+import DyeYarn, { MotifSwatch } from "./DyeYarn";
+import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
+import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, panelRequest, pulloverRequest, type AgeClass, type DyeSettings, type PanelSettings, type PulloverSettings } from "./requests";
+import { latest, onEngineState, readArchive, engineFailure, type EngineState } from "./engine";
+import "./knit.css";
+
+type Refusal = { code: string; message: string };
+interface Engine { stamp: string }
+interface PanelData { engine: Engine; request: PanelSettings; piece: KnitPiece; kinds: Record<string, number>; metadata: Record<string, string>; stitches: number; instructions: string; refusals: Record<string, Refusal> }
+interface ProgramData { knitout: string; vm: { op_count: number; total_transfers: number; max_loops_on_hook: number; max_abs_rack_quarter_pitches: number; checks_passed: string[]; estimated_courses: number } }
+interface SwatchMachine { knitout: string; kc: string | null; kcodeCheck: { passes: number; needleOps: number } | null; ayabPng: string | null; ayabChecklist: { operator_steps: { detail: string }[] } | null; chartSvg: string | null; instructions: string; checks: string[]; limitations: string[]; handoff: { operator_handoff_steps: string[] } | null; piece?: KnitPiece }
+interface SwatchData { machines: Record<string, SwatchMachine> }
+interface PulloverData { request: PulloverSettings; pieces: Record<string, KnitPiece>; seams: SeamView[]; residuals: Record<string, number>; seamCount: number }
+interface DyeData { request: DyeSettings; results: Record<string, DyeView | { refusal: Refusal; target: [number, number, number][] }> }
+
+const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
+const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 1000 ? 2 : 1)} s`;
+
+function useJson<T>(name: string): T | null {
+  const [data, setData] = useState<T | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetch(`/exhibits/knit/${name}.json`, { signal: ctl.signal }).then(r => r.json()).then(setData).catch(() => {});
+    return () => ctl.abort();
+  }, [name]);
+  return data;
+}
+
+function useInView<T extends Element>(threshold = 0): [React.RefObject<T | null>, boolean] {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || seen) return;
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); io.disconnect(); } }, { rootMargin: "0px 0px -20% 0px", threshold });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  return [ref, seen];
+}
+
+function useEngineState() {
+  const [s, setS] = useState<EngineState>("idle");
+  useEffect(() => onEngineState(setS), []);
+  return s;
+}
+
+function EngineNote({ state, ms, live }: { state: EngineState; ms: number | null; live: boolean }) {
+  if (state === "loading") return <p className="kn-engine" data-state="loading">Loading the engine into this tab (about 8 MB, once)…</p>;
+  if (state === "failed") return <p className="kn-engine" data-state="failed">The engine could not start in this browser ({engineFailure()}). The results shown were made by the same engine in advance.</p>;
+  if (live && ms !== null) return <p className="kn-engine" data-state="ready">Computed in this tab in {secs(ms)} by the project&rsquo;s engine.</p>;
+  return <p className="kn-engine" data-state="baked">Made in advance by the same engine. Change anything to run it in this tab.</p>;
+}
+
+// ---- 1. The yarn's path ----------------------------------------------------------------------------------
+
+function YarnPath({ data }: { data: PanelData }) {
+  const piece = data.piece;
+  const total = piece.kind.length;
+  // The finished panel shows until most of the stage is in view; then the yarn knits it from the first stitch.
+  const [ref, seen] = useInView<HTMLDivElement>(0.55);
+  const [upto, setUpto] = useState(total);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    if (!seen) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setUpto(0);
+    setPlaying(true);
+  }, [seen]);
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0, last = performance.now();
+    const tick = (now: number) => {
+      const add = Math.max(1, Math.round(((now - last) / 1000) * 420));
+      last = now;
+      setUpto(u => { const n = Math.min(total, u + add); if (n >= total) setPlaying(false); return n; });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, total]);
+  const at = Math.max(0, upto - 1);
+  const pass = piece.passStart.findLastIndex(s => s <= at);
+  const metres = piece.runMetres.reduce((a, b) => a + b, 0);
+  const k = data.kinds;
+  return <div className="kn-hero" ref={ref}>
+    <figure className="kn-hero-stage">
+      <KnitFabric piece={piece} upto={upto} thread={upto < total} maxHeight={620}
+        label={`Front panel drawn from the engine's stitch graph: ${fmt(total)} stitches, ${upto < total ? `${fmt(upto)} formed so far` : "complete"}`} />
+      <figcaption className="kn-hero-cap">
+        <span>Stitch <b>{fmt(upto)}</b> of {fmt(total)} · course {piece.course[at] ?? 0} · pass {pass + 1} of {piece.passStart.length}
+          {piece.run[at] === 1 ? " · second yarn (right shoulder)" : ""}</span>
+        <span className="kn-hero-buttons">
+          <button type="button" onClick={() => { if (upto >= total) setUpto(0); setPlaying(p => !p); }}>{playing ? "Pause" : upto >= total ? "Knit it again" : "Continue"}</button>
+          <button type="button" onClick={() => { setPlaying(false); setUpto(total); }}>Show all</button>
+        </span>
+        <input type="range" min={0} max={total} value={upto} aria-label="Stitches formed"
+          onChange={e => { setPlaying(false); setUpto(Number(e.target.value)); }} />
+      </figcaption>
+    </figure>
+    <aside className="kn-hero-facts">
+      <dl>
+        <div><dt>Stitches</dt><dd>{fmt(total)}</dd></div>
+        <div><dt>Yarn</dt><dd>{fmt(metres, 1)} m in {piece.runMetres.length} lengths</dd></div>
+        <div><dt>Increases · decreases</dt><dd>{k.increase + k.split} · {k.decrease}</dd></div>
+        <div><dt>Short-row turns</dt><dd>{piece.turns.length}</dd></div>
+        <div><dt>Rib stitches (back bed)</dt><dd>{fmt(k.purl)}</dd></div>
+      </dl>
+      <p>Each mark is one stitch of the engine&rsquo;s stitch graph, drawn where it sits and by what it is: a knit
+        stitch is a <i>V</i>, a rib stitch worked on the back bed a bump, a cast-on or bound-off loop a ring.
+        The red line is the yarn: it runs one course at a time, turning at the edge. The wearer&rsquo;s right
+        shoulder (on your left: this is the front, seen from outside) gets a second yarn, so the neckline can
+        stay open.</p>
+    </aside>
+  </div>;
+}
+
+// ---- 2. Shape a panel live -------------------------------------------------------------------------------
+
+const SLIDERS: [keyof PanelSettings, string, number, number, number][] = [
+  ["hem", "Width at the hem", 140, 420, 5],
+  ["chest", "Width at the chest", 140, 460, 5],
+  ["length", "Length", 160, 460, 5],
+  ["armhole", "Armhole depth", 60, 170, 5],
+  ["neckWidth", "Neck opening (0 for a straight top)", 0, 170, 5],
+  ["neckDrop", "Neck drop", 0, 90, 5],
+  ["rib", "Rib rows at the hem", 0, 14, 1],
+  ["shortRows", "Short-row pairs per shoulder", 0, 3, 1],
+];
+
+const RESIDUALS: [string, string, (p: PanelSettings) => number][] = [
+  ["hem_width_residual_mm", "Width at the hem", p => p.hem],
+  ["chest_width_residual_mm", "Width at the chest", p => p.chest],
+  ["length_residual_mm", "Length", p => p.length],
+  ["neck_width_residual_mm", "Neck opening", p => p.neckWidth],
+  ["neck_depth_residual_mm", "Neck drop", p => p.neckDrop],
+];
+
+function PanelShaper({ data, engine }: { data: PanelData; engine: EngineState }) {
+  const [settings, setSettings] = useState<PanelSettings>(data.request);
+  const [shown, setShown] = useState<{ piece: KnitPiece; meta: Record<string, string>; settings: PanelSettings; ms: number | null; live: boolean }>(
+    { piece: data.piece, meta: data.metadata, settings: data.request, ms: null, live: false });
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [look, setLook] = useState<FabricLook>("shaping");
+  const ask = useMemo(() => latest(), []);
+  const first = useRef(true);
+
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      const reply = await ask("panel", panelRequest(settings));
+      if (!reply) return;
+      setBusy(false);
+      // An engine that never started is shown by the engine note, not as a refusal of this panel.
+      if (!reply.ok && reply.code === "engine_unavailable") return;
+      if (reply.ok) {
+        setRefusal(null);
+        setShown({ piece: compactPiece(reply.result.pattern_json), meta: reply.result.metadata, settings, ms: reply.ms, live: true });
+      } else setRefusal({ code: reply.code, message: reply.message });
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [settings, ask]);
+
+  const set = (key: keyof PanelSettings, value: number | boolean | string) => setSettings(s => ({ ...s, [key]: value }));
+  const kinds = countKinds(shown.piece);
+  return <div className="kn-shaper">
+    <div className="kn-shaper-stage" data-busy={busy || undefined}>
+      <div className="kn-look" role="group" aria-label="Colour the stitches by">
+        <button type="button" aria-pressed={look === "shaping"} onClick={() => setLook("shaping")}>Shaping</button>
+        <button type="button" aria-pressed={look === "yarn"} onClick={() => setLook("yarn")}>Yarn</button>
+      </div>
+      <KnitFabric piece={shown.piece} look={look} maxHeight={560} label={`Drafted front panel, ${fmt(shown.piece.kind.length)} stitches`} />
+      {look === "shaping" && <ul className="kn-legend">
+        <li data-k="inc">Increase ({kinds.increase + kinds.split})</li>
+        <li data-k="dec">Decrease ({kinds.decrease})</li>
+        <li data-k="tuck">Short-row anchor ({kinds.tuck})</li>
+        <li data-k="edge">Cast on · bind off</li>
+      </ul>}
+    </div>
+    <div className="kn-panel">
+      <h3>Your panel</h3>
+      <label className="kn-select">Wearer
+        <select value={settings.age} onChange={e => set("age", e.target.value as AgeClass)}>
+          <option value="infant_under3">Under 3 years</option>
+          <option value="child3_to14">Child, 3 to 14</option>
+          <option value="adult">Adult</option>
+        </select>
+      </label>
+      {SLIDERS.map(([key, label, min, max, stepBy]) => {
+        const off = (key === "neckDrop" || key === "shortRows") && settings.neckWidth === 0;
+        return <label className="kn-slider" key={key} data-off={off || undefined}>
+          <span>{label}<b>{settings[key] as number}{key === "rib" || key === "shortRows" ? "" : " mm"}</b></span>
+          <input type="range" min={min} max={max} step={stepBy} value={settings[key] as number} disabled={off}
+            onChange={e => set(key, Number(e.target.value))} />
+        </label>;
+      })}
+      <label className="kn-check"><input type="checkbox" checked={settings.drawstring} onChange={e => set("drawstring", e.target.checked)} />
+        Add a hood or neck drawstring</label>
+      {refusal && <p className="kn-refused" role="alert"><b>The engine refuses this panel.</b> {refusal.message}<small>{refusal.code}</small></p>}
+      <EngineNote state={engine} ms={shown.ms} live={shown.live} />
+      <table className="kn-residuals">
+        <caption>Asked for, and what whole stitches give</caption>
+        <thead><tr><th>Measurement</th><th>Asked</th><th>Knitted</th></tr></thead>
+        <tbody>{RESIDUALS.map(([key, label, asked]) => {
+          const r = Number(shown.meta[key]);
+          if (!Number.isFinite(r) || asked(shown.settings) === 0) return null;
+          const a = asked(shown.settings);
+          return <tr key={key}><td>{label}</td><td>{fmt(a)} mm</td><td>{fmt(a + r, 1)} mm <small>{r >= 0 ? "+" : "−"}{fmt(Math.abs(r), 1)}</small></td></tr>;
+        })}</tbody>
+      </table>
+      <p className="kn-fine">{shown.meta.chest_stitch_count} stitches across the chest, {shown.meta.formed_course_count} courses.
+        At the preview gauge of 22 stitches and 30 rows per 100 mm; the real draft uses the stitch and row counts of
+        your own washed swatch.</p>
+    </div>
+  </div>;
+}
+
+// ---- 3. The program on the machine -----------------------------------------------------------------------
+
+const CHECKS: Record<string, [string, string]> = {
+  "1_carrier_lifecycle_and_hooks": ["Yarn in and out", "Every yarn carrier is brought in before it knits and taken out at the end."],
+  "2_needle_bed_bounds_and_slider_ban": ["Needles exist", "Every needle the program uses is on this machine's beds, and no transfer slider is used on a machine without them."],
+  "3_hook_stack_and_tuck_caps": ["Hooks not overloaded", "No needle ever holds more loops, or more stacked tucks, than the machine allows."],
+  "4_racking_and_transfer_alignment": ["Transfers line up", "Every loop moved between beds meets a needle on the other bed at the racking of the moment."],
+  "5_roller_balance_and_float_bounds": ["Even take-down, short floats", "Short rows never pull the fabric unevenly past a limit, and no strand of yarn floats too far."],
+  "6_wearer_age_and_child_safety": ["Child safety", "The wearer's age is stated; children's knitwear may not have hood or neck drawstrings (EN 14682)."],
+  "7_material_cam_and_swatch_caps": ["Yarn and settings", "Stitch-size settings and yarn suit the machine; a calibration swatch stays within its caps."],
+};
+
+function MachineRoom({ program, swatches }: { program: ProgramData; swatches: SwatchData }) {
+  const [which, setWhich] = useState<"panel" | "swatch">("panel");
+  const [finished, setFinished] = useState(false);
+  const ops = useMemo(() => parseKnitout(which === "panel" ? program.knitout : swatches.machines["kniterate-7e"].knitout), [which, program, swatches]);
+  const onFinished = useCallback(() => setFinished(true), []);
+  const vm = program.vm;
+  return <div className="kn-machine">
+    <div className="kn-seg kn-programs" role="group" aria-label="Program">
+      <button type="button" aria-pressed={which === "panel"} onClick={() => setWhich("panel")}>The front panel</button>
+      <button type="button" aria-pressed={which === "swatch"} onClick={() => setWhich("swatch")}>Calibration swatch (Kniterate)</button>
+    </div>
+    <NeedleBed key={which} ops={ops} title={which === "panel" ? "Front panel program" : "Calibration swatch program"} onFinished={onFinished} />
+    <div className="kn-checks">
+      <h3>Checked before any machine sees it</h3>
+      {which === "panel" ? <p>The engine compiled this program from the panel&rsquo;s stitch graph and ran it on its own
+        model of a two-bed machine: {fmt(ops.length)} instructions, {fmt(vm.total_transfers)} loop transfers, at most
+        {" "}{vm.max_loops_on_hook} loops on one hook, the back bed racked by up to {vm.max_abs_rack_quarter_pitches / 4} needle.
+        It passed all seven checks. A program that fails one is refused, not quietly repaired. (Until a washed swatch
+        exists, the engine writes a garment&rsquo;s program for checking and for hand-knitting only; see 04.)</p>
+        : <p>The swatch program passed the same seven checks, within the swatch&rsquo;s caps, and its KCode for the
+        Kniterate was read back against it: {swatches.machines["kniterate-7e"].kcodeCheck?.passes} carriage passes,
+        {" "}{fmt(swatches.machines["kniterate-7e"].kcodeCheck?.needleOps ?? 0)} needle operations.</p>}
+      <ol>{(which === "panel" ? vm.checks_passed : swatches.machines["kniterate-7e"].checks).map(c =>
+        <li key={c} data-done={finished || undefined}><b>{CHECKS[c]?.[0] ?? c}</b>{CHECKS[c]?.[1] ?? ""}</li>)}</ol>
+    </div>
+  </div>;
+}
+
+// ---- 4. The swatch, for every machine --------------------------------------------------------------------
+
+const MACHINES: [string, string, string][] = [
+  ["kniterate-7e", "Kniterate 7E", "A Knitout program, and KCode for the Kniterate's own software. The engine reads its KCode back and checks it does the same as the program."],
+  ["generic-vbed-12e", "Any V-bed (Knitout)", "Knitout v2, the open text format for two-bed machines, for any machine whose software reads it."],
+  ["brother-kh930-ayab", "Brother KH-930 + AYAB", "A one-bit image for AYAB to select needles, and a pass-by-pass sheet for the person working the carriage."],
+  ["hand-knit", "By hand", "A printable chart and written instructions, from the same stitch graph."],
+  ["shima-seiki-12e-handoff", "Shima Seiki (handoff)", "The checked Knitout and a list of what the machine's own software must still set. Not a finished machine file."],
+];
+
+function Machines({ swatches, refusals }: { swatches: SwatchData; refusals: Record<string, Refusal> }) {
+  const [id, setId] = useState(MACHINES[0][0]);
+  const m = swatches.machines[id];
+  const chart = useMemo(() => m?.chartSvg ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(m.chartSvg)}` : null, [m]);
+  const piece = swatches.machines["kniterate-7e"]?.piece;
+  if (!m) return null;
+  const excerpt = (t: string, n: number) => t.split("\n").slice(0, n).join("\n");
+  return <div className="kn-machines">
+    <div className="kn-swatch">
+      {piece && <KnitFabric piece={piece} look="cam" maxHeight={300} label="The calibration swatch drawn from its stitch graph: three bands knitted at three stitch sizes" />}
+      <ul className="kn-legend">{[...new Set(piece?.cam ?? [])].sort((a, b) => a - b).map((c, i) =>
+        <li key={c} style={{ "--k": CAM_COLOURS[i % CAM_COLOURS.length] } as React.CSSProperties}>Stitch size {c}</li>)}</ul>
+      <p className="kn-fine">The swatch: 24 stitches wide, three bands of 8 rows, each band at a different
+        stitch-size setting. Knit it, wash it, measure it: those numbers, not a guess, size every garment after it.</p>
+    </div>
+    <div className="kn-machine-tabs">
+      <div className="kn-tabs" role="tablist" aria-label="Machine">
+        {MACHINES.map(([key, label]) => <button key={key} role="tab" type="button" aria-selected={id === key} onClick={() => setId(key)}>{label}</button>)}
+      </div>
+      <div className="kn-tab" role="tabpanel">
+        <p>{MACHINES.find(x => x[0] === id)?.[2]}</p>
+        {id === "kniterate-7e" && m.kcodeCheck && <p className="kn-ok">KCode read back: {m.kcodeCheck.passes} carriage passes, {fmt(m.kcodeCheck.needleOps)} needle operations, the same as the program.</p>}
+        {id === "brother-kh930-ayab" && m.ayabPng && <div className="kn-ayab">
+          <img src={`data:image/png;base64,${m.ayabPng}`} alt="The AYAB needle-selection image of the swatch, one pixel per needle and row" />
+          <ol>{m.ayabChecklist?.operator_steps.slice(0, 4).map((s, i) => <li key={i}>{s.detail}</li>)}</ol>
+        </div>}
+        {id === "hand-knit" && chart && <div className="kn-chart"><img src={chart} alt="Hand-knitting chart of the swatch, as the engine writes it" /></div>}
+        {id === "shima-seiki-12e-handoff" && m.handoff && <ol className="kn-handoff">{m.handoff.operator_handoff_steps.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+        {(id === "kniterate-7e" || id === "generic-vbed-12e") && <div className="kn-code-pair">
+          <pre aria-label="Knitout program (first lines)">{excerpt(m.knitout, 22)}</pre>
+          {id === "kniterate-7e" && m.kc && <pre aria-label="KCode (first lines)">{excerpt(m.kc, 22)}</pre>}
+        </div>}
+      </div>
+      <div className="kn-caps">
+        <h4>What the engine will not do</h4>
+        <ul>
+          <li><b>Write a garment for a machine before a washed swatch exists.</b> “{refusals.unwashed?.message}”</li>
+          <li><b>Let the swatch grow past its caps</b> (80 needles, 200 rows, half speed, 60% take-down, 40 m of yarn). Ask for 120 needles: “{refusals.swatchWide?.message}”</li>
+          <li><b>Put a drawstring on a child&rsquo;s neckline.</b> “{refusals.drawstring?.message}”</li>
+        </ul>
+      </div>
+    </div>
+  </div>;
+}
+
+// ---- 5. Four pieces whose seams agree --------------------------------------------------------------------
+
+const SEAM_COLOURS = ["#a24628", "#2f5d62", "#b5822a", "#7a4f8a", "#3f7f3a"];
+const PIECE_LABEL: Record<string, string> = { back: "Back", front: "Front", left_sleeve: "Left sleeve", right_sleeve: "Right sleeve" };
+
+function PulloverBoard({ pieces, seams }: { pieces: Record<string, KnitPiece>; seams: SeamView[] }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [active, setActive] = useState<number | null>(null);
+  // Seams come in pairs of the same kind (two shoulders, four sleeve heads, two sides, two underarms).
+  const groups = useMemo(() => {
+    const g: { label: string; mm: number; seams: number[] }[] = [];
+    seams.forEach((s, i) => {
+      const label = s.a.piece === s.b.piece ? "Underarm" : s.a.mm < 100 ? "Shoulder" : s.b.piece.includes("sleeve") ? "Sleeve head" : "Side";
+      const found = g.find(x => x.label === label);
+      if (found) found.seams.push(i); else g.push({ label, mm: s.a.mm, seams: [i] });
+    });
+    return g;
+  }, [seams]);
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const names = ["back", "front", "left_sleeve", "right_sleeve"].filter(n => pieces[n]);
+    const boxes = names.map(n => fabricBox(pieces[n]));
+    const mm = names.map((n, i) => ({
+      w: (boxes[i].maxW - boxes[i].minW + 1) * (100 / pieces[n].gauge[0]),
+      h: (boxes[i].maxC + 1) * (100 / pieces[n].gauge[1]),
+    }));
+    const gapMm = 30;
+    const totalMm = mm.reduce((a, b) => a + b.w, 0) + gapMm * (names.length - 1);
+    const tallMm = Math.max(...mm.map(b => b.h));
+    const w = innerWidth(el.parentElement, 800);
+    const scale = Math.min(w / totalMm, 460 / tallMm);
+    const h = tallMm * scale + 34;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    el.width = Math.round(w * dpr); el.height = Math.round(h * dpr); el.style.width = `${w}px`; el.style.height = `${h}px`;
+    const ctx = el.getContext("2d")!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    let x = (w - totalMm * scale) / 2;
+    const origin: Record<string, { x: number; y: number; box: ReturnType<typeof fabricBox> }> = {};
+    names.forEach((n, i) => {
+      const y = 4 + (tallMm - mm[i].h) * scale;
+      drawFabric(ctx, pieces[n], { x, y, scale, box: boxes[i], look: "yarn", dim: active !== null });
+      origin[n] = { x, y, box: boxes[i] };
+      ctx.fillStyle = "#6b6457";
+      ctx.font = "500 11px 'IBM Plex Mono', monospace";
+      const label = PIECE_LABEL[n].toUpperCase();
+      const room = mm[i].w * scale + gapMm * scale * 0.8;
+      ctx.fillText(ctx.measureText(label).width <= room ? label : label.replace(" SLEEVE", "").replace("LEFT", "L SLV").replace("RIGHT", "R SLV"), x, h - 10);
+      x += (mm[i].w + gapMm) * scale;
+    });
+    const point = (piece: string, [course, wale]: [number, number]) => {
+      const o = origin[piece], p = pieces[piece];
+      return [o.x + (wale - o.box.minW + 0.5) * (100 / p.gauge[0]) * scale, o.y + (o.box.maxC - course + 0.5) * (100 / p.gauge[1]) * scale];
+    };
+    groups.forEach((g, gi) => g.seams.forEach(si => {
+      if (active !== null && active !== gi) return;
+      const s = seams[si];
+      ctx.strokeStyle = SEAM_COLOURS[gi % SEAM_COLOURS.length];
+      ctx.lineWidth = active === gi ? 5 : 3;
+      for (const side of [s.a, s.b]) {
+        if (!side.at.length) continue;
+        ctx.beginPath();
+        side.at.forEach((pt, k) => { const [px, py] = point(side.piece, pt); if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+        ctx.stroke();
+      }
+    }));
+  }, [pieces, seams, groups, active]);
+  return <div className="kn-pullover-board">
+    <canvas ref={canvas} role="img" aria-label="The four pullover pieces drawn from their stitch graphs, with each pair of seam edges in one colour" />
+    <ul className="kn-seams">{groups.map((g, gi) => <li key={g.label}>
+      <button type="button" aria-pressed={active === gi} onClick={() => setActive(a => (a === gi ? null : gi))}
+        style={{ "--seam": SEAM_COLOURS[gi % SEAM_COLOURS.length] } as React.CSSProperties}>
+        <b>{g.label}</b> × {g.seams.length}<span>{fmt(g.mm, 1)} mm each side</span>
+      </button></li>)}</ul>
+  </div>;
+}
+
+function Pullover({ data, engine }: { data: PulloverData; engine: EngineState }) {
+  const [settings, setSettings] = useState<PulloverSettings>(data.request);
+  const [shown, setShown] = useState({ pieces: data.pieces, seams: data.seams, ms: null as number | null, live: false });
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const ask = useMemo(() => latest(), []);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const timer = setTimeout(async () => {
+      const reply = await ask("pullover", pulloverRequest(settings));
+      if (!reply || (!reply.ok && reply.code === "engine_unavailable")) return;
+      if (!reply.ok) { setRefusal({ code: reply.code, message: reply.message }); return; }
+      const names = ["back", "front", "left_sleeve", "right_sleeve"];
+      const docs: Record<string, string> = {};
+      for (const n of names) docs[n] = (await readArchive(reply.result.archive_base64, `${n}/pattern.knit.json`)) ?? "";
+      const assembly = JSON.parse((await readArchive(reply.result.archive_base64, "assembly.json")) ?? "{}");
+      setRefusal(null);
+      setShown({ pieces: Object.fromEntries(names.map(n => [n, compactPiece(docs[n])])), seams: seamViews(docs, assembly.seams ?? []), ms: reply.ms, live: true });
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [settings, ask]);
+  const set = (k: keyof PulloverSettings, v: number) => setSettings(s => ({ ...s, [k]: v }));
+  return <div className="kn-pullover">
+    <PulloverBoard pieces={shown.pieces} seams={shown.seams} />
+    <div className="kn-pullover-controls">
+      {([["chest", "Chest girth", 440, 760], ["length", "Body length", 240, 420], ["sleeve", "Sleeve length", 160, 340]] as const).map(([k, label, min, max]) =>
+        <label className="kn-slider" key={k}><span>{label}<b>{settings[k]} mm</b></span>
+          <input type="range" min={min} max={max} step={10} value={settings[k]} onChange={e => set(k, Number(e.target.value))} /></label>)}
+      {refusal && <p className="kn-refused" role="alert"><b>The engine refuses this pullover.</b> {refusal.message}<small>{refusal.code}</small></p>}
+      <EngineNote state={engine} ms={shown.ms} live={shown.live} />
+    </div>
+  </div>;
+}
+
+// ---- 6. Dyed yarn -----------------------------------------------------------------------------------------
+
+const REGIME_NAMES: Record<string, string> = {
+  regime1_a_stripes: "Dye stripes along the yarn",
+  regime1_b_circular_pooling: "Dye a planned picture along the yarn",
+  regime2_fiducial_synced: "Dye a picture, re-synchronised by marks on the yarn",
+  regime3_inline_dancer: "Dye the yarn at the machine, as it is knitted",
+  regime4_multi_carrier_jacquard: "Knit several plain colours (jacquard), no dyeing",
+};
+
+function Dye({ data, engine }: { data: DyeData; engine: EngineState }) {
+  const [settings, setSettings] = useState<DyeSettings>(data.request);
+  const key = `${settings.motif}-${settings.circular ? "tube" : "flat"}`;
+  const baked = settings.eps === data.request.eps ? data.results[key] : undefined;
+  const [live, setLive] = useState<{ key: string; view?: DyeView; refusal?: Refusal; ms: number } | null>(null);
+  const [progress, setProgress] = useState(1);
+  const [ref, seen] = useInView<HTMLDivElement>();
+  const ask = useMemo(() => latest(), []);
+  const target = useMemo(() => motifPixels(settings.motif, settings.rows, settings.cols), [settings.motif, settings.rows, settings.cols]);
+  const liveKey = `${key}-${settings.eps}`;
+
+  useEffect(() => {
+    if (baked) { setLive(null); return; }
+    const timer = setTimeout(async () => {
+      const reply = await ask("dye", dyeRequest(settings, target));
+      if (!reply || (!reply.ok && reply.code === "engine_unavailable")) return;
+      setLive(reply.ok ? { key: liveKey, view: dyeView(reply.result, target), ms: reply.ms } : { key: liveKey, refusal: { code: reply.code, message: reply.message }, ms: reply.ms });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [baked, settings, target, ask, liveKey]);
+
+  const current = live?.key === liveKey ? live : null;
+  const view: DyeView | undefined = current?.view ?? (baked && "predicted" in baked ? baked : undefined);
+  const refusal: Refusal | undefined = current?.refusal ?? (baked && "refusal" in baked ? baked.refusal : undefined);
+
+  const play = useCallback(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setProgress(1); return; }
+    setProgress(0);
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - t0) / 6000);
+      setProgress(p);
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, []);
+  useEffect(() => { if (seen) play(); }, [seen, play]);
+
+  const stitches = settings.rows * settings.cols;
+  const horizon = view ? (settings.circular ? view.horizonCircular : view.horizonFlat) : null;
+  return <div className="kn-dye" ref={ref}>
+    <div className="kn-dye-controls">
+      <div className="kn-field"><span>Picture</span>
+        <div className="kn-motifs" role="group" aria-label="Picture to knit">
+          {(Object.keys(MOTIFS) as Motif[]).map(m => <button key={m} type="button" aria-pressed={settings.motif === m}
+            onClick={() => setSettings(s => ({ ...s, motif: m }))}>
+            <MotifSwatch pixels={motifPixels(m, 24, 24)} rows={24} cols={24} size={40} />{MOTIFS[m]}</button>)}
+        </div>
+      </div>
+      <div className="kn-field"><span>Knitted as</span>
+        <div className="kn-seg" role="group" aria-label="Knitted as">
+          <button type="button" aria-pressed={settings.circular} onClick={() => setSettings(s => ({ ...s, circular: true }))}>A tube, round and round</button>
+          <button type="button" aria-pressed={!settings.circular} onClick={() => setSettings(s => ({ ...s, circular: false }))}>A flat piece, back and forth</button>
+        </div>
+      </div>
+      <label className="kn-slider"><span>How much each stitch&rsquo;s yarn use drifts<b>{(settings.eps * 100).toFixed(2)}%</b></span>
+        <input type="range" min={0.0005} max={0.02} step={0.0005} value={settings.eps}
+          onChange={e => setSettings(s => ({ ...s, eps: Number(e.target.value) }))} /></label>
+      <EngineNote state={engine} ms={current?.ms ?? null} live={!!current} />
+    </div>
+    <div className="kn-dye-stage">
+      <div className="kn-dye-target"><MotifSwatch pixels={target} rows={settings.rows} cols={settings.cols} size={120} /><span>The picture asked for</span></div>
+      <div className="kn-dye-fabric">
+        {view ? <>
+          <DyeYarn view={view} progress={progress} />
+          <button type="button" className="kn-play" onClick={play}>Knit the yarn again</button>
+        </> : refusal ? <p className="kn-refused" role="alert"><b>The engine refuses to plan this.</b> {refusal.message}<small>{refusal.code}</small></p>
+          : <p className="kn-engine" data-state="loading">Planning…</p>}
+      </div>
+    </div>
+    {view && <div className="kn-dye-read">
+      <dl>
+        <div><dt>Stitches in the picture</dt><dd>{fmt(stitches)}</dd></div>
+        <div><dt>Stitches before the colours slip half a stitch</dt><dd>{fmt(horizon ?? 0)} {settings.circular ? "(as a tube)" : "(flat: back and forth doubles the drift)"}</dd></div>
+        <div><dt>Colour error, typical · worst 5%</dt><dd>ΔE {fmt(view.p50, 1)} · {fmt(view.p95, 1)} <small>(this dye rig can get no closer than {fmt(view.gamutFloor, 1)})</small></dd></div>
+        <div><dt>Yarn to dye</dt><dd>{fmt(view.yarnMetres, 2)} m in {view.segments} doses</dd></div>
+        <div><dt>Engine&rsquo;s warnings</dt><dd>{view.flags.length ? view.flags.join(", ").replaceAll("_", " ") : "none"}</dd></div>
+      </dl>
+      <table className="kn-regimes">
+        <caption>Every way the engine knows to make this picture. The score is how far drift, wicking or a short
+          palette moves the picture&rsquo;s own colours, worst 5% of stitches; the dye&rsquo;s colour limit is left out.</caption>
+        <thead><tr><th>Method</th><th>Misplacement (ΔE)</th><th>Complexity</th></tr></thead>
+        <tbody>{[...view.regimes].sort((a, b) => a.rank - b.rank).map(r => <tr key={r.regime} data-feasible={r.feasible}>
+          <td>{REGIME_NAMES[r.regime] ?? r.regime}{!r.feasible && r.refusal && <small>Not possible here: {r.refusal}</small>}</td>
+          <td>{r.feasible ? fmt(r.p95, 1) : "—"}</td><td>{r.rank} of 5</td></tr>)}</tbody>
+      </table>
+    </div>}
+  </div>;
+}
+
+// ---- The page ---------------------------------------------------------------------------------------------
+
+export default function KnittingRoom() {
+  const panel = useJson<PanelData>("panel");
+  const program = useJson<ProgramData>("program");
+  const swatches = useJson<SwatchData>("swatches");
+  const pullover = useJson<PulloverData>("pullover");
+  const dye = useJson<DyeData>("dye");
+  const engine = useEngineState();
+
+  return <>
+    <SiteHeader />
+    <main id="main" className="kn-page">
+      <Crumbs trail={[["Exhibition", "/"], ["Knitting"]]} />
+      <div className="wrap">
+        <header className="kn-heading">
+          <p className="kn-kicker">Knitting · runs in your browser</p>
+          <h1>One yarn, <em>shaped stitch by stitch.</em></h1>
+          <p className="kn-lead">Woven clothes are cut out of cloth. Knitted ones are made: a single yarn is looped into
+            every stitch, and the shape comes from adding and dropping stitches as the fabric grows. FrankenTextiles
+            drafts that shape from measurements, writes the program a knitting machine runs, checks the program on a
+            model of the machine before any real one sees it, and plans how to dye a yarn so that a picture appears once
+            it is knitted. Everything on this page is the project&rsquo;s own engine at work; change a setting and it runs
+            again, here, in this tab.</p>
+        </header>
+
+        <section className="kn-chapter" aria-labelledby="kn-yarn">
+          <div className="kn-chapter-head"><span>01</span><h2 id="kn-yarn">Every stitch, in the order the yarn makes it</h2>
+            <p>A child&rsquo;s sweater front, drafted by the engine: a ribbed hem, sides that widen to the chest,
+              armholes, and an open neckline whose shoulders are finished with short rows.</p></div>
+          {panel ? <YarnPath data={panel} /> : <div className="kn-placeholder" />}
+        </section>
+
+        <section className="kn-chapter" aria-labelledby="kn-shape">
+          <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Change the measurements; the panel is redrafted</h2>
+            <p>Move a slider and the engine drafts the panel again: how many stitches to cast on, where to add one
+              and where to knit two together, where to turn for a short row. A stitch is a whole number, so it also says
+              how far the knitted size will be from the size you asked for.</p></div>
+          {panel ? <PanelShaper data={panel} engine={engine} /> : <div className="kn-placeholder" />}
+        </section>
+
+        <section className="kn-chapter" aria-labelledby="kn-machine">
+          <div className="kn-chapter-head"><span>03</span><h2 id="kn-machine">The machine runs it in software first</h2>
+            <p>A knitting machine has two beds of hooked needles facing each other. The program says, needle by
+              needle, which loops to knit, which to move to the other bed and how far to slide the back bed. Here is
+              the panel&rsquo;s own program, played back on a drawing of the beds.</p></div>
+          {program && swatches ? <MachineRoom program={program} swatches={swatches} /> : <div className="kn-placeholder" />}
+        </section>
+
+        <section className="kn-chapter" aria-labelledby="kn-swatch">
+          <div className="kn-chapter-head"><span>04</span><h2 id="kn-swatch">Measure the yarn first, then write for your machine</h2>
+            <p>The same yarn knits differently on every machine and at every stitch size, and shrinks when washed.
+              So the first thing the engine writes is a small calibration swatch, and it writes it for the machine you
+              have.</p></div>
+          {swatches && panel ? <Machines swatches={swatches} refusals={panel.refusals} /> : <div className="kn-placeholder" />}
+        </section>
+
+        <section className="kn-chapter" aria-labelledby="kn-pullover">
+          <div className="kn-chapter-head"><span>05</span><h2 id="kn-pullover">A whole pullover, in four pieces whose seams agree</h2>
+            <p>Front, back and two sleeves, each drafted and checked on its own, and every seam checked against the
+              edge it will be sewn to. Pick a seam to see both of its edges.</p></div>
+          {pullover ? <Pullover data={pullover} engine={engine} /> : <div className="kn-placeholder" />}
+        </section>
+
+        <section className="kn-chapter" aria-labelledby="kn-dye">
+          <div className="kn-chapter-head"><span>06</span><h2 id="kn-dye">Dye the yarn so the picture appears when it is knitted</h2>
+            <p>A picture can be knitted from a single yarn if the yarn is dyed first, each stretch the colour of the
+              stitch it will become. The catch is drift: every stitch uses a slightly different length of yarn, so the
+              colours slowly slide out of place. Knitting a flat piece back and forth doubles the error on alternate
+              rows. The engine works out how many stitches stay in register, plans the dye along the yarn, and refuses
+              when the picture cannot hold.</p></div>
+          {dye ? <Dye data={dye} engine={engine} /> : <div className="kn-placeholder" />}
+          <p className="kn-more"><a href="/experiments/dye-regimes/">Compare the dyeing methods in the dyeing lab →</a></p>
+        </section>
+
+        <section className="kn-chapter kn-claims" aria-labelledby="kn-claims">
+          <div className="kn-chapter-head"><span>07</span><h2 id="kn-claims">What this does, and what it does not claim</h2></div>
+          <div className="kn-claims-grid">
+            <div><h3>Checked in software</h3><p>Every program is replayed on a model of the machine and passes the
+              seven checks above, and the Kniterate&rsquo;s KCode is read back against it. That is a check of the
+              program, not permission to run it: every file the engine writes says the hardware is not authorised.</p></div>
+            <div><h3>Not knitted yet</h3><p>None of these programs has been knitted on a machine for this page. A
+              washed swatch of your yarn comes first; the panel and pullover above use the preview gauge, not a
+              measured one.</p></div>
+            <div><h3>No fit claim</h3><p>A drafted stitch count matches a measurement to within a stitch. Whether the
+              sweater fits a child is settled by knitting it and trying it on. The engine does not yet drape a
+              whole pullover on a body.</p></div>
+            <div><h3>Dye colours are a model</h3><p>The predicted colours come from an uncalibrated model of a
+              four-ink dye rig, and the engine flags them so. No yarn was dyed for this page.</p></div>
+          </div>
+          <div className="kn-links">
+            <a href={workbench("knit")}>Open the knitting &amp; dyeing workbench: your own swatch, machine and files →</a>
+            <a href="/experiments/multiscale-knit/">How knit fabric is modelled as a material →</a>
+            <a href={`${repo}/tree/main/crates/ftx-pattern/src/knit`}>Read the stitch graph and machine checks (source) →</a>
+          </div>
+        </section>
+      </div>
+    </main>
+    <SiteFooter />
+  </>;
+}

@@ -28,6 +28,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/experiments/thermal/", .7),
     page("/experiments/wash/", .7),
     page("/experiments/friction/", .7),
+    page("/knitting/", .9),
     page("/experiments/dye-regimes/", .7),
     page("/experiments/multiscale-knit/", .7),
     ...workbenches.map(item => page(item.href, .7)),

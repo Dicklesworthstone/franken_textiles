@@ -26,6 +26,7 @@ export const exhibits: SiteLink[] = [
   { href: "/experiments/thermal/", thumb: "thermal", label: "Thermal sandwich", note: "Stack measured neoprene & leather sheets with live steady conduction" },
   { href: "/experiments/wash/", thumb: "wash", label: "Wash & shrink", note: "Apply measured warp/weft denim shrinkage or compute a pre-wash recut" },
   { href: "/experiments/friction/", thumb: "friction", label: "Friction sled", note: "Inspect retained normal & tangential reactions across the stick-to-slip threshold" },
+  { href: "/knitting/", thumb: "knitting", label: "Knitting", note: "Watch one yarn become a shaped sweater front, replay its machine program and plan a dyed yarn" },
   { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing regimes", note: "Compare circular vs flatbed boustrophedon yarn-dyeing drift, wicking, and 5-regime Pareto tradeoffs" },
   { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link an illustrated stockinette loop to a homogenized jamming hull and a drafted toddler pullover" },
   { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow panels from the board to the sewn garment" },
@@ -65,4 +66,4 @@ export const homeSections = [
 ] as const;
 
 // Header shows the five core destinations; the full exhibition index lives in the menu and the footer.
-export const primary = exhibits.filter(item => ["Drape room", "Wardrobe", "Studios", "Materials", "Films"].includes(item.label));
+export const primary = exhibits.filter(item => ["Drape room", "Wardrobe", "Studios", "Materials", "Knitting", "Films"].includes(item.label));
