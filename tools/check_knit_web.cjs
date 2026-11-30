@@ -97,6 +97,7 @@ assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransp
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
+assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc and drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
 for (const [selectId, allowed] of [
@@ -125,7 +126,7 @@ const vm = require("node:vm");
 class MockEl {
   constructor(tag = "div") {
     this.tag = tag;
-    this.value = "";
+    this._value = "";
     this.files = [];
     this._textContent = "";
     this.hidden = false;
@@ -135,6 +136,8 @@ class MockEl {
     this.width = 160;
     this.height = 160;
   }
+  get value() { return this._value; }
+  set value(v) { this._value = String(v ?? ""); if (this._value === "") this.files = []; }
   get textContent() { return this._textContent; }
   set textContent(v) { this._textContent = String(v ?? ""); this.children = []; }
   addEventListener(name, fn) { this.handlers[name] = fn; }
@@ -1680,6 +1683,109 @@ workerInstance.onmessage({
 });
 assert.match(elMap.error.textContent, /unsupported dye claim/);
 assert.equal(elMap.dyeOut.hidden, true);
+
+// Section 5 -> Section 6 real KnitDoc + sealed drape receipt handoff & fail-closed guards.
+const beforeBadDyePattern = posted.length;
+elMap.dyeYarnRun.value = "0";
+elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeBadDyePattern, "yarn_run_id without knit pattern must refuse before worker");
+assert.match(elMap.error.textContent, /Yarn Run ID requires/);
+elMap.dyeYarnRun.value = "";
+elMap.dyeDrapeReceiptFile.files = [localFile('{"schema":"ftx-drape-uncertainty/1"}\n')];
+elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeBadDyePattern, "drape receipt without knit pattern must refuse before worker");
+assert.match(elMap.error.textContent, /Drape Receipt JSON requires/);
+elMap.dyeDrapeReceiptFile.files = [];
+
+// Re-run a clean Section 5 drape so latestDrapedKnit is populated, then hand off into Section 6.
+const drapedPatternText = '{"schema":"ftx-knit/1","name":"draped_panel","wearer_age_class":"adult"}\n';
+const drapedPatternSha = "9".repeat(64);
+elMap.drapePattern.files = [localFile(drapedPatternText)];
+elMap.drapeMaterial.files = [localFile('{"material":"knit"}\n')];
+elMap.drapeMeasurements.files = [localFile('{"schema":"fabric-measurements/1"}\n')];
+elMap.drapeModel.files = [localFile("ANNY")];
+elMap.drapeBodyFit.files = [];
+elMap.drapePatch.value = "";
+elMap.drapePatchRung1.value = "";
+await elMap.runDrape.handlers.click();
+const drapeForDyeReq = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: drapeForDyeReq.request,
+    result: {
+      ...drapeResult,
+      report: { settled: true, gating: [], pattern_sha256: drapedPatternSha, pattern_name: "draped_panel" },
+    },
+  },
+});
+assert.equal(elMap.useDrapedForDyeBtn.disabled, false);
+elMap.useDrapedForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.match(elMap.dyePatternHandoffText.textContent, /draped_panel/);
+assert.equal(elMap.dyeAgeClass.value, "adult", "Section 5 handoff must sync Section 6 wearer age class");
+assert.equal(elMap.dyeCourses.disabled, true, "real KnitDoc mode disables synthetic grid courses");
+assert.equal(elMap.dyeWales.disabled, true, "real KnitDoc mode disables synthetic grid wales");
+await elMap.runDye.handlers.click();
+const coupledDyeReq = posted.at(-1);
+assert.equal(coupledDyeReq.type, "dye");
+assert.equal(coupledDyeReq.payload.pattern_json, drapedPatternText);
+assert.equal(coupledDyeReq.payload.drape_receipt_json, drapeResult.receipt_json);
+// Stale WASM omitting knit_pattern_sha256 must refuse fail-closed.
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: coupledDyeReq.request,
+    result: {
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      grid: [4, 4], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false, physical_dyeing_validated: false, fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /ignored the supplied KnitDoc pattern/);
+assert.equal(elMap.dyeOut.hidden, true);
+// Valid coupled reply renders knit digest, mapped stitch count, and stretch bound.
+await elMap.runDye.handlers.click();
+const coupledDyeReq2 = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: coupledDyeReq2.request,
+    result: {
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      knit_pattern_sha256: drapedPatternSha,
+      mapped_stitches: 16,
+      aspect_ratio_stretch_bound: 1.18,
+      grid: [4, 4], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false, physical_dyeing_validated: false, fit_claimed: false,
+    },
+  },
+});
+assert.equal(elMap.dyeOut.hidden, false);
+assert.match(elMap.dyeMetrics.textContent, /knit=999999999999… \(16 st, stretch=1\.18×\)/);
+// Editing Section 5 inputs withdraws Section 5 handoff and dependent Section 6 output.
+elMap.drapeArm.value = "40";
+elMap.drapeArm.handlers.input();
+assert.equal(elMap.useDrapedForDyeBtn.disabled, true);
+assert.equal(elMap.dyePatternHandoff.hidden, true);
+assert.equal(elMap.dyeOut.hidden, true);
+assert.equal(elMap.dyeCourses.disabled, false);
+assert.equal(elMap.dyeWales.disabled, false);
+elMap.dyeAgeClass.value = "calibration_swatch_only";
 
 // Section 8: Anatomical ease shell extraction (Anny accepted body & explicit anatomy) + Section 4 handoff.
 const rawExtractedShell = '{"vertices_m":[[0,0,0.2],[0.1,0,0.2],[0,0.1,0.2],[0,0,0.8],[0.1,0,0.8],[0,0.1,0.8]],"triangles":[[0,1,3]],"boundary_rings":[{"name":"left_wrist","is_start":true,"vertices":[0,1,2],"perimeter_m":0.1600000000000001},{"name":"left_armhole","is_start":false,"vertices":[3,4,5],"perimeter_m":0.3200000000000001}],"source_body_sha256":"' + "7".repeat(64) + '"}';

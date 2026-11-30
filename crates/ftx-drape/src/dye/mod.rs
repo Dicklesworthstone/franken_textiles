@@ -15,11 +15,12 @@ pub mod transport;
 
 pub use inverse::{
     DriftParameters, DyeInverseConfig, DyeInverseResult, DyeObjectiveEval, DyeRegimeScore,
-    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchArcMapping,
-    coherent_open_loop_horizons, evaluate_dye_objective_and_grad,
-    evaluate_dye_objective_and_grad_with_transport, optimize_yarn_dye_program,
-    optimize_yarn_dye_program_with_context, optimize_yarn_dye_program_with_transport,
-    rank_five_regime_pareto,
+    DyeUncertaintyContext, KnitStitchMap, MappedKnitDyeRun, Stage1TransportModel, StitchArcMapping,
+    StitchMapBudget, coherent_open_loop_horizons, evaluate_dye_objective_and_grad,
+    evaluate_dye_objective_and_grad_with_transport, knit_doc_to_stitch_map,
+    optimize_yarn_dye_program, optimize_yarn_dye_program_with_context,
+    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, select_dye_yarn_run,
+    stretch_and_pore_from_drape_receipt,
 };
 pub use lifted_immersion::{
     IMMERSION_INVERSE_GOLDEN_FNV64, IMMERSION_INVERSE_GOLDEN_SHA256,

@@ -15,13 +15,17 @@ and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw 
 active handoff. These geometric offset shells do not establish cloth clearance, knitting
 qualification, or wearer fit.
 
-**Replayable dye artifacts & browser Regime II/III optimization.** `knit::dye_optimize_json` accepts
-optional `machine_json` (1..=4 primaries, replacing preset without fallback) and optional
-`knitout_text` + `knit_machine` (synthesizing the Regime III inline dancer-arm intake timeline via
-the shared native parser and VM), emits `fit_claimed: false` alongside
-`hardware_execution_authorized: false` and `physical_dyeing_validated: false`, and Section 6 offers
-one-click lossless handoff of exact Rust `program_json` and `uncertainty_receipt_json` (plus any
-custom machine JSON) into Section 7 verification. `knit::dye_export_json` verifies saved programs through the native
+**Replayable dye artifacts & browser KnitDoc / Regime II/III optimization.** `knit::dye_optimize_json` accepts
+optional `pattern_json` (`ftx-knit/1` document mapped through the shared `ftx-drape::dye::knit_doc_to_stitch_map`
+authority up to the 40x40 browser grid budget, enforcing `wearer_age_class` equality and single-run Regime III
+constraints), optional `yarn_run_id`, optional `drape_receipt_json` (sealed `ftx-drape-uncertainty/1` receipt or
+drape report verified against the pattern's SHA-256 to couple stretch and pore grin-through), optional
+`machine_json` (1..=4 primaries, replacing preset without fallback), and optional `knitout_text` + `knit_machine`
+(synthesizing the Regime III inline dancer-arm intake timeline via the shared native parser and VM). Section 5
+can hand its exact draped `pattern.knit.json` and sealed `knit_drape_receipt.json` into Section 6, and Section 6
+emits `fit_claimed: false` alongside `hardware_execution_authorized: false` and `physical_dyeing_validated: false`
+with one-click lossless handoff of exact Rust `program_json` and `uncertainty_receipt_json` (plus any custom machine
+JSON) into Section 7 verification. `knit::dye_export_json` verifies saved programs through the native
 dye exporter, including source/machine/qualification/receipt binding, wearer gates, hazards and
 independent CSV/G-code read-back. A supplied qualification requires an independently selected
 material identity. `knit::dye_swatch_json` exposes the same capped Exp-4 calibration kit as the CLI;

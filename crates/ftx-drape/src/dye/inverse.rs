@@ -12,7 +12,7 @@ use ftx_pattern::dye::{
     DyeingRegime, OpticalMeasurementBasis, Regime3IntakeTimeline, YarnDyeProgram,
     YarnDyeingQualification,
 };
-use ftx_pattern::knit::WearerAgeClass;
+use ftx_pattern::knit::{Bed, DrapeUncertaintyReceipt, KnitDoc, WearerAgeClass, YarnRun};
 use ftx_pattern::materials::Evidence;
 use serde::{Deserialize, Serialize};
 
@@ -111,6 +111,324 @@ impl KnitStitchMap {
             stitches,
         }
     }
+}
+
+/// Bounding grid budget enforced when converting a [`KnitDoc`] into a [`KnitStitchMap`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StitchMapBudget {
+    /// Maximum bounding wale span (`w_max - w_min + 1`).
+    pub max_wales: u32,
+    /// Maximum bounding course span (`c_max - c_min + 1`).
+    pub max_courses: u32,
+    /// Maximum bounding cells (`wales * courses`).
+    pub max_cells: u64,
+}
+
+impl StitchMapBudget {
+    /// Native CLI / export preview budget (2048 wales x 4096 courses, max 4,000,000 cells).
+    pub const CLI: Self = Self {
+        max_wales: 2_048,
+        max_courses: 4_096,
+        max_cells: 4_000_000,
+    };
+
+    /// Interactive browser optimizer budget (40 wales x 40 courses, max 1,600 cells).
+    pub const BROWSER: Self = Self {
+        max_wales: 40,
+        max_courses: 40,
+        max_cells: 1_600,
+    };
+}
+
+/// Result of projecting one contiguous [`YarnRun`] of a [`KnitDoc`] onto 1D yarn arc length and
+/// normalized 2D target raster coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MappedKnitDyeRun {
+    /// Ordered 1D-to-2D stitch immersion map for the selected yarn run.
+    pub stitch_map: KnitStitchMap,
+    /// Minimum wale index among selected stitches (offset for projecting onto `0..wales`).
+    pub w_min: i32,
+    /// Selected source yarn run metadata.
+    pub yarn_run: YarnRun,
+}
+
+/// Select the single contiguous [`YarnRun`] to plan yarn dyeing for.
+///
+/// # Errors
+/// [`RefusalCode::InvalidDocument`] if the requested run ID does not exist, no yarn runs are
+/// declared, or multiple yarn runs exist without an explicit `run_id`.
+pub fn select_dye_yarn_run(doc: &KnitDoc, run_id: Option<u32>) -> Result<&YarnRun, Refusal> {
+    if let Some(id) = run_id {
+        return doc
+            .yarn_runs
+            .iter()
+            .find(|run| run.run_id == id)
+            .ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!("knit document has no yarn run {id}"),
+                )
+            });
+    }
+    match doc.yarn_runs.as_slice() {
+        [run] => Ok(run),
+        [] => Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "dye planning requires an explicit source yarn run",
+        )),
+        _ => Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "this garment has multiple independent yarn paths; select one with an explicit yarn_run_id / --yarn-run",
+        )),
+    }
+}
+
+/// Project one contiguous yarn run of a validated [`KnitDoc`] into a [`KnitStitchMap`] using the
+/// document's explicit formation passes (or canonical flatbed/circular order when no passes exist).
+///
+/// # Errors
+/// Validation, [`RefusalCode::UnqualifiedProcess`] for plated/multi-carrier runs without explicit
+/// passes, [`RefusalCode::BudgetExceeded`] when dimensions exceed `budget`, or
+/// [`RefusalCode::NonFinite`] / [`RefusalCode::InvalidDocument`] on degenerate yarn lengths.
+pub fn knit_doc_to_stitch_map(
+    doc: &KnitDoc,
+    run_id: Option<u32>,
+    force_circular: bool,
+    pore_open_fraction: f64,
+    budget: StitchMapBudget,
+) -> Result<MappedKnitDyeRun, Refusal> {
+    doc.validate()?;
+    Refusal::finite("pore_open_fraction", pore_open_fraction)?;
+    if !(0.0..=0.95).contains(&pore_open_fraction) {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "pore_open_fraction must be within 0..=0.95",
+        ));
+    }
+    let run = select_dye_yarn_run(doc, run_id)?;
+    let selected: Vec<_> = doc
+        .stitches
+        .iter()
+        .filter(|node| {
+            (run.start_course..=run.end_course).contains(&node.course)
+                && node.carrier_ids.contains(&run.carrier_id)
+        })
+        .collect();
+    if selected.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "yarn run {} has no stitches for its declared carrier and course range",
+                run.run_id
+            ),
+        ));
+    }
+    for node in &selected {
+        if node.carrier_ids.len() != 1 || node.yarn_id != run.yarn_id {
+            return Err(Refusal::new(
+                RefusalCode::UnqualifiedProcess,
+                "dye planning requires one unplated yarn identity per selected run",
+            ));
+        }
+        if doc.yarn_runs.iter().any(|other| {
+            other.run_id != run.run_id
+                && other.carrier_id == run.carrier_id
+                && (other.start_course..=other.end_course).contains(&node.course)
+        }) {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "overlapping yarn runs assign the same carrier stitch to multiple paths",
+            ));
+        }
+    }
+    if doc.passes.is_empty()
+        && doc
+            .stitches
+            .iter()
+            .any(|node| node.carrier_ids.as_slice() != std::slice::from_ref(&run.carrier_id))
+    {
+        return Err(Refusal::new(
+            RefusalCode::UnqualifiedProcess,
+            "multi-carrier dye planning requires explicit knitting passes to preserve each yarn path",
+        )
+        .repair("retain the drafting program's complete passes or supply a separately scheduled panel"));
+    }
+    let mut c_min = u32::MAX;
+    let mut c_max = u32::MIN;
+    let mut w_min = i32::MAX;
+    let mut w_max = i32::MIN;
+    let mut front_cells = BTreeSet::new();
+    for st in &selected {
+        c_min = c_min.min(st.course);
+        c_max = c_max.max(st.course);
+        w_min = w_min.min(st.wale);
+        w_max = w_max.max(st.wale);
+        if matches!(st.bed, Bed::Front | Bed::FrontSlider) {
+            front_cells.insert((st.course, st.wale));
+        }
+    }
+    let has_tubular_overlap = selected.iter().any(|st| {
+        matches!(st.bed, Bed::Back | Bed::BackSlider) && front_cells.contains(&(st.course, st.wale))
+    });
+    let courses = c_max.saturating_sub(c_min).saturating_add(1);
+    let wales_i64 = i64::from(w_max) - i64::from(w_min) + 1;
+    if wales_i64 <= 0
+        || wales_i64 > i64::from(budget.max_wales)
+        || courses > budget.max_courses
+        || (wales_i64 as u64).saturating_mul(u64::from(courses)) > budget.max_cells
+    {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            format!(
+                "knit dye stitch map {wales_i64} wales x {courses} courses exceeds budget (max {} wales, {} courses, {} cells)",
+                budget.max_wales, budget.max_courses, budget.max_cells
+            ),
+        ));
+    }
+    let wales = wales_i64 as u32;
+    // Interleaved flat rib is not a tube. Explicit passes remain the authority for
+    // formation order, including half-gauge rib, held shoulders and short rows.
+    // Drafters built on `HalfGaugeRounds` keep their logical front/back sides on
+    // disjoint even/odd wales (whether ribbed or plain). Their declared pathway,
+    // half-gauge layout, and explicit passes establish circular topology; multiple
+    // passes alone do not identify a tube.
+    let declared_half_gauge_tube = !doc.passes.is_empty()
+        && matches!(
+            (
+                doc.metadata.get("pathway").map(String::as_str),
+                doc.metadata.get("tube_structure").map(String::as_str),
+            ),
+            (
+                Some("top_down_shaped_torso_tube" | "body_sized_tubular_beanie"),
+                Some("half_gauge_1x1_rib"),
+            ) | (
+                Some("bottom_up_three_tube_raglan" | "bottom_up_two_leg_trousers"),
+                Some("interleaved_half_gauge"),
+            )
+        );
+    let is_circular = force_circular || has_tubular_overlap || declared_half_gauge_tube;
+    let default_loop_m = (2.6 * doc.gauge.blocked_wale_pitch_mm()) * 0.001;
+    let mut ordered = selected;
+    if doc.passes.is_empty() {
+        let course_order: BTreeMap<_, _> = doc
+            .stitches
+            .iter()
+            .map(|node| node.course)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .enumerate()
+            .map(|(index, course)| (course, index))
+            .collect();
+        ordered.sort_by_key(|node| {
+            let is_back = matches!(node.bed, Bed::Back | Bed::BackSlider);
+            let reverse = if is_circular {
+                is_back
+            } else {
+                course_order.get(&node.course).copied().unwrap_or(0) % 2 == 1
+            };
+            let wale = if reverse {
+                -i64::from(node.wale)
+            } else {
+                i64::from(node.wale)
+            };
+            let bed_pass = if is_circular { u8::from(is_back) } else { 0 };
+            (node.course, bed_pass, wale, is_back, node.id)
+        });
+    } else {
+        let execution_order: BTreeMap<_, _> = doc
+            .passes
+            .iter()
+            .flat_map(|pass| &pass.stitch_ids)
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        for node in &ordered {
+            if !execution_order.contains_key(&node.id) {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!(
+                        "stitch {} is missing from explicit knitting passes required for dye mapping",
+                        node.id
+                    ),
+                ));
+            }
+        }
+        ordered.sort_by_key(|node| execution_order[&node.id]);
+    }
+    let mut stitches = Vec::with_capacity(ordered.len());
+    let mut arc = 0.0_f64;
+    for node in ordered {
+        let length = node.yarn_length_mm.map_or(default_loop_m, |mm| mm * 0.001);
+        if !length.is_finite() || length <= 0.0 {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!(
+                    "stitch {} needs a positive finite yarn length for dye mapping",
+                    node.id
+                ),
+            ));
+        }
+        let start = arc;
+        arc += length;
+        let wale_offset = (i64::from(node.wale) - i64::from(w_min)) as f64;
+        stitches.push(StitchArcMapping {
+            course: node.course - c_min,
+            wale: node.wale,
+            s_start_m: start,
+            s_end_m: arc,
+            target_u: (wale_offset + 0.5) / f64::from(wales),
+            target_v: 1.0 - (f64::from(node.course - c_min) + 0.5) / f64::from(courses),
+            pore_open_fraction,
+        });
+    }
+    Refusal::finite("selected run mapped yarn length", arc)?;
+    Ok(MappedKnitDyeRun {
+        stitch_map: KnitStitchMap {
+            run_id: run.run_id,
+            is_circular,
+            courses,
+            stitches_per_course: wales,
+            total_yarn_length_m: arc,
+            stitches,
+        },
+        w_min,
+        yarn_run: run.clone(),
+    })
+}
+
+/// Verify a sealed [`DrapeUncertaintyReceipt`] (and optional `expected_pattern_sha256` binding)
+/// and derive `(aspect_ratio_stretch_bound, pore_open_fraction)` for stretch-coupled dye planning.
+///
+/// # Errors
+/// [`RefusalCode::VerificationMismatch`] if the seal fails or pattern SHA-256 disagrees, or
+/// [`RefusalCode::NonFinite`] / [`RefusalCode::OutOfRange`] on malformed strain ratio.
+pub fn stretch_and_pore_from_drape_receipt(
+    receipt: &DrapeUncertaintyReceipt,
+    expected_pattern_sha256: Option<&str>,
+) -> Result<(f64, f64), Refusal> {
+    receipt.verify_seal()?;
+    if let Some(expected) = expected_pattern_sha256
+        && receipt.pattern_sha256 != expected
+    {
+        return Err(Refusal::new(
+            RefusalCode::VerificationMismatch,
+            format!(
+                "drape uncertainty receipt pattern_sha256 '{}' does not match supplied knit pattern '{expected}'",
+                receipt.pattern_sha256
+            ),
+        )
+        .repair("pass the drape_uncertainty_receipt.json generated from this exact knit pattern"));
+    }
+    Refusal::finite("drape receipt max_strain_ratio", receipt.max_strain_ratio)?;
+    if receipt.max_strain_ratio <= 0.0 {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "drape uncertainty receipt max_strain_ratio must be positive",
+        ));
+    }
+    let stretch = receipt.max_strain_ratio.max(1.0);
+    let pore = (0.05 + 0.35 * (stretch - 1.0)).clamp(0.0, 0.95);
+    Ok((stretch, pore))
 }
 
 /// Stochastic yarn-intake drift model measured from `Exp-3` calibration swatch.

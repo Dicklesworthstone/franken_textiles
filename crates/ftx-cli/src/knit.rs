@@ -12,7 +12,6 @@
 mod body_draft;
 mod shape;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::knit_shell::{
@@ -26,8 +25,11 @@ use ftx_core::{Refusal, RefusalCode, TargetRaster};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::dye::{
     CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel,
-    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchArcMapping,
-    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
+    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchMapBudget,
+    knit_doc_to_stitch_map as shared_knit_doc_to_stitch_map,
+    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto,
+    select_dye_yarn_run as shared_select_dye_yarn_run, srgb_u8_to_xyz_d65,
+    stretch_and_pore_from_drape_receipt,
 };
 use ftx_drape::knit::{
     KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
@@ -45,7 +47,7 @@ use ftx_pattern::dye::{
     YarnDyeingQualification,
 };
 use ftx_pattern::knit::{
-    AutoKnitConfig, Bed, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps,
+    AutoKnitConfig, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps,
     DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSafetyContext, KnitSwatchQualification,
     MachineBackendKind, MachineProfile, ParametricPanelSpec, RaglanPulloverSpec,
     SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings, compile_knit_doc,
@@ -2227,42 +2229,61 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
     Ok((result, 0, text))
 }
 
-fn validate_dye_qualification_for_machine(
+fn validate_dye_qualification_for_plan(
     qual: &YarnDyeingQualification,
     machine: &DyeMachineProfile,
+    wearer_age_class: WearerAgeClass,
+    expected_material_sha256: Option<&str>,
 ) -> Result<(), Refusal> {
     let expected_machine_sha256 = machine.canonical_sha256()?;
-    if qual.dye_machine_sha256 != expected_machine_sha256 {
+    let expected_material = expected_material_sha256.unwrap_or(&qual.material_sha256);
+    qual.validate_for_wearer(
+        wearer_age_class,
+        expected_material,
+        &expected_machine_sha256,
+    )
+}
+
+fn validate_dye_regime_preconditions(
+    args: &Args,
+    regime: DyeingRegime,
+    machine: &DyeMachineProfile,
+) -> Result<(), Refusal> {
+    if regime == DyeingRegime::Regime2FiducialSynced && !machine.has_optical_fiducial_sensor {
         return Err(Refusal::new(
-            RefusalCode::VerificationMismatch,
-            format!(
-                "dyeing qualification dye_machine_sha256 '{}' does not match selected machine '{}' ({expected_machine_sha256})",
-                qual.dye_machine_sha256, machine.id
-            ),
+            RefusalCode::MachineStateInfeasible,
+            "Regime II fiducial-synced dyeing refused: machine profile lacks optical fiducial sensor",
         )
-        .repair("select the machine matching --qual or supply a qualification for the chosen machine"));
-    }
-    for (k, v) in [
-        ("wick_dispersion_mm", qual.wick_dispersion_mm),
-        ("shrinkage_axial_pct", qual.shrinkage_axial_pct),
-        (
-            "wet_tenacity_retention_ratio",
-            qual.wet_tenacity_retention_ratio,
-        ),
-        ("yarn_breaking_force_n", qual.yarn_breaking_force_n),
-    ] {
-        Refusal::finite(k, v)?;
-    }
-    if qual.wick_dispersion_mm < 0.0
-        || !(-25.0..=50.0).contains(&qual.shrinkage_axial_pct)
-        || qual.wet_tenacity_retention_ratio <= 0.0
-        || qual.wet_tenacity_retention_ratio > 1.5
-        || qual.yarn_breaking_force_n <= 0.0
-    {
-        return Err(Refusal::new(
-            RefusalCode::OutOfRange,
-            "dyeing qualification has out-of-range wick dispersion, axial shrinkage (-25..=50%), wet tenacity retention, or breaking force",
+        .repair(
+            "supply a --machine-json profile with has_optical_fiducial_sensor: true or switch regimes",
         ));
+    }
+    if args.options.contains_key("knitout") {
+        if regime != DyeingRegime::Regime3InlineDancer {
+            return Err(bad_input(
+                "--knitout is only valid with --regime inline (Regime III dancer-arm intake synthesis)",
+            ));
+        }
+    } else {
+        if args.options.contains_key("knit-machine") {
+            return Err(bad_input("--knit-machine requires --knitout PROGRAM.k"));
+        }
+        if regime == DyeingRegime::Regime3InlineDancer {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "Regime III inline dancer dyeing requires --knitout PROGRAM.k to synthesize the downstream knitting intake timeline",
+            )
+            .repair(
+                "compile the knit pattern to Knitout v2 (`ftx knit swatch` or `ftx knit export`) and pass --knitout PROGRAM.k [--knit-machine ID]",
+            ));
+        }
+    }
+    if regime == DyeingRegime::Regime3InlineDancer && machine.accumulator.is_none() {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "Regime III inline dyeing refused: machine profile lacks dancer-arm accumulator",
+        )
+        .repair("supply a --machine-json profile with a dancer-arm accumulator or choose an offline regime"));
     }
     Ok(())
 }
@@ -2469,22 +2490,7 @@ fn select_dye_yarn_run(
     doc: &KnitDoc,
     run_id: Option<u32>,
 ) -> Result<&ftx_pattern::knit::YarnRun, Refusal> {
-    if let Some(id) = run_id {
-        return doc
-            .yarn_runs
-            .iter()
-            .find(|run| run.run_id == id)
-            .ok_or_else(|| bad_input(format!("knit document has no yarn run {id}")));
-    }
-    match doc.yarn_runs.as_slice() {
-        [run] => Ok(run),
-        [] => Err(bad_input(
-            "dye planning requires an explicit source yarn run",
-        )),
-        _ => Err(bad_input(
-            "this garment has multiple independent yarn paths; select one with --yarn-run ID",
-        )),
-    }
+    shared_select_dye_yarn_run(doc, run_id)
 }
 
 fn knit_doc_to_stitch_map(
@@ -2493,180 +2499,14 @@ fn knit_doc_to_stitch_map(
     force_circular: bool,
     pore_open_fraction: f64,
 ) -> Result<(KnitStitchMap, i32), Refusal> {
-    doc.validate()?;
-    Refusal::finite("pore_open_fraction", pore_open_fraction)?;
-    if !(0.0..=0.95).contains(&pore_open_fraction) {
-        return Err(bad_input("pore_open_fraction must be within 0..=0.95"));
-    }
-    let run = select_dye_yarn_run(doc, run_id)?;
-    let selected: Vec<_> = doc
-        .stitches
-        .iter()
-        .filter(|node| {
-            (run.start_course..=run.end_course).contains(&node.course)
-                && node.carrier_ids.contains(&run.carrier_id)
-        })
-        .collect();
-    if selected.is_empty() {
-        return Err(bad_input(format!(
-            "yarn run {} has no stitches for its declared carrier and course range",
-            run.run_id
-        )));
-    }
-    for node in &selected {
-        if node.carrier_ids.len() != 1 || node.yarn_id != run.yarn_id {
-            return Err(Refusal::new(
-                RefusalCode::UnqualifiedProcess,
-                "dye planning requires one unplated yarn identity per selected run",
-            ));
-        }
-        if doc.yarn_runs.iter().any(|other| {
-            other.run_id != run.run_id
-                && other.carrier_id == run.carrier_id
-                && (other.start_course..=other.end_course).contains(&node.course)
-        }) {
-            return Err(bad_input(
-                "overlapping yarn runs assign the same carrier stitch to multiple paths",
-            ));
-        }
-    }
-    if doc.passes.is_empty()
-        && doc
-            .stitches
-            .iter()
-            .any(|node| node.carrier_ids.as_slice() != std::slice::from_ref(&run.carrier_id))
-    {
-        return Err(Refusal::new(
-            RefusalCode::UnqualifiedProcess,
-            "multi-carrier dye planning requires explicit knitting passes to preserve each yarn path",
-        )
-        .repair("retain the drafting program's complete passes or supply a separately scheduled panel"));
-    }
-    let mut c_min = u32::MAX;
-    let mut c_max = u32::MIN;
-    let mut w_min = i32::MAX;
-    let mut w_max = i32::MIN;
-    let mut front_cells = std::collections::BTreeSet::new();
-    for st in &selected {
-        c_min = c_min.min(st.course);
-        c_max = c_max.max(st.course);
-        w_min = w_min.min(st.wale);
-        w_max = w_max.max(st.wale);
-        if matches!(st.bed, Bed::Front | Bed::FrontSlider) {
-            front_cells.insert((st.course, st.wale));
-        }
-    }
-    let has_tubular_overlap = selected.iter().any(|st| {
-        matches!(st.bed, Bed::Back | Bed::BackSlider) && front_cells.contains(&(st.course, st.wale))
-    });
-    let courses = c_max.saturating_sub(c_min).saturating_add(1);
-    let wales_i64 = i64::from(w_max) - i64::from(w_min) + 1;
-    if wales_i64 <= 0
-        || wales_i64 > 2_048
-        || courses > 4_096
-        || (wales_i64 as u64).saturating_mul(u64::from(courses)) > 4_000_000
-    {
-        return Err(Refusal::new(
-            RefusalCode::BudgetExceeded,
-            format!(
-                "knit dye stitch map {wales_i64} wales x {courses} courses exceeds export preview budget (max 2048 wales, 4096 courses, 4000000 cells)"
-            ),
-        ));
-    }
-    let wales = wales_i64 as u32;
-    // Interleaved flat rib is not a tube. Explicit passes remain the authority for
-    // formation order, including half-gauge rib, held shoulders and short rows.
-    // Drafters built on `HalfGaugeRounds` keep their logical front/back sides on
-    // disjoint even/odd wales (whether ribbed or plain). Their declared pathway,
-    // half-gauge layout, and explicit passes establish circular topology; multiple
-    // passes alone do not identify a tube.
-    let declared_half_gauge_tube = !doc.passes.is_empty()
-        && matches!(
-            (
-                doc.metadata.get("pathway").map(String::as_str),
-                doc.metadata.get("tube_structure").map(String::as_str),
-            ),
-            (
-                Some("top_down_shaped_torso_tube" | "body_sized_tubular_beanie"),
-                Some("half_gauge_1x1_rib"),
-            ) | (
-                Some("bottom_up_three_tube_raglan" | "bottom_up_two_leg_trousers"),
-                Some("interleaved_half_gauge"),
-            )
-        );
-    let is_circular = force_circular || has_tubular_overlap || declared_half_gauge_tube;
-    let default_loop_m = (2.6 * doc.gauge.blocked_wale_pitch_mm()) * 0.001;
-    let mut ordered = selected;
-    if doc.passes.is_empty() {
-        let course_order: BTreeMap<_, _> = doc
-            .stitches
-            .iter()
-            .map(|node| node.course)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .enumerate()
-            .map(|(index, course)| (course, index))
-            .collect();
-        ordered.sort_by_key(|node| {
-            let is_back = matches!(node.bed, Bed::Back | Bed::BackSlider);
-            let reverse = if is_circular {
-                is_back
-            } else {
-                course_order[&node.course] % 2 == 1
-            };
-            let wale = if reverse {
-                -i64::from(node.wale)
-            } else {
-                i64::from(node.wale)
-            };
-            let bed_pass = if is_circular { u8::from(is_back) } else { 0 };
-            (node.course, bed_pass, wale, is_back, node.id)
-        });
-    } else {
-        let execution_order: BTreeMap<_, _> = doc
-            .passes
-            .iter()
-            .flat_map(|pass| &pass.stitch_ids)
-            .enumerate()
-            .map(|(index, &id)| (id, index))
-            .collect();
-        ordered.sort_by_key(|node| execution_order[&node.id]);
-    }
-    let mut stitches = Vec::with_capacity(ordered.len());
-    let mut arc = 0.0_f64;
-    for node in ordered {
-        let length = node.yarn_length_mm.map_or(default_loop_m, |mm| mm * 0.001);
-        if length <= 0.0 {
-            return Err(bad_input(format!(
-                "stitch {} needs a positive yarn length for dye mapping",
-                node.id
-            )));
-        }
-        let start = arc;
-        arc += length;
-        let wale_offset = (i64::from(node.wale) - i64::from(w_min)) as f64;
-        stitches.push(StitchArcMapping {
-            course: node.course - c_min,
-            wale: node.wale,
-            s_start_m: start,
-            s_end_m: arc,
-            target_u: (wale_offset + 0.5) / f64::from(wales),
-            target_v: 1.0 - (f64::from(node.course - c_min) + 0.5) / f64::from(courses),
-            pore_open_fraction,
-        });
-    }
-    Refusal::finite("selected run mapped yarn length", arc)?;
-    Ok((
-        KnitStitchMap {
-            run_id: run.run_id,
-            is_circular,
-            courses,
-            stitches_per_course: wales,
-            total_yarn_length_m: arc,
-            stitches,
-        },
-        w_min,
-    ))
+    let mapped = shared_knit_doc_to_stitch_map(
+        doc,
+        run_id,
+        force_circular,
+        pore_open_fraction,
+        StitchMapBudget::CLI,
+    )?;
+    Ok((mapped.stitch_map, mapped.w_min))
 }
 
 fn render_dye_preview_png(
@@ -2698,22 +2538,7 @@ fn parse_drape_dye_context(
     let val: Value = serde_json::from_str(&txt)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let verify_receipt = |receipt: &DrapeUncertaintyReceipt| -> Result<(f64, f64), Refusal> {
-        receipt.verify_seal()?;
-        if let Some(expected) = expected_pattern_sha256
-            && receipt.pattern_sha256 != expected
-        {
-            return Err(Refusal::new(
-                RefusalCode::VerificationMismatch,
-                format!(
-                    "drape uncertainty receipt pattern_sha256 '{}' does not match supplied knit pattern '{expected}'",
-                    receipt.pattern_sha256
-                ),
-            )
-            .repair("pass the drape_uncertainty_receipt.json generated from this exact knit pattern"));
-        }
-        let stretch = receipt.max_strain_ratio.max(1.0);
-        let pore = (0.05 + 0.35 * (stretch - 1.0)).clamp(0.0, 0.95);
-        Ok((stretch, pore))
+        stretch_and_pore_from_drape_receipt(receipt, expected_pattern_sha256)
     };
     if val.get("schema").and_then(Value::as_str)
         == Some(ftx_pattern::knit::DRAPE_UNCERTAINTY_SCHEMA)
@@ -2853,6 +2678,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "image",
             "qual",
             "dye-qual",
+            "material-sha256",
             "courses",
             "wales",
             "circular",
@@ -2869,7 +2695,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?;
     if args.positional.len() != 2 && args.positional.len() != 3 {
         return Err(bad_input(
-            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json] [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]]",
+            "usage: ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json [--material-sha256 SHA256]] [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]]",
         ));
     }
     let transport_model = parse_dye_transport_model(args)?;
@@ -2879,6 +2705,63 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .ok_or_else(|| bad_input("`ftx dye plan` requires --out NEW_DIR"))?,
     );
     preflight_new_output(&out_dir, "dye plan")?;
+    let has_knit_doc = args.positional.get(2).is_some();
+    if has_knit_doc && (args.options.contains_key("courses") || args.options.contains_key("wales"))
+    {
+        return Err(bad_input(
+            "--courses and --wales apply only to synthetic grids without a PATTERN.knit.json document",
+        ));
+    }
+    let yarn_run_id = args
+        .options
+        .get("yarn-run")
+        .map(|value| {
+            value
+                .parse::<u32>()
+                .map_err(|_| bad_input("--yarn-run must be an unsigned run identifier"))
+        })
+        .transpose()?;
+    if yarn_run_id.is_some() && !has_knit_doc {
+        return Err(bad_input("--yarn-run requires a source knit document"));
+    }
+    let expected_material_sha256 = expected_knit_material(args)?;
+    if expected_material_sha256.is_some()
+        && !args.options.contains_key("qual")
+        && !args.options.contains_key("dye-qual")
+    {
+        return Err(bad_input(
+            "--material-sha256 requires --qual or --dye-qual to verify against",
+        ));
+    }
+    let machine = resolve_dye_machine(args)?;
+    let optics = synthetic_optics_for_machine(&machine)?;
+    let regime = parse_regime(
+        args.options
+            .get("regime")
+            .map(String::as_str)
+            .unwrap_or("stripes"),
+    )?;
+    validate_dye_regime_preconditions(args, regime, &machine)?;
+    let synthetic_grid = if has_knit_doc {
+        None
+    } else {
+        let courses = opt_u32(args, "courses", 12)?;
+        let wales = opt_u32(args, "wales", 12)?;
+        if !(2..=256).contains(&courses) || !(2..=256).contains(&wales) {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!(
+                    "dye grid {courses}x{wales} must be within 2..=256 courses and 2..=256 wales"
+                ),
+            ));
+        }
+        Some((courses, wales))
+    };
+    let explicit_age = args
+        .options
+        .get("age-class")
+        .map(|raw| parse_age_class(raw))
+        .transpose()?;
     let knit_doc: Option<KnitDoc> = match args.positional.get(2) {
         Some(path) => {
             let txt = read_utf8(Path::new(path), "knit pattern document")?;
@@ -2889,18 +2772,6 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
         None => None,
     };
-    let yarn_run_id = args
-        .options
-        .get("yarn-run")
-        .map(|value| {
-            value
-                .parse::<u32>()
-                .map_err(|_| bad_input("--yarn-run must be an unsigned run identifier"))
-        })
-        .transpose()?;
-    if yarn_run_id.is_some() && knit_doc.is_none() {
-        return Err(bad_input("--yarn-run requires a source knit document"));
-    }
     let source_run = knit_doc
         .as_ref()
         .map(|doc| select_dye_yarn_run(doc, yarn_run_id))
@@ -2913,12 +2784,8 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "--yarn disagrees with the selected source yarn run",
         ));
     }
-
-    let machine = resolve_dye_machine(args)?;
-    let optics = synthetic_optics_for_machine(&machine)?;
-    let wearer_age_class = match (args.options.get("age-class"), &knit_doc) {
-        (Some(raw), Some(doc)) => {
-            let parsed = parse_age_class(raw)?;
+    let wearer_age_class = match (explicit_age, &knit_doc) {
+        (Some(parsed), Some(doc)) => {
             if parsed != doc.wearer_age_class {
                 return Err(Refusal::new(
                     RefusalCode::VerificationMismatch,
@@ -2931,16 +2798,10 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             }
             parsed
         }
-        (Some(raw), None) => parse_age_class(raw)?,
+        (Some(parsed), None) => parsed,
         (None, Some(doc)) => doc.wearer_age_class,
         (None, None) => WearerAgeClass::CalibrationSwatchOnly,
     };
-    let regime = parse_regime(
-        args.options
-            .get("regime")
-            .map(String::as_str)
-            .unwrap_or("stripes"),
-    )?;
     if regime == DyeingRegime::Regime3InlineDancer
         && knit_doc
             .as_ref()
@@ -2953,7 +2814,12 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
     let qual = read_dye_qualification_opt(args)?;
     if let Some(q) = &qual {
-        validate_dye_qualification_for_machine(q, &machine)?;
+        validate_dye_qualification_for_plan(
+            q,
+            &machine,
+            wearer_age_class,
+            expected_material_sha256,
+        )?;
     }
     let knit_pattern_sha256 = knit_doc
         .as_ref()
@@ -3017,16 +2883,8 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
             pore_open_fraction,
         )?
     } else {
-        let courses = opt_u32(args, "courses", 12)?;
-        let wales = opt_u32(args, "wales", 12)?;
-        if !(2..=256).contains(&courses) || !(2..=256).contains(&wales) {
-            return Err(Refusal::new(
-                RefusalCode::BudgetExceeded,
-                format!(
-                    "dye grid {courses}x{wales} must be within 2..=256 courses and 2..=256 wales"
-                ),
-            ));
-        }
+        let (courses, wales) =
+            synthetic_grid.expect("synthetic grid validated when knit_doc is None");
         (
             KnitStitchMap::regular_grid(
                 0,
@@ -3211,13 +3069,14 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "yarn",
             "qual",
             "dye-qual",
+            "material-sha256",
             "out",
         ],
     )?;
     no_extra_positional(
         args,
         2,
-        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--age-class CLASS] [--regime R] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json]",
+        "ftx dye optimize --out NEW_DIR [--applicator dip|piezo] [--machine ID | --machine-json PROFILE.json] [--age-class CLASS] [--regime R] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--courses N] [--wales N] [--image PATH] [--qual Q.json [--material-sha256 SHA256]]",
     )?;
     let transport_model = parse_dye_transport_model(args)?;
     let out_dir = PathBuf::from(
@@ -3226,6 +3085,15 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .ok_or_else(|| bad_input("`ftx dye optimize` requires --out NEW_DIR"))?,
     );
     preflight_new_output(&out_dir, "dye optimize")?;
+    let expected_material_sha256 = expected_knit_material(args)?;
+    if expected_material_sha256.is_some()
+        && !args.options.contains_key("qual")
+        && !args.options.contains_key("dye-qual")
+    {
+        return Err(bad_input(
+            "--material-sha256 requires --qual or --dye-qual to verify against",
+        ));
+    }
     let machine = resolve_dye_machine(args)?;
     let optics = synthetic_optics_for_machine(&machine)?;
     let age_str = args
@@ -3240,6 +3108,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .map(String::as_str)
             .unwrap_or("stripes"),
     )?;
+    validate_dye_regime_preconditions(args, regime, &machine)?;
     let courses = opt_u32(args, "courses", 12)?;
     let wales = opt_u32(args, "wales", 12)?;
     if !(2..=256).contains(&courses) || !(2..=256).contains(&wales) {
@@ -3255,7 +3124,12 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
     };
     let qual = read_dye_qualification_opt(args)?;
     if let Some(q) = &qual {
-        validate_dye_qualification_for_machine(q, &machine)?;
+        validate_dye_qualification_for_plan(
+            q,
+            &machine,
+            wearer_age_class,
+            expected_material_sha256,
+        )?;
     }
     let wick_mm = match args.options.get("wick-mm") {
         Some(_) => opt_f64(args, "wick-mm", 1.5)?,
@@ -3390,7 +3264,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 &opt.program,
                 &machine,
                 qual.as_ref(),
-                None,
+                expected_material_sha256,
                 Some(&opt.uncertainty_receipt),
             )?)
         } else {
@@ -3475,13 +3349,21 @@ fn cmd_dye_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if let Some(out) = args.options.get("out") {
         preflight_new_output(Path::new(out), "dye verify")?;
     }
+    let expected_material_sha256 = expected_knit_material(args)?;
+    if expected_material_sha256.is_some()
+        && !args.options.contains_key("qual")
+        && !args.options.contains_key("dye-qual")
+    {
+        return Err(bad_input(
+            "--material-sha256 requires --qual or --dye-qual to verify against",
+        ));
+    }
     let prog_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&prog_path, "dye program document")?;
     let prog: YarnDyeProgram = serde_json::from_str(&txt)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let machine = resolve_dye_machine(args)?;
     let qual = read_dye_qualification_opt(args)?;
-    let expected_material_sha256 = expected_knit_material(args)?;
     let receipt: Option<DyePlanUncertaintyReceipt> =
         read_optional_knit_json(args, "receipt", "dye plan uncertainty receipt")?;
     let bundle = verify_and_export_dye_program_with_receipt(
@@ -3547,13 +3429,21 @@ fn cmd_dye_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .ok_or_else(|| bad_input("`ftx dye export` requires --out NEW_DIR"))?,
     );
     preflight_new_output(&out_dir, "dye export")?;
+    let expected_material_sha256 = expected_knit_material(args)?;
+    if expected_material_sha256.is_some()
+        && !args.options.contains_key("qual")
+        && !args.options.contains_key("dye-qual")
+    {
+        return Err(bad_input(
+            "--material-sha256 requires --qual or --dye-qual to verify against",
+        ));
+    }
     let prog_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&prog_path, "dye program document")?;
     let prog: YarnDyeProgram = serde_json::from_str(&txt)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let machine = resolve_dye_machine(args)?;
     let qual = read_dye_qualification_opt(args)?;
-    let expected_material_sha256 = expected_knit_material(args)?;
     let receipt: Option<DyePlanUncertaintyReceipt> =
         read_optional_knit_json(args, "receipt", "dye plan uncertainty receipt")?;
     let bundle = verify_and_export_dye_program_with_receipt(
@@ -3599,6 +3489,8 @@ fn cmd_dye_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::parse;
     use ftx_pattern::materials::Evidence;
@@ -6110,6 +6002,238 @@ mod tests {
                 err.message.contains("already exists"),
                 "case {argv:?}: {}",
                 err.message
+            );
+        }
+    }
+
+    #[test]
+    fn dye_cli_enforces_wearer_fastness_material_binding_and_fail_fast_regime_guards() {
+        let root = fresh_dir("dye-fail-fast");
+        let missing_img = root.join("missing_target.png");
+        let missing_pat = root.join("missing_pattern.knit.json");
+        let missing_k = root.join("missing.k");
+        let piezo = DyeMachineProfile::benchtop_piezo_cmyk();
+        let mat_sha = "c".repeat(64);
+        let mut qual = YarnDyeingQualification {
+            id: "dq-infant-check".to_string(),
+            material_sha256: mat_sha.clone(),
+            dye_machine_sha256: piezo.canonical_sha256().unwrap(),
+            yarn_lot_id: "lot-1".to_string(),
+            dye_lot_id: "dye-1".to_string(),
+            wick_dispersion_mm: 1.5,
+            shrinkage_axial_pct: 2.0,
+            wet_tenacity_retention_ratio: 0.9,
+            yarn_breaking_force_n: 8.5,
+            yarn_tg_c: None,
+            optical_measurement_basis:
+                ftx_pattern::dye::OpticalMeasurementBasis::SpectrophotometerD65_10Deg,
+            washing_off_validated: true,
+            iso_105_c06_grade: Some(4.5),
+            iso_105_x12_wet_rub_grade: Some(4.5),
+            saliva_fastness_validated: false,
+            evidence: Evidence::Measured,
+            source: ftx_pattern::materials::Source {
+                reference: "local:cli_infant_test".to_string(),
+                accessed_on: "2026-11-29".to_string(),
+                note: "synthetic test fixture".to_string(),
+            },
+            method: "steam fix + wash".to_string(),
+            conditioning: std::collections::BTreeMap::new(),
+            allow_estimates: false,
+        };
+        let no_saliva_path = root.join("no_saliva_qual.json");
+        std::fs::write(&no_saliva_path, serde_json::to_vec_pretty(&qual).unwrap()).unwrap();
+
+        // 1. Infant `dye plan` and `dye optimize` must fail fast on missing saliva fastness
+        //    before reading `--image` and without creating `--out`.
+        for sub in ["plan", "optimize"] {
+            let out = root.join(format!("infant_no_saliva_{sub}"));
+            let args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--age-class",
+                    "infant",
+                    "--qual",
+                    no_saliva_path.to_str().unwrap(),
+                    "--image",
+                    missing_img.to_str().unwrap(),
+                    "--out",
+                    out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_dye(&args).unwrap_err();
+            assert_eq!(err.code, RefusalCode::MaterialProcessHazard, "sub={sub}");
+            assert!(!out.exists());
+        }
+
+        // 2. `--material-sha256` requires `--qual`/`--dye-qual` (never silently ignored) and
+        //    mismatched digests refuse fail-fast before reading `--image`.
+        qual.saliva_fastness_validated = true;
+        let valid_qual_path = root.join("valid_qual.json");
+        std::fs::write(&valid_qual_path, serde_json::to_vec_pretty(&qual).unwrap()).unwrap();
+        let wrong_sha = "d".repeat(64);
+        for sub in ["plan", "optimize"] {
+            let orphan_out = root.join(format!("orphan_sha_{sub}"));
+            let orphan_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--material-sha256",
+                    &mat_sha,
+                    "--out",
+                    orphan_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&orphan_args).unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+
+            let mismatch_out = root.join(format!("mismatch_sha_{sub}"));
+            let mismatch_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--age-class",
+                    "infant",
+                    "--qual",
+                    valid_qual_path.to_str().unwrap(),
+                    "--material-sha256",
+                    &wrong_sha,
+                    "--image",
+                    missing_img.to_str().unwrap(),
+                    "--out",
+                    mismatch_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&mismatch_args).unwrap_err().code,
+                RefusalCode::VerificationMismatch
+            );
+            assert!(!mismatch_out.exists());
+        }
+        for sub in ["verify", "export"] {
+            let mut argv = vec![
+                "dye",
+                sub,
+                missing_pat.to_str().unwrap(),
+                "--material-sha256",
+                &mat_sha,
+            ];
+            let orphan_out = root.join(format!("orphan_sha_{sub}"));
+            if sub == "export" {
+                argv.push("--out");
+                argv.push(orphan_out.to_str().unwrap());
+            }
+            let args = parse(&argv.into_iter().map(String::from).collect::<Vec<_>>()).unwrap();
+            assert_eq!(
+                cmd_dye(&args).unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+        }
+
+        // 3. Matching `--qual` + `--material-sha256` succeeds on `dye optimize --age-class infant`.
+        let ok_infant_out = root.join("ok_infant_opt");
+        let ok_infant_args = parse(
+            &[
+                "dye",
+                "optimize",
+                "--age-class",
+                "infant",
+                "--qual",
+                valid_qual_path.to_str().unwrap(),
+                "--material-sha256",
+                &mat_sha,
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--max-iters",
+                "2",
+                "--out",
+                ok_infant_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (ok_val, ok_code, _) = cmd_dye(&ok_infant_args).unwrap();
+        assert_eq!(ok_code, 0);
+        assert_eq!(ok_val["emitted_controller_files"], true);
+
+        // 4. `dye plan PATTERN.knit.json` refuses silently ignored `--courses` / `--wales` before I/O.
+        let ignored_grid_out = root.join("ignored_grid");
+        let ignored_grid_args = parse(
+            &[
+                "dye",
+                "plan",
+                missing_pat.to_str().unwrap(),
+                "--courses",
+                "8",
+                "--out",
+                ignored_grid_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_dye(&ignored_grid_args).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        assert!(!ignored_grid_out.exists());
+
+        // 5. Regime II on sensorless piezo and Regime III on accumulator-less dip fail fast before I/O.
+        for sub in ["plan", "optimize"] {
+            let r2_out = root.join(format!("r2_sensorless_{sub}"));
+            let r2_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--machine",
+                    "piezo-cmyk",
+                    "--regime",
+                    "fiducial",
+                    "--image",
+                    missing_img.to_str().unwrap(),
+                    "--out",
+                    r2_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&r2_args).unwrap_err().code,
+                RefusalCode::MachineStateInfeasible
+            );
+
+            let r3_out = root.join(format!("r3_no_acc_{sub}"));
+            let r3_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--machine",
+                    "dip-3bath",
+                    "--regime",
+                    "inline",
+                    "--knitout",
+                    missing_k.to_str().unwrap(),
+                    "--image",
+                    missing_img.to_str().unwrap(),
+                    "--out",
+                    r3_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&r3_args).unwrap_err().code,
+                RefusalCode::MachineStateInfeasible
             );
         }
     }

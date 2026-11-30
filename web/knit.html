@@ -375,6 +375,9 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </div>
     <canvas id="drapeCanvas" width="900" height="540" style="width:100%;max-width:900px;height:auto" aria-label="Body and simulated knit triangle geometry; use retained state and view angle controls"></canvas>
     <div id="drapeDownloads" class="downloads"></div>
+    <div class="row">
+      <button id="useDrapedForDyeBtn" type="button" disabled>Use Draped Knit &amp; Receipt in Section 6 (Yarn Dyeing)</button>
+    </div>
     <pre id="drapePre"></pre>
   </div>
 </section>
@@ -464,6 +467,21 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       </select>
     </label>
   </div>
+  <div class="row">
+    <label>Knit Pattern JSON (optional; real stitch map up to 40×40)
+      <input id="dyePatternFile" type="file" accept=".json,application/json">
+    </label>
+    <label>Yarn Run ID (optional, with knit pattern)
+      <input id="dyeYarnRun" type="number" min="0" step="1" placeholder="Auto if 1 run">
+    </label>
+    <label>Drape Receipt JSON (optional, with knit pattern; couples stretch &amp; pore)
+      <input id="dyeDrapeReceiptFile" type="file" accept=".json,application/json">
+    </label>
+  </div>
+  <p id="dyePatternHandoff" hidden>
+    <span id="dyePatternHandoffText"></span>
+    <button id="clearDyePatternHandoff" type="button">Clear handed-off knit &amp; receipt</button>
+  </p>
 
   <div id="dyeOut" hidden>
     <h3>Predicted Knitted Appearance &amp; Drift Metrics</h3>

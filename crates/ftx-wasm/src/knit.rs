@@ -8,8 +8,9 @@ use ftx_core::receipt::sha256_hex;
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
 use ftx_drape::dye::{
     CapillaryTransportConfig, DriftParameters, DyeInverseConfig, DyeOpticsModel,
-    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel,
-    optimize_yarn_dye_program_with_transport, rank_five_regime_pareto, srgb_u8_to_xyz_d65,
+    DyeUncertaintyContext, KnitStitchMap, Stage1TransportModel, StitchMapBudget,
+    knit_doc_to_stitch_map, optimize_yarn_dye_program_with_transport, rank_five_regime_pareto,
+    srgb_u8_to_xyz_d65, stretch_and_pore_from_drape_receipt,
 };
 use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
 use ftx_export::knit::{
@@ -154,6 +155,19 @@ pub struct DyeOptimizeRequest {
     /// Optional knitting machine ID overriding the Knitout header when synthesizing Regime III intake.
     #[serde(default)]
     pub knit_machine: Option<String>,
+    /// Optional real `ftx-knit/1` pattern JSON; when supplied, maps the garment's actual stitch
+    /// formation order and yarn lengths instead of a synthetic regular grid (`max 40x40`).
+    #[serde(default)]
+    pub pattern_json: Option<String>,
+    /// Optional yarn run ID selecting one yarn path in `pattern_json` (required for multi-run
+    /// patterns; refused when supplied without `pattern_json`).
+    #[serde(default)]
+    pub yarn_run_id: Option<u32>,
+    /// Optional sealed `ftx-drape-uncertainty/1` receipt JSON (or drape `sim_report.json` carrying
+    /// `drape_uncertainty_receipt`) bound to `pattern_json` (refused without `pattern_json` or on
+    /// seal/digest mismatch).
+    #[serde(default)]
+    pub drape_receipt_json: Option<String>,
     /// Target raster width (`1..=64` in interactive browser mode).
     pub width: u32,
     /// Target raster height (`1..=64` in interactive browser mode).
@@ -832,6 +846,32 @@ pub fn dye_swatch_json(request_json: &str) -> Result<String, Refusal> {
     )
 }
 
+fn parse_browser_drape_receipt_context(
+    raw_json: &str,
+    expected_pattern_sha256: &str,
+) -> Result<(f64, f64), Refusal> {
+    let val: Value = serde_json::from_str(raw_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let receipt: DrapeUncertaintyReceipt = if val.get("schema").and_then(Value::as_str)
+        == Some(ftx_pattern::knit::DRAPE_UNCERTAINTY_SCHEMA)
+    {
+        serde_json::from_value(val)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?
+    } else if let Some(receipt_val) = val.get("drape_uncertainty_receipt")
+        && receipt_val.is_object()
+    {
+        serde_json::from_value(receipt_val.clone())
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?
+    } else {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "drape_receipt_json must be a sealed ftx-drape-uncertainty/1 receipt or drape report containing drape_uncertainty_receipt",
+        )
+        .repair("pass the knit_drape_receipt.json or sim_report.json produced by knit draping"));
+    };
+    stretch_and_pore_from_drape_receipt(&receipt, Some(expected_pattern_sha256))
+}
+
 /// Runs the 4-stage radiometric Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS continuous yarn dyeing
 /// optimizer and 5-regime Pareto ranker in-browser, returning predicted stitch colors, CIEDE2000
 /// percentiles, coherent horizons, and (for swatch mode) verified `.csv`/`.gcode`/cert!
@@ -854,15 +894,6 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             "interactive browser dye target raster must be within 1..=64 x 1..=64 pixels",
         ));
     }
-    let [courses, wales] = req.grid;
-    if !(2..=40).contains(&courses) || !(2..=40).contains(&wales) {
-        return Err(Refusal::new(
-            RefusalCode::BudgetExceeded,
-            format!(
-                "interactive browser dye grid [{courses}, {wales}] must be within 2..=40 x 2..=40"
-            ),
-        ));
-    }
     if !(1..=40).contains(&req.max_iters) {
         return Err(Refusal::new(
             RefusalCode::OutOfRange,
@@ -882,6 +913,119 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         ));
     }
     let (machine, _) = portable_dye_machine(&req.machine, req.machine_json.as_deref())?;
+    let optics = DyeOpticsModel::synthetic_cmyk_cotton();
+    if machine.primaries.len() > optics.primaries.len() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "interactive synthetic dye optics supports 1..={} primaries; custom machine '{}' declares {} primaries",
+                optics.primaries.len(),
+                machine.id,
+                machine.primaries.len()
+            ),
+        ));
+    }
+    // Match optics primary count to machine primary count
+    let mut optics_matched = optics.clone();
+    optics_matched.primaries.truncate(machine.primaries.len());
+    let n_p = optics_matched.primaries.len();
+
+    let (
+        knit_doc,
+        knit_pattern_sha256,
+        source_yarn_run,
+        stitch_map,
+        w_min,
+        courses,
+        wales,
+        aspect_ratio_stretch_bound,
+        program_name,
+        yarn_id,
+    ) = if let Some(pattern_txt) = req.pattern_json.as_deref() {
+        let doc: KnitDoc = serde_json::from_str(pattern_txt).map_err(|e| {
+            Refusal::new(RefusalCode::InvalidDocument, format!("pattern_json: {e}"))
+        })?;
+        doc.validate()?;
+        if req.wearer_age_class != doc.wearer_age_class {
+            return Err(Refusal::new(
+                RefusalCode::VerificationMismatch,
+                format!(
+                    "wearer_age_class {:?} conflicts with knit pattern wearer_age_class {:?}",
+                    req.wearer_age_class, doc.wearer_age_class
+                ),
+            )
+            .repair("select the same wearer age class as the supplied knit pattern"));
+        }
+        if req.regime == DyeingRegime::Regime3InlineDancer && doc.yarn_runs.len() != 1 {
+            return Err(Refusal::new(
+                RefusalCode::UnqualifiedProcess,
+                "inline dyeing requires a single-run knitting intake schedule; a multi-run garment cannot stand in for the selected carrier",
+            ));
+        }
+        let pattern_sha = doc.canonical_sha256()?;
+        let (stretch, pore) = match req.drape_receipt_json.as_deref() {
+            Some(receipt_txt) => parse_browser_drape_receipt_context(receipt_txt, &pattern_sha)?,
+            None => (1.0, 0.05),
+        };
+        let mapped = knit_doc_to_stitch_map(
+            &doc,
+            req.yarn_run_id,
+            req.is_circular,
+            pore,
+            StitchMapBudget::BROWSER,
+        )?;
+        let mapped_courses = mapped.stitch_map.courses;
+        let mapped_wales = mapped.stitch_map.stitches_per_course;
+        let name = doc.name.clone();
+        let yarn = mapped.yarn_run.yarn_id.clone();
+        (
+            Some(doc),
+            Some(pattern_sha),
+            Some(mapped.yarn_run),
+            mapped.stitch_map,
+            mapped.w_min,
+            mapped_courses,
+            mapped_wales,
+            stretch,
+            name,
+            yarn,
+        )
+    } else {
+        if req.yarn_run_id.is_some() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "yarn_run_id requires pattern_json",
+            ));
+        }
+        if req.drape_receipt_json.is_some() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "drape_receipt_json requires pattern_json",
+            ));
+        }
+        let [courses, wales] = req.grid;
+        if !(2..=40).contains(&courses) || !(2..=40).contains(&wales) {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!(
+                    "interactive browser dye grid [{courses}, {wales}] must be within 2..=40 x 2..=40"
+                ),
+            ));
+        }
+        (
+            None,
+            None,
+            None,
+            KnitStitchMap::regular_grid(0, courses, wales, 0.010, req.is_circular, 0.06),
+            0,
+            courses,
+            wales,
+            1.0,
+            "browser-dye-program".to_string(),
+            "cotton-120tex".to_string(),
+        )
+    };
+
     let target = if req.alpha_weight.is_empty() {
         TargetRaster::from_opaque_srgb(req.width, req.height, req.srgb_u8)?
     } else {
@@ -904,23 +1048,6 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         )?
     };
 
-    let stitch_map = KnitStitchMap::regular_grid(0, courses, wales, 0.010, req.is_circular, 0.06);
-    let optics = DyeOpticsModel::synthetic_cmyk_cotton();
-    if machine.primaries.len() > optics.primaries.len() {
-        return Err(Refusal::new(
-            RefusalCode::InvalidDocument,
-            format!(
-                "interactive synthetic dye optics supports 1..={} primaries; custom machine '{}' declares {} primaries",
-                optics.primaries.len(),
-                machine.id,
-                machine.primaries.len()
-            ),
-        ));
-    }
-    // Match optics primary count to machine primary count
-    let mut optics_matched = optics.clone();
-    optics_matched.primaries.truncate(machine.primaries.len());
-    let n_p = optics_matched.primaries.len();
     let regime3_intake_timeline = if let Some(knitout_txt) = req.knitout_text.as_deref() {
         if req.regime != DyeingRegime::Regime3InlineDancer {
             return Err(Refusal::new(
@@ -936,6 +1063,12 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             .filter(|s| !s.is_empty())
         {
             resolve_knit_machine(mid)?
+        } else if let Some(prof) = knit_doc
+            .as_ref()
+            .and_then(|d| d.stitches.first())
+            .and_then(|s| resolve_knit_machine(&s.cam_stitch_setting.machine_family).ok())
+        {
+            prof
         } else if let Ok(prof) = resolve_knit_machine(&knitout_prog.header.machine) {
             prof
         } else {
@@ -968,7 +1101,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         }
         None
     };
-    let n_cells = ((courses * wales) as usize / 2).clamp(8, 128);
+    let n_cells = (stitch_map.stitches.len() / 2).clamp(8, 128);
     let shrinkage_axial_frac = 0.02;
     let tr_cfg = CapillaryTransportConfig {
         ds_m: stitch_map.total_yarn_length_m / ((n_cells as f64) * (1.0 - shrinkage_axial_frac)),
@@ -987,8 +1120,8 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         stochastic_sigma_eta: req.drift_sigma_eta,
     };
     let inv_cfg = DyeInverseConfig {
-        name: "browser-dye-program".to_string(),
-        yarn_id: "cotton-120tex".to_string(),
+        name: program_name,
+        yarn_id,
         wearer_age_class: req.wearer_age_class,
         regime: req.regime,
         n_cells,
@@ -1003,6 +1136,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         drift,
     };
     let uncertainty_ctx = DyeUncertaintyContext {
+        aspect_ratio_stretch_bound,
         regime3_intake_timeline,
         ..DyeUncertaintyContext::default()
     };
@@ -1036,16 +1170,16 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             (None, None)
         };
 
-    // Re-index yarn-path stitch predictions into canonical `(course, wale)` row-major grid order
-    // so flatbed boustrophedon odd courses render at their true physical wale positions.
+    // Re-index yarn-path stitch predictions into canonical `(course, wale - w_min)` row-major grid
+    // order so flatbed boustrophedon and shifted-wale KnitDocs render at true physical positions.
     let grid_courses = courses as usize;
     let grid_wales = wales as usize;
     let mut predicted_grid = vec![[220_u8, 220, 220]; grid_courses * grid_wales];
     for (st, &rgb) in stitch_map.stitches.iter().zip(&opt.predicted_stitch_srgb) {
-        if let Ok(wale) = usize::try_from(st.wale) {
+        if let Ok(col) = usize::try_from(i64::from(st.wale) - i64::from(w_min)) {
             let row = st.course as usize;
-            if row < grid_courses && wale < grid_wales {
-                predicted_grid[row * grid_wales + wale] = rgb;
+            if row < grid_courses && col < grid_wales {
+                predicted_grid[row * grid_wales + col] = rgb;
             }
         }
     }
@@ -1054,6 +1188,10 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         "machine": machine.id,
         "stage1_transport_model": req.transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
+        "knit_pattern_sha256": knit_pattern_sha256,
+        "source_yarn_run": source_yarn_run,
+        "mapped_stitches": stitch_map.stitches.len(),
+        "aspect_ratio_stretch_bound": aspect_ratio_stretch_bound,
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -2344,5 +2482,197 @@ mod tests {
             dye_optimize_json(&misplaced_knitout).unwrap_err().code,
             RefusalCode::InvalidDocument
         );
+    }
+
+    #[test]
+    fn dye_optimize_json_supports_real_knit_doc_and_sealed_drape_receipt_coupling() {
+        use ftx_pattern::knit::{
+            DrapeUncertaintyReceipt, ParametricPanelSpec, draft_short_row_neckline_panel,
+        };
+        use ftx_pattern::materials::Evidence;
+
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let doc = draft_short_row_neckline_panel(
+            &ParametricPanelSpec {
+                name: "browser_dye_panel".to_string(),
+                wearer_age_class: WearerAgeClass::Adult,
+                hem_width_mm: 60.0,
+                chest_width_mm: 60.0,
+                length_mm: 48.0,
+                armhole_depth_mm: 16.0,
+                armhole_inset_total_mm: 0.0,
+                neck_width_mm: 0.0,
+                neck_depth_mm: 0.0,
+                rib_hem_courses: 0,
+                cam_setting: 4.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &gauge,
+            &profile,
+            0,
+        )
+        .unwrap();
+        let pattern_json = serde_json::to_string(&doc).unwrap();
+        let pattern_sha = doc.canonical_sha256().unwrap();
+        let receipt = DrapeUncertaintyReceipt::sealed(
+            pattern_sha.clone(),
+            "synthetic-material-sha".to_string(),
+            None,
+            Evidence::Estimate,
+            0.42,
+            1.18,
+            0.05,
+            0.01,
+            0.0,
+            0.0,
+            Vec::new(),
+        )
+        .unwrap();
+        let receipt_json = serde_json::to_string(&receipt).unwrap();
+
+        // 1. Supplying yarn_run_id or drape_receipt_json without pattern_json must refuse.
+        let orphan_run = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "yarn_run_id": 0,
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&orphan_run).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let orphan_receipt = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "drape_receipt_json": receipt_json,
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&orphan_receipt).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // 2. Age-class conflict between request and pattern_json must refuse VerificationMismatch.
+        let age_conflict = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "infant_under3",
+            "regime": "regime1_a_stripes",
+            "pattern_json": pattern_json,
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&age_conflict).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 3. Mismatched drape receipt pattern_sha256 must refuse VerificationMismatch.
+        let wrong_receipt = DrapeUncertaintyReceipt::sealed(
+            "f".repeat(64),
+            "synthetic-material-sha".to_string(),
+            None,
+            Evidence::Estimate,
+            0.42,
+            1.18,
+            0.05,
+            0.01,
+            0.0,
+            0.0,
+            Vec::new(),
+        )
+        .unwrap();
+        let bad_receipt_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "adult",
+            "regime": "regime1_a_stripes",
+            "pattern_json": pattern_json,
+            "drape_receipt_json": serde_json::to_string(&wrong_receipt).unwrap(),
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&bad_receipt_req).unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+
+        // 4. Valid KnitDoc + sealed drape receipt couples stretch/pore, preserves exact pattern SHA,
+        //    and withholds controller export for Adult without Exp-4 qualification.
+        let coupled_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "adult",
+            "regime": "regime1_a_stripes",
+            "pattern_json": pattern_json,
+            "drape_receipt_json": receipt_json,
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": false,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        let out: Value = serde_json::from_str(&dye_optimize_json(&coupled_req).unwrap()).unwrap();
+        assert_eq!(out["knit_pattern_sha256"], pattern_sha);
+        assert_eq!(
+            out["mapped_stitches"].as_u64().unwrap() as usize,
+            doc.stitches.len()
+        );
+        assert!((out["aspect_ratio_stretch_bound"].as_f64().unwrap() - 1.18).abs() < 1e-12);
+        assert_eq!(out["program"]["name"], "browser_dye_panel");
+        assert_eq!(out["program"]["yarn_id"], "merino-200tex");
+        assert_eq!(out["hardware_execution_authorized"], false);
+        assert_eq!(out["physical_dyeing_validated"], false);
+        assert_eq!(out["fit_claimed"], false);
+        assert!(out["controller_gcode"].is_null());
     }
 }
