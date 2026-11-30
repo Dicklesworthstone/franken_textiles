@@ -97,6 +97,7 @@ assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransp
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
+assert(html.includes('id="pulloverFrontNeckDepth"') && html.includes('id="pulloverBackNeckDepth"') && html.includes('id="pulloverDrapeReceipts"'), "web/knit.html missing Section 3 pullover neck depth or drape receipts controls");
 assert(html.includes('id="useSwatchForDyeBtn"') && html.includes('id="usePanelForExportBtn"') && html.includes('id="usePanelForDrapeBtn"') && html.includes('id="usePanelForDyeBtn"') && html.includes('id="exportPatternHandoff"') && html.includes('id="clearExportPatternHandoff"'), "web/knit.html missing Section 1/2 -> Section 4/5/6 handoff controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
@@ -176,6 +177,8 @@ elMap.pulloverArmhole.value = "120";
 elMap.pulloverSleeveLength.value = "240";
 elMap.pulloverCuff.value = "150";
 elMap.pulloverNeckWidth.value = "120";
+elMap.pulloverFrontNeckDepth.value = "0";
+elMap.pulloverBackNeckDepth.value = "0";
 elMap.pulloverBodyRib.value = "0";
 elMap.pulloverCuffRib.value = "0";
 elMap.pulloverSeamTolerance.value = "6";
@@ -1164,6 +1167,18 @@ await elMap.runPullover.handlers.click();
 assert.equal(posted.length, beforeBadPullover, "negative seam tolerance must refuse before postMessage");
 assert.match(elMap.error.textContent, /cannot be negative/);
 elMap.pulloverSeamTolerance.value = "6";
+elMap.pulloverFrontNeckDepth.value = "-4";
+await elMap.runPullover.handlers.click();
+assert.equal(posted.length, beforeBadPullover, "negative front neck drop must refuse before postMessage");
+assert.match(elMap.error.textContent, /neck drops cannot be negative/i);
+elMap.pulloverFrontNeckDepth.value = "36";
+elMap.pulloverBackNeckDepth.value = "12";
+const beforePulloverOversize = oversizedReadCount;
+elMap.pulloverQualification.files = [oversizedFile(2 * 1024 * 1024 + 1)];
+elMap.pulloverDrapeReceipts.files = [oversizedFile(2 * 1024 * 1024)];
+await elMap.runPullover.handlers.click();
+assert.equal(oversizedReadCount, beforePulloverOversize, "combined pullover file budget must refuse before reading any bytes");
+assert.match(elMap.error.textContent, /4 MiB budget/);
 const rawPulloverQual = JSON.stringify({
   wales_per_100mm: 22.5,
   courses_per_100mm: 31.0,
@@ -1172,13 +1187,17 @@ const rawPulloverQual = JSON.stringify({
   yarn_lot_id: "lot-7e-01",
   was_washed_and_blocked: true,
 }, null, 2) + "\n";
+const rawPulloverReceipts = ' {\n  "front": { "schema": "ftx-drape-uncertainty/1", "x": 1.0000000000000001 }\n}\n';
 elMap.pulloverQualification.files = [localFile(rawPulloverQual)];
+elMap.pulloverDrapeReceipts.files = [localFile(rawPulloverReceipts)];
 elMap.pulloverMaterialSha256.value = "a".repeat(64);
 await elMap.runPullover.handlers.click();
 const pulloverReq = posted.at(-1);
 assert.equal(pulloverReq.type, "pullover");
 assert.equal(pulloverReq.payload.machine, "hand-knit");
 assert.equal(pulloverReq.payload.spec.chest_girth_mm, 560);
+assert.equal(pulloverReq.payload.spec.front_neck_depth_mm, 36);
+assert.equal(pulloverReq.payload.spec.back_neck_depth_mm, 12);
 assert.equal(pulloverReq.payload.spec.cam_setting, 6.0);
 assert.equal(pulloverReq.payload.spec.yarn_id, "lot-7e-01");
 assert.equal(pulloverReq.payload.gauge.wales_per_100mm, 22.5);
@@ -1186,6 +1205,7 @@ assert.equal(pulloverReq.payload.gauge.courses_per_100mm, 31.0);
 assert.equal(pulloverReq.payload.gauge.thickness_mm, 1.8);
 assert.equal(pulloverReq.payload.gauge.relaxed_after_wash, true);
 assert.equal(pulloverReq.payload.qualification_json, rawPulloverQual);
+assert.equal(pulloverReq.payload.drape_receipts_json, rawPulloverReceipts);
 assert.equal(pulloverReq.payload.material_sha256, "a".repeat(64));
 const pulloverResult = {
   machine: "hand-knit-4.0mm",
@@ -2326,6 +2346,28 @@ assert.equal(s1DyeR3Req.type, "dye");
 assert.equal(s1DyeR3Req.payload.pattern_json, swatchPatternJson);
 assert.equal(s1DyeR3Req.payload.knitout_text, swatchKnitoutText, "Regime 3 must forward exact handed-off swatch knitout_text");
 assert.equal(s1DyeR3Req.payload.knit_machine, "kniterate-7e", "Regime 3 must carry swatch machine id when override is blank");
+// Stale WASM omitting regime3_intake_events on a Regime 3 request must refuse fail-closed.
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: s1DyeR3Req.request,
+    result: {
+      is_circular: false,
+      knit_pattern_sha256: swatchSha,
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      grid: [4, 4], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false, physical_dyeing_validated: false, fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /omitted the Regime 3 inline dancer intake timeline/);
+assert.equal(elMap.dyeOut.hidden, true);
 // Unrelated Section 4 & Section 5 edits must NOT wipe an active Section 1 -> Section 6 handoff.
 elMap.exportMaterialSha256.handlers.input();
 elMap.drapeArm.handlers.input();
@@ -2476,6 +2518,24 @@ assert.equal(elMap.panelOut.hidden, true);
 assert.equal(elMap.panelDownloads.children.length, 0);
 assert.equal(elMap.usePanelForExportBtn.disabled, true);
 elMap.dyeAgeClass.value = "calibration_swatch_only";
+
+// Section 4 pendingExportRequests keeps Cancel enabled across input edits until every running export completes.
+elMap.exportKind.value = "saved";
+elMap.exportKind.handlers.change();
+elMap.exportPattern.files = [localFile(rawPattern)];
+await elMap.runExport.handlers.click();
+const pendingExport1 = posted.at(-1);
+assert.equal(elMap.cancelExport.disabled, false);
+elMap.exportMaterialSha256.handlers.input();
+assert.equal(elMap.cancelExport.disabled, false, "editing Section 4 inputs must not disable cancellation of an in-flight export");
+await elMap.runExport.handlers.click();
+const pendingExport2 = posted.at(-1);
+replyExport(pendingExport1.request);
+assert.equal(elMap.exportOut.hidden, true, "superseded export must not publish");
+assert.equal(elMap.cancelExport.disabled, false, "superseded export completion must not disable Cancel while replacement export runs");
+replyExport(pendingExport2.request);
+assert.equal(elMap.exportOut.hidden, false);
+assert.equal(elMap.cancelExport.disabled, true, "completing all in-flight exports must release Cancel");
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker

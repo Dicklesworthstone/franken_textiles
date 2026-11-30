@@ -32,6 +32,7 @@ let worker = null;
 let engineReady = false;
 let reqId = 0;
 const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0, shell: 0 };
+const pendingExportRequests = new Set();
 const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
@@ -189,7 +190,7 @@ function clearDrapePatternHandoff() {
 }
 
 function clearExportResult() {
-  cancelExportBtn.disabled = true;
+  cancelExportBtn.disabled = pendingExportRequests.size === 0;
   latestExportedKnit = null;
   useExportedForDrapeBtn.disabled = true;
   useExportedForDyeBtn.disabled = true;
@@ -1029,6 +1030,10 @@ function renderDye(res, targetPixels, targetW, targetH, targetMeta) {
       (!Number.isFinite(res.aspect_ratio_stretch_bound) || res.aspect_ratio_stretch_bound < 1.0)) {
     throw new Error("This engine omitted the draped stretch bound for the supplied receipt. Rebuild and reload the current WASM bundle.");
   }
+  if (targetMeta?.expectRegime3Intake &&
+      (!Number.isInteger(res.regime3_intake_events) || res.regime3_intake_events <= 0)) {
+    throw new Error("This engine omitted the Regime 3 inline dancer intake timeline. Rebuild and reload the current WASM bundle.");
+  }
   if (targetMeta?.expectTargetImage && (
       !/^[a-f0-9]{64}$/.test(res.target_image_sha256 || "") ||
       !Array.isArray(res.target_preview_grid) ||
@@ -1257,6 +1262,7 @@ function renderShell(res) {
 
 function failEngine(message) {
   engineReady = false;
+  pendingExportRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
@@ -1304,6 +1310,10 @@ function startWorker() {
   };
   activeWorker.onmessage = ({ data: msg }) => {
     if (worker !== activeWorker) return;
+    if (msg.kind === "export" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingExportRequests.delete(msg.request);
+      cancelExportBtn.disabled = pendingExportRequests.size === 0;
+    }
     if (msg.kind === "drape" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingDrapeRequests.delete(msg.request);
       cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
@@ -1633,8 +1643,12 @@ usePanelForDyeBtn.addEventListener("click", () => {
   document.getElementById("dyePatternFile").value = "";
   document.getElementById("dyeDrapeReceiptFile").value = "";
   document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeKnitMachine").value = "";
   document.getElementById("dyeYarnRun").value = "";
   document.getElementById("dyeMode").value = "auto";
+  if (document.getElementById("dyeRegime").value === "regime3_inline_dancer") {
+    document.getElementById("dyeRegime").value = "auto";
+  }
   if (handedOffDyePattern.wearer_age_class) {
     document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
   }
@@ -1668,9 +1682,14 @@ runPulloverBtn.addEventListener("click", async () => {
     const sleeveLength = parseFiniteInput("pulloverSleeveLength", "Sleeve Length (mm)");
     const cuff = parseFiniteInput("pulloverCuff", "Cuff Girth (mm)");
     const neckWidth = parseFiniteInput("pulloverNeckWidth", "Neck Width (mm)");
+    const frontNeckDepth = parseFiniteInput("pulloverFrontNeckDepth", "Front Neck Drop (mm)");
+    const backNeckDepth = parseFiniteInput("pulloverBackNeckDepth", "Back Neck Drop (mm)");
     const seamTol = parseFiniteInput("pulloverSeamTolerance", "Max Seam Mismatch (mm)");
     if (chest <= 0 || hem <= 0 || bodyLength <= 0 || armhole <= 0 || sleeveLength <= 0 || cuff <= 0 || neckWidth <= 0) {
       throw new Error("Pullover dimensions must be positive numbers.");
+    }
+    if (frontNeckDepth < 0 || backNeckDepth < 0) {
+      throw new Error("Front and back neck drops cannot be negative.");
     }
     if (seamTol < 0) {
       throw new Error("Max Seam Mismatch (mm) cannot be negative.");
@@ -1678,15 +1697,21 @@ runPulloverBtn.addEventListener("click", async () => {
     const bodyRib = parseIntRange("pulloverBodyRib", "Body Rib Courses", 0, 40);
     const cuffRib = parseIntRange("pulloverCuffRib", "Cuff Rib Courses", 0, 40);
     const qualFile = document.getElementById("pulloverQualification").files[0];
-    if (qualFile && (!Number.isSafeInteger(qualFile.size) || qualFile.size < 0 || qualFile.size > MAX_EXPORT_INPUT_BYTES)) {
-      throw new Error("Qualification file exceeds the 4 MiB budget.");
+    const drapeReceiptsFile = document.getElementById("pulloverDrapeReceipts").files[0];
+    const pulloverFiles = [qualFile, drapeReceiptsFile].filter(Boolean);
+    if (pulloverFiles.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) ||
+        pulloverFiles.reduce((total, file) => total + file.size, 0) > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("Pullover qualification and drape receipts files must be nonempty and together fit the 4 MiB budget.");
     }
     const materialSha256 = document.getElementById("pulloverMaterialSha256").value.trim();
     const created = document.getElementById("pulloverCreated").value;
     if (materialSha256 && !/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
       throw new Error("Source Material SHA-256 must contain exactly 64 hexadecimal characters.");
     }
-    const qualificationJson = qualFile ? await qualFile.text() : undefined;
+    const [qualificationJson, drapeReceiptsJson] = await Promise.all([
+      qualFile ? qualFile.text() : Promise.resolve(undefined),
+      drapeReceiptsFile ? drapeReceiptsFile.text() : Promise.resolve(undefined),
+    ]);
     if (request !== latestRequestByKind.pullover || !engineReady) return;
     // Read-only inspection aligns drafted gauge/cam/lot to the supplied qualification while
     // forwarding the exact raw `qualificationJson` text untouched across the WASM boundary.
@@ -1729,8 +1754,8 @@ runPulloverBtn.addEventListener("click", async () => {
         sleeve_length_mm: sleeveLength,
         cuff_girth_mm: cuff,
         neck_width_mm: neckWidth,
-        front_neck_depth_mm: 0.0,
-        back_neck_depth_mm: 0.0,
+        front_neck_depth_mm: frontNeckDepth,
+        back_neck_depth_mm: backNeckDepth,
         body_rib_courses: bodyRib,
         cuff_rib_courses: cuffRib,
         cam_setting: qualCam,
@@ -1748,6 +1773,7 @@ runPulloverBtn.addEventListener("click", async () => {
         relaxed_after_wash: relaxedAfterWash,
       },
       ...(qualFile ? { qualification_json: qualificationJson } : {}),
+      ...(drapeReceiptsFile ? { drape_receipts_json: drapeReceiptsJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       ...(created ? { created } : {}),
     };
@@ -1774,10 +1800,13 @@ for (const id of [
   "pulloverSleeveLength",
   "pulloverCuff",
   "pulloverNeckWidth",
+  "pulloverFrontNeckDepth",
+  "pulloverBackNeckDepth",
   "pulloverBodyRib",
   "pulloverCuffRib",
   "pulloverSeamTolerance",
   "pulloverQualification",
+  "pulloverDrapeReceipts",
   "pulloverMaterialSha256",
   "pulloverCreated",
 ]) {
@@ -1797,6 +1826,7 @@ runExportBtn.addEventListener("click", async () => {
   clearError();
   invalidateExport();
   const request = latestRequestByKind.export;
+  let dispatched = false;
   try {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
     const kind = document.getElementById("exportKind").value || "saved";
@@ -1853,6 +1883,7 @@ runExportBtn.addEventListener("click", async () => {
     if (materialSha256 && !/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
       throw new Error("Source Material SHA-256 must contain exactly 64 hexadecimal characters.");
     }
+    pendingExportRequests.add(request);
     statusEl.textContent = "Reading local pattern and evidence files…";
     cancelExportBtn.disabled = false;
     // Original shell, measurement, accepted-body and sealed-evidence texts stay unchanged.
@@ -1887,11 +1918,15 @@ runExportBtn.addEventListener("click", async () => {
       type: kind === "saved" ? "export" : kind, request, payload,
       ...(modelBytes ? { model_bytes: modelBytes } : {}),
     }, modelBytes ? [modelBytes.buffer] : []);
+    dispatched = true;
   } catch (err) {
     if (request !== latestRequestByKind.export) return;
     clearExportResult();
     statusEl.textContent = "Export refused.";
     showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingExportRequests.delete(request);
+    cancelExportBtn.disabled = pendingExportRequests.size === 0;
   }
 });
 
@@ -1915,11 +1950,22 @@ useExportedForDyeBtn.addEventListener("click", () => {
     showError("Draft or verify a knit pattern in Section 4 first before sending it to Section 6 yarn dyeing.");
     return;
   }
-  handedOffDyePattern = { ...latestExportedKnit, receipt_json: null, source_section: "Section 4" };
+  handedOffDyePattern = {
+    ...latestExportedKnit,
+    receipt_json: null,
+    knitout_text: null,
+    knit_machine: null,
+    source_section: "Section 4",
+  };
   document.getElementById("dyePatternFile").value = "";
   document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeKnitMachine").value = "";
   document.getElementById("dyeYarnRun").value = "";
   document.getElementById("dyeMode").value = "auto";
+  if (document.getElementById("dyeRegime").value === "regime3_inline_dancer") {
+    document.getElementById("dyeRegime").value = "auto";
+  }
   if (handedOffDyePattern.wearer_age_class) {
     document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
   }
@@ -1971,6 +2017,7 @@ clearShellHandoffBtn.addEventListener("click", () => {
 });
 
 function cancelCurrentWork() {
+  pendingExportRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
@@ -1981,6 +2028,8 @@ function cancelCurrentWork() {
   invalidateShell();
   for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
   targetByRequest.clear();
+  swatchContextByRequest.clear();
+  panelContextByRequest.clear();
   worker?.terminate();
   worker = null;
   engineReady = false;
@@ -2135,11 +2184,20 @@ useDrapedForDyeBtn.addEventListener("click", () => {
     showError("Simulate a knit drape in Section 5 first before sending it to Section 6.");
     return;
   }
-  handedOffDyePattern = { ...latestDrapedKnit };
+  handedOffDyePattern = {
+    ...latestDrapedKnit,
+    knitout_text: null,
+    knit_machine: null,
+  };
   document.getElementById("dyePatternFile").value = "";
   document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeKnitMachine").value = "";
   document.getElementById("dyeYarnRun").value = "";
   document.getElementById("dyeMode").value = "auto";
+  if (document.getElementById("dyeRegime").value === "regime3_inline_dancer") {
+    document.getElementById("dyeRegime").value = "auto";
+  }
   if (handedOffDyePattern.wearer_age_class) {
     document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
   }
@@ -2290,6 +2348,7 @@ runDyeBtn.addEventListener("click", () => {
   const expectKnitPattern = Boolean(patternFile || snapshotPattern);
   const expectDrapeReceipt = Boolean(drapeReceiptFile || snapshotPattern?.receipt_json);
   const expectTargetImage = Boolean(imageFile);
+  const expectRegime3Intake = regime === "regime3_inline_dancer";
   if (!imageFile && !machineFile && !knitoutFile && !patternFile && !drapeReceiptFile && !snapshotPattern) {
     targetByRequest.set(request, {
       pixels,
@@ -2301,6 +2360,7 @@ runDyeBtn.addEventListener("click", () => {
       expectKnitPattern: false,
       expectDrapeReceipt: false,
       expectTargetImage: false,
+      expectRegime3Intake,
     });
     statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
     worker.postMessage({ type: "dye", request, payload: basePayload });
@@ -2351,6 +2411,7 @@ runDyeBtn.addEventListener("click", () => {
         expectKnitPattern,
         expectDrapeReceipt,
         expectTargetImage,
+        expectRegime3Intake,
       });
       statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
       worker.postMessage({ type: "dye", request, payload });
@@ -2479,6 +2540,8 @@ runDyeExportBtn.addEventListener("click", async () => {
           throw new Error("An Exp-4 dye qualification requires an independently entered 64-character source material SHA-256.");
         }
         sources.qualification_json = qualFile;
+      } else if (materialSha256) {
+        throw new Error("Source Material SHA-256 in saved dye export requires choosing an Exp-4 Dye Qualification JSON to verify against.");
       }
       const receiptFile = document.getElementById("dyeExportReceipt").files[0];
       if (receiptFile) sources.uncertainty_receipt_json = receiptFile;

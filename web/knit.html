@@ -224,6 +224,12 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Neck Width (mm)
       <input id="pulloverNeckWidth" type="number" min="20" max="400" value="120">
     </label>
+    <label>Front Neck Drop (mm; 0 for straight)
+      <input id="pulloverFrontNeckDepth" type="number" min="0" max="200" step="any" value="0">
+    </label>
+    <label>Back Neck Drop (mm; 0 for straight)
+      <input id="pulloverBackNeckDepth" type="number" min="0" max="200" step="any" value="0">
+    </label>
     <label>Body Rib Courses
       <input id="pulloverBodyRib" type="number" min="0" max="40" value="0">
     </label>
@@ -235,6 +241,9 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </label>
     <label>Measured Swatch Qualification JSON (optional)
       <input id="pulloverQualification" type="file" accept=".json,application/json">
+    </label>
+    <label>Per-Piece Sealed Drape Receipts JSON (optional)
+      <input id="pulloverDrapeReceipts" type="file" accept=".json,application/json">
     </label>
     <label>Source Material SHA-256 (optional)
       <input id="pulloverMaterialSha256" type="text" placeholder="Digest of the selected material record" maxlength="64">

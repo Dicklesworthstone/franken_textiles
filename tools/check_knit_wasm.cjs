@@ -969,10 +969,52 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(handKnitRegime3Inferred.knit_pattern_sha256, handKnitSwatch.pattern_sha256);
   assert(Number.isInteger(handKnitRegime3Inferred.regime3_intake_events) && handKnitRegime3Inferred.regime3_intake_events > 0);
 
+  // 18. Four-piece seamed pullover with shaped front and back neck drops.
+  const shapedNeckPullover = await sendOk({
+    type: 'pullover',
+    payload: {
+      machine: 'hand-knit',
+      spec: {
+        name: 'wasm_pullover_shaped_neck',
+        wearer_age_class: 'child3_to14',
+        chest_girth_mm: 560,
+        hem_girth_mm: 520,
+        body_length_mm: 320,
+        armhole_depth_mm: 120,
+        sleeve_length_mm: 240,
+        cuff_girth_mm: 150,
+        neck_width_mm: 120,
+        front_neck_depth_mm: 36.0,
+        back_neck_depth_mm: 12.0,
+        body_rib_courses: 0,
+        cuff_rib_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        max_seam_length_mismatch_mm: 6.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(shapedNeckPullover[flag], false, `shapedNeckPullover.${flag}`);
+  }
+  unpackZip(shapedNeckPullover.archive_base64, 'shapedNeckPullover', shapedNeckPullover.files);
+  assert.equal(Object.keys(shapedNeckPullover.pieces).length, 4);
+  assert(shapedNeckPullover.seam_count > 0);
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `20 live workflows + 27 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `21 live workflows + 27 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);
