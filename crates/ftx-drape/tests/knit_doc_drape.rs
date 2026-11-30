@@ -1221,3 +1221,66 @@ fn half_gauge_ribbed_raglan_and_tapered_frustum_sleeves_drape_and_audit_cleanly(
         assert!(audit.pre_relax_isotopy_valid && audit.post_relax_isotopy_valid);
     }
 }
+
+#[test]
+fn generalized_alpha_knit_drape_resets_acceleration_at_gravity_onset() {
+    let mut selection = material_selection();
+    selection["record"]["knit_response"]
+        .as_object_mut()
+        .unwrap()
+        .remove("hysteresis");
+    let material = selected_material(selection);
+    let doc = panel(40.0, 32.0, 0);
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let drape_body = body(&frames, &vertices, &triangles);
+    let integrator = ftx_drape::TimeIntegrator::GeneralizedAlpha { rho_inf: 0.5 };
+    let base = DrapeOptions {
+        sew_steps: 6,
+        drape_steps: 0,
+        step: 0.01,
+        integrator,
+        ..DrapeOptions::default()
+    };
+    let sew_only = drape_knit_doc(
+        &doc,
+        &drape_body,
+        &KnitDrapeOptions {
+            drape_opts: base,
+            material: material.clone(),
+        },
+    )
+    .unwrap();
+    let full = drape_knit_doc(
+        &doc,
+        &drape_body,
+        &KnitDrapeOptions {
+            drape_opts: DrapeOptions {
+                drape_steps: 2,
+                ..base
+            },
+            material,
+        },
+    )
+    .unwrap();
+
+    // Stepping from the post-sew state with explicit reset_acceleration() must match bit-for-bit.
+    let mut expected = sew_only.solver.clone();
+    expected.gravity = Vec3::new(0.0, 0.0, -ftx_drape::run::GRAVITY);
+    expected.friction_rounds = base.lag_rounds[1];
+    expected.reset_acceleration();
+    expected.step(base.step).unwrap();
+    expected.step(base.step).unwrap();
+    assert_eq!(full.solver.x, expected.x);
+
+    // Without reset_acceleration(), stale zero-gravity acceleration alters the first gravity step.
+    let mut stale = sew_only.solver;
+    stale.gravity = Vec3::new(0.0, 0.0, -ftx_drape::run::GRAVITY);
+    stale.friction_rounds = base.lag_rounds[1];
+    stale.step(base.step).unwrap();
+    stale.step(base.step).unwrap();
+    assert_ne!(
+        full.solver.x, stale.x,
+        "test fixture must develop non-zero sew acceleration so missing reset_acceleration is detected"
+    );
+}

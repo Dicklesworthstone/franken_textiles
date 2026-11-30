@@ -913,11 +913,15 @@ pub fn drape_knit_doc(
             break;
         }
         let gravity = interval >= options.sew_steps;
-        solver.gravity = if gravity {
+        let target_gravity = if gravity {
             Vec3::new(0.0, 0.0, -GRAVITY)
         } else {
             Vec3::ZERO
         };
+        if solver.gravity != target_gravity {
+            solver.gravity = target_gravity;
+            solver.reset_acceleration();
+        }
         solver.friction_rounds = options.lag_rounds[usize::from(gravity)];
         if remaining_trials == 0 {
             return Err(Refusal::new(

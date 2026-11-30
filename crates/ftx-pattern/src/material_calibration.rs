@@ -135,6 +135,7 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
                             "local:ftx-swatch-calibration/",
                             "local:ftx-nonlinear-swatch-calibration/",
                             "local:ftx-strip-calibration/",
+                            "local:ftx-strip-coupled-knit-calibration/",
                             "local:ftx-cylinder-calibration/",
                             "local:ftx-cylinder-history-calibration/",
                             "local:ftx-cylinder-plastic-calibration/",
@@ -1510,6 +1511,7 @@ mod tests {
         for prefix in [
             "local:ftx-cylinder-plastic-calibration/",
             "local:ftx-cylinder-joint-calibration/",
+            "local:ftx-strip-coupled-knit-calibration/",
         ] {
             let mut material = plastic_material();
             let mut source = material.sources["spec"].clone();

@@ -1970,6 +1970,12 @@ pub(super) fn cmd_drape_knit(
         "physical_knitting_validated": false,
         "fit_claimed": false,
     });
+    if let Some(policy) = opts.adaptive_barrier {
+        report["adaptive_barrier"] = json!(policy);
+    }
+    if let Some(policy) = opts.time_subdivision {
+        report["time_subdivision"] = json!(policy);
+    }
     if let Some(audit) = &patch_audit_val {
         report["patch_audit"] = audit.clone();
     }
@@ -2010,6 +2016,12 @@ pub(super) fn cmd_drape_knit(
         "physical_knitting_validated": false,
         "fit_claimed": false,
     });
+    if let Some(policy) = opts.adaptive_barrier {
+        result["adaptive_barrier"] = json!(policy);
+    }
+    if let Some(policy) = opts.time_subdivision {
+        result["time_subdivision"] = json!(policy);
+    }
     if let Some(audit) = patch_audit_val {
         result["patch_audit"] = audit;
     }

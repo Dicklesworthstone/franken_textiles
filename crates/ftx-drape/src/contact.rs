@@ -2654,26 +2654,34 @@ fn accd_probing(
     }
     let target = s * gap0;
     // Exact nearest-point separating-plane certificate at t = 0: for convex primitives A and B,
-    // sep = p_a - p_b separates A and B. If every vertex of A lies ahead of every vertex of B
-    // along n = sep / |sep| beyond xi + target, and the minimum relative velocity along n never
-    // closes that plane separation, then gap(t) > target across all of [0, t_max]. This avoids
-    // exhausting the 10_000-probe loop (and falsely returning a tiny t < t_max) when a tightly
-    // compressed pair slides tangentially or separates while another vertex moves fast.
-    let (pts_a, pts_b): (&[Vec3], &[Vec3]) = match pair {
+    // sep = p_a - p_b separates A and B. Shift by pts[0] so the projection is translation-invariant
+    // and bounded by the pair's local diameter rather than world coordinates. If every vertex of A
+    // lies ahead of every vertex of B along n = sep / |sep| beyond xi + target, and the minimum
+    // relative velocity along n never closes that plane separation, then gap(t) > target across all
+    // of [0, t_max]. This avoids exhausting the 10_000-probe loop (and falsely returning a tiny
+    // t < t_max) when a tightly compressed pair slides tangentially (including on tilted faces
+    // where IEEE-754 dot products can drift by O(eps * lp)) or separates while another vertex moves
+    // fast. Both branches are uniform on cap in (0, 1], preserving accd(cap) = min(accd(1), cap).
+    let origin = pts[0];
+    let local: [Vec3; 4] = pts.map(|v| v - origin);
+    let (local_a, local_b): (&[Vec3], &[Vec3]) = match pair {
         Pair::VertexTri { .. } | Pair::TriVertex { .. } | Pair::SelfVertexTri { .. } => {
-            (&pts[..1], &pts[1..])
+            (&local[..1], &local[1..])
         }
-        Pair::EdgeEdge { .. } | Pair::SelfEdgeEdge { .. } => (&pts[..2], &pts[2..]),
+        Pair::EdgeEdge { .. } | Pair::SelfEdgeEdge { .. } => (&local[..2], &local[2..]),
     };
-    let sep = pts[0] * w0[0] + pts[1] * w0[1] + pts[2] * w0[2] + pts[3] * w0[3];
+    let sep = local[0] * w0[0] + local[1] * w0[1] + local[2] * w0[2] + local[3] * w0[3];
     let sep_len = sep.norm();
     if sep_len.is_finite() && sep_len > 0.0 {
         let n = sep * (1.0 / sep_len);
         let n_len = n.norm();
         if n_len.is_finite() && n_len > 0.0 {
-            let coord_scale = pts.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
-            let min_a0 = pts_a.iter().map(|v| v.dot(n)).fold(f64::INFINITY, f64::min);
-            let max_b0 = pts_b
+            let local_scale = local.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+            let min_a0 = local_a
+                .iter()
+                .map(|v| v.dot(n))
+                .fold(f64::INFINITY, f64::min);
+            let max_b0 = local_b
                 .iter()
                 .map(|v| v.dot(n))
                 .fold(f64::NEG_INFINITY, f64::max);
@@ -2683,14 +2691,17 @@ fn accd_probing(
                 .map(|v| v.dot(n))
                 .fold(f64::NEG_INFINITY, f64::max);
             let plane_gap0_lo =
-                (min_a0 - max_b0) / n_len - xi - 32.0 * f64::EPSILON * (coord_scale + xi);
+                (min_a0 - max_b0) / n_len - xi - 32.0 * f64::EPSILON * (local_scale + xi);
             let v_sep = (min_da - max_db) / n_len;
+            let v_lo = v_sep - 16.0 * f64::EPSILON * lp;
+            // On unit steps (t_max <= 1) with 0.9 * gap0 <= lp, any ACCD probe before crossing
+            // t_max lands at t <= 1 + 0.9 * (gap0 + lp) / lp <= 2.9 < 3.0, so a conservative
+            // lower bound on plane_gap(3.0) > target certifies the entire step and overshoot probe.
+            let unit_step_clear =
+                t_max <= 1.0 && 0.9 * gap0 <= lp && plane_gap0_lo + 3.0 * v_lo.min(0.0) > target;
             if plane_gap0_lo.is_finite()
-                && v_sep.is_finite()
-                && ((plane_gap0_lo > target && v_sep >= 16.0 * f64::EPSILON * lp)
-                    || (t_max <= 1.0
-                        && v_sep >= 0.0
-                        && plane_gap0_lo > target + 32.0 * f64::EPSILON * lp))
+                && v_lo.is_finite()
+                && ((plane_gap0_lo > target && v_lo >= 0.0) || unit_step_clear)
             {
                 return t_max;
             }
@@ -3563,6 +3574,52 @@ mod tests {
         ];
         let bound = accd(Pair::VertexTri { cv: 0, bt: 0 }, tri_pts, approach, xi, 1.0);
         assert!(bound > 0.0 && bound < 1e-3, "unexpected bound {bound}");
+
+        // Tilted plane + large world-space translation: IEEE-754 dot products on tangential
+        // motion can drift slightly negative (O(eps * lp)), and raw coordinates are >> local size.
+        let shift = Vec3::new(100.0, -50.0, 25.0);
+        let theta = 37.0_f64.to_radians();
+        let (s, c) = (theta.sin(), theta.cos());
+        let rot = |v: Vec3| Vec3::new(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+        let tilted_tri = tri_pts.map(|v| shift + rot(v));
+        let tilted_edge = edge_pts.map(|v| shift + rot(v));
+        let tilted_slide_vt = slide_vt.map(rot);
+        let tilted_slide_ee = slide_ee.map(rot);
+        for pair in [
+            Pair::VertexTri { cv: 0, bt: 0 },
+            Pair::TriVertex { ct: 0, bv: 0 },
+            Pair::SelfVertexTri { cv: 0, ct: 0 },
+        ] {
+            let full = accd(pair, tilted_tri, tilted_slide_vt, xi, 1.0);
+            assert_eq!(full, 1.0);
+            assert_eq!(
+                accd(pair, tilted_tri, tilted_slide_vt, xi, 0.4).to_bits(),
+                full.min(0.4).to_bits()
+            );
+        }
+        for pair in [
+            Pair::EdgeEdge { ce: 0, be: 0 },
+            Pair::SelfEdgeEdge { a: 0, b: 1 },
+        ] {
+            let full = accd(pair, tilted_edge, tilted_slide_ee, xi, 1.0);
+            assert_eq!(full, 1.0);
+            assert_eq!(
+                accd(pair, tilted_edge, tilted_slide_ee, xi, 0.4).to_bits(),
+                full.min(0.4).to_bits()
+            );
+        }
+        let tilted_approach = approach.map(rot);
+        let tilted_bound = accd(
+            Pair::VertexTri { cv: 0, bt: 0 },
+            tilted_tri,
+            tilted_approach,
+            xi,
+            1.0,
+        );
+        assert!(
+            tilted_bound > 0.0 && tilted_bound < 1e-3,
+            "unexpected tilted approach bound {tilted_bound}"
+        );
     }
 
     // Two textile sheets above a curved body patch: all five candidate types, moving cloth on
