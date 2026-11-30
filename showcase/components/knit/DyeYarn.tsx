@@ -4,7 +4,7 @@
 // (`predicted_stitch_srgb`, course by course from the first course knitted, wales left to right); the
 // drawing lays them along the yarn in the order the stitches use it: every course in the same direction for
 // a tube, alternate courses reversed for a flat piece.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DyeView } from "./knitData";
 import { innerWidth } from "./KnitFabric";
 
@@ -20,13 +20,22 @@ export function yarnOrder(rows: number, cols: number, circular: boolean, k: numb
 
 export default function DyeYarn({ view, progress }: { view: DyeView; progress: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [width, setWidth] = useState(0);
+  // Redraw when the stage changes width (a rotated phone, a resized window).
+  useEffect(() => {
+    const parent = canvas.current?.parentElement;
+    if (!parent) return;
+    const ro = new ResizeObserver(() => setWidth(innerWidth(parent, 520)));
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
     const [rows, cols] = view.grid;
     const total = rows * cols;
     const formed = Math.round(progress * total);
-    const w = innerWidth(el.parentElement, 520);
+    const w = width || innerWidth(el.parentElement, 520);
     const cell = Math.max(4, Math.min(18, Math.floor((w - 24) / cols)));
     const gridW = cell * cols, gridH = cell * rows;
     const stripH = 22, gap = 34;
@@ -92,7 +101,7 @@ export default function DyeYarn({ view, progress }: { view: DyeView; progress: n
       ctx.font = "600 12px 'DM Sans', sans-serif";
       ctx.fillText(dir > 0 ? "→" : "←", dir > 0 ? left + gridW + 4 : left - 14, y + 4);
     }
-  }, [view, progress]);
+  }, [view, progress, width]);
   return <canvas ref={canvas} className="kn-dye-canvas" role="img"
     aria-label={`Predicted knitted ${view.circular ? "tube" : "flat piece"}, ${Math.round(progress * 100)}% knitted`} />;
 }

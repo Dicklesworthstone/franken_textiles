@@ -12,6 +12,7 @@
 .kn-chapter-head h2{font:400 clamp(30px,3vw,46px)/1.04 var(--serif);letter-spacing:-.02em;margin:0}
 .kn-chapter-head p{margin:10px 0 0;font-size:16px;line-height:1.6;color:#3f4b50;max-width:48rem}
 .kn-placeholder{min-height:420px;border-radius:10px;background:#efe9dc}
+p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;color:#6b4a3c}
 
 .kn-fabric{display:block;margin:0 auto}
 .kn-engine{margin:12px 0 0;font:500 12px/1.45 var(--mono);color:#58605b;padding-left:16px;position:relative}
@@ -57,7 +58,9 @@
 /* 02 */
 .kn-shaper{display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,340px);gap:clamp(16px,2vw,28px);align-items:start}
 .kn-shaper-stage{position:relative;padding:clamp(40px,4vw,52px) clamp(12px,2vw,24px) 18px;border-radius:10px;background:#f1ebdf;transition:opacity .2s}
-.kn-shaper-stage[data-busy]{opacity:.72}
+.kn-shaper-stage[data-busy],.kn-pullover[data-busy] .kn-pullover-board{opacity:.72}
+.kn-pullover-board{transition:opacity .2s}
+.kn-shaper-stage[data-refused] .kn-fabric{opacity:.35;filter:grayscale(.6)}
 .kn-look{position:absolute;left:12px;top:10px;display:flex;gap:4px}
 .kn-legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:14px 0 0;padding:0;font-size:12.5px;color:#4c585c}
 .kn-legend li::before{content:"";display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle;background:#5a5247}
@@ -94,9 +97,8 @@
 .kn-checks ol{margin:0;padding:0;list-style:none;display:grid;gap:9px}
 .kn-checks li{display:grid;gap:2px;padding-left:24px;position:relative;font-size:12.5px;line-height:1.45;color:#58605b}
 .kn-checks li b{font-size:13.5px;color:var(--ink)}
-.kn-checks li::before{content:"✓";position:absolute;left:0;top:0;width:17px;height:17px;border-radius:50%;background:#e3ead9;color:#3f6b3a;
+.kn-checks li::before{content:"✓";position:absolute;left:0;top:0;width:17px;height:17px;border-radius:50%;background:#3f6b3a;color:#fff;
   font:700 11px/17px var(--sans);text-align:center}
-.kn-checks li[data-done]::before{background:#3f6b3a;color:#fff}
 
 /* 04 */
 .kn-machines{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:clamp(16px,2vw,28px);align-items:start}

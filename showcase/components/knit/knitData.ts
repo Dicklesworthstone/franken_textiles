@@ -54,15 +54,19 @@ export function compactPiece(patternJson: string): KnitPiece {
   const passStart: number[] = [];
   const passDir: number[] = [];
   // A document without explicit passes (the calibration swatch) forms each course in id order.
-  const byCourse = new Map<number, RawStitch[]>();
-  for (const s of doc.stitches) byCourse.set(s.course, [...(byCourse.get(s.course) ?? []), s]);
-  const passes = doc.passes ?? [...byCourse.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([, row]) => {
+  const coursePasses = () => {
+    const byCourse = new Map<number, RawStitch[]>();
+    for (const s of doc.stitches) {
+      const row = byCourse.get(s.course);
+      if (row) row.push(s); else byCourse.set(s.course, [s]);
+    }
+    return [...byCourse.entries()].sort(([a], [b]) => a - b).map(([, row]) => {
       const ids = row.map(s => s.id).sort((a, b) => a - b);
       const first = byId.get(ids[0])!, last = byId.get(ids[ids.length - 1])!;
       return { direction: last.wale < first.wale ? "minus" : "plus", stitch_ids: ids };
     });
+  };
+  const passes = doc.passes ?? coursePasses();
   for (const pass of passes) {
     const ids = pass.stitch_ids.filter(id => byId.has(id) && !index.has(id));
     if (!ids.length) continue;
@@ -102,12 +106,26 @@ export function compactPiece(patternJson: string): KnitPiece {
 }
 
 /** A seam of the four-piece pullover: two piece edges (stitch positions as [course, wale]) and their lengths. */
-export interface SeamView { a: { piece: string; mm: number; at: [number, number][] }; b: { piece: string; mm: number; at: [number, number][] } }
+export interface SeamView {
+  /** The engine's construction step name, e.g. `left_shoulder`, `right_back_armhole`, `left_body_side`. */
+  name: string;
+  a: { piece: string; mm: number; at: [number, number][] };
+  b: { piece: string; mm: number; at: [number, number][] };
+}
+
+/** The kind of seam a construction step joins, for grouping the pairs on the page. */
+export function seamKind(name: string) {
+  if (name.endsWith("_shoulder")) return "Shoulder";
+  if (name.endsWith("_armhole")) return "Sleeve head";
+  if (name.endsWith("_body_side")) return "Side";
+  if (name.endsWith("_underarm")) return "Underarm";
+  return "Seam";
+}
 
 interface RawEdge { piece: string; length_mm: number; stitch_ids: number[] }
 
 /** Positions of each seam edge's stitches, from the pieces' own documents (`<piece>/pattern.knit.json`). */
-export function seamViews(docs: Record<string, string>, seams: { a: RawEdge; b: RawEdge }[]): SeamView[] {
+export function seamViews(docs: Record<string, string>, seams: { name: string; a: RawEdge; b: RawEdge }[]): SeamView[] {
   const where = new Map<string, Map<number, [number, number]>>();
   for (const [name, text] of Object.entries(docs)) {
     const doc = JSON.parse(text) as RawDoc;
@@ -117,7 +135,7 @@ export function seamViews(docs: Record<string, string>, seams: { a: RawEdge; b: 
     piece: e.piece, mm: e.length_mm,
     at: e.stitch_ids.map(id => where.get(e.piece)?.get(id)).filter((p): p is [number, number] => !!p),
   });
-  return seams.map(s => ({ a: edge(s.a), b: edge(s.b) }));
+  return seams.map(s => ({ name: s.name, a: edge(s.a), b: edge(s.b) }));
 }
 
 export function countKinds(piece: KnitPiece): Record<Kind, number> {
@@ -190,12 +208,15 @@ export function parseKnitout(text: string): KnitoutOp[] {
 
 // ---- Stored ZIPs (the engine's export archives) -----------------------------------------------------------
 
-/** Entry names and their raw (possibly deflated) bytes; `inflate` is supplied by the caller's platform. */
+/** Entry names and their raw (possibly deflated) bytes; `inflate` is supplied by the caller's platform.
+ *  Reads local headers in order, which holds for the engine's archives (crates/ftx-wasm/src/zip.rs writes
+ *  every size in the local header); an entry whose sizes follow its data (flag bit 3) ends the walk. */
 export function zipEntries(bytes: Uint8Array): { name: string; method: number; data: Uint8Array }[] {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const out: { name: string; method: number; data: Uint8Array }[] = [];
   let off = 0;
   while (off + 30 <= bytes.length && view.getUint32(off, true) === 0x04034b50) {
+    if (view.getUint16(off + 6, true) & 0x0008) break;
     const method = view.getUint16(off + 8, true);
     const size = view.getUint32(off + 18, true);
     const nameLen = view.getUint16(off + 26, true);

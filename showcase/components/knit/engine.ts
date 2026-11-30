@@ -27,17 +27,26 @@ function start(): Promise<void> {
   if (ready) return ready;
   setState("loading");
   ready = new Promise<void>((resolve, reject) => {
+    // A worker that fails to load, or dies later (a crash, out of memory), answers every request still
+    // waiting, so no control is left showing "working" for ever.
+    const fail = (message: string) => {
+      failure = message;
+      setState("failed");
+      reject(new Error(message));
+      for (const [id, job] of pending) {
+        pending.delete(id);
+        job.resolve({ ok: false, code: "engine_unavailable", message, ms: performance.now() - job.started });
+      }
+    };
     try {
       worker = new Worker("/workbench/knit-worker.js", { type: "module" });
     } catch (e) {
-      failure = String((e as Error)?.message ?? e);
-      setState("failed");
-      reject(new Error(failure));
+      fail(String((e as Error)?.message ?? e));
       return;
     }
     worker.onmessage = ({ data }) => {
       if (data.type === "ready") { setState("ready"); resolve(); return; }
-      if (data.type === "loadError") { failure = data.message; setState("failed"); reject(new Error(data.message)); return; }
+      if (data.type === "loadError") { fail(data.message); return; }
       const job = pending.get(data.request);
       if (!job) return;
       pending.delete(data.request);
@@ -45,7 +54,7 @@ function start(): Promise<void> {
       if (data.type === "result") job.resolve({ ok: true, result: data.result, ms });
       else job.resolve({ ok: false, code: data.code ?? "error", message: data.message ?? "the engine stopped", ms });
     };
-    worker.onerror = (e) => { failure = e.message || "the engine could not start"; setState("failed"); reject(new Error(failure)); };
+    worker.onerror = (e) => fail(e.message || "the engine stopped");
   });
   return ready;
 }
@@ -53,6 +62,7 @@ function start(): Promise<void> {
 /** Runs one request; `type` is a knit-worker command ("panel", "swatch", "pullover", "dye", …). */
 export async function runEngine(type: string, payload: unknown): Promise<EngineReply> {
   try { await start(); } catch { return { ok: false, code: "engine_unavailable", message: failure ?? "the engine could not start", ms: 0 }; }
+  if (state === "failed" || !worker) return { ok: false, code: "engine_unavailable", message: failure ?? "the engine stopped", ms: 0 };
   const request = next++;
   return new Promise<EngineReply>(resolve => {
     // The time starts when the request is handed to the worker, after the engine has loaded.

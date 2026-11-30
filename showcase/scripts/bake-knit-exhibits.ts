@@ -4,7 +4,8 @@
 //
 //   bun scripts/bake-knit-exhibits.ts            (from showcase/)
 //
-// Writes public/exhibits/knit/knitting.json.
+// Writes public/exhibits/knit/{panel,program,swatches,pullover,dye}.json, one per chapter, each stamped with
+// the engine it came from. Rerun it whenever the staged engine changes.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";

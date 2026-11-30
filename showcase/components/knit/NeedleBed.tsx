@@ -71,12 +71,13 @@ function step(m: Machine, op: KnitoutOp) {
 
 const SPEEDS = [30, 120, 480, 1920];
 
-export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]; title: string; onFinished?: () => void }) {
+export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const machine = useRef<{ m: Machine; at: number }>({ m: fresh(), at: 0 });
+  const [width, setWidth] = useState(0);
+  const machine = useRef<{ m: Machine; at: number; ops: KnitoutOp[] }>({ m: fresh(), at: 0, ops });
 
   const range = useMemo(() => {
     let lo = Infinity, hi = -Infinity;
@@ -93,7 +94,17 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
     ].filter(([, i]) => (i as number) >= 0) as [string, number][];
   }, [ops]);
 
-  useEffect(() => { setAt(0); setPlaying(false); machine.current = { m: fresh(), at: 0 }; }, [ops]);
+  useEffect(() => { setAt(0); setPlaying(false); }, [ops]);
+  useEffect(() => { if (playing && at >= ops.length) setPlaying(false); }, [playing, at, ops.length]);
+
+  // Redraw when the stage changes width (a rotated phone, a resized window).
+  useEffect(() => {
+    const parent = canvas.current?.parentElement;
+    if (!parent) return;
+    const ro = new ResizeObserver(() => setWidth(innerWidth(parent, 700)));
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, []);
 
   // Advance in real time while playing.
   useEffect(() => {
@@ -104,23 +115,21 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
       last = now;
       const whole = Math.floor(carry);
       carry -= whole;
-      if (whole > 0) setAt(a => {
-        const next = Math.min(ops.length, a + whole);
-        if (next >= ops.length) { setPlaying(false); onFinished?.(); }
-        return next;
-      });
+      if (whole > 0) setAt(a => Math.min(ops.length, a + whole));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, ops.length, onFinished]);
+  }, [playing, speed, ops.length]);
 
-  // Bring the machine to `at` operations (idempotent: a repeated render with the same `at` steps nothing).
+  // Bring the machine to `at` operations of this program (idempotent: a repeated render with the same `at`
+  // steps nothing; a new program or a step back starts again from an empty machine).
   {
     let state = machine.current;
-    if (at < state.at) state = { m: fresh(), at: 0 };
-    for (let i = state.at; i < at; i++) step(state.m, ops[i]);
-    state.at = at;
+    if (state.ops !== ops || at < state.at) state = { m: fresh(), at: 0, ops };
+    const to = Math.min(at, ops.length);
+    for (let i = state.at; i < to; i++) step(state.m, ops[i]);
+    state.at = to;
     machine.current = state;
   }
 
@@ -131,7 +140,7 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
     const m = machine.current.m;
     const current = ops[Math.max(0, at - 1)];
 
-    const w = innerWidth(el.parentElement, 700);
+    const w = width || innerWidth(el.parentElement, 700);
     const h = Math.round(Math.min(380, Math.max(240, w * 0.42)));
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     if (el.width !== Math.round(w * dpr) || el.height !== Math.round(h * dpr)) {
@@ -173,7 +182,7 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
     const litBack = current && current.bed?.startsWith("b") ? current.needle : undefined;
     for (let n = range.lo; n <= range.hi; n++) {
       needle(xOf(n + m.rack), backY, true, m.back.get(n) ?? 0, litBack === n || (!!current?.toBed?.startsWith("b") && current.toNeedle === n));
-      needle(xOf(n), frontY, false, m.front.get(n) ?? 0, litFront === n || (current?.toBed === "f" && current.toNeedle === n));
+      needle(xOf(n), frontY, false, m.front.get(n) ?? 0, litFront === n || (!!current?.toBed?.startsWith("f") && current.toNeedle === n));
     }
 
     // A transfer or split: the loop's path between the beds.
@@ -228,7 +237,7 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
       }
     }
     ctx.globalAlpha = 1;
-  }, [at, ops, range]);
+  }, [at, ops, range, width]);
 
   const current = ops[Math.max(0, at - 1)];
   const lines = ops.slice(Math.max(0, at - 6), Math.min(ops.length, at + 3));
@@ -251,7 +260,7 @@ export default function NeedleBed({ ops, title, onFinished }: { ops: KnitoutOp[]
       </div>
     </div>
     <div className="kn-bed-marks" role="group" aria-label="Jump to">
-      {marks.map(([label, i]) => <button key={label} type="button" onClick={() => { setPlaying(false); setAt(Math.max(0, i) + 1); }}>{label}</button>)}
+      {marks.map(([label, i]) => <button key={label} type="button" onClick={() => { setPlaying(false); setAt(i === 0 ? 0 : i + 1); }}>{label}</button>)}
     </div>
     <div className="kn-bed-read">
       <ol className="kn-code" aria-label="Program lines around the current operation">
