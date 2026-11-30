@@ -430,6 +430,47 @@ The example's reactions are independently calculated synthetic axial and torsion
 numerical identification, not measured Fabric-101 material behavior or garment fit. Source
 acquisition and physical specimen qualification remain open under `ftx-tm2.1` and `ftx-rc1`.
 
+### Preserve permanent stretch while identifying recovery (`/3`)
+
+An explicit `"schema": "ftx-cylinder-calibration/3"` request fits the named Maxwell
+stiffness ratios and recovery times while retaining an independently qualified permanent-stretch
+law. The source material must declare `orthotropic_green_return_map/1` and an explicit
+`parallel_green_maxwell_plastic/1` network with matching specimen, conditioning and evidence.
+Only Maxwell targets are admitted in this version. The equilibrium tensor, directional yield
+and hardening, total-strain limits, accumulated-plastic-strain limits and their original sources
+remain fixed.
+
+Every trial compiles both histories from the complete material record, giving them the same
+material identity and common validity domain. Plastic flow uses equilibrium-branch stress;
+Maxwell branches respond to total physical Green strain. A pristine start, every unobserved
+loading waypoint, partial unloading, reloading and all holds advance the same production
+histories. Accepted-source geometry and physical inertia remain distinct from the Newton
+initial guess, and a failed step commits neither history.
+
+The `/2` finite-difference, three-start, excitation, spatial and temporal refinement, independent
+FIT/CHECK and FIT-only domain gates also apply to `/3`. Standalone plasticity, damage,
+plastic bending, inferred grip slip and changes to the fixed equilibrium/plastic law remain
+outside this mode. Missing or inconsistent network qualification refuses before fitting.
+Only an accepted result publishes a frozen selection; fitted Maxwell quantities remain estimates.
+The report retains plastic and Maxwell dissipation separately and does not convert either to heat.
+
+Both native commands and the Material Workbench accept the supplied synthetic acquisition:
+
+```sh
+ftx --json materials calibrate-cylinder examples/cylinder-parallel-calibration.json --allow-estimates
+ftx-materials calibrate-cylinder examples/cylinder-parallel-calibration.json --allow-estimates
+```
+
+The example fixes an uncoupled 800 N/m axial equilibrium modulus, 12 N/m yield and
+100 N/m hardening. Its Maxwell targets are a 0.6 stiffness ratio and 0.15 s recovery time.
+A tensile load/hold/unload/reload FIT cycle and a distinct held-out CHECK cycle use independently
+calculated scalar return maps and analytic Maxwell convolution. A separate low-amplitude
+bidirectional torsion FIT acquisition supplies signed shear support without reaching yield.
+These are synthetic numerical inputs, not Fabric-101 measurements. The companion tests compare
+ordinary frozen-material replay, retained source identities and both material memories.
+Independent matched-specimen characterization and garment acceptance remain open under
+`ftx-tm2.1`; this mode does not identify the permanent-stretch coefficients.
+
 ## Focused checks
 
 `crates/ftx-pattern/tests/fabric101_catalog.rs` verifies the 96-row subset, exact representative

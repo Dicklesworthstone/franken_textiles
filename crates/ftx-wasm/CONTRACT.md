@@ -832,3 +832,10 @@ versions, displays branch targets and temporal acceptance, and retains exact Rus
 report and frozen-selection bytes. Failed calibration cannot be assigned, and request changes
 invalidate prior results. Native and portable adapters share the same calibration and subsequent
 frozen-material forward replay; synthetic recovery does not qualify measured material behavior.
+
+The same adapter accepts `ftx-cylinder-calibration/3` for Maxwell identification with an
+independently qualified fixed permanent-stretch branch. It preserves the complete parallel network,
+equilibrium/plastic quantities and sources through production replay. The workbench requires the
+report schema to match the requested model, displays separate plastic and recovery losses, and
+retains the original input/report/frozen-selection bytes. A rejected or stale-model response cannot
+publish an assignable selection. This extension adds no new browser-only constitutive implementation.

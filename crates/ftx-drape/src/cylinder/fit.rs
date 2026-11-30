@@ -12,6 +12,9 @@
 //! Version 2 additionally identifies explicitly selected Maxwell branch ratios or recovery times
 //! through pristine production history integration, with fixed-candidate temporal subdivision
 //! checks on the doubled mesh. Branch identities, untargeted observations and source bounds survive.
+//! Version 3 retains an independently qualified elastoplastic equilibrium branch while identifying
+//! named Maxwell coefficients. Both histories are compiled and advanced as one source-locked
+//! parallel network; its fixed elastic tensor, yield, hardening and validity observations survive.
 //!
 //! Published coefficients remain `Evidence::Estimate` with explicit `fitted_green_strain_range`
 //! support. Unloaded contact `thickness` is never fabricated from presser-foot `reported_thickness`,
@@ -27,7 +30,7 @@ use ftx_pattern::{
     material_catalog::Selection,
     material_relaxation::Relaxation,
     material_response::{CompiledMembrane, StrainDomain},
-    materials::{Evidence, Form, Material, Quantity, Source},
+    materials::{CATALOG_SCHEMA, Catalog, Evidence, Form, Material, Quantity, Source},
     textile_import,
 };
 use serde::{Deserialize, Serialize};
@@ -48,9 +51,35 @@ pub const REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/1";
 pub const HISTORY_INPUT_SCHEMA: &str = "ftx-cylinder-calibration/2";
 /// History-aware diagnostics include independently bounded temporal refinement.
 pub const HISTORY_REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/2";
+/// Opt-in Maxwell identification with an independently qualified fixed permanent-set branch.
+pub const PARALLEL_INPUT_SCHEMA: &str = "ftx-cylinder-calibration/3";
+/// Parallel-network history diagnostics retain the complete fixed plastic law.
+pub const PARALLEL_REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/3";
 
 const FIT_SCOPE: &str = "Bounded 3D cylindrical-holder inverse identification on an isometric chord-radius welded shell: rigid coaxial lower/upper holder rings, explicit pretension offset (never delta/nominal_height), explicit force/torque tare subtraction, grain-rotated scalar or independently qualified nonlinear Green-strain membrane, scalar hinge and independently qualified directional panel bending, three-start projected Levenberg-Marquardt search with doubled-mesh refinement, sensitivity Gram-pivot check on the reported prediction mesh, coarse-to-doubled-mesh stability check, held-out CHECK verification and fitted Green-strain domain replay. Zero gravity. Identified coefficients are model estimates; unloaded contact thickness, skin friction, inside-clamp slip physics, moisture/thermal coupling and physical garment fit are never inferred.";
 const HISTORY_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder identification with an explicitly supplied source-qualified Maxwell law, pristine timed loading and actual production history integration. Caller-selected proportional branch stiffness ratios, proportional or orthotropic branch recovery times, and scalar equilibrium/bending coefficients share the existing three-start finite-difference search, excitation and FIT/CHECK gates. Untargeted branch tensors and initialization/integration policies remain unchanged. Doubled-mesh predictions additionally require a fixed-candidate half-time-step check under the same aggregate solve and path limits. FIT-only strain support is enforced on frozen material replay. No inferred branch count, unmeasured direction, grip slip/compliance, plastic law, statistical confidence, empirical validation or garment-fit claim.";
+
+const PARALLEL_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder Maxwell identification with an independently source-qualified fixed elastoplastic equilibrium branch and an explicit parallel_green_maxwell_plastic/1 network. Only named Maxwell stiffness ratios and recovery times are identified. The complete elastic tensor, directional yield/hardening, permanent-strain and accumulation bounds, network qualification, untargeted branch observations and initialization/integration policies remain unchanged. Every pristine loading, hold, unload and reload advances both production histories with matching complete-material locks. Three-start finite-difference search, excitation, FIT/CHECK isolation, doubled-mesh and half-time-step checks and FIT-only domain replay remain required. No inferred permanent-set coefficients, nonlinear or damaged equilibrium law, bending plasticity, same-branch viscoplasticity, statistical confidence, empirical validation or garment-fit claim.";
+
+fn has_history(schema: &str) -> bool {
+    matches!(schema, HISTORY_INPUT_SCHEMA | PARALLEL_INPUT_SCHEMA)
+}
+
+fn report_schema(schema: &str) -> &'static str {
+    match schema {
+        PARALLEL_INPUT_SCHEMA => PARALLEL_REPORT_SCHEMA,
+        HISTORY_INPUT_SCHEMA => HISTORY_REPORT_SCHEMA,
+        _ => REPORT_SCHEMA,
+    }
+}
+
+fn model_scope(schema: &str) -> &'static str {
+    match schema {
+        PARALLEL_INPUT_SCHEMA => PARALLEL_FIT_SCOPE,
+        HISTORY_INPUT_SCHEMA => HISTORY_FIT_SCOPE,
+        _ => FIT_SCOPE,
+    }
+}
 
 /// Scalar equilibrium, bending or explicitly named Maxwell coefficient identifiable from cylinders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -128,7 +157,7 @@ pub struct TargetParameter {
     pub parameter: TargetKind,
     /// Explicit finite search bounds `[lo, hi]` with `hi > lo` (strictly positive for stiffnesses/bending).
     pub bounds: [f64; 2],
-    /// Version 2 Maxwell targets require an exact existing branch ID. Scalar targets omit it.
+    /// History schemas require an exact existing branch ID for Maxwell targets. Scalar targets omit it.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -254,7 +283,7 @@ pub struct Policy {
     pub max_peak_scaled: f64,
     /// Maximum coarse-to-doubled-mesh change divided by each channel's scale.
     pub max_mesh_scaled: f64,
-    /// Version 2 requires a positive half-time-step prediction tolerance in channel-scale units.
+    /// History schemas require a positive half-time-step prediction tolerance in channel-scale units.
     /// Version 1 omits this field and performs its original spatial check only.
     #[serde(
         default,
@@ -298,7 +327,7 @@ pub struct TemporalRefinement {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
-    /// Must equal [`INPUT_SCHEMA`] (`"ftx-cylinder-calibration/1"`).
+    /// One of [`INPUT_SCHEMA`], [`HISTORY_INPUT_SCHEMA`] or [`PARALLEL_INPUT_SCHEMA`].
     pub schema: String,
     /// Base sheet record carrying `areal_density`, non-targeted baseline moduli and observation sources.
     pub material: Material,
@@ -396,7 +425,7 @@ pub struct Prediction {
 /// Complete cylindrical-holder calibration diagnostics and conditional frozen material publication.
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
-    /// Equals [`REPORT_SCHEMA`] or [`HISTORY_REPORT_SCHEMA`] for the admitted input version.
+    /// Equals the report schema corresponding to the admitted input version.
     pub schema: String,
     /// Complete source input retained for exact audit and replay.
     pub input: Input,
@@ -434,7 +463,7 @@ pub struct Report {
     pub check: Option<Quality>,
     /// Largest coarse-to-doubled-mesh channel change in measurement-scale units.
     pub mesh_change_peak_scaled: f64,
-    /// Present only for explicit history-aware schema /2; CHECK never refits a time coefficient.
+    /// Present only for explicit history schemas /2 and /3; CHECK never refits a time coefficient.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temporal_refinement: Option<TemporalRefinement>,
     /// Whether every coarse and doubled `FIT` and `CHECK` experiment replayed cleanly inside `fitted_green_strain_range`.
@@ -677,17 +706,42 @@ impl Budget<'_> {
         if has_history {
             validate_history_start(fixture, &experiment.loading)?;
         }
-        let relaxation = coeffs
-            .relaxation
-            .as_ref()
-            .map(|law| {
-                law.compile(
-                    &self.input.material.sources,
-                    self.input.allow_estimated_observations,
-                    membrane.q,
-                )
-            })
-            .transpose()?;
+        let (relaxation, membrane_plasticity) = if self.input.schema == PARALLEL_INPUT_SCHEMA {
+            // A parallel half-law cannot be compiled independently. Re-resolve the complete
+            // trial record once so both histories carry the same normalized material lock.
+            // Embedded records require no unrelated bundled catalog on every search probe.
+            let mut material = self.input.material.clone();
+            material.membrane_relaxation = coeffs.relaxation.clone();
+            let resolved = Catalog {
+                schema: CATALOG_SCHEMA.into(),
+                materials: Vec::new(),
+            }
+            .resolve(&Selection {
+                id: material.id.clone(),
+                record: Some(material),
+                allow_estimates: self.input.allow_estimated_observations,
+                ..Selection::default()
+            })?;
+            (
+                resolved.membrane_relaxation()?,
+                resolved.membrane_plasticity()?,
+            )
+        } else {
+            (
+                coeffs
+                    .relaxation
+                    .as_ref()
+                    .map(|law| {
+                        law.compile(
+                            &self.input.material.sources,
+                            self.input.allow_estimated_observations,
+                            membrane.q,
+                        )
+                    })
+                    .transpose()?,
+                None,
+            )
+        };
         let protocol_audit = audit_protocol(
             fixture,
             &experiment.loading,
@@ -724,7 +778,7 @@ impl Budget<'_> {
             domain,
             coeffs.panel_bending,
             relaxation,
-            None,
+            membrane_plasticity,
             None,
             self_contact,
             &experiment.loading[0],
@@ -780,8 +834,8 @@ impl Budget<'_> {
 
                 self.admit()?;
                 let old_velocity = solver.v.clone();
-                // The public pure-Maxwell cylinder uses the same history-safe Newton seed.
-                // It changes neither the inertial reference nor accepted material memory.
+                // The public Maxwell/qualified-parallel cylinder uses the same source-aware
+                // Newton seed. Inertia and both accepted material memories remain unchanged.
                 let guess = self_contact.is_none().then(|| {
                     super::affine_cylinder_guess(
                         &solver.x,
@@ -892,10 +946,11 @@ impl Budget<'_> {
 fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
     input.material.validate()?;
     input.controls.validate()?;
-    let history = input.schema == HISTORY_INPUT_SCHEMA;
+    let history = has_history(&input.schema);
+    let parallel = input.schema == PARALLEL_INPUT_SCHEMA;
     if input.schema != INPUT_SCHEMA && !history {
         return Err(invalid(format!(
-            "unsupported cylinder calibration schema {}; expected {INPUT_SCHEMA} or {HISTORY_INPUT_SCHEMA}",
+            "unsupported cylinder calibration schema {}; expected {INPUT_SCHEMA}, {HISTORY_INPUT_SCHEMA} or {PARALLEL_INPUT_SCHEMA}",
             input.schema
         )));
     }
@@ -909,14 +964,15 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
         || input.targets.len() > 5
     {
         return Err(invalid(
-            "cylinder calibration requires schema ftx-cylinder-calibration/1 or /2, explicit cylindrical-shell model consent, a sheet material, method/date, 1..=5 targets and 1..=16 experiments",
+            "cylinder calibration requires schema ftx-cylinder-calibration/1, /2 or /3, explicit cylindrical-shell model consent, a sheet material, method/date, 1..=5 targets and 1..=16 experiments",
         ));
     }
     if (input.material.membrane_relaxation.is_some() && !history)
-        || input
-            .material
-            .structure
-            .contains_key("membrane_plasticity_model")
+        || (!parallel
+            && input
+                .material
+                .structure
+                .contains_key("membrane_plasticity_model"))
         || input
             .material
             .structure
@@ -930,19 +986,38 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
             "cylinder scalar calibration cannot erase existing viscoelastic or plastic history laws",
         ));
     }
+    if parallel
+        && (!input
+            .material
+            .structure
+            .contains_key("membrane_plasticity_model")
+            || input
+                .material
+                .membrane_relaxation
+                .as_ref()
+                .is_none_or(|law| law.parallel_plasticity.is_none())
+            || input
+                .targets
+                .iter()
+                .any(|target| !target.parameter.is_maxwell()))
+    {
+        return Err(invalid(
+            "cylinder calibration /3 requires an explicitly qualified parallel permanent-set/Maxwell network and only named Maxwell targets; the elastic tensor and all plastic coefficients remain fixed",
+        ));
+    }
     let policy = &input.policy;
     if history {
         let law = input.material.membrane_relaxation.as_ref().ok_or_else(|| {
-            invalid("cylinder calibration /2 requires an explicitly source-qualified Maxwell law")
+            invalid("history-aware cylinder calibration requires an explicitly source-qualified Maxwell law")
         })?;
-        if law.parallel_plasticity.is_some()
+        if (law.parallel_plasticity.is_some() && !parallel)
             || policy
                 .max_time_scaled
                 .is_none_or(|value| !value.is_finite() || value <= 0.0)
             || policy.sensitivity != SensitivityMode::FiniteDifference
         {
             return Err(invalid(
-                "history-aware cylinder calibration requires finite_difference sensitivity, positive max_time_scaled and no parallel plastic law",
+                "history-aware cylinder calibration requires finite_difference sensitivity and positive max_time_scaled; a fixed parallel plastic law additionally requires schema /3",
             ));
         }
         validate_history_conditions(input, law)?;
@@ -953,7 +1028,7 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
             .any(|target| target.parameter.is_maxwell() || target.branch_id.is_some())
     {
         return Err(invalid(
-            "Maxwell targets, branch_id and max_time_scaled require cylinder calibration /2",
+            "Maxwell targets, branch_id and max_time_scaled require cylinder calibration /2 or /3",
         ));
     }
     if [
@@ -1060,6 +1135,11 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
         // Validate the complete original law and its equilibrium binding before replacing any
         // selected quantities; fixed branches retain their ordinary evidence-admission policy.
         resolved.membrane_relaxation()?;
+        if parallel && resolved.membrane_plasticity()?.is_none() {
+            return Err(invalid(
+                "cylinder calibration /3 lacks its qualified permanent-set branch",
+            ));
+        }
     }
     // Untargeted constitutive laws are the same source-qualified authority used by the public
     // forward experiment and the published selection, never a scalar surrogate during fitting.
@@ -2301,12 +2381,7 @@ fn calibrate_n<const N: usize>(input: &Input, baseline: Baseline) -> Result<Repo
         .collect();
 
     Ok(Report {
-        schema: if input.schema == HISTORY_INPUT_SCHEMA {
-            HISTORY_REPORT_SCHEMA
-        } else {
-            REPORT_SCHEMA
-        }
-        .into(),
+        schema: report_schema(&input.schema).into(),
         input: input.clone(),
         input_sha256: digest,
         parameters,
@@ -2329,12 +2404,7 @@ fn calibrate_n<const N: usize>(input: &Input, baseline: Baseline) -> Result<Repo
         domain_replay_verified,
         fitted_green_strain_range: ranges,
         predictions,
-        model_scope: if input.schema == HISTORY_INPUT_SCHEMA {
-            HISTORY_FIT_SCOPE
-        } else {
-            FIT_SCOPE
-        }
-        .into(),
+        model_scope: model_scope(&input.schema).into(),
     })
 }
 
@@ -2346,12 +2416,8 @@ fn publish(
     ranges: [[f64; 2]; 3],
 ) -> Result<Material, Refusal> {
     let mut material = input.material.clone();
-    let history = input.schema == HISTORY_INPUT_SCHEMA;
-    let report_schema = if history {
-        HISTORY_REPORT_SCHEMA
-    } else {
-        REPORT_SCHEMA
-    };
+    let history = has_history(&input.schema);
+    let report_schema = report_schema(&input.schema);
     let source = format!("cylinder-{digest}");
     if material.sources.contains_key(&source) {
         return Err(invalid("cylinder calibration source key already exists"));
@@ -2373,15 +2439,7 @@ fn publish(
         serde_json::to_string(&ranges).map_err(invalid)?,
     );
     conditions.insert("held_out_checks".into(), "true".into());
-    conditions.insert(
-        "fixture_model".into(),
-        if history {
-            HISTORY_FIT_SCOPE
-        } else {
-            FIT_SCOPE
-        }
-        .into(),
-    );
+    conditions.insert("fixture_model".into(), model_scope(&input.schema).into());
 
     let coeffs = baseline.apply(&input.targets, parameters);
     let fits_membrane = input.targets.iter().any(|t| t.parameter.is_membrane());
@@ -2462,6 +2520,13 @@ mod tests {
         .unwrap()
     }
 
+    fn parallel_input() -> Input {
+        serde_json::from_str(include_str!(
+            "../../../../examples/cylinder-parallel-calibration.json"
+        ))
+        .unwrap()
+    }
+
     fn history_budget(input: &Input) -> Budget<'_> {
         Budget {
             used: 0,
@@ -2472,6 +2537,323 @@ mod tests {
             input,
             recovery: SearchRecovery::default(),
         }
+    }
+
+    #[test]
+    fn parallel_calibration_cyclic_history_matches_independent_forces_and_public_replay() {
+        let input = parallel_input();
+        let parameters = [0.6, 0.15];
+        let mut budget = history_budget(&input);
+        let mut material = input.material.clone();
+        let law = material.membrane_relaxation.as_mut().unwrap();
+        for (target, value) in input.targets.iter().zip(parameters) {
+            let quantity = target_quantity_mut(law, target).unwrap();
+            quantity.value = value;
+            quantity.bounds = None;
+        }
+        for experiment in input.experiments.iter().filter(|experiment| {
+            experiment
+                .loading
+                .iter()
+                .all(|waypoint| waypoint.rotation_deg == 0.0)
+        }) {
+            let mut expected = vec![(0.0_f64, 0.0_f64, 0.0_f64)];
+            let (mut permanent, mut accumulated, mut transient) = (0.0_f64, 0.0_f64, 0.0_f64);
+            for pair in experiment.loading.windows(2) {
+                let duration = pair[1].time_s - pair[0].time_s;
+                let r0 = pair[0].axial_displacement_m / experiment.fixture.nominal_free_height_m;
+                let r1 = pair[1].axial_displacement_m / experiment.fixture.nominal_free_height_m;
+                let rate = (r1 - r0) / duration;
+                let decay = (-duration / 0.15).exp();
+                // Exact continuous Maxwell convolution for quadratic Green strain during a
+                // linear holder ramp. The plastic branch does not enter this transient strain.
+                transient = decay * transient
+                    + rate * (1.0 + r0) * 0.15 * (1.0 - decay)
+                    + rate * rate * (0.15 * duration - 0.15 * 0.15 * (1.0 - decay));
+                let strain = r1 + 0.5 * r1 * r1;
+                let trial = 800.0 * (strain - permanent);
+                let increment =
+                    trial.signum() * (trial.abs() - 12.0 - 100.0 * accumulated).max(0.0) / 900.0;
+                permanent += increment;
+                accumulated += increment.abs();
+                let stress = 800.0 * (strain - permanent) + 0.6 * 800.0 * transient;
+                let force = experiment.fixture.wrapped_circumference_m() * (1.0 + r1) * stress;
+                expected.push((force, permanent, accumulated));
+            }
+            assert!(expected.last().unwrap().1 > 0.01);
+            for factor in [1usize, 2] {
+                let mut fixture = experiment.fixture.clone();
+                fixture.cells = fixture.cells.map(|n| n * factor);
+                let fitted = budget.solve(experiment, &fixture, &parameters).unwrap();
+                let ordinary = cylinder::evaluate(&cylinder::Request {
+                    schema: cylinder::REQUEST_SCHEMA.into(),
+                    geometry_output: cylinder::GeometryOutput::EveryStep,
+                    material: Selection {
+                        id: material.id.clone(),
+                        record: Some(material.clone()),
+                        allow_estimates: input.allow_estimated_observations,
+                        ..Selection::default()
+                    },
+                    fixture,
+                    loading: experiment.loading.clone(),
+                    nominal_protocol: experiment.nominal_protocol.clone(),
+                    controls: input.controls.clone(),
+                })
+                .unwrap();
+                for state in &fitted.waypoint_states {
+                    let replay = ordinary
+                        .states
+                        .iter()
+                        .find(|row| row.time_s == state.time_s)
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_value(state).unwrap(),
+                        serde_json::to_value(replay).unwrap()
+                    );
+                }
+                for observation in &experiment.observations {
+                    let Some(force) = &observation.force_n else {
+                        continue;
+                    };
+                    let state = &fitted.waypoint_states[observation.waypoint_index];
+                    let (answer, plastic, accumulated) = expected[observation.waypoint_index];
+                    assert!((force.value - answer).abs() < 1e-12);
+                    assert!(
+                        (state.tare_adjusted_force_n - answer).abs()
+                            < input.policy.max_peak_scaled * force.scale,
+                        "mesh {factor}, {} at {}: {} versus independent {answer}",
+                        experiment.id,
+                        state.time_s,
+                        state.tare_adjusted_force_n
+                    );
+                    let memory = state.membrane_plasticity.as_ref().unwrap();
+                    for element in memory["elements"].as_array().unwrap() {
+                        assert!(
+                            (element["plastic_green_strain"][0].as_f64().unwrap() - plastic).abs()
+                                < 5e-5
+                        );
+                        assert!(
+                            (element["accumulated_plastic_green_strain"][0]
+                                .as_f64()
+                                .unwrap()
+                                - accumulated)
+                                .abs()
+                                < 5e-5
+                        );
+                    }
+                    assert!(state.maxwell_dissipation_j > 0.0);
+                    assert!(state.membrane_plastic_dissipation_j > 0.0);
+                    assert!(state.membrane_damage_dissipation_j.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_calibration_preserves_fixed_observations_and_compiles_matching_frozen_laws() {
+        let mut input = parallel_input();
+        let law = input.material.membrane_relaxation.as_mut().unwrap();
+        let mut fixed = law.branches[0].clone();
+        fixed.id = "independent-fixed-recovery".into();
+        fixed.stiffness_ratio.value = 0.1;
+        fixed.relaxation_time.value = 0.3;
+        law.branches.push(fixed);
+        let baseline = resolve_baseline_and_validate(&input).unwrap();
+        let domain = [[0.0, 0.07], [-1e-4, 1e-4], [-0.002, 0.002]];
+        let published = publish(
+            &input,
+            &baseline,
+            "synthetic-parallel-cylinder",
+            &[0.6, 0.15],
+            domain,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&published.properties).unwrap(),
+            serde_json::to_value(&input.material.properties).unwrap()
+        );
+        assert_eq!(published.structure, input.material.structure);
+        for (key, source) in &input.material.sources {
+            assert_eq!(
+                serde_json::to_value(&published.sources[key]).unwrap(),
+                serde_json::to_value(source).unwrap()
+            );
+        }
+        let original = input.material.membrane_relaxation.as_ref().unwrap();
+        let fitted = published.membrane_relaxation.as_ref().unwrap();
+        assert_eq!(
+            serde_json::to_value(&fitted.parallel_plasticity).unwrap(),
+            serde_json::to_value(&original.parallel_plasticity).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&fitted.branches[1]).unwrap(),
+            serde_json::to_value(&original.branches[1]).unwrap()
+        );
+        assert_eq!(fitted.strain_range, original.strain_range);
+        assert_eq!(fitted.conditions, original.conditions);
+        assert_eq!(fitted.initialization, original.initialization);
+        assert_eq!(fitted.integration, original.integration);
+        assert_eq!(
+            fitted.branches[0].stiffness_ratio.evidence,
+            Evidence::Estimate
+        );
+        assert_eq!(
+            fitted.branches[0].relaxation_time.evidence,
+            Evidence::Estimate
+        );
+        assert_eq!(fitted_domain(&published).unwrap().unwrap().ranges(), domain);
+        let resolved = Catalog {
+            schema: CATALOG_SCHEMA.into(),
+            materials: Vec::new(),
+        }
+        .resolve(&Selection {
+            id: published.id.clone(),
+            record: Some(published),
+            allow_estimates: true,
+            ..Selection::default()
+        })
+        .unwrap();
+        let plastic = resolved.membrane_plasticity().unwrap().unwrap();
+        let maxwell = resolved.membrane_relaxation().unwrap().unwrap();
+        assert!(plastic.accepts_parallel(&maxwell));
+        assert_eq!(plastic.parallel_material_sha256(), Some(resolved.sha256()));
+        assert_eq!(maxwell.parallel_material_sha256(), Some(resolved.sha256()));
+        assert!(!maxwell.contains([0.071, 0.0, 0.0]));
+        assert!(!plastic.contains([0.071, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn parallel_calibration_refuses_unqualified_networks_and_changes_to_fixed_laws() {
+        let input = parallel_input();
+        assert!(resolve_baseline_and_validate(&input).is_ok());
+        for schema in [INPUT_SCHEMA, HISTORY_INPUT_SCHEMA] {
+            let mut candidate = input.clone();
+            candidate.schema = schema.into();
+            assert!(resolve_baseline_and_validate(&candidate).is_err());
+        }
+        for fault in [
+            "missing_plastic",
+            "missing_network",
+            "network_conditions",
+            "plastic_conditions",
+            "plastic_source",
+            "damage",
+            "bending_plasticity",
+            "elastic_target",
+            "bending_target",
+            "estimate_consent",
+        ] {
+            let mut candidate = input.clone();
+            match fault {
+                "missing_plastic" => {
+                    candidate
+                        .material
+                        .structure
+                        .remove("membrane_plasticity_model");
+                }
+                "missing_network" => {
+                    candidate
+                        .material
+                        .membrane_relaxation
+                        .as_mut()
+                        .unwrap()
+                        .parallel_plasticity = None;
+                }
+                "network_conditions" => {
+                    candidate
+                        .material
+                        .membrane_relaxation
+                        .as_mut()
+                        .unwrap()
+                        .parallel_plasticity
+                        .as_mut()
+                        .unwrap()
+                        .conditions
+                        .insert("conditioning".into(), "different state".into());
+                }
+                "plastic_conditions" => {
+                    candidate
+                        .material
+                        .properties
+                        .get_mut("membrane_yield_warp")
+                        .unwrap()
+                        .conditions
+                        .insert("specimen_id".into(), "different specimen".into());
+                }
+                "plastic_source" => {
+                    candidate
+                        .material
+                        .properties
+                        .get_mut("membrane_hardening_weft")
+                        .unwrap()
+                        .source = "missing-acquisition".into();
+                }
+                "damage" => {
+                    candidate.material.structure.insert(
+                        "membrane_damage_model".into(),
+                        ftx_pattern::material_membrane_plasticity::DAMAGE_MODEL.into(),
+                    );
+                }
+                "bending_plasticity" => {
+                    candidate.material.structure.insert(
+                        "bending_plasticity_model".into(),
+                        "unsupported-with-cylinder-calibration".into(),
+                    );
+                }
+                "elastic_target" | "bending_target" => {
+                    candidate.targets[0].parameter = if fault == "elastic_target" {
+                        TargetKind::WarpStiffness
+                    } else {
+                        TargetKind::BendingRigidity
+                    };
+                    candidate.targets[0].branch_id = None;
+                }
+                "estimate_consent" => candidate.allow_estimated_observations = false,
+                _ => unreachable!(),
+            }
+            assert!(
+                resolve_baseline_and_validate(&candidate).is_err(),
+                "{fault}"
+            );
+        }
+        let mut bounded = input.clone();
+        bounded.policy.max_forward_solves = 1;
+        let source = serde_json::to_value(&bounded).unwrap();
+        assert_eq!(
+            calibrate(&bounded).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+        assert_eq!(serde_json::to_value(&bounded).unwrap(), source);
+    }
+
+    #[test]
+    fn parallel_calibration_identifies_recovery_time_without_refitting_permanent_set() {
+        let mut input = parallel_input();
+        input.targets.remove(0);
+        input
+            .material
+            .membrane_relaxation
+            .as_mut()
+            .unwrap()
+            .branches[0]
+            .stiffness_ratio
+            .value = 0.6;
+        let report = calibrate(&input).unwrap();
+        assert!(report.accepted, "{:?}", report.reasons);
+        assert_eq!(report.schema, PARALLEL_REPORT_SCHEMA);
+        assert!((report.parameters[0] - 0.15).abs() < 0.005);
+        assert!(report.domain_replay_verified);
+        assert!(report.temporal_refinement.as_ref().unwrap().accepted);
+        assert!(
+            report
+                .predictions
+                .iter()
+                .any(|row| row.state.membrane_plastic_dissipation_j > 0.0)
+        );
+        assert_eq!(
+            serde_json::to_value(&report.material.as_ref().unwrap().properties).unwrap(),
+            serde_json::to_value(&input.material.properties).unwrap()
+        );
     }
 
     #[test]

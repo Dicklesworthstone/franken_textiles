@@ -457,8 +457,13 @@ self.onmessage = async ({ data: msg }) => {
           }
         }
         if (msg.type === "cylinderFit") {
-          if (!["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2"].includes(result.calibration?.schema) || typeof result.calibration.accepted !== "boolean") {
-            throw Error("Rebuild web/pkg: incomplete cylinder calibration decision.");
+          const expectedSchema = {
+            "ftx-cylinder-calibration/1": "ftx-cylinder-calibration-report/1",
+            "ftx-cylinder-calibration/2": "ftx-cylinder-calibration-report/2",
+            "ftx-cylinder-calibration/3": "ftx-cylinder-calibration-report/3"
+          }[json(msg.stripRequest).schema];
+          if (!expectedSchema || result.calibration?.schema !== expectedSchema || typeof result.calibration.accepted !== "boolean") {
+            throw Error("Rebuild web/pkg: cylinder calibration decision does not match the requested model.");
           }
           if (result.calibration.accepted) {
             if (typeof result.selection_json !== "string" || !result.selection || !result.material?.capabilities) {
