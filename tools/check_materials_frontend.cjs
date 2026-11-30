@@ -10777,6 +10777,84 @@ test('guided fit interpolation is budgeted in the submitted search and cleared b
   assert.equal(p.e.guidedDesignInterpolate.checked,false);
 });
 
+test('guided constraint interpolation follows active comparison limits and preserves inactive drafts',async()=>{
+  const {p}=await adaptiveDesignSetup(false);
+  assert.equal(p.e.guidedDesignConstraintInterpolate.checked,false);
+  assert.equal(p.e.guidedDesignConstraintInterpolate.disabled,true);
+  assert.equal(p.e.guidedDesignConstraintInterpolateField.hidden,true);
+  guidedDesignField(p,'guidedDesignObjective','consumer_comparison','change');
+  guidedDesignField(p,'guidedDesignMaterial','baseline','change');
+  assert.equal(p.e.guidedDesignConstraintInterpolateField.hidden,false);
+  assert.equal(p.e.guidedDesignConstraintInterpolate.disabled,true);
+  p.e.guidedDesignRestore.checked=true;p.e.guidedDesignRestore.handlers.change();
+  assert.equal(p.e.guidedDesignConstraintInterpolate.disabled,false);
+  p.e.guidedDesignConstraintInterpolate.checked=true;p.e.guidedDesignConstraintInterpolate.handlers.change();
+  const before=p.current().messages.length;await p.e.study.onclick();
+  assert.equal(p.current().messages.length,before);assert.match(p.e.error.textContent,/explicit comparison limit/);
+  guidedDesignField(p,'guidedAreaLimit','0.25');await p.e.study.onclick();
+  let sent=p.current().messages.at(-1),request=JSON.parse(sent.studyRequest);
+  assert.equal(sent.type,'study',p.e.error.textContent);
+  assert.equal(request.design_adaptive.interpolate_constraints,true);
+  assert.equal(request.design_adaptive.constraint_restoration,'componentwise');
+  assert.equal(request.design_adaptive.max_evaluations,24);
+  assert.deepEqual(request.comparison.constraints,[{metric:'stock_area_m2',maximum:0.25}]);p.emit(studyReport());
+  p.e.guidedDesignRestore.checked=false;p.e.guidedDesignRestore.handlers.change();
+  assert.equal(p.e.guidedDesignConstraintInterpolate.disabled,true);
+  await p.e.study.onclick();request=JSON.parse(p.current().messages.at(-1).studyRequest);
+  assert.equal(Object.hasOwn(request.design_adaptive,'interpolate_constraints'),false);p.emit(studyReport());
+  p.e.guidedDesignRestore.checked=true;p.e.guidedDesignRestore.handlers.change();
+  guidedDesignField(p,'guidedDesignObjective','fit_band_violation_mm','change');
+  assert.equal(p.e.guidedDesignConstraintInterpolate.checked,true);
+  assert.equal(p.e.guidedDesignConstraintInterpolateField.hidden,true);
+  await p.e.study.onclick();request=JSON.parse(p.current().messages.at(-1).studyRequest);
+  assert.equal(Object.hasOwn(request.design_adaptive,'interpolate_constraints'),false);p.emit(studyReport());
+  guidedDesignField(p,'guidedDesignMode','grid','change');
+  await p.e.study.onclick();request=JSON.parse(p.current().messages.at(-1).studyRequest);
+  assert.equal(request.design_adaptive,undefined);assert.equal(Object.hasOwn(request.design_grid,'interpolate_constraints'),false);p.emit(studyReport());
+  guidedDesignField(p,'guidedDesignMode','adaptive','change');
+  guidedDesignField(p,'guidedDesignObjective','consumer_comparison','change');
+  await p.e.study.onclick();request=JSON.parse(p.current().messages.at(-1).studyRequest);
+  assert.equal(request.design_adaptive.interpolate_constraints,true);p.emit(studyReport());
+  p.select('patternFile',coupledDesignPattern);await p.e.patternFile.onchange();
+  assert.equal(p.e.guidedDesignConstraintInterpolate.checked,false);
+});
+
+test('guided constraint interpolation cancels stale reads and freezes submitted search policies',async()=>{
+  for(const notify of [true,false]) {
+    const {p,fit}=await adaptiveDesignSetup(false),delay=deferred();
+    guidedDesignField(p,'guidedDesignObjective','consumer_comparison','change');
+    guidedDesignField(p,'guidedDesignMaterial','baseline','change');guidedDesignField(p,'guidedAreaLimit','0.25');
+    p.e.guidedDesignRestore.checked=true;p.e.guidedDesignRestore.handlers.change();
+    p.e.guidedDesignConstraintInterpolate.checked=true;p.e.guidedDesignConstraintInterpolate.handlers.change();
+    p.e.fit.files[0].arrayBuffer=async()=>utf8Buffer(await delay.promise);
+    const old=p.current(),before=old.messages.length,running=p.e.study.onclick();
+    p.e.guidedDesignConstraintInterpolate.checked=false;
+    if(notify){p.e.guidedDesignConstraintInterpolate.handlers.change();assert.equal(old.dead,true);p.ready();}
+    delay.resolve(fit);await running;
+    if(notify){
+      assert.equal(old.messages.length,before);assert.equal(p.current().messages.length,0);
+      old.emit({type:'result',request:2,result:studyReport(),files:[{name:'stale.json',text:'{}'}]});assert.equal(p.live.size,0);
+    }else assert.equal(JSON.parse(old.messages.at(-1).studyRequest).design_adaptive.interpolate_constraints,true);
+  }
+});
+
+test('constraint interpolation results display native qualification without selecting or calculating trials',async()=>{
+  const p=await pageModule();await p.load();p.select('studyRequest','{}');const report=designReport();
+  report.design_search={schema:'ftx-design-adaptive-search/1',request:{constraint_restoration:'componentwise',interpolate_constraints:true},
+    evaluations:3,qualified_designs:2,selected_designs:1,stop_reason:'evaluation_budget',
+    rows:[{selected:false,refusal:{message:'Original stock limit exceeded'},design:{key:'endpoint',variables_mm:{length:20},validation:{passed:true}}},
+      {selected:true,max_fit_band_violation_mm:0,total_fit_band_violation_mm:0,
+        design:{key:'intermediate',variables_mm:{length:17.125},validation:{passed:true},fit:outcome({passed:true})}}]};
+  const before=JSON.stringify(report);await p.e.study.onclick();p.emit(report);assert.equal(JSON.stringify(report),before);
+  const s=section(p,'Fixed-pattern manufacturing alternatives'),text=visibleText(s);
+  assert.match(text,/Comparison-limit interpolation is enabled/);
+  assert.match(text,/interpolated readings never qualify a design/);assert.match(text,/existing unique-trial allowance/);
+  assert.match(text,/Original stock limit exceeded/);assert.match(text,/17.125/);
+  const trials=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent==='Adaptive alteration trials').children.slice(2);
+  assert.equal(trials[0].children[5].textContent,'Not selected');assert.equal(trials[1].children[5].textContent,'Selected');
+  p.e.studyRequest.handlers.change();assert.equal(s.hidden,true);
+});
+
 test('guided joint polling is explicit across fit and consumer modes, inactive in grids and reset by new sources',async()=>{
   const {p}=await adaptiveDesignSetup();
   assert.equal(p.e.guidedDesignJoint.checked,false);assert.equal(p.e.guidedDesignJoint.disabled,false);

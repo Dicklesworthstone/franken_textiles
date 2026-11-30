@@ -1814,6 +1814,10 @@ function adaptiveGuidance(design, candidates, comparison, matrix) {
   if (!["fit_band_violation_mm", "consumer_comparison", "consumer_pareto", "consumer_worst_case", "consumer_matrix_pareto"].includes(design.objective)) {
     throw Error("Choose fit-band, nominated-case, worst-case or Pareto adaptive guidance.");
   }
+  if (design.interpolateConstraints && (design.objective === "fit_band_violation_mm" ||
+    design.constraintRestoration !== "componentwise")) {
+    throw Error("Constraint interpolation needs comparison-guided discovery and componentwise constraint restoration.");
+  }
   if (own(design, "constraintRestoration")) {
     if (design.constraintRestoration !== "componentwise") {
       throw Error("Constraint restoration requires the componentwise policy.");
@@ -1973,7 +1977,7 @@ function linkedDesign(value, pieces, candidates, comparison, matrix, seamIds) {
   const fields = multiple ? ["variables", "maxDesigns", "fitSpec"] :
     ["pieceIds", "axis", "atMm", "multiplier", "values", "maxDesigns", "fitSpec"];
   const required = adaptive ? [...fields, "mode", "objective", "maxEvaluations"] : fields;
-  const allowed = adaptive ? [...required, "materialKey", "materialKeys", "caseKey", "restartPointsMm", "domainRestarts", "constraintRestoration", "polling", "interpolateFitBands"] : multiple ? [...fields, "mode", "maxCandidates"] : fields;
+  const allowed = adaptive ? [...required, "materialKey", "materialKeys", "caseKey", "restartPointsMm", "domainRestarts", "constraintRestoration", "polling", "interpolateFitBands", "interpolateConstraints"] : multiple ? [...fields, "mode", "maxCandidates"] : fields;
   const design = object(value, [...allowed, "after"], required, "Linked design");
   const after = own(design, "after") ? buildGuidedDesignAfterOperations(design.after, [...pieces], seamIds) : undefined;
   if (adaptive) {
@@ -1983,6 +1987,9 @@ function linkedDesign(value, pieces, candidates, comparison, matrix, seamIds) {
     }
     if (own(design, "interpolateFitBands") && typeof design.interpolateFitBands !== "boolean") {
       throw Error("Fit-band interpolation requires a boolean.");
+    }
+    if (own(design, "interpolateConstraints") && typeof design.interpolateConstraints !== "boolean") {
+      throw Error("Constraint interpolation requires a boolean.");
     }
     if (own(design, "polling") && design.polling !== "axis_and_joint") {
       throw Error("Combined adaptive changes require the axis_and_joint polling policy.");
@@ -2045,6 +2052,7 @@ function linkedDesign(value, pieces, candidates, comparison, matrix, seamIds) {
   }
   const searchValue = adaptive ? { objective: design.objective,
     ...(design.interpolateFitBands ? { interpolate_fit_bands: true } : {}),
+    ...(design.interpolateConstraints ? { interpolate_constraints: true } : {}),
     ...(own(design, "polling") ? { polling: design.polling } : {}),
     ...(own(design, "constraintRestoration") ? { constraint_restoration: design.constraintRestoration } : {}),
     ...(own(design, "materialKey") ? { material_key: design.materialKey } : {}),
