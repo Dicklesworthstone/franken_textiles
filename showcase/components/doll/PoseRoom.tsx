@@ -134,9 +134,9 @@ export default function PoseRoom() {
               checks, and the replay shows those steps. Every step but the last stops at a looser solver
               tolerance; the last meets the usual one. Further than that, a new drape starts in the nearest of
               the arm&rsquo;s sampled poses; if you move again before it finishes, that drape is dropped. In our
-              tests (headless Chrome on an 8-core Linux machine, six solver threads, timing the solver alone) a
-              fresh sew took about 11 s, a 5° move 3 to 4 s and a 10° move about 7 s (about 9 s with every step
-              held to the usual tolerance).</li>
+              tests (headless Chrome on an 8-core Linux machine shared with other work, six solver threads,
+              timing the solver alone) a fresh sew took about 12 s, a 5° move about 4 s and a 10° move about
+              10 s (12 to 18 s with every step held to the usual tolerance).</li>
             <li><b>It runs on your device.</b> The solver is compiled to WebAssembly and works in background
               threads of this tab. Where the browser allows the threads to share memory and the device has
               cores to spare, the per-element and per-contact work and the sparse factorization run on several
@@ -146,7 +146,9 @@ export default function PoseRoom() {
           <p className="pose-fine">The form is a synthetic child with a 52 cm chest, made from published tape
             measurements and cut below the waist like a tailor&rsquo;s form. Below 35° the form&rsquo;s own
             surface would cross itself, which the solver refuses, so the arms start there. Every sampled pair of arm
-            angles sews with physically scaled barrier contact. The cloth uses the
+            angles sews: the solver scales its contact stiffness to the cloth&rsquo;s weight and stiffness and
+            raises it where cloth comes too close to the form, which lets both raised arms close their seams. The
+            cloth uses the
             solver&rsquo;s default fabric values and a 16 mm mesh: this shows how the pattern sits in each pose,
             not how a particular wool would, and a sewn sample is still the test of fit.{" "}
             <a href={repo + "/blob/main/crates/ftx-wasm/src/session.rs"}>Read the session code</a> ·
