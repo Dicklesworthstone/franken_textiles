@@ -145,7 +145,9 @@ pub struct KnitPulloverRequest {
 pub struct DyeOptimizeRequest {
     /// Dye machine preset (`"piezo-cmyk"` or `"dip-3bath"`).
     pub machine: String,
-    /// Optional custom dye machine JSON (replaces `machine` preset without fallback; 1..=4 primaries).
+    /// Optional custom dye machine JSON (replaces `machine` preset without fallback; 1..=4
+    /// primaries on the synthetic cotton baseline, or 1..=16 primaries when every primary supplies
+    /// 31-node `k_spectrum`/`s_spectrum` cards).
     #[serde(default)]
     pub machine_json: Option<String>,
     /// Required wearer age class (non-defaulting).
@@ -985,19 +987,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         ));
     }
     let (machine, _) = portable_dye_machine(&req.machine, req.machine_json.as_deref())?;
-    let optics = DyeOpticsModel::synthetic_cmyk_cotton();
-    if machine.primaries.len() > optics.primaries.len() {
-        return Err(Refusal::new(
-            RefusalCode::UnqualifiedProcess,
-            format!(
-                "interactive synthetic dye optics supports 1..={} primaries; custom machine '{}' declares {} primaries",
-                optics.primaries.len(),
-                machine.id,
-                machine.primaries.len()
-            ),
-        )
-        .repair("use a dye machine profile with 1..=4 primaries until measured multi-primary K/S optics cards are supplied"));
-    }
+    let resolved_optics = DyeOpticsModel::from_machine_profile(&machine)?;
     if req.regime == DyeingRegime::Regime2FiducialSynced && !machine.has_optical_fiducial_sensor {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
@@ -1035,9 +1025,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             "Regime III inline dyeing refused: machine profile lacks dancer-arm accumulator",
         ));
     }
-    // Match optics primary count to machine primary count
-    let mut optics_matched = optics.clone();
-    optics_matched.primaries.truncate(machine.primaries.len());
+    let optics_matched = &resolved_optics.model;
     let n_p = optics_matched.primaries.len();
 
     let (
@@ -1249,7 +1237,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         &target,
         &stitch_map,
         &machine,
-        &optics_matched,
+        optics_matched,
         &tr_cfg,
         &inv_cfg,
         &uncertainty_ctx,
@@ -1291,6 +1279,7 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
 
     let payload = json!({
         "machine": machine.id,
+        "uses_machine_spectra": resolved_optics.uses_machine_spectra,
         "is_circular": stitch_map.is_circular,
         "stage1_transport_model": req.transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
@@ -3170,5 +3159,79 @@ mod tests {
             dye_optimize_json(&sensorless_r2_req).unwrap_err().code,
             RefusalCode::MachineStateInfeasible
         );
+
+        // Partial and wrong-length machine K/S spectra must refuse InvalidDocument before pattern_json parsing.
+        let mut partial_spec = five_primary.clone();
+        partial_spec.primaries.truncate(3);
+        partial_spec.primaries[0].k_spectrum = vec![1.0; 31];
+        partial_spec.primaries[0].s_spectrum = vec![0.0; 31];
+        let partial_req = json!({
+            "machine": "piezo-cmyk",
+            "machine_json": serde_json::to_string(&partial_spec).unwrap(),
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "pattern_json": "{not-json",
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[35, 130, 185], [35, 130, 185], [215, 165, 45], [215, 165, 45]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&partial_req).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Complete 31-node K/S spectra on all 5 primaries enables 5-channel browser optimization & swatch export.
+        let synth = DyeOpticsModel::synthetic_cmyk_cotton();
+        for (idx, p) in five_primary.primaries.iter_mut().enumerate() {
+            if idx < synth.primaries.len() {
+                p.k_spectrum = synth.primaries[idx].k_unit.to_vec();
+                p.s_spectrum = synth.primaries[idx].s_unit.to_vec();
+            } else {
+                p.k_spectrum = (0..31).map(|i| if i <= 14 { 10.0 } else { 0.3 }).collect();
+                p.s_spectrum = vec![0.0; 31];
+            }
+        }
+        let five_ks_req = json!({
+            "machine": "piezo-cmyk",
+            "machine_json": serde_json::to_string(&five_primary).unwrap(),
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "width": 2,
+            "height": 2,
+            "srgb_u8": [[210, 130, 50], [210, 130, 50], [35, 130, 185], [35, 130, 185]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        let five_out: Value =
+            serde_json::from_str(&dye_optimize_json(&five_ks_req).unwrap()).unwrap();
+        assert_eq!(five_out["uses_machine_spectra"], true);
+        assert_eq!(
+            five_out["program"]["segments"][0]["doses"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert!(
+            five_out["controller_gcode"]
+                .as_str()
+                .unwrap()
+                .contains("P4=")
+        );
+        assert_eq!(five_out["hardware_execution_authorized"], false);
+        assert_eq!(five_out["physical_dyeing_validated"], false);
+        assert_eq!(five_out["fit_claimed"], false);
     }
 }

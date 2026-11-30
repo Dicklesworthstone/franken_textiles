@@ -2290,22 +2290,10 @@ fn validate_dye_regime_preconditions(
 
 const MAX_DYE_PRIMARY_CHANNELS: usize = 16;
 
-fn synthetic_optics_for_machine(machine: &DyeMachineProfile) -> Result<DyeOpticsModel, Refusal> {
-    let mut optics = DyeOpticsModel::synthetic_cmyk_cotton();
-    if machine.primaries.len() > optics.primaries.len() {
-        return Err(Refusal::new(
-            RefusalCode::UnqualifiedProcess,
-            format!(
-                "the synthetic K-M optics model provides {} primaries, but dye machine '{}' declares {} primaries",
-                optics.primaries.len(),
-                machine.id,
-                machine.primaries.len()
-            ),
-        )
-        .repair("use a dye machine profile with 1..=4 primaries until measured multi-primary K/S optics cards are supplied"));
-    }
-    optics.primaries.truncate(machine.primaries.len());
-    Ok(optics)
+fn optics_for_machine(
+    machine: &DyeMachineProfile,
+) -> Result<ftx_drape::dye::ResolvedDyeOptics, Refusal> {
+    DyeOpticsModel::from_machine_profile(machine)
 }
 
 fn preflight_new_output(out: &Path, command: &str) -> Result<(), Refusal> {
@@ -2747,7 +2735,8 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
     let machine = resolve_dye_machine(args)?;
-    let optics = synthetic_optics_for_machine(&machine)?;
+    let resolved_optics = optics_for_machine(&machine)?;
+    let optics = &resolved_optics.model;
     let regime = parse_regime(
         args.options
             .get("regime")
@@ -2987,7 +2976,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &target,
         &stitch_map,
         &machine,
-        &optics,
+        optics,
         &tr_cfg,
         &inv_cfg,
         &uncertainty_ctx,
@@ -3021,6 +3010,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     ];
     let result = json!({
         "machine": machine.id,
+        "uses_machine_spectra": resolved_optics.uses_machine_spectra,
         "regime": regime,
         "is_circular": stitch_map.is_circular,
         "stage1_transport_model": transport_model.metadata_tag(),
@@ -3112,7 +3102,8 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
     let machine = resolve_dye_machine(args)?;
-    let optics = synthetic_optics_for_machine(&machine)?;
+    let resolved_optics = optics_for_machine(&machine)?;
+    let optics = &resolved_optics.model;
     let age_str = args
         .options
         .get("age-class")
@@ -3246,9 +3237,10 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         drift,
     };
     let regime3_intake_timeline = resolve_regime3_intake_timeline(args, regime, None, &stitch_map)?;
-    // `cmd_dye_optimize` currently solves against `DyeOpticsModel::synthetic_cmyk_cotton()` rather than
-    // measured spectral K/S cards from the qualification record, so keep optical_measurement_basis
-    // UnqualifiedUncalibrated and evidence Estimate even when binding `qualification_sha256`.
+    // Even when a custom machine supplies 31-node primary K/S cards, substrate K/S and Saunderson
+    // reflectances remain the synthetic cotton baseline rather than qualification-bound measured
+    // substrate optics, so keep optical_measurement_basis UnqualifiedUncalibrated and evidence
+    // Estimate even when binding `qualification_sha256`.
     let uncertainty_ctx = DyeUncertaintyContext {
         qualification_sha256: qual
             .as_ref()
@@ -3261,7 +3253,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &target,
         &stitch_map,
         &machine,
-        &optics,
+        optics,
         &tr_cfg,
         &inv_cfg,
         &uncertainty_ctx,
@@ -3312,6 +3304,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
     let result = json!({
         "machine": machine.id,
+        "uses_machine_spectra": resolved_optics.uses_machine_spectra,
         "regime": regime,
         "stage1_transport_model": transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
@@ -6317,6 +6310,95 @@ mod tests {
                 cmd_dye(&r3_args).unwrap_err().code,
                 RefusalCode::MachineStateInfeasible
             );
+        }
+
+        // 6. Custom 5-primary machine with complete 31-node K/S spectra succeeds in `plan` and
+        //    `optimize` (`uses_machine_spectra == true`, 5 dose channels, claims false), while
+        //    partial spectra refuse `InvalidDocument` before creating `--out`.
+        let mut five_ks = DyeMachineProfile::benchtop_piezo_cmyk();
+        five_ks.id = "cli-five-primary-ks".to_string();
+        let mut orange = five_ks.primaries[0].clone();
+        orange.id = "orange".to_string();
+        five_ks.primaries.push(orange);
+        let synth = DyeOpticsModel::synthetic_cmyk_cotton();
+        for (idx, p) in five_ks.primaries.iter_mut().enumerate() {
+            if idx < synth.primaries.len() {
+                p.k_spectrum = synth.primaries[idx].k_unit.to_vec();
+                p.s_spectrum = synth.primaries[idx].s_unit.to_vec();
+            } else {
+                p.k_spectrum = (0..31).map(|i| if i <= 14 { 10.0 } else { 0.3 }).collect();
+                p.s_spectrum = vec![0.0; 31];
+            }
+        }
+        let five_ks_path = root.join("five_ks_machine.json");
+        std::fs::write(&five_ks_path, serde_json::to_vec(&five_ks).unwrap()).unwrap();
+
+        let mut partial_ks = five_ks.clone();
+        partial_ks.primaries.truncate(3);
+        partial_ks.primaries[2].k_spectrum.clear();
+        partial_ks.primaries[2].s_spectrum.clear();
+        let partial_ks_path = root.join("partial_ks_machine.json");
+        std::fs::write(&partial_ks_path, serde_json::to_vec(&partial_ks).unwrap()).unwrap();
+
+        for sub in ["plan", "optimize"] {
+            let bad_out = root.join(format!("never_partial_ks_{sub}"));
+            let bad_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--machine-json",
+                    partial_ks_path.to_str().unwrap(),
+                    "--courses",
+                    "4",
+                    "--wales",
+                    "4",
+                    "--max-iters",
+                    "4",
+                    "--out",
+                    bad_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            assert_eq!(
+                cmd_dye(&bad_args).unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+            assert!(!bad_out.exists());
+
+            let ok_out = root.join(format!("five_ks_{sub}"));
+            let ok_args = parse(
+                &[
+                    "dye",
+                    sub,
+                    "--machine-json",
+                    five_ks_path.to_str().unwrap(),
+                    "--courses",
+                    "4",
+                    "--wales",
+                    "4",
+                    "--max-iters",
+                    "4",
+                    "--out",
+                    ok_out.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let (val, code, _) = cmd_dye(&ok_args).unwrap();
+            assert_eq!(code, 0);
+            assert_eq!(val["uses_machine_spectra"], true);
+            assert_eq!(val["hardware_execution_authorized"], false);
+            assert_eq!(val["physical_dyeing_validated"], false);
+            assert_eq!(val["fit_claimed"], false);
+            assert_eq!(
+                val["uncertainty_receipt"]["four_claims"]["color_fidelity_claimed"],
+                false
+            );
+            let prog: YarnDyeProgram =
+                serde_json::from_slice(&std::fs::read(ok_out.join("dye_program.json")).unwrap())
+                    .unwrap();
+            assert_eq!(prog.segments[0].doses.len(), 5);
         }
     }
 }

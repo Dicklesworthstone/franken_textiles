@@ -25,9 +25,11 @@ PNG/WebP `alpha_weight`, mutually exclusive with inline `width`/`height`/`srgb_u
 (`ftx-knit/1` document mapped through the shared `ftx-drape::dye::knit_doc_to_stitch_map` authority up to the 40x40
 browser grid budget, enforcing `wearer_age_class` equality and single-run Regime III constraints), optional
 `yarn_run_id`, optional `drape_receipt_json` (sealed `ftx-drape-uncertainty/1` receipt or drape report verified against
-the pattern's SHA-256 to couple stretch and pore grin-through), optional `machine_json` (1..=4 primaries, replacing
+the pattern's SHA-256 to couple stretch and pore grin-through), optional `machine_json` (1..=4 primaries on the
+synthetic baseline or 1..=16 primaries when every primary supplies 31-node `k_spectrum`/`s_spectrum` cards, replacing
 preset without fallback), and optional `knitout_text` + `knit_machine` (synthesizing the Regime III inline dancer-arm
-intake timeline via the shared native parser and VM). Responses also report the resolved `is_circular` stitch-map
+intake timeline via the shared native parser and VM). Responses also report `uses_machine_spectra`, the resolved
+`is_circular` stitch-map
 topology and, when `target_image_base64` is supplied, `target_image_sha256`, `target_image_dimensions`, and bounded
 `target_preview_grid`/`target_preview_srgb`. Section 5 can hand its exact draped `pattern.knit.json` and sealed
 `knit_drape_receipt.json` into Section 6 (switching Section 6's knitting mode to `auto` so flatbed panels are never
