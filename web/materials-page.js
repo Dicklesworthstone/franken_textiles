@@ -4949,7 +4949,7 @@ function measuredMechanicsResult(parent, r) {
 }
 function calibrationResult(parent, r) {
   if (r.calibration?.schema === "ftx-strip-calibration-report/1") return stripCalibrationResult(parent, r);
-  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
+  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2", "ftx-cylinder-calibration-report/3"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
   if (r.calibration?.schema === "ftx-membrane-plasticity-calibration-report/1") return permanentStretchResult(parent, r);
   if (["ftx-swatch-calibration-report/1", "ftx-bending-calibration-report/1", "ftx-friction-calibration-report/1"].includes(r.calibration?.schema)) {
     return measuredMechanicsResult(parent, r);
@@ -5195,7 +5195,8 @@ function cylinderExperimentResult(parent, r) {
 }
 function cylinderCalibrationResult(parent, r) {
   const c = r.calibration;
-  const history = c.schema === "ftx-cylinder-calibration-report/2";
+  const fixedPlasticity = c.schema === "ftx-cylinder-calibration-report/3";
+  const history = fixedPlasticity || c.schema === "ftx-cylinder-calibration-report/2";
   const errors = table(parent, "Observed cylindrical-holder channel errors — independent partitions",
     ["Partition", "Measured components", "Scaled RMS", "Scaled peak"]);
   for (const [name, quality] of [["Fit", c.fit], ["Held out", c.check]]) {
@@ -5249,6 +5250,14 @@ function cylinderCalibrationResult(parent, r) {
       metric(p.state?.tare_adjusted_torque_nm), p.torque_residual_nm == null ? "Not observed" : metric(p.torque_residual_nm),
       metric(p.state?.mid_radius_range_m?.[2]), p.mean_mid_radius_residual_m == null ? "Not observed" : metric(p.mean_mid_radius_residual_m)]);
   }
+  if (fixedPlasticity) {
+    const energy = table(parent, "Preserved permanent stretch and separate recovery losses",
+      ["Experiment / observation", "Stored membrane energy (J)", "Maxwell dissipation (J)", "Permanent-stretch dissipation (J)"]);
+    for (const p of c.predictions || []) {
+      cells(energy, [`${p.experiment} / ${p.observation}`, metric(p.state?.stored_membrane_energy_j),
+        metric(p.state?.maxwell_dissipation_j), metric(p.state?.membrane_plastic_dissipation_j)]);
+    }
+  }
   if (c.reasons?.length) {
     const reasons = document.createElement("p"); reasons.textContent = c.reasons.join(" "); parent.append(reasons);
   }
@@ -5256,6 +5265,8 @@ function cylinderCalibrationResult(parent, r) {
   note.textContent = "Each prediction solves the 3D wrapped cylindrical shell with isometric polygon chord radius, " +
     "explicit pretension offset, tare subtraction and prescribed axial/twist holder trajectories. " +
     (history ? "Rate-dependent coefficients retain the explicitly supplied generalized-Maxwell branches. " +
+      (fixedPlasticity ? "Only the selected Maxwell recovery coefficients are identified. The independently qualified permanent-stretch law, equilibrium tensor and their sources stay fixed through every load, unload and hold. " +
+        "Plastic and Maxwell dissipation remain separate; neither is automatically converted to heat. " : "") +
       "Temporal checks use two substeps for every original step on the doubled spatial mesh. " +
       "Pressure-specific reported_thickness remains separate from unloaded contact thickness; additional plasticity, body friction and clamp-slip mechanics remain uninferred." :
       "Pressure-specific reported_thickness is never promoted to unloaded contact thickness, and missing body friction, " +
@@ -5266,6 +5277,7 @@ function cylinderCalibrationResult(parent, r) {
     held_out: c.check ? "Evaluated; inspect independent residuals and acceptance reasons" : "Not supplied",
     input_sha256: c.input_sha256, material_id: r.selection?.id,
     allow_estimates: r.selection?.allow_estimates,
+    ...(fixedPlasticity ? { permanent_stretch_law: "Preserved; not identified" } : {}),
     ...(c.input?.policy?.sensitivity === "adjoint" ? { sensitivity: "adjoint" } : {}),
     ...(c.adjoint_solves > 0 ? { adjoint_solves: c.adjoint_solves } : {}),
     ...(c.temporal_refinement ? { temporal_refinement: c.temporal_refinement } : {}),

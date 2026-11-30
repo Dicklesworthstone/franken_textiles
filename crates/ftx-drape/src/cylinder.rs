@@ -674,9 +674,16 @@ pub(super) fn affine_cylinder_guess(
     } else {
         false
     };
+    // A negative holder increment can still be tensile unloading. An artificial radial
+    // buckling perturbation would then invent hoop strain outside an acquired history domain.
+    // Retain that geometric seed below reference separation or on an existing barrel shape;
+    // this is not a test of history-dependent compressive stress.
+    let geometric_buckling_seed = dz_m < 0.0
+        && n_z >= 3
+        && (barrelled || x_prev[n_z * n_theta].z + dz_m < fixture.nominal_free_height_m);
     for iz in 1..n_z {
         let height_fraction = iz as f64 / n_z as f64;
-        let (frac_z, dr_m) = if dz_m < 0.0 && n_z >= 3 {
+        let (frac_z, dr_m) = if geometric_buckling_seed {
             let fz = if barrelled {
                 let wb = 0.015_f64.mul_add(n_z as f64, 1.0);
                 (wb + (iz - 1) as f64) / ((n_z as f64) * 1.03)
@@ -1641,6 +1648,43 @@ mod tests {
             grip_slip_force_limit_n: None,
             refuse_unmodeled_slip: false,
         }
+    }
+
+    #[test]
+    fn cylinder_guess_keeps_tensile_unloading_affine_and_retains_compression_seed() {
+        let fixture = fabric101_fixture([0.0, 1.0], 16, 4);
+        let mesh = build_cylinder_mesh(&fixture);
+        let mut stretched = mesh.reference_positions.clone();
+        for point in &mut stretched {
+            point.z *= 1.04;
+        }
+        let source = stretched.clone();
+        let unloading = affine_cylinder_guess(&stretched, &fixture, -0.0005, 0.0);
+        for row in 1..fixture.cells[1] {
+            for point in row * fixture.cells[0]..(row + 1) * fixture.cells[0] {
+                assert_eq!(unloading[point].x, stretched[point].x);
+                assert_eq!(unloading[point].y, stretched[point].y);
+                assert!(
+                    (unloading[point].z - stretched[point].z
+                        + 0.0005 * row as f64 / fixture.cells[1] as f64)
+                        .abs()
+                        < 1e-15
+                );
+            }
+        }
+        assert_eq!(stretched, source);
+        let radius = |p: Vec3| p.x.hypot(p.y);
+        let middle = fixture.cells[0] * (fixture.cells[1] / 2);
+        let compressed = affine_cylinder_guess(&mesh.reference_positions, &fixture, -0.0005, 0.0);
+        assert!(radius(compressed[middle]) > radius(mesh.reference_positions[middle]));
+        for row in 1..fixture.cells[1] {
+            for point in &mut stretched[row * fixture.cells[0]..(row + 1) * fixture.cells[0]] {
+                point.x *= 1.01;
+                point.y *= 1.01;
+            }
+        }
+        let already_barrelled = affine_cylinder_guess(&stretched, &fixture, -0.0005, 0.0);
+        assert!(radius(already_barrelled[middle]) > radius(stretched[middle]));
     }
 
     fn measured_quantity(value: f64, unit: &str) -> Quantity {
