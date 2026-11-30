@@ -488,10 +488,29 @@ mod carried_start_tests {
     }
 
     fn domain_limited_strip(h: f64) -> (Solver, Vec<Vec3>, Vec<Vec3>) {
-        let selection: Selection = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/materials/synthetic-relaxation.json"
-        ))
+        domain_limited_membrane_strip(h, false)
+    }
+
+    fn domain_limited_membrane_strip(
+        h: f64,
+        parallel_plasticity: bool,
+    ) -> (Solver, Vec<Vec3>, Vec<Vec3>) {
+        let mut selection: Selection = serde_json::from_str(if parallel_plasticity {
+            include_str!("../../../../tests/fixtures/materials/synthetic-parallel-membrane.json")
+        } else {
+            include_str!("../../../../tests/fixtures/materials/synthetic-relaxation.json")
+        })
         .unwrap();
+        if parallel_plasticity {
+            selection
+                .record
+                .as_mut()
+                .unwrap()
+                .properties
+                .get_mut("membrane_yield_weft")
+                .unwrap()
+                .value = 3.0;
+        }
         let material = Catalog::builtin().unwrap().resolve(&selection).unwrap();
         let m = material.mechanics().unwrap();
         let rest = vec![
@@ -526,7 +545,10 @@ mod carried_start_tests {
             ],
             Vec3::ZERO,
         )
-        .with_relaxation(&vec![material.membrane_relaxation().unwrap(); 4])
+        .with_membrane_histories(
+            &vec![material.membrane_relaxation().unwrap(); 4],
+            &vec![material.membrane_plasticity().unwrap(); 4],
+        )
         .unwrap();
         solver.tol = 1e-10;
         solver.max_newton = 100;
@@ -697,6 +719,140 @@ mod carried_start_tests {
             solver.damping = original.damping;
             solver.max_newton = original.max_newton;
             solver.relaxation.as_mut().unwrap().steps = 0;
+            solver
+                .step_with_prescribed_boundary_guess(h, &accepted, &valid_guess)
+                .unwrap();
+            assert_eq!(format!("{solver:?}"), format!("{expected:?}"), "{fault}");
+        }
+    }
+
+    #[test]
+    fn parallel_history_warm_guess_keeps_inertia_and_commits_both_memories_once() {
+        let h = 0.01;
+        let (original, accepted, guess) = domain_limited_membrane_strip(h, true);
+        let before = format!("{original:?}");
+        assert!(original.model.check_membrane_domains(&original.x).is_err());
+        original.model.check_membrane_domains(&guess).unwrap();
+        let mut plain = original.clone();
+        assert!(plain.step(h).is_err());
+        assert_eq!(format!("{plain:?}"), before);
+
+        let predictor: Vec<_> = original
+            .x
+            .iter()
+            .zip(&original.v)
+            .map(|(x, v)| *x + *v * h)
+            .collect();
+        assert_eq!(predictor, guess);
+        let expected_start = original.potential(&guess, Some((&predictor, h))).unwrap();
+        let mut seeded = original.clone();
+        let mut raw_guess = guess.clone();
+        raw_guess[0] += Vec3::new(5.0, 5.0, 5.0);
+        let report = seeded
+            .step_with_prescribed_boundary_guess(h, &accepted, &raw_guess)
+            .unwrap();
+        assert!(report.converged);
+        assert!((report.energy_start - expected_start).abs() < 1e-12);
+        for i in 0..seeded.x.len() {
+            assert!((seeded.x[i] - guess[i]).norm() < 1e-10);
+            assert!((seeded.v[i] - (seeded.x[i] - original.x[i]) / h).norm() < 1e-12);
+        }
+        assert_eq!(seeded.x[0], original.x[0]);
+
+        // Independent one-axis return map and backward-Euler Maxwell answer. Plastic flow
+        // uses equilibrium stress only; the transient arm sees total physical Green strain.
+        let strain = 0.0202;
+        let permanent = (600.0 * strain - 3.0) / (600.0 + 80.0);
+        let a = 0.05 / (0.05 + h);
+        let viscous = (1.0 - a) * strain;
+        let plastic = seeded.membrane_plasticity_report().unwrap().unwrap();
+        let maxwell = seeded.relaxation_report().unwrap().unwrap();
+        assert_eq!(plastic["accepted_steps"], 1);
+        assert_eq!(maxwell["accepted_steps"], 1);
+        assert_eq!(maxwell["time_seconds"], h);
+        for element in plastic["elements"].as_array().unwrap() {
+            assert!(
+                (element["plastic_green_strain"][1].as_f64().unwrap() - permanent).abs()
+                    < 1e-10
+            );
+            assert!(
+                (element["accumulated_plastic_green_strain"][1].as_f64().unwrap()
+                    - permanent)
+                    .abs()
+                    < 1e-10
+            );
+            assert_eq!(
+                element["parallel_network"]["material_sha256"],
+                maxwell["elements"][0]["parallel_network"]["material_sha256"]
+            );
+        }
+        for element in maxwell["elements"].as_array().unwrap() {
+            assert!(
+                (element["viscous_green_strain"][0][1].as_f64().unwrap() - viscous).abs()
+                    < 1e-10
+            );
+        }
+        let area = 0.02;
+        let plastic_work = area * 3.0 * permanent;
+        let viscous_work = area * a * (1.0 - a) * 1200.0 * strain * strain;
+        assert!(
+            (plastic["plastic_dissipation_j"].as_f64().unwrap() - plastic_work).abs()
+                < 1e-10
+        );
+        assert!(
+            (maxwell["viscous_step_work_j"].as_f64().unwrap() - viscous_work).abs()
+                < 1e-10
+        );
+        let storage = area
+            * (300.0 * (strain - permanent).powi(2)
+                + 40.0 * permanent * permanent
+                + 600.0 * (strain - viscous).powi(2));
+        assert!((seeded.membrane_energy().unwrap() - storage).abs() < 1e-10);
+        assert_eq!(format!("{original:?}"), before);
+    }
+
+    #[test]
+    fn parallel_history_warm_guess_refuses_unpaired_memory_and_rolls_back_all_state() {
+        let h = 0.01;
+        let (original, accepted, valid_guess) = domain_limited_membrane_strip(h, true);
+        let mut expected = original.clone();
+        expected
+            .step_with_prescribed_boundary_guess(h, &accepted, &valid_guess)
+            .unwrap();
+        for fault in [
+            "unpaired",
+            "source_free",
+            "source_domain",
+            "domain",
+            "newton",
+            "commit",
+        ] {
+            let mut solver = original.clone();
+            let mut source = accepted.clone();
+            let mut guess = valid_guess.clone();
+            match fault {
+                "unpaired" => solver.relaxation = None,
+                "source_free" => source[2].y -= 0.001,
+                "source_domain" => source[4].y += 0.01,
+                "domain" => guess[2].y = 0.13,
+                "newton" => {
+                    guess[2].y -= 0.0002;
+                    guess[3].y -= 0.0002;
+                    solver.max_newton = 0;
+                }
+                "commit" => solver.relaxation.as_mut().unwrap().steps = usize::MAX,
+                _ => unreachable!(),
+            }
+            let before = format!("{solver:?}");
+            assert!(
+                solver
+                    .step_with_prescribed_boundary_guess(h, &source, &guess)
+                    .is_err(),
+                "{fault}"
+            );
+            assert_eq!(format!("{solver:?}"), before, "{fault}");
+            solver.relaxation = original.relaxation.clone();
+            solver.max_newton = original.max_newton;
             solver
                 .step_with_prescribed_boundary_guess(h, &accepted, &valid_guess)
                 .unwrap();

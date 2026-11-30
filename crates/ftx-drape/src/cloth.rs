@@ -3341,6 +3341,8 @@ impl Solver {
     /// every free component must still equal it. Validate that physical source pose, rather than
     /// mistaking the mixed old-free/new-fixed coordinates for an accepted material state. Inertia
     /// and velocities retain their ordinary arithmetic, and the new guess needs full admission.
+    /// Qualified parallel Maxwell/permanent-set histories share this source boundary and commit
+    /// together; standalone plasticity and incompatible history fields remain outside this path.
     pub(crate) fn step_with_prescribed_boundary_guess(
         &mut self,
         h: f64,
@@ -3353,17 +3355,24 @@ impl Solver {
                 "prescribed-boundary source and guess must match the vertex count",
             ));
         }
+        // Atomic history binding admits co-located fields only with matching private network
+        // locks. Every plastic triangle must retain its paired Maxwell branch at this boundary.
+        let unpaired_plasticity = self.membrane_plasticity.as_ref().is_some_and(|plastic| {
+            self.relaxation.as_ref().is_none_or(|relaxation| {
+                (0..self.model.membranes.len()).any(|i| plastic.has(i) && !relaxation.has(i))
+            })
+        });
         if self.contact.is_some()
             || self.integrator != TimeIntegrator::ImplicitEuler
             || self.plasticity.is_some()
-            || self.membrane_plasticity.is_some()
+            || unpaired_plasticity
             || self.knit_hysteresis.is_some()
             || self.model.bending_model == BendingModel::DiscreteShells
             || self.damping.rayleigh_bending_s > 0.0
         {
             return Err(Refusal::new(
                 RefusalCode::OutOfRange,
-                "prescribed-boundary warm starts require contact-free implicit Euler without plasticity, finite-angle bending or bending-rate damping",
+                "prescribed-boundary warm starts require contact-free implicit Euler with elastic, Maxwell or qualified parallel membrane histories, without standalone/bending plasticity, finite-angle bending or bending-rate damping",
             ));
         }
         for (i, (accepted, current)) in accepted_positions.iter().zip(&self.x).enumerate() {
