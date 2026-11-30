@@ -150,6 +150,12 @@ from JSON reports and `DrapeOptions` / `FoldSettings` when at its legacy default
   every finite corrected position before publishing; zero body clearance is a no-op. The ordinary
   exact contact audit can still refuse symmetric, infeasible or unresolved starts. The existing
   native `--start-self-repulsion` and portable option reach this path without a new schema.
+  Earlier-checkpoint recovery also admits the actual source-qualified per-piece contact offsets.
+  A triangle-clear start that overlaps a selected material's physical thickness can therefore
+  recover through the same bounded relaxation history. Every candidate retains its material IDs,
+  welds and full offsets; invalid source/domain inputs still refuse. Explicit checkpoints are not
+  replaced, and an unsuccessful search leaves the caller's start and positions unchanged.
+  Homogeneous and legacy offset-ramp admission retain their existing behavior.
 - **Offline stills & 3D viewer shading (`FTX-27h`)**: deterministic 2×2 MSAA, grazing sheen, and
   16-sample AO in `render`, plus physical fabric sheen, 3-point shadow rig, legible toggle, wireframe
   overlay, and named camera views in `assets/fold_viewer_template.html`.

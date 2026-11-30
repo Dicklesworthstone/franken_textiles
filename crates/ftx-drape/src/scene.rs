@@ -1577,6 +1577,31 @@ fn build_scene_inner(
         });
     }
     let body = Body::new(skin_vertices.to_vec(), skin_triangles.to_vec(), 5e-3)?;
+    let material_contact = contact_materials
+        .map(|field| {
+            let ids: Vec<_> = triangle_owner
+                .iter()
+                .map(|&owner| {
+                    let piece = pattern
+                        .instance(&mesh.instances[owner])
+                        .expect("resolved instance")
+                        .piece_index;
+                    field
+                        .piece_ids
+                        .get(piece)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| {
+                            bad("retained triangle has no active contact material".into())
+                        })
+                })
+                .collect::<Result<_, _>>()?;
+            // The actual source-owned offsets must participate in checkpoint selection. A start
+            // can clear the body's triangles while still overlapping a thick material's offset.
+            let probe = Contact::new(body.clone(), contact, tris.clone(), |_, _| 1e-3);
+            Ok::<_, Refusal>((field, ids, probe))
+        })
+        .transpose()?;
     let (untangled, start_backtracked_from) = admit_body_start(
         &mesh,
         &mut start,
@@ -1588,6 +1613,21 @@ fn build_scene_inner(
         &tree,
         relaxation,
         allow_body_recovery,
+        |positions| {
+            if let Some((field, ids, probe)) = &material_contact {
+                probe
+                    .clone()
+                    .with_surface_materials(
+                        positions,
+                        ids,
+                        &field.surfaces,
+                        field.friction.as_deref(),
+                    )
+                    .map(|_| ())
+            } else {
+                Ok(())
+            }
+        },
     )?;
     // The relaxed start keeps every vertex 4.8 mm out, but an edge between two of them can pass close to
     // a sharp body feature (a thumb by a sleeve hem). Start the barrier at half the smallest distance
@@ -1625,22 +1665,7 @@ fn build_scene_inner(
     };
     let mut solver =
         Solver::new(model, x, &vec![[false; 3]; next], Vec3::ZERO).with_contact(body, admission)?;
-    if let Some(field) = contact_materials {
-        let ids: Vec<_> = triangle_owner
-            .iter()
-            .map(|&owner| {
-                let piece = pattern
-                    .instance(&mesh.instances[owner])
-                    .expect("resolved instance")
-                    .piece_index;
-                field
-                    .piece_ids
-                    .get(piece)
-                    .copied()
-                    .flatten()
-                    .ok_or_else(|| bad("retained triangle has no active contact material".into()))
-            })
-            .collect::<Result<_, _>>()?;
+    if let Some((field, ids, _)) = material_contact {
         let bound = solver
             .contact
             .take()
@@ -1667,8 +1692,9 @@ fn build_scene_inner(
     })
 }
 
-/// Retry only earlier kinematic starts after a body-contact refusal. Material/domain failures
-/// remain authoritative, and a refused search leaves both the start and welded positions intact.
+/// Retry only earlier kinematic starts after body or source-offset contact refuses. The final
+/// candidate check preserves physical per-material clearance; unrelated material/domain failures
+/// remain authoritative. A refused search leaves both the start and welded positions intact.
 #[allow(clippy::too_many_arguments)]
 fn admit_body_start(
     mesh: &GarmentMesh,
@@ -1681,11 +1707,16 @@ fn admit_body_start(
     tree: &NearestTree,
     relaxation: &mut StartRelaxation,
     allow_recovery: bool,
+    mut admit_contact: impl FnMut(&[Vec3]) -> Result<(), Refusal>,
 ) -> Result<(Vec<usize>, Option<usize>), Refusal> {
     let mut trial = x.clone();
-    let refusal = match untangle(&mut trial, tris, body, tree) {
+    let admission = untangle(&mut trial, tris, body, tree).and_then(|counts| {
+        model.check_membrane_domains(&trial)?;
+        admit_contact(&trial)?;
+        Ok(counts)
+    });
+    let refusal = match admission {
         Ok(counts) => {
-            model.check_membrane_domains(&trial)?;
             *x = trial;
             return Ok((counts, None));
         }
@@ -1701,6 +1732,7 @@ fn admit_body_start(
         model.check_membrane_domains(&positions)?;
         let counts = untangle(&mut positions, tris, body, tree)?;
         model.check_membrane_domains(&positions)?;
+        admit_contact(&positions)?;
         Ok((positions, counts))
     })?;
     if let Some((candidate, (positions, counts))) = recovered {
@@ -4040,6 +4072,7 @@ mod grain_tests {
             &tree,
             &mut StartRelaxation::new(None).unwrap(),
             true,
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(rejected, Some(200));
@@ -4078,12 +4111,235 @@ mod grain_tests {
             &tree,
             &mut StartRelaxation::new(None).unwrap(),
             false,
+            |_| Ok(()),
         )
         .unwrap_err();
         assert_eq!(refusal.code, expected.code);
         assert_eq!(refusal.message, expected.message);
         assert_eq!(x, before);
         assert_eq!(format!("{start:?}"), original);
+    }
+
+    #[test]
+    fn per_piece_material_offset_recovers_a_clear_earlier_production_start() {
+        let sheet = |thickness: f64| {
+            let mut properties = serde_json::Map::new();
+            for (key, value, unit) in [
+                ("areal_density", 0.2, "kg/m2"),
+                ("thickness", thickness, "m"),
+                ("warp_stiffness", 100., "N/m"),
+                ("weft_stiffness", 50., "N/m"),
+                ("poisson_warp_weft", 0.2, "1"),
+                ("shear_stiffness", 10., "N/m"),
+                ("bending_rigidity", 3e-5, "N*m"),
+                ("friction_skin", 0.2, "1"),
+            ] {
+                properties.insert(
+                    key.into(),
+                    json!({"value":value,"unit":unit,
+                    "source":"test","evidence":"estimate",
+                    "method":"Synthetic start-clearance regression, not measured textile data"}),
+                );
+            }
+            json!({"material":{"id":"start-clearance","allow_estimates":true,"record":{
+                "id":"start-clearance","name":"Synthetic clearance sheet","form":"woven",
+                "properties":properties,"sources":{"test":{"reference":"test:start-clearance",
+                    "note":"Independent synthetic inputs","accessed_on":"2026-11-30"}}}}})
+        };
+        let mut raw = json!({"schema":"fabric-pattern/1","units":"mm","pieces":[{
+            "id":"panel","cut":{"qty":1},"grain":[[0,0],[0,100]],
+            "vertices":{"a":[-50,0],"b":[50,0],"c":[50,100],"d":[-50,100]},
+            "edges":[{"id":"bottom","from":"a","to":"b"},
+                {"id":"right","from":"b","to":"c"},
+                {"id":"top","from":"c","to":"d"},
+                {"id":"left","from":"d","to":"a"}],
+            "placement":{"part":"torso","radius_mm":80},"fabric":sheet(0.0006)
+        }],"seams":[]});
+        let mesh = GarmentMesh {
+            instances: vec!["panel".into()],
+            verts2d: vec![
+                Vec2::new(-50., 0.),
+                Vec2::new(50., 0.),
+                Vec2::new(50., 100.),
+                Vec2::new(-50., 100.),
+            ],
+            faces: vec![[0, 1, 2], [0, 2, 3]],
+            owner: vec![0; 4],
+            inst_range: vec![(0, 4)],
+            pairs: Vec::new(),
+            seams: Vec::new(),
+            corner: BTreeMap::new(),
+            index: BTreeMap::new(),
+            creases: Vec::new(),
+        };
+        // An outward +x body plane. Rest-length relaxation moves the panel's left edge toward it:
+        // direct x-coordinate gaps at 25 and 200 steps straddle the declared 9.675 mm half-thickness.
+        let vertices = vec![
+            Vec3::new(-0.06, -1., -1.),
+            Vec3::new(-0.06, 1., -1.),
+            Vec3::new(-0.06, 1., 1.),
+            Vec3::new(-0.06, -1., 1.),
+        ];
+        let triangles = vec![[0, 1, 2], [0, 2, 3]];
+        let options = crate::run::DrapeOptions::default();
+        let pattern = Pattern::new(raw.clone());
+        let thin = crate::material::resolve(&pattern, &options).unwrap();
+        let original = build_scene_resolved_with_options(
+            &pattern,
+            mesh.clone(),
+            &DummyFrames,
+            (&vertices, &triangles),
+            &thin,
+            &[],
+            None,
+            SceneBuildOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(original.start.relax_iterations, 200);
+        assert!(original.start_backtracked_from.is_none());
+        assert!(original.untangled.is_empty());
+        let gap = |positions: &[Vec3]| {
+            positions
+                .iter()
+                .map(|p| p.x + 0.06)
+                .fold(f64::INFINITY, f64::min)
+        };
+        let half_thickness = 0.009675;
+        assert!(gap(&original.solver.x) < half_thickness);
+        assert!(gap(&original.solver.x) > crate::start::RELAX_CLEARANCE);
+
+        raw["pieces"][0]["fabric"] = sheet(2. * half_thickness);
+        let pattern = Pattern::new(raw);
+        let material = crate::material::resolve(&pattern, &options).unwrap();
+        let field = material.contact_materials.as_ref().unwrap();
+        let old_refusal = original
+            .solver
+            .contact
+            .as_ref()
+            .unwrap()
+            .clone()
+            .with_surface_materials(
+                &original.solver.x,
+                &[0, 0],
+                &field.surfaces,
+                field.friction.as_deref(),
+            )
+            .unwrap_err();
+        assert_eq!(old_refusal.code, RefusalCode::IntersectingStart);
+        assert_eq!(
+            old_refusal.message,
+            "material-dependent cloth/body start overlaps"
+        );
+
+        let recovered = build_scene_resolved_with_options(
+            &pattern,
+            mesh.clone(),
+            &DummyFrames,
+            (&vertices, &triangles),
+            &material,
+            &[],
+            None,
+            SceneBuildOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(recovered.start_backtracked_from, Some(200));
+        assert_eq!(recovered.start.relax_iterations, 25);
+        assert_eq!(recovered.mesh.verts2d, original.mesh.verts2d);
+        assert_eq!(recovered.mesh.faces, original.mesh.faces);
+        assert_eq!(recovered.weld, original.weld);
+        assert_eq!(recovered.start.presewn, original.start.presewn);
+        assert!(gap(&recovered.solver.x) > half_thickness);
+        assert!(recovered.untangled.is_empty());
+        let bound = recovered.solver.contact.as_ref().unwrap();
+        assert!(bound.has_surface_materials());
+        assert_eq!(bound.params.thickness, half_thickness);
+        assert!(bound.min_gap(&recovered.solver.x, 0.1).unwrap() > 0.);
+
+        // An explicitly selected checkpoint must retain its refusal, not silently select another.
+        let explicit = build_scene_inner(
+            &pattern,
+            mesh,
+            &DummyFrames,
+            &vertices,
+            &triangles,
+            material.fabric,
+            material.options.compression,
+            material.options.contact,
+            &[],
+            material.piece_fabrics.as_deref(),
+            material.response.as_ref(),
+            material.piece_responses.as_deref(),
+            material.knit.as_ref(),
+            material.piece_knits.as_deref(),
+            material.contact_materials.as_ref(),
+            Some(original.start),
+            SceneBuildOptions::default(),
+            None,
+        )
+        .err()
+        .expect("an explicit overlapping checkpoint must refuse");
+        assert_eq!(explicit.code, old_refusal.code);
+        assert_eq!(explicit.message, old_refusal.message);
+
+        let mut invalid_material = crate::material::resolve(&pattern, &options).unwrap();
+        invalid_material.contact_materials.as_mut().unwrap().piece_ids[0] = Some(1);
+        let invalid = build_scene_resolved_with_options(
+            &pattern,
+            recovered.mesh.clone(),
+            &DummyFrames,
+            (&vertices, &triangles),
+            &invalid_material,
+            &[],
+            None,
+            SceneBuildOptions::default(),
+        )
+        .err()
+        .expect("an unknown source surface must refuse");
+        assert_eq!(invalid.code, RefusalCode::InvalidDocument);
+        assert!(
+            invalid
+                .message
+                .contains("one valid surface identity per triangle")
+        );
+    }
+
+    #[test]
+    fn body_offset_recovery_preserves_noncontact_refusals_and_original_state() {
+        let (mesh, mut start, weld, model, body, tree) = body_start_recovery_fixture();
+        start.relaxed = start.presewn.clone();
+        let before = format!("{start:?}");
+        for fail_later in [false, true] {
+            let mut positions = start.relaxed.clone();
+            let mut calls = 0;
+            let refusal = admit_body_start(
+                &mesh,
+                &mut start,
+                &weld,
+                &model,
+                &mut positions,
+                &mesh.faces,
+                &body,
+                &tree,
+                &mut StartRelaxation::new(None).unwrap(),
+                true,
+                |_| {
+                    calls += 1;
+                    Err(Refusal::new(
+                        if fail_later && calls == 1 {
+                            RefusalCode::IntersectingStart
+                        } else {
+                            RefusalCode::InvalidDocument
+                        },
+                        "unavailable material contact assignment",
+                    ))
+                },
+            )
+            .unwrap_err();
+            assert_eq!(refusal.code, RefusalCode::InvalidDocument);
+            assert_eq!(calls, if fail_later { 2 } else { 1 });
+            assert_eq!(positions, start.relaxed);
+            assert_eq!(format!("{start:?}"), before);
+        }
     }
 
     #[test]
@@ -4171,6 +4427,7 @@ mod grain_tests {
                 &tree,
                 &mut work,
                 true,
+                |_| Ok(()),
             );
             if options == limited && !cached {
                 let refusal = result.unwrap_err();
@@ -4411,6 +4668,7 @@ mod grain_tests {
             &tree,
             &mut relaxation,
             true,
+            |_| Ok(()),
         )
         .unwrap();
         assert_eq!(rejected, Some(600));
