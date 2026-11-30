@@ -95,15 +95,9 @@ fn posing_bolero_135_135_diagnose() {
     {
         let body = PosableBody::parse(&header, &data).expect("baked body");
         let t0 = Instant::now();
-        let res = Session::start_posed(
-            body,
-            &pattern,
-            &fit,
-            settings.clone(),
-            135.0,
-            135.0,
-            |msg| println!("[default {:.2}s] {msg}", t0.elapsed().as_secs_f64()),
-        );
+        let res = Session::start_posed(body, &pattern, &fit, settings, 135.0, 135.0, |msg| {
+            println!("[default {:.2}s] {msg}", t0.elapsed().as_secs_f64())
+        });
         match res {
             Ok(s) => println!(
                 "[default {:.2}s] OK flags={:?}",
@@ -117,11 +111,14 @@ fn posing_bolero_135_135_diagnose() {
     // 2. Run with adaptive_barrier enabled at (135, 135).
     {
         let body = PosableBody::parse(&header, &data).expect("baked body");
-        let mut s_ab = settings.clone();
+        let mut s_ab = settings;
         s_ab.adaptive_barrier = Some(ftx_drape::contact::AdaptiveBarrierPolicy::default());
         let t0 = Instant::now();
         let res = Session::start_posed(body, &pattern, &fit, s_ab, 135.0, 135.0, |msg| {
-            println!("[adaptive_barrier {:.2}s] {msg}", t0.elapsed().as_secs_f64())
+            println!(
+                "[adaptive_barrier {:.2}s] {msg}",
+                t0.elapsed().as_secs_f64()
+            )
         });
         match res {
             Ok(s) => println!(
@@ -129,7 +126,10 @@ fn posing_bolero_135_135_diagnose() {
                 t0.elapsed().as_secs_f64(),
                 s.summary()["report"]["gating"]
             ),
-            Err(e) => println!("[adaptive_barrier {:.2}s] ERR {e}", t0.elapsed().as_secs_f64()),
+            Err(e) => println!(
+                "[adaptive_barrier {:.2}s] ERR {e}",
+                t0.elapsed().as_secs_f64()
+            ),
         }
     }
 }

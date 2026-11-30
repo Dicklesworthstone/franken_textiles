@@ -6036,7 +6036,12 @@ mod tests {
             .unwrap();
             let err = cmd_dye(&args).unwrap_err();
             assert_eq!(err.code, RefusalCode::UnqualifiedProcess);
-            assert!(err.message.contains("provides 4 primaries"));
+            assert!(
+                err.message.contains("supports 1..=4 primaries")
+                    && err.message.contains("without 31-node K/S spectra"),
+                "unexpected 5-primary refusal message: {}",
+                err.message
+            );
             assert!(!five_out.exists());
         }
 

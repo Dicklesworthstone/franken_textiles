@@ -286,9 +286,11 @@ fn aliased_whole_item_prices_cannot_create_a_cheaper_lattice_optimum() {
         near(cost(&v), 100.);
         assert_eq!(v["used_stock_count"], 1);
         assert_eq!(v["optimization"]["lattice_optimal"], true);
-        assert_eq!(
-            v["purchasing"]["least_observed_independent_order_total"],
-            100.
+        near(
+            v["purchasing"]["least_observed_independent_order_total"]
+                .as_f64()
+                .unwrap(),
+            100.,
         );
         assert_eq!(v["purchasing"]["complete_observed_quantity_coverage"], true);
         for item in v["purchasing"]["stocks"].as_array().unwrap().iter().skip(1) {

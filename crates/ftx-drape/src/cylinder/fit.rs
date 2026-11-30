@@ -2959,12 +2959,14 @@ mod tests {
                     > 0.1
             );
         }
+        let mut domain = [[0.0_f64; 2]; 3];
+        merge_strain_range(&mut domain, reference.path_strain_range);
         let published = publish(
             &input,
             &budget.baseline,
             &sha256_hex(b"joint cylinder replay"),
             &truth,
-            [[0.0, 0.07], [-1e-4, 1e-4], [-0.002, 0.002]],
+            domain,
         )
         .unwrap();
         let replay = cylinder::evaluate(&cylinder::Request {
