@@ -469,10 +469,12 @@ verdicts below predate this stricter acceptance boundary and require fresh produ
 
 At unresolved floating-point energy differences, a failed Armijo trial may use approximate Wolfe
 slopes only for a full, domain- and CCD-admitted step. Both the predicted decrement and absolute
-energy discrepancy must be at most `16 * EPSILON * max(abs(old_energy), abs(new_energy), inertia_coord_scale)`
+energy discrepancy must be at most `16 * EPSILON * max(abs(old_energy), abs(new_energy), inertia_coord_scale, membrane_coord_scale)`
 (where dynamic steps include `sum_i c_m m_i max(||x_i - xt_i||, ||trial_i - xt_i||) max(||x_i||, ||trial_i||, ||xt_i||)`
-to bound world-coordinate quantization of `0.5 c_m m ||x - xt||^2`), an explicit numerical error
-estimate. Finite free-gradient infinity norm must strictly decrease. This admits
+to bound world-coordinate quantization of `0.5 c_m m ||x - xt||^2`, and active membrane elements
+include per-branch `sum_e sum_a |dW_e/dx_a| |x_a|` summed before opposing branch and neighbor forces
+cancel at shared vertices), an explicit numerical error estimate. Finite free-gradient infinity norm
+must strictly decrease. This admits
 another Newton iterate, never early convergence or a looser correction tolerance; timed strips
 retain their separate force gate. `SolveReport.roundoff_steps` counts these steps through lag rounds,
 and actual energy values remain visible. Scalar rejection tests, nominal-density 4%/8% cyclic strip
@@ -899,8 +901,10 @@ frame (+u along the grain).
   when slack, so a casing's elastic only ever pulls it in; PSD Hessian.
 
 **Solver.** Exact Hessian first; when the LDLᵀ inertia shows a negative eigenvalue, element blocks are
-projected to PSD (negative eigenvalues zeroed) for the rest of that solve (retrying the exact Hessian
-cost a second assembly and factorization nearly every iteration on a garment); steepest descent if even
+projected to PSD (negative eigenvalues zeroed), re-probing the exact Hessian with exponential backoff
+(after 4, 8, 16 consecutive full-step projected iterations) so buckled or wrinkled equilibria
+recover quadratic convergence once inside a locally convex basin without wasting a second assembly on
+every indefinite garment iteration; steepest descent if even
 that is singular. A block that is PSD by construction is not projected (`Local::psd`): every hinge (a
 Gram matrix), and a membrane whose geometric stress matrix [[σ₁φ₁', σ₁₂], [σ₁₂, σ₂φ₂']] is PSD with no
 negative softening term σᵢφᵢ''. Projecting those had only rebuilt them from Jacobi eigenvectors after a

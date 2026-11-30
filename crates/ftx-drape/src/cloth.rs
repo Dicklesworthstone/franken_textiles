@@ -1760,13 +1760,11 @@ impl Solver {
         }
     }
 
-    /// Energy scale for [`roundoff_step`]: the larger of the endpoint energies and, on dynamic
-    /// steps, the first-order world-coordinate quantization scale `Σ c_m m ‖x − x̃‖ max(‖x‖, ‖x̃‖)`
-    /// of the inertial term `½ c_m m ‖x − x̃‖²` (which dominates when a moving or translated garment
-    /// sits far from the origin relative to `‖x − x̃‖`).
-    /// Paired membrane histories also retain their separate element gradient-coordinate scales:
-    /// small Green/elastic strains can lose precision before their nonzero stresses cancel at
-    /// shared vertices. The assembled residual and stored energy alone miss that evaluation scale.
+    /// Energy scale for [`roundoff_step`]: the larger of the endpoint energies, the dynamic
+    /// world-coordinate inertia quantization scale `Σ c_m m ‖x − x̃‖ max(‖x‖, ‖x̃‖)` of
+    /// `½ c_m m ‖x − x̃‖²`, and the per-element membrane gradient-coordinate work
+    /// `Σ_e Σ_a |∂W_e/∂x_a| |x_a|` summed across active branches before opposing element and
+    /// branch forces cancel at shared vertices.
     fn energy_roundoff_scale(
         &self,
         x: &[Vec3],
@@ -1793,35 +1791,55 @@ impl Solver {
                 scale = scale.max(inertia_coord);
             }
         }
-        if let StepContext::ImplicitEuler { h, .. } = ctx
-            && let (Some(plastic), Some(maxwell)) = (&self.membrane_plasticity, &self.relaxation)
-        {
-            for pose in [x, trial] {
-                let mut membrane_coord = 0.0;
-                for (i, element) in self.model.membranes.iter().enumerate() {
-                    if !plastic.has(i) || !maxwell.has(i) {
-                        continue;
-                    }
-                    // Keep branch and element contributions separate before taking absolutes;
-                    // their physical force cancellation is not cancellation of evaluation error.
-                    for local in [
-                        plastic.local(i, pose, true),
-                        maxwell.local(i, pose, Some(h)),
-                    ]
+        let dynamic = ctx.is_dynamic();
+        let time_step = ctx.time_step();
+        let elastic_inv_weight = match ctx {
+            StepContext::GeneralizedAlpha { params, .. } => 1.0 / params.elastic_weight(),
+            StepContext::Static | StepContext::ImplicitEuler { .. } => 1.0,
+        };
+        for pose in [x, trial] {
+            let eval_buf = match ctx {
+                StepContext::GeneralizedAlpha { x0, params, .. } => Some(
+                    pose.iter()
+                        .zip(x0)
+                        .map(|(&xn, &xo)| params.eval_pos(xn, xo))
+                        .collect::<Vec<_>>(),
+                ),
+                StepContext::Static | StepContext::ImplicitEuler { .. } => None,
+            };
+            let x_el = eval_buf.as_deref().unwrap_or(pose);
+            let mut membrane_coord = 0.0;
+            for (i, element) in self.model.membranes.iter().enumerate() {
+                let primary = self
+                    .membrane_plasticity
+                    .as_ref()
+                    .and_then(|field| field.local(i, x_el, dynamic))
+                    .unwrap_or_else(|| self.model.membrane_elastic_local(i, x_el));
+                let relaxation = self
+                    .relaxation
+                    .as_ref()
+                    .and_then(|field| field.local(i, x_el, time_step));
+                let knit_hysteresis = self
+                    .knit_hysteresis
+                    .as_ref()
+                    .and_then(|field| field.local(i, x_el));
+                // Keep branch and element contributions separate before taking absolutes;
+                // their physical force cancellation is not cancellation of evaluation error.
+                for local in [Some(primary), relaxation, knit_hysteresis]
                     .into_iter()
                     .flatten()
-                    {
-                        for (component, gradient) in local.grad.into_iter().enumerate() {
-                            membrane_coord += gradient.abs()
-                                * pose[element.v[component / 3]][component % 3].abs();
-                        }
+                {
+                    for (component, gradient) in local.grad.into_iter().enumerate() {
+                        membrane_coord +=
+                            gradient.abs() * x_el[element.v[component / 3]][component % 3].abs();
                     }
                 }
-                if !membrane_coord.is_finite() {
-                    return f64::INFINITY;
-                }
-                scale = scale.max(membrane_coord);
             }
+            membrane_coord *= elastic_inv_weight;
+            if !membrane_coord.is_finite() {
+                return f64::INFINITY;
+            }
+            scale = scale.max(membrane_coord);
         }
         scale
     }
@@ -2468,9 +2486,13 @@ impl Solver {
         };
         let mut prev_grad_l2: Option<f64> = None;
         let mut ew_eta = eta_max;
-        // Once a solve has met negative inertia it keeps projecting: retrying the exact Hessian first
-        // cost a second assembly and factorization on almost every iteration of a garment.
+        // Once a solve meets negative inertia it projects element Hessians to PSD, but re-probes
+        // the exact Hessian with exponential backoff after consecutive full-step projected
+        // iterations so buckled or wrinkled equilibria recover quadratic convergence once inside
+        // a locally convex basin.
         let mut projecting = false;
+        let mut projected_full_steps = 0usize;
+        let mut exact_probe_interval = 4usize;
         let mut retried_exact_noop = false;
         let mut force_base_lin_tol = false;
         let mut force_exact_ldlt = false;
@@ -2500,7 +2522,8 @@ impl Solver {
             };
             // Exact Hessian first (quadratic convergence near a minimum); element blocks projected to
             // PSD only when the factorization reports negative inertia (plan §11.2).
-            let (mut g, mut a_mat, mut p, mut used_lin_tol) = if projecting {
+            let try_exact = !projecting || projected_full_steps >= exact_probe_interval;
+            let (mut g, mut a_mat, mut p, mut used_lin_tol) = if !try_exact {
                 (Vec::new(), None, None, base_linear_tol)
             } else {
                 let (g, a) = self.assemble_ctx(&self.x, ctx, false, true);
@@ -2514,11 +2537,23 @@ impl Solver {
                     iter_adaptive_ilu,
                     &mut rep,
                 )?;
+                if p.is_some() {
+                    projecting = false;
+                    projected_full_steps = 0;
+                    exact_probe_interval = 4;
+                } else if projecting {
+                    exact_probe_interval = (exact_probe_interval * 2).min(16);
+                    projected_full_steps = 0;
+                }
                 (g, Some(a), p, lin_tol)
             };
             let mut newton_correction = true;
             if p.is_none() {
-                projecting = true;
+                if !projecting {
+                    projecting = true;
+                    projected_full_steps = 0;
+                    exact_probe_interval = 4;
+                }
                 rep.projected_iterations += 1;
                 let (g2, a2) = self.assemble_ctx(&self.x, ctx, true, true);
                 g = g2;
@@ -2582,6 +2617,8 @@ impl Solver {
                 )?;
                 if p_tight.is_none() && !projecting {
                     projecting = true;
+                    projected_full_steps = 0;
+                    exact_probe_interval = 4;
                     rep.projected_iterations += 1;
                     let (g2, a2) = self.assemble_ctx(&self.x, ctx, true, true);
                     g = g2;
@@ -2704,6 +2741,13 @@ impl Solver {
             if !accepted {
                 rep.line_search_failures += 1;
                 break;
+            }
+            if projecting {
+                if alpha == 1.0 && !escalated && !unchanged {
+                    projected_full_steps += 1;
+                } else {
+                    projected_full_steps = 0;
+                }
             }
             if unchanged && !escalated {
                 if used_lin_tol > base_linear_tol {
@@ -4515,6 +4559,74 @@ mod line_search_tests {
                 (residual, r1),
             ));
         }
+    }
+
+    #[test]
+    fn energy_roundoff_scale_includes_active_elastic_and_standalone_maxwell_work() {
+        let selection: ftx_pattern::material_catalog::Selection = serde_json::from_str(
+            include_str!("../../../tests/fixtures/materials/synthetic-relaxation.json"),
+        )
+        .unwrap();
+        let material = ftx_pattern::materials::Catalog::builtin()
+            .unwrap()
+            .resolve(&selection)
+            .unwrap();
+        let m = material.mechanics().unwrap();
+        let rest = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.1, 0.0),
+            Vec2::new(0.0, 0.1),
+            Vec2::new(0.1, 0.1),
+        ];
+        // Translate far from the origin and apply a tiny 1% stretch so element forces cancel at
+        // shared vertices while per-element |g|*|x| is orders of magnitude above stored energy.
+        let offset = Vec3::new(10.0, 10.0, 0.0);
+        let stretched: Vec<Vec3> = rest
+            .iter()
+            .map(|p| offset + Vec3::new(p.x, p.y * 1.01, 0.0))
+            .collect();
+        let model = ClothModel::new(
+            rest,
+            &[[0, 1, 2], [1, 3, 2]],
+            Membrane::orthotropic(m.warp_n_m, m.weft_n_m, m.poisson, m.shear_n_m, 1.0),
+            0.0,
+            m.areal_kg_m2,
+        )
+        .unwrap();
+        let fixed = vec![[true; 3]; 4];
+        let elastic_solver = Solver::new(model.clone(), stretched.clone(), &fixed, Vec3::ZERO);
+        let maxwell_solver = Solver::new(model, stretched.clone(), &fixed, Vec3::ZERO)
+            .with_relaxation(&vec![material.membrane_relaxation().unwrap(); 2])
+            .unwrap();
+
+        let h = 0.5;
+        let ctx = StepContext::ImplicitEuler {
+            xt: &stretched,
+            h,
+            damping: None,
+        };
+        let e_elastic = elastic_solver.potential_ctx(&stretched, ctx).unwrap();
+        let e_maxwell = maxwell_solver.potential_ctx(&stretched, ctx).unwrap();
+        let scale_elastic =
+            elastic_solver.energy_roundoff_scale(&stretched, &stretched, ctx, e_elastic, e_elastic);
+        let scale_maxwell =
+            maxwell_solver.energy_roundoff_scale(&stretched, &stretched, ctx, e_maxwell, e_maxwell);
+        assert!(
+            scale_elastic > 100.0 * e_elastic,
+            "elastic membrane coordinate work should exceed net stored energy: scale={scale_elastic}, e={e_elastic}"
+        );
+        assert!(
+            scale_maxwell > scale_elastic,
+            "standalone Maxwell branch should add to the per-element coordinate scale: maxwell={scale_maxwell}, elastic={scale_elastic}"
+        );
+        let mut non_finite = stretched.clone();
+        non_finite[0].x = f64::NAN;
+        assert!(
+            !maxwell_solver
+                .energy_roundoff_scale(&stretched, &non_finite, ctx, e_maxwell, e_maxwell)
+                .is_finite(),
+            "non-finite membrane coordinates must fail closed"
+        );
     }
 }
 

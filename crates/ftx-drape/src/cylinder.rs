@@ -676,11 +676,18 @@ pub(super) fn affine_cylinder_guess(
     };
     // A negative holder increment can still be tensile unloading. An artificial radial
     // buckling perturbation would then invent hoop strain outside an acquired history domain.
-    // Retain that geometric seed below reference separation or on an existing barrel shape;
+    // Retain that geometric seed below reference separation or on an existing barrel shape,
+    // scaling an unbarrelled seed only by net compression below reference separation;
     // this is not a test of history-dependent compressive stress.
-    let geometric_buckling_seed = dz_m < 0.0
-        && n_z >= 3
-        && (barrelled || x_prev[n_z * n_theta].z + dz_m < fixture.nominal_free_height_m);
+    let z_prev = x_prev[n_z * n_theta].z;
+    let z_next = z_prev + dz_m;
+    let geometric_buckling_seed =
+        dz_m < 0.0 && n_z >= 3 && (barrelled || z_next < fixture.nominal_free_height_m);
+    let buckling_dz_m = if barrelled {
+        dz_m
+    } else {
+        (z_next - z_prev.min(fixture.nominal_free_height_m)).min(0.0)
+    };
     for iz in 1..n_z {
         let height_fraction = iz as f64 / n_z as f64;
         let (frac_z, dr_m) = if geometric_buckling_seed {
@@ -690,7 +697,7 @@ pub(super) fn affine_cylinder_guess(
             } else {
                 height_fraction
             };
-            let dr = (-0.55 * dz_m) * det::sin(PI * height_fraction);
+            let dr = (-0.55 * buckling_dz_m) * det::sin(PI * height_fraction);
             (fz, dr)
         } else {
             (height_fraction, 0.0)
@@ -1677,6 +1684,16 @@ mod tests {
         let middle = fixture.cells[0] * (fixture.cells[1] / 2);
         let compressed = affine_cylinder_guess(&mesh.reference_positions, &fixture, -0.0005, 0.0);
         assert!(radius(compressed[middle]) > radius(mesh.reference_positions[middle]));
+        // Crossing from tension above nominal_free_height_m to the same compressed separation
+        // must scale the unbarrelled radial seed only by compression below nominal_free_height_m,
+        // never by the tensile unloading travel above it.
+        let crossed = affine_cylinder_guess(&stretched, &fixture, -0.0025, 0.0);
+        assert!(
+            (radius(crossed[middle]) - radius(compressed[middle])).abs() < 1e-12,
+            "crossed={} vs compressed={}",
+            radius(crossed[middle]),
+            radius(compressed[middle])
+        );
         for row in 1..fixture.cells[1] {
             for point in &mut stretched[row * fixture.cells[0]..(row + 1) * fixture.cells[0]] {
                 point.x *= 1.01;
@@ -2644,6 +2661,62 @@ mod tests {
                     serde_json::to_value(expected).unwrap()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn synthetic_cylinder_fixture_converges_through_twist_and_buckling_within_budget() {
+        let req: Request = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/materials/synthetic-cylinder-experiment.json"
+        ))
+        .unwrap();
+        let report = evaluate(&req).unwrap();
+        assert_eq!(report.states.len(), 8);
+        for state in report.states.iter().skip(1) {
+            let solve = state.solve.as_ref().unwrap();
+            assert!(solve.converged, "t={}", state.time_s);
+            assert!(
+                solve.iterations <= req.controls.max_newton,
+                "t={}: iterations {} > {}",
+                state.time_s,
+                solve.iterations,
+                req.controls.max_newton
+            );
+            assert!(
+                solve.last_step / state.time_step_s < req.controls.velocity_tolerance_m_s,
+                "t={}: step/h {} >= {}",
+                state.time_s,
+                solve.last_step / state.time_step_s,
+                req.controls.velocity_tolerance_m_s
+            );
+            assert!(
+                state.free_dynamic_residual_n <= req.controls.force_tolerance_n,
+                "t={}: residual {} > {}",
+                state.time_s,
+                state.free_dynamic_residual_n,
+                req.controls.force_tolerance_n
+            );
+        }
+        // Halving max_step_s on the twist ramp previously stalled in the roundoff band with
+        // thousands of line-search halvings because standalone Maxwell + elastic membrane
+        // element coordinate work was omitted from energy_roundoff_scale.
+        let mut fine_twist = req.clone();
+        fine_twist.loading.truncate(3);
+        fine_twist.controls.max_step_s = 0.25;
+        let fine = evaluate(&fine_twist).unwrap();
+        for state in fine.states.iter().skip(1) {
+            let solve = state.solve.as_ref().unwrap();
+            assert!(solve.converged, "fine t={}", state.time_s);
+            assert!(
+                solve.halvings < 20,
+                "fine t={}: unexpected line-search halvings {}",
+                state.time_s,
+                solve.halvings
+            );
+            assert!(
+                solve.last_step / state.time_step_s < fine_twist.controls.velocity_tolerance_m_s
+            );
+            assert!(state.free_dynamic_residual_n <= fine_twist.controls.force_tolerance_n);
         }
     }
 }
