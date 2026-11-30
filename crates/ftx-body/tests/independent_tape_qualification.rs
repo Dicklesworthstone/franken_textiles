@@ -680,6 +680,10 @@ fn append_stepped_column(
 }
 
 fn build_analytic_mannequin() -> AnnyModel {
+    build_analytic_mannequin_with_arm_cant(0.0)
+}
+
+fn build_analytic_mannequin_with_arm_cant(arm_cant_deg: f64) -> AnnyModel {
     let bones = vec![
         "root",
         "upperarm01.R",
@@ -700,8 +704,9 @@ fn build_analytic_mannequin() -> AnnyModel {
         "head",
     ];
     let parents = vec![-1i64, 0, 1, 2, 3, 0, 5, 6, 7, 0, 9, 10, 0, 12, 13, 0, 15];
-    // Bone heads and tails (metres). Arms point straight down (-Z) so `-m.col(1)` is `+Z`.
-    let joint_specs: [([f64; 3], [f64; 3]); 17] = [
+    // Bone heads and tails (metres). Arms point straight down (-Z) when `arm_cant_deg == 0` so
+    // `-m.col(1)` is `+Z`, or canted outward in the X-Z plane for `Pose::a_pose` abduction tests.
+    let mut joint_specs: [([f64; 3], [f64; 3]); 17] = [
         ([0.0, 0.0, 0.0], [0.0, 0.0, 0.1]),           // 0 root
         ([-0.135, 0.0, 0.820], [-0.135, 0.0, 0.750]), // 1 upperarm01.R
         ([-0.135, 0.0, 0.750], [-0.135, 0.0, 0.620]), // 2 upperarm02.R
@@ -720,8 +725,7 @@ fn build_analytic_mannequin() -> AnnyModel {
         ([0.0, 0.0, 0.855], [0.0, 0.0, 0.900]),       // 15 neck01
         ([0.0, 0.0, 0.920], [0.0, 0.0, 0.980]),       // 16 head
     ];
-    let heads: Vec<f64> = joint_specs.iter().flat_map(|(h, _)| *h).collect();
-    let tails: Vec<f64> = joint_specs.iter().flat_map(|(_, t)| *t).collect();
+    // Bone heads and tails are materialized after optional outward arm cant below.
 
     let mut vertices = Vec::new();
     let mut influences = Vec::new();
@@ -954,6 +958,41 @@ fn build_analytic_mannequin() -> AnnyModel {
         );
     }
 
+    if arm_cant_deg != 0.0 {
+        let rad = arm_cant_deg.to_radians();
+        let (s, c) = (rad.sin(), rad.cos());
+        let rotate_outward = |pt: &mut [f64; 3], pivot: [f64; 3], sign_x: f64| {
+            let dx = pt[0] - pivot[0];
+            let dz = pt[2] - pivot[2];
+            pt[0] = pivot[0] + dx * c - sign_x * dz * s;
+            pt[2] = pivot[2] + sign_x * dx * s + dz * c;
+        };
+        let right_pivot = joint_specs[1].0;
+        let left_pivot = joint_specs[5].0;
+        for (idx, (head, tail)) in joint_specs.iter_mut().enumerate() {
+            if (1..=4).contains(&idx) {
+                rotate_outward(head, right_pivot, -1.0);
+                rotate_outward(tail, right_pivot, -1.0);
+            } else if (5..=8).contains(&idx) {
+                rotate_outward(head, left_pivot, 1.0);
+                rotate_outward(tail, left_pivot, 1.0);
+            }
+        }
+        for (vi, &bone) in influences.iter().enumerate() {
+            let mut pt = [vertices[3 * vi], vertices[3 * vi + 1], vertices[3 * vi + 2]];
+            if (1..=4).contains(&bone) {
+                rotate_outward(&mut pt, right_pivot, -1.0);
+            } else if (5..=8).contains(&bone) {
+                rotate_outward(&mut pt, left_pivot, 1.0);
+            } else {
+                continue;
+            }
+            vertices[3 * vi..3 * vi + 3].copy_from_slice(&pt);
+        }
+    }
+    let heads: Vec<f64> = joint_specs.iter().flat_map(|(h, _)| *h).collect();
+    let tails: Vec<f64> = joint_specs.iter().flat_map(|(_, t)| *t).collect();
+
     let n = vertices.len() / 3;
     let nfaces = faces.len() / 3;
     let bone_count = bones.len();
@@ -1168,7 +1207,8 @@ fn analytic_articulated_mannequin_recovers_all_21_closed_form_tape_functionals_a
 fn photo_tape_subsets_match_all_functionals_and_keep_authored_order() {
     use ftx_body::correspondence::{Configuration, CorrespondenceModel};
 
-    let model = build_analytic_mannequin();
+    // Non-vertical rest arms give `Pose::a_pose(35.0)` a unique abduction plane matching Anny.
+    let model = build_analytic_mannequin_with_arm_cant(20.0);
     let params = model.params(Phenotype {
         age: age_parameter_for_years(30.0),
         ..Phenotype::default()
