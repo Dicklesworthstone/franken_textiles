@@ -60,6 +60,16 @@ pub fn knit_shape_json(request_json: &str) -> Result<String, Refusal> {
         .map(serde_json::from_str)
         .transpose()
         .map_err(invalid_json)?;
+    if req
+        .material_sha256
+        .as_ref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "material_sha256 must identify the independently selected source material",
+        ));
+    }
     let profile = crate::knit::resolve_knit_machine(&req.machine)?;
     let bundle = export_shaped_knit(
         ShapedKnitSource {
@@ -73,6 +83,9 @@ pub fn knit_shape_json(request_json: &str) -> Result<String, Refusal> {
         receipt.as_ref(),
         &req.created,
     )?;
+    let pattern_json = std::str::from_utf8(&bundle.export.files["pattern.knit.json"])
+        .map_err(|error| Refusal::new(RefusalCode::InvalidDocument, error.to_string()))?
+        .to_owned();
     let files: Vec<_> = bundle.export.files.into_iter().collect();
     let manifest: Vec<_> = files
         .iter()
@@ -87,6 +100,7 @@ pub fn knit_shape_json(request_json: &str) -> Result<String, Refusal> {
         "machine":profile.id,
         "source_file_sha256":bundle.source_file_sha256,
         "pattern_sha256":bundle.report.doc.canonical_sha256()?,
+        "pattern_json":pattern_json,
         "shape":bundle.report,
         "files":manifest,
         "archive_base64":crate::knit::encode_base64(&archive),
@@ -167,6 +181,23 @@ mod tests {
         );
         assert_eq!(result["source_file_sha256"], sha256_hex(shell.as_bytes()));
         assert_eq!(result["shape"]["course_count"], 20);
+        let pattern_json = result["pattern_json"]
+            .as_str()
+            .expect("knit_shape_json must return exact pattern_json");
+        let parsed_doc: ftx_pattern::knit::KnitDoc = serde_json::from_str(pattern_json).unwrap();
+        assert_eq!(
+            result["pattern_sha256"],
+            parsed_doc.canonical_sha256().unwrap()
+        );
+        assert_eq!(
+            pattern_json.as_bytes(),
+            files
+                .iter()
+                .find(|(name, _)| name == "pattern.knit.json")
+                .unwrap()
+                .1
+                .as_slice()
+        );
         assert!(
             result["shape"].get("doc").is_none(),
             "the graph has its own exact artifact"
@@ -183,6 +214,12 @@ mod tests {
         assert_eq!(result["physical_knitting_validated"], false);
         assert_eq!(result["hardware_execution_authorized"], false);
         assert_eq!(result["fit_claimed"], false);
+        let mut blank_mat = request.clone();
+        blank_mat["material_sha256"] = json!("   ");
+        assert_eq!(
+            knit_shape_json(&blank_mat.to_string()).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
         request["machine"] = json!("kniterate-7e");
         request["gauge"]["needle_pitch_mm"] = json!(25.4 / 7.0);
         request["config"]["cam_setting"] = json!(7.0);

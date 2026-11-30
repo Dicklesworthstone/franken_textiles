@@ -6,6 +6,9 @@ const runPanelBtn = document.getElementById("runPanel");
 const runPulloverBtn = document.getElementById("runPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
+const useExportedForDrapeBtn = document.getElementById("useExportedForDrapeBtn");
+const useExportedForDyeBtn = document.getElementById("useExportedForDyeBtn");
+const clearDrapePatternHandoffBtn = document.getElementById("clearDrapePatternHandoff");
 const runDrapeBtn = document.getElementById("runDrape");
 const cancelDrapeBtn = document.getElementById("cancelDrape");
 const useDrapedForDyeBtn = document.getElementById("useDrapedForDyeBtn");
@@ -28,6 +31,7 @@ const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
 const targetByRequest = new Map();
+const exportPatternByRequest = new Map();
 const drapePatternByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
 const MAX_EXPORT_INPUT_BYTES = 4 * 1024 * 1024;
@@ -37,6 +41,8 @@ const MAX_DRAFT_INPUT_BYTES = 24 * 1024 * 1024;
 const MAX_DRAPE_INPUT_BYTES = 32 * 1024 * 1024;
 const MAX_ANNY_MODEL_BYTES = 512 * 1024 * 1024;
 let drapeMesh = null;
+let latestExportedKnit = null;
+let handedOffDrapePattern = null;
 let latestDrapedKnit = null;
 let handedOffDyePattern = null;
 let latestExtractedShell = null;
@@ -117,8 +123,33 @@ function invalidatePullover() {
   clearPulloverResult();
 }
 
+function updateDrapePatternHandoffUi() {
+  const box = document.getElementById("drapePatternHandoff");
+  const text = document.getElementById("drapePatternHandoffText");
+  if (handedOffDrapePattern) {
+    const shaSuffix = handedOffDrapePattern.pattern_sha256
+      ? ` (SHA-256 ${handedOffDrapePattern.pattern_sha256.slice(0, 12)}…)`
+      : "";
+    text.textContent = `Using ${handedOffDrapePattern.pattern_name || "pattern.knit.json"} from Section 4${shaSuffix}. Choose a local Knit Pattern JSON file above to override.`;
+    box.hidden = false;
+  } else {
+    text.textContent = "";
+    box.hidden = true;
+  }
+}
+
+function clearDrapePatternHandoff() {
+  const hadHandoff = handedOffDrapePattern !== null;
+  handedOffDrapePattern = null;
+  updateDrapePatternHandoffUi();
+  return hadHandoff;
+}
+
 function clearExportResult() {
   cancelExportBtn.disabled = true;
+  latestExportedKnit = null;
+  useExportedForDrapeBtn.disabled = true;
+  useExportedForDyeBtn.disabled = true;
   clearDownloads(document.getElementById("exportDownloads"));
   document.getElementById("exportOut").hidden = true;
   document.getElementById("exportSummary").textContent = "";
@@ -127,7 +158,15 @@ function clearExportResult() {
 
 function invalidateExport() {
   latestRequestByKind.export = ++reqId;
+  exportPatternByRequest.clear();
   clearExportResult();
+  if (clearDrapePatternHandoff()) {
+    invalidateDrape();
+  }
+  if (handedOffDyePattern?.source_section === "Section 4" && clearDyePatternHandoff()) {
+    invalidateDye();
+    selectDyeMode();
+  }
 }
 
 function updateDyePatternHandoffUi() {
@@ -139,7 +178,8 @@ function updateDyePatternHandoffUi() {
     const shaSuffix = handedOffDyePattern.pattern_sha256
       ? ` (SHA-256 ${handedOffDyePattern.pattern_sha256.slice(0, 12)}…)`
       : "";
-    text.textContent = `Using ${parts.join(" + ")} from Section 5${shaSuffix}. Choose a local Knit Pattern JSON file above to override.`;
+    const origin = handedOffDyePattern.source_section || "Section 5";
+    text.textContent = `Using ${parts.join(" + ")} from ${origin}${shaSuffix}. Choose a local Knit Pattern JSON file above to override.`;
     box.hidden = false;
   } else {
     text.textContent = "";
@@ -170,7 +210,7 @@ function invalidateDrape() {
   latestRequestByKind.drape = ++reqId;
   drapePatternByRequest.clear();
   clearDrapeResult();
-  if (clearDyePatternHandoff()) {
+  if (handedOffDyePattern?.source_section !== "Section 4" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
   }
@@ -564,7 +604,7 @@ function renderPullover(res) {
   document.getElementById("pulloverOut").hidden = false;
 }
 
-function renderExport(res) {
+function renderExport(res, exportContext) {
   clearExportResult();
   for (const flag of ["machine_executable", "hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
     if (res[flag] !== false) {
@@ -600,6 +640,35 @@ function renderExport(res) {
     "\n\n=== Virtual machine report ===\n" + JSON.stringify(res.vm_report, null, 2) +
     "\n\n=== Certificate ===\n" + JSON.stringify(res.cert, null, 2);
   makeDownload(document.getElementById("exportDownloads"), "knit-export.zip", archive, "application/zip");
+  const exportedPatternJson = typeof res.pattern_json === "string" && res.pattern_json.trim()
+    ? res.pattern_json
+    : (typeof exportContext?.saved_pattern_json === "string" && exportContext.saved_pattern_json.trim()
+      ? exportContext.saved_pattern_json
+      : null);
+  if (exportedPatternJson) {
+    let patternName = typeof res.garment === "string" && res.garment ? res.garment : "pattern.knit.json";
+    let parsedAgeClass = null;
+    try {
+      const parsedDoc = JSON.parse(exportedPatternJson);
+      if (typeof parsedDoc?.name === "string" && parsedDoc.name.trim()) {
+        patternName = parsedDoc.name.trim();
+      }
+      if (["calibration_swatch_only", "infant_under3", "child3_to14", "adult"].includes(parsedDoc?.wearer_age_class)) {
+        parsedAgeClass = parsedDoc.wearer_age_class;
+      }
+    } catch {
+      parsedAgeClass = null;
+    }
+    latestExportedKnit = {
+      pattern_json: exportedPatternJson,
+      pattern_sha256: typeof res.pattern_sha256 === "string" ? res.pattern_sha256 : "",
+      pattern_name: patternName,
+      wearer_age_class: parsedAgeClass,
+      source_section: "Section 4",
+    };
+    useExportedForDrapeBtn.disabled = false;
+    useExportedForDyeBtn.disabled = false;
+  }
   document.getElementById("exportOut").hidden = false;
 }
 
@@ -785,6 +854,7 @@ function renderDrape(res, drapeContext) {
       pattern_sha256: typeof report.pattern_sha256 === "string" ? report.pattern_sha256 : "",
       pattern_name: typeof report.pattern_name === "string" && report.pattern_name ? report.pattern_name : "pattern.knit.json",
       wearer_age_class: parsedAgeClass,
+      source_section: "Section 5",
     };
     useDrapedForDyeBtn.disabled = false;
   }
@@ -1121,6 +1191,7 @@ function startWorker() {
       failEngine(msg.message);
     } else if (msg.type === "refusal") {
       targetByRequest.delete(msg.request);
+      exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
@@ -1134,6 +1205,7 @@ function startWorker() {
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
       targetByRequest.delete(msg.request);
+      exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
@@ -1148,6 +1220,8 @@ function startWorker() {
     } else if (msg.type === "result") {
       const target = targetByRequest.get(msg.request);
       targetByRequest.delete(msg.request);
+      const exportContext = exportPatternByRequest.get(msg.request);
+      exportPatternByRequest.delete(msg.request);
       const drapeContext = drapePatternByRequest.get(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
@@ -1157,7 +1231,7 @@ function startWorker() {
         if (msg.kind === "swatch") renderSwatch(msg.result);
         else if (msg.kind === "panel") renderPanel(msg.result);
         else if (msg.kind === "pullover") renderPullover(msg.result);
-        else if (msg.kind === "export") renderExport(msg.result);
+        else if (msg.kind === "export") renderExport(msg.result, exportContext);
         else if (msg.kind === "drape") renderDrape(msg.result, drapeContext);
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h, target);
         else if (msg.kind === "dye_export") renderDyeExport(msg.result);
@@ -1552,6 +1626,10 @@ runExportBtn.addEventListener("click", async () => {
     }
     const modelBytes = model ? new Uint8Array(await model.arrayBuffer()) : null;
     if (request !== latestRequestByKind.export || !engineReady) return;
+    exportPatternByRequest.set(request, {
+      kind,
+      saved_pattern_json: kind === "saved" ? texts.pattern_json : null,
+    });
     statusEl.textContent = "Verifying the saved pattern and building local export artifacts…";
     worker.postMessage({
       type: kind === "saved" ? "export" : kind, request, payload,
@@ -1563,6 +1641,41 @@ runExportBtn.addEventListener("click", async () => {
     statusEl.textContent = "Export refused.";
     showError(String(err?.message || err));
   }
+});
+
+useExportedForDrapeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestExportedKnit) {
+    showError("Draft or verify a knit pattern in Section 4 first before sending it to Section 5 drape.");
+    return;
+  }
+  handedOffDrapePattern = { ...latestExportedKnit };
+  document.getElementById("drapePattern").value = "";
+  invalidateDrape();
+  updateDrapePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDrapePattern.pattern_name} from Section 4 into Section 5 Drape. Supply material, measurements, and body model, then simulate.`;
+});
+
+useExportedForDyeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestExportedKnit) {
+    showError("Draft or verify a knit pattern in Section 4 first before sending it to Section 6 yarn dyeing.");
+    return;
+  }
+  handedOffDyePattern = { ...latestExportedKnit, receipt_json: null, source_section: "Section 4" };
+  document.getElementById("dyePatternFile").value = "";
+  document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeYarnRun").value = "";
+  document.getElementById("dyeMode").value = "auto";
+  if (handedOffDyePattern.wearer_age_class) {
+    document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
+  }
+  invalidateDye();
+  selectDyeMode();
+  updateDyePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDyePattern.pattern_name} from Section 4 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
 for (const id of [
@@ -1631,8 +1744,13 @@ runDrapeBtn.addEventListener("click", async () => {
       if (!file) throw new Error(`Choose ${label}.`);
       return file;
     };
+    const patternFile = document.getElementById("drapePattern").files[0] || null;
+    const snapshotDrapePattern = (!patternFile && handedOffDrapePattern) ? { ...handedOffDrapePattern } : null;
+    if (!patternFile && !snapshotDrapePattern) {
+      throw new Error("Choose a saved knit pattern (or hand one off from Section 4).");
+    }
     const sources = {
-      pattern_json: requiredFile("drapePattern", "a saved knit pattern"),
+      ...(patternFile ? { pattern_json: patternFile } : {}),
       material_json: requiredFile("drapeMaterial", "a material selection"),
       measurements_json: requiredFile("drapeMeasurements", "original measurements"),
     };
@@ -1642,9 +1760,13 @@ runDrapeBtn.addEventListener("click", async () => {
     if (!Number.isSafeInteger(model.size) || model.size <= 0 || model.size > 256 * 1024 * 1024) {
       throw new Error("The body model must be a nonempty file no larger than 256 MiB.");
     }
+    const handedOffPatternBytes = snapshotDrapePattern
+      ? new TextEncoder().encode(snapshotDrapePattern.pattern_json).byteLength
+      : 0;
     const files = Object.values(sources);
-    if (files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 16 * 1024 * 1024) ||
-        files.reduce((total, file) => total + file.size, 0) > MAX_DRAPE_INPUT_BYTES) {
+    if ((snapshotDrapePattern && (handedOffPatternBytes <= 0 || handedOffPatternBytes > 16 * 1024 * 1024)) ||
+        files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > 16 * 1024 * 1024) ||
+        files.reduce((total, file) => total + file.size, handedOffPatternBytes) > MAX_DRAPE_INPUT_BYTES) {
       throw new Error("Drape sources must each fit 16 MiB and together fit 32 MiB.");
     }
     const settings = {
@@ -1683,7 +1805,8 @@ runDrapeBtn.addEventListener("click", async () => {
       Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
     ));
     if (request !== latestRequestByKind.drape || !engineReady) return;
-    const payload = { ...texts, arm_abduction_deg: arm, settings,
+    const resolvedPatternJson = snapshotDrapePattern ? snapshotDrapePattern.pattern_json : texts.pattern_json;
+    const payload = { ...texts, pattern_json: resolvedPatternJson, arm_abduction_deg: arm, settings,
       use_priors: document.getElementById("drapePriors").value === "true",
       ...(skinning !== "lbs" ? { skinning } : {}),
       ...(handCollider !== "wrist" ? { hand_collider: handCollider } : {}),
@@ -1694,7 +1817,7 @@ runDrapeBtn.addEventListener("click", async () => {
     }
     const modelBytes = new Uint8Array(await model.arrayBuffer());
     if (request !== latestRequestByKind.drape || !engineReady) return;
-    drapePatternByRequest.set(request, { pattern_json: texts.pattern_json });
+    drapePatternByRequest.set(request, { pattern_json: resolvedPatternJson });
     statusEl.textContent = "Simulating the source stitch surface with the selected material…";
     worker.postMessage({ type: "drape", request, payload, model_bytes: modelBytes }, [modelBytes.buffer]);
     dispatched = true;
@@ -1709,9 +1832,19 @@ runDrapeBtn.addEventListener("click", async () => {
   }
 });
 
+clearDrapePatternHandoffBtn.addEventListener("click", () => {
+  clearDrapePatternHandoff();
+  invalidateDrape();
+  clearError();
+  statusEl.textContent = engineReady
+    ? "Cleared Section 4 knit pattern handoff. Choose a local Knit Pattern JSON file to drape."
+    : "Waiting for the local engine…";
+});
+
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
   "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
+    if (id === "drapePattern") clearDrapePatternHandoff();
     invalidateDrape();
     clearError();
     statusEl.textContent = engineReady ? "Drape inputs changed. Simulate again for current results." : "Waiting for the local engine…";
@@ -2336,6 +2469,7 @@ selectDyeMode();
 selectDyeExportMode();
 selectShellMode();
 updateShellHandoffUi();
+updateDrapePatternHandoffUi();
 updateDyePatternHandoffUi();
 updateDyeExportHandoffUi();
 startWorker();

@@ -97,6 +97,7 @@ assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransp
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
+assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
@@ -1999,16 +2000,85 @@ elMap.clearShellHandoff.handlers.click();
 assert.equal(elMap.exportShellHandoff.hidden, true);
 
 // Re-handoff then editing a Section 8 input withdraws Section 8 downloads, clears handoff, AND withdraws Section 4 output.
+const shapedPatternFromS4 = '{"schema":"ftx-knit/1","name":"shaped_sleeve_from_s4","wearer_age_class":"adult","stitches":[]}\n';
+const shapedPatternSha = "5".repeat(64);
 elMap.useExtractedShellBtn.handlers.click();
 await elMap.runExport.handlers.click();
-replyExport(posted.at(-1).request);
+const s4ChainReq = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "export",
+    request: s4ChainReq.request,
+    result: {
+      machine: "hand-knit",
+      pattern_sha256: shapedPatternSha,
+      pattern_json: shapedPatternFromS4,
+      files: [{ name: "pattern.knit.json", bytes: shapedPatternFromS4.length, sha256: shapedPatternSha }],
+      archive_base64: Buffer.from("PK\x05\x06" + "\0".repeat(18)).toString("base64"),
+      archive_sha256: "4".repeat(64),
+      vm_report: { passed: true },
+      cert: { hardware_execution_authorized: false },
+      machine_executable: false,
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
 assert.equal(elMap.exportOut.hidden, false);
+assert.equal(elMap.useExportedForDrapeBtn.disabled, false, "Section 4 pattern_json must enable Section 5 drape handoff");
+assert.equal(elMap.useExportedForDyeBtn.disabled, false, "Section 4 pattern_json must enable Section 6 dye handoff");
+
+// Section 4 -> Section 5 (Drape) handoff supplies exact pattern_json without needing a local #drapePattern file.
+elMap.useExportedForDrapeBtn.handlers.click();
+assert.equal(elMap.drapePatternHandoff.hidden, false);
+assert.match(elMap.drapePatternHandoffText.textContent, /shaped_sleeve_from_s4/);
+elMap.drapePattern.value = "";
+elMap.drapeMaterial.files = [localFile('{"material":"synthetic"}')];
+elMap.drapeMeasurements.files = [localFile('{"records":[]}')];
+elMap.drapeModel.files = [new Blob([new Uint8Array([1, 2, 3, 4])])];
+elMap.drapeBodyFit.value = "";
+elMap.drapeArm.value = "35";
+elMap.drapeSewSteps.value = "12";
+elMap.drapeGravitySteps.value = "12";
+elMap.drapeSettleSteps.value = "0";
+elMap.drapeStep.value = "0.04";
+elMap.drapeTolerance.value = "0.001";
+await elMap.runDrape.handlers.click();
+const handedOffDrapeReq = posted.at(-1);
+assert.equal(handedOffDrapeReq.type, "drape");
+assert.equal(handedOffDrapeReq.payload.pattern_json, shapedPatternFromS4, "Section 5 must use exact Section 4 pattern_json");
+
+// Section 4 -> Section 6 (Dye) handoff sets auto topology and is preserved across unrelated Section 5 input edits.
+elMap.useExportedForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.match(elMap.dyePatternHandoffText.textContent, /from Section 4/);
+assert.equal(elMap.dyeMode.value, "auto");
+assert.equal(elMap.dyeAgeClass.value, "adult");
+elMap.drapeArm.value = "42";
+elMap.drapeArm.handlers.input();
+assert.equal(elMap.dyePatternHandoff.hidden, false, "Section 5 edits must NOT wipe an active Section 4 -> Section 6 handoff");
+await elMap.runDye.handlers.click();
+const s4DyeReq = posted.at(-1);
+assert.equal(s4DyeReq.type, "dye");
+assert.equal(s4DyeReq.payload.pattern_json, shapedPatternFromS4);
+assert.equal(s4DyeReq.payload.is_circular, false);
+assert.equal("drape_receipt_json" in s4DyeReq.payload, false);
+
+// Editing Section 8 cascades through Section 4 -> Section 5 & Section 6, withdrawing all dependent handoffs.
 elMap.shellTorsoEase.value = "14";
 elMap.shellTorsoEase.handlers.input();
 assert.equal(elMap.shellOut.hidden, true, "editing Section 8 inputs must withdraw Section 8 downloads");
 assert.equal(elMap.useExtractedShellBtn.disabled, true);
 assert.equal(elMap.exportShellHandoff.hidden, true, "editing Section 8 inputs must clear Section 4 handoff");
 assert.equal(elMap.exportOut.hidden, true, "withdrawing handed-off shell must also withdraw dependent Section 4 output");
+assert.equal(elMap.useExportedForDrapeBtn.disabled, true);
+assert.equal(elMap.useExportedForDyeBtn.disabled, true);
+assert.equal(elMap.drapePatternHandoff.hidden, true, "cascading Section 4 invalidation must clear Section 5 pattern handoff");
+assert.equal(elMap.dyePatternHandoff.hidden, true, "cascading Section 4 invalidation must clear Section 4 -> Section 6 handoff");
+assert.equal(elMap.dyeMode.value, "circular");
+elMap.dyeAgeClass.value = "calibration_swatch_only";
 
 // Explicit source anatomy mode forwards untouched raw JSON to shell_explicit.
 const rawExplicitAnatomy = ' {\n  "vertices_m": [[0,0,0]],\n  "exact": 1.0000000000000001\n}\n';

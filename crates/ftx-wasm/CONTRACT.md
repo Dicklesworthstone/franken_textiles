@@ -12,7 +12,10 @@ return exact Rust-generated `shell_json` (never re-serialized through JavaScript
 `fit_claimed: false` flags. Users can download `shell.json` or hand that exact string directly
 into Section 4 (`knit_shape_json`); selecting a manual `#exportShell` file overrides the handoff,
 and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw downloads and any
-active handoff. These geometric offset shells do not establish cloth clearance, knitting
+active handoff. Section 4 (`knit_shape_json`, `knit_body_json`, and saved `knit_export_json`)
+exposes exact Rust `pattern_json` alongside its ZIP archive and can hand that exact pattern directly
+into Section 5 (`knit_drape_json`) or Section 6 (`dye_optimize_json`) with automatic withdrawal on
+upstream edits or manual file override. These geometric offset shells do not establish cloth clearance, knitting
 qualification, or wearer fit.
 
 **Replayable dye artifacts & browser KnitDoc / motif image / Regime II/III optimization.** `knit::dye_optimize_json` accepts

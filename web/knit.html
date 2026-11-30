@@ -313,6 +313,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <h3>Verified Garment Artifacts</h3>
     <p id="exportSummary"></p>
     <div id="exportDownloads" class="downloads"></div>
+    <div class="row">
+      <button id="useExportedForDrapeBtn" type="button" disabled>Use Pattern in Section 5 (Drape)</button>
+      <button id="useExportedForDyeBtn" type="button" disabled>Use Pattern in Section 6 (Yarn Dyeing)</button>
+    </div>
     <pre id="exportPre"></pre>
   </div>
 </section>
@@ -331,6 +335,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <select id="drapePriors"><option value="false">Use supplied evidence only</option><option value="true">Allow ordinary chart priors (retained as priors)</option></select>
     </label>
   </div>
+  <p id="drapePatternHandoff" hidden>
+    <span id="drapePatternHandoffText"></span>
+    <button id="clearDrapePatternHandoff" type="button">Clear handed-off pattern</button>
+  </p>
   <div class="row">
     <label>Arm Abduction (degrees) <input id="drapeArm" type="number" min="0" max="90" step="1" value="35"></label>
     <label>Body Skinning

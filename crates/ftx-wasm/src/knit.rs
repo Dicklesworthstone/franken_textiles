@@ -900,10 +900,10 @@ fn build_target_image_preview(target: &TargetRaster) -> DecodedTargetImagePrevie
     let pw = preview_w as usize;
     let ph = preview_h as usize;
     for py in 0..ph {
-        let sy = (((py as u64) * (h_src as u64) + (ph as u64) / 2) / (ph as u64))
+        let sy = (((2 * (py as u64) + 1) * (h_src as u64)) / (2 * (ph as u64)))
             .min((h_src - 1) as u64) as usize;
         for px in 0..pw {
-            let sx = (((px as u64) * (w_src as u64) + (pw as u64) / 2) / (pw as u64))
+            let sx = (((2 * (px as u64) + 1) * (w_src as u64)) / (2 * (pw as u64)))
                 .min((w_src - 1) as u64) as usize;
             let idx = sy * w_src + sx;
             let [r, g, b] = target.srgb_u8[idx];
@@ -955,7 +955,12 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
                 "supply either target_image_base64 or inline width/height/srgb_u8 pixels, not both",
             ));
         }
-    } else if req.width == 0 || req.height == 0 || req.width > 64 || req.height > 64 {
+    } else if req.width == 0 || req.height == 0 {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "supply either target_image_base64 or non-zero inline width/height/srgb_u8 target raster",
+        ));
+    } else if req.width > 64 || req.height > 64 {
         return Err(Refusal::new(
             RefusalCode::BudgetExceeded,
             "interactive browser dye target raster must be within 1..=64 x 1..=64 pixels",
@@ -1165,12 +1170,6 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     };
 
     let regime3_intake_timeline = if let Some(knitout_txt) = req.knitout_text.as_deref() {
-        if req.regime != DyeingRegime::Regime3InlineDancer {
-            return Err(Refusal::new(
-                RefusalCode::InvalidDocument,
-                "knitout_text is only valid with regime3_inline_dancer (Regime III dancer-arm intake synthesis)",
-            ));
-        }
         let knitout_prog = ftx_pattern::knit::parse_knitout(knitout_txt)?;
         let knit_profile = if let Some(mid) = req
             .knit_machine
@@ -1205,16 +1204,6 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             0.05,
         )?)
     } else {
-        if req
-            .knit_machine
-            .as_deref()
-            .is_some_and(|s| !s.trim().is_empty())
-        {
-            return Err(Refusal::new(
-                RefusalCode::InvalidDocument,
-                "knit_machine requires knitout_text",
-            ));
-        }
         None
     };
     let n_cells = (stitch_map.stitches.len() / 2).clamp(8, 128);
@@ -3039,6 +3028,54 @@ mod tests {
                 .code,
             RefusalCode::BudgetExceeded
         );
+
+        // Omitting both target_image_base64 and inline width/height must refuse InvalidDocument (not BudgetExceeded).
+        let missing_target_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&missing_target_req).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Oversized inline raster (> 64px) still refuses BudgetExceeded.
+        let oversized_inline_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "width": 65,
+            "height": 1,
+            "srgb_u8": vec![[35, 130, 185]; 65],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&oversized_inline_req).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+
+        // Cell-center preview downsampling on 128x128 -> 64x64 samples pixel (1, 1) for cell (0, 0).
+        let mut big_pixels = vec![[10, 20, 30]; 128 * 128];
+        big_pixels[128 + 1] = [200, 100, 50];
+        let big_target = TargetRaster::from_opaque_srgb(128, 128, big_pixels).unwrap();
+        let big_preview = build_target_image_preview(&big_target);
+        assert_eq!(big_preview.dimensions, [128, 128]);
+        assert_eq!(big_preview.preview_grid, [64, 64]);
+        assert_eq!(big_preview.preview_srgb[0], [200, 100, 50]);
     }
 
     #[test]
