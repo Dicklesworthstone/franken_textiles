@@ -77,6 +77,10 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [width, setWidth] = useState(0);
+  const [visible, setVisible] = useState(false);
+  const started = useRef(false);
+  const atNow = useRef(0);
+  atNow.current = at;
   const machine = useRef<{ m: Machine; at: number; ops: KnitoutOp[] }>({ m: fresh(), at: 0, ops });
 
   const range = useMemo(() => {
@@ -94,8 +98,27 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     ].filter(([, i]) => (i as number) >= 0) as [string, number][];
   }, [ops]);
 
-  useEffect(() => { setAt(0); setPlaying(false); }, [ops]);
+  useEffect(() => { setAt(0); setPlaying(false); started.current = false; }, [ops]);
   useEffect(() => { if (playing && at >= ops.length) setPlaying(false); }, [playing, at, ops.length]);
+
+  // The machine starts by itself the first time most of it is in view, so the chapter never opens on empty
+  // beds; with reduced motion it opens, still, on the first transfer instead. Off screen it does not advance.
+  useEffect(() => {
+    const el = canvas.current?.parentElement;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => {
+      setVisible(e.isIntersecting);
+      if (!e.isIntersecting || e.intersectionRatio < 0.5 || started.current) return;
+      started.current = true;
+      if (atNow.current !== 0) return; // the reader has already moved it
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const first = marks.find(([label]) => label === "First transfer");
+        if (first) setAt(first[1] + 1);
+      } else setPlaying(true);
+    }, { threshold: [0, 0.5] });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [marks]);
 
   // Redraw when the stage changes width (a rotated phone, a resized window).
   useEffect(() => {
@@ -106,9 +129,9 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     return () => ro.disconnect();
   }, []);
 
-  // Advance in real time while playing.
+  // Advance in real time while playing and on screen.
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !visible) return;
     let raf = 0, last = performance.now(), carry = 0;
     const tick = (now: number) => {
       carry += ((now - last) / 1000) * SPEEDS[speed];
@@ -120,7 +143,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, ops.length]);
+  }, [playing, visible, speed, ops.length]);
 
   // Bring the machine to `at` operations of this program (idempotent: a repeated render with the same `at`
   // steps nothing; a new program or a step back starts again from an empty machine).
@@ -138,7 +161,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     const el = canvas.current;
     if (!el) return;
     const m = machine.current.m;
-    const current = ops[Math.max(0, at - 1)];
+    const current = at > 0 ? ops[at - 1] : undefined;
 
     const w = width || innerWidth(el.parentElement, 700);
     const h = Math.round(Math.min(380, Math.max(240, w * 0.42)));
@@ -239,8 +262,10 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     ctx.globalAlpha = 1;
   }, [at, ops, range, width]);
 
-  const current = ops[Math.max(0, at - 1)];
-  const lines = ops.slice(Math.max(0, at - 6), Math.min(ops.length, at + 3));
+  // A steady nine-line window of the program: six lines already run, the current one, two to come.
+  const current = at > 0 ? ops[at - 1] : undefined;
+  const from = Math.max(0, Math.min(at - 7, ops.length - 9));
+  const lines = ops.slice(from, from + 9);
   const m = machine.current.m;
 
   return <div className="kn-bed">

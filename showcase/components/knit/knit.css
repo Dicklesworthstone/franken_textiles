@@ -1,10 +1,19 @@
 /* The knitting page: paper page, stitch drawings on a warm card. */
 .kn-page{background:var(--paper);color:var(--ink);padding-bottom:clamp(48px,6vw,96px)}
-.kn-heading{max-width:58rem;padding:clamp(12px,2vw,28px) 0 clamp(18px,2.4vw,30px)}
+/* The heading: title and lead on the left, the chapter index on the right (below the lead on a narrow screen). */
+.kn-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,300px);column-gap:clamp(24px,4vw,64px);
+  padding:clamp(12px,2vw,28px) 0 clamp(18px,2.4vw,30px)}
+.kn-heading>:not(.kn-index){grid-column:1}
 .kn-kicker{margin:0 0 12px;font:500 11px/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--rust)}
 .kn-heading h1{font:400 clamp(44px,5.4vw,84px)/.95 var(--serif);letter-spacing:-.035em;margin:0}
 .kn-heading h1 em{color:var(--rust)}
 .kn-lead{font-size:clamp(16px,1.25vw,19px);line-height:1.6;max-width:46rem;margin:18px 0 0;color:#3f4b50}
+.kn-index{grid-column:2;grid-row:1/span 3;align-self:end;border-top:1.5px solid var(--ink)}
+.kn-index ol{list-style:none;margin:0;padding:0}
+.kn-index a{display:grid;grid-template-columns:2.4em minmax(0,1fr);align-items:baseline;min-height:36px;padding:8px 0;
+  border-bottom:1px solid #e3dccd;font-size:14px;line-height:1.35;color:var(--ink);text-decoration:none;transition:color .15s,padding .2s var(--ease-out,ease)}
+.kn-index a b{font:500 11px var(--mono);color:var(--rust)}
+.kn-index a:hover{color:var(--rust);padding-left:4px}
 
 .kn-chapter{margin-top:clamp(40px,5vw,76px)}
 .kn-chapter-head{display:grid;grid-template-columns:auto 1fr;column-gap:16px;max-width:60rem;margin-bottom:clamp(16px,2vw,26px)}
@@ -34,20 +43,25 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-play{background:var(--rust);border-color:var(--rust);color:#fff8f0}
 :is(.kn-seg,.kn-look,.kn-hero-buttons,.kn-bed-marks,.kn-motifs,.kn-tabs,.kn-seams) button:hover{border-color:var(--ink)}
 
-.kn-slider{display:grid;gap:5px;margin:0 0 11px;font-size:13.5px}
+.kn-slider{display:grid;gap:2px;margin:0 0 8px;font-size:13.5px}
 .kn-slider span{display:flex;justify-content:space-between;gap:8px}
 .kn-slider b{font:500 12.5px var(--mono);white-space:nowrap}
-.kn-slider input{width:100%;accent-color:var(--rust)}
+/* Every range input is at least 28 px tall (44 px under a finger): the whole box takes a press, not only the
+   16 px track. */
+.kn-slider input,.kn-scrub input,.kn-hero-cap input{width:100%;height:28px;margin:0;accent-color:var(--rust);cursor:pointer}
+@media(pointer:coarse){.kn-slider input,.kn-scrub input,.kn-hero-cap input{height:44px}}
 .kn-slider[data-off]{opacity:.45}
+.kn-slider input:disabled{cursor:not-allowed}
 .kn-select{display:grid;gap:5px;margin:0 0 12px;font-size:13.5px}
-.kn-select select{min-height:36px;border:1px solid #cfc8b8;border-radius:6px;background:#fffdf8;font:inherit;padding:0 8px}
-.kn-check{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:4px 0 0}
+.kn-select select{min-height:40px;border:1px solid #cfc8b8;border-radius:6px;background:#fffdf8;font:inherit;padding:0 8px;cursor:pointer}
+.kn-check{display:flex;gap:10px;align-items:center;min-height:40px;font-size:13.5px;margin:2px 0 0;cursor:pointer}
+.kn-check input{width:18px;height:18px;margin:0;accent-color:var(--rust);cursor:pointer}
 
 /* 01 */
 .kn-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:clamp(16px,2vw,28px);align-items:start}
 .kn-hero-stage{margin:0;padding:clamp(14px,2vw,28px);border-radius:10px;background:#f1ebdf;box-shadow:0 26px 50px -34px #2e281f80}
 .kn-hero-cap{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-top:14px;font:500 12px/1.4 var(--mono);color:#58605b}
-.kn-hero-cap input{grid-column:1/-1;width:100%;accent-color:var(--rust)}
+.kn-hero-cap input{grid-column:1/-1}
 .kn-hero-buttons{display:flex;gap:6px}
 .kn-hero-facts dl{margin:0;display:grid;gap:10px}
 .kn-hero-facts dl div,.kn-dye-read dl div,.kn-bed-stats div{display:grid;gap:2px}
@@ -82,13 +96,12 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-bed-stage canvas{display:block}
 .kn-bed-controls{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;margin-top:12px}
 .kn-scrub{display:grid;gap:4px;font:500 12px var(--mono);color:#58605b}
-.kn-scrub input{width:100%;accent-color:var(--rust)}
 .kn-bed-marks{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .kn-bed-marks button{min-height:32px;font-size:12px}
 .kn-bed-read{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;margin-top:14px}
 .kn-code{margin:0;padding:10px 0;list-style:none;border-radius:8px;background:#1d272d;color:#cfd6d3;font:500 12px/1.65 var(--mono);overflow:hidden}
 .kn-code li{padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.kn-code li span{display:inline-block;min-width:4.2em;color:#6f7d80}
+.kn-code li span{display:inline-block;min-width:4.2em;color:#8d9a9c}
 .kn-code li[data-now]{background:#a2462855;color:#fff}
 .kn-bed-stats{margin:0;display:grid;gap:8px;align-content:start}
 .kn-checks{border:1px solid #ddd6c8;border-radius:10px;background:#fffdf8;padding:clamp(16px,1.6vw,22px)}
@@ -114,7 +127,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-chart{max-height:520px;overflow:auto;border:1px solid #e3dccd;border-radius:8px;background:#fff}
 .kn-chart img{display:block;width:100%;min-width:540px}
 .kn-caps{margin-top:16px}
-.kn-caps h4{margin:0 0 8px;font:500 10.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#87402f}
+.kn-caps h3{margin:0 0 8px;font:500 10.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#87402f}
 .kn-caps ul{margin:0;padding-left:1.1em;display:grid;gap:8px;font-size:13.5px;line-height:1.5;color:#3f4b50}
 
 /* 05 */
@@ -123,6 +136,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-pullover-board canvas{display:block}
 .kn-seams{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:12px 0 0;padding:0}
 .kn-seams button{display:grid;justify-items:start;gap:1px;padding:6px 12px;border-left:5px solid var(--seam)}
+.kn-seams button b i{font:500 12px var(--mono);font-style:normal;color:#6b6457;margin-left:2px}
 .kn-seams button span{font:500 11px var(--mono);color:#6b6457}
 .kn-seams button[aria-pressed=true]{background:#fff;border-color:var(--seam)}
 .kn-pullover-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 24px;align-items:end}
@@ -143,7 +157,8 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-dye-read dl{margin:0;display:grid;gap:10px;align-content:start}
 .kn-dye-read small{color:#6b6457;font-size:12px}
 .kn-regimes{width:100%;border-collapse:collapse;font-size:13px}
-.kn-regimes caption{text-align:left;font:500 10.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#87402f;padding-bottom:6px}
+.kn-regimes caption{text-align:left;font:500 10.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#87402f;padding-bottom:8px}
+.kn-regimes caption small{display:block;margin-top:4px;font:400 13px/1.45 var(--sans);letter-spacing:0;text-transform:none;color:#58605b}
 .kn-regimes th{text-align:left;font-weight:600;color:#58605b;border-bottom:1px solid #e6dfd1;padding:5px 6px 5px 0}
 .kn-regimes td{padding:6px 6px 6px 0;border-bottom:1px solid #ece6da;vertical-align:top}
 .kn-regimes td small{display:block;color:#87402f;font-size:12px;margin-top:2px}
@@ -156,16 +171,29 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-claims-grid div{padding:16px;border-radius:10px;border:1px solid #ddd6c8;background:#fffdf8}
 .kn-claims-grid h3{font:400 22px/1.1 var(--serif);margin:0 0 8px}
 .kn-claims-grid p{margin:0;font-size:14px;line-height:1.55;color:#3f4b50}
-.kn-links{display:grid;gap:8px;margin-top:18px;font-size:15px}
+.kn-links{display:grid;justify-items:start;gap:2px;margin-top:14px;font-size:15px}
+.kn-links a{padding:6px 0}
 
 /* Single columns are minmax(0,1fr), never 1fr: a canvas keeps its drawn pixel width until it is redrawn, and a
    1fr track would grow to fit it, so a phone turned from landscape to portrait would never shrink the stage. */
 @media(max-width:960px){
-  .kn-hero,.kn-shaper,.kn-machine,.kn-machines,.kn-dye,.kn-dye-read{grid-template-columns:minmax(0,1fr)}
+  .kn-heading,.kn-hero,.kn-shaper,.kn-machine,.kn-machines,.kn-dye,.kn-dye-read{grid-template-columns:minmax(0,1fr)}
+  .kn-index{grid-column:1;grid-row:auto;margin-top:24px}
+  .kn-index a{min-height:40px}
   .kn-bed-read{grid-template-columns:minmax(0,1fr)}
   .kn-bed-controls{grid-template-columns:minmax(0,1fr);justify-items:stretch}
+  .kn-bed-stats{grid-template-columns:1fr 1fr;gap:10px 16px}
+  /* The drawing stays pinned under the site header while the sliders below it scroll, so every change is
+     seen as it is made (its height is set to about 30% of the window by the page). */
+  .kn-shaper-stage{position:sticky;top:calc(var(--head-h) + 6px);z-index:5;padding:46px 12px 10px;
+    box-shadow:0 18px 26px -22px #2e281fa6}
+  .kn-shaper-stage .kn-legend{margin-top:8px;font-size:12px;gap:4px 12px}
+  /* A control brought into view by the keyboard lands below the pinned drawing, not under it. */
+  .kn-panel :is(input,select){scroll-margin-top:calc(var(--head-h) + 30vh + 150px)}
 }
 @media(max-width:560px){
+  .kn-index ol{display:grid;grid-template-columns:1fr 1fr;column-gap:14px}
+  .kn-index a{grid-template-columns:2.1em minmax(0,1fr);min-height:44px;font-size:13px;padding:6px 0}
   .kn-dye-stage{grid-template-columns:minmax(0,1fr)}
   .kn-ayab{grid-template-columns:minmax(0,1fr)}
   .kn-hero-cap{grid-template-columns:minmax(0,1fr)}

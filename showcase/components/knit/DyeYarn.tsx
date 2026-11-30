@@ -36,33 +36,35 @@ export default function DyeYarn({ view, progress }: { view: DyeView; progress: n
     const total = rows * cols;
     const formed = Math.round(progress * total);
     const w = width || innerWidth(el.parentElement, 520);
-    const cell = Math.max(4, Math.min(18, Math.floor((w - 24) / cols)));
+    // Room on each side of the fabric for the course-direction arrow.
+    const cell = Math.max(4, Math.min(18, Math.floor((w - 40) / cols)));
     const gridW = cell * cols, gridH = cell * rows;
-    const stripH = 22, gap = 34;
-    const h = stripH + gap + gridH + 8;
+    // The label sits above the yarn, so the line from the yarn down to the fabric never crosses it.
+    const labelH = 14, stripH = 22, gap = 34;
+    const h = labelH + stripH + gap + gridH + 8;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     el.width = Math.round(w * dpr); el.height = Math.round(h * dpr); el.style.width = `${w}px`; el.style.height = `${h}px`;
     const ctx = el.getContext("2d")!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const left = Math.round((w - gridW) / 2);
-    const top = stripH + gap;
+    const top = labelH + stripH + gap;
 
     // The whole dyed yarn, start at the left, each stitch's stretch in its colour; the part already knitted
     // is faded and the mark is where the machine has reached.
+    ctx.fillStyle = "#6b6457";
+    ctx.font = "500 10px 'IBM Plex Mono', monospace";
+    ctx.fillText(`START → THE DYED YARN · ${view.yarnMetres.toFixed(2)} m`, 0, 10);
     const seg = w / total;
     for (let k = 0; k < total; k++) {
       ctx.globalAlpha = k < formed ? 0.25 : 1;
       ctx.fillStyle = css(view.predicted[yarnOrder(rows, cols, view.circular, k)]);
-      ctx.fillRect(k * seg, 4, seg + 0.6, stripH - 8);
+      ctx.fillRect(k * seg, labelH + 4, seg + 0.6, stripH - 8);
     }
     ctx.globalAlpha = 1;
     ctx.strokeStyle = "#cfc6b4";
     ctx.lineWidth = 1;
-    ctx.strokeRect(0.5, 3.5, w - 1, stripH - 7);
-    ctx.fillStyle = "#6b6457";
-    ctx.font = "500 10px 'IBM Plex Mono', monospace";
-    ctx.fillText(`THE DYED YARN · ${view.yarnMetres.toFixed(2)} m · START →`, 0, stripH + 9);
+    ctx.strokeRect(0.5, labelH + 3.5, w - 1, stripH - 7);
 
     // The fabric so far, first course at the bottom.
     ctx.fillStyle = "#efe9dc";
@@ -94,12 +96,15 @@ export default function DyeYarn({ view, progress }: { view: DyeView; progress: n
       ctx.strokeStyle = "#a24628";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(sx, stripH - 4);
+      ctx.moveTo(sx, labelH + stripH - 4);
       ctx.bezierCurveTo(sx, top - gap * 0.2, x, top - gap * 0.4, x, y);
       ctx.stroke();
+      // Which way this course runs, beside the fabric.
       ctx.fillStyle = "#a24628";
-      ctx.font = "600 12px 'DM Sans', sans-serif";
-      ctx.fillText(dir > 0 ? "→" : "←", dir > 0 ? left + gridW + 4 : left - 14, y + 4);
+      ctx.font = "700 15px 'DM Sans', sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(dir > 0 ? "→" : "←", dir > 0 ? left + gridW + 3 : left - 15, y);
+      ctx.textBaseline = "alphabetic";
     }
   }, [view, progress, width]);
   return <canvas ref={canvas} className="kn-dye-canvas" role="img"

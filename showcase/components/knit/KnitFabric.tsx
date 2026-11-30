@@ -6,12 +6,14 @@
 import { useEffect, useRef } from "react";
 import { KINDS, type KnitPiece } from "./knitData";
 
-export type FabricLook = "yarn" | "shaping" | "cam";
+/** yarn: by carrier · shaping: increases, decreases, turns and edges · cam: by stitch size · plain: one
+ *  neutral colour, for drawings whose own marks (seams) must stand out. */
+export type FabricLook = "yarn" | "shaping" | "cam" | "plain";
 
 const K = Object.fromEntries(KINDS.map((k, i) => [k, i])) as Record<(typeof KINDS)[number], number>;
 const RUN_COLOURS = ["#2f5d62", "#b5822a", "#7a4f8a", "#3f6b3a"];
 export const CAM_COLOURS = ["#2f5d62", "#b5822a", "#a24628", "#7a4f8a"];
-const SHAPING = { base: "#d2c9b6", inc: "#3f7f3a", dec: "#a24628", tuck: "#b5822a", edge: "#5a5247" };
+const SHAPING = { base: "#d2c9b6", inc: "#3f7f3a", dec: "#a24628", tuck: "#b5822a", edge: "#5a5247", plain: "#b7ac96" };
 
 /** The width a child canvas can take inside `el`: its client width less its horizontal padding. */
 export function innerWidth(el: HTMLElement | null | undefined, fallback = 600) {
@@ -55,6 +57,7 @@ export function drawFabric(ctx: CanvasRenderingContext2D, piece: KnitPiece, opts
   const colour = (i: number) => {
     const k = piece.kind[i];
     if (look === "yarn") return RUN_COLOURS[piece.run[i] % RUN_COLOURS.length];
+    if (look === "plain") return SHAPING.plain;
     if (look === "cam") return CAM_COLOURS[Math.max(0, cams.indexOf(piece.cam[i])) % CAM_COLOURS.length];
     if (k === K.increase || k === K.split) return SHAPING.inc;
     if (k === K.decrease) return SHAPING.dec;

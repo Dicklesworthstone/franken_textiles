@@ -60,6 +60,26 @@ function useInView<T extends Element>(threshold = 0): [React.RefObject<T | null>
   return [ref, seen];
 }
 
+/** The drawing's height limit: `limit` on a wide screen; on a narrow one (where the drawing stays pinned above
+ *  the sliders, knit.css) about 30% of the window, so a slider and its effect are both in view. Only a change
+ *  of width updates it: a phone's toolbar sliding away changes the height on every scroll. */
+function usePinnedHeight(limit: number) {
+  const [h, setH] = useState(limit);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 960px)");
+    let width = 0;
+    const update = () => {
+      if (window.innerWidth === width) return;
+      width = window.innerWidth;
+      setH(mq.matches ? Math.max(170, Math.round(window.innerHeight * 0.3)) : limit);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [limit]);
+  return h;
+}
+
 function useEngineState() {
   const [s, setS] = useState<EngineState>(engineState);
   useEffect(() => onEngineState(setS), []);
@@ -166,6 +186,7 @@ function PanelShaper({ data, engine }: { data: PanelData; engine: EngineState })
   const [busy, setBusy] = useState(false);
   const [look, setLook] = useState<FabricLook>("shaping");
   const ask = useMemo(() => latest(), []);
+  const drawingHeight = usePinnedHeight(560);
 
   useEffect(() => {
     // The opening settings are the baked panel's: nothing to run until the reader changes one.
@@ -193,7 +214,7 @@ function PanelShaper({ data, engine }: { data: PanelData; engine: EngineState })
         <button type="button" aria-pressed={look === "shaping"} onClick={() => setLook("shaping")}>Shaping</button>
         <button type="button" aria-pressed={look === "yarn"} onClick={() => setLook("yarn")}>Yarn</button>
       </div>
-      <KnitFabric piece={shown.piece} look={look} maxHeight={560} label={`Drafted front panel, ${fmt(shown.piece.kind.length)} stitches`} />
+      <KnitFabric piece={shown.piece} look={look} maxHeight={drawingHeight} label={`Drafted front panel, ${fmt(shown.piece.kind.length)} stitches`} />
       {look === "shaping" && <ul className="kn-legend">
         <li data-k="inc">Increase ({kinds.increase + kinds.split})</li>
         <li data-k="dec">Decrease ({kinds.decrease})</li>
@@ -267,7 +288,7 @@ function MachineRoom({ program, swatches }: { program: ProgramData; swatches: Sw
       <h3>Checked before any machine sees it</h3>
       {which === "panel" ? <p>The engine compiled this program from the panel&rsquo;s stitch graph and ran it on its own
         model of a two-bed machine: {fmt(ops.length)} instructions, {fmt(vm.total_transfers)} loop transfers, at most
-        {" "}{vm.max_loops_on_hook} loops on one hook, the back bed racked by up to {fmt(rack, 2)} {rack === 1 ? "needle" : "needles"}.
+        {" "}{vm.max_loops_on_hook} loops on one hook, the back bed racked by up to {rack.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {rack === 1 ? "needle" : "needles"}.
         It passed all seven checks. A program that fails one is refused, not quietly repaired. (Until a washed swatch
         exists, the engine writes a garment&rsquo;s program for checking and for hand-knitting only; see <a href="#kn-swatch">04</a>.)</p>
         : <p>The swatch program passed the same seven checks, within the swatch&rsquo;s caps, and its KCode for the
@@ -335,7 +356,7 @@ function Machines({ swatches, refusals }: { swatches: SwatchData; refusals: Reco
         </div>}
       </div>
       <div className="kn-caps">
-        <h4>What the engine will not do</h4>
+        <h3>What the engine will not do</h3>
         <ul>
           <li><b>Write a garment for a machine before a washed swatch exists.</b> “{refusals.unwashed?.message}”</li>
           <li><b>Let the swatch grow past its caps</b> (80 needles, 200 rows, half speed, 60% take-down, 40 m of yarn). Ask for 120 needles: “{refusals.swatchWide?.message}”</li>
@@ -395,15 +416,20 @@ function PulloverBoard({ pieces, seams }: { pieces: Record<string, KnitPiece>; s
     ctx.clearRect(0, 0, w, h);
     let x = (w - totalMm * scale) / 2;
     const origin: Record<string, { x: number; y: number; box: ReturnType<typeof fabricBox> }> = {};
+    // Piece names under each piece; if any does not fit its piece, every sleeve is named the short way, so the
+    // two sleeves never read differently.
+    ctx.font = "500 11px 'IBM Plex Mono', monospace";
+    const roomOf = (i: number) => mm[i].w * scale + gapMm * scale * 0.8;
+    const long = names.every((n, i) => ctx.measureText(PIECE_LABEL[n].toUpperCase()).width <= roomOf(i));
     names.forEach((n, i) => {
       const y = 4 + (tallMm - mm[i].h) * scale;
-      drawFabric(ctx, pieces[n], { x, y, scale, box: boxes[i], look: "yarn", dim: active !== null });
+      // Plain fabric, so the coloured seam edges are the only colour on the board.
+      drawFabric(ctx, pieces[n], { x, y, scale, box: boxes[i], look: "plain", dim: active !== null });
       origin[n] = { x, y, box: boxes[i] };
       ctx.fillStyle = "#6b6457";
       ctx.font = "500 11px 'IBM Plex Mono', monospace";
       const label = PIECE_LABEL[n].toUpperCase();
-      const room = mm[i].w * scale + gapMm * scale * 0.8;
-      ctx.fillText(ctx.measureText(label).width <= room ? label : label.replace(" SLEEVE", "").replace("LEFT", "L SLV").replace("RIGHT", "R SLV"), x, h - 10);
+      ctx.fillText(long ? label : label.replace(" SLEEVE", ""), x, h - 10);
       x += (mm[i].w + gapMm) * scale;
     });
     const point = (piece: string, [course, wale]: [number, number]) => {
@@ -414,7 +440,7 @@ function PulloverBoard({ pieces, seams }: { pieces: Record<string, KnitPiece>; s
       if (active !== null && active !== gi) return;
       const s = seams[si];
       ctx.strokeStyle = SEAM_COLOURS[gi % SEAM_COLOURS.length];
-      ctx.lineWidth = active === gi ? 5 : 3;
+      ctx.lineWidth = active === gi ? 5 : 3.5;
       for (const side of [s.a, s.b]) {
         if (!side.at.length) continue;
         ctx.beginPath();
@@ -428,7 +454,7 @@ function PulloverBoard({ pieces, seams }: { pieces: Record<string, KnitPiece>; s
     <ul className="kn-seams">{groups.map((g, gi) => <li key={g.label}>
       <button type="button" aria-pressed={active === gi} onClick={() => setActive(a => (a === gi ? null : gi))}
         style={{ "--seam": SEAM_COLOURS[gi % SEAM_COLOURS.length] } as React.CSSProperties}>
-        <b>{g.label}</b> × {g.seams.length}<span>{fmt(g.mm, 1)} mm each side</span>
+        <b>{g.label} <i>× {g.seams.length}</i></b><span>{fmt(g.mm, 1)} mm each side</span>
       </button></li>)}</ul>
   </div>;
 }
@@ -584,8 +610,8 @@ function Dye({ data, engine }: { data: DyeData; engine: EngineState }) {
         <div><dt>Engine&rsquo;s warnings</dt><dd>{view.flags.length ? view.flags.join(", ").replaceAll("_", " ") : "none"}</dd></div>
       </dl>
       <table className="kn-regimes">
-        <caption>Every way the engine knows to make this picture. The score is how far drift, wicking or a short
-          palette moves the picture&rsquo;s own colours, worst 5% of stitches; the dye&rsquo;s colour limit is left out.</caption>
+        <caption>Every way the engine knows to make this picture<small>The score is how far drift, wicking or a short
+          palette moves the picture&rsquo;s own colours, worst 5% of stitches; the dye&rsquo;s colour limit is left out.</small></caption>
         <thead><tr><th>Method</th><th>Misplacement (ΔE)</th><th>Complexity</th></tr></thead>
         <tbody>{[...view.regimes].sort((a, b) => a.rank - b.rank).map(r => <tr key={r.regime} data-feasible={r.feasible}>
           <td>{REGIME_NAMES[r.regime] ?? r.regime}{!r.feasible && r.refusal && <small>Not possible here: {r.refusal}</small>}</td>
@@ -596,6 +622,16 @@ function Dye({ data, engine }: { data: DyeData; engine: EngineState }) {
 }
 
 // ---- The page ---------------------------------------------------------------------------------------------
+
+const CHAPTERS: [string, string][] = [
+  ["kn-yarn", "The yarn’s path, stitch by stitch"],
+  ["kn-shape", "Redraft the panel from measurements"],
+  ["kn-machine", "The machine, run in software"],
+  ["kn-swatch", "A swatch for every machine"],
+  ["kn-pullover", "A whole pullover, seams checked"],
+  ["kn-dye", "Dye a yarn into a picture"],
+  ["kn-claims", "What is, and is not, claimed"],
+];
 
 export default function KnittingRoom() {
   const panel = useJson<PanelData>("panel");
@@ -619,6 +655,9 @@ export default function KnittingRoom() {
             model of the machine before any real one sees it, and plans how to dye a yarn so that a picture appears once
             it is knitted. Everything on this page is the project&rsquo;s own engine at work; change a setting and it runs
             again, here, in this tab.</p>
+          <nav className="kn-index" aria-label="Chapters">
+            <ol>{CHAPTERS.map(([id, label], i) => <li key={id}><a href={`#${id}`}><b>{String(i + 1).padStart(2, "0")}</b>{label}</a></li>)}</ol>
+          </nav>
         </header>
 
         <section className="kn-chapter" aria-labelledby="kn-yarn">
