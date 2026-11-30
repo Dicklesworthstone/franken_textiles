@@ -1,0 +1,580 @@
+// Execute the actual compiled browser WASM and production web/knit-worker.js under Node.
+// Build web/pkg first (./tools/build_web.sh), then:
+//   node --experimental-vm-modules tools/check_knit_wasm.cjs
+// Optional: set FTX_WASM_PKG to point to an alternate wasm-bindgen --target web directory.
+// This verifies live compiled WASM exports, worker wiring, lossless cross-section handoffs,
+// structured refusals, and Four-Claims honesty flags (not browser DOM layout or physical fit).
+const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const vm = require('node:vm');
+const zlib = require('node:zlib');
+
+const root = path.resolve(__dirname, '..');
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+
+(async () => {
+  const pkg = process.env.FTX_WASM_PKG ? path.resolve(process.env.FTX_WASM_PKG) : path.join(root, 'web/pkg');
+  const wasmPath = path.join(pkg, 'ftx_wasm_bg.wasm');
+  const jsPath = path.join(pkg, 'ftx_wasm.js');
+  assert(fs.existsSync(wasmPath) && fs.existsSync(jsPath), `Rebuild web/pkg: missing ${wasmPath} or ${jsPath}`);
+
+  const wasmBytes = fs.readFileSync(wasmPath);
+  const wasmGzipBytes = zlib.gzipSync(wasmBytes, {level: 6}).length;
+
+  const ftx = await import(pathToFileURL(jsPath).href);
+  ftx.initSync({module: wasmBytes});
+
+  const requiredExports = [
+    'wasm_interface_stamp',
+    'knit_swatch_json',
+    'knit_panel_preview_json',
+    'knit_export_json',
+    'knit_shape_json',
+    'knit_body_json',
+    'knit_drape_json',
+    'knit_pullover_json',
+    'knit_shell_json',
+    'knit_anny_shell_json',
+    'dye_optimize_json',
+    'dye_export_json',
+    'dye_swatch_json',
+  ];
+  for (const name of requiredExports) {
+    assert.equal(typeof ftx[name], 'function', `Rebuild web/pkg: missing WASM export ${name}`);
+  }
+
+  // Evaluate the real production web/knit-worker.js linked against the compiled WASM module.
+  const posted = [];
+  const context = vm.createContext({
+    Uint8Array,
+    TextEncoder,
+    WebAssembly,
+    JSON,
+    Error,
+    URL,
+    Promise,
+    self: {},
+    postMessage: (msg) => posted.push(msg),
+  });
+  const exportNames = [...new Set(['default', ...Object.keys(ftx)])];
+  const synthetic = new vm.SyntheticModule(exportNames, function () {
+    // initSync already initialized the compiled WASM module; default init resolves cleanly.
+    this.setExport('default', async () => ftx);
+    for (const [name, value] of Object.entries(ftx)) {
+      if (name !== 'default') this.setExport(name, value);
+    }
+  }, {context});
+  const workerSource = fs.readFileSync(path.join(root, 'web/knit-worker.js'), 'utf8');
+  const workerModule = new vm.SourceTextModule(workerSource, {
+    context,
+    initializeImportMeta: (meta) => {
+      meta.url = 'https://local.invalid/knit-worker.js';
+    },
+  });
+  await workerModule.link(() => synthetic);
+  await workerModule.evaluate();
+  // Drain microtask queue for worker boot ready message.
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(posted.length, 1, `Expected single worker boot message, got ${JSON.stringify(posted)}`);
+  assert.equal(posted[0].type, 'ready', `Worker boot failed (stamp/export mismatch?): ${JSON.stringify(posted[0])}`);
+
+  let seq = 0;
+  const send = async (msg) => {
+    const request = ++seq;
+    const before = posted.length;
+    await context.self.onmessage({data: {...msg, request}});
+    assert.equal(posted.length, before + 1, `Expected one reply for ${msg.type}`);
+    const reply = posted.at(-1);
+    assert.equal(reply.request, request);
+    return reply;
+  };
+  const sendOk = async (msg) => {
+    const reply = await send(msg);
+    assert.equal(reply.type, 'result', `${msg.type} failed: ${JSON.stringify(reply)}`);
+    return reply.result;
+  };
+  const sendRefusal = async (msg) => {
+    const reply = await send(msg);
+    assert.equal(reply.type, 'refusal', `Expected refusal for ${msg.type}, got ${JSON.stringify(reply)}`);
+    assert.equal(typeof reply.code, 'string');
+    assert.equal(typeof reply.message, 'string');
+    return reply;
+  };
+  const unpackZip = (b64, label, expectedFiles) => {
+    const buf = Buffer.from(b64, 'base64');
+    assert(buf.length >= 22 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04,
+      `${label}: invalid ZIP archive header`);
+    // Parse standard local file headers (method 0 stored or method 8 deflate) and verify SHA-256 manifest.
+    const entries = new Map();
+    let off = 0;
+    while (off + 30 <= buf.length && buf.readUInt32LE(off) === 0x04034b50) {
+      const method = buf.readUInt16LE(off + 8);
+      const compLen = buf.readUInt32LE(off + 18);
+      const nameLen = buf.readUInt16LE(off + 26);
+      const extraLen = buf.readUInt16LE(off + 28);
+      const nameStart = off + 30;
+      const name = buf.subarray(nameStart, nameStart + nameLen).toString('utf8');
+      const dataStart = nameStart + nameLen + extraLen;
+      const rawData = buf.subarray(dataStart, dataStart + compLen);
+      const data = method === 0 ? rawData : method === 8 ? zlib.inflateRawSync(rawData) : null;
+      assert(data !== null, `${label}/${name}: unsupported ZIP compression method ${method}`);
+      entries.set(name, data);
+      off = dataStart + compLen;
+    }
+    if (Array.isArray(expectedFiles)) {
+      assert.equal(entries.size, expectedFiles.length, `${label}: ZIP entry count mismatch`);
+      for (const file of expectedFiles) {
+        const data = entries.get(file.name);
+        assert(data, `${label}: missing ZIP entry ${file.name}`);
+        assert.equal(data.length, file.bytes, `${label}/${file.name}: byte length mismatch`);
+        assert.equal(sha256(data), file.sha256, `${label}/${file.name}: SHA-256 mismatch`);
+      }
+    }
+    return entries;
+  };
+
+  // 1. Swatch (Kniterate 7E) -> exact KCode read-back verification + replay into knit_export_json.
+  const kniterateSwatch = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'kniterate-7e',
+      yarn_id: 'merino-200tex',
+      needles: 16,
+      courses_per_zone: 6,
+      cam_settings: [5.0, 7.0],
+    },
+  });
+  assert.equal(kniterateSwatch.machine_executable, false);
+  assert.equal(kniterateSwatch.cert.hardware_execution_authorized, false);
+  assert.equal(kniterateSwatch.cert.physical_knitting_validated, false);
+  assert(kniterateSwatch.kc_text.startsWith('HOME\nRACK:0\n'));
+  assert.equal(kniterateSwatch.kcode_verification.schema, 'ftx-kniterate-readback/1');
+  assert.equal(kniterateSwatch.kcode_verification.hardware_execution_authorized, false);
+  assert.equal(kniterateSwatch.kcode_verification.program_sha256, kniterateSwatch.knitout_sha256);
+  assert.equal(kniterateSwatch.kcode_verification.kc_sha256, kniterateSwatch.kc_sha256);
+  assert.equal(kniterateSwatch.kcode_verification.takedown.physical_takedown_calibrated, false);
+  assert(kniterateSwatch.chart_svg.includes('<svg'));
+  assert.equal(typeof kniterateSwatch.pattern_json, 'string');
+
+  // 2. Swatch (Brother KH-930 AYAB) -> PNG + manual checklist + instructions + schedule.
+  const ayabSwatch = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      yarn_id: 'cotton-150tex',
+      needles: 12,
+      courses_per_zone: 6,
+      cam_settings: [6.0],
+    },
+  });
+  assert.equal(ayabSwatch.machine_executable, false);
+  assert.equal(ayabSwatch.ayab_checklist.automated_needle_selection, false);
+  const pngBytes = Buffer.from(ayabSwatch.ayab_png_base64, 'base64');
+  assert.deepEqual([...pngBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'AYAB PNG header');
+  assert(ayabSwatch.ayab_instructions_text.length > 0 && ayabSwatch.ayab_schedule_csv.length > 0);
+
+  // 3. Shaped panel preview (neckline + shoulder short rows + connected split increases).
+  const panel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: 25.4 / 7.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: false,
+      },
+      shoulder_short_row_pairs: 2,
+      connected_increases: true,
+      panel: {
+        name: 'wasm_panel_check',
+        wearer_age_class: 'adult',
+        hem_width_mm: 220,
+        chest_width_mm: 260,
+        length_mm: 280,
+        armhole_depth_mm: 85,
+        armhole_inset_total_mm: 30,
+        neck_width_mm: 90,
+        neck_depth_mm: 35,
+        rib_hem_courses: 4,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(panel.fit_claimed, false);
+  assert.equal(panel.svg_checks_passed, true);
+  assert.equal(panel.metadata.neckline_construction, 'held_center_tuck_anchored_shoulders');
+  assert.equal(panel.metadata.increase_construction, 'connected_split_increases');
+  assert(panel.chart_svg.includes('<svg'));
+
+  // 4. Four-piece seamed pullover (hand-knit).
+  const pullover = await sendOk({
+    type: 'pullover',
+    payload: {
+      machine: 'hand-knit',
+      spec: {
+        name: 'wasm_pullover_check',
+        wearer_age_class: 'child3_to14',
+        chest_girth_mm: 560,
+        hem_girth_mm: 520,
+        body_length_mm: 320,
+        armhole_depth_mm: 120,
+        sleeve_length_mm: 240,
+        cuff_girth_mm: 150,
+        neck_width_mm: 120,
+        front_neck_depth_mm: 0.0,
+        back_neck_depth_mm: 0.0,
+        body_rib_courses: 0,
+        cuff_rib_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        max_seam_length_mismatch_mm: 6.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(pullover[flag], false, `pullover.${flag}`);
+  }
+  unpackZip(pullover.archive_base64, 'pullover', pullover.files);
+  assert.equal(Object.keys(pullover.pieces).length, 4);
+  assert(pullover.seam_count > 0);
+
+  // 5. Saved pattern export replay (exact swatch pattern_json -> knit_export_json).
+  const savedExport = await sendOk({
+    type: 'export',
+    payload: {
+      machine: 'kniterate-7e',
+      pattern_json: kniterateSwatch.pattern_json,
+    },
+  });
+  for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(savedExport[flag], false, `export.${flag}`);
+  }
+  unpackZip(savedExport.archive_base64, 'export', savedExport.files);
+  const kcodeEntry = savedExport.files.find((f) => f.name === 'program.kc');
+  assert(kcodeEntry, 'saved Kniterate swatch export must contain program.kc');
+  assert.equal(savedExport.kcode_verification.kc_sha256, kcodeEntry.sha256);
+  assert.equal(savedExport.kcode_verification.program_sha256, savedExport.cert.program_sha256);
+
+  // 6. Explicit 3D anatomical shell extraction (knit_shell_json) + digest verification.
+  const prismVertices = [];
+  for (const z of [0.0, 1.0]) {
+    for (const [x, y] of [[-0.1, -0.1], [0.1, -0.1], [0.1, 0.1], [-0.1, 0.1]]) {
+      prismVertices.push([x, y, z]);
+    }
+  }
+  const prismTriangles = [];
+  for (let a = 0; a < 4; a++) {
+    const b = (a + 1) % 4;
+    prismTriangles.push([a, b, b + 4], [a, b + 4, a + 4]);
+  }
+  prismTriangles.push([0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7]);
+  const shellRes = await sendOk({
+    type: 'shell_explicit',
+    source_json: JSON.stringify({
+      vertices_m: prismVertices,
+      triangles: prismTriangles,
+      spec: {
+        cuts: [
+          {name: 'hem', is_start: true, keep_positive: true, section: {kind: 'plane', origin_m: [0, 0, 0.2], normal: [0, 0, 1]}},
+          {name: 'neck', is_start: false, keep_positive: false, section: {kind: 'plane', origin_m: [0, 0, 0.8], normal: [0, 0, 1]}},
+        ],
+        radial_offsets_m: Array.from({length: 8}, () => 0.0),
+        min_clearance_m: 0.0,
+        allow_negative_ease: false,
+      },
+    }),
+  });
+  for (const flag of ['hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(shellRes[flag], false, `shell.${flag}`);
+  }
+  assert.equal(sha256(shellRes.shell_json), shellRes.shell_sha256);
+  assert.equal(shellRes.boundary_rings.length, 2);
+  assert(shellRes.vertices > 0 && shellRes.triangles > 0);
+
+  // 7. 3D shell -> shaped knitting (knit_shape_json) for both static fixture and Section 8 handoff.
+  const shapeConfig = {
+    name: 'wasm-annular-check',
+    wearer_age_class: 'adult',
+    yarn_id: 'synthetic-yarn',
+    carrier_id: '1',
+    cam_setting: 13.0,
+    max_idt_flips: 1024,
+    has_hood_or_neck_drawstring: false,
+  };
+  const shapeGauge = {
+    wales_per_100mm: 20.0,
+    courses_per_100mm: 25.0,
+    needle_pitch_mm: 4.0,
+    yarn_tex: 180.0,
+    thickness_mm: 2.0,
+    relaxed_after_wash: true,
+  };
+  const annularShell = fs.readFileSync(path.join(root, 'tests/fixtures/knit/synthetic-annular-shell.json'), 'utf8');
+  const shapeRes = await sendOk({
+    type: 'shape',
+    payload: {
+      machine: 'hand-knit',
+      shell_json: annularShell,
+      config: shapeConfig,
+      gauge: shapeGauge,
+      created: '2026-11-29T12:00',
+    },
+  });
+  for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(shapeRes[flag], false, `shape.${flag}`);
+  }
+  unpackZip(shapeRes.archive_base64, 'shape', shapeRes.files);
+  assert.equal(shapeRes.shape.course_count, 20);
+
+  const handoffShapeRes = await sendOk({
+    type: 'shape',
+    payload: {
+      machine: 'hand-knit',
+      shell_json: shellRes.shell_json,
+      config: {...shapeConfig, name: 'wasm-section8-handoff'},
+      gauge: shapeGauge,
+      created: '2026-11-29T12:00',
+    },
+  });
+  assert.equal(handoffShapeRes.source_file_sha256, shellRes.shell_sha256);
+  unpackZip(handoffShapeRes.archive_base64, 'shape-handoff', handoffShapeRes.files);
+  assert(handoffShapeRes.shape.course_count > 0);
+
+  // 8. Programmed continuous yarn dyeing (gaussian_capillary + lifted porous_yarn_pde).
+  const dyePixels = Array.from({length: 16}, (_, idx) => (idx < 8 ? [34, 118, 188] : [224, 166, 48]));
+  const dyeBase = {
+    machine: 'piezo-cmyk',
+    wearer_age_class: 'calibration_swatch_only',
+    regime: 'regime1_a_stripes',
+    width: 4,
+    height: 4,
+    srgb_u8: dyePixels,
+    grid: [4, 4],
+    is_circular: false,
+    drift_eps: 0.002,
+    drift_sigma_eta: 0.01,
+    wick_mm: 1.5,
+    max_iters: 6,
+  };
+  const dyeGauss = await sendOk({
+    type: 'dye',
+    payload: {...dyeBase, transport_model: {model: 'gaussian_capillary'}},
+  });
+  assert.equal(dyeGauss.stage1_transport_model, 'gaussian_capillary_surrogate');
+  assert.equal(dyeGauss.hardware_execution_authorized, false);
+  assert.equal(dyeGauss.physical_dyeing_validated, false);
+  assert.deepEqual(dyeGauss.grid, [4, 4]);
+  assert.equal(dyeGauss.predicted_stitch_srgb.length, 16);
+  assert(Number.isFinite(dyeGauss.delta_e00_p50) && Number.isFinite(dyeGauss.delta_e00_p95) && Number.isFinite(dyeGauss.gamut_floor_delta_e00));
+  assert(typeof dyeGauss.program_json === 'string' && dyeGauss.program_json.trim().length > 0);
+  assert(typeof dyeGauss.uncertainty_receipt_json === 'string' && dyeGauss.uncertainty_receipt_json.trim().length > 0);
+  assert(typeof dyeGauss.cert_json === 'string' && dyeGauss.cert_json.trim().length > 0);
+
+  const dyePorous = await sendOk({
+    type: 'dye',
+    payload: {...dyeBase, transport_model: {model: 'porous_yarn_pde', n_steps: 4, total_time_s: 1.0}},
+  });
+  assert.equal(dyePorous.stage1_transport_model, 'lifted_fs_transport_porous_pde');
+  assert.equal(dyePorous.hardware_execution_authorized, false);
+  assert.equal(dyePorous.physical_dyeing_validated, false);
+  assert.equal(dyePorous.predicted_stitch_srgb.length, 16);
+  assert(Number.isFinite(dyePorous.delta_e00_p50) && Number.isFinite(dyePorous.delta_e00_p95));
+
+  // 9. Exp-4 calibration swatch kit (dye_swatch), Regime III inline dancer handoff, and dye_export.
+  const dyeSwatch = await sendOk({
+    type: 'dye_swatch',
+    payload: {
+      machine: 'piezo-cmyk',
+      yarn_id: 'cotton-120tex',
+      created: '2026-11-29T12:00',
+    },
+  });
+  assert.equal(dyeSwatch.zip_name, 'exp4-dye-swatch.zip');
+  assert.equal(dyeSwatch.not_for_garment_wear, true);
+  for (const flag of ['hardware_execution_authorized', 'physical_dyeing_validated', 'fit_claimed']) {
+    assert.equal(dyeSwatch[flag], false, `dye_swatch.${flag}`);
+  }
+  const dyeSwatchEntries = unpackZip(dyeSwatch.archive_base64, 'dye_swatch', dyeSwatch.files);
+  assert(typeof dyeSwatch.qualification_template_json === 'string' && dyeSwatch.qualification_template_json.trim().length > 0);
+
+  // Build a custom Regime III dancer-arm machine JSON from the real piezo profile and couple it to swatch Knitout.
+  const inlineMachine = JSON.parse(dyeSwatchEntries.get('dye_machine.json').toString('utf8'));
+  inlineMachine.id = 'wasm-custom-inline-piezo';
+  inlineMachine.has_optical_fiducial_sensor = true;
+  inlineMachine.accumulator = {
+    capacity_m: 4.0,
+    initial_buffer_preload_m: 2.0,
+    target_buffer_m: 2.0,
+    dancer_kp_s_inv: 2.0,
+    min_fill_fraction: 0.05,
+    max_fill_fraction: 0.95,
+  };
+  const inlineMachineJson = JSON.stringify(inlineMachine);
+  const dyeRegime3Underfed = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: inlineMachineJson,
+      regime: 'regime3_inline_dancer',
+      knitout_text: kniterateSwatch.knitout_text,
+      knit_machine: 'kniterate-7e',
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(dyeRegime3Underfed.machine, 'wasm-custom-inline-piezo');
+  assert.equal(dyeRegime3Underfed.fit_claimed, false);
+  assert.equal(dyeRegime3Underfed.hardware_execution_authorized, false);
+  assert.equal(dyeRegime3Underfed.physical_dyeing_validated, false);
+  assert(Number.isInteger(dyeRegime3Underfed.regime3_intake_events) && dyeRegime3Underfed.regime3_intake_events > 0);
+  assert(dyeRegime3Underfed.program && typeof dyeRegime3Underfed.program.regime3_intake_timeline === 'object');
+
+  // Exporting a Regime III program whose Knitout consumes more yarn than programmed + preloaded must refuse.
+  const starvationRefusal = await sendRefusal({
+    type: 'dye_export',
+    payload: {
+      machine: 'piezo-cmyk',
+      machine_json: inlineMachineJson,
+      program_json: dyeRegime3Underfed.program_json,
+      uncertainty_receipt_json: dyeRegime3Underfed.uncertainty_receipt_json,
+      created: '2026-11-29T12:00',
+    },
+  });
+  assert.equal(starvationRefusal.code, 'material_process_hazard');
+
+  // With sufficient accumulator preload covering the Knitout intake, Regime III dye_export succeeds and binds the custom rig.
+  const bufferedMachine = {
+    ...inlineMachine,
+    accumulator: {
+      ...inlineMachine.accumulator,
+      capacity_m: 6.0,
+      initial_buffer_preload_m: 3.0,
+      target_buffer_m: 3.0,
+    },
+  };
+  const bufferedMachineJson = JSON.stringify(bufferedMachine);
+  const dyeRegime3 = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      machine_json: bufferedMachineJson,
+      regime: 'regime3_inline_dancer',
+      knitout_text: kniterateSwatch.knitout_text,
+      knit_machine: 'kniterate-7e',
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  const dyeExport = await sendOk({
+    type: 'dye_export',
+    payload: {
+      machine: 'piezo-cmyk',
+      machine_json: bufferedMachineJson,
+      program_json: dyeRegime3.program_json,
+      uncertainty_receipt_json: dyeRegime3.uncertainty_receipt_json,
+      created: '2026-11-29T12:00',
+    },
+  });
+  assert.equal(dyeExport.zip_name, 'dye-export.zip');
+  assert.equal(dyeExport.machine, 'wasm-custom-inline-piezo');
+  for (const flag of ['hardware_execution_authorized', 'physical_dyeing_validated', 'fit_claimed']) {
+    assert.equal(dyeExport[flag], false, `dye_export.${flag}`);
+  }
+  unpackZip(dyeExport.archive_base64, 'dye_export', dyeExport.files);
+
+  // 10. Structured fail-closed refusals across remaining exports (shell_anny, drape, measured, dye Regime III).
+  const tubeRefusal = await sendRefusal({
+    type: 'shell_anny',
+    model_bytes: new Uint8Array(),
+    accepted_report_json: '{}',
+    payload: {
+      region: 'tube',
+      ease: {torso_radial_mm: 12, limb_radial_mm: 8, min_clearance_mm: 2, allow_negative_ease: false},
+      pose: 'drape',
+      skinning: 'lbs',
+    },
+  });
+  assert.equal(tubeRefusal.code, 'invalid_document');
+
+  const negEaseRefusal = await sendRefusal({
+    type: 'shell_anny',
+    model_bytes: new Uint8Array(),
+    accepted_report_json: '{}',
+    payload: {
+      region: 'left_sleeve',
+      ease: {torso_radial_mm: 12, limb_radial_mm: -2, min_clearance_mm: 2, allow_negative_ease: false},
+      pose: 'drape',
+      skinning: 'lbs',
+    },
+  });
+  assert.equal(negEaseRefusal.code, 'out_of_range');
+
+  const badRung1Refusal = await sendRefusal({
+    type: 'drape',
+    model_bytes: new Uint8Array(),
+    payload: {
+      pattern_json: '{}',
+      material_json: '{}',
+      measurements_json: '{}',
+      audit_patch_rung1: 'collar',
+    },
+  });
+  assert.equal(badRung1Refusal.code, 'invalid_document');
+
+  const badSkinningRefusal = await sendRefusal({
+    type: 'drape',
+    model_bytes: new Uint8Array(),
+    payload: {
+      pattern_json: '{}',
+      material_json: '{}',
+      measurements_json: '{}',
+      skinning: 'bogus',
+    },
+  });
+  assert.equal(badSkinningRefusal.code, 'invalid_document');
+
+  const badMeasuredRefusal = await sendRefusal({
+    type: 'measured',
+    model_bytes: new Uint8Array(),
+    payload: {},
+  });
+  assert.equal(badMeasuredRefusal.code, 'invalid_document');
+
+  const badRegime3Refusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeBase, regime: 'regime3_inline_dancer'},
+  });
+  assert.equal(badRegime3Refusal.code, 'invalid_document');
+
+  const misplacedKnitoutRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeBase, regime: 'regime1_a_stripes', knitout_text: kniterateSwatch.knitout_text},
+  });
+  assert.equal(misplacedKnitoutRefusal.code, 'invalid_document');
+
+  console.log(
+    `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
+    `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
+    `13 live workflows + 8 fail-closed refusals + ZIP SHA-256 manifests passed)`
+  );
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
