@@ -459,6 +459,10 @@ export default function PoseScene({ onStatus, command }: {
       paint();
     }
 
+    // The opening downloads alongside the form (its name needs only the header's base angle, 11 KB), so the
+    // jacket can go on as soon as the form is drawn.
+    const openingRead = fetch(BODY + ".json").then(r => (r.ok ? r.json() : null))
+      .then(h => (h ? readOpening(h.base_arm_deg) : null)).catch(() => null);
     readForm().then(f => {
       if (!alive) return;
       form = f;
@@ -526,7 +530,7 @@ export default function PoseScene({ onStatus, command }: {
       look.setHome();
       studio.frame(new THREE.Vector3(centre.x, (box.max.y + floorY) / 2, centre.z), Math.max(0.5, (box.max.y - floorY) * 0.7));
       sew([f.baseDeg, f.baseDeg]);
-      readOpening(f.baseDeg).then(pkg => { if (alive && pkg) dressOpening(pkg); });
+      openingRead.then(pkg => { if (alive && pkg) dressOpening(pkg); });
     }).catch(error => {
       Object.assign(status, { phase: "failed", message: String(error?.message ?? error) });
       publish();
