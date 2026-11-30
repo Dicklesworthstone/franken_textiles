@@ -2860,6 +2860,7 @@ impl Policy {
                             .is_some_and(|routing| {
                                 routing.eligible()
                                     || routing.feed_directed()
+                                    || routing.tardiness_directed()
                                     || routing.copy_windows.is_some()
                                     || routing
                                         .bounded_staging
@@ -3286,9 +3287,9 @@ fn maximum_sewing_tardiness(row: &Alternative) -> Option<f64> {
         || row.binding.value()?["pattern_sha256"].as_str() != Some(plan.pattern_sha256.as_str())
         || row.sewing_selection.value().is_some_and(|selection| {
             selection.pattern_sha256 != plan.pattern_sha256
-                || selection
-                    .selected_maximum_tardiness_milliseconds
-                    .is_some_and(|selected| selected != milliseconds)
+                || selection.request.objective
+                    != crate::sewing_selection::Objective::MinimizeMaximumTardinessMilliseconds
+                || selection.selected_maximum_tardiness_milliseconds != Some(milliseconds)
         })
     {
         return None;
@@ -3302,24 +3303,41 @@ fn maximum_sewing_tardiness(row: &Alternative) -> Option<f64> {
         return None;
     };
     let qualified = policy.parallel.is_none()
+        && plan.schema == "ftx-sewing-plan/40"
+        && production.schema == "ftx-sewing-production/28"
         && route.schema == "ftx-sewing-routing/17"
         && policy.routing.as_ref().is_some_and(|request| {
             request.tardiness_directed()
-                && request.copy_windows.is_some()
+                && request.copy_windows.as_ref().is_some_and(|windows| {
+                    windows
+                        .copies
+                        .iter()
+                        .any(|copy| copy.due_at_milliseconds.is_some())
+                })
                 && request.time_basis == "ceil_operation_feed_milliseconds/1"
         })
         && route.maximum_tardiness.as_ref().is_some_and(|report| {
             report.selected_milliseconds == milliseconds
                 && report.lower_bound_milliseconds <= milliseconds
                 && report.lower_bound_attained == (report.lower_bound_milliseconds == milliseconds)
-        })
-        && route.copy_windows.as_ref().is_some_and(|windows| {
-            windows
-                .selected
-                .iter()
-                .filter_map(|copy| copy.tardiness_milliseconds)
-                .max()
-                == Some(milliseconds)
+                && report.optimality_proven == route.search_complete
+                && route.copy_windows.as_ref().is_some_and(|windows| {
+                    windows.schema == "ftx-sewing-copy-windows/2"
+                        && windows.selected.len() == production.production_copies
+                        && windows.baseline.len() == production.production_copies
+                        && windows
+                            .selected
+                            .iter()
+                            .filter_map(|copy| copy.tardiness_milliseconds)
+                            .max()
+                            == Some(milliseconds)
+                        && windows
+                            .baseline
+                            .iter()
+                            .filter_map(|copy| copy.tardiness_milliseconds)
+                            .max()
+                            == Some(report.baseline_milliseconds)
+                })
         });
     qualified.then_some(milliseconds as f64)
 }
@@ -6571,6 +6589,221 @@ mod sewing_feed_tests {
             assert!(
                 scheduled_sewing_feed(&row).is_none(),
                 "changed scheduled feed case {change} admitted"
+            );
+        }
+    }
+
+    #[test]
+    fn maximum_sewing_tardiness_requires_matching_source_summary_quantity_and_copy_windows() {
+        let pattern = ftx_pattern::Pattern::from_json(include_str!(
+            "../../../../tests/fixtures/materials/synthetic-sewing-pattern.json"
+        ))
+        .unwrap();
+        let mut options: Value = serde_json::from_str(include_str!(
+            "../../../../examples/sewing-routed-retained-options.json"
+        ))
+        .unwrap();
+        options["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
+        options["production"]["routing"]["copy_windows"] = json!({
+            "model": "explicit_copy_release_and_completion/1",
+            "copies": [
+                {"copy": 0, "available_at_milliseconds": 0, "due_at_milliseconds": 5000},
+                {"copy": 1, "available_at_milliseconds": 0, "due_at_milliseconds": 8000}
+            ],
+            "source": {
+                "reference": "test:copy-windows-tardiness",
+                "accessed_on": "2026-11-29",
+                "note": "Synthetic software example, not measured delivery or process timing"
+            },
+            "method": "Synthetic copy release and soft due times",
+            "conditions": {},
+            "evidence": "estimate",
+            "allow_estimates": true
+        });
+        let request: Request = serde_json::from_value(json!({
+            "schema": "ftx-material-study/1",
+            "sewing": options,
+            "variants": [{
+                "key": "tardiness",
+                "changes": {
+                    "schema": "ftx-material-bindings/1",
+                    "default": pattern.raw()["fabric"]["material"]
+                }
+            }]
+        }))
+        .unwrap();
+        let original = request.evaluate(&pattern).unwrap().alternatives.remove(0);
+        let expected = original
+            .sewing
+            .value()
+            .unwrap()
+            .maximum_tardiness_milliseconds()
+            .unwrap();
+        assert!(expected > 0);
+        assert_eq!(maximum_sewing_tardiness(&original), Some(expected as f64));
+        for change in 0..11 {
+            let mut row = original.clone();
+            let Outcome::Available { result: plan } = &mut row.sewing else {
+                unreachable!()
+            };
+            match change {
+                0 => row.metrics.sewing_maximum_tardiness_milliseconds = Some(expected + 1),
+                1 => plan.pattern_sha256 = "0".repeat(64),
+                2 => plan.production.as_mut().unwrap().production_copies += 1,
+                3 => {
+                    let milliseconds = 9_007_199_254_740_992;
+                    row.metrics.sewing_maximum_tardiness_milliseconds = Some(milliseconds);
+                    let route = plan.production.as_mut().unwrap().routing.as_mut().unwrap();
+                    route
+                        .maximum_tardiness
+                        .as_mut()
+                        .unwrap()
+                        .selected_milliseconds = milliseconds;
+                    route.copy_windows.as_mut().unwrap().selected[0].tardiness_milliseconds =
+                        Some(milliseconds);
+                }
+                4 => {
+                    plan.production
+                        .as_mut()
+                        .unwrap()
+                        .routing
+                        .as_mut()
+                        .unwrap()
+                        .schema = "ftx-sewing-routing/16";
+                }
+                5 => plan.schema = "ftx-sewing-plan/31",
+                6 => plan.production.as_mut().unwrap().schema = "ftx-sewing-production/19",
+                7 => {
+                    plan.production
+                        .as_mut()
+                        .unwrap()
+                        .routing
+                        .as_mut()
+                        .unwrap()
+                        .copy_windows
+                        .as_mut()
+                        .unwrap()
+                        .selected[0]
+                        .tardiness_milliseconds = Some(expected + 1);
+                }
+                8 => {
+                    let route = plan.production.as_mut().unwrap().routing.as_mut().unwrap();
+                    let complete = route.search_complete;
+                    route.maximum_tardiness.as_mut().unwrap().optimality_proven = !complete;
+                }
+                9 => {
+                    plan.options
+                        .production
+                        .as_mut()
+                        .unwrap()
+                        .routing
+                        .as_mut()
+                        .unwrap()
+                        .time_basis = "unqualified_rounding".into();
+                }
+                10 => {
+                    plan.production
+                        .as_mut()
+                        .unwrap()
+                        .routing
+                        .as_mut()
+                        .unwrap()
+                        .copy_windows
+                        .as_mut()
+                        .unwrap()
+                        .schema = "ftx-sewing-copy-windows/1";
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                maximum_sewing_tardiness(&row).is_none(),
+                "changed maximum tardiness case {change} admitted"
+            );
+        }
+
+        // Verify selection tamper rejection when sewing_selection/10 is attached.
+        let mut selected_options: Value = serde_json::from_str(include_str!(
+            "../../../../examples/sewing-routed-retained-options.json"
+        ))
+        .unwrap();
+        selected_options["production"]["routing"]["objective"] =
+            json!("minimize_maximum_tardiness");
+        selected_options["production"]["routing"]["copy_windows"] = json!({
+            "model": "explicit_copy_release_and_completion/1",
+            "copies": [
+                {"copy": 0, "available_at_milliseconds": 0, "due_at_milliseconds": 5000},
+                {"copy": 1, "available_at_milliseconds": 0, "due_at_milliseconds": 8000}
+            ],
+            "source": {
+                "reference": "test:copy-windows-tardiness",
+                "accessed_on": "2026-11-29",
+                "note": "Synthetic software example, not measured delivery or process timing"
+            },
+            "method": "Synthetic copy release and soft due times",
+            "conditions": {},
+            "evidence": "estimate",
+            "allow_estimates": true
+        });
+        let pass = selected_options["passes"][0].clone();
+        let selected_request: Request = serde_json::from_value(json!({
+            "schema": "ftx-material-study/1",
+            "sewing_selection": {
+                "schema": "ftx-sewing-selection/10",
+                "options": selected_options,
+                "objective": "minimize_maximum_tardiness_milliseconds",
+                "max_plan_evaluations": 2,
+                "alternatives": [{
+                    "operation": "join",
+                    "recipes": [{
+                        "id": "same-recipe",
+                        "needle": pass["needle"],
+                        "thread": pass["thread"],
+                        "max_stitch_mm": pass["max_stitch_mm"],
+                        "stitches_per_minute": pass["stitches_per_minute"]
+                    }]
+                }]
+            },
+            "variants": [{
+                "key": "selected",
+                "changes": {
+                    "schema": "ftx-material-bindings/1",
+                    "default": pattern.raw()["fabric"]["material"]
+                }
+            }]
+        }))
+        .unwrap();
+        let selected_row = selected_request
+            .evaluate(&pattern)
+            .unwrap()
+            .alternatives
+            .remove(0);
+        let selected_ms = selected_row
+            .sewing
+            .value()
+            .unwrap()
+            .maximum_tardiness_milliseconds()
+            .unwrap();
+        assert_eq!(
+            maximum_sewing_tardiness(&selected_row),
+            Some(selected_ms as f64)
+        );
+        for change in 0..3 {
+            let mut row = selected_row.clone();
+            let Outcome::Available { result: selection } = &mut row.sewing_selection else {
+                unreachable!()
+            };
+            match change {
+                0 => selection.selected_maximum_tardiness_milliseconds = None,
+                1 => selection.selected_maximum_tardiness_milliseconds = Some(selected_ms + 1),
+                2 => {
+                    selection.request.objective =
+                        crate::sewing_selection::Objective::MinimizeParallelMakespan;
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                maximum_sewing_tardiness(&row).is_none(),
+                "changed selection tardiness case {change} admitted"
             );
         }
     }

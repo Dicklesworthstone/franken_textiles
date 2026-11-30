@@ -342,8 +342,10 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
     assert.equal(shapeRes[flag], false, `shape.${flag}`);
   }
-  unpackZip(shapeRes.archive_base64, 'shape', shapeRes.files);
+  const shapeEntries = unpackZip(shapeRes.archive_base64, 'shape', shapeRes.files);
   assert.equal(shapeRes.shape.course_count, 20);
+  assert.equal(typeof shapeRes.pattern_json, 'string', 'knit_shape_json must return exact pattern_json');
+  assert.equal(shapeRes.pattern_json, shapeEntries.get('pattern.knit.json').toString('utf8'));
 
   const handoffShapeRes = await sendOk({
     type: 'shape',
@@ -356,7 +358,8 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     },
   });
   assert.equal(handoffShapeRes.source_file_sha256, shellRes.shell_sha256);
-  unpackZip(handoffShapeRes.archive_base64, 'shape-handoff', handoffShapeRes.files);
+  const handoffEntries = unpackZip(handoffShapeRes.archive_base64, 'shape-handoff', handoffShapeRes.files);
+  assert.equal(handoffShapeRes.pattern_json, handoffEntries.get('pattern.knit.json').toString('utf8'));
   assert(handoffShapeRes.shape.course_count > 0);
 
   // 8. Programmed continuous yarn dyeing (gaussian_capillary + lifted porous_yarn_pde).
@@ -652,10 +655,77 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   });
   assert.equal(noAccumR3Refusal.code, 'machine_state_infeasible');
 
+  // 12. Real target motif PNG decoding (e5b6dd3a): feed compiled AYAB PNG into dye_optimize_json.
+  const {width: _w, height: _h, srgb_u8: _px, ...dyeNoInlinePixels} = dyeBase;
+  const dyeFromPng = await sendOk({
+    type: 'dye',
+    payload: {
+      ...dyeNoInlinePixels,
+      target_image_base64: ayabSwatch.ayab_png_base64,
+      transport_model: {model: 'gaussian_capillary'},
+    },
+  });
+  assert.equal(dyeFromPng.target_image_sha256, sha256(pngBytes));
+  assert.equal(dyeFromPng.target_image_dimensions.length, 2);
+  assert(dyeFromPng.target_image_dimensions[0] > 0 && dyeFromPng.target_image_dimensions[1] > 0);
+  assert.equal(dyeFromPng.target_preview_grid.length, 2);
+  assert.equal(
+    dyeFromPng.target_preview_srgb.length,
+    dyeFromPng.target_preview_grid[0] * dyeFromPng.target_preview_grid[1],
+  );
+  assert.equal(dyeFromPng.is_circular, false);
+  assert.equal(dyeFromPng.hardware_execution_authorized, false);
+  assert.equal(dyeFromPng.physical_dyeing_validated, false);
+  assert.equal(dyeFromPng.fit_claimed, false);
+
+  const imageConflictRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeBase,
+      target_image_base64: ayabSwatch.ayab_png_base64,
+    },
+  });
+  assert.equal(imageConflictRefusal.code, 'invalid_document');
+
+  const badImageB64Refusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeNoInlinePixels,
+      target_image_base64: 'AB==',
+    },
+  });
+  assert.equal(badImageB64Refusal.code, 'invalid_document');
+
+  const missingTargetRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {...dyeNoInlinePixels},
+  });
+  assert.equal(missingTargetRefusal.code, 'invalid_document');
+
+  const corruptImageRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeNoInlinePixels,
+      target_image_base64: Buffer.from('not-a-png').toString('base64'),
+    },
+  });
+  assert.equal(corruptImageRefusal.code, 'invalid_document');
+
+  const oversizedInlineRefusal = await sendRefusal({
+    type: 'dye',
+    payload: {
+      ...dyeNoInlinePixels,
+      width: 65,
+      height: 1,
+      srgb_u8: Array.from({length: 65}, () => [35, 130, 185]),
+    },
+  });
+  assert.equal(oversizedInlineRefusal.code, 'budget_exceeded');
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `14 live workflows + 15 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `15 live workflows + 20 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);

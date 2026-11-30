@@ -1007,9 +1007,11 @@ fn delivery_tardiness_study_metric_ranks_constrains_and_locks_copy_window_protoc
             .as_u64()
             .unwrap();
         assert_eq!(actual, 4600);
-        assert_eq!(row["metrics"]["sewing_maximum_tardiness_milliseconds"], actual);
-        let reading =
-            &report["comparison"]["alternatives"][0]["readings"]["sewing_maximum_tardiness_milliseconds"];
+        assert_eq!(
+            row["metrics"]["sewing_maximum_tardiness_milliseconds"],
+            actual
+        );
+        let reading = &report["comparison"]["alternatives"][0]["readings"]["sewing_maximum_tardiness_milliseconds"];
         assert_eq!(reading["value"], 4600.0);
         assert_eq!(reading["unit"], "ms");
         assert_eq!(reading["consumer"], "sewing");
