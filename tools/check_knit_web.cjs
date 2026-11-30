@@ -1866,6 +1866,7 @@ workerInstance.onmessage({
     request: motifReq2.request,
     result: {
       is_circular: true,
+      uses_machine_spectra: true,
       target_image_sha256: samplePngSha,
       target_image_dimensions: [64, 32],
       target_preview_grid: [4, 8],
@@ -1882,7 +1883,7 @@ workerInstance.onmessage({
   },
 });
 assert.equal(elMap.dyeOut.hidden, false);
-assert.match(elMap.dyeMetrics.textContent, /motif=666666666666… \(64×32 px\) · mode=circular/);
+assert.match(elMap.dyeMetrics.textContent, /motif=666666666666… \(64×32 px\) · mode=circular · optics=machine_ks/);
 elMap.dyeImageFile.value = "";
 elMap.dyeImageFile.handlers.change();
 assert.equal(elMap.dyePreset.disabled, false);

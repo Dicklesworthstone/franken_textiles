@@ -925,6 +925,9 @@ function renderDye(res, targetPixels, targetW, targetH, targetMeta) {
   const modeTag = typeof res.is_circular === "boolean"
     ? `mode=${res.is_circular ? "circular" : "flatbed"} · `
     : "";
+  const opticsTag = typeof res.uses_machine_spectra === "boolean"
+    ? `optics=${res.uses_machine_spectra ? "machine_ks" : "synthetic"} · `
+    : "";
   const transportTag = typeof res.stage1_transport_model === "string" && res.stage1_transport_model
     ? `transport=${res.stage1_transport_model} · `
     : "";
@@ -945,7 +948,7 @@ function renderDye(res, targetPixels, targetW, targetH, targetMeta) {
         : "")
     : "";
   document.getElementById("dyeMetrics").textContent =
-    `${targetImageTag}${knitPatternTag}${modeTag}${transportTag}CIEDE2000 p50=${res.delta_e00_p50.toFixed(2)}, p95=${res.delta_e00_p95.toFixed(2)} · gamut floor=${res.gamut_floor_delta_e00.toFixed(2)} · ` +
+    `${targetImageTag}${knitPatternTag}${modeTag}${opticsTag}${transportTag}CIEDE2000 p50=${res.delta_e00_p50.toFixed(2)}, p95=${res.delta_e00_p95.toFixed(2)} · gamut floor=${res.gamut_floor_delta_e00.toFixed(2)} · ` +
     `coherent horizon: circular=${res.coherent_horizon_circular_stitches} st / flatbed=${res.coherent_horizon_flatbed_stitches} st · ` +
     `iterations=${res.iterations}${intakeTag}${receiptSuffix}`;
 
