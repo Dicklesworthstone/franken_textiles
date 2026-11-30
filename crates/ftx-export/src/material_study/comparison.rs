@@ -155,6 +155,10 @@ pub enum Metric {
     /// Complete selected parallel/routed feed work, under its explicit ceiling rule, in exact ms.
     /// This is neither continuous raw feed nor elapsed completion; serial-only plans have no value.
     SewingScheduledFeedMilliseconds,
+    /// Worst positive delay beyond authored garment due times at complete final unloading, in
+    /// exact milliseconds. Available only for tardiness-directed routed production schedules;
+    /// early deliveries score zero, and batch makespan remains a separate quantity.
+    SewingMaximumTardinessMilliseconds,
     /// Source-qualified directed setup time of the selected complete sewing schedule, in seconds.
     SewingSetupSeconds,
     /// Generated feed plus source-qualified setup time, excluding undeclared handling, in seconds.
@@ -341,6 +345,7 @@ impl Metric {
             Self::StitchIntervals
             | Self::FeedSeconds
             | Self::SewingScheduledFeedMilliseconds
+            | Self::SewingMaximumTardinessMilliseconds
             | Self::SewingSetupSeconds
             | Self::SewingFeedAndSetupSeconds
             | Self::SewingHandlingSeconds
@@ -466,7 +471,9 @@ impl Metric {
             | Self::CuttingJobCutLengthM
             | Self::CuttingJobRaisedTravelLengthM => "m",
             Self::StitchIntervals | Self::UsedStockCount => "count",
-            Self::SewingScheduledFeedMilliseconds => "ms",
+            Self::SewingScheduledFeedMilliseconds | Self::SewingMaximumTardinessMilliseconds => {
+                "ms"
+            }
             Self::FeedSeconds
             | Self::CuttingModeledPathSeconds
             | Self::FiniteStockModeledPathSeconds
@@ -560,6 +567,7 @@ impl Metric {
             Self::StitchIntervals => row.metrics.stitch_intervals.map(|n| n as f64),
             Self::FeedSeconds => row.metrics.feed_seconds,
             Self::SewingScheduledFeedMilliseconds => scheduled_sewing_feed(row),
+            Self::SewingMaximumTardinessMilliseconds => maximum_sewing_tardiness(row),
             Self::SewingSetupSeconds => row.metrics.sewing_setup_seconds,
             Self::SewingFeedAndSetupSeconds => row.metrics.sewing_feed_and_setup_seconds,
             Self::SewingHandlingSeconds => row.metrics.sewing_handling_seconds,
@@ -1604,6 +1612,12 @@ impl Policy {
             .contains(&Metric::SewingScheduledFeedMilliseconds)
         {
             report.notes.push("Scheduled sewing feed is the exact sum of feed milliseconds in the complete selected multi-cell schedule, excluding setup, handling, transfer and waiting. Routed cells ceiling each operation separately; parallel cells retain their explicitly qualified cell or operation ceiling rule. Raw feed seconds and elapsed makespan remain independent quantities. The retained source-bound schedule and whole routing/allocation protocol qualify this nominal reading; serial-only feed has no inferred millisecond value. A complete incumbent need not prove minimum feed, measured throughput or physical sewing quality.");
+        }
+        if self
+            .metrics()
+            .contains(&Metric::SewingMaximumTardinessMilliseconds)
+        {
+            report.notes.push("Maximum sewing delivery tardiness is the worst positive delay beyond authored garment due times at complete final unloading in the selected tardiness-directed specialist-cell route. Early deliveries score zero. The retained source-bound route, copy-window arrivals, due times and hard completion caps qualify this nominal exact-integer reading; non-tardiness, parallel and serial schedules supply no value. Batch makespan and raw feed seconds remain separate quantities. A complete incumbent need not prove minimum tardiness, measured factory throughput or hardware authorization.");
         }
         if self.consumers().contains(&Consumer::CuttingJob)
             || self.consumers().contains(&Consumer::CuttingJobPurchasing)
@@ -2830,6 +2844,9 @@ impl Policy {
             || self
                 .metrics()
                 .contains(&Metric::SewingScheduledFeedMilliseconds)
+            || self
+                .metrics()
+                .contains(&Metric::SewingMaximumTardinessMilliseconds)
             || ((consumers.contains(&Consumer::Sewing) || thread)
                 && row.sewing.value().is_some_and(|plan| {
                     parallel_calendars(&plan.options)
@@ -3258,6 +3275,52 @@ fn scheduled_sewing_feed(row: &Alternative) -> Option<f64> {
         }
         _ => false,
     };
+    qualified.then_some(milliseconds as f64)
+}
+
+fn maximum_sewing_tardiness(row: &Alternative) -> Option<f64> {
+    let plan = row.sewing.value()?;
+    let milliseconds = plan.maximum_tardiness_milliseconds()?;
+    if milliseconds > 9_007_199_254_740_991
+        || row.metrics.sewing_maximum_tardiness_milliseconds != Some(milliseconds)
+        || row.binding.value()?["pattern_sha256"].as_str() != Some(plan.pattern_sha256.as_str())
+        || row.sewing_selection.value().is_some_and(|selection| {
+            selection.pattern_sha256 != plan.pattern_sha256
+                || selection
+                    .selected_maximum_tardiness_milliseconds
+                    .is_some_and(|selected| selected != milliseconds)
+        })
+    {
+        return None;
+    }
+    let production = plan.production.as_ref()?;
+    let policy = plan.options.production.as_ref()?;
+    if policy.production_copies != Some(production.production_copies) {
+        return None;
+    }
+    let (Some(route), None) = (&production.routing, &production.parallel) else {
+        return None;
+    };
+    let qualified = policy.parallel.is_none()
+        && route.schema == "ftx-sewing-routing/17"
+        && policy.routing.as_ref().is_some_and(|request| {
+            request.tardiness_directed()
+                && request.copy_windows.is_some()
+                && request.time_basis == "ceil_operation_feed_milliseconds/1"
+        })
+        && route.maximum_tardiness.as_ref().is_some_and(|report| {
+            report.selected_milliseconds == milliseconds
+                && report.lower_bound_milliseconds <= milliseconds
+                && report.lower_bound_attained == (report.lower_bound_milliseconds == milliseconds)
+        })
+        && route.copy_windows.as_ref().is_some_and(|windows| {
+            windows
+                .selected
+                .iter()
+                .filter_map(|copy| copy.tardiness_milliseconds)
+                .max()
+                == Some(milliseconds)
+        });
     qualified.then_some(milliseconds as f64)
 }
 

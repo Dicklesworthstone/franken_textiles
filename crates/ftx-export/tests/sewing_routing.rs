@@ -953,6 +953,163 @@ fn delivery_selection_keeps_large_exact_integer_clocks_and_omits_fields_in_legac
 }
 
 #[test]
+fn delivery_tardiness_study_metric_ranks_constrains_and_locks_copy_window_protocol() {
+    use ftx_export::material_study::Request;
+
+    let (pattern, raw) = fixture(1);
+    let mut options = copy_windows(
+        raw,
+        json!([
+            {"copy":0,"available_at_milliseconds":0,"due_at_milliseconds":4200}
+        ]),
+    );
+    options["production"]["routing"]["objective"] = json!("minimize_maximum_tardiness");
+    let pass = options["passes"][0].clone();
+    let evaluate = |input: Value| {
+        let request: Request = serde_json::from_value(input).unwrap();
+        serde_json::to_value(request.evaluate(&pattern).unwrap()).unwrap()
+    };
+
+    for selected in [false, true] {
+        let mut input = json!({
+            "schema": "ftx-material-study/1",
+            "variants": [{"key": "delayed", "changes": {
+                "schema": "ftx-material-bindings/1",
+                "default": pattern.raw()["fabric"]["material"]
+            }}],
+            "comparison": {
+                "basis": "nominal",
+                "objectives": [{"metric": "sewing_maximum_tardiness_milliseconds", "direction": "minimize"}]
+            }
+        });
+        if selected {
+            input["sewing_selection"] = json!({
+                "schema": "ftx-sewing-selection/10",
+                "options": options,
+                "objective": "minimize_maximum_tardiness_milliseconds",
+                "max_plan_evaluations": 2,
+                "alternatives": [{"operation": "join", "recipes": [{
+                    "id": "same-recipe",
+                    "needle": pass["needle"],
+                    "thread": pass["thread"],
+                    "max_stitch_mm": pass["max_stitch_mm"],
+                    "stitches_per_minute": pass["stitches_per_minute"]
+                }]}]
+            });
+        } else {
+            input["sewing"] = options.clone();
+        }
+        let report = evaluate(input.clone());
+        assert_eq!(report["comparison"]["frontier"], json!(["delayed"]));
+        let row = &report["alternatives"][0];
+        let actual = row["sewing"]["result"]["production"]["routing"]["maximum_tardiness"]
+            ["selected_milliseconds"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(actual, 4600);
+        assert_eq!(row["metrics"]["sewing_maximum_tardiness_milliseconds"], actual);
+        let reading =
+            &report["comparison"]["alternatives"][0]["readings"]["sewing_maximum_tardiness_milliseconds"];
+        assert_eq!(reading["value"], 4600.0);
+        assert_eq!(reading["unit"], "ms");
+        assert_eq!(reading["consumer"], "sewing");
+        assert!(reading.get("reported_bounds").is_none());
+        assert!(
+            report["comparison"]["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| note
+                    .as_str()
+                    .is_some_and(|text| text.contains("Maximum sewing delivery tardiness")))
+        );
+        if selected {
+            assert_eq!(
+                row["sewing_selection"]["result"]["selected_maximum_tardiness_milliseconds"],
+                actual
+            );
+        }
+
+        // Inclusive maximum constraint admits == actual and excludes actual - 1.
+        for (maximum, eligible) in [(actual - 1, false), (actual, true)] {
+            let mut limited = input.clone();
+            limited["comparison"]["constraints"] = json!([{
+                "metric": "sewing_maximum_tardiness_milliseconds",
+                "maximum": maximum
+            }]);
+            let limited = evaluate(limited);
+            assert_eq!(
+                limited["comparison"]["alternatives"][0]["eligible"],
+                eligible
+            );
+        }
+
+        // Reported-bounds basis is not supported for nominal exact-integer tardiness.
+        let mut bounded = input.clone();
+        bounded["comparison"]["basis"] = json!("reported_bounds");
+        assert!(
+            serde_json::from_value::<Request>(bounded)
+                .unwrap()
+                .evaluate(&pattern)
+                .is_err()
+        );
+
+        // Changing a due time must alter input_protocol_sha256 even when both plans finish on time.
+        let mut slack_a = input.clone();
+        let mut slack_b = input;
+        for (req, due) in [(&mut slack_a, 20_000_u64), (&mut slack_b, 25_000_u64)] {
+            let routing = if selected {
+                &mut req["sewing_selection"]["options"]["production"]["routing"]
+            } else {
+                &mut req["sewing"]["production"]["routing"]
+            };
+            routing["copy_windows"]["copies"][0]["due_at_milliseconds"] = json!(due);
+        }
+        let report_a = evaluate(slack_a);
+        let report_b = evaluate(slack_b);
+        assert_eq!(
+            report_a["alternatives"][0]["metrics"]["sewing_maximum_tardiness_milliseconds"],
+            0
+        );
+        assert_eq!(
+            report_b["alternatives"][0]["metrics"]["sewing_maximum_tardiness_milliseconds"],
+            0
+        );
+        assert_ne!(
+            report_a["comparison"]["alternatives"][0]["input_protocol_sha256"],
+            report_b["comparison"]["alternatives"][0]["input_protocol_sha256"]
+        );
+    }
+
+    // A makespan-directed routed schedule supplies no delivery tardiness value.
+    let mut makespan = options;
+    makespan["production"]["routing"]["objective"] = json!("minimize_makespan");
+    let non_tardiness = evaluate(json!({
+        "schema": "ftx-material-study/1",
+        "sewing": makespan,
+        "variants": [{"key": "makespan", "changes": {
+            "schema": "ftx-material-bindings/1",
+            "default": pattern.raw()["fabric"]["material"]
+        }}],
+        "comparison": {
+            "basis": "nominal",
+            "objectives": [{"metric": "sewing_maximum_tardiness_milliseconds", "direction": "minimize"}]
+        }
+    }));
+    assert!(
+        non_tardiness["alternatives"][0]["metrics"]
+            .get("sewing_maximum_tardiness_milliseconds")
+            .is_none()
+    );
+    assert_eq!(non_tardiness["comparison"]["frontier"], json!([]));
+    assert!(
+        non_tardiness["comparison"]["alternatives"][0]["readings"]
+            .get("sewing_maximum_tardiness_milliseconds")
+            .is_none()
+    );
+}
+
+#[test]
 fn routed_copy_windows_require_complete_identities_and_explicit_waiting_evidence() {
     let (pattern, raw) = fixture(2);
     let options = copy_windows(

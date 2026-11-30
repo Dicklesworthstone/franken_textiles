@@ -312,6 +312,11 @@ pub struct Metrics {
     /// Distinct from raw feed and elapsed makespan; serial-only plans leave this unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sewing_scheduled_feed_milliseconds: Option<u64>,
+    /// Worst positive delay beyond authored garment due times at complete final unloading, in
+    /// exact milliseconds. Available only for tardiness-directed routed production schedules;
+    /// early deliveries score zero, and elapsed makespan remains a separate metric.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sewing_maximum_tardiness_milliseconds: Option<u64>,
     /// Selected production schedule's source-qualified setup time in seconds. Unknown without
     /// admitted directed timing evidence; setup-change counts never supply a time estimate.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1489,6 +1494,8 @@ impl Request {
             row.metrics.stitch_intervals = Some(plan.total_stitch_intervals());
             row.metrics.feed_seconds = Some(plan.total_feed_seconds());
             row.metrics.sewing_scheduled_feed_milliseconds = plan.scheduled_feed_milliseconds();
+            row.metrics.sewing_maximum_tardiness_milliseconds =
+                plan.maximum_tardiness_milliseconds();
             row.metrics.sewing_parallel_makespan_seconds = plan.parallel_makespan_seconds();
             if let Some(consumables) = plan
                 .consumables

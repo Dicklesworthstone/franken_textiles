@@ -508,6 +508,20 @@ impl SewPlan {
         )
     }
 
+    /// Worst positive delay beyond authored garment due times at complete final unloading, in
+    /// exact milliseconds. Available only for tardiness-directed routed production schedules;
+    /// early deliveries score zero, and non-tardiness or parallel schedules leave this absent.
+    #[must_use]
+    pub fn maximum_tardiness_milliseconds(&self) -> Option<u64> {
+        self.production
+            .as_ref()?
+            .routing
+            .as_ref()?
+            .maximum_tardiness
+            .as_ref()
+            .map(|report| report.selected_milliseconds)
+    }
+
     /// Complete serial feed/setup/handling model, available only with admitted handling evidence.
     /// This is conditional modeled time, not an elapsed factory throughput or hardware claim.
     #[must_use]

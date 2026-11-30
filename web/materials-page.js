@@ -113,6 +113,7 @@ const guidedMetrics = [
   ["guidedArea", "stock_area_m2", "roll"], ["guidedStockMass", "stock_mass_kg", "roll"], ["guidedMass", "assembly_mass_kg"],
   ["guidedCutTime", "cutting_modeled_path_seconds", "roll"], ["guidedSewTime", "sewing_modeled_production_seconds"],
   ["guidedMakespan", "sewing_parallel_makespan_seconds"], ["guidedScheduledFeed", "sewing_scheduled_feed_milliseconds"],
+  ["guidedMaxTardiness", "sewing_maximum_tardiness_milliseconds"],
   ["guidedOrderCost", "selected_observed_order_cost", "roll"],
   ["guidedThreadLength", "thread_required_length_m"], ["guidedThreadCost", "thread_observed_order_cost"],
   ["guidedCombinedCost", "cut_and_sew_selected_order_cost", "priced"],
@@ -605,7 +606,7 @@ function controls() {
   $("guidedRollForm").hidden = rollFile;
   for (const id of ["guidedCopies", "guidedGap", "guidedEdge", "guidedEnd"]) $(id).disabled = !cutting || stockMode !== "roll" || rollFile;
   $("guidedCutTimeGoal").disabled ||= !rollFile;
-  for (const id of ["guidedSewTimeGoal", "guidedMakespanGoal", "guidedScheduledFeedGoal", "guidedThreadLengthGoal", "guidedThreadCostGoal"]) $(id).disabled = !$("guidedSewing").checked;
+  for (const id of ["guidedSewTimeGoal", "guidedMakespanGoal", "guidedScheduledFeedGoal", "guidedMaxTardinessGoal", "guidedThreadLengthGoal", "guidedThreadCostGoal"]) $(id).disabled = !$("guidedSewing").checked;
   $("guidedOrderCostGoal").disabled ||= !$("guidedPurchasing").checked;
   $("guidedCombinedCostGoal").disabled ||= !$("guidedCombinedCost").checked;
   $("guidedInventory").disabled = !$("guidedMass").checked;
@@ -3004,6 +3005,20 @@ function manufacturingSewingMetrics(op, parent, study, computed) {
     note.textContent = "The selected qualified multi-cell schedule supplies each operation's separately rounded feed milliseconds. " +
       "Their complete batch sum excludes setup, handling, transfers and idle time. It is distinct from elapsed makespan and raw feed seconds. " +
       "Serial-only or unavailable schedules remain unknown; feasible search results do not prove minimum feed work.";
+    parent.append(note);
+  }
+  if (study.alternatives.some(row => row.metrics?.sewing_maximum_tardiness_milliseconds != null) ||
+      [...(computed?.policy?.objectives || []), ...(computed?.policy?.constraints || [])]
+        .some(item => item.metric === "sewing_maximum_tardiness_milliseconds")) {
+    const milliseconds = value => Number.isSafeInteger(value) && value >= 0 ? String(value) : "Unknown";
+    const tardiness = table(parent, "Maximum sewing delivery tardiness", ["Alternative", "Sewing", "Maximum tardiness (ms)"]);
+    for (const row of study.alternatives) {
+      cells(tardiness, [row.key, state(row.sewing), milliseconds(row.metrics?.sewing_maximum_tardiness_milliseconds)]);
+    }
+    const note = document.createElement("p");
+    note.textContent = "Maximum delivery tardiness is the worst positive delay beyond authored garment due times at complete final unloading " +
+      "for a tardiness-directed specialist-cell route. Early deliveries score zero. Batch makespan and raw feed seconds remain separate quantities. " +
+      "Non-tardiness, parallel and serial schedules remain unknown; feasible search results do not prove minimum tardiness.";
     parent.append(note);
   }
   if (study.alternatives.some(row => row.metrics?.sewing_setup_seconds != null ||
@@ -8705,7 +8720,7 @@ for (const id of ["studyTarget", "studyPieces", "guidedStockMode", "guidedCuttin
     if (id === "guidedCuttingSource" && $(id).value !== "file") $("guidedCutTimeGoal").checked = false;
     if (id === "guidedMass" && !$(id).checked) $("guidedMassGoal").checked = false;
     if (id === "guidedSewing" && !$(id).checked) {
-      for (const goal of ["guidedSewTimeGoal", "guidedMakespanGoal", "guidedScheduledFeedGoal", "guidedThreadLengthGoal", "guidedThreadCostGoal"]) $(goal).checked = false;
+      for (const goal of ["guidedSewTimeGoal", "guidedMakespanGoal", "guidedScheduledFeedGoal", "guidedMaxTardinessGoal", "guidedThreadLengthGoal", "guidedThreadCostGoal"]) $(goal).checked = false;
     }
     if (id === "guidedPurchasing" && !$(id).checked) $("guidedOrderCostGoal").checked = false;
     if (id === "guidedCombinedCost" && !$(id).checked) $("guidedCombinedCostGoal").checked = false;

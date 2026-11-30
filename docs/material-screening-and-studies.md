@@ -276,6 +276,15 @@ missing qualification, inconsistent receipts and reported-bound requests do not 
 The report retains an exact integer; scalar comparisons admit it only in the exact integer
 range shared with browser numbers.
 
+The nominal `sewing_maximum_tardiness_milliseconds` metric compares the worst positive delay
+beyond authored garment `copy_windows` due times at complete final unloading in a tardiness-directed
+specialist-cell route (`production.routing.objective = "minimize_maximum_tardiness"` or
+`ftx-sewing-selection/10` / `/6`). Early deliveries score zero. It can be minimized or used as an
+inclusive maximum, and the guided workbench exposes **Maximum sewing delivery tardiness (ms)**
+beside scheduled feed work. Non-tardiness, parallel, and serial plans supply no tardiness value;
+changing copy arrivals, due times, or hard deadlines changes `input_protocol_sha256` even when
+tardiness remains zero. Reported-bound tardiness is unsupported.
+
 Parallel plans leave the old serial setup/handling/time metrics unavailable, and serial timed
 recipe objectives refuse a parallel request. Generated feed, stitch counts and thread orders retain
 their complete-batch meanings. Recipe/material work reservations include the entire parallel cap
