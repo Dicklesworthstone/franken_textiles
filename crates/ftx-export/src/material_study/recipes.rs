@@ -84,6 +84,9 @@ pub struct Selection {
     /// Exact summed operation-feed milliseconds, only for the explicit routed-feed objective.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_scheduled_feed_milliseconds: Option<u64>,
+    /// Worst positive delay at final unloading among the original authored per-copy due times.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_maximum_tardiness_milliseconds: Option<u64>,
     /// Complete canonical thread order cost for a cost-directed search; never a partial total.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_thread_order_cost: Option<f64>,
@@ -184,6 +187,7 @@ pub(super) fn evaluate(
         selected_route,
         selected_objective_seconds,
         selected_scheduled_feed_milliseconds,
+        selected_maximum_tardiness_milliseconds,
         selected_thread_order_cost,
         objective_currency,
         selected_plan,
@@ -226,6 +230,7 @@ pub(super) fn evaluate(
                 selected_route,
                 selected_objective_seconds,
                 selected_scheduled_feed_milliseconds,
+                selected_maximum_tardiness_milliseconds,
                 selected_thread_order_cost,
                 objective_currency,
                 unresolved_trials,

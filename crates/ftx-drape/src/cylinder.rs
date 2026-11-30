@@ -1429,8 +1429,11 @@ pub fn evaluate(input: &Request) -> Result<Report, Refusal> {
 
     let has_history =
         relaxation.is_some() || membrane_plasticity.is_some() || bending_plasticity.is_some();
-    let maxwell_guess =
-        relaxation.is_some() && membrane_plasticity.is_none() && bending_plasticity.is_none();
+    let membrane_history_guess = relaxation.is_some()
+        && bending_plasticity.is_none()
+        && membrane_plasticity
+            .as_ref()
+            .is_none_or(|law| law.parallel_material_sha256().is_some());
     let counts = subdivisions(input, has_history)?;
 
     let any_net_compression = input.loading.iter().any(|w| {
@@ -1526,10 +1529,10 @@ pub fn evaluate(input: &Request) -> Result<Report, Refusal> {
 
             let old_velocity = solver.v.clone();
             // Seed only the Newton minimizer. The step keeps the previous free positions,
-            // inertial target and accepted Maxwell memories; an imposed ring increment need
+            // inertial target and both accepted membrane memories; an imposed ring increment need
             // not force the unrelaxed starting iterate outside the fitted physical domain.
             let guess = (self_contact.is_none()
-                && ((domain.is_some() && !has_history) || maxwell_guess))
+                && ((domain.is_some() && !has_history) || membrane_history_guess))
                 .then(|| {
                     affine_cylinder_guess(
                         &solver.x,

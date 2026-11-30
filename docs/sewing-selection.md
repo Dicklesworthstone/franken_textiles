@@ -381,6 +381,34 @@ the unscored route is slower or infeasible. Existing recipe-only timing prefligh
 Any proof is conditional on the listed choices and their qualified dispatch models, never all
 possible manufacturing routes, measured throughput, seam quality or hardware authorization.
 
+## Select recipes and routes by garment delivery dates
+
+Use `ftx-sewing-selection/10` with `objective: "minimize_maximum_tardiness_milliseconds"`
+for recipe alternatives on one specialist route. Use the existing version 6 with the same
+objective to compare complete authored `route_candidates`, with or without recipe alternatives.
+Each route must request `minimize_maximum_tardiness` and carry the independently qualified
+`copy_windows` policy described in [sewing-production.md](sewing-production.md#minimize-the-worst-delivery-delay).
+
+The score is the maximum positive difference between a targeted garment's final unloading
+and its due time. Early garments cannot compensate for a late one. Untargeted garments still
+consume their actual qualified resources. Recipe selection uses the existing routed planner;
+it does not estimate a second delivery schedule or change the garment quantity.
+
+Every route alternative must preserve the complete original copy-window policy, including arrivals,
+soft due dates, hard completion limits and their source qualification. Reordering copy rows is
+allowed; changing a promise or availability assumption is refused. An optional outer
+`completion_deadline_milliseconds` tightens each copy's hard completion limit before scheduling.
+The original request is retained unchanged, and the selected replay options retain the effective
+limits. Invalid original clock values are refused before any tightening.
+
+Report version 10 retains `selected_maximum_tardiness_milliseconds` and each trial's
+`maximum_tardiness_milliseconds` and `tardiness_optimality_proven`. Milliseconds use the existing
+exact native/browser clock. Delivery optimality is separate from makespan and feed-work optimality.
+A complete candidate can win a bounded search without proving its minimum. Unresolved trials
+remain visible and prevent an optimum claim across the declared recipes and routes.
+The same chosen options replay through ordinary plan and stitch generation. These numerical
+results do not establish measured factory performance or authorize machine execution.
+
 ## Replay and browser boundary
 
 The command returns the ordinary `ftx-cli/1` envelope; `result.report.selected_plan` holds the complete
