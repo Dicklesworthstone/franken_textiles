@@ -13,7 +13,7 @@ use super::{
 };
 
 struct GuidedProbe<T> {
-    manufacturing: Alternative,
+    manufacturing: Box<Alternative>,
     simulations: Vec<ScenarioAlternative<T>>,
 }
 
@@ -207,7 +207,7 @@ impl Request {
         } else {
             // An unused fallback must not reject valid case overrides, and shared
             // manufacturing must not invent another comparison context.
-            let mut manufacturing_request = self.clone();
+            let mut manufacturing_request = Box::new(self.clone());
             manufacturing_request.comparison = None;
             let prepared = manufacturing_request.variants(pattern, true, fit)?;
             let planned_evaluations = prepared
@@ -233,7 +233,7 @@ impl Request {
         manufacturing.request_sha256 = self.manufacturing_identity(fit)?;
         let mut reports = Vec::with_capacity(cases.len());
         for (case_index, case) in cases.iter().enumerate() {
-            let mut effective_request = self.clone();
+            let mut effective_request = Box::new(self.clone());
             effective_request.comparison = case.comparison.clone().or(self.comparison.clone());
             let context = effective_request.scenario_identity(pattern, &case.scenario, fit)?;
             let simulations = if let Some(cached) = &mut cached {
@@ -451,7 +451,7 @@ impl Request {
         }
         // Resolve the guidance policy before the ordinary design/material admission. An
         // unused fallback is not the nominated case's objective and cannot silently steer search.
-        let mut guided = self.clone();
+        let mut guided = Box::new(self.clone());
         guided.comparison = Some(policies[nominated.unwrap_or(0)].clone());
         let materials = guided.material_variants(pattern, true)?;
         let slots = adaptive
@@ -470,7 +470,7 @@ impl Request {
             .iter()
             .zip(&policies)
             .map(|(case, policy)| {
-                let mut effective = self.clone();
+                let mut effective = Box::new(self.clone());
                 effective.comparison = Some((*policy).clone());
                 effective.scenario_identity(pattern, &case.scenario, fit)
             })
@@ -512,7 +512,7 @@ impl Request {
                     .enumerate()
                     .map(|(index, case)| {
                         let mut comparison = policies[index].evaluate_scenarios(
-                            std::slice::from_ref(&row),
+                            std::slice::from_ref(row.as_ref()),
                             std::slice::from_ref(&simulations[index]),
                             &case.scenario,
                             &source,
@@ -612,7 +612,7 @@ impl Request {
                     simulations,
                 }
             };
-            alternatives.push(probe.manufacturing);
+            alternatives.push(*probe.manufacturing);
             for (case, output) in simulations.iter_mut().zip(probe.simulations) {
                 case.push(output);
             }

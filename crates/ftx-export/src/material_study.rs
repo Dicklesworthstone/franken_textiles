@@ -75,7 +75,7 @@ impl ManufacturingWork {
 }
 
 struct ConsumerProbe<T> {
-    manufacturing: Alternative,
+    manufacturing: Box<Alternative>,
     simulation: Option<ScenarioAlternative<T>>,
 }
 
@@ -860,7 +860,7 @@ impl Request {
                 let mut comparison =
                     if let (Some(scenario), Some(simulation)) = (scenario, &simulation) {
                         policy.evaluate_scenarios(
-                            std::slice::from_ref(&row),
+                            std::slice::from_ref(row.as_ref()),
                             std::slice::from_ref(simulation),
                             scenario,
                             &source,
@@ -869,7 +869,7 @@ impl Request {
                         )?
                     } else {
                         policy.evaluate(
-                            std::slice::from_ref(&row),
+                            std::slice::from_ref(row.as_ref()),
                             &source,
                             &context,
                             self.purchasing_currency(),
@@ -909,7 +909,7 @@ impl Request {
                     simulation,
                 }
             };
-            alternatives.push(probe.manufacturing);
+            alternatives.push(*probe.manufacturing);
             if let Some(simulation) = probe.simulation {
                 simulations.push(simulation);
             }
@@ -1114,7 +1114,7 @@ impl Request {
         let mut alternatives = Vec::new();
         let mut work = ManufacturingWork::new();
         for variant in variants {
-            alternatives.push(self.evaluate_charged(pattern, variant, fit, &mut work)?);
+            alternatives.push(*self.evaluate_charged(pattern, variant, fit, &mut work)?);
         }
         self.finish_manufacturing(
             pattern,
@@ -1132,7 +1132,7 @@ impl Request {
         variant: PreparedVariant,
         fit: Option<&design::fit::Context<'_>>,
         work: &mut ManufacturingWork,
-    ) -> Result<Alternative, Refusal> {
+    ) -> Result<Box<Alternative>, Refusal> {
         let row = self.evaluate_variant(pattern, variant, &mut work.mass, &mut work.design, fit)?;
         if work.design.exhausted {
             return Err(budget(
@@ -1279,7 +1279,7 @@ impl Request {
         mass_work: &mut Work,
         design_work: &mut Work,
         fit: Option<&design::fit::Context<'_>>,
-    ) -> Result<Alternative, Refusal> {
+    ) -> Result<Box<Alternative>, Refusal> {
         let mut variant = prepared.variant;
         let (design, altered) = if let Some(design) = prepared.design {
             let seam_tolerance = self
@@ -1318,7 +1318,7 @@ impl Request {
             }
             Ok(bound)
         })();
-        let mut row = Alternative {
+        let mut row = Box::new(Alternative {
             key: variant.key,
             choices: prepared.choices,
             design,
@@ -1335,7 +1335,7 @@ impl Request {
             vapor: Outcome::NotRequested,
             metrics: Metrics::default(),
             cutting_effort: cutting_effort::Receipts::default(),
-        };
+        });
         let bound = match binding {
             Ok(result) => result,
             Err(refusal) => {
