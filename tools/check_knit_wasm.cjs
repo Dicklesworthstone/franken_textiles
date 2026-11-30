@@ -1022,7 +1022,8 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
       cam_settings: [7.0],
     },
   });
-  assert.equal(handKnit5Swatch.machine, 'hand-knit-5.0mm');
+  assert.equal(handKnit5Swatch.machine.id, 'hand-knit-5.0mm');
+  assert.equal(handKnit5Swatch.machine.needle_pitch_mm, 5);
   const handKnit5Regime3 = await sendOk({
     type: 'dye',
     payload: {
