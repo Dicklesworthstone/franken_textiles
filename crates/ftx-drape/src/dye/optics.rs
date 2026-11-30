@@ -410,7 +410,10 @@ impl DyeOpticsModel {
                 k += cp * self.primaries[p].k_unit[i];
                 s += cp * self.primaries[p].s_unit[i];
             }
+            Refusal::finite("spectral_k", k)?;
+            Refusal::finite("spectral_s", s)?;
             let x_ks = k / s;
+            Refusal::finite("spectral_k_over_s", x_ks)?;
             let r_km =
                 super::lifted_optics::kubelka_munk_r_inf::<super::lifted_optics::FtxDetMath>(x_ks)
                     .map_err(super::lifted_optics::optics_error_to_refusal)?;
@@ -440,9 +443,18 @@ impl DyeOpticsModel {
                 let dx_dc =
                     (self.primaries[p].k_unit[i] - x_ks * self.primaries[p].s_unit[i]) * inv_s;
                 let dr_dc = dr_dx * dx_dc;
+                Refusal::finite("spectral_dr_dc", dr_dc)?;
                 jac[p][0] += w[0] * dr_dc;
                 jac[p][1] += w[1] * dr_dc;
                 jac[p][2] += w[2] * dr_dc;
+            }
+        }
+        Refusal::finite("spectral_xyz.x", xyz.x)?;
+        Refusal::finite("spectral_xyz.y", xyz.y)?;
+        Refusal::finite("spectral_xyz.z", xyz.z)?;
+        for row in &jac {
+            for &v in row {
+                Refusal::finite("spectral_jac", v)?;
             }
         }
         Ok((xyz, jac))
@@ -894,6 +906,39 @@ mod tests {
                 .unwrap_err()
                 .code,
             RefusalCode::InvalidDocument
+        );
+    }
+
+    #[test]
+    fn concentrations_to_xyz_and_jac_refuses_overflowing_custom_ks_without_nan() {
+        let mut machine = ftx_pattern::dye::DyeMachineProfile::multi_bath_dip_rig();
+        machine.primaries.truncate(2);
+        machine.primaries[0].k_spectrum = vec![1e200; SPECTRAL_NODES];
+        machine.primaries[0].s_spectrum = vec![0.0; SPECTRAL_NODES];
+        machine.primaries[1].k_spectrum = vec![0.0; SPECTRAL_NODES];
+        machine.primaries[1].s_spectrum = vec![1e200; SPECTRAL_NODES];
+        let resolved = DyeOpticsModel::from_machine_profile(&machine).unwrap();
+        // At [1.0, 0.0], x_ks = 1e200 yields dr_dx = -0.0 while x_ks * s_unit[1] overflows to +inf,
+        // so (-0.0) * (-inf) would silently produce NaN in jac[1] unless checked fail-closed.
+        let err = resolved
+            .model
+            .concentrations_to_xyz_and_jac(&[1.0, 0.0])
+            .unwrap_err();
+        assert_eq!(err.code, RefusalCode::NonFinite);
+
+        // Overflowing K sum itself also refuses NonFinite.
+        let mut overflow_k = ftx_pattern::dye::DyeMachineProfile::multi_bath_dip_rig();
+        overflow_k.primaries.truncate(1);
+        overflow_k.primaries[0].k_spectrum = vec![1e308; SPECTRAL_NODES];
+        overflow_k.primaries[0].s_spectrum = vec![0.0; SPECTRAL_NODES];
+        let resolved_k = DyeOpticsModel::from_machine_profile(&overflow_k).unwrap();
+        assert_eq!(
+            resolved_k
+                .model
+                .concentrations_to_xyz_and_jac(&[10.0])
+                .unwrap_err()
+                .code,
+            RefusalCode::NonFinite
         );
     }
 }

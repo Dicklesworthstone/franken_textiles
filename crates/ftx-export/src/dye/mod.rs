@@ -554,6 +554,19 @@ pub fn verify_and_export_dye_program_with_receipt(
                 ),
             ));
         }
+        let inline_ramp_len = (max_v_dye * max_v_dye) / (2.0 * machine.max_line_accel_m_s2);
+        if program.startup_leader_m + 1e-9 < inline_ramp_len
+            || program.shutdown_trailer_m + 1e-9 < inline_ramp_len
+        {
+            return Err(Refusal::new(
+                RefusalCode::MaterialProcessHazard,
+                format!(
+                    "Regime III inline dancer peak speed {max_v_dye:.4} m/s requires ramp length {inline_ramp_len:.3} m, exceeding startup_leader_m ({:.3} m) or shutdown_trailer_m ({:.3} m)",
+                    program.startup_leader_m, program.shutdown_trailer_m
+                ),
+            )
+            .repair("increase startup_leader_m and shutdown_trailer_m to cover max_line_speed_m_s braking distance"));
+        }
         Some([min_buf, max_buf])
     } else {
         None
@@ -647,12 +660,17 @@ pub fn verify_and_export_dye_program_with_receipt(
         let _ = writeln!(gcode, "M400 {} ; set primary doses", dose_tokens.join(" "));
         let _ = writeln!(gcode, "G1 E{e_mm:.3} F{feed:.1}");
     }
-    let last_end_m = program.segments.last().map_or(0.0, |s| s.s_end_m);
+    let last_seg = program
+        .segments
+        .last()
+        .expect("validated non-empty segments");
+    let last_end_m = last_seg.s_end_m;
+    let last_feed_mm_min = last_seg.target_speed_m_s * 60_000.0;
     let total_e_mm = leader_mm + last_end_m * 1000.0 + program.shutdown_trailer_m * 1000.0;
     gcode.push_str("M400 ALL=0 ; valves off\n");
     let _ = writeln!(
         gcode,
-        "G1 E{total_e_mm:.3} F{init_feed_mm_min:.1} ; sacrificial shutdown trailer"
+        "G1 E{total_e_mm:.3} F{last_feed_mm_min:.1} ; sacrificial shutdown trailer"
     );
     gcode.push_str("M104 S0 ; oven off\nM2 ; program end\n");
 
@@ -1542,6 +1560,99 @@ mod tests {
                 .code,
             RefusalCode::VerificationMismatch
         );
+
+        // Multi-speed schedule uses the last segment's feed on the shutdown trailer move.
+        let mut multi_speed = prog.clone();
+        multi_speed.regime = DyeingRegime::Regime1AStripes;
+        multi_speed.regime3_intake_timeline = None;
+        multi_speed.segments = vec![
+            DyeSegment {
+                s_start_m: 0.0,
+                s_end_m: 1.0,
+                target_speed_m_s: 0.06,
+                doses: vec![0.4, 0.1, 0.0, 0.0],
+                fiducial_mark: false,
+            },
+            DyeSegment {
+                s_start_m: 1.0,
+                s_end_m: 2.0,
+                target_speed_m_s: 0.10,
+                doses: vec![0.1, 0.4, 0.0, 0.0],
+                fiducial_mark: false,
+            },
+        ];
+        let multi_bundle =
+            verify_and_export_dye_program(&multi_speed, &machine, Some(&qual), Some("mat-cotton"))
+                .unwrap();
+        assert!(
+            multi_bundle
+                .controller_gcode
+                .contains("G1 E3700.000 F6000.0 ; sacrificial shutdown trailer"),
+            "shutdown trailer must continue at last segment feed (6000.0 mm/min), got:\n{}",
+            multi_bundle.controller_gcode
+        );
+
+        // Regime III dancer speed surge above static target_speed_m_s refuses an under-sized trailer.
+        let mut surge_machine = machine.clone();
+        surge_machine.oven_length_m = 5.0;
+        surge_machine.min_line_speed_m_s = 0.2;
+        surge_machine.max_line_speed_m_s = 1.0;
+        surge_machine.max_line_accel_m_s2 = 0.5;
+        surge_machine.scorch_max_dwell_s = 30.0;
+        surge_machine.applicator_to_feeder_path_m = 0.2;
+        surge_machine.accumulator = Some(ftx_pattern::dye::DancerAccumulatorSpec {
+            capacity_m: 4.0,
+            min_fill_fraction: 0.1,
+            max_fill_fraction: 0.9,
+            initial_buffer_preload_m: 1.5,
+            target_buffer_m: 2.0,
+            dancer_kp_s_inv: 1.0,
+        });
+        let mut surge_qual = qual.clone();
+        surge_qual.dye_machine_sha256 = surge_machine.canonical_sha256().unwrap();
+        let mut surge_prog = prog.clone();
+        surge_prog.machine_sha256 = surge_machine.canonical_sha256().unwrap();
+        surge_prog.qualification_sha256 = Some(surge_qual.canonical_sha256().unwrap());
+        // Static segment speed 0.6 m/s needs only 0.36 m ramp, while dancer surges toward 1.0 m/s
+        // (up to 1.0 m ramp). A 0.50 m shutdown trailer passes static ramp check but fails inline check!
+        surge_prog.startup_leader_m = 1.2;
+        surge_prog.shutdown_trailer_m = 0.50;
+        surge_prog.segments = vec![DyeSegment {
+            s_start_m: 0.0,
+            s_end_m: 4.0,
+            target_speed_m_s: 0.6,
+            doses: vec![0.4, 0.1, 0.0, 0.0],
+            fiducial_mark: false,
+        }];
+        surge_prog.regime3_intake_timeline = Some(Regime3IntakeTimeline {
+            events: vec![IntakeEvent {
+                duration_s: 2.0,
+                yarn_intake_speed_m_s: 0.95,
+                kind: IntakeEventKind::KnitPass,
+            }],
+            dt_verify_s: 0.05,
+        });
+        let surge_err = verify_and_export_dye_program(
+            &surge_prog,
+            &surge_machine,
+            Some(&surge_qual),
+            Some("mat-cotton"),
+        )
+        .unwrap_err();
+        assert_eq!(surge_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(
+            surge_err.message.contains("requires ramp length"),
+            "{}",
+            surge_err.message
+        );
+        surge_prog.shutdown_trailer_m = 1.10;
+        verify_and_export_dye_program(
+            &surge_prog,
+            &surge_machine,
+            Some(&surge_qual),
+            Some("mat-cotton"),
+        )
+        .unwrap();
 
         // Non-zero s_start_m emits an explicit undyed pre-offset and stays strictly monotonic!
         let mut offset_prog = prog.clone();

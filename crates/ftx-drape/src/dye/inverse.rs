@@ -1466,6 +1466,10 @@ pub fn optimize_yarn_dye_program_with_transport(
         }
     }
     let init_eval = eval_obj_grad(&x0)?;
+    Refusal::finite("initial objective", init_eval.objective)?;
+    for &g in &init_eval.grad_u {
+        Refusal::finite("initial dye gradient", g)?;
+    }
     let init_step_ratio = init_eval
         .grad_u
         .iter()
@@ -1567,10 +1571,12 @@ pub fn optimize_yarn_dye_program_with_transport(
         })
         .collect();
     let mut gamut_samples = Vec::new();
+    let c1_grid: &[f64] = if n_p >= 2 { &[0.0, 0.35, 1.0] } else { &[0.0] };
+    let c2_grid: &[f64] = if n_p >= 3 { &[0.0, 0.35, 1.0] } else { &[0.0] };
     let c3_grid: &[f64] = if n_p >= 4 { &[0.0, 0.35, 1.0] } else { &[0.0] };
     for &c0 in &[0.0, 0.35, 1.0] {
-        for &c1 in &[0.0, 0.35, 1.0] {
-            for &c2 in &[0.0, 0.35, 1.0] {
+        for &c1 in c1_grid {
+            for &c2 in c2_grid {
                 for &c3 in c3_grid {
                     let mut vec_c = vec![0.0; n_p];
                     if n_p >= 1 {
@@ -1661,7 +1667,12 @@ pub fn optimize_yarn_dye_program_with_transport(
             fiducial_mark: cfg.regime == DyeingRegime::Regime2FiducialSynced && c % 16 == 0,
         });
     }
-    let ramp_dist = (nominal_speed * nominal_speed) / (2.0 * machine.max_line_accel_m_s2);
+    let ramp_speed = if cfg.regime == DyeingRegime::Regime3InlineDancer {
+        machine.max_line_speed_m_s
+    } else {
+        nominal_speed
+    };
+    let ramp_dist = (ramp_speed * ramp_speed) / (2.0 * machine.max_line_accel_m_s2);
     let leader = ramp_dist.max(machine.applicator_to_feeder_path_m) + 0.1;
 
     let mut metadata = BTreeMap::new();
@@ -3357,5 +3368,80 @@ mod tests {
                 .hardware_execution_authorized
         );
         assert!(!res.uncertainty_receipt.four_claims.fit_claimed);
+    }
+
+    #[test]
+    fn regime3_optimizer_sizes_leaders_for_max_line_speed_surge() {
+        let mut machine = DyeMachineProfile::benchtop_piezo_cmyk();
+        machine.oven_length_m = 5.0;
+        machine.min_line_speed_m_s = 0.2;
+        machine.max_line_speed_m_s = 1.0;
+        machine.max_line_accel_m_s2 = 0.5;
+        machine.scorch_max_dwell_s = 30.0;
+        machine.applicator_to_feeder_path_m = 0.2;
+        machine.accumulator = Some(ftx_pattern::dye::DancerAccumulatorSpec {
+            capacity_m: 3.0,
+            min_fill_fraction: 0.1,
+            max_fill_fraction: 0.9,
+            initial_buffer_preload_m: 1.5,
+            target_buffer_m: 1.5,
+            dancer_kp_s_inv: 1.0,
+        });
+        let resolved = DyeOpticsModel::from_machine_profile(&machine).unwrap();
+        let stitch_map = KnitStitchMap::regular_grid(0, 4, 4, 0.05, true, 0.05);
+        let target = TargetRaster::from_opaque_srgb(2, 2, vec![[40, 120, 180]; 4]).unwrap();
+        let tr_cfg = CapillaryTransportConfig {
+            ds_m: stitch_map.total_yarn_length_m / 8.0,
+            sigma_wick_m: 0.001,
+            rf_retardations: vec![0.95; 4],
+            fixation_efficiency: vec![0.94; 4],
+            shrinkage_axial_frac: 0.02,
+        };
+        let cfg = DyeInverseConfig {
+            name: "regime3-wide-speed-ramp".to_string(),
+            yarn_id: "cotton-120tex".to_string(),
+            wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+            regime: DyeingRegime::Regime3InlineDancer,
+            n_cells: 8,
+            n_sobol_scenarios: 8,
+            cvar_alpha: 0.9,
+            cvar_tau: 0.5,
+            lambda_smooth: 0.05,
+            lambda_switch: 0.02,
+            max_iters: 4,
+            skin_underlayer_xyz: srgb_u8_to_xyz_d65([215, 180, 155]),
+            ciede_eps_c: 1e-4,
+            drift: DriftParameters {
+                systematic_eps: 0.002,
+                stochastic_sigma_eta: 0.015,
+            },
+        };
+        let ctx = DyeUncertaintyContext {
+            regime3_intake_timeline: Some(ftx_pattern::dye::Regime3IntakeTimeline {
+                events: vec![ftx_pattern::dye::IntakeEvent {
+                    duration_s: 1.0,
+                    yarn_intake_speed_m_s: 0.8,
+                    kind: ftx_pattern::dye::IntakeEventKind::KnitPass,
+                }],
+                dt_verify_s: 0.05,
+            }),
+            ..DyeUncertaintyContext::default()
+        };
+        let res = optimize_yarn_dye_program_with_context(
+            &target,
+            &stitch_map,
+            &machine,
+            &resolved.model,
+            &tr_cfg,
+            &cfg,
+            &ctx,
+        )
+        .unwrap();
+        // Nominal speed 0.6 m/s would only require 0.36 m ramp, whereas max_line_speed 1.0 m/s
+        // requires 1.0 m braking/acceleration ramp; Regime III must size both leaders for 1.0 m/s.
+        let max_ramp = (machine.max_line_speed_m_s * machine.max_line_speed_m_s)
+            / (2.0 * machine.max_line_accel_m_s2);
+        assert!(res.program.startup_leader_m >= max_ramp + 0.09);
+        assert!(res.program.shutdown_trailer_m >= max_ramp + 0.09);
     }
 }
