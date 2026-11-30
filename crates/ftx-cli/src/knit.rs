@@ -2560,18 +2560,26 @@ fn parse_drape_dye_context(
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v > 0.0)
     {
-        if let (Some(expected), Some(actual)) = (
-            expected_pattern_sha256,
-            val.get("pattern_sha256").and_then(Value::as_str),
-        ) && actual != expected
-        {
-            return Err(Refusal::new(
-                RefusalCode::VerificationMismatch,
-                format!(
-                    "drape report pattern_sha256 '{actual}' does not match supplied knit pattern '{expected}'"
-                ),
-            )
-            .repair("pass the sim_report.json or drape_uncertainty_receipt.json generated from this exact knit pattern"));
+        if let Some(expected) = expected_pattern_sha256 {
+            let actual = val
+                .get("pattern_sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::VerificationMismatch,
+                        "drape report is missing pattern_sha256 required to verify against the supplied knit pattern",
+                    )
+                    .repair("pass the sealed drape_uncertainty_receipt.json or sim_report.json generated from this exact knit pattern")
+                })?;
+            if actual != expected {
+                return Err(Refusal::new(
+                    RefusalCode::VerificationMismatch,
+                    format!(
+                        "drape report pattern_sha256 '{actual}' does not match supplied knit pattern '{expected}'"
+                    ),
+                )
+                .repair("pass the sim_report.json or drape_uncertainty_receipt.json generated from this exact knit pattern"));
+            }
         }
         let s = stretch.max(1.0);
         let pore = (0.05 + 0.35 * (s - 1.0)).clamp(0.0, 0.95);
@@ -2724,6 +2732,11 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if yarn_run_id.is_some() && !has_knit_doc {
         return Err(bad_input("--yarn-run requires a source knit document"));
     }
+    if args.options.contains_key("drape") && !has_knit_doc {
+        return Err(bad_input(
+            "--drape requires a source PATTERN.knit.json document to verify pattern identity",
+        ));
+    }
     let expected_material_sha256 = expected_knit_material(args)?;
     if expected_material_sha256.is_some()
         && !args.options.contains_key("qual")
@@ -2854,13 +2867,15 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
 
-    let target = if let Some(img_path) = args.options.get("image") {
+    let (target, target_image_sha256) = if let Some(img_path) = args.options.get("image") {
         let bytes = crate::read_regular_bounded(
             Path::new(img_path),
             MAX_KNIT_FILE_BYTES,
             "dye target image",
         )?;
-        load_target_raster_with_limit(&bytes, 16_000_000)?
+        let decoded = load_target_raster_with_limit(&bytes, 16_000_000)?;
+        let sha = sha256_hex(&bytes);
+        (decoded, Some(sha))
     } else {
         let mut px = Vec::with_capacity(64);
         for y in 0..8 {
@@ -2872,7 +2887,7 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 });
             }
         }
-        TargetRaster::from_opaque_srgb(8, 8, px)?
+        (TargetRaster::from_opaque_srgb(8, 8, px)?, None)
     };
 
     let (stitch_map, w_min) = if let Some(doc) = &knit_doc {
@@ -3007,8 +3022,10 @@ fn cmd_dye_plan(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let result = json!({
         "machine": machine.id,
         "regime": regime,
+        "is_circular": stitch_map.is_circular,
         "stage1_transport_model": transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
+        "target_image_sha256": target_image_sha256,
         "knit_pattern_sha256": knit_pattern_sha256,
         "source_yarn_run": source_run,
         "mapped_stitches": stitch_map.stitches.len(),
@@ -5663,7 +5680,8 @@ mod tests {
         assert_eq!(dup_err.code, RefusalCode::InvalidDocument);
         assert!(dup_err.message.contains("already exists"));
 
-        // 4. Legacy knit_shell drape fallback refuses a mismatched pattern_sha256.
+        // 4. Legacy knit_shell drape fallback refuses mismatched AND missing pattern_sha256,
+        //    and `ftx dye plan --drape` refuses running without a source PATTERN.knit.json.
         let legacy_drape = root.join("legacy_sim_report.json");
         std::fs::write(
             &legacy_drape,
@@ -5678,6 +5696,70 @@ mod tests {
         assert_eq!(mismatch.code, RefusalCode::VerificationMismatch);
         let matched = parse_drape_dye_context(&legacy_drape, Some(&"a".repeat(64))).unwrap();
         assert!((matched.0 - 1.1).abs() < 1e-12);
+
+        let missing_sha_drape = root.join("legacy_missing_sha.json");
+        std::fs::write(
+            &missing_sha_drape,
+            serde_json::to_vec(&json!({
+                "knit_shell": { "maximum_principal_stretch": 1.1 }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let missing_sha_err =
+            parse_drape_dye_context(&missing_sha_drape, Some(&"a".repeat(64))).unwrap_err();
+        assert_eq!(missing_sha_err.code, RefusalCode::VerificationMismatch);
+
+        let unbound_drape_plan = parse(
+            &[
+                "dye",
+                "plan",
+                "--drape",
+                legacy_drape.to_str().unwrap(),
+                "--out",
+                root.join("never-unbound-drape").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let unbound_err = cmd_dye(&unbound_drape_plan).unwrap_err();
+        assert_eq!(unbound_err.code, RefusalCode::InvalidDocument);
+        assert!(unbound_err.message.contains("PATTERN.knit.json"));
+        assert!(!root.join("never-unbound-drape").exists());
+
+        // 5. `ftx dye plan` reports resolved `is_circular` and `target_image_sha256` when given `--image`.
+        let img_png = root.join("plan_target.png");
+        let preview_ref = opt_dir.join("simulated_preview.png");
+        let img_bytes = if preview_ref.is_file() {
+            std::fs::read(&preview_ref).unwrap()
+        } else {
+            let map = KnitStitchMap::regular_grid(0, 4, 4, 0.01, false, 0.05);
+            render_dye_preview_png(&map, 0, &[[35, 130, 185]; 16])
+        };
+        std::fs::write(&img_png, &img_bytes).unwrap();
+        let plan_img_dir = root.join("plan_with_image");
+        let plan_img_args = parse(
+            &[
+                "dye",
+                "plan",
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--max-iters",
+                "4",
+                "--image",
+                img_png.to_str().unwrap(),
+                "--out",
+                plan_img_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (plan_val, plan_code, _) = cmd_dye(&plan_img_args).unwrap();
+        assert_eq!(plan_code, 0);
+        assert_eq!(plan_val["is_circular"], false);
+        assert_eq!(plan_val["target_image_sha256"], sha256_hex(&img_bytes));
     }
 
     #[test]
