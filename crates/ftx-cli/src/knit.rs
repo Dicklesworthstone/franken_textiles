@@ -3160,10 +3160,12 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
 
-    let target = if let Some(img_path) = args.options.get("image") {
+    let (target, target_image_sha256) = if let Some(img_path) = args.options.get("image") {
         let p = PathBuf::from(img_path);
         let bytes = crate::read_regular_bounded(&p, MAX_KNIT_FILE_BYTES, "dye target image")?;
-        load_target_raster_with_limit(&bytes, 16_000_000)?
+        let decoded = load_target_raster_with_limit(&bytes, 16_000_000)?;
+        let sha = sha256_hex(&bytes);
+        (decoded, Some(sha))
     } else {
         // Built-in synthetic two-band stripe test target
         let mut px = Vec::with_capacity(64);
@@ -3176,7 +3178,7 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 });
             }
         }
-        TargetRaster::from_opaque_srgb(8, 8, px)?
+        (TargetRaster::from_opaque_srgb(8, 8, px)?, None)
     };
 
     let stitch_map = KnitStitchMap::regular_grid(0, courses, wales, 0.010, is_circular, 0.05);
@@ -3306,8 +3308,10 @@ fn cmd_dye_optimize(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "machine": machine.id,
         "uses_machine_spectra": resolved_optics.uses_machine_spectra,
         "regime": regime,
+        "is_circular": stitch_map.is_circular,
         "stage1_transport_model": transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
+        "target_image_sha256": target_image_sha256,
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -5753,6 +5757,31 @@ mod tests {
         assert_eq!(plan_code, 0);
         assert_eq!(plan_val["is_circular"], false);
         assert_eq!(plan_val["target_image_sha256"], sha256_hex(&img_bytes));
+
+        let opt_img_dir = root.join("opt_with_image");
+        let opt_img_args = parse(
+            &[
+                "dye",
+                "optimize",
+                "--courses",
+                "4",
+                "--wales",
+                "4",
+                "--circular",
+                "--max-iters",
+                "4",
+                "--image",
+                img_png.to_str().unwrap(),
+                "--out",
+                opt_img_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (opt_img_val, opt_img_code, _) = cmd_dye(&opt_img_args).unwrap();
+        assert_eq!(opt_img_code, 0);
+        assert_eq!(opt_img_val["is_circular"], true);
+        assert_eq!(opt_img_val["target_image_sha256"], sha256_hex(&img_bytes));
     }
 
     #[test]
