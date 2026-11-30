@@ -280,6 +280,137 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
             });
         }
     }
+    if let Some(domain) = fitted_cylinder_plastic_domain(material)? {
+        result = Some(if let Some(prior) = result {
+            StrainDomain::new(std::array::from_fn(|axis| {
+                [
+                    prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
+                    prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
+                ]
+            }))?
+        } else {
+            domain
+        });
+    }
+    Ok(result)
+}
+
+// Cylinder /4 identifies only selected permanent coefficients. Their FIT support must follow
+// those quantities into ordinary mechanics without relabeling the independent elastic tensor,
+// unselected plastic observations or fixed Maxwell spectrum as results of this calibration.
+fn fitted_cylinder_plastic_domain(material: &Material) -> Result<Option<StrainDomain>, Refusal> {
+    const MARKER: &str = "cylinder_plastic_fit_sha256";
+    const PREFIX: &str = "local:ftx-cylinder-plastic-calibration/";
+    const DOMAIN: &str = "fitted_green_strain_range";
+    let mut receipts = BTreeMap::<&str, StrainDomain>::new();
+    let mut result: Option<StrainDomain> = None;
+    for family in ["membrane_yield", "membrane_hardening"] {
+        for axis in crate::material_membrane_plasticity::AXES {
+            let key = format!("{family}_{axis}");
+            let Some(quantity) = material.properties.get(&key) else {
+                continue;
+            };
+            let marker = quantity.conditions.get(MARKER);
+            let source_digest = material
+                .sources
+                .get(&quantity.source)
+                .and_then(|source| source.reference.strip_prefix(PREFIX));
+            if marker.is_none() && source_digest.is_none() {
+                continue;
+            }
+            let digest = marker.ok_or_else(|| {
+                invalid(format!(
+                    "fitted cylinder plastic {key} is missing its receipt digest"
+                ))
+            })?;
+            if digest.len() != 64
+                || !digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                || source_digest != Some(digest.as_str())
+                || quantity
+                    .conditions
+                    .get("held_out_checks")
+                    .map(String::as_str)
+                    != Some("true")
+            {
+                return Err(invalid(
+                    "fitted cylinder plastic coefficients require matching SHA-256 marker/source and held-out receipt metadata",
+                ));
+            }
+            let ranges = quantity.conditions.get(DOMAIN).ok_or_else(|| {
+                invalid(format!(
+                    "fitted cylinder plastic {key} is missing its Green-strain domain"
+                ))
+            })?;
+            let domain = StrainDomain::new(serde_json::from_str(ranges).map_err(|error| {
+                invalid(format!("fitted cylinder plastic {key} domain: {error}"))
+            })?)?;
+            let law = material.membrane_relaxation.as_ref().ok_or_else(|| {
+                invalid("fitted cylinder plastic support requires its fixed Maxwell network")
+            })?;
+            if material
+                .structure
+                .get("membrane_plasticity_model")
+                .map(String::as_str)
+                != Some(crate::material_membrane_plasticity::MODEL)
+                || law
+                    .parallel_plasticity
+                    .as_ref()
+                    .map(|network| network.model.as_str())
+                    != Some(crate::material_relaxation::parallel::MODEL)
+                || !domain.contains([0.0; 3])
+                || domain
+                    .ranges()
+                    .iter()
+                    .zip(StrainDomain::new(law.strain_range)?.ranges())
+                    .any(|(fitted, acquired)| fitted[0] < acquired[0] || fitted[1] > acquired[1])
+            {
+                return Err(invalid(
+                    "fitted cylinder plastic support needs the qualified parallel model, its reference and original Maxwell domain",
+                ));
+            }
+            for (axis, fitted) in crate::material_membrane_plasticity::AXES
+                .into_iter()
+                .zip(domain.ranges())
+            {
+                let limit_key = format!("membrane_strain_limit_{axis}");
+                let limit = material.properties.get(&limit_key).ok_or_else(|| {
+                    invalid(format!("fitted cylinder plastic support lacks {limit_key}"))
+                })?;
+                // Material::validate also runs before normalization: retain the authored percent
+                // convention while checking the same physical limits as the compiled law.
+                let limit = match limit.unit.as_str() {
+                    "1" => limit.value,
+                    "%" => limit.value * 0.01,
+                    _ => return Err(invalid("plastic strain limits require dimensionless units")),
+                };
+                if !limit.is_finite() || limit <= 0.0 || fitted[0] < -limit || fitted[1] > limit {
+                    return Err(invalid(
+                        "fitted cylinder plastic support must remain inside independently characterized strain limits",
+                    ));
+                }
+            }
+            if receipts
+                .insert(digest, domain)
+                .is_some_and(|previous| previous != domain)
+            {
+                return Err(invalid(
+                    "plastic coefficients from one cylinder receipt must share the same FIT domain",
+                ));
+            }
+            result = Some(if let Some(prior) = result {
+                StrainDomain::new(std::array::from_fn(|axis| {
+                    [
+                        prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
+                        prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
+                    ]
+                }))?
+            } else {
+                domain
+            });
+        }
+    }
     Ok(result)
 }
 
@@ -702,6 +833,265 @@ mod tests {
 
     const DOMAIN_KEY: &str = "fitted_green_strain_range";
     const BRANCH_DOMAIN: [[f64; 2]; 3] = [[-0.05, 0.12], [-0.12, 0.20], [-0.10, 0.18]];
+    const PLASTIC_DOMAIN: [[f64; 2]; 3] = [[-0.02, 0.06], [-0.01, 0.02], [-0.03, 0.03]];
+
+    fn plastic_material() -> Material {
+        let input: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../examples/cylinder-plastic-calibration.json"
+        ))
+        .unwrap();
+        serde_json::from_value(input["material"].clone()).unwrap()
+    }
+
+    fn mark_plastic_fit(
+        material: &mut Material,
+        keys: &[&str],
+        receipt: &str,
+        ranges: [[f64; 2]; 3],
+    ) {
+        let digest = sha256_hex(format!("synthetic cylinder domain receipt: {receipt}").as_bytes());
+        let source = format!("plastic-fit-{receipt}");
+        material.sources.insert(
+            source.clone(),
+            Source {
+                reference: format!("local:ftx-cylinder-plastic-calibration/{digest}"),
+                accessed_on: "2026-11-30".into(),
+                note: "Synthetic publication-metadata fixture, not a fitted physical material"
+                    .into(),
+            },
+        );
+        for key in keys {
+            let quantity = material.properties.get_mut(*key).unwrap();
+            quantity.source.clone_from(&source);
+            quantity
+                .conditions
+                .insert("cylinder_plastic_fit_sha256".into(), digest.clone());
+            quantity
+                .conditions
+                .insert("held_out_checks".into(), "true".into());
+            quantity
+                .conditions
+                .insert(DOMAIN_KEY.into(), serde_json::to_string(&ranges).unwrap());
+        }
+    }
+
+    #[test]
+    fn cylinder_plastic_fit_metadata_cannot_drop_or_mix_its_support() {
+        let mut material = plastic_material();
+        assert!(fitted_domain(&material).unwrap().is_none());
+        mark_plastic_fit(
+            &mut material,
+            &["membrane_yield_warp", "membrane_hardening_warp"],
+            "pair",
+            PLASTIC_DOMAIN,
+        );
+        material.validate().unwrap();
+        for key in ["cylinder_plastic_fit_sha256", DOMAIN_KEY, "held_out_checks"] {
+            let mut missing = material.clone();
+            missing
+                .properties
+                .get_mut("membrane_yield_warp")
+                .unwrap()
+                .conditions
+                .remove(key);
+            assert!(missing.validate().is_err(), "accepted missing {key}");
+        }
+        for digest in [
+            "a".repeat(63),
+            "A".repeat(64),
+            "g".repeat(64),
+            "0".repeat(64),
+        ] {
+            let mut invalid = material.clone();
+            invalid
+                .properties
+                .get_mut("membrane_yield_warp")
+                .unwrap()
+                .conditions
+                .insert("cylinder_plastic_fit_sha256".into(), digest);
+            assert!(
+                invalid.validate().is_err(),
+                "accepted malformed or mismatched digest"
+            );
+        }
+        let mut wrong_source = material.clone();
+        wrong_source
+            .properties
+            .get_mut("membrane_yield_warp")
+            .unwrap()
+            .source = "spec".into();
+        assert!(wrong_source.validate().is_err());
+        for range in [
+            "not-json",
+            "[[0,0]]",
+            "[[-0.02,0.06],[0.02,-0.01],[-0.03,0.03]]",
+            "[[-0.02,1e400],[-0.01,0.02],[-0.03,0.03]]",
+            "[[0.001,0.06],[-0.01,0.02],[-0.03,0.03]]",
+            "[[-0.02,0.11],[-0.01,0.02],[-0.03,0.03]]",
+            // Individually valid, but inconsistent with the other quantity from this receipt.
+            "[[-0.02,0.05],[-0.01,0.02],[-0.03,0.03]]",
+        ] {
+            let mut invalid = material.clone();
+            invalid
+                .properties
+                .get_mut("membrane_yield_warp")
+                .unwrap()
+                .conditions
+                .insert(DOMAIN_KEY.into(), range.into());
+            assert!(invalid.validate().is_err(), "accepted {range}");
+        }
+        let mut beyond_plastic = material.clone();
+        beyond_plastic
+            .properties
+            .get_mut("membrane_strain_limit_warp")
+            .unwrap()
+            .value = 0.05;
+        assert!(beyond_plastic.validate().is_err());
+        let mut no_network = material;
+        no_network
+            .membrane_relaxation
+            .as_mut()
+            .unwrap()
+            .parallel_plasticity = None;
+        assert!(no_network.validate().is_err());
+    }
+
+    #[test]
+    fn cylinder_plastic_support_intersects_separate_fit_receipts_and_inherited_domains() {
+        let mut material = plastic_material();
+        let inherited = [[-0.015, 0.04], [-0.005, 0.01], [-0.02, 0.025]];
+        let mut source = material.sources["spec"].clone();
+        source.reference = "local:ftx-swatch-calibration/synthetic-prior".into();
+        material
+            .sources
+            .insert("elastic-prior".into(), source.clone());
+        for key in KEYS {
+            let quantity = material.properties.get_mut(key).unwrap();
+            quantity.source = "elastic-prior".into();
+            quantity.conditions.insert(
+                DOMAIN_KEY.into(),
+                serde_json::to_string(&inherited).unwrap(),
+            );
+        }
+        source.reference = "local:ftx-cylinder-history-calibration/synthetic-prior".into();
+        material.sources.insert("maxwell-prior".into(), source);
+        let quantity =
+            &mut material.membrane_relaxation.as_mut().unwrap().branches[0].relaxation_time;
+        quantity.source = "maxwell-prior".into();
+        quantity.conditions.insert(
+            DOMAIN_KEY.into(),
+            "[[-0.03,0.055],[-0.004,0.02],[-0.018,0.05]]".into(),
+        );
+        let before = material.clone();
+        mark_plastic_fit(
+            &mut material,
+            &["membrane_yield_warp"],
+            "yield",
+            PLASTIC_DOMAIN,
+        );
+        mark_plastic_fit(
+            &mut material,
+            &["membrane_hardening_warp"],
+            "hardening",
+            [[-0.03, 0.05], [-0.02, 0.015], [-0.025, 0.04]],
+        );
+        material.validate().unwrap();
+        assert_eq!(
+            fitted_domain(&material).unwrap().unwrap().ranges(),
+            [[-0.015, 0.04], [-0.004, 0.01], [-0.018, 0.025]]
+        );
+        for (key, quantity) in &before.properties {
+            if !matches!(
+                key.as_str(),
+                "membrane_yield_warp" | "membrane_hardening_warp"
+            ) {
+                assert_eq!(
+                    serde_json::to_value(&material.properties[key]).unwrap(),
+                    serde_json::to_value(quantity).unwrap(),
+                    "changed fixed observation {key}"
+                );
+            }
+        }
+        assert_eq!(
+            serde_json::to_value(&material.membrane_relaxation).unwrap(),
+            serde_json::to_value(&before.membrane_relaxation).unwrap()
+        );
+        for (key, source) in &before.sources {
+            assert_eq!(
+                serde_json::to_value(&material.sources[key]).unwrap(),
+                serde_json::to_value(source).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn cylinder_plastic_frozen_resolver_enforces_support_on_both_histories() {
+        use crate::material_catalog::Selection;
+        use crate::materials::{CATALOG_SCHEMA, Catalog};
+
+        let mut material = plastic_material();
+        mark_plastic_fit(
+            &mut material,
+            &["membrane_yield_warp", "membrane_hardening_warp"],
+            "frozen",
+            PLASTIC_DOMAIN,
+        );
+        // Authored units must remain usable before the canonical resolver normalizes them.
+        material
+            .properties
+            .get_mut("membrane_strain_limit_warp")
+            .unwrap()
+            .value = 20.0;
+        material
+            .properties
+            .get_mut("membrane_strain_limit_warp")
+            .unwrap()
+            .unit = "%".into();
+        let catalog = Catalog {
+            schema: CATALOG_SCHEMA.into(),
+            materials: vec![],
+        };
+        let resolved = catalog
+            .resolve(&Selection {
+                id: material.id.clone(),
+                record: Some(material),
+                allow_estimates: true,
+                ..Selection::default()
+            })
+            .unwrap();
+        let selection: Selection =
+            serde_json::from_str(&serde_json::to_string(&resolved.frozen_selection()).unwrap())
+                .unwrap();
+        let replay = catalog.resolve(&selection).unwrap();
+        assert_eq!(resolved.sha256(), replay.sha256());
+        let plastic = replay.membrane_plasticity().unwrap().unwrap();
+        let relaxation = replay.membrane_relaxation().unwrap().unwrap();
+        assert!(plastic.accepts_parallel(&relaxation));
+        assert_eq!(plastic.parallel_material_sha256(), Some(replay.sha256()));
+        assert_eq!(
+            fitted_domain(replay.material()).unwrap().unwrap().ranges(),
+            PLASTIC_DOMAIN
+        );
+        for (axis, bounds) in PLASTIC_DOMAIN.into_iter().enumerate() {
+            for (endpoint, bound) in bounds.into_iter().enumerate() {
+                let mut strain = [0.0; 3];
+                strain[axis] = bound;
+                assert!(plastic.contains(strain));
+                assert!(relaxation.contains(strain));
+                strain[axis] += if endpoint == 0 { -1e-8 } else { 1e-8 };
+                assert!(!plastic.contains(strain));
+                assert!(!relaxation.contains(strain));
+                assert!(plastic.pristine().advance(strain).is_err());
+                assert!(
+                    relaxation
+                        .initialize([0.0; 3])
+                        .unwrap()
+                        .advance(strain, 0.1)
+                        .is_err()
+                );
+            }
+        }
+    }
 
     fn history_material() -> Material {
         // Synthetic provenance classifications exercise admission; these are not measurements.

@@ -471,6 +471,47 @@ ordinary frozen-material replay, retained source identities and both material me
 Independent matched-specimen characterization and garment acceptance remain open under
 `ftx-tm2.1`; this mode does not identify the permanent-stretch coefficients.
 
+### Identify permanent stretch while preserving recovery (`/4`)
+
+An explicit `"schema": "ftx-cylinder-calibration/4"` request identifies selected directional
+yield and hardening coefficients from the same complete cylindrical load/hold/unload/reload
+histories. The independently qualified generalized-Maxwell law remains fixed, including its
+branch identities, coefficients, sources and validity ranges. The material must already declare
+the qualified `parallel_green_maxwell_plastic/1` network and a complete
+`orthotropic_green_return_map/1` law. Set `replace_existing: true`; missing plastic observations
+are refused rather than created by this route.
+
+Select one to five of `membrane_yield_warp`, `membrane_yield_weft`, `membrane_yield_shear`,
+`membrane_hardening_warp`, `membrane_hardening_weft` and `membrane_hardening_shear`. All targets
+use N/m and have no `branch_id`. Yield bounds must be strictly positive; hardening admits zero.
+Each trial resolves the complete candidate through the ordinary paired-material authority.
+Unselected plastic quantities, equilibrium elasticity, total-strain and accumulated-flow limits,
+network qualification, contact properties and their original evidence remain unchanged.
+
+The existing finite-difference search, independent starts, local excitation, held-out CHECK,
+spatial refinement and doubled temporal subdivision gates still apply. Only an accepted result
+publishes a frozen selection. Selected quantities become estimates with the original protocol
+conditions plus `cylinder_plastic_fit_sha256`, `fitted_green_strain_range` and `held_out_checks`
+metadata. Their `local:ftx-cylinder-plastic-calibration/<digest>` source must match the receipt.
+The shared material resolver validates these receipts and intersects their FIT-only support with
+any earlier fitted domains. Later garment or experiment replay therefore cannot escape the
+identified support, even when it loads only the frozen material. Neither CHECK observations nor
+mesh/time refinement enlarge that support.
+
+```sh
+ftx --json materials calibrate-cylinder examples/cylinder-plastic-calibration.json --allow-estimates
+ftx-materials calibrate-cylinder examples/cylinder-plastic-calibration.json --allow-estimates
+```
+
+This synthetic fixture reuses the independently calculated observations of the `/3` example.
+It fixes recovery at a 0.6 stiffness ratio and 0.15 s relaxation time, initializes warp yield
+and hardening at 10.5 and 60 N/m, and identifies the independent truth of 12 and 100 N/m.
+Native and portable integration checks compare the complete frozen paired-state replay,
+preserve all unselected properties and fixed recovery evidence, and ensure corrupted held-out
+observations cannot be absorbed by refitting. Separate plastic and Maxwell losses remain in
+the report; neither is automatically converted to heat. Joint recovery/plastic identification,
+damage, grip slip and empirical material or garment qualification remain outside this version.
+
 ## Focused checks
 
 `crates/ftx-pattern/tests/fabric101_catalog.rs` verifies the 96-row subset, exact representative

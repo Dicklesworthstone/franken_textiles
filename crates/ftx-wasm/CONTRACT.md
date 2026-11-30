@@ -849,3 +849,15 @@ equilibrium/plastic quantities and sources through production replay. The workbe
 report schema to match the requested model, displays separate plastic and recovery losses, and
 retains the original input/report/frozen-selection bytes. A rejected or stale-model response cannot
 publish an assignable selection. This extension adds no new browser-only constitutive implementation.
+
+The `/4` request and report identify selected `membrane_yield_warp/weft/shear` and
+`membrane_hardening_warp/weft/shear` quantities in N/m while preserving the complete qualified
+Maxwell law. The caller must opt into replacing existing qualified plastic observations.
+Yield bounds are positive; hardening bounds may start at zero. The ordinary material resolver
+validates selected-quantity receipt/source identities and enforces their FIT-only domain during
+frozen replay, intersecting any previous fitted support. Unselected quantities and sources remain
+unchanged. The worker requires the exact `/4` report, retains source/report/selection bytes, and
+the page displays identified plastic parameters, fixed recovery scope and separate dissipations.
+Existing spatial, temporal, excitation, source and held-out gates remain required; rejected or
+stale results cannot supply a selection. This synthetic numerical capability does not establish
+measured material behavior.

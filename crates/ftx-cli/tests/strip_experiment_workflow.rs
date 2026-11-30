@@ -104,7 +104,18 @@ fn parallel_cylinder_calibration_preserves_permanent_stretch_through_native_and_
     );
 }
 
+#[test]
+fn plastic_cylinder_calibration_identifies_yield_and_hardening_through_native_and_portable_replay()
+{
+    assert_history_cylinder_calibration(
+        include_str!("../../../examples/cylinder-plastic-calibration.json"),
+        "ftx-cylinder-calibration-report/4",
+        true,
+    );
+}
+
 fn assert_history_cylinder_calibration(source: &str, schema: &str, fixed_plasticity: bool) {
+    let fits_plasticity = schema == "ftx-cylinder-calibration-report/4";
     let original: Value = serde_json::from_str(source).unwrap();
     let input: ftx_drape::cylinder::fit::Input = serde_json::from_value(original.clone()).unwrap();
     let portable: Value =
@@ -138,10 +149,58 @@ fn assert_history_cylinder_calibration(source: &str, schema: &str, fixed_plastic
         "{}",
         report["parameters"]
     );
-    assert_eq!(
-        serde_json::to_value(&material.properties).unwrap(),
-        serde_json::to_value(&input.material.properties).unwrap()
-    );
+    if fits_plasticity {
+        for (key, original_quantity) in &input.material.properties {
+            let published = &material.properties[key];
+            let expected = match key.as_str() {
+                "membrane_yield_warp" => Some(12.0),
+                "membrane_hardening_warp" => Some(100.0),
+                _ => None,
+            };
+            if let Some(expected) = expected {
+                assert!(
+                    (published.value - expected).abs() < 0.01 * expected,
+                    "{key}: {}",
+                    published.value
+                );
+                assert_eq!(
+                    published.evidence,
+                    ftx_pattern::materials::Evidence::Estimate
+                );
+                assert!(published.bounds.is_none());
+                assert_ne!(published.source, original_quantity.source);
+                assert!(
+                    published
+                        .conditions
+                        .contains_key("cylinder_plastic_fit_sha256")
+                );
+            } else {
+                assert_eq!(
+                    serde_json::to_value(published).unwrap(),
+                    serde_json::to_value(original_quantity).unwrap(),
+                    "{key}"
+                );
+            }
+        }
+        assert_eq!(material.properties.len(), input.material.properties.len());
+        assert_eq!(
+            serde_json::to_value(published_law).unwrap(),
+            serde_json::to_value(original_law).unwrap()
+        );
+        assert_eq!(
+            report["parameter_descriptors"][0]["key"],
+            "membrane_yield_warp"
+        );
+        assert_eq!(
+            report["parameter_descriptors"][1]["key"],
+            "membrane_hardening_warp"
+        );
+    } else {
+        assert_eq!(
+            serde_json::to_value(&material.properties).unwrap(),
+            serde_json::to_value(&input.material.properties).unwrap()
+        );
+    }
     assert_eq!(material.structure, input.material.structure);
     assert_eq!(
         serde_json::to_value(&published_law.parallel_plasticity).unwrap(),
@@ -161,16 +220,18 @@ fn assert_history_cylinder_calibration(source: &str, schema: &str, fixed_plastic
                 .is_some_and(|work| work > 0.0)
         }));
     }
-    assert_eq!(
-        branch.stiffness_ratio.evidence,
-        ftx_pattern::materials::Evidence::Estimate
-    );
-    assert_eq!(
-        branch.relaxation_time.evidence,
-        ftx_pattern::materials::Evidence::Estimate
-    );
-    assert!(branch.stiffness_ratio.bounds.is_none());
-    assert!(branch.relaxation_time.bounds.is_none());
+    if !fits_plasticity {
+        assert_eq!(
+            branch.stiffness_ratio.evidence,
+            ftx_pattern::materials::Evidence::Estimate
+        );
+        assert_eq!(
+            branch.relaxation_time.evidence,
+            ftx_pattern::materials::Evidence::Estimate
+        );
+        assert!(branch.stiffness_ratio.bounds.is_none());
+        assert!(branch.relaxation_time.bounds.is_none());
+    }
     assert_eq!(branch.id, "recovery");
 
     let dir = directory();

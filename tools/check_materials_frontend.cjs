@@ -25696,6 +25696,73 @@ test('parallel cylinder recovery preserves permanent stretch, rejects model down
   assert.match(visibleText(s),/Held-out cycle exceeds/);assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
 });
 
+test('plastic cylinder identification preserves fixed recovery scope and exact artifacts without stale selection reuse', async () => {
+  const source=' {\r\n"schema":"ftx-cylinder-calibration/4","allow_estimates":true,'+
+    '"material":{"sources":{"fixed":{"reference":"synthetic:fixed recovery café"}}},'+
+    '"targets":[{"parameter":"membrane_yield_warp","bounds":[9,15]},'+
+    '{"parameter":"membrane_hardening_warp","bounds":[0,200]}]}\r\n';
+  const report=(accepted=true)=>{
+    const r=calibrationReport('nonlinear',true),quality=r.calibration.fit;
+    r.calibration={schema:'ftx-cylinder-calibration-report/4',accepted,input_sha256:'e'.repeat(64),
+      input:{...JSON.parse(source),policy:{max_forward_solves:500,max_mesh_scaled:0.25,max_time_scaled:0.1}},
+      parameters:[12,100],parameter_descriptors:[{key:'membrane_yield_warp',unit:'N/m',bounds:[9,15]},
+        {key:'membrane_hardening_warp',unit:'N/m',bounds:[0,200]}],
+      fitted_green_strain_range:[[0,0.05],[-0.01,0.01],[-0.01,0.01]],
+      fit:quality,check:quality,starts:[{converged:true}],excitation_pivot:0.028,forward_solves:72,
+      mesh_change_peak_scaled:0.02,domain_replay_verified:accepted,
+      temporal_refinement:{subdivision_factor:2,max_step_s:0.02,refined_max_step_s:0.01,peak_scaled:0.03,accepted:true},
+      predictions:[{experiment:'reload <literal>',observation:'hold',partition:'check',waypoint_index:3,
+        state:{stored_membrane_energy_j:2,maxwell_dissipation_j:0.3,membrane_plastic_dissipation_j:0.125}}],
+      reasons:accepted?[]:['Held-out plastic cycle exceeds the declared residual limit.']};
+    r.simulation_ready=false;
+    if(!accepted)Object.assign(r,{selection:null,selection_json:null,material:null});
+    return r;
+  };
+  for(const accepted of [false,true]) {
+    const r=report(accepted),raw=' '+JSON.stringify(r)+'\n',calls=[];
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:(...args)=>{calls.push(args);return raw;}}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'result',result.message);assert.deepEqual(calls,[[source,true]]);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-input.json').text,source);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-report.json').text,raw);
+    assert.equal(result.files.some(f=>f.name==='cylinder-calibrated-selection.json'),accepted);
+  }
+  for(const schema of ['ftx-cylinder-calibration-report/1','ftx-cylinder-calibration-report/2','ftx-cylinder-calibration-report/3']) {
+    const r=report();r.calibration.schema=schema;
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:()=>JSON.stringify(r)}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'error');assert.match(result.message,/does not match the requested model/);
+    assert.equal(w.sent.some(m=>m.type==='result'),false);
+  }
+  const leaked=report(false);leaked.selection_json=calibrationSelection(true);
+  const bad=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:()=>JSON.stringify(leaked)}});
+  assert.equal((await bad.send({type:'cylinderFit',stripRequest:source})).type,'error');
+  const p=await pageModule();await p.load();p.select('cylinderFitRequest',source);p.e.cylinderFitRequest.handlers.change();
+  await p.e.cylinderFit.onclick();assert.equal(p.current().messages.at(-1).stripRequest,source);
+  const r=report(),raw=JSON.stringify(r);
+  p.emit(r,[{name:'cylinder-calibration-report.json',text:raw,mime:'application/json'},
+    {name:'cylinder-calibrated-selection.json',text:r.selection_json,mime:'application/json'}]);
+  const s=section(p,'Cylindrical-holder identification');
+  assert.match(visibleText(s),/generalized-Maxwell recovery law remains fixed/);
+  assert.match(visibleText(s),/Only the selected directional yield and hardening coefficients are identified/);
+  assert.match(visibleText(s),/Unselected plastic observations, the equilibrium tensor and recovery sources remain unchanged/);
+  assert.match(visibleText(s),/Plastic and Maxwell dissipation remain separate/);
+  const params=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent==='Identified directional yield and hardening');
+  assert.deepEqual(plain(params.children[2].children.map(n=>n.textContent)),['membrane_yield_warp','N/m','9','12','15']);
+  assert.deepEqual(plain(params.children[3].children.map(n=>n.textContent)),['membrane_hardening_warp','N/m','0','100','200']);
+  const energy=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent==='Identified permanent stretch and separate recovery losses');
+  assert.deepEqual(plain(energy.children[2].children.map(n=>n.textContent)),['reload <literal> / hold','2','0.3','0.125']);
+  const summary=JSON.parse(s.children[1].textContent);
+  assert.equal(summary.permanent_stretch_law,'Selected yield and hardening identified');
+  assert.equal(summary.recovery_law,'Preserved; not identified');assert.equal(summary.simulation_ready,false);
+  assert.equal(p.e.selection.value,r.selection_json);assert.equal(p.e.assign.disabled,false);
+  const download=descendants(s).find(n=>n.download==='cylinder-calibration-report.json');
+  assert.equal(await p.blobs.get(download.href).text(),raw);
+  p.e.cylinderFitRequest.handlers.change();assert.equal(s.hidden,true);assert.equal(p.e.assign.disabled,true);
+  await p.e.cylinderFit.onclick();p.emit(report(false));
+  assert.match(visibleText(s),/Held-out plastic cycle exceeds/);assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
+});
+
 test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views surface microclimate_convection without altering defaults', async () => {
   const p = await pageModule();
 

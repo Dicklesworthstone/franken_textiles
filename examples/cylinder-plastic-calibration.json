@@ -1,0 +1,675 @@
+{
+  "schema": "ftx-cylinder-calibration/4",
+  "material": {
+    "id": "synthetic/cylinder-plastic-identification",
+    "name": "Synthetic cylinder yield and hardening identification with fixed Maxwell recovery",
+    "form": "woven",
+    "sources": {
+      "spec": {
+        "reference": "synthetic:fixed-equilibrium-parallel-maxwell-plastic-coupon",
+        "accessed_on": "2026-11-29",
+        "note": "Declared numerical verification inputs, not measured textile properties. The elastic tensor, unselected plastic coefficients, all strain/accumulation limits and the complete Maxwell spectrum are independently fixed. Only the selected warp yield and hardening estimates may be replaced."
+      },
+      "fit_acquisition": {
+        "reference": "synthetic:analytic-green-plastic-maxwell-cycle/fit",
+        "accessed_on": "2026-11-29",
+        "note": "Independent continuum answer: E=800 N/m, warp yield=12 N/m, hardening=100 N/m; axial Green strain e=r+r^2/2. The one-dimensional box-yield return map retains permanent strain on unloading. Maxwell ratio=0.6 and tau=0.15 s, driven by TOTAL e. For each linear extension ramp with v=(r1-r0)/dt, z1=exp(-dt/tau)*z0+v*(1+r0)*tau*(1-exp(-dt/tau))+v^2*(tau*dt-tau^2*(1-exp(-dt/tau))). Force=2*pi*0.04*(1+r)*[800*(e-p)+0.6*800*z]. Load .04 over .1 s, hold until .35 s, unload to .03, hold, reload .05 and hold. The initial FIT ramp spans a faster loading rate than CHECK. All forces are tensile. Not forward-solver-generated or empirical observations."
+      },
+      "fit_torsion_acquisition": {
+        "reference": "synthetic:analytic-green-maxwell-small-torsion/fit",
+        "accessed_on": "2026-11-29",
+        "note": "Independent small-angle continuum calculation, not measured or solver-generated data: ramp axial extension to 0.01 over 0.1 s, hold, then twist to +0.05 and -0.05 degrees. With gamma=R*theta/L, torque is 2*pi*R^2*[G*(gamma+0.6*z_shear)+gamma*800*(E_axial+0.6*z_axial)], dz/dt=strain_rate-z/0.15. Axial Green-strain ramp convolution is analytic. Higher-order torsion geometry, faceting and inertia remain explicit approximation errors covered by the declared 0.001 N*m residual scale and mesh/time gates. This acquired bidirectional shear history supplies actual FIT support beyond axial loading. Axial maximum Green strain 0.01005 lies below the source oracle's yield strain 0.015 and below every declared warp yield search bound divided by E=800 N/m; the torsion control remains elastic in its equilibrium branch."
+      },
+      "check_acquisition": {
+        "reference": "synthetic:analytic-green-plastic-maxwell-cycle/check",
+        "accessed_on": "2026-11-29",
+        "note": "Independent held-out continuum answer using the same formulas as FIT, but a distinct .035 load, .028 partial unload, .04 reload and hold clock. CHECK never selects coefficients. These observations are synthetic and do not qualify fabric behavior."
+      },
+      "initial_estimates": {
+        "reference": "synthetic:declared-cylinder-plastic-starting-estimates",
+        "accessed_on": "2026-11-30",
+        "note": "Replaceable numerical initialization: warp yield 10.5 N/m and hardening 60 N/m. These are synthetic estimates, not measured properties or the independently calculated force oracle's 12 N/m yield and 100 N/m hardening."
+      }
+    },
+    "properties": {
+      "areal_density": {
+        "value": 0.15,
+        "unit": "kg/m2",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Synthetic reference sheet mass",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "warp_stiffness": {
+        "value": 800,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic equilibrium modulus",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "weft_stiffness": {
+        "value": 600,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic equilibrium modulus",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "poisson_warp_weft": {
+        "value": 0,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic uncoupled equilibrium",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "shear_stiffness": {
+        "value": 200,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic equilibrium modulus",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_yield_warp": {
+        "value": 10.5,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "initial_estimates",
+        "method": "Replaceable synthetic warp yield initialization, not an independently characterized coefficient",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_yield_weft": {
+        "value": 12,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic directional yield",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_yield_shear": {
+        "value": 6,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic directional yield",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_hardening_warp": {
+        "value": 60,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "initial_estimates",
+        "method": "Replaceable synthetic warp hardening initialization, not an independently characterized coefficient",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_hardening_weft": {
+        "value": 100,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic directional isotropic hardening",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_hardening_shear": {
+        "value": 50,
+        "unit": "N/m",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Independently fixed synthetic directional isotropic hardening",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_strain_limit_warp": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic total-Green-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_strain_limit_weft": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic total-Green-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_strain_limit_shear": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic total-Green-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_accumulation_limit_warp": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic accumulated-permanent-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_accumulation_limit_weft": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic accumulated-permanent-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      },
+      "membrane_accumulation_limit_shear": {
+        "value": 0.2,
+        "unit": "1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Declared synthetic accumulated-permanent-strain validity bound",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      }
+    },
+    "structure": {
+      "membrane_plasticity_model": "orthotropic_green_return_map/1"
+    },
+    "membrane_relaxation": {
+      "model": "green_maxwell/1",
+      "branches": [
+        {
+          "id": "recovery",
+          "stiffness_ratio": {
+            "value": 0.6,
+            "unit": "1",
+            "evidence": "estimate",
+            "source": "spec",
+            "method": "Independently fixed synthetic proportional Maxwell stiffness ratio",
+            "conditions": {
+              "specimen_id": "synthetic-cylinder-parallel-history",
+              "conditioning": "synthetic dry reference"
+            }
+          },
+          "relaxation_time": {
+            "value": 0.15,
+            "unit": "s",
+            "evidence": "estimate",
+            "source": "spec",
+            "method": "Independently fixed synthetic Maxwell recovery time",
+            "conditions": {
+              "specimen_id": "synthetic-cylinder-parallel-history",
+              "conditioning": "synthetic dry reference"
+            }
+          }
+        }
+      ],
+      "initialization": "stress_free_reference",
+      "strain_range": [
+        [
+          -0.1,
+          0.1
+        ],
+        [
+          -0.1,
+          0.1
+        ],
+        [
+          -0.1,
+          0.1
+        ]
+      ],
+      "source": "spec",
+      "method": "Declared synthetic parallel network; permanent strain belongs to equilibrium only; the independently fixed Maxwell arms respond to total Green strain",
+      "conditions": {
+        "specimen_id": "synthetic-cylinder-parallel-history",
+        "conditioning": "synthetic dry reference"
+      },
+      "integration": "exact_exponential",
+      "parallel_plasticity": {
+        "model": "parallel_green_maxwell_plastic/1",
+        "evidence": "estimate",
+        "source": "spec",
+        "method": "Explicit synthetic qualification of additive permanent-set equilibrium and independently fixed recovering Maxwell stresses in total Green strain",
+        "conditions": {
+          "specimen_id": "synthetic-cylinder-parallel-history",
+          "conditioning": "synthetic dry reference"
+        }
+      }
+    }
+  },
+  "method": "Synthetic independent load/hold/unload/reload identification of selected warp yield and hardening through the production cylindrical shell with an independently fixed Maxwell spectrum. The analytic force and torque observations are unchanged from the parallel-history verification acquisition. Continuum observations allow declared finite-step, mesh and inertia errors; this is numerical verification, not textile qualification.",
+  "conditions": {
+    "specimen_id": "synthetic-cylinder-parallel-history",
+    "conditioning": "synthetic dry reference"
+  },
+  "fitted_on": "2026-11-30",
+  "targets": [
+    {
+      "parameter": "membrane_yield_warp",
+      "bounds": [
+        9,
+        15
+      ]
+    },
+    {
+      "parameter": "membrane_hardening_warp",
+      "bounds": [
+        0,
+        200
+      ]
+    }
+  ],
+  "experiments": [
+    {
+      "id": "fit-plastic-cycle",
+      "fixture": {
+        "holder_radius_m": 0.04,
+        "specimen_width_m": 0.26,
+        "specimen_height_m": 0.11,
+        "nominal_free_height_m": 0.05,
+        "pretension_displacement_m": 0,
+        "warp_axis": [
+          0,
+          1
+        ],
+        "cells": [
+          8,
+          2
+        ]
+      },
+      "loading": [
+        {
+          "time_s": 0,
+          "axial_displacement_m": 0,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.1,
+          "axial_displacement_m": 0.002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.35,
+          "axial_displacement_m": 0.002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.55,
+          "axial_displacement_m": 0.0015,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.7,
+          "axial_displacement_m": 0.0015,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.9,
+          "axial_displacement_m": 0.0025000000000000005,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 1.05,
+          "axial_displacement_m": 0.0025000000000000005,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 1.25,
+          "axial_displacement_m": 0.0025000000000000005,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        }
+      ],
+      "source": "fit_acquisition",
+      "evidence": "estimate",
+      "partition": "fit",
+      "observations": [
+        {
+          "id": "fit-first-load",
+          "waypoint_index": 1,
+          "force_n": {
+            "value": 7.480214867890947,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-first-hold",
+          "waypoint_index": 2,
+          "force_n": {
+            "value": 4.443189817344125,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-unload",
+          "waypoint_index": 3,
+          "force_n": {
+            "value": 1.0317274092831554,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-unloaded-hold",
+          "waypoint_index": 4,
+          "force_n": {
+            "value": 1.3635449129802821,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-reload",
+          "waypoint_index": 5,
+          "force_n": {
+            "value": 5.423338096605991,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-reloaded-hold-1",
+          "waypoint_index": 6,
+          "force_n": {
+            "value": 4.5343943567206955,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "fit-reloaded-hold-2",
+          "waypoint_index": 7,
+          "force_n": {
+            "value": 4.153420349277048,
+            "scale": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "fit-bidirectional-torsion",
+      "fixture": {
+        "holder_radius_m": 0.04,
+        "specimen_width_m": 0.26,
+        "specimen_height_m": 0.11,
+        "nominal_free_height_m": 0.05,
+        "pretension_displacement_m": 0,
+        "warp_axis": [
+          0,
+          1
+        ],
+        "cells": [
+          8,
+          2
+        ]
+      },
+      "loading": [
+        {
+          "time_s": 0,
+          "axial_displacement_m": 0,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.1,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.2,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.3,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": 0.05,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.4,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": 0.05,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.6,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": -0.05,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.7,
+          "axial_displacement_m": 0.0005,
+          "rotation_deg": -0.05,
+          "clamp_slip_m": 0
+        }
+      ],
+      "source": "fit_torsion_acquisition",
+      "evidence": "estimate",
+      "partition": "fit",
+      "observations": [
+        {
+          "id": "fit-positive-twist",
+          "waypoint_index": 3,
+          "torque_nm": {
+            "value": 0.002081326955513999,
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "fit-positive-hold",
+          "waypoint_index": 4,
+          "torque_nm": {
+            "value": 0.0017790509324775302,
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "fit-negative-twist",
+          "waypoint_index": 5,
+          "torque_nm": {
+            "value": -0.0023081003116402557,
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "fit-negative-hold",
+          "waypoint_index": 6,
+          "torque_nm": {
+            "value": -0.0018954802556532249,
+            "scale": 0.001
+          }
+        }
+      ]
+    },
+    {
+      "id": "check-plastic-cycle",
+      "fixture": {
+        "holder_radius_m": 0.04,
+        "specimen_width_m": 0.26,
+        "specimen_height_m": 0.11,
+        "nominal_free_height_m": 0.05,
+        "pretension_displacement_m": 0,
+        "warp_axis": [
+          0,
+          1
+        ],
+        "cells": [
+          8,
+          2
+        ]
+      },
+      "loading": [
+        {
+          "time_s": 0,
+          "axial_displacement_m": 0,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.15,
+          "axial_displacement_m": 0.0017500000000000003,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.3,
+          "axial_displacement_m": 0.0017500000000000003,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.45,
+          "axial_displacement_m": 0.0014000000000000002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.6,
+          "axial_displacement_m": 0.0014000000000000002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 0.8,
+          "axial_displacement_m": 0.002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        },
+        {
+          "time_s": 1,
+          "axial_displacement_m": 0.002,
+          "rotation_deg": 0,
+          "clamp_slip_m": 0
+        }
+      ],
+      "source": "check_acquisition",
+      "evidence": "estimate",
+      "partition": "check",
+      "observations": [
+        {
+          "id": "check-first-load",
+          "waypoint_index": 1,
+          "force_n": {
+            "value": 6.416777475136862,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "check-first-hold",
+          "waypoint_index": 2,
+          "force_n": {
+            "value": 4.635027931038125,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "check-unload",
+          "waypoint_index": 3,
+          "force_n": {
+            "value": 1.8945092045713998,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "check-unloaded-hold",
+          "waypoint_index": 4,
+          "force_n": {
+            "value": 2.012608237418612,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "check-reload",
+          "waypoint_index": 5,
+          "force_n": {
+            "value": 4.578538275815786,
+            "scale": 0.02
+          }
+        },
+        {
+          "id": "check-reloaded-hold",
+          "waypoint_index": 6,
+          "force_n": {
+            "value": 3.9580897495139284,
+            "scale": 0.02
+          }
+        }
+      ]
+    }
+  ],
+  "admit_cylindrical_shell_model": true,
+  "allow_estimated_observations": true,
+  "replace_existing": true,
+  "allow_estimates": true,
+  "controls": {
+    "max_step_s": 0.025,
+    "max_steps": 128,
+    "force_tolerance_n": 0.000001,
+    "velocity_tolerance_m_s": 1e-9
+  },
+  "policy": {
+    "max_rms_scaled": 0.2,
+    "max_peak_scaled": 0.3,
+    "max_mesh_scaled": 0.2,
+    "max_time_scaled": 0.2,
+    "min_excitation_pivot": 0.0001,
+    "max_iterations": 40,
+    "max_forward_solves": 32768
+  }
+}
