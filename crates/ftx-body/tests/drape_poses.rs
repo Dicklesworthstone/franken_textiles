@@ -86,6 +86,7 @@ fn drape_poses_match_the_package() {
             arm_abduction_deg: inp["arm_abduction_deg"].as_f64(),
             arm_pose: None,
             elbow_pose: None,
+            leg_joint_pose: None,
             legs: match inp["legs"].as_str().unwrap() {
                 "standing" => Legs::Standing,
                 "seated" => Legs::Seated,

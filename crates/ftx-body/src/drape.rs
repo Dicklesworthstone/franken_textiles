@@ -20,7 +20,8 @@
 //!   This authors a kinematic angle, not a measured anatomical range of motion.
 //! - **Legs** (about the world +X axis, the body's left): seated = hips (`upperleg01.L/R`) −90°, knees
 //!   (`lowerleg01.L/R`) +90°; squat (upright trunk) = hips −100°, knees +110°, feet (`foot.L/R`) −10° so
-//!   the soles stay level.
+//!   the soles stay level. [`LegJointPose`] authors these same three rotations independently on
+//!   each side, without inferring a gait or an anatomical range of motion.
 //!
 //! **Nappy.** Anny has no nappy; [`nappy_local_changes`] adds `buttocks-volume-incr` = s and
 //! `hip-scale-depth-incr` = s/2. On the 2.5-year reference girl s = 1 adds about 113 mm to the torso's
@@ -68,6 +69,99 @@ impl Legs {
     #[must_use]
     pub const fn is_standing(&self) -> bool {
         matches!(self, Self::Standing)
+    }
+}
+
+/// Independent signed hip, knee and ankle rotations about the source rest body's +X axis.
+///
+/// These are absolute kinematic rotations from the rest pose, not clinical joint angles.
+/// Negative hip rotation moves the thigh forward, positive knee rotation folds the lower leg
+/// back, and negative ankle rotation raises the toes. The principal-angle domain of −180–180°
+/// is mathematical only; body and garment contact must still admit the resulting geometry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct LegJointPose {
+    /// Signed left hip rotation in degrees, −180..=180.
+    pub left_hip_deg: f64,
+    /// Signed left knee rotation in degrees, −180..=180.
+    pub left_knee_deg: f64,
+    /// Signed left ankle rotation in degrees, −180..=180.
+    pub left_ankle_deg: f64,
+    /// Signed right hip rotation in degrees, −180..=180.
+    pub right_hip_deg: f64,
+    /// Signed right knee rotation in degrees, −180..=180.
+    pub right_knee_deg: f64,
+    /// Signed right ankle rotation in degrees, −180..=180.
+    pub right_ankle_deg: f64,
+}
+
+// A positional array must not silently acquire left/right and hip/knee/ankle semantics.
+impl<'de> Deserialize<'de> for LegJointPose {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            left_hip_deg: f64,
+            left_knee_deg: f64,
+            left_ankle_deg: f64,
+            right_hip_deg: f64,
+            right_knee_deg: f64,
+            right_ankle_deg: f64,
+        }
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = LegJointPose;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object naming both hip, knee and ankle rotations")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let fields =
+                    Fields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(LegJointPose {
+                    left_hip_deg: fields.left_hip_deg,
+                    left_knee_deg: fields.left_knee_deg,
+                    left_ankle_deg: fields.left_ankle_deg,
+                    right_hip_deg: fields.right_hip_deg,
+                    right_knee_deg: fields.right_knee_deg,
+                    right_ankle_deg: fields.right_ankle_deg,
+                })
+            }
+        }
+        deserializer.deserialize_map(Object)
+    }
+}
+
+impl LegJointPose {
+    /// Check all six authored rotations before evaluating a model.
+    ///
+    /// # Errors
+    /// Non-finite or out-of-range rotation of either leg's hip, knee or ankle.
+    pub fn validate(&self) -> Result<(), Refusal> {
+        for (label, degrees) in self.rotations() {
+            Refusal::finite(&format!("{label} leg rotation"), degrees)?;
+            if !(-180.0..=180.0).contains(&degrees) {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!("{label} leg rotation {degrees}° is outside −180–180°"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn rotations(self) -> [(&'static str, f64); 6] {
+        [
+            ("upperleg01.L", self.left_hip_deg),
+            ("upperleg01.R", self.right_hip_deg),
+            ("lowerleg01.L", self.left_knee_deg),
+            ("lowerleg01.R", self.right_knee_deg),
+            ("foot.L", self.left_ankle_deg),
+            ("foot.R", self.right_ankle_deg),
+        ]
     }
 }
 
@@ -301,6 +395,8 @@ pub struct Pose {
     pub legs: Legs,
     /// Fraction of the selected leg rotations, 0..=1. Arms are not scaled by this control.
     pub leg_fraction: f64,
+    /// Optional independent absolute joint rotations, overriding `legs` and `leg_fraction`.
+    pub leg_joint_pose: Option<LegJointPose>,
     /// Straighten both elbows (and the upper arm's twist segment) onto the upper arm's line.
     pub straight_arms: bool,
 }
@@ -322,6 +418,7 @@ impl Pose {
             elbow_pose: None,
             legs: Legs::Standing,
             leg_fraction: 1.0,
+            leg_joint_pose: None,
             straight_arms: false,
         }
     }
@@ -335,6 +432,7 @@ impl Pose {
             elbow_pose: None,
             legs: Legs::Standing,
             leg_fraction: 1.0,
+            leg_joint_pose: None,
             straight_arms: false,
         }
     }
@@ -354,6 +452,7 @@ impl Pose {
             elbow_pose: None,
             legs: Legs::Seated,
             leg_fraction: 1.0,
+            leg_joint_pose: None,
             straight_arms: false,
         }
     }
@@ -367,6 +466,7 @@ impl Pose {
             elbow_pose: None,
             legs: Legs::Squat,
             leg_fraction: 1.0,
+            leg_joint_pose: None,
             straight_arms: false,
         }
     }
@@ -398,6 +498,9 @@ impl Pose {
         }
         if let Some(elbows) = self.elbow_pose {
             elbows.validate()?;
+        }
+        if let Some(legs) = self.leg_joint_pose {
+            legs.validate()?;
         }
         if !(0.0..=1.0).contains(&self.leg_fraction) {
             return Err(Refusal::new(
@@ -565,6 +668,28 @@ pub fn joint_rotations(
                 }
             }
         }
+    }
+    if let Some(legs) = pose.leg_joint_pose {
+        let axis = Vec3::new(1.0, 0.0, 0.0);
+        for (label, degrees) in legs.rotations() {
+            let b = bone(model, label)?;
+            let local_axis = rest.bone_frames[b].m.transpose().mul_vec(axis);
+            if !(local_axis.norm().is_finite() && local_axis.norm() > 0.0) {
+                return Err(Refusal::new(
+                    RefusalCode::DegenerateGeometry,
+                    format!("bone {label} has no finite source axis for its leg rotation"),
+                ));
+            }
+            // Omitted and explicitly zero leg rotations preserve untouched identity deltas.
+            if degrees != 0.0 {
+                out.push(JointRotation {
+                    bone: b,
+                    axis,
+                    angle: degrees.to_radians(),
+                });
+            }
+        }
+        return Ok(out);
     }
     let legs: &[(&str, f64)] = match pose.legs {
         Legs::Standing => &[],
@@ -1842,6 +1967,210 @@ mod tests {
         }
     }
 
+    /// Reuse the two independent source chains, with non-world-aligned bone frames to expose
+    /// a mistaken direct local-X delta. Vertices below the ankle exercise descendant skinning.
+    fn leg_fixture() -> (AnnyModel, RestBody) {
+        let (model, mut rest) = thumb_fixture();
+        let mut data = model.data().clone();
+        for (index, label) in [
+            (1, "upperleg01.L"),
+            (3, "lowerleg01.L"),
+            (4, "foot.L"),
+            (8, "upperleg01.R"),
+            (10, "lowerleg01.R"),
+            (11, "foot.R"),
+        ] {
+            data.header.labels.bones[index] = label.into();
+            rest.bone_frames[index].m = ftx_core::Mat3::rotation(
+                Vec3::new(0.0, 0.0, 1.0),
+                (11.0 * index as f64).to_radians(),
+            );
+            rest.bone_tails[index] = rest.bone_heads[index] + rest.bone_frames[index].m.col(1);
+        }
+        (AnnyModel::from_data(data).unwrap(), rest)
+    }
+
+    #[test]
+    fn leg_joint_controls_preserve_zero_and_symmetric_posture_deltas() {
+        let (model, rest) = leg_fixture();
+        for (legs, angles) in [
+            (Legs::Standing, [0.0, 0.0, 0.0]),
+            (Legs::Seated, [-90.0, 90.0, 0.0]),
+            (Legs::Squat, [-100.0, 110.0, -10.0]),
+        ] {
+            for fraction in [0.5, 1.0] {
+                let original = Pose {
+                    legs,
+                    leg_fraction: fraction,
+                    ..Pose::rest()
+                };
+                let [hip, knee, ankle] = angles.map(|value| value * fraction);
+                let explicit = Pose {
+                    leg_joint_pose: Some(LegJointPose {
+                        left_hip_deg: hip,
+                        left_knee_deg: knee,
+                        left_ankle_deg: ankle,
+                        right_hip_deg: hip,
+                        right_knee_deg: knee,
+                        right_ankle_deg: ankle,
+                    }),
+                    // An absolute joint control does not scale or add the legacy shorthand.
+                    legs: Legs::Squat,
+                    leg_fraction: 0.23,
+                    ..Pose::rest()
+                };
+                for ramp in [0.0, 0.35, 1.0] {
+                    let expected = pose_deltas(&model, &rest, &original, ramp).unwrap();
+                    assert_delta_bits(
+                        &pose_deltas(&model, &rest, &explicit, ramp).unwrap(),
+                        &expected,
+                    );
+                    assert_delta_bits(
+                        &pose_deltas_with_thumbs(
+                            &model,
+                            &rest,
+                            &explicit,
+                            ramp,
+                            &ThumbPose::default(),
+                        )
+                        .unwrap(),
+                        &expected,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn leg_joint_controls_follow_independent_world_axes_and_move_foot_descendants() {
+        // An independently calculated world-X rotation, without the candidate's pose helpers.
+        fn turn(point: Vec3, pivot: Vec3, degrees: f64) -> Vec3 {
+            let q = point - pivot;
+            let (s, c) = degrees.to_radians().sin_cos();
+            pivot + Vec3::new(q.x, c * q.y - s * q.z, s * q.y + c * q.z)
+        }
+        let (model, rest) = leg_fixture();
+        for right in [[20.0, 15.0, 5.0], [0.0, 0.0, 0.0]] {
+            let left = [-30.0, 50.0, -10.0];
+            let pose = Pose {
+                leg_joint_pose: Some(LegJointPose {
+                    left_hip_deg: left[0],
+                    left_knee_deg: left[1],
+                    left_ankle_deg: left[2],
+                    right_hip_deg: right[0],
+                    right_knee_deg: right[1],
+                    right_ankle_deg: right[2],
+                }),
+                ..Pose::rest()
+            };
+            let joints = joint_rotations(&model, &rest, &pose).unwrap();
+            for pair in joints.windows(2) {
+                assert_ne!(pair[0].bone, pair[1].bone);
+            }
+            for ramp in [0.5, 1.0] {
+                let deltas = pose_deltas(&model, &rest, &pose, ramp).unwrap();
+                for skinning in [
+                    crate::SkinningMode::LinearBlend,
+                    crate::SkinningMode::DualQuaternion,
+                ] {
+                    let posed = model.pose_with_skinning(&rest, &deltas, skinning).unwrap();
+                    for (index, actual) in posed.vertices.iter().enumerate() {
+                        let mut expected = rest.vertices[index];
+                        let (hip, knee, ankle, angles) = if index >= 8 {
+                            (8, 10, 11, right)
+                        } else {
+                            (1, 3, 4, left)
+                        };
+                        if index >= ankle {
+                            expected = turn(expected, rest.bone_heads[ankle], angles[2] * ramp);
+                        }
+                        if index >= knee {
+                            expected = turn(expected, rest.bone_heads[knee], angles[1] * ramp);
+                        }
+                        if index >= hip {
+                            expected = turn(expected, rest.bone_heads[hip], angles[0] * ramp);
+                        }
+                        expected -= rest.bone_heads[0];
+                        assert!(
+                            (*actual - expected).norm() < 2e-14,
+                            "{skinning:?} vertex {index}: {actual:?} != {expected:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn leg_joint_controls_require_six_named_angles_and_valid_source_bones() {
+        let value = serde_json::to_value(LegJointPose::default()).unwrap();
+        for key in value.as_object().unwrap().keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<LegJointPose>(missing).is_err());
+            for bad in [serde_json::Value::Null, serde_json::json!("0")] {
+                let mut malformed = value.clone();
+                malformed[key] = bad;
+                assert!(serde_json::from_value::<LegJointPose>(malformed).is_err());
+            }
+            for bad in [-180.01, 180.01] {
+                let mut invalid = value.clone();
+                invalid[key] = serde_json::json!(bad);
+                let pose: LegJointPose = serde_json::from_value(invalid).unwrap();
+                assert_eq!(pose.validate().unwrap_err().code, RefusalCode::OutOfRange);
+            }
+        }
+        for malformed in [
+            serde_json::json!([0, 0, 0, 0, 0, 0]),
+            serde_json::json!("0,0,0,0,0,0"),
+            {
+                let mut extra = value.clone();
+                extra["left_knee_flexion"] = serde_json::json!(0);
+                extra
+            },
+        ] {
+            assert!(serde_json::from_value::<LegJointPose>(malformed).is_err());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut controls = LegJointPose::default();
+            for index in 0..6 {
+                match index {
+                    0 => controls.left_hip_deg = bad,
+                    1 => controls.left_knee_deg = bad,
+                    2 => controls.left_ankle_deg = bad,
+                    3 => controls.right_hip_deg = bad,
+                    4 => controls.right_knee_deg = bad,
+                    _ => controls.right_ankle_deg = bad,
+                }
+                assert_eq!(
+                    controls.validate().unwrap_err().code,
+                    RefusalCode::NonFinite
+                );
+                controls = LegJointPose::default();
+            }
+        }
+        let (model, rest) = leg_fixture();
+        let pose = Pose {
+            leg_joint_pose: Some(LegJointPose::default()),
+            ..Pose::rest()
+        };
+        let mut data = model.data().clone();
+        data.header.labels.bones[4] = "unlabelled-left-foot".into();
+        let missing = AnnyModel::from_data(data).unwrap();
+        assert_eq!(
+            joint_rotations(&missing, &rest, &pose).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+        let mut degenerate = rest.clone();
+        degenerate.bone_frames[4].m = ftx_core::Mat3::from_rows([[0.0; 3]; 3]);
+        assert_eq!(
+            joint_rotations(&model, &degenerate, &pose)
+                .unwrap_err()
+                .code,
+            RefusalCode::DegenerateGeometry
+        );
+    }
+
     #[test]
     fn zero_elbow_controls_preserve_straight_pose_and_thumb_bits() {
         let (model, rest) = elbow_fixture();
@@ -2337,6 +2666,7 @@ mod tests {
                     elbow_pose: None,
                     legs: Legs::Standing,
                     leg_fraction: 1.0,
+                    leg_joint_pose: None,
                     straight_arms: false,
                 },
             )

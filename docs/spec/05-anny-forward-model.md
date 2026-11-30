@@ -387,6 +387,22 @@ admitted straight-arm drape and reaches the authored bends through the existing 
 continuous-contact checks. No measured range of motion, anatomical safety, skin-volume conservation or
 physical garment fit is established by the geometric angle.
 
+#### Authored independent leg joints
+
+`LegJointPose` is a native kinematic extension with six required named degree values:
+`left_hip_deg`, `left_knee_deg`, `left_ankle_deg`, `right_hip_deg`, `right_knee_deg` and
+`right_ankle_deg`. They replace the symmetric seated/squat shorthand and use its source-rest
+world +X axis. Each angle is finite in the inclusive mathematical range −180–180°. Negative
+hips turn the thighs forward, positive knees fold the lower legs back, and negative ankles
+raise the toes. For source bone frame `R`, the local rotation vector is `φ Rᵀ [1,0,0]`;
+ordinary FK carries each lower leg, foot and descendants. Hips use `upperleg01.L/R`, knees
+`lowerleg01.L/R`, and ankles `foot.L/R`. Missing source bones or degenerate axes refuse.
+
+Explicit zero angles reproduce standing, and matching symmetric angles reproduce the existing
+seated/squat deltas. Omission preserves the original shorthand. These rotations do not establish
+anatomical limits, empirical gait or garment clearance; the existing body and cloth admission
+checks, skinning policy and collision-surface selection remain authoritative.
+
 ### 5.2 Forward kinematics (`get_bone_transforms` → `parallel_forward_kinematic`)
 
 The reference poses equal the rest poses (no `reference_bone_orientations` in this configuration). With
