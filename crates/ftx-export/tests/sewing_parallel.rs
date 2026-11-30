@@ -6140,6 +6140,61 @@ fn operator_pool_retains_a_complete_bounded_seed_and_legacy_shapes() {
 }
 
 #[test]
+fn operator_pool_seed_keeps_its_reserved_nodes_when_the_first_worker_is_unavailable() {
+    for calendar in [false, true] {
+        let (pattern, mut options) = one_operation(2);
+        shared_operator(&mut options, 3);
+        operator_pool(&mut options);
+        if calendar {
+            operator_calendars(
+                &mut options,
+                json!({"synthetic-person": windows(&[[0, 0]])}),
+            );
+        } else {
+            options["production"]["parallel"]["shared_operator"]["available_until_milliseconds"] =
+                json!(0);
+        }
+        // Two operations and final unloading fit the reserved three dispatches on the second
+        // worker. Testing the unavailable primary person's shift/calendar is not another branch.
+        let typed: SewOptions = serde_json::from_value(options).unwrap();
+        let program = SewProgram::build(&pattern, &typed).unwrap();
+        let parallel = program
+            .plan
+            .production
+            .as_ref()
+            .unwrap()
+            .parallel
+            .as_ref()
+            .unwrap();
+        assert_eq!(parallel.selected.cells[0].copies, vec![0, 1]);
+        assert_eq!(parallel.selected.makespan_milliseconds, 14300);
+        assert!(!parallel.optimality_proven);
+        let labor = parallel.shared_operator.as_ref().unwrap();
+        assert!(labor.budget_exhausted && !labor.search_complete);
+        assert_eq!(labor.search_nodes, 3);
+        assert_eq!(labor.selected.steps.len(), 3);
+        assert!(labor.selected.steps.last().unwrap().operation.is_none());
+        assert!(
+            labor
+                .selected
+                .steps
+                .iter()
+                .all(|step| step.operator.as_deref() == Some("synthetic-second"))
+        );
+        assert_eq!(labor.selected.operator_usage[0].finish_milliseconds, None);
+        assert_eq!(
+            labor.selected.operator_usage[1].finish_milliseconds,
+            Some(14300)
+        );
+        assert_eq!(program.stitches.len(), 80);
+        assert_eq!(
+            serde_json::to_value(&program).unwrap(),
+            serde_json::to_value(SewProgram::build(&pattern, &typed).unwrap()).unwrap()
+        );
+    }
+}
+
+#[test]
 fn operator_pool_refuses_unknown_eligibility_travel_identity_calendars_and_stale_sources() {
     let (pattern, mut original) = one_operation(2);
     shared_operator(&mut original, 40000);

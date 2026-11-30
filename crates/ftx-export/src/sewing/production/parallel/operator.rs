@@ -1120,9 +1120,6 @@ impl Search<'_> {
                 if self.arrivals[operator][cell].is_none() {
                     continue;
                 }
-                if !self.tick() {
-                    return Ok(None);
-                }
                 if let Some(dispatch) = self.dispatch(&state, operator, cell, phase.clone())? {
                     selected = Some(dispatch);
                     break;
@@ -1131,6 +1128,12 @@ impl Search<'_> {
             let Some(dispatch) = selected else {
                 return Ok(None);
             };
+            // The deterministic seed expands only the first feasible worker's dispatch. At most
+            // eight availability probes must not consume the reserved operation/unloading nodes:
+            // an unavailable earlier worker cannot erase a complete seed on a qualified colleague.
+            if !self.tick() {
+                return Ok(None);
+            }
             self.push(&mut state, dispatch)?;
         }
     }
