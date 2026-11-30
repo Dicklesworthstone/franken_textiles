@@ -772,11 +772,12 @@ mod carried_start_tests {
         assert_eq!(maxwell["time_seconds"], h);
         for element in plastic["elements"].as_array().unwrap() {
             assert!(
-                (element["plastic_green_strain"][1].as_f64().unwrap() - permanent).abs()
-                    < 1e-10
+                (element["plastic_green_strain"][1].as_f64().unwrap() - permanent).abs() < 1e-10
             );
             assert!(
-                (element["accumulated_plastic_green_strain"][1].as_f64().unwrap()
+                (element["accumulated_plastic_green_strain"][1]
+                    .as_f64()
+                    .unwrap()
                     - permanent)
                     .abs()
                     < 1e-10
@@ -788,21 +789,14 @@ mod carried_start_tests {
         }
         for element in maxwell["elements"].as_array().unwrap() {
             assert!(
-                (element["viscous_green_strain"][0][1].as_f64().unwrap() - viscous).abs()
-                    < 1e-10
+                (element["viscous_green_strain"][0][1].as_f64().unwrap() - viscous).abs() < 1e-10
             );
         }
         let area = 0.02;
         let plastic_work = area * 3.0 * permanent;
         let viscous_work = area * a * (1.0 - a) * 1200.0 * strain * strain;
-        assert!(
-            (plastic["plastic_dissipation_j"].as_f64().unwrap() - plastic_work).abs()
-                < 1e-10
-        );
-        assert!(
-            (maxwell["viscous_step_work_j"].as_f64().unwrap() - viscous_work).abs()
-                < 1e-10
-        );
+        assert!((plastic["plastic_dissipation_j"].as_f64().unwrap() - plastic_work).abs() < 1e-10);
+        assert!((maxwell["viscous_step_work_j"].as_f64().unwrap() - viscous_work).abs() < 1e-10);
         let storage = area
             * (300.0 * (strain - permanent).powi(2)
                 + 40.0 * permanent * permanent
