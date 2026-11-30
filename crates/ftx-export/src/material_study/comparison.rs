@@ -3167,6 +3167,7 @@ fn shared_operator_execution_matches(
     if !pooled {
         return policy.model == "exclusive_setup_handling_autonomous_feed/1"
             && policy.eligible_cells.is_none()
+            && policy.attendance_by_cell.is_none()
             && policy.additional_operators.is_empty()
             && operator.operators.is_empty()
             && [&operator.baseline, &operator.selected]
@@ -3190,31 +3191,66 @@ fn shared_operator_execution_matches(
             .iter()
             .map(String::as_str)
             .eq(names.iter().copied())
-        && [&operator.baseline, &operator.selected]
-            .iter()
-            .all(|timeline| {
-                timeline
-                    .operator_usage
-                    .iter()
-                    .map(|usage| usage.operator.as_str())
-                    .eq(names.iter().copied())
-                    && timeline
-                        .steps
+        && [
+            (&operator.baseline, &report.baseline),
+            (&operator.selected, &report.selected),
+        ]
+        .into_iter()
+        .all(|(timeline, assignment)| {
+            timeline
+                .operator_usage
+                .iter()
+                .map(|usage| usage.operator.as_str())
+                .eq(names.iter().copied())
+                && timeline.steps.iter().all(|step| {
+                    let Some(name) = step.operator.as_deref() else {
+                        return false;
+                    };
+                    let (eligible, skills) = if name == policy.operator {
+                        (
+                            policy.eligible_cells.as_ref().map_or_else(
+                                || policy.cells.contains_key(&step.cell),
+                                |cells| cells.contains(&step.cell),
+                            ),
+                            policy.attendance_by_cell.as_ref(),
+                        )
+                    } else if let Some(person) = policy
+                        .additional_operators
                         .iter()
-                        .all(|step| match step.operator.as_deref() {
-                            Some(name) if name == policy.operator => {
-                                policy.eligible_cells.as_ref().map_or_else(
-                                    || policy.cells.contains_key(&step.cell),
-                                    |cells| cells.contains(&step.cell),
-                                )
-                            }
-                            Some(name) => policy.additional_operators.iter().any(|person| {
-                                person.operator == name
-                                    && person.eligible_cells.contains(&step.cell)
-                            }),
-                            None => false,
-                        })
-            })
+                        .find(|p| p.operator == name)
+                    {
+                        (
+                            person.eligible_cells.contains(&step.cell),
+                            person.attendance_by_cell.as_ref(),
+                        )
+                    } else {
+                        return false;
+                    };
+                    if !eligible || skills.is_none() {
+                        return eligible;
+                    }
+                    let operation = match &step.operation {
+                        None => None,
+                        Some(scoped) => {
+                            let Some(op) = assignment
+                                .cells
+                                .iter()
+                                .find(|cell| cell.cell == step.cell)
+                                .and_then(|cell| cell.schedule.as_ref())
+                                .and_then(|schedule| {
+                                    schedule.operations.iter().find(|op| &op.id == scoped)
+                                })
+                            else {
+                                return false;
+                            };
+                            Some(op.operation_id.as_str())
+                        }
+                    };
+                    crate::sewing::production::parallel::operator::admits_attendance(
+                        skills, &step.cell, operation,
+                    )
+                })
+        })
 }
 
 fn scheduled_sewing_feed(row: &Alternative) -> Option<f64> {
@@ -6443,6 +6479,12 @@ mod sewing_feed_tests {
                     "transfers":[{"from":"cell-a","to":"cell-b","milliseconds":0},
                         {"from":"cell-b","to":"cell-a","milliseconds":0}]
                 }]);
+                for cell in ["cell-a", "cell-b"] {
+                    people["attendance_by_cell"][cell] =
+                        json!({"operations":["join"],"final_unload":false});
+                    people["additional_operators"][0]["attendance_by_cell"][cell] =
+                        json!({"operations":["reinforce"],"final_unload":true});
+                }
             }
             let request: Request = serde_json::from_value(json!({
                 "schema":"ftx-material-study/1","sewing":options,
@@ -6458,7 +6500,7 @@ mod sewing_feed_tests {
                 .scheduled_feed_milliseconds()
                 .unwrap();
             assert_eq!(scheduled_sewing_feed(&original), Some(expected as f64));
-            for change in 0..15 {
+            for change in 0..if pooled { 16 } else { 15 } {
                 let mut row = original.clone();
                 let Outcome::Available { result: plan } = &mut row.sewing else {
                     unreachable!()
@@ -6518,6 +6560,15 @@ mod sewing_feed_tests {
                     14 => {
                         report.shared_operator.as_mut().unwrap().operator =
                             "unqualified-person".into();
+                    }
+                    15 => {
+                        let step = &mut report.shared_operator.as_mut().unwrap().selected.steps[0];
+                        step.operator =
+                            Some(if step.operator.as_deref() == Some("synthetic-worker") {
+                                "synthetic-second-worker".into()
+                            } else {
+                                "synthetic-worker".into()
+                            });
                     }
                     _ => unreachable!(),
                 }

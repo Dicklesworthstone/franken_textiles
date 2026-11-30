@@ -1488,6 +1488,10 @@ pub(super) fn evaluate(
     let mut search_nodes = 0;
     let mut search_complete = true;
     let mut budget_exhausted = false;
+    let operators = policy
+        .shared_operator
+        .as_ref()
+        .map(|policy| policy.operators(&cells));
     for cell in &cells {
         let source = cell_plans
             .iter()
@@ -1497,12 +1501,15 @@ pub(super) fn evaluate(
         let mut row = Vec::with_capacity(copies);
         for count in 1..=copies {
             let (receipt, schedule) = trial(source, cell, count, node_limit, pattern, policy)?;
-            if count == copies && policy.shared_operator.is_some() {
+            if count == copies
+                && let Some(operators) = &operators
+            {
                 local_orders.push(operator::LocalOrder::compile(
                     source,
                     cell,
                     &schedule,
                     policy.shared_workholding.as_ref(),
+                    operators,
                 )?);
             }
             search_nodes += receipt.search_nodes;

@@ -37,6 +37,9 @@ pub struct Policy {
     /// retains qualification for every declared cell. Exact cell locks always cover all cells.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eligible_cells: Option<Vec<String>>,
+    /// Optional exact skills for each eligible cell. Omission qualifies all phases in that cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attendance_by_cell: Option<BTreeMap<String, CellAttendance>>,
     /// Up to seven additional physical people under this complete source-qualified protocol.
     /// Their clocks, travel and eligibility never duplicate the primary person's availability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -83,6 +86,9 @@ pub struct Operator {
     pub operator: String,
     /// Nonempty unique subset of declared cells this person may handle, set up and unload.
     pub eligible_cells: Vec<String>,
+    /// Optional exact skills for each eligible cell. Omission qualifies all phases in that cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attendance_by_cell: Option<BTreeMap<String, CellAttendance>>,
     /// Source-qualified availability from the common job origin, at most one day.
     pub available_at_milliseconds: u32,
     /// Inclusive shift end covering travel, waiting, attendance and final unloading.
@@ -92,6 +98,29 @@ pub struct Operator {
     pub initial_arrival_milliseconds: BTreeMap<String, u32>,
     /// Complete directed travel observations between distinct eligible cells.
     pub transfers: Vec<Transfer>,
+}
+
+/// An explicit qualification for handling/setup of original sewing passes and final unloading.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CellAttendance {
+    /// Exact original pass IDs across all garment copies. An unloading specialist may have none.
+    pub operations: Vec<String>,
+    /// Qualification for final unloading after the last autonomous feed.
+    pub final_unload: bool,
+}
+
+pub(crate) fn admits_attendance(
+    skills: Option<&BTreeMap<String, CellAttendance>>,
+    cell: &str,
+    operation: Option<&str>,
+) -> bool {
+    skills.is_none_or(|skills| {
+        skills.get(cell).is_some_and(|row| match operation {
+            Some(id) => row.operations.iter().any(|allowed| allowed == id),
+            None => row.final_unload,
+        })
+    })
 }
 
 /// A complete directed operator transfer, excluding the destination's existing handling and setup.
@@ -237,7 +266,7 @@ impl Policy {
         self.model == "eligible_setup_handling_autonomous_feed/1"
     }
 
-    fn operators(&self, cells: &[&Cell]) -> Vec<Operator> {
+    pub(super) fn operators(&self, cells: &[&Cell]) -> Vec<Operator> {
         let mut operators = Vec::with_capacity(1 + self.additional_operators.len());
         operators.push(Operator {
             operator: self.operator.clone(),
@@ -245,6 +274,7 @@ impl Policy {
                 .eligible_cells
                 .clone()
                 .unwrap_or_else(|| cells.iter().map(|cell| cell.id.clone()).collect()),
+            attendance_by_cell: self.attendance_by_cell.clone(),
             available_at_milliseconds: self.available_at_milliseconds,
             available_until_milliseconds: self.available_until_milliseconds,
             initial_arrival_milliseconds: self.initial_arrival_milliseconds.clone(),
@@ -267,7 +297,10 @@ impl Policy {
         }
         let pooled = self.uses_operator_pool();
         if (!pooled && self.model != "exclusive_setup_handling_autonomous_feed/1")
-            || !pooled && (self.eligible_cells.is_some() || !self.additional_operators.is_empty())
+            || !pooled
+                && (self.eligible_cells.is_some()
+                    || self.attendance_by_cell.is_some()
+                    || !self.additional_operators.is_empty())
             || pooled && !(1..MAX_OPERATORS).contains(&self.additional_operators.len())
             || !(1..=MAX_WORK).contains(&self.max_search_nodes)
             || !qualified_text(&self.source.reference)
@@ -310,6 +343,11 @@ impl Policy {
         let operators = self.operators(cells);
         let mut names = BTreeSet::new();
         let mut covered = BTreeSet::new();
+        let passes: BTreeSet<_> = plan
+            .seams
+            .iter()
+            .map(|seam| seam.pass.operation_id())
+            .collect();
         for operator in &operators {
             let eligible: BTreeSet<_> =
                 operator.eligible_cells.iter().map(String::as_str).collect();
@@ -330,6 +368,23 @@ impl Policy {
                 return Err(bad(
                     "invalid shared-operator identity, eligibility, availability or complete travel domain",
                 ));
+            }
+            if let Some(skills) = &operator.attendance_by_cell {
+                if skills.len() != eligible.len() {
+                    return Err(bad("operator skills must cover exactly the eligible cells"));
+                }
+                for (cell, row) in skills {
+                    let declared: BTreeSet<_> = row.operations.iter().map(String::as_str).collect();
+                    if !eligible.contains(cell.as_str())
+                        || declared.len() != row.operations.len()
+                        || !declared.is_subset(&passes)
+                        || declared.is_empty() && !row.final_unload
+                    {
+                        return Err(bad(
+                            "invalid cell, repeated or unknown pass, or empty operator skill domain",
+                        ));
+                    }
+                }
             }
             for cell in &eligible {
                 if operator
@@ -361,6 +416,32 @@ impl Policy {
             return Err(bad(
                 "every physical cell needs at least one explicitly qualified attending operator",
             ));
+        }
+        if operators
+            .iter()
+            .any(|operator| operator.attendance_by_cell.is_some())
+        {
+            for cell in cells {
+                for operation in passes
+                    .iter()
+                    .copied()
+                    .map(Some)
+                    .chain(std::iter::once(None))
+                {
+                    if !operators.iter().any(|operator| {
+                        operator.initial_arrival_milliseconds.contains_key(&cell.id)
+                            && admits_attendance(
+                                operator.attendance_by_cell.as_ref(),
+                                &cell.id,
+                                operation,
+                            )
+                    }) {
+                        return Err(bad(
+                            "operator pool omits a required pass or final unloading on a physical cell",
+                        ));
+                    }
+                }
+            }
         }
         if let Some(calendars) = &self.availability_calendars {
             let mut bounds: BTreeMap<_, _> = cells
@@ -520,6 +601,8 @@ pub(super) struct LocalOrder {
     copies: Vec<usize>,
     operations_per_copy: usize,
     operation_indices: Vec<usize>,
+    // Original source indices, followed by the final unload; one bit per qualified person.
+    operator_masks: Vec<u8>,
     sorted_indices: Vec<usize>,
     predecessors: Vec<ordering::OperationSet>,
     setup: Vec<Vec<u64>>,
@@ -537,6 +620,7 @@ impl LocalOrder {
         cell: &Cell,
         schedule: &super::super::Report,
         shared: Option<&shared_workholding::Policy>,
+        operators: &[Operator],
     ) -> Result<Self, Refusal> {
         let mut operations = schedule.operations.clone();
         let resources = cell
@@ -603,6 +687,29 @@ impl LocalOrder {
         Ok(Self {
             copies: sorted.iter().map(|(_, operation)| operation.copy).collect(),
             operations_per_copy: plan.seams.len(),
+            operator_masks: operations
+                .iter()
+                .map(|op| Some(op.operation_id.as_str()))
+                .chain(std::iter::once(None))
+                .map(|operation| {
+                    operators
+                        .iter()
+                        .enumerate()
+                        .fold(0u8, |mask, (index, worker)| {
+                            if worker.initial_arrival_milliseconds.contains_key(&cell.id)
+                                && admits_attendance(
+                                    worker.attendance_by_cell.as_ref(),
+                                    &cell.id,
+                                    operation,
+                                )
+                            {
+                                mask | (1 << index)
+                            } else {
+                                mask
+                            }
+                        })
+                })
+                .collect(),
             operation_indices: sorted.iter().map(|&(index, _)| index).collect(),
             sorted_indices,
             predecessors,
@@ -614,6 +721,11 @@ impl LocalOrder {
             shared: shared_phases,
             shared_unload,
         })
+    }
+
+    fn eligible(&self, operator: usize, phase: &Phase) -> bool {
+        let index = phase.operation.unwrap_or(self.operator_masks.len() - 1);
+        self.operator_masks[index] & (1 << operator) != 0
     }
 
     fn remaining(&self, done: ordering::OperationSet, count: usize) -> Vec<usize> {
@@ -1117,7 +1229,7 @@ impl Search<'_> {
             let phase = self.phase(counts, cell, state.positions[cell]).clone();
             let mut selected = None;
             for operator in 0..self.operators.len() {
-                if self.arrivals[operator][cell].is_none() {
+                if !self.local_orders[cell].eligible(operator, &phase) {
                     continue;
                 }
                 if let Some(dispatch) = self.dispatch(&state, operator, cell, phase.clone())? {
@@ -1244,7 +1356,7 @@ impl Search<'_> {
                 self.local_orders[cell].next(state.done[cell], state.last[cell], counts[cell]);
             for phase in phases {
                 for operator in 0..self.operators.len() {
-                    if self.arrivals[operator][cell].is_none() {
+                    if !self.local_orders[cell].eligible(operator, &phase) {
                         continue;
                     }
                     if !self.tick() {
@@ -1765,7 +1877,11 @@ impl Candidate {
                         .milliseconds,
                 ),
             };
-            if replayed_phases[dispatch.cell].get(dispatch.phase) != Some(phase)
+            if !admits_attendance(
+                operator.attendance_by_cell.as_ref(),
+                &cell.cell,
+                operation.map(|operation| operation.operation_id.as_str()),
+            ) || replayed_phases[dispatch.cell].get(dispatch.phase) != Some(phase)
                 || dispatch.previous != previous[dispatch.operator]
                 || dispatch.phase != positions[dispatch.cell]
                 || dispatch.departure < free[dispatch.operator]

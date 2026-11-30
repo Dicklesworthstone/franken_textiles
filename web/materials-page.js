@@ -4285,7 +4285,13 @@ function sewingParallel(parent, plan, label = "Selected sewing plan") {
         const person = name === policy?.operator ? policy : policy?.additional_operators?.find(item => item.operator === name);
         const usage = operator.selected?.operator_usage?.find(item => item.operator === name);
         const eligibility = person?.eligible_cells || (name === policy?.operator ? Object.keys(policy?.cells || {}) : null);
-        cells(workers, [name, eligibility?.join(", ") || "Unavailable", metric(seconds(person?.available_at_milliseconds)),
+        const skills = eligibility?.map(cell => {
+          if (!person?.attendance_by_cell) return cell;
+          const row = person.attendance_by_cell[cell];
+          const phases = [...(row?.operations || []), ...(row?.final_unload ? ["final unload"] : [])];
+          return `${cell} (${phases.join(", ")})`;
+        });
+        cells(workers, [name, skills?.join(", ") || "Unavailable", metric(seconds(person?.available_at_milliseconds)),
           typeof person?.available_until_milliseconds === "number" ? metric(seconds(person.available_until_milliseconds)) : "Open ended",
           metric(seconds(usage?.busy_milliseconds)), metric(seconds(usage?.transfer_milliseconds)),
           metric(seconds(usage?.waiting_milliseconds)), ...(calendars ? [metric(seconds(usage?.calendar_delay_milliseconds))] : []),

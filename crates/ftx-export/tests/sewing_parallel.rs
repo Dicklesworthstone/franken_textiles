@@ -6268,3 +6268,126 @@ fn operator_pool_refuses_unknown_eligibility_travel_identity_calendars_and_stale
         assert!(build(&pattern, wrong).is_err(), "admitted {mutation}");
     }
 }
+
+fn assign_skills(policy: &mut Value) {
+    for cell in ["cell-a", "cell-b"] {
+        policy["attendance_by_cell"][cell] = json!({"operations":["join"],"final_unload":false});
+        policy["additional_operators"][0]["attendance_by_cell"][cell] =
+            json!({"operations":["reinforce"],"final_unload":true});
+    }
+}
+
+#[test]
+fn operator_pool_hands_off_each_qualified_pass_and_final_unload_for_every_copy() {
+    let (pattern, mut options) = fixture(2);
+    // Reserve exactly the complete first-cell seed. Ineligible people must consume no search nodes.
+    shared_operator(&mut options, 5);
+    operator_pool(&mut options);
+    assign_skills(&mut options["production"]["parallel"]["shared_operator"]);
+    for cap in [5, 40000] {
+        options["production"]["parallel"]["shared_operator"]["max_search_nodes"] = json!(cap);
+        let plan = build(&pattern, options.clone()).unwrap();
+        let parallel = plan.production.as_ref().unwrap().parallel.as_ref().unwrap();
+        let report = parallel.shared_operator.as_ref().unwrap();
+        for timeline in [&report.baseline, &report.selected] {
+            let mut seen = BTreeSet::new();
+            let mut unloads = 0;
+            for step in &timeline.steps {
+                let person = step.operator.as_deref().unwrap();
+                if let Some(scoped) = &step.operation {
+                    let (_, pass) = scoped.split_once('/').unwrap();
+                    assert!(seen.insert((step.copy.unwrap(), pass)));
+                    assert_eq!(
+                        person,
+                        if pass == "join" {
+                            "synthetic-person"
+                        } else {
+                            "synthetic-second"
+                        }
+                    );
+                } else {
+                    assert_eq!(person, "synthetic-second");
+                    unloads += 1;
+                }
+            }
+            assert_eq!(
+                seen,
+                BTreeSet::from([(0, "join"), (0, "reinforce"), (1, "join"), (1, "reinforce")])
+            );
+            assert!(unloads > 0);
+        }
+        let replay = build(&pattern, serde_json::to_value(&plan.options).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(plan).unwrap(),
+            serde_json::to_value(replay).unwrap()
+        );
+    }
+}
+
+#[test]
+fn operator_pool_demands_complete_operation_and_unloading_domains_on_all_cells() {
+    let (pattern, mut options) = fixture(1);
+    shared_operator(&mut options, 10000);
+    operator_pool(&mut options);
+    assign_skills(&mut options["production"]["parallel"]["shared_operator"]);
+    for mutation in [
+        "missing_cell",
+        "foreign_cell",
+        "unknown",
+        "scoped",
+        "duplicate",
+        "missing_pass",
+        "no_unloader",
+    ] {
+        let mut wrong = options.clone();
+        let skills = &mut wrong["production"]["parallel"]["shared_operator"]["additional_operators"]
+            [0]["attendance_by_cell"];
+        match mutation {
+            "missing_cell" => {
+                skills.as_object_mut().unwrap().remove("cell-b");
+            }
+            "foreign_cell" => {
+                skills["extra"] = skills["cell-a"].clone();
+            }
+            "unknown" => skills["cell-b"]["operations"] = json!(["unknown"]),
+            "scoped" => skills["cell-b"]["operations"] = json!(["0/reinforce"]),
+            "duplicate" => skills["cell-b"]["operations"] = json!(["reinforce", "reinforce"]),
+            "missing_pass" => skills["cell-b"]["operations"] = json!([]),
+            "no_unloader" => skills["cell-b"]["final_unload"] = json!(false),
+            _ => unreachable!(),
+        }
+        assert!(build(&pattern, wrong).is_err(), "admitted {mutation}");
+    }
+}
+
+#[test]
+fn unloading_specialists_shift_sets_the_complete_batch_deadline() {
+    let (pattern, mut options) = one_operation(1);
+    shared_operator(&mut options, 10000);
+    operator_pool(&mut options);
+    let policy = &mut options["production"]["parallel"]["shared_operator"];
+    for cell in ["cell-a", "cell-b"] {
+        policy["attendance_by_cell"][cell] = json!({"operations":["join"],"final_unload":false});
+        policy["additional_operators"][0]["attendance_by_cell"][cell] =
+            json!({"operations":[],"final_unload":true});
+    }
+    policy["additional_operators"][0]["available_at_milliseconds"] = json!(7000);
+    for (shift_end, feasible) in [(7200, true), (7199, false)] {
+        options["production"]["parallel"]["shared_operator"]["additional_operators"][0]["available_until_milliseconds"] =
+            json!(shift_end);
+        let result = build(&pattern, options.clone());
+        if feasible {
+            let plan = result.unwrap();
+            let report = plan.production.as_ref().unwrap().parallel.as_ref().unwrap();
+            // The first worker releases at 1100 ms and the autonomous feed finishes at 5100.
+            // Only the second worker can unload, starting at 7000, with 200 ms of qualified work.
+            assert_eq!(report.selected.makespan_milliseconds, 7200);
+            let steps = &report.shared_operator.as_ref().unwrap().selected.steps;
+            assert_eq!(steps[0].feed_finish_milliseconds, 5100);
+            assert_eq!(steps[1].handling_start_milliseconds, 7000);
+            assert_eq!(steps[1].operator.as_deref(), Some("synthetic-second"));
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}

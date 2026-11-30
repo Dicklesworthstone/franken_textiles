@@ -745,6 +745,25 @@ method, conditions and estimate consent qualify the complete pool, and the origi
 content locks still cover every configured cell, including idle cells. All eligible people use that
 cell's qualified handling/setup durations; worker-specific productivity factors are not inferred.
 
+A person's optional `attendance_by_cell` map narrows their qualification on each eligible cell.
+Use the pass ID from the sewing plan. For example, a worker qualified to join garments on just
+`"cell-a"` can declare the following fields on their operator record.
+
+```json
+{
+  "eligible_cells": ["cell-a"],
+  "attendance_by_cell": {
+    "cell-a": {"operations": ["join"], "final_unload": false}
+  }
+}
+```
+
+Another worker can handle the remaining passes and final unloading. A worker qualified only to
+unload can supply `"operations": []` with `"final_unload": true`. When the map is present, it must
+cover all of that person's eligible cells. Across the pool, every cell needs coverage for every
+pass and for final unloading. These qualifications apply to every garment copy. Omitting the map
+keeps the person's existing qualification for all passes and unloading on their eligible cells.
+
 The optional resource calendars can name any declared person or cell. A person's trip, destination
 wait, handling and setup must fit one opening and their outer shift. Feed releases the person but
 occupies the machine; final unloading needs an eligible person and remains inside the completion
