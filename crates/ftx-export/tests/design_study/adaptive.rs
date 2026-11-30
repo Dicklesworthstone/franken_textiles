@@ -1108,6 +1108,334 @@ fn fit_interpolation_reaches_an_off_grid_target_with_three_actual_designs() {
     }
 }
 
+fn constraint_interpolation_request(evaluations: usize) -> Request {
+    let mut request = consumer_request(evaluations);
+    let adaptive = request.design_adaptive.as_mut().unwrap();
+    adaptive.constraint_restoration = Some(serde_json::from_value(json!("componentwise")).unwrap());
+    adaptive.interpolate_constraints = true;
+    adaptive.variables[0].bounds_mm = [20.0, 40.0];
+    adaptive.variables[0].initial_mm = 40.0;
+    adaptive.variables[0].minimum_step_mm = 20.0;
+    // Two rectangular panels with 10 mm seam allowances. This independent area answer does not
+    // call the cutting/mass evaluator to choose the narrow admissible alteration interval.
+    let mass = |spread: f64| 2.0 * 40.0 * (120.0 + spread) * 1e-6 * 0.18;
+    request.comparison.as_mut().unwrap().constraints = vec![
+        serde_json::from_value(json!({"metric":"assembly_mass_kg",
+            "minimum":mass(33.6999),"maximum":mass(33.7001)}))
+        .unwrap(),
+    ];
+    request
+}
+
+#[test]
+fn constraint_interpolation_reaches_a_narrow_actual_mass_band_and_replays_manufacturing() {
+    let body = Measurements(json!({"desired_length":120}));
+    for initial in [20.0, 40.0] {
+        let mut request = constraint_interpolation_request(8);
+        request.design_adaptive.as_mut().unwrap().variables[0].initial_mm = initial;
+        request
+            .design_adaptive
+            .as_mut()
+            .unwrap()
+            .interpolate_constraints = false;
+        let coarse = run(&request, &body);
+        assert_eq!(coarse["design_search"]["evaluations"], 2);
+        assert_eq!(coarse["design_search"]["selected_designs"], 0);
+        assert!(
+            coarse["design_search"]["request"]
+                .get("interpolate_constraints")
+                .is_none()
+        );
+
+        request
+            .design_adaptive
+            .as_mut()
+            .unwrap()
+            .interpolate_constraints = true;
+        let report = run(&request, &body);
+        let search = &report["design_search"];
+        assert_eq!(search["evaluations"], 3, "{search}");
+        assert_eq!(search["selected_designs"], 1);
+        assert_eq!(search["global_optimum_claim"], false);
+        assert_eq!(search["complete_search"], false);
+        let selected = &search["rows"][2];
+        assert_eq!(selected["selected"], true);
+        assert!(
+            (selected["design"]["variables_mm"]["length"]
+                .as_f64()
+                .unwrap()
+                - 33.7)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            (selected["consumer_comparison"]["readings"]["assembly_mass_kg"]["value"]
+                .as_f64()
+                .unwrap()
+                - 0.00221328)
+                .abs()
+                < 1e-15
+        );
+        for material in ["light-sheet", "heavy-sheet"] {
+            let candidate = row(
+                &report,
+                selected["design"]["key"].as_str().unwrap(),
+                material,
+            );
+            let bound = Pattern::new(candidate["binding"]["result"]["pattern"].clone());
+            assert_eq!(
+                candidate["cutting"]["result"],
+                serde_json::to_value(
+                    CutPlan::build(&bound, request.cutting.as_ref().unwrap()).unwrap()
+                )
+                .unwrap()
+            );
+            assert_eq!(
+                candidate["assembly_mass"]["result"],
+                serde_json::to_value(
+                    request
+                        .assembly_mass
+                        .as_ref()
+                        .unwrap()
+                        .evaluate(&bound)
+                        .unwrap()
+                )
+                .unwrap()
+            );
+            assert_eq!(
+                candidate["sewing"]["result"],
+                serde_json::to_value(
+                    SewPlan::build(&bound, request.sewing.as_ref().unwrap()).unwrap()
+                )
+                .unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn constraint_interpolation_uses_both_reported_endpoints_and_all_guard_units() {
+    let body = Measurements(json!({"desired_length":120}));
+    let mut value = serde_json::to_value(constraint_interpolation_request(8)).unwrap();
+    value["variants"][0]["changes"]["default"]["record"]["properties"]["areal_density"]["bounds"] =
+        json!([0.179, 0.181]);
+    value["comparison"]["constraints"] = json!([
+        {"metric":"assembly_mass_kg","basis":"reported_bounds",
+         "minimum":2.0 * 40.0 * (120.0 + 33.6999) * 1e-6 * 0.179,
+         "maximum":2.0 * 40.0 * (120.0 + 33.7001) * 1e-6 * 0.181},
+        {"metric":"feed_seconds","basis":"nominal","minimum":0,"maximum":100}
+    ]);
+    let request: Request = serde_json::from_value(value.clone()).unwrap();
+    let report = run(&request, &body);
+    let search = &report["design_search"];
+    assert_eq!(search["evaluations"], 3, "{search}");
+    let selected = &search["rows"][2];
+    assert_eq!(selected["selected"], true);
+    assert!(
+        (selected["design"]["variables_mm"]["length"]
+            .as_f64()
+            .unwrap()
+            - 33.7)
+            .abs()
+            < 1e-9
+    );
+    let bounds =
+        &selected["consumer_comparison"]["readings"]["assembly_mass_kg"]["reported_bounds"];
+    assert!((bounds[0].as_f64().unwrap() - 2.0 * 40.0 * 153.7 * 1e-6 * 0.179).abs() < 1e-15);
+    assert!((bounds[1].as_f64().unwrap() - 2.0 * 40.0 * 153.7 * 1e-6 * 0.181).abs() < 1e-15);
+    assert_eq!(
+        selected["constraint_violations"].as_array().unwrap().len(),
+        2
+    );
+
+    // Nominal mass satisfies the band, but no density interval can fit this narrower declaration.
+    value["comparison"]["constraints"][0]["minimum"] = json!(0.00221);
+    value["comparison"]["constraints"][0]["maximum"] = json!(0.00222);
+    let disjoint = run(&serde_json::from_value(value).unwrap(), &body);
+    assert_eq!(disjoint["design_search"]["evaluations"], 2);
+    assert_eq!(disjoint["design_search"]["selected_designs"], 0);
+}
+
+#[test]
+fn constraint_interpolation_preserves_trial_limits_source_refusals_and_explicit_admission() {
+    let body = Measurements(json!({"desired_length":120}));
+    let capped = run(&constraint_interpolation_request(2), &body);
+    assert_eq!(capped["design_search"]["evaluations"], 2);
+    assert_eq!(capped["design_search"]["budget_exhausted"], true);
+    assert_eq!(capped["design_search"]["selected_designs"], 0);
+
+    let mut missing = serde_json::to_value(constraint_interpolation_request(8)).unwrap();
+    missing["variants"][0]["changes"]["default"]["record"]["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("areal_density");
+    let absent = run(&serde_json::from_value(missing).unwrap(), &body);
+    assert_eq!(absent["design_search"]["evaluations"], 2);
+    assert_eq!(absent["design_search"]["selected_designs"], 0);
+    assert!(
+        absent["design_search"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["constraint_violations"].is_null())
+    );
+
+    let mut seam = constraint_interpolation_request(8);
+    seam.design_adaptive.as_mut().unwrap().variables[0]
+        .sites
+        .truncate(1);
+    let broken = run(&seam, &body);
+    assert_eq!(broken["design_search"]["evaluations"], 2);
+    assert_eq!(broken["design_search"]["selected_designs"], 0);
+
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let identity = json!({"source":"synthetic-interpolation-admission"});
+    let context = Context {
+        body: &body,
+        identity: &identity,
+    };
+    for invalid in 0..4 {
+        let mut request = constraint_interpolation_request(8);
+        match invalid {
+            0 => {
+                request
+                    .design_adaptive
+                    .as_mut()
+                    .unwrap()
+                    .constraint_restoration = None
+            }
+            1 => {
+                let adaptive = request.design_adaptive.as_mut().unwrap();
+                adaptive.objective =
+                    serde_json::from_value(json!("fit_band_violation_mm")).unwrap();
+                adaptive.material_key = None;
+            }
+            2 => request.comparison.as_mut().unwrap().constraints.clear(),
+            _ => request.comparison.as_mut().unwrap().constraints.push(
+                serde_json::from_value(json!({"metric":"feed_seconds",
+                    "basis":"reported_bounds","maximum":100}))
+                .unwrap(),
+            ),
+        }
+        let mut calls = 0;
+        assert!(
+            request
+                .evaluate_with_fit(&pattern, &json!({}), Some(&context), |_, _| {
+                    calls += 1;
+                    Ok(json!({}))
+                })
+                .is_err()
+        );
+        assert_eq!(calls, 0);
+    }
+}
+
+#[test]
+fn constraint_interpolation_intersects_named_cases_and_rechecks_nonlinear_predictions() {
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let body = Measurements(json!({"desired_length":120}));
+    let identity = json!({"source":"synthetic-interpolation-cases"});
+    let context = Context {
+        body: &body,
+        identity: &identity,
+    };
+    let mut request = constraint_interpolation_request(3);
+    request.design_adaptive.as_mut().unwrap().case_key = Some("guide".into());
+    let mut cases = consumer_cases();
+    cases[0].comparison.as_mut().unwrap().constraints = vec![
+        serde_json::from_value(json!({"metric":"simulated_cloth_mass_kg",
+            "minimum":36.2999,"maximum":36.3001}))
+        .unwrap(),
+    ];
+    for defect in 0..4 {
+        let mut calls = std::collections::BTreeMap::new();
+        let report = request
+            .evaluate_matrix_with_fit(&pattern, &cases, 14, Some(&context), |index, key, bound| {
+                *calls.entry((index, key.to_owned())).or_insert(0) += 1;
+                let length = bound.raw()["pieces"][0]["vertices"]["d"][1]
+                    .as_f64()
+                    .unwrap();
+                let mut output = case_output(bound, &cases[index]);
+                if index == 0 {
+                    match defect {
+                        // Endpoints falsely predict an interior that the actual nonlinear callback rejects.
+                        1 if length > 120.0 && length < 140.0 => {
+                            output["drape"]["mass_kg"] = json!(60)
+                        }
+                        // Source loss prevents the endpoints from supplying a complete guard vector.
+                        2 if length == 120.0 => {
+                            output.as_object_mut().unwrap().remove("drape");
+                        }
+                        // Individually crossed bands require disjoint parameter intervals.
+                        3 => output["drape"]["mass_kg"] = json!(165.0 - length),
+                        _ => {}
+                    }
+                }
+                Ok(output)
+            })
+            .unwrap();
+        assert!(calls.values().all(|&count| count == 1));
+        let report = serde_json::to_value(report).unwrap();
+        let search = &report["manufacturing"]["design_search"];
+        assert_eq!(
+            search["evaluations"],
+            if defect < 2 { 3 } else { 2 },
+            "{search}"
+        );
+        assert_eq!(search["selected_designs"], usize::from(defect == 0));
+        if defect < 2 {
+            let trial = &search["rows"][2];
+            assert!(
+                (trial["design"]["variables_mm"]["length"].as_f64().unwrap() - 33.7).abs() < 1e-9
+            );
+            assert_eq!(
+                trial["consumer_cases"][0]["comparison"]["eligible"],
+                defect == 0
+            );
+            assert_eq!(trial["consumer_cases"][1]["comparison"]["eligible"], true);
+        }
+    }
+}
+
+#[test]
+fn constraint_interpolation_keeps_material_nominees_independent() {
+    let mut value = serde_json::to_value(constraint_interpolation_request(3)).unwrap();
+    value["design_adaptive"]["objective"] = json!("consumer_pareto");
+    value["design_adaptive"]
+        .as_object_mut()
+        .unwrap()
+        .remove("material_key");
+    value["design_adaptive"]["material_keys"] = json!(["light-sheet", "heavy-sheet"]);
+    value["design_adaptive"]["max_designs"] = json!(3);
+    value["comparison"]["objectives"] = json!([
+        {"metric":"assembly_mass_kg","direction":"minimize"},
+        {"metric":"feed_seconds","direction":"minimize"}
+    ]);
+    value["variants"][1]["changes"]["default"]["record"]["properties"]["areal_density"]["value"] =
+        json!(0.2);
+    value["comparison"]["constraints"] = json!([{"metric":"assembly_mass_kg",
+        "minimum":2.0 * 40.0 * 153.69 * 1e-6 * 0.18,
+        "maximum":2.0 * 40.0 * 153.71 * 1e-6 * 0.2}]);
+    let report = run(
+        &serde_json::from_value(value).unwrap(),
+        &Measurements(json!({"desired_length":120})),
+    );
+    let search = &report["design_search"];
+    assert_eq!(search["evaluations"], 3, "{search}");
+    let trial = &search["rows"][2];
+    assert!((trial["design"]["variables_mm"]["length"].as_f64().unwrap() - 33.7).abs() < 1e-9);
+    let materials = trial["consumer_materials"].as_array().unwrap();
+    assert_eq!(materials.len(), 2);
+    assert!(
+        materials
+            .iter()
+            .all(|material| material["eligible"] == true)
+    );
+    let violations = trial["constraint_violations"].as_array().unwrap();
+    assert_eq!(violations[0]["material_key"], "light-sheet");
+    assert_eq!(violations[1]["material_key"], "heavy-sheet");
+}
+
 #[test]
 fn fit_interpolation_obeys_the_trial_budget_and_requires_complete_geometry_and_body() {
     let body = Measurements(json!({"desired_length":113.7}));

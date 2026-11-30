@@ -82,6 +82,11 @@ pub struct Request {
     /// secant estimate of its nominal ease. Every proposal uses the same unique trial budget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interpolate_fit_bands: bool,
+    /// After flat qualification, intersect linear estimates of every declared consumer guard
+    /// along a polled segment and inspect one interior point through the ordinary consumers.
+    /// Requires componentwise restoration; interpolation never establishes actual feasibility.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interpolate_constraints: bool,
     /// Exact material variant used to guide consumer polling. Required only for consumer guidance;
     /// selected geometries still cross every authored material alternative after discovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -428,6 +433,13 @@ impl Request {
     }
 
     pub(super) fn validate(&self) -> Result<(), Refusal> {
+        if self.interpolate_constraints
+            && (!self.consumer_guided() || self.constraint_restoration.is_none())
+        {
+            return Err(invalid(
+                "interpolate_constraints needs consumer guidance with componentwise constraint_restoration",
+            ));
+        }
         if self.consumer_guided() != (self.material_key.is_some() || self.material_keys.is_some())
             || (self.material_key.is_some() && self.material_keys.is_some())
             || self
@@ -977,6 +989,11 @@ impl Request {
                 } else {
                     Vec::new()
                 },
+                constraint_policies: if self.interpolate_constraints {
+                    cases.iter().cloned().collect()
+                } else {
+                    BTreeMap::new()
+                },
                 reserved_evaluations: self
                     .max_evaluations
                     .saturating_mul(self.guidance_material_count())
@@ -1352,6 +1369,7 @@ struct Guidance<'a, T> {
     evaluations: usize,
     case_order: Vec<String>,
     case_policies: Vec<comparison::Policy>,
+    constraint_policies: BTreeMap<String, comparison::Policy>,
     reserved_evaluations: usize,
 }
 
@@ -1899,7 +1917,10 @@ impl<T> Discovery<'_, '_, '_, T> {
         point: Vec<f64>,
     ) -> Result<impl Iterator<Item = Option<usize>> + use<T>, Refusal> {
         let end = self.inspect(point)?;
-        let proposal = end.and_then(|end| self.fit_interpolation(center, end));
+        let proposal = end.and_then(|end| {
+            self.fit_interpolation(center, end)
+                .or_else(|| self.constraint_interpolation(center, end))
+        });
         let interior = proposal.map(|point| self.inspect(point)).transpose()?;
         Ok(std::iter::once(end).chain(interior))
     }
@@ -1929,22 +1950,73 @@ impl<T> Discovery<'_, '_, '_, T> {
                 best = Some(fraction);
             }
         }
-        let t = best?;
-        let start = &self.coordinates[center];
-        let finish = &self.coordinates[end];
-        let mut point = Vec::with_capacity(start.len());
-        for (&x, &y) in start.iter().zip(finish) {
-            let value = if t <= 0.5 {
-                x + t * (y - x)
-            } else {
-                y + (1.0 - t) * (x - y)
-            };
-            if !(x.min(y)..=x.max(y)).contains(&value) {
+        segment_point(&self.coordinates[center], &self.coordinates[end], best?)
+    }
+
+    fn constraint_interpolation(&self, center: usize, end: usize) -> Option<Vec<f64>> {
+        if !self.request.interpolate_constraints {
+            return None;
+        }
+        let (a, b) = (&self.rows[center], &self.rows[end]);
+        if !a.flat_qualified() || !b.flat_qualified() {
+            return None;
+        }
+        let (left, right) = (
+            a.constraint_violations.as_ref()?,
+            b.constraint_violations.as_ref()?,
+        );
+        if left.is_empty()
+            || left.len() != right.len()
+            || !left.iter().any(|row| {
+                row.violation.minimum_shortfall.is_some_and(|v| v > 0.0)
+                    || row.violation.maximum_excess.is_some_and(|v| v > 0.0)
+            })
+        {
+            return None;
+        }
+        let guidance = self.guidance.as_ref()?;
+        let mut interval = [0.0, 1.0];
+        for (p, q) in left.iter().zip(right) {
+            if p.material_key != q.material_key
+                || p.case_key != q.case_key
+                || p.violation.metric != q.violation.metric
+                || p.violation.region != q.violation.region
+                || p.violation.basis != q.violation.basis
+                || p.violation.unit != q.violation.unit
+            {
                 return None;
             }
-            point.push(value);
+            let policy = match &p.case_key {
+                Some(key) => guidance.constraint_policies.get(key)?,
+                None => guidance.policy,
+            };
+            let constraint = policy.constraints.iter().find(|constraint| {
+                constraint.metric == p.violation.metric
+                    && constraint.region == p.violation.region
+                    && constraint.basis.unwrap_or(policy.basis) == p.violation.basis
+            })?;
+            let first = a.constraint_candidate(p)?;
+            let last = b.constraint_candidate(q)?;
+            // Explicit mixed-protocol ranking does not qualify an interpolated physical response.
+            if first.input_protocol_sha256.is_none()
+                || first.input_protocol_sha256 != last.input_protocol_sha256
+            {
+                return None;
+            }
+            let [al, ah] = constraint_interval(first, &p.violation)?;
+            let [bl, bh] = constraint_interval(last, &q.violation)?;
+            if let Some(minimum) = constraint.minimum {
+                restrict_segment(&mut interval, al, bl, minimum, true)?;
+            }
+            if let Some(maximum) = constraint.maximum {
+                restrict_segment(&mut interval, ah, bh, maximum, false)?;
+            }
         }
-        (point != *start && point != *finish).then_some(point)
+        // Keep incompatible units independent: only their common parameter interval is combined.
+        // Its midpoint supplies numerical headroom for a two-sided band without claiming that
+        // nonlinear, discontinuous or rounded production outcomes obey the endpoint estimate.
+        let fraction = interval[0] + (interval[1] - interval[0]) * 0.5;
+        segment_point(&self.coordinates[center], &self.coordinates[end], fraction)
     }
 
     fn inspect(&mut self, point: Vec<f64>) -> Result<Option<usize>, Refusal> {
@@ -2087,6 +2159,100 @@ impl<T> Discovery<'_, '_, '_, T> {
     }
 }
 
+fn segment_point(start: &[f64], finish: &[f64], fraction: f64) -> Option<Vec<f64>> {
+    if !fraction.is_finite() || fraction <= 0.0 || fraction >= 1.0 || start.len() != finish.len() {
+        return None;
+    }
+    let mut point = Vec::with_capacity(start.len());
+    for (&x, &y) in start.iter().zip(finish) {
+        let value = if fraction <= 0.5 {
+            x + fraction * (y - x)
+        } else {
+            y + (1.0 - fraction) * (x - y)
+        };
+        if !value.is_finite() || !(x.min(y)..=x.max(y)).contains(&value) {
+            return None;
+        }
+        point.push(value);
+    }
+    (point != start && point != finish).then_some(point)
+}
+
+fn constraint_interval(
+    candidate: &comparison::Candidate,
+    constraint: &comparison::ConstraintViolation,
+) -> Option<[f64; 2]> {
+    let readings = match &constraint.region {
+        Some(region) => candidate.regional_readings.get(region)?,
+        None => &candidate.readings,
+    };
+    let reading = readings.get(&constraint.metric)?;
+    if reading.unit != constraint.unit || !reading.value.is_finite() {
+        return None;
+    }
+    let interval = match constraint.basis {
+        comparison::Basis::Nominal => [reading.value, reading.value],
+        comparison::Basis::ReportedBounds => reading.reported_bounds?,
+    };
+    (interval[0].is_finite()
+        && interval[1].is_finite()
+        && interval[0] <= reading.value
+        && reading.value <= interval[1])
+        .then_some(interval)
+}
+
+// Intersect one linear half-space on a segment parameter. Constant violated guards have no
+// interval; satisfied guards leave it unchanged. Distances are scaled before adding them, and
+// opposite extreme signed readings are scaled before subtracting if that subtraction overflows.
+fn restrict_segment(
+    interval: &mut [f64; 2],
+    first: f64,
+    last: f64,
+    bound: f64,
+    minimum: bool,
+) -> Option<()> {
+    if !first.is_finite() || !last.is_finite() || !bound.is_finite() {
+        return None;
+    }
+    let admitted = |value| {
+        if minimum {
+            value >= bound
+        } else {
+            value <= bound
+        }
+    };
+    match (admitted(first), admitted(last)) {
+        (true, true) => return Some(()),
+        (false, false) => return None,
+        _ => {}
+    }
+    let mut distances = [(bound - first).abs(), (last - bound).abs()];
+    let mut scale = distances[0].max(distances[1]);
+    if !scale.is_finite() {
+        let magnitude = first.abs().max(last.abs()).max(bound.abs());
+        distances = [
+            (bound / magnitude - first / magnitude).abs(),
+            (last / magnitude - bound / magnitude).abs(),
+        ];
+        scale = distances[0].max(distances[1]);
+    }
+    if scale <= 0.0 || !scale.is_finite() {
+        return None;
+    }
+    let before = distances[0] / scale;
+    let after = distances[1] / scale;
+    let fraction = before / (before + after);
+    if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+        return None;
+    }
+    if admitted(first) {
+        interval[1] = interval[1].min(fraction);
+    } else {
+        interval[0] = interval[0].max(fraction);
+    }
+    (interval[0] <= interval[1]).then_some(())
+}
+
 impl MaterialDecision {
     fn constraint_violations(&self) -> Option<Vec<ConstraintViolation>> {
         let mut result = Vec::new();
@@ -2147,6 +2313,26 @@ fn constraint_progress(candidate: &Trial, current: &Trial) -> bool {
 }
 
 impl Trial {
+    fn constraint_candidate(&self, guard: &ConstraintViolation) -> Option<&comparison::Candidate> {
+        let material = if self.consumer_materials.is_empty() {
+            None
+        } else {
+            Some(
+                self.consumer_materials
+                    .iter()
+                    .find(|material| material.material_key == guard.material_key)?,
+            )
+        };
+        if let Some(key) = &guard.case_key {
+            let cases = material.map_or(&self.consumer_cases, |material| &material.cases);
+            Some(&cases.iter().find(|case| &case.key == key)?.comparison)
+        } else {
+            material.map_or(self.consumer_comparison.as_ref(), |material| {
+                material.comparison.as_ref()
+            })
+        }
+    }
+
     fn consumer_reading(&self, objective: &comparison::Objective) -> Option<&comparison::Reading> {
         self.consumer_worst_case
             .as_ref()
@@ -2471,6 +2657,54 @@ mod worst_case_range_tests {
         cases[1].comparison.regional_readings.clear();
         assert!(worst_case_index(&cases, &objective).is_err());
         assert_eq!(worst_case_index(&cases, &union).unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod constraint_interpolation_tests {
+    use super::{restrict_segment, segment_point};
+
+    #[test]
+    fn independent_signed_half_spaces_intersect_without_combining_units() {
+        let mut interval = [0.0, 1.0];
+        restrict_segment(&mut interval, -5.0, 5.0, 1.0, true).unwrap();
+        restrict_segment(&mut interval, -5000.0, 5000.0, 1200.0, false).unwrap();
+        assert!((interval[0] - 0.6).abs() < 1e-15);
+        assert!((interval[1] - 0.62).abs() < 1e-15);
+        let point = segment_point(
+            &[10.0, -20.0],
+            &[20.0, 0.0],
+            (interval[0] + interval[1]) * 0.5,
+        )
+        .unwrap();
+        assert!((point[0] - 16.1).abs() < 1e-14);
+        assert!((point[1] + 7.8).abs() < 1e-14);
+        assert!(restrict_segment(&mut interval, 0.0, 10.0, 8.0, true).is_none());
+    }
+
+    #[test]
+    fn equality_constants_and_unrepresentable_points_never_create_extra_trials() {
+        let mut interval = [0.0, 1.0];
+        restrict_segment(&mut interval, 2.0, 2.0, 2.0, true).unwrap();
+        assert_eq!(interval, [0.0, 1.0]);
+        assert!(restrict_segment(&mut interval, 2.0, 2.0, 1.0, false).is_none());
+        restrict_segment(&mut interval, 0.0, 1.0, 1.0, true).unwrap();
+        assert_eq!(interval, [1.0, 1.0]);
+        assert!(segment_point(&[0.0], &[1.0], 1.0).is_none());
+        assert!(segment_point(&[1.0], &[1.0 + f64::EPSILON], 0.5).is_none());
+        assert!(segment_point(&[1.0], &[1.0], 0.5).is_none());
+        assert!(segment_point(&[0.0], &[1.0], f64::NAN).is_none());
+        assert!(restrict_segment(&mut interval, f64::NAN, 1.0, 0.5, true).is_none());
+    }
+
+    #[test]
+    fn crossing_fractions_handle_extreme_and_subnormal_readings() {
+        let mut interval = [0.0, 1.0];
+        restrict_segment(&mut interval, -f64::MAX, f64::MAX, f64::MAX * 0.5, true).unwrap();
+        assert_eq!(interval, [0.75, 1.0]);
+        let mut tiny = [0.0, 1.0];
+        restrict_segment(&mut tiny, 0.0, f64::from_bits(4), f64::from_bits(2), false).unwrap();
+        assert_eq!(tiny, [0.0, 0.5]);
     }
 }
 
