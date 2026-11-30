@@ -835,7 +835,7 @@ pub fn verify_knitout_program(
                     // already sitting on `to`. Multi-loop tucked stacks retain their original
                     // `last_active_course`, matching the independent Kniterate take-down replay.
                     let mut transferred = source;
-                    if source.loops == 1 && source.tuck_depth == 0 {
+                    if transferred.loops == 1 && transferred.tuck_depth == 0 {
                         transferred.last_active_course = estimated_courses;
                     }
                     let dst = hooks.entry((to.bed, to.index)).or_default();
