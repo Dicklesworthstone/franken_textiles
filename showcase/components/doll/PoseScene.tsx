@@ -133,16 +133,22 @@ async function readOpening(base: number): Promise<Sewn | null> {
 }
 
 type StandIn = { left: number; right: number; cloth: Float32Array; flags: string[] };
+// A sampled pose the same engine refused when it was precomputed (the refusal's code, e.g. "not_converged").
+type Refusal = { left: number; right: number; refused: string };
 
-// A sampled pose's precomputed final cloth, or null when it is missing, refused by the engine, made for another
-// pose or other settings, or malformed (the page then waits for this tab's sew, as it always did).
-async function readStandIn(pose: [number, number]): Promise<StandIn | null> {
+// A sampled pose's precomputed final cloth or refusal, or null when it is missing, made for another pose or other
+// settings, or malformed (the page then waits for this tab's sew, as it always did).
+async function readStandIn(pose: [number, number]): Promise<StandIn | Refusal | null> {
   try {
     const r = await fetch(`${SEWN}/${pose[0]}-${pose[1]}.json`);
     if (!r.ok) return null;
     const s = await r.json();
-    if (s.schema !== "ftx-pose-sewn/1" || s.refused || s.left !== pose[0] || s.right !== pose[1] ||
-      canonical(s.settings) !== canonical(SETTINGS) || typeof s.cloth_f32_base64 !== "string") return null;
+    if (s.schema !== "ftx-pose-sewn/1" || s.left !== pose[0] || s.right !== pose[1] ||
+      canonical(s.settings) !== canonical(SETTINGS)) return null;
+    if (typeof s.refused === "string") {
+      return { left: s.left, right: s.right, refused: /^refused \(([a-z_]+)\)/.exec(s.refused)?.[1] ?? "refused" };
+    }
+    if (typeof s.cloth_f32_base64 !== "string") return null;
     const bytes = Uint8Array.from(atob(s.cloth_f32_base64), c => c.charCodeAt(0));
     if (bytes.length !== s.cloth_vertices * 12) return null;
     return { left: s.left, right: s.right, cloth: new Float32Array(bytes.buffer), flags: s.flags ?? [] };
@@ -271,7 +277,9 @@ export default function PoseScene({ onStatus, command }: {
     let opening: Sewn | null = null;
     // A later sew's precomputed final cloth while it stands in for this tab's (see dressStandIn); then null.
     let standIn: StandIn | null = null;
-    const standIns = new Map<string, Promise<StandIn | null>>();
+    const standIns = new Map<string, Promise<StandIn | Refusal | null>>();
+    // The note `noteRefusal` put up, so a sew of that pose that lands after all takes that note (only) down.
+    let refusalNote: string | null = null;
     let replay: { began: number } | null = null;
     let worker: Worker | null = null, sewing: [number, number] | null = null;
     // A move under the sewn jacket: asked of the worker (`moving`), then played back (`carry`). `clothNow` is
@@ -327,6 +335,9 @@ export default function PoseScene({ onStatus, command }: {
       worker.onerror = (e) => { Object.assign(status, { phase: "failed", message: e.message || "The solver worker stopped." }); publish(); };
       sewing = pose;
       replay = null;
+      // A precomputed jacket left behind for another pose is off the form: its pose and warnings go with it, so
+      // the readout does not describe a jacket nobody can see (the last live sew's time stays, which is true).
+      if (status.precomputed && !settled) Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
       Object.assign(status, { phase: "sewing", sewingSince: performance.now(), lines: [], message: undefined });
       publish();
       worker.postMessage({ type: "sew", body: BODY, pattern: PATTERN, fit: FIT, settings: SETTINGS, left: pose[0], right: pose[1] });
@@ -335,7 +346,7 @@ export default function PoseScene({ onStatus, command }: {
       if (sewn) {
         const key = `${pose[0]}-${pose[1]}`;
         if (!standIns.has(key)) standIns.set(key, readStandIn(pose));
-        standIns.get(key)!.then(s => { if (alive && s) dressStandIn(s); });
+        standIns.get(key)!.then(s => { if (!alive || !s) return; if ("refused" in s) noteRefusal(s); else dressStandIn(s); });
       }
     }
 
@@ -468,6 +479,8 @@ export default function PoseScene({ onStatus, command }: {
         sewn: [next.left, next.right], sewSeconds: next.seconds, clothVertices: n, sewingSince: undefined,
         flags: next.summary.report?.gating ?? [], precomputed: undefined,
       });
+      if (refusalNote !== null && status.message === refusalNote) status.message = undefined;
+      refusalNote = null;
       // An arm still held away when the sew lands: the jacket stays off the form (as in setBody) until the arm
       // is back in the sewn pose; letting go elsewhere moves it there or sews it on again (`up`).
       worn.mesh.visible = same(status.shown, status.sewn ?? null);
@@ -519,6 +532,16 @@ export default function PoseScene({ onStatus, command }: {
       garment.mesh.visible = true;
       publish();
       paint();
+    }
+
+    // A pose the same solver refused when it was precomputed: say so at once instead of after a sew that can run
+    // for minutes. This tab still sews it and reports its own outcome; choosing another pose drops that sew.
+    function noteRefusal(next: Refusal) {
+      if (!same(sewing, [next.left, next.right]) || status.message) return;
+      refusalNote = `The same solver refused this pose when it was precomputed (${next.refused}). This tab is ` +
+        "sewing it too and will report its own result; choose another pose to stop.";
+      status.message = refusalNote;
+      publish();
     }
 
     // The opening downloads alongside the form (its name needs only the header's base angle, 11 KB), so the

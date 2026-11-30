@@ -15,7 +15,7 @@ const PoseScene = dynamic(() => import("./PoseScene"), {
 
 const repo = "https://github.com/Dicklesworthstone/franken_textiles";
 const presets: [string, number, number][] = [
-  ["Arms down", 35, 35], ["Arms out", 90, 90], ["Arms up", 135, 135], ["One arm up", 135, 35],
+  ["Arms down", 35, 35], ["Arms out", 90, 90], ["Arms up", 120, 120], ["One arm up", 135, 35],
 ];
 
 function phaseLine(status: PoseStatus, elapsed: number) {
@@ -104,7 +104,8 @@ export default function PoseRoom() {
 
             <dl className="pose-readout">
               <div><dt>Last sewn</dt><dd>{status.precomputed
-                ? `${status.clothVertices?.toLocaleString("en-GB")} cloth points, precomputed by this solver; this tab is sewing its own before you can pose`
+                ? `${status.clothVertices?.toLocaleString("en-GB")} cloth points, precomputed by this solver` +
+                  (status.phase === "sewing" ? "; this tab is sewing its own before you can pose" : "")
                 : status.sewSeconds === undefined ? "…" :
                 `${status.clothVertices?.toLocaleString("en-GB")} cloth points, sewn and hung in ${status.sewSeconds.toFixed(1)} s in this tab`}</dd></div>
               {status.moveSeconds !== undefined && <div><dt>Last move</dt><dd>
@@ -144,7 +145,8 @@ export default function PoseRoom() {
           </ol>
           <p className="pose-fine">The form is a synthetic child with a 52 cm chest, made from published tape
             measurements and cut below the waist like a tailor&rsquo;s form. Below 35° the form&rsquo;s own
-            surface would cross itself, which the solver refuses, so the arms start there. The cloth uses the
+            surface would cross itself, which the solver refuses, so the arms start there. With both arms at 135° the
+            solver does not converge and refuses to sew the jacket on; every other pair of sampled poses sews. The cloth uses the
             solver&rsquo;s default fabric values and a 16 mm mesh: this shows how the pattern sits in each pose,
             not how a particular wool would, and a sewn sample is still the test of fit.{" "}
             <a href={repo + "/blob/main/crates/ftx-wasm/src/session.rs"}>Read the session code</a> ·

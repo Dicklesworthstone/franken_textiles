@@ -815,7 +815,7 @@ test("a sew that lands while an arm is held elsewhere keeps the jacket off the f
   for (const [shown, visible] of [[[50, 35], false], [[35, 35], true]]) {
     const garment = { mesh: { visible: true }, update: () => {} };
     const sandbox = {
-      Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null, opening: null,
+      Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
       status: { phase: "sewing", shown, sewn: [45, 45] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {},
@@ -836,7 +836,7 @@ test("the precomputed opening stands in until this tab's sew lands, and only an 
   const setup = async () => {
     const made = [], warnings = [], updates = [];
     const sandbox = {
-      Float32Array, Uint32Array, garment: null, sewn: null, clothNow: null, replay: null, opening: null, sewing: [35, 35],
+      Float32Array, Uint32Array, garment: null, sewn: null, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null, sewing: [35, 35],
       status: { phase: "sewing", shown: [35, 35] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {}, toThree: x => x,
@@ -902,6 +902,125 @@ test("the precomputed opening stands in until this tab's sew lands, and only an 
   }
 });
 
+test("a later pose's precomputed cloth stands in on the live garment until this tab's sew of it lands", async () => {
+  const live = { left: 35, right: 35, seconds: 1, cloth: new Float32Array([0, 0, 0]), triangles: new Uint32Array([0, 1, 2]),
+    flat: new Float32Array(3), frames: new Float32Array(6), summary: { cloth_vertices: 1, seams: [], pieces: [], report: { gating: [] } } };
+  const sewnAt = (cloth, triangles = [0, 1, 2]) => ({ ...live, left: 45, right: 35, cloth: new Float32Array(cloth), triangles: new Uint32Array(triangles) });
+  const setup = async () => {
+    const made = [], warnings = [], updates = [];
+    const garment = { mesh: { visible: false }, update: x => updates.push(Array.from(x)) };
+    const sandbox = {
+      Float32Array, Uint32Array, garment, sewn: live, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
+      sewing: [45, 35], status: { phase: "sewing", shown: [45, 35], sewn: [35, 35] },
+      same: (a, b) => !!a && !!b && String(a) === String(b),
+      matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {}, toThree: x => x,
+      dressCloth: () => { made.push(1); return garment; }, fabrics: { greenWool: {} }, scene: { add() {}, remove() {} },
+      console: { warn: m => warnings.push(m) },
+    };
+    await posingRoomFunctions(["dress", "wear", "dressStandIn", "noteRefusal"], sandbox);
+    return { sandbox, garment, made, warnings, updates };
+  };
+  const standIn = { left: 45, right: 35, cloth: new Float32Array([4, 5, 6]), flags: ["pinched under an arm"] };
+
+  // On at once, on the live garment; nothing movable (clothNow stays null); the readout says precomputed.
+  {
+    const { sandbox, garment, made, updates } = await setup();
+    sandbox.dressStandIn(standIn);
+    assert.deepEqual(updates.at(-1), [4, 5, 6]);
+    assert.equal(garment.mesh.visible, true);
+    assert.deepEqual(Array.from(sandbox.status.sewn), [45, 35]);
+    assert.equal(sandbox.status.precomputed, true);
+    assert.deepEqual(Array.from(sandbox.status.flags), ["pinched under an arm"]);
+    assert.equal(sandbox.clothNow, null);
+    assert.equal(sandbox.replay, null);
+    // This tab's identical sew lands: ready at once, no replay, no new garment, the live session's cloth kept.
+    sandbox.dress(sewnAt([4, 5, 6]));
+    assert.equal(sandbox.status.phase, "ready");
+    assert.equal(sandbox.replay, null);
+    assert.equal(made.length, 0);
+    assert.equal(sandbox.standIn, null);
+    assert.equal(sandbox.status.precomputed, undefined);
+    assert.deepEqual(Array.from(sandbox.clothNow), [4, 5, 6]);
+  }
+  // A sew that differs replays as before, with a warning; the garment (a live sew's) is kept.
+  {
+    const { sandbox, made, warnings } = await setup();
+    sandbox.dressStandIn(standIn);
+    sandbox.dress(sewnAt([4, 5, 6.5]));
+    assert.equal(warnings.length, 1);
+    assert.equal(sandbox.status.phase, "replay");
+    assert.equal(made.length, 0);
+  }
+  // Not used without a live garment, while a session is live, for another pose, with the arm moved, or malformed.
+  for (const change of [s => { s.sewn = null; }, s => { s.clothNow = new Float32Array(3); }, s => { s.sewing = [55, 35]; },
+    s => { s.status.shown = [55, 35]; }]) {
+    const { sandbox, updates } = await setup();
+    change(sandbox);
+    sandbox.dressStandIn(standIn);
+    assert.equal(updates.length, 0);
+    assert.equal(sandbox.standIn, null);
+  }
+  {
+    const { sandbox, updates } = await setup();
+    sandbox.dressStandIn({ ...standIn, cloth: new Float32Array(6) });
+    assert.equal(updates.length, 0);
+  }
+  // A pose refused when precomputed is said at once while this tab sews it, never over another message or for
+  // another pose; a sew of it that lands after all takes that note (only) down.
+  const refusal = { left: 45, right: 35, refused: "not_converged" };
+  {
+    const { sandbox, garment } = await setup();
+    sandbox.noteRefusal(refusal);
+    assert.match(sandbox.status.message, /refused this pose when it was precomputed \(not_converged\)/);
+    assert.equal(garment.mesh.visible, false);
+    sandbox.dress(sewnAt([4, 5, 6]));
+    assert.equal(sandbox.status.message, undefined);
+  }
+  for (const change of [s => { s.sewing = [55, 35]; }, s => { s.status.message = "The solver could not carry the jacket"; }]) {
+    const { sandbox } = await setup();
+    change(sandbox);
+    const before = sandbox.status.message;
+    sandbox.noteRefusal(refusal);
+    assert.equal(sandbox.status.message, before);
+    sandbox.dress(sewnAt([4, 5, 6]));
+    assert.equal(sandbox.status.message, before);
+  }
+});
+
+test("a sew that leaves a precomputed jacket behind for another pose takes its pose and warnings off the readout", async () => {
+  const run = async precomputed => {
+    const posted = [], fetched = [];
+    const sandbox = {
+      Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SETTINGS: {},
+      same: (a, b) => !!a && !!b && String(a) === String(b),
+      worker: null, sewing: [135, 120], moving: null, carry: null, replay: null, clothNow: null,
+      sewn: { summary: { cloth_vertices: 1 } }, standIn: precomputed ? { left: 135, right: 120 } : null, standIns: new Map(),
+      readStandIn: pose => { fetched.push(pose.join("-")); return Promise.resolve(null); },
+      garment: { mesh: { visible: true } },
+      status: { phase: "sewing", shown: [135, 135], sewn: [135, 120], precomputed, flags: ["not numerically settled"], sewSeconds: 66 },
+      Worker: class { postMessage(m) { posted.push(m); } terminate() {} },
+      onWorker: () => {}, publish: () => {}, noteRefusal: () => {}, dressStandIn: () => {},
+    };
+    await posingRoomFunctions(["sew"], sandbox);
+    sandbox.sew([135, 135]);
+    assert.deepEqual([posted.length, posted[0].left, posted[0].right], [1, 135, 135]);
+    assert.deepEqual(fetched, ["135-135"]);
+    assert.equal(sandbox.garment.mesh.visible, false);
+    assert.equal(sandbox.standIn, null);
+    assert.equal(sandbox.status.sewSeconds, 66);
+    return sandbox.status;
+  };
+  // The 135°/120° stand-in is hidden once the arms are at 135°/135°: the readout no longer names it.
+  const dropped = await run(true);
+  assert.equal(dropped.sewn, undefined);
+  assert.equal(dropped.precomputed, undefined);
+  assert.equal(dropped.flags, undefined);
+  // A live sew's jacket keeps its pose (dragging back to it shows it again), as before.
+  const live = await run(undefined);
+  assert.deepEqual(Array.from(live.sewn), [135, 120]);
+  assert.deepEqual(Array.from(live.flags), ["not numerically settled"]);
+});
+
 test("the posing room's precomputed opening was made with the staged engine and the page's settings", async () => {
   const site = new URL("../public/", import.meta.url);
   const settings = JSON.parse(await readFile(new URL("../components/doll/pose-settings.json", import.meta.url), "utf8"));
@@ -918,4 +1037,22 @@ test("the posing room's precomputed opening was made with the staged engine and 
   const { cloth, flat, frames, triangles } = head.counts;
   assert.equal(packed.length, (cloth + flat + frames + triangles) * 4);
   assert.equal(cloth, head.summary.cloth_vertices * 3);
+  // Every sampled pose's stand-in (scripts/bake-pose-sewn.mjs), from the same engine and settings.
+  const refused = [];
+  for (const left of form.arm_angles_deg) for (const right of form.arm_angles_deg) {
+    const s = JSON.parse(await readFile(new URL(`exhibits/pose/sewn/${left}-${right}.json`, site), "utf8"));
+    assert.equal(s.wasm_interface_stamp, head.wasm_interface_stamp, `${left}-${right}: re-run scripts/bake-pose-sewn.mjs`);
+    assert.deepEqual(s.settings, settings);
+    assert.deepEqual([s.left, s.right], [left, right]);
+    if (s.refused) refused.push(`${left}-${right}`);
+    else assert.equal(Buffer.from(s.cloth_f32_base64, "base64").length, s.cloth_vertices * 12);
+  }
+  // PoseRoom's fine print names the one pair the solver refuses, and no preset is a refused pose.
+  assert.deepEqual(refused, ["135-135"], "update the refused poses in PoseRoom's fine print and presets");
+  const room = await readFile(new URL("../components/doll/PoseRoom.tsx", import.meta.url), "utf8");
+  assert.match(room, /With both arms at 135° the\s+solver does not converge/);
+  for (const [, l, r] of room.matchAll(/\["[^"]+", (\d+), (\d+)\]/g)) assert.ok(!refused.includes(`${l}-${r}`), `preset ${l}-${r} is refused`);
+  // The stand-in for the opening pose is the opening's own cloth.
+  const opening = JSON.parse(await readFile(new URL(`exhibits/pose/sewn/${base}-${base}.json`, site), "utf8"));
+  assert.equal(opening.cloth_sha256, head.cloth_sha256);
 });
