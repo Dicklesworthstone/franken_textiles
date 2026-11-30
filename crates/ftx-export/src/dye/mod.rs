@@ -437,8 +437,8 @@ pub fn verify_and_export_dye_program_with_receipt(
     };
     let thermal_rep = lifted_physical_verify::verify_thermal_dwell(&thermal_spec)
         .map_err(lifted_physical_verify::physical_verify_error_to_refusal)?;
-    let min_dwell = thermal_rep.min_dwell_observed_s;
-    let max_dwell = thermal_rep.max_dwell_observed_s;
+    let mut min_dwell = thermal_rep.min_dwell_observed_s;
+    let mut max_dwell = thermal_rep.max_dwell_observed_s;
 
     // 5. Regime II hardware sensor gate & Regime III P-trimmed dancer-arm accumulator ODE verification
     if !machine.has_optical_fiducial_sensor
@@ -477,6 +477,8 @@ pub fn verify_and_export_dye_program_with_receipt(
             .repair("adjust initial_buffer_preload_m within the safe accumulator fill fraction"));
         }
         let mut v_dye = 0.5 * (machine.min_line_speed_m_s + machine.max_line_speed_m_s);
+        let mut min_v_dye = v_dye;
+        let mut max_v_dye = v_dye;
         let mut min_buf = buf;
         let mut max_buf = buf;
         let mut total_intake_m = 0.0_f64;
@@ -513,6 +515,8 @@ pub fn verify_and_export_dye_program_with_receipt(
                 let max_dv = machine.max_line_accel_m_s2 * dt;
                 v_dye += (v_cmd - v_dye).clamp(-max_dv, max_dv);
                 v_dye = v_dye.clamp(machine.min_line_speed_m_s, machine.max_line_speed_m_s);
+                min_v_dye = min_v_dye.min(v_dye);
+                max_v_dye = max_v_dye.max(v_dye);
                 buf += (v_dye - ev.yarn_intake_speed_m_s) * dt;
                 min_buf = min_buf.min(buf);
                 max_buf = max_buf.max(buf);
@@ -538,6 +542,17 @@ pub fn verify_and_export_dye_program_with_receipt(
                 ),
             )
             .repair("plan the dye program against the full matching KnitDoc/Knitout yarn length before inline export"));
+        }
+        min_dwell = min_dwell.min(machine.oven_length_m / max_v_dye);
+        max_dwell = max_dwell.max(machine.oven_length_m / min_v_dye);
+        if min_dwell + 1e-9 < req_fix_dwell || max_dwell > machine.scorch_max_dwell_s + 1e-9 {
+            return Err(Refusal::new(
+                RefusalCode::MaterialProcessHazard,
+                format!(
+                    "Regime III inline dancer speed range [{min_v_dye:.4}, {max_v_dye:.4}] m/s yields oven dwell [{min_dwell:.2}, {max_dwell:.2}] s outside [{req_fix_dwell:.2}, {:.2}] s",
+                    machine.scorch_max_dwell_s
+                ),
+            ));
         }
         Some([min_buf, max_buf])
     } else {
@@ -1496,6 +1511,17 @@ mod tests {
         assert!(!bundle.cert.physical_dyeing_validated);
         assert!(bundle.controller_gcode.contains("G1 E"));
         assert!(bundle.schedule_csv.contains("dose_cyan"));
+        // During the 2.0 s reversal pause the dancer controller slows v_dye below the static
+        // 0.08 m/s segment speed (dwell 7.5 s), so the hazard report must expose that higher dwell.
+        let static_dwell = machine.oven_length_m / 0.08;
+        assert!(
+            bundle.cert.hazard_report.max_oven_dwell_s > static_dwell + 1.0,
+            "Regime III reversal pause dwell excursion must be reported (got {:.2} s vs static {:.2} s)",
+            bundle.cert.hazard_report.max_oven_dwell_s,
+            static_dwell
+        );
+        assert!(bundle.cert.hazard_report.max_oven_dwell_s <= machine.scorch_max_dwell_s + 1e-9);
+        assert!(bundle.cert.hazard_report.min_oven_dwell_s >= 4.5 - 1e-9);
         bundle.cert.verify_integrity().unwrap();
 
         // Tampering with cert fails verify_integrity
