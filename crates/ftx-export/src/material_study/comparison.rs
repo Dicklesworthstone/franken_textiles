@@ -29,7 +29,7 @@ mod wet_film;
 pub enum Basis {
     /// Explicitly compare nominal computed results, without a propagated uncertainty claim.
     Nominal,
-    /// Require complete source-reported endpoints for assembly mass, steady heat, vapor or body water.
+    /// Require complete source-reported endpoints for stock or assembly mass, heat, vapor or body water.
     /// Geometry, inventory, boundaries, initial liquid, supply and the sampled path stay fixed.
     ReportedBounds,
 }
@@ -315,6 +315,35 @@ pub enum Metric {
     TransientCoverageFinalMinTemperatureC,
     /// Highest covered/exposed cloth-cell temperature (C) at the final accepted mechanical sample.
     TransientCoverageFinalMaxTemperatureC,
+}
+
+// Scale the source-qualified dry-plus-retained-liquid density on exactly the gross areas in
+// the finished marker. Reuse the roll producer's nominal purchase width even when its cutting
+// layout used the conservative width. An unused finite-stock item contributes no inventory.
+fn stock_mass_bounds(
+    roll: Option<&crate::cutting::CutPlan>,
+    finite: Option<&crate::cutting::stock::Plan>,
+) -> Option<[f64; 2]> {
+    let rolls = roll
+        .into_iter()
+        .flat_map(|plan| &plan.rolls)
+        .map(|marker| (&marker.material, marker.stock_area_m2));
+    let used = finite
+        .into_iter()
+        .flat_map(|plan| plan.markers())
+        .filter(|marker| !marker.placements.is_empty())
+        .map(|marker| (&marker.material, marker.gross_area_m2));
+    let mut total = [0.0; 2];
+    for (material, area) in rolls.chain(used) {
+        let (_, bounds) = material
+            .material()
+            .sheet_areal_mass(material.allows_estimates())
+            .ok()?;
+        let [low, high] = bounds?;
+        total[0] += low * area;
+        total[1] += high * area;
+    }
+    total.iter().all(|v| v.is_finite()).then_some(total)
 }
 
 impl Metric {
@@ -926,6 +955,9 @@ impl Metric {
         matches!(
             self,
             Self::AssemblyMassKg
+                | Self::StockMassKg
+                | Self::UsedStockMassKg
+                | Self::CuttingJobStockMassKg
                 | Self::IndependentSurfacePowerW
                 | Self::BodyCoveragePowerW
                 | Self::VaporPotentialHeatFlowW
@@ -953,6 +985,12 @@ impl Metric {
     ) -> Option<[f64; 2]> {
         match self {
             Self::AssemblyMassKg => row.assembly_mass.value()?.assembly_mass.reported_bounds_kg,
+            Self::StockMassKg => stock_mass_bounds(Some(row.cutting.value()?), None),
+            Self::UsedStockMassKg => stock_mass_bounds(None, Some(row.finite_stock.value()?)),
+            Self::CuttingJobStockMassKg => {
+                let job = row.cutting_job.value()?;
+                stock_mass_bounds(job.roll.as_ref(), job.finite_stock.as_ref())
+            }
             Self::IndependentSurfacePowerW | Self::BodyCoveragePowerW => {
                 heat.get(&self.consumer()).copied()
             }
@@ -1210,7 +1248,7 @@ impl Policy {
         }
         if self.bounded_metrics().iter().any(|m| !m.supports_bounds()) {
             return Err(invalid(
-                "reported_bounds comparison supports assembly_mass_kg, constant steady heat, vapor potential and final finite-water metrics only; other computed objectives and constraints have no propagated reported bounds",
+                "reported_bounds comparison supports stock and assembly mass, constant steady heat, vapor potential and final finite-water metrics only; other computed objectives and constraints have no propagated reported bounds",
             ));
         }
         let unique: BTreeSet<_> = self.required_consumers.iter().collect();
@@ -3129,6 +3167,7 @@ fn shared_operator_execution_matches(
     if !pooled {
         return policy.model == "exclusive_setup_handling_autonomous_feed/1"
             && policy.eligible_cells.is_none()
+            && policy.attendance_by_cell.is_none()
             && policy.additional_operators.is_empty()
             && operator.operators.is_empty()
             && [&operator.baseline, &operator.selected]
@@ -3152,31 +3191,66 @@ fn shared_operator_execution_matches(
             .iter()
             .map(String::as_str)
             .eq(names.iter().copied())
-        && [&operator.baseline, &operator.selected]
-            .iter()
-            .all(|timeline| {
-                timeline
-                    .operator_usage
-                    .iter()
-                    .map(|usage| usage.operator.as_str())
-                    .eq(names.iter().copied())
-                    && timeline
-                        .steps
+        && [
+            (&operator.baseline, &report.baseline),
+            (&operator.selected, &report.selected),
+        ]
+        .into_iter()
+        .all(|(timeline, assignment)| {
+            timeline
+                .operator_usage
+                .iter()
+                .map(|usage| usage.operator.as_str())
+                .eq(names.iter().copied())
+                && timeline.steps.iter().all(|step| {
+                    let Some(name) = step.operator.as_deref() else {
+                        return false;
+                    };
+                    let (eligible, skills) = if name == policy.operator {
+                        (
+                            policy.eligible_cells.as_ref().map_or_else(
+                                || policy.cells.contains_key(&step.cell),
+                                |cells| cells.contains(&step.cell),
+                            ),
+                            policy.attendance_by_cell.as_ref(),
+                        )
+                    } else if let Some(person) = policy
+                        .additional_operators
                         .iter()
-                        .all(|step| match step.operator.as_deref() {
-                            Some(name) if name == policy.operator => {
-                                policy.eligible_cells.as_ref().map_or_else(
-                                    || policy.cells.contains_key(&step.cell),
-                                    |cells| cells.contains(&step.cell),
-                                )
-                            }
-                            Some(name) => policy.additional_operators.iter().any(|person| {
-                                person.operator == name
-                                    && person.eligible_cells.contains(&step.cell)
-                            }),
-                            None => false,
-                        })
-            })
+                        .find(|p| p.operator == name)
+                    {
+                        (
+                            person.eligible_cells.contains(&step.cell),
+                            person.attendance_by_cell.as_ref(),
+                        )
+                    } else {
+                        return false;
+                    };
+                    if !eligible || skills.is_none() {
+                        return eligible;
+                    }
+                    let operation = match &step.operation {
+                        None => None,
+                        Some(scoped) => {
+                            let Some(op) = assignment
+                                .cells
+                                .iter()
+                                .find(|cell| cell.cell == step.cell)
+                                .and_then(|cell| cell.schedule.as_ref())
+                                .and_then(|schedule| {
+                                    schedule.operations.iter().find(|op| &op.id == scoped)
+                                })
+                            else {
+                                return false;
+                            };
+                            Some(op.operation_id.as_str())
+                        }
+                    };
+                    crate::sewing::production::parallel::operator::admits_attendance(
+                        skills, &step.cell, operation,
+                    )
+                })
+        })
 }
 
 fn scheduled_sewing_feed(row: &Alternative) -> Option<f64> {
@@ -4747,6 +4821,21 @@ fn admit_motion<'a>(descriptor: &Value, simulation: &'a Value) -> Result<&'a Val
         return Err(invalid(
             "motion comparison needs the final requested endpoint, without extra samples",
         ));
+    }
+    // Detailed solver receipts repeat the final cloth and collider identities. Bind both to
+    // the endpoint whose coordinates and connectivity were verified above. Compact callbacks
+    // that report only the checked endpoint retain their existing representation.
+    if motion.get("final_positions_sha256").is_some()
+        || motion.get("final_body_collision_sha256").is_some()
+    {
+        let last = endpoints.last().expect("nonempty requested frames");
+        if motion["final_positions_sha256"] != last["positions_sha256"]
+            || motion["final_body_collision_sha256"] != last["body_collision_sha256"]
+        {
+            return Err(invalid(
+                "motion comparison requires both final geometry identities to match the last checked endpoint",
+            ));
+        }
     }
     admit_pose_sampling(request, motion, frames, samples)?;
     admit_air_velocity(descriptor, motion, frames, samples, endpoints)?;
@@ -6390,6 +6479,12 @@ mod sewing_feed_tests {
                     "transfers":[{"from":"cell-a","to":"cell-b","milliseconds":0},
                         {"from":"cell-b","to":"cell-a","milliseconds":0}]
                 }]);
+                for cell in ["cell-a", "cell-b"] {
+                    people["attendance_by_cell"][cell] =
+                        json!({"operations":["join"],"final_unload":false});
+                    people["additional_operators"][0]["attendance_by_cell"][cell] =
+                        json!({"operations":["reinforce"],"final_unload":true});
+                }
             }
             let request: Request = serde_json::from_value(json!({
                 "schema":"ftx-material-study/1","sewing":options,
@@ -6405,7 +6500,7 @@ mod sewing_feed_tests {
                 .scheduled_feed_milliseconds()
                 .unwrap();
             assert_eq!(scheduled_sewing_feed(&original), Some(expected as f64));
-            for change in 0..15 {
+            for change in 0..if pooled { 16 } else { 15 } {
                 let mut row = original.clone();
                 let Outcome::Available { result: plan } = &mut row.sewing else {
                     unreachable!()
@@ -6465,6 +6560,15 @@ mod sewing_feed_tests {
                     14 => {
                         report.shared_operator.as_mut().unwrap().operator =
                             "unqualified-person".into();
+                    }
+                    15 => {
+                        let step = &mut report.shared_operator.as_mut().unwrap().selected.steps[0];
+                        step.operator =
+                            Some(if step.operator.as_deref() == Some("synthetic-worker") {
+                                "synthetic-second-worker".into()
+                            } else {
+                                "synthetic-worker".into()
+                            });
                     }
                     _ => unreachable!(),
                 }

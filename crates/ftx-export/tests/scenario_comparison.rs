@@ -524,6 +524,52 @@ fn motion_objective_is_not_static_strain_and_can_qualify_manufacturing_frontiers
 }
 
 #[test]
+fn material_frontier_requires_consistent_final_motion_geometry_receipts() {
+    let mut request = motion_request();
+    request.comparison.as_mut().unwrap().allow_mixed_protocols = true;
+    for fault in ["none", "cloth", "body", "missing_cloth", "missing_body"] {
+        let report = run_motion(&request, |key, pattern| {
+            let mut result = synthetic_motion(pattern, if key == "a" { 1. } else { 8. });
+            let motion = &mut result["motion"]["result"];
+            let final_endpoint = motion["keyframes"].as_array().unwrap().last().unwrap();
+            let cloth = final_endpoint["positions_sha256"].clone();
+            let body = final_endpoint["body_collision_sha256"].clone();
+            motion["final_positions_sha256"] = cloth;
+            motion["final_body_collision_sha256"] = body;
+            if key == "a" {
+                match fault {
+                    "cloth" => motion["final_positions_sha256"] = json!("0".repeat(64)),
+                    "body" => motion["final_body_collision_sha256"] = json!("0".repeat(64)),
+                    "missing_cloth" => {
+                        motion
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("final_positions_sha256");
+                    }
+                    "missing_body" => {
+                        motion
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("final_body_collision_sha256");
+                    }
+                    _ => {}
+                }
+            }
+            Ok(result)
+        });
+        assert_eq!(
+            report["comparison"]["frontier"],
+            if fault == "none" {
+                json!(["a"])
+            } else {
+                json!(["b"])
+            },
+            "{fault}"
+        );
+    }
+}
+
+#[test]
 fn partial_stale_and_unchecked_motion_cannot_win_even_with_protocol_override() {
     let mut r = motion_request();
     r.comparison.as_mut().unwrap().allow_mixed_protocols = true;

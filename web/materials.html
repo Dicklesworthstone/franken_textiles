@@ -312,7 +312,7 @@ This dedicated control uses the request's <code>allow_estimates</code> value to 
 Review candidate coefficients, held-out residuals, local sensitivity, mesh changes and any rejection reasons below.
 Only an accepted result publishes a frozen selection for section 2. These planar ideal-grip calculations do not identify
 wrinkling, grip slip, bending, rate dependence or hysteresis.</p>
-<label>Inverse cylindrical-holder request JSON (<code>ftx-cylinder-calibration/1</code>, <code>/2</code>, <code>/3</code> or <code>/4</code>) <input id="cylinderFitRequest" type="file" accept=".json,application/json"></label>
+<label>Inverse cylindrical-holder request JSON (<code>ftx-cylinder-calibration/1</code>, <code>/2</code>, <code>/3</code>, <code>/4</code> or <code>/5</code>) <input id="cylinderFitRequest" type="file" accept=".json,application/json"></label>
 <button id="cylinderFit" data-command="cylinderFit" disabled>Identify a candidate from cylindrical-holder cycles</button>
 <p class="note">Identify caller-selected canonical orthotropic membrane and isotropic hinge-bending parameters against the
 3D cylindrical-holder shell model with isometric polygon chord radius, pretension offset, tare subtraction and held-out
@@ -329,6 +329,9 @@ Version <code>/4</code> identifies selected directional <code>membrane_yield_*</
 <code>membrane_hardening_*</code> coefficients while preserving the complete qualified Maxwell recovery law.
 Every selected coefficient must already have a qualified source observation; unselected properties stay fixed.
 Accepted plastic fits carry a checked strain domain into ordinary frozen-material replay.
+Version <code>/5</code> jointly identifies at least one selected yield or hardening coefficient and at least one
+exact-branch Maxwell ratio or recovery time from the same cyclic acquisitions. Both families share one source receipt
+and checked FIT-only strain domain. The elastic tensor, qualified network and all unselected observations stay fixed.
 Review separate permanent-stretch and Maxwell losses alongside the held-out and refinement checks.
 Uses the request's <code>allow_estimates</code> flag to admit fitted outputs (default false);
 never promotes pressure-specific <code>reported_thickness</code> to unloaded contact <code>thickness</code> or fabricates
@@ -1121,10 +1124,10 @@ This goal requires an available qualified multi-cell schedule and uses nominal v
 <p class="note">Costs use each declared market's currency. A complete selected order can be feasible without being proved least-cost.
 Cutting-path time excludes loading and inspection; sewing totals retain the scope and quantity declared by their source request.</p>
 <label>Compare using <select id="guidedBasis"><option value="nominal">Reported central values</option>
-<option value="reported_bounds">Complete reported ranges (garment mass and steady sheet heat)</option></select></label>
+<option value="reported_bounds">Complete reported ranges (mass, steady heat, vapor and finite body water)</option></select></label>
 <label><input id="guidedStudyMixed" type="checkbox"> Allow comparisons across different source protocols, including contact loads from different meshes</label>
 <label>Apply limits using <select id="guidedLimitBasis"><option value="inherit">The same basis as the objectives</option>
-<option value="nominal">Nominal computed values</option><option value="reported_bounds">Complete reported ranges (garment mass and steady sheet heat)</option></select></label>
+<option value="nominal">Nominal computed values</option><option value="reported_bounds">Complete reported ranges (mass, steady heat, vapor and finite body water)</option></select></label>
 <p class="note">Multiple goals retain tradeoffs without a hidden combined score. Complete reported ranges need bounds for every
 mass contribution or every admitted constant thermal observation; overlapping ranges remain unresolved.
 Different measurement protocols may remain incomparable. Use explicitly nominal time or price limits alongside a reported-range
@@ -1277,13 +1280,15 @@ not stock waste, a simulated subset or a weighed finished garment. Mass and ever
 <p class="note">Add an optional <code>comparison</code> to the study request with explicit <code>basis: "nominal"</code>,
 <code>objectives</code>, inclusive <code>constraints</code> and <code>required_consumers</code>. The shared Rust engine reports
 the computed Pareto alternatives, exclusions and protocol-incomparable pairs separately from scalar screening.
-Use <code>basis: "reported_bounds"</code> for <code>assembly_mass_kg</code>, constant steady-heat objectives,
+Use <code>basis: "reported_bounds"</code> for stock or assembly mass, constant steady-heat objectives,
 vapor-potential objectives or final cumulative finite-water outcomes.
 Steady <code>independent_surface_power_w</code> and <code>body_coverage_power_w</code> ranges require complete positive
 endpoints for the selected constant resistance, or both thickness and conductivity. Geometry, reservoirs, films and fixed interfaces
 stay fixed. Nonlinear conductivity, exterior exchange, bridges and consumed thickness-dependent gas gaps leave their nominal result
 visible but cannot supply a bounded decision. Coverage includes explicitly declared bare-film paths, and reversed heat flow remains negative.
-Mass ranges retain fixed authored geometry and inventory. Vapor ranges propagate complete source-reported Ret endpoints
+Stock-mass ranges use each selected roll marker’s gross purchase area or each used finite item’s whole polygon.
+<code>cutting_job_stock_mass_kg</code> adds both routes. The ranges propagate complete areal-density bounds
+at the selected layout and inventory. Assembly mass uses the retained pieces and declared extras. Vapor ranges propagate complete source-reported Ret endpoints
 with fixed geometry, boundary pressures, films, interfaces, latent heat and motion sampling. Finite-water ranges also hold
 the declared initial liquid and supply fixed. Limits must contain the
 whole range, and overlapping or touching ranges remain unresolved. Missing bounds exclude an alternative while its

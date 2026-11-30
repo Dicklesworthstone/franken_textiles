@@ -1086,6 +1086,103 @@ fn reported_mass_study() -> Request {
 }
 
 #[test]
+fn bounded_stock_mass_uses_each_placed_rolls_gross_area() {
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let mut r = reported_mass_study();
+    r.cutting = request().cutting;
+    r.cutting.as_mut().unwrap().copies = 2;
+    r.cutting.as_mut().unwrap().maximum_marker_length_m = Some(0.15);
+    r.comparison = Some(
+        serde_json::from_value(json!({
+            "basis":"reported_bounds",
+            "objectives":[{"metric":"stock_mass_kg","direction":"minimize"}]
+        }))
+        .unwrap(),
+    );
+    let report = evaluate(&r, &pattern);
+    let markers = row(&report, "light")["cutting"]["result"]["rolls"]
+        .as_array()
+        .unwrap();
+    assert!(markers.len() > 1);
+    let area: f64 = markers
+        .iter()
+        .map(|m| m["stock_area_m2"].as_f64().unwrap())
+        .sum();
+    let candidate = row(&report["comparison"], "light");
+    assert_eq!(candidate["eligible"], true);
+    let bounds = &candidate["readings"]["stock_mass_kg"]["reported_bounds"];
+    for (i, rho) in [0.08, 0.12].iter().enumerate() {
+        assert!((bounds[i].as_f64().unwrap() - rho * area).abs() < 1e-13);
+    }
+    assert_eq!(
+        report["comparison"]["frontier"],
+        json!(["light", "overlap"])
+    );
+    let missing = row(&report["comparison"], "unbounded");
+    assert_eq!(missing["eligible"], false);
+    assert!(missing["readings"]["stock_mass_kg"]["value"].is_number());
+}
+
+#[test]
+fn bounded_finite_stock_mass_ignores_unused_inventory() {
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let mut raw = serde_json::to_value(finite_inventory_study()).unwrap();
+    raw["variants"][0]["changes"]["default"]["record"]["properties"]["areal_density"]["bounds"] =
+        json!([0.45, 0.55]);
+    raw["finite_stock"]["stocks"][0]["material"] = raw["variants"][0]["changes"]["default"].clone();
+    raw["comparison"] = json!({"basis":"reported_bounds","objectives":[
+        {"metric":"used_stock_mass_kg","direction":"minimize"}]});
+    let report = evaluate(&serde_json::from_value(raw).unwrap(), &pattern);
+    let candidate = row(&report["comparison"], "hide");
+    assert_eq!(candidate["eligible"], true);
+    let bounds = &candidate["readings"]["used_stock_mass_kg"]["reported_bounds"];
+    for (i, rho) in [0.45, 0.55].iter().enumerate() {
+        assert!((bounds[i].as_f64().unwrap() - 0.08 * 0.26 * rho).abs() < 1e-13);
+    }
+    let remnant = row(&report["comparison"], "remnant");
+    assert_eq!(remnant["eligible"], false);
+    assert!(remnant["readings"]["used_stock_mass_kg"]["value"].is_number());
+}
+
+#[test]
+fn bounded_mixed_stock_mass_requires_source_ranges_on_both_routes() {
+    let mut source: Value =
+        serde_json::from_str(include_str!("../../../examples/mixed-cutting/pattern.json")).unwrap();
+    let mut r: Value =
+        serde_json::from_str(include_str!("../../../examples/mixed-cutting/study.json")).unwrap();
+    source["fabric"]["material"]["record"]["properties"]["areal_density"]["bounds"] =
+        json!([0.4, 0.6]);
+    r["cutting_job"]["finite_stock"]["stocks"][0]["material"] =
+        source["fabric"]["material"].clone();
+    r["comparison"] = json!({"basis":"reported_bounds","objectives":[
+        {"metric":"cutting_job_stock_mass_kg","direction":"minimize"}]});
+    let request: Request = serde_json::from_value(r.clone()).unwrap();
+    let missing = evaluate(&request, &Pattern::new(source.clone()));
+    let candidate = &missing["comparison"]["alternatives"][0];
+    assert_eq!(candidate["eligible"], false);
+    assert!(candidate["readings"]["cutting_job_stock_mass_kg"]["value"].is_number());
+    source["pieces"][1]["fabric"]["material"]["record"]["properties"]["areal_density"]["bounds"] =
+        json!([0.15, 0.25]);
+    let pattern = Pattern::new(source);
+    let report = evaluate(&request, &pattern);
+    let candidate = &report["comparison"]["alternatives"][0];
+    assert_eq!(candidate["eligible"], true);
+    let bounds = &candidate["readings"]["cutting_job_stock_mass_kg"]["reported_bounds"];
+    // The 100 mm square hide includes its defect, and the lining uses the 100 x 29 mm roll marker.
+    for (i, expected) in [0.01 * 0.4 + 0.0029 * 0.15, 0.01 * 0.6 + 0.0029 * 0.25]
+        .iter()
+        .enumerate()
+    {
+        assert!((bounds[i].as_f64().unwrap() - expected).abs() < 1e-13);
+    }
+    r["comparison"]["constraints"] =
+        json!([{"metric":"cutting_job_stock_mass_kg","maximum":0.006}]);
+    let rejected = evaluate(&serde_json::from_value(r).unwrap(), &pattern);
+    assert_eq!(rejected["comparison"]["frontier"], json!([]));
+    assert_eq!(rejected["alternatives"], report["alternatives"]);
+}
+
+#[test]
 fn reported_mass_constraints_admit_the_whole_range_instead_of_only_nominal_mass() {
     use ftx_export::material_study::comparison::Basis;
     let p = Pattern::from_json(PATTERN).unwrap();
@@ -1444,7 +1541,7 @@ fn reported_mass_policy_refuses_unsupported_objectives_and_constraints_before_ev
     use ftx_export::material_study::comparison::Metric;
     let p = Pattern::from_json(PATTERN).unwrap();
     let mut r = reported_mass_study();
-    r.comparison.as_mut().unwrap().objectives[0].metric = Metric::StockMassKg;
+    r.comparison.as_mut().unwrap().objectives[0].metric = Metric::StockAreaM2;
     let rejected = r
         .evaluate_with(&p, &json!({}), |_, _| -> Result<Value, ftx_core::Refusal> {
             panic!("unsupported interval policy must refuse before any scenario evaluation")

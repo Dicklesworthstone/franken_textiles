@@ -1653,6 +1653,21 @@ the native/portable `strip_experiment_workflow` exercise analytic ramp/hold reco
 memory replay, rollback and held-out rejection. `/1` remains the existing elastic contract; plastic
 identification and empirical Fabric-101 qualification remain outside this extension.
 
+The explicit parallel-network schemas retain that same solver and all numerical acceptance gates.
+`/3` fits named Maxwell coefficients with fixed plasticity; `/4` fits selected directional
+yield/hardening with fixed Maxwell recovery. `/5` jointly fits two to five existing coefficients,
+requiring at least one from each family. Equilibrium elasticity, unselected observations, original
+strain/accumulation limits and the independently qualified parallel network remain fixed.
+Every trial recompiles the complete material so both histories share one lock. Accepted `/5`
+quantities become estimates under one joint source receipt and equal FIT-only domains; the
+ordinary material resolver rejects missing, altered or inconsistent receipt metadata.
+Later `/3` or `/4` refits preserve the other family's receipt and intersect the inherited support.
+The browser retains the explicit model version, mixed branch identities and separate dissipation.
+`joint_cylinder` regressions cover analytic cyclic acquisitions, both families' reaction influence,
+four-parameter recovery, CHECK isolation, unexcited plasticity, source admission and subsequent
+single-family refits; their execution is separate evidence. Empirical specimen/garment validation,
+missing laws, damage and inside-clamp mechanics remain outside these schemas.
+
 **Material-frame strain consumer** (`study::strain`, `ftx-ds2`). Optional scenario `material_strain`
 requests raw `[E11, E22, 2E12]` on explicitly selected retained instances or the whole retained garment.
 The ordinary production membrane gradients and welded triangle ownership define material axes;

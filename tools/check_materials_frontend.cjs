@@ -25777,6 +25777,68 @@ test('plastic cylinder identification preserves fixed recovery scope and exact a
   assert.match(visibleText(s),/Held-out plastic cycle exceeds/);assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
 });
 
+test('joint cylinder identification retains both parameter families and refuses stale model receipts', async () => {
+  const source=' {\r\n"schema":"ftx-cylinder-calibration/5","allow_estimates":true,'+
+    '"targets":[{"parameter":"membrane_yield_warp","bounds":[9,15]},'+
+    '{"parameter":"maxwell_relaxation_time","branch_id":"recovery <literal>","bounds":[0.05,0.3]}]}\r\n';
+  const report=(accepted=true)=>{
+    const r=calibrationReport('nonlinear',true),quality=r.calibration.fit;
+    r.calibration={schema:'ftx-cylinder-calibration-report/5',accepted,input_sha256:'f'.repeat(64),
+      input:{...JSON.parse(source),policy:{max_forward_solves:500,max_mesh_scaled:0.25,max_time_scaled:0.1}},
+      parameters:[12,0.15],parameter_descriptors:[{key:'membrane_yield_warp',unit:'N/m',bounds:[9,15]},
+        {key:'maxwell_relaxation_time',branch_id:'recovery <literal>',unit:'s',bounds:[0.05,0.3]}],
+      fitted_green_strain_range:[[0,0.05],[-0.01,0.01],[-0.01,0.01]],
+      fit:quality,check:quality,starts:[{converged:true}],excitation_pivot:0.028,forward_solves:72,
+      mesh_change_peak_scaled:0.02,domain_replay_verified:accepted,
+      temporal_refinement:{subdivision_factor:2,max_step_s:0.02,refined_max_step_s:0.01,peak_scaled:0.03,accepted:true},
+      predictions:[{experiment:'reload <literal>',observation:'hold',partition:'check',waypoint_index:3,
+        state:{stored_membrane_energy_j:2,maxwell_dissipation_j:0.3,membrane_plastic_dissipation_j:0.125}}],
+      reasons:accepted?[]:['Joint permanent-set and recovery observations are not independently excited.']};
+    r.simulation_ready=false;
+    if(!accepted)Object.assign(r,{selection:null,selection_json:null,material:null});
+    return r;
+  };
+  for(const accepted of [false,true]) {
+    const r=report(accepted),raw=' '+JSON.stringify(r)+'\n',calls=[];
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:(...args)=>{calls.push(args);return raw;}}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'result',result.message);assert.deepEqual(calls,[[source,true]]);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-input.json').text,source);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-report.json').text,raw);
+    assert.equal(result.files.some(f=>f.name==='cylinder-calibrated-selection.json'),accepted);
+  }
+  for(const version of [1,2,3,4]) {
+    const r=report();r.calibration.schema='ftx-cylinder-calibration-report/'+version;
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:()=>JSON.stringify(r)}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'error');assert.match(result.message,/does not match the requested model/);
+    assert.equal(w.sent.some(m=>m.type==='result'),false);
+  }
+  const p=await pageModule();await p.load();p.select('cylinderFitRequest',source);p.e.cylinderFitRequest.handlers.change();
+  await p.e.cylinderFit.onclick();assert.equal(p.current().messages.at(-1).stripRequest,source);
+  const r=report(),raw=JSON.stringify(r);
+  p.emit(r,[{name:'cylinder-calibration-report.json',text:raw,mime:'application/json'},
+    {name:'cylinder-calibrated-selection.json',text:r.selection_json,mime:'application/json'}]);
+  const s=section(p,'Cylindrical-holder identification');
+  assert.match(visibleText(s),/Selected permanent-set and Maxwell recovery coefficients are jointly identified/);
+  assert.match(visibleText(s),/Both families share one source receipt and the same FIT-only support/);
+  assert.match(visibleText(s),/Plastic and Maxwell dissipation remain separate/);
+  assert.doesNotMatch(visibleText(s),/recovery law remains fixed/);
+  const params=descendants(s).find(n=>n.tag==='table'&&n.children[0].textContent==='Jointly identified permanent stretch and Maxwell recovery');
+  assert.deepEqual(plain(params.children[2].children.map(n=>n.textContent)),['membrane_yield_warp','Not applicable','N/m','9','12','15']);
+  assert.deepEqual(plain(params.children[3].children.map(n=>n.textContent)),['maxwell_relaxation_time','recovery <literal>','s','0.05','0.15','0.3']);
+  const summary=JSON.parse(s.children[1].textContent);
+  assert.equal(summary.permanent_stretch_law,'Jointly identified selected yield and hardening');
+  assert.equal(summary.recovery_law,'Jointly identified selected Maxwell coefficients');
+  assert.equal(p.e.selection.value,r.selection_json);assert.equal(p.e.assign.disabled,false);
+  const download=descendants(s).find(n=>n.download==='cylinder-calibration-report.json');
+  assert.equal(await p.blobs.get(download.href).text(),raw);
+  p.e.cylinderFitRequest.handlers.change();assert.equal(s.hidden,true);assert.equal(p.e.assign.disabled,true);
+  await p.e.cylinderFit.onclick();p.emit(report(false));
+  assert.match(visibleText(s),/not independently excited/);
+  assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
+});
+
 test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views surface microclimate_convection without altering defaults', async () => {
   const p = await pageModule();
 
