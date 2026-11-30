@@ -15,17 +15,22 @@ and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw 
 active handoff. These geometric offset shells do not establish cloth clearance, knitting
 qualification, or wearer fit.
 
-**Replayable dye artifacts & browser KnitDoc / Regime II/III optimization.** `knit::dye_optimize_json` accepts
-optional `pattern_json` (`ftx-knit/1` document mapped through the shared `ftx-drape::dye::knit_doc_to_stitch_map`
-authority up to the 40x40 browser grid budget, enforcing `wearer_age_class` equality and single-run Regime III
-constraints), optional `yarn_run_id`, optional `drape_receipt_json` (sealed `ftx-drape-uncertainty/1` receipt or
-drape report verified against the pattern's SHA-256 to couple stretch and pore grin-through), optional
-`machine_json` (1..=4 primaries, replacing preset without fallback), and optional `knitout_text` + `knit_machine`
-(synthesizing the Regime III inline dancer-arm intake timeline via the shared native parser and VM). Section 5
-can hand its exact draped `pattern.knit.json` and sealed `knit_drape_receipt.json` into Section 6, and Section 6
-emits `fit_claimed: false` alongside `hardware_execution_authorized: false` and `physical_dyeing_validated: false`
-with one-click lossless handoff of exact Rust `program_json` and `uncertainty_receipt_json` (plus any custom machine
-JSON) into Section 7 verification. `knit::dye_export_json` verifies saved programs through the native
+**Replayable dye artifacts & browser KnitDoc / motif image / Regime II/III optimization.** `knit::dye_optimize_json` accepts
+optional `target_image_base64` (standard base64 of a local PNG, JPEG, or WebP motif up to 2 MiB decoded / 1M pixels,
+decoded deterministically via `ftx_trace::raster::load_target_raster_with_limit` with straight sRGB and preserved
+PNG/WebP `alpha_weight`, mutually exclusive with inline `width`/`height`/`srgb_u8`), optional `pattern_json`
+(`ftx-knit/1` document mapped through the shared `ftx-drape::dye::knit_doc_to_stitch_map` authority up to the 40x40
+browser grid budget, enforcing `wearer_age_class` equality and single-run Regime III constraints), optional
+`yarn_run_id`, optional `drape_receipt_json` (sealed `ftx-drape-uncertainty/1` receipt or drape report verified against
+the pattern's SHA-256 to couple stretch and pore grin-through), optional `machine_json` (1..=4 primaries, replacing
+preset without fallback), and optional `knitout_text` + `knit_machine` (synthesizing the Regime III inline dancer-arm
+intake timeline via the shared native parser and VM). Responses also report the resolved `is_circular` stitch-map
+topology and, when `target_image_base64` is supplied, `target_image_sha256`, `target_image_dimensions`, and bounded
+`target_preview_grid`/`target_preview_srgb`. Section 5 can hand its exact draped `pattern.knit.json` and sealed
+`knit_drape_receipt.json` into Section 6 (switching Section 6's knitting mode to `auto` so flatbed panels are never
+silently forced into circular mode), and Section 6 emits `fit_claimed: false` alongside
+`hardware_execution_authorized: false` and `physical_dyeing_validated: false` with one-click lossless handoff of exact
+Rust `program_json` and `uncertainty_receipt_json` (plus any custom machine JSON) into Section 7 verification. `knit::dye_export_json` verifies saved programs through the native
 dye exporter, including source/machine/qualification/receipt binding, wearer gates, hazards and
 independent CSV/G-code read-back. A supplied qualification requires an independently selected
 material identity. `knit::dye_swatch_json` exposes the same capped Exp-4 calibration kit as the CLI;

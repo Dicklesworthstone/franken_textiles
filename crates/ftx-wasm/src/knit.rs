@@ -28,10 +28,13 @@ use ftx_pattern::knit::{
     compile_knit_doc, draft_connected_neckline_panel, draft_seamed_pullover,
     draft_short_row_neckline_panel,
 };
+use ftx_trace::raster::load_target_raster_with_limit;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TARGET_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TARGET_IMAGE_PIXELS: usize = 1_048_576;
 const MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PULLOVER_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PULLOVER_RESPONSE_BYTES: usize = 96 * 1024 * 1024;
@@ -168,11 +171,20 @@ pub struct DyeOptimizeRequest {
     /// seal/digest mismatch).
     #[serde(default)]
     pub drape_receipt_json: Option<String>,
-    /// Target raster width (`1..=64` in interactive browser mode).
+    /// Optional base64-encoded PNG, JPEG, or WebP motif file (up to 2 MiB decoded / 1M pixels),
+    /// decoded deterministically via `ftx_trace::raster::load_target_raster_with_limit` preserving
+    /// straight sRGB and PNG/WebP transparency (`alpha_weight`). Mutually exclusive with inline
+    /// `width`/`height`/`srgb_u8`/`alpha_weight`.
+    #[serde(default)]
+    pub target_image_base64: Option<String>,
+    /// Target raster width (`1..=64` in interactive inline mode; omit/0 with `target_image_base64`).
+    #[serde(default)]
     pub width: u32,
-    /// Target raster height (`1..=64` in interactive browser mode).
+    /// Target raster height (`1..=64` in interactive inline mode; omit/0 with `target_image_base64`).
+    #[serde(default)]
     pub height: u32,
-    /// Straight sRGB pixels (`width * height`).
+    /// Straight sRGB pixels (`width * height`; omit/empty with `target_image_base64`).
+    #[serde(default)]
     pub srgb_u8: Vec<[u8; 3]>,
     /// Optional alpha weights (`0..=1`, defaults to all `1.0`).
     #[serde(default)]
@@ -872,6 +884,50 @@ fn parse_browser_drape_receipt_context(
     stretch_and_pore_from_drape_receipt(&receipt, Some(expected_pattern_sha256))
 }
 
+struct DecodedTargetImagePreview {
+    sha256: String,
+    dimensions: [u32; 2],
+    preview_grid: [u32; 2],
+    preview_srgb: Vec<[u8; 3]>,
+}
+
+fn build_target_image_preview(target: &TargetRaster) -> DecodedTargetImagePreview {
+    let preview_w = target.width.clamp(1, 64);
+    let preview_h = target.height.clamp(1, 64);
+    let mut preview_srgb = Vec::with_capacity((preview_w as usize) * (preview_h as usize));
+    let w_src = target.width as usize;
+    let h_src = target.height as usize;
+    let pw = preview_w as usize;
+    let ph = preview_h as usize;
+    for py in 0..ph {
+        let sy = (((py as u64) * (h_src as u64) + (ph as u64) / 2) / (ph as u64))
+            .min((h_src - 1) as u64) as usize;
+        for px in 0..pw {
+            let sx = (((px as u64) * (w_src as u64) + (pw as u64) / 2) / (pw as u64))
+                .min((w_src - 1) as u64) as usize;
+            let idx = sy * w_src + sx;
+            let [r, g, b] = target.srgb_u8[idx];
+            let a = f64::from(target.alpha_weight[idx]).clamp(0.0, 1.0);
+            let blend = |c: u8| -> u8 {
+                let v = f64::from(c) * a + 220.0 * (1.0 - a);
+                v.round().clamp(0.0, 255.0) as u8
+            };
+            preview_srgb.push([blend(r), blend(g), blend(b)]);
+        }
+    }
+    let mut sha256 = String::with_capacity(64);
+    for byte in target.source_sha256 {
+        use std::fmt::Write as _;
+        let _ = write!(&mut sha256, "{byte:02x}");
+    }
+    DecodedTargetImagePreview {
+        sha256,
+        dimensions: [target.width, target.height],
+        preview_grid: [preview_h, preview_w],
+        preview_srgb,
+    }
+}
+
 /// Runs the 4-stage radiometric Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS continuous yarn dyeing
 /// optimizer and 5-regime Pareto ranker in-browser, returning predicted stitch colors, CIEDE2000
 /// percentiles, coherent horizons, and (for swatch mode) verified `.csv`/`.gcode`/cert!
@@ -888,7 +944,18 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
     let req: DyeOptimizeRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     req.transport_model.validate()?;
-    if req.width == 0 || req.height == 0 || req.width > 64 || req.height > 64 {
+    if req.target_image_base64.is_some() {
+        if req.width != 0
+            || req.height != 0
+            || !req.srgb_u8.is_empty()
+            || !req.alpha_weight.is_empty()
+        {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "supply either target_image_base64 or inline width/height/srgb_u8 pixels, not both",
+            ));
+        }
+    } else if req.width == 0 || req.height == 0 || req.width > 64 || req.height > 64 {
         return Err(Refusal::new(
             RefusalCode::BudgetExceeded,
             "interactive browser dye target raster must be within 1..=64 x 1..=64 pixels",
@@ -1064,8 +1131,16 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
         )
     };
 
-    let target = if req.alpha_weight.is_empty() {
-        TargetRaster::from_opaque_srgb(req.width, req.height, req.srgb_u8)?
+    let (target, target_image_meta) = if let Some(b64) = req.target_image_base64.as_deref() {
+        let raw_bytes = decode_base64_strict(b64, MAX_TARGET_IMAGE_BYTES)?;
+        let decoded = load_target_raster_with_limit(&raw_bytes, MAX_TARGET_IMAGE_PIXELS)?;
+        let preview = build_target_image_preview(&decoded);
+        (decoded, Some(preview))
+    } else if req.alpha_weight.is_empty() {
+        (
+            TargetRaster::from_opaque_srgb(req.width, req.height, req.srgb_u8)?,
+            None,
+        )
     } else {
         let mut h = ftx_core::receipt::Sha256::new();
         h.update(&req.width.to_le_bytes());
@@ -1077,13 +1152,16 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
             let norm = if a == 0.0 { 0.0_f32 } else { a };
             h.update(&norm.to_le_bytes());
         }
-        TargetRaster::new(
-            req.width,
-            req.height,
-            req.srgb_u8,
-            req.alpha_weight,
-            h.finalize(),
-        )?
+        (
+            TargetRaster::new(
+                req.width,
+                req.height,
+                req.srgb_u8,
+                req.alpha_weight,
+                h.finalize(),
+            )?,
+            None,
+        )
     };
 
     let regime3_intake_timeline = if let Some(knitout_txt) = req.knitout_text.as_deref() {
@@ -1224,12 +1302,17 @@ pub fn dye_optimize_json(request_json: &str) -> Result<String, Refusal> {
 
     let payload = json!({
         "machine": machine.id,
+        "is_circular": stitch_map.is_circular,
         "stage1_transport_model": req.transport_model.metadata_tag(),
         "regime3_intake_events": opt.program.regime3_intake_timeline.as_ref().map(|t| t.events.len()),
         "knit_pattern_sha256": knit_pattern_sha256,
         "source_yarn_run": source_yarn_run,
         "mapped_stitches": stitch_map.stitches.len(),
         "aspect_ratio_stretch_bound": aspect_ratio_stretch_bound,
+        "target_image_sha256": target_image_meta.as_ref().map(|m| &m.sha256),
+        "target_image_dimensions": target_image_meta.as_ref().map(|m| m.dimensions),
+        "target_preview_grid": target_image_meta.as_ref().map(|m| m.preview_grid),
+        "target_preview_srgb": target_image_meta.as_ref().map(|m| &m.preview_srgb),
         "delta_e00_p50": opt.delta_e00_p50,
         "delta_e00_p95": opt.delta_e00_p95,
         "gamut_floor_delta_e00": opt.gamut_floor_delta_e00,
@@ -1289,6 +1372,106 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
         out.push('=');
     }
     out
+}
+
+fn decode_base64_strict(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, Refusal> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "target_image_base64 must be non-empty canonical standard base64",
+        ));
+    }
+    let pad = if bytes.ends_with(b"==") {
+        2
+    } else if bytes.ends_with(b"=") {
+        1
+    } else {
+        0
+    };
+    let decoded_len = (bytes.len() / 4) * 3 - pad;
+    if decoded_len == 0 {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "target_image_base64 decoded to zero bytes",
+        ));
+    }
+    if decoded_len > max_decoded_bytes {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            format!(
+                "target motif image ({decoded_len} bytes) exceeds the {max_decoded_bytes}-byte browser budget"
+            ),
+        ));
+    }
+    let decode_val = |b: u8| -> Option<u32> {
+        match b {
+            b'A'..=b'Z' => Some(u32::from(b - b'A')),
+            b'a'..=b'z' => Some(u32::from(b - b'a' + 26)),
+            b'0'..=b'9' => Some(u32::from(b - b'0' + 52)),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(decoded_len);
+    let (chunks, _) = bytes.as_chunks::<4>();
+    let last_chunk_idx = chunks.len() - 1;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let is_last = idx == last_chunk_idx;
+        let v0 = decode_val(chunk[0]).ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                "invalid base64 character in target_image_base64",
+            )
+        })?;
+        let v1 = decode_val(chunk[1]).ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                "invalid base64 character in target_image_base64",
+            )
+        })?;
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' || (v1 & 0x0f) != 0 {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    "malformed base64 padding in target_image_base64",
+                ));
+            }
+            let n = (v0 << 18) | (v1 << 12);
+            out.push(((n >> 16) & 0xff) as u8);
+            break;
+        }
+        let v2 = decode_val(chunk[2]).ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                "invalid base64 character in target_image_base64",
+            )
+        })?;
+        if chunk[3] == b'=' {
+            if !is_last || (v2 & 0x03) != 0 {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    "malformed base64 padding in target_image_base64",
+                ));
+            }
+            let n = (v0 << 18) | (v1 << 12) | (v2 << 6);
+            out.push(((n >> 16) & 0xff) as u8);
+            out.push(((n >> 8) & 0xff) as u8);
+            break;
+        }
+        let v3 = decode_val(chunk[3]).ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                "invalid base64 character in target_image_base64",
+            )
+        })?;
+        let n = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+        out.push(((n >> 16) & 0xff) as u8);
+        out.push(((n >> 8) & 0xff) as u8);
+        out.push((n & 0xff) as u8);
+    }
+    Ok(out)
 }
 
 fn encode_bounded_json(payload: &Value) -> Result<String, Refusal> {
@@ -2695,6 +2878,8 @@ mod tests {
         .to_string();
         let out: Value = serde_json::from_str(&dye_optimize_json(&coupled_req).unwrap()).unwrap();
         assert_eq!(out["knit_pattern_sha256"], pattern_sha);
+        assert_eq!(out["is_circular"], false);
+        assert!(out["target_image_sha256"].is_null());
         assert_eq!(
             out["mapped_stitches"].as_u64().unwrap() as usize,
             doc.stitches.len()
@@ -2706,6 +2891,154 @@ mod tests {
         assert_eq!(out["physical_dyeing_validated"], false);
         assert_eq!(out["fit_claimed"], false);
         assert!(out["controller_gcode"].is_null());
+    }
+
+    fn encode_test_rgba_png(width: u32, height: u32, rgba: &[[u8; 4]]) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffff_u32;
+            for &b in bytes {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(tag);
+            out.extend_from_slice(data);
+            let mut crc_in = Vec::with_capacity(4 + data.len());
+            crc_in.extend_from_slice(tag);
+            crc_in.extend_from_slice(data);
+            out.extend_from_slice(&crc32(&crc_in).to_be_bytes());
+        }
+        assert_eq!(rgba.len(), (width as usize) * (height as usize));
+        let mut raw = Vec::with_capacity((height as usize) * (1 + (width as usize) * 4));
+        for y in 0..height as usize {
+            raw.push(0); // filter type None
+            for x in 0..width as usize {
+                raw.extend_from_slice(&rgba[y * (width as usize) + x]);
+            }
+        }
+        let idat = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+        let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        push_chunk(&mut out, b"IHDR", &ihdr);
+        push_chunk(&mut out, b"IDAT", &idat);
+        push_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn dye_optimize_decodes_target_image_base64_and_refuses_conflicts_or_bad_base64() {
+        // 4x4 RGBA PNG: top row transparent (alpha=0), bottom 3 rows opaque cobalt/amber.
+        let mut rgba = Vec::with_capacity(16);
+        for y in 0..4 {
+            for _x in 0..4 {
+                if y == 0 {
+                    rgba.push([255, 0, 0, 0]);
+                } else if y < 2 {
+                    rgba.push([35, 130, 185, 255]);
+                } else {
+                    rgba.push([215, 165, 45, 255]);
+                }
+            }
+        }
+        let png_bytes = encode_test_rgba_png(4, 4, &rgba);
+        let png_sha = sha256_hex(&png_bytes);
+        let png_b64 = encode_base64(&png_bytes);
+
+        let ok_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_b_circular_pooling",
+            "target_image_base64": png_b64,
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        let out: Value = serde_json::from_str(&dye_optimize_json(&ok_req).unwrap()).unwrap();
+        assert_eq!(out["is_circular"], true);
+        assert_eq!(out["target_image_sha256"], png_sha);
+        assert_eq!(out["target_image_dimensions"], json!([4, 4]));
+        assert_eq!(out["target_preview_grid"], json!([4, 4]));
+        let preview = out["target_preview_srgb"].as_array().unwrap();
+        assert_eq!(preview.len(), 16);
+        // Transparent top row composites to neutral [220, 220, 220] in preview; opaque rows stay exact.
+        assert_eq!(preview[0], json!([220, 220, 220]));
+        assert_eq!(preview[4], json!([35, 130, 185]));
+        assert_eq!(preview[8], json!([215, 165, 45]));
+        assert_eq!(out["hardware_execution_authorized"], false);
+        assert_eq!(out["physical_dyeing_validated"], false);
+        assert_eq!(out["fit_claimed"], false);
+
+        // Supplying both target_image_base64 and inline pixels must refuse InvalidDocument.
+        let conflict_req = json!({
+            "machine": "piezo-cmyk",
+            "wearer_age_class": "calibration_swatch_only",
+            "regime": "regime1_a_stripes",
+            "target_image_base64": png_b64,
+            "width": 1,
+            "height": 1,
+            "srgb_u8": [[35, 130, 185]],
+            "grid": [4, 4],
+            "is_circular": true,
+            "drift_eps": 0.002,
+            "drift_sigma_eta": 0.015,
+            "wick_mm": 1.5,
+            "max_iters": 4
+        })
+        .to_string();
+        assert_eq!(
+            dye_optimize_json(&conflict_req).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Non-canonical base64 padding (non-zero unused low bits) and corrupt image bytes must refuse.
+        for bad_b64 in [
+            "",
+            "ABC",
+            "AB==",
+            "!!!!",
+            encode_base64(b"not an image").as_str(),
+        ] {
+            let bad_req = json!({
+                "machine": "piezo-cmyk",
+                "wearer_age_class": "calibration_swatch_only",
+                "regime": "regime1_a_stripes",
+                "target_image_base64": bad_b64,
+                "grid": [4, 4],
+                "is_circular": true,
+                "drift_eps": 0.002,
+                "drift_sigma_eta": 0.015,
+                "wick_mm": 1.5,
+                "max_iters": 4
+            })
+            .to_string();
+            assert_eq!(
+                dye_optimize_json(&bad_req).unwrap_err().code,
+                RefusalCode::InvalidDocument,
+                "expected InvalidDocument for bad base64/image '{bad_b64}'"
+            );
+        }
+
+        // Oversized base64 payload (> 2 MiB decoded) must refuse BudgetExceeded.
+        let oversized_b64 = "A".repeat((MAX_TARGET_IMAGE_BYTES + 3).div_ceil(3) * 4);
+        assert_eq!(
+            decode_base64_strict(&oversized_b64, MAX_TARGET_IMAGE_BYTES)
+                .unwrap_err()
+                .code,
+            RefusalCode::BudgetExceeded
+        );
     }
 
     #[test]

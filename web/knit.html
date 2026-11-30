@@ -417,6 +417,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <select id="dyeMode">
         <option value="circular">Circular Tube (single-direction)</option>
         <option value="flatbed">Flatbed Boustrophedon (parity-alternating)</option>
+        <option value="auto">Auto from KnitDoc topology (flatbed / circular)</option>
       </select>
     </label>
     <label>Dyeing Regime
@@ -468,6 +469,9 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </label>
   </div>
   <div class="row">
+    <label>Target Motif Image (optional PNG/JPEG/WebP, ≤ 2 MiB; replaces preset, preserves alpha)
+      <input id="dyeImageFile" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp">
+    </label>
     <label>Knit Pattern JSON (optional; real stitch map up to 40×40)
       <input id="dyePatternFile" type="file" accept=".json,application/json">
     </label>

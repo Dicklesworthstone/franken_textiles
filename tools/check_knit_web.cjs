@@ -97,12 +97,13 @@ assert(html.includes('id="dyeTransportModel"'), "web/knit.html missing dyeTransp
 assert(html.includes('value="gaussian_capillary"') && html.includes('value="porous_yarn_pde"'), "web/knit.html missing Stage-1 transport model options");
 assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floor"), "web/knit.html Pareto table must clarify placement-only ΔE00 vs dye gamut floor");
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
-assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc and drape-receipt handoff controls");
+assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
   ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
+  ["dyeMode", new Set(["circular", "flatbed", "auto"])],
   ["shellRegion", new Set(["left_sleeve", "right_sleeve", "torso", "full_upper_body", "full_lower_body"])],
   ["shellPose", new Set(["drape", "rest", "arms-up", "seated", "squat"])],
   ["shellSkinning", new Set(["lbs", "dqs"])],
@@ -213,7 +214,7 @@ const windowHandlers = {};
 
 const ctx = vm.createContext({
   JSON, Number, String, Boolean, Error, Map, WeakMap, Set, Math, Array, Object, Uint8Array, TextEncoder,
-  atob,
+  atob, btoa,
   Blob,
   DOMParser: class {
     parseFromString(src) {
@@ -1730,11 +1731,13 @@ elMap.useDrapedForDyeBtn.handlers.click();
 assert.equal(elMap.dyePatternHandoff.hidden, false);
 assert.match(elMap.dyePatternHandoffText.textContent, /draped_panel/);
 assert.equal(elMap.dyeAgeClass.value, "adult", "Section 5 handoff must sync Section 6 wearer age class");
+assert.equal(elMap.dyeMode.value, "auto", "Section 5 handoff must select auto KnitDoc topology instead of forcing circular");
 assert.equal(elMap.dyeCourses.disabled, true, "real KnitDoc mode disables synthetic grid courses");
 assert.equal(elMap.dyeWales.disabled, true, "real KnitDoc mode disables synthetic grid wales");
 await elMap.runDye.handlers.click();
 const coupledDyeReq = posted.at(-1);
 assert.equal(coupledDyeReq.type, "dye");
+assert.equal(coupledDyeReq.payload.is_circular, false, "auto KnitDoc topology must post is_circular=false so flatbed panels stay flatbed");
 assert.equal(coupledDyeReq.payload.pattern_json, drapedPatternText);
 assert.equal(coupledDyeReq.payload.drape_receipt_json, drapeResult.receipt_json);
 // Stale WASM omitting knit_pattern_sha256 must refuse fail-closed.
@@ -1757,7 +1760,7 @@ workerInstance.onmessage({
 });
 assert.match(elMap.error.textContent, /ignored the supplied KnitDoc pattern/);
 assert.equal(elMap.dyeOut.hidden, true);
-// Valid coupled reply renders knit digest, mapped stitch count, and stretch bound.
+// Valid coupled reply renders knit digest, mapped stitch count, stretch bound, and resolved topology.
 await elMap.runDye.handlers.click();
 const coupledDyeReq2 = posted.at(-1);
 workerInstance.onmessage({
@@ -1766,6 +1769,7 @@ workerInstance.onmessage({
     kind: "dye",
     request: coupledDyeReq2.request,
     result: {
+      is_circular: false,
       stage1_transport_model: "gaussian_capillary_surrogate",
       knit_pattern_sha256: drapedPatternSha,
       mapped_stitches: 16,
@@ -1781,16 +1785,106 @@ workerInstance.onmessage({
   },
 });
 assert.equal(elMap.dyeOut.hidden, false);
-assert.match(elMap.dyeMetrics.textContent, /knit=999999999999… \(16 st, stretch=1\.18×\)/);
+assert.match(elMap.dyeMetrics.textContent, /knit=999999999999… \(16 st, stretch=1\.18×\) · mode=flatbed/);
 // Editing Section 5 inputs withdraws Section 5 handoff and dependent Section 6 output.
 elMap.drapeArm.value = "40";
 elMap.drapeArm.handlers.input();
 assert.equal(elMap.useDrapedForDyeBtn.disabled, true);
 assert.equal(elMap.dyePatternHandoff.hidden, true);
 assert.equal(elMap.dyeOut.hidden, true);
+assert.equal(elMap.dyeMode.value, "circular", "clearing pattern handoff must revert auto mode to circular");
 assert.equal(elMap.dyeCourses.disabled, false);
 assert.equal(elMap.dyeWales.disabled, false);
 elMap.dyeAgeClass.value = "calibration_swatch_only";
+
+// Section 6: Auto knitting mode without a pattern refuses; selecting a pattern file switches to auto;
+// local PNG/JPEG/WebP target motif upload enforces 2 MiB budget, sends target_image_base64, and fails closed.
+const beforeAutoModeNoPattern = posted.length;
+elMap.dyeMode.value = "auto";
+await elMap.runDye.handlers.click();
+assert.equal(posted.length, beforeAutoModeNoPattern, "auto knitting mode without pattern must refuse before worker");
+assert.match(elMap.error.textContent, /Auto knitting mode requires a Knit Pattern JSON/);
+elMap.dyeMode.value = "circular";
+
+elMap.dyePatternFile.files = [localFile(drapedPatternText)];
+elMap.dyePatternFile.handlers.change();
+assert.equal(elMap.dyeMode.value, "auto", "choosing #dyePatternFile must default #dyeMode to auto");
+elMap.dyePatternFile.value = "";
+elMap.dyePatternFile.handlers.change();
+assert.equal(elMap.dyeMode.value, "circular", "clearing #dyePatternFile must revert #dyeMode from auto");
+
+const beforeOversizeMotif = oversizedReadCount;
+elMap.dyeImageFile.files = [oversizedFile(2 * 1024 * 1024 + 1)];
+elMap.dyeImageFile.handlers.change();
+assert.equal(elMap.dyePreset.disabled, true, "choosing #dyeImageFile must disable #dyePreset");
+await elMap.runDye.handlers.click();
+assert.equal(oversizedReadCount, beforeOversizeMotif, "oversized target motif image must refuse before reading bytes");
+assert.match(elMap.error.textContent, /2 MiB browser budget/);
+
+const samplePngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const samplePngSha = "6".repeat(64);
+elMap.dyeImageFile.files = [new Blob([samplePngBytes])];
+elMap.dyeImageFile.handlers.change();
+elMap.dyeRegime.value = "auto";
+await elMap.runDye.handlers.click();
+const motifReq = posted.at(-1);
+assert.equal(motifReq.type, "dye");
+assert.equal(motifReq.payload.target_image_base64, btoa("\x89PNG\r\n\x1a\n"));
+assert.equal(motifReq.payload.regime, "regime1_b_circular_pooling");
+assert.equal("width" in motifReq.payload, false, "target_image_base64 request must omit inline width");
+assert.equal("height" in motifReq.payload, false, "target_image_base64 request must omit inline height");
+assert.equal("srgb_u8" in motifReq.payload, false, "target_image_base64 request must omit inline srgb_u8");
+// Stale WASM omitting target_image_sha256 / target_preview_srgb must refuse fail-closed.
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: motifReq.request,
+    result: {
+      is_circular: true,
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      grid: [6, 6], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 36 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false, physical_dyeing_validated: false, fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /ignored the uploaded target motif image/);
+assert.equal(elMap.dyeOut.hidden, true);
+// Valid decoded motif reply renders motif SHA, dimensions, resolved mode, and preview.
+await elMap.runDye.handlers.click();
+const motifReq2 = posted.at(-1);
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "dye",
+    request: motifReq2.request,
+    result: {
+      is_circular: true,
+      target_image_sha256: samplePngSha,
+      target_image_dimensions: [64, 32],
+      target_preview_grid: [4, 8],
+      target_preview_srgb: Array.from({ length: 32 }, () => [35, 130, 185]),
+      stage1_transport_model: "gaussian_capillary_surrogate",
+      grid: [6, 6], delta_e00_p50: 1.0, delta_e00_p95: 2.0, gamut_floor_delta_e00: 0.4,
+      coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+      predicted_stitch_srgb: Array.from({ length: 36 }, () => [100, 120, 140]), pareto_regimes: [],
+      program_json: rawRustDyeProgram,
+      uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+      uncertainty_receipt_json: rawRustDyeReceipt,
+      hardware_execution_authorized: false, physical_dyeing_validated: false, fit_claimed: false,
+    },
+  },
+});
+assert.equal(elMap.dyeOut.hidden, false);
+assert.match(elMap.dyeMetrics.textContent, /motif=666666666666… \(64×32 px\) · mode=circular/);
+elMap.dyeImageFile.value = "";
+elMap.dyeImageFile.handlers.change();
+assert.equal(elMap.dyePreset.disabled, false);
 
 // Section 8: Anatomical ease shell extraction (Anny accepted body & explicit anatomy) + Section 4 handoff.
 const rawExtractedShell = '{"vertices_m":[[0,0,0.2],[0.1,0,0.2],[0,0.1,0.2],[0,0,0.8],[0.1,0,0.8],[0,0.1,0.8]],"triangles":[[0,1,3]],"boundary_rings":[{"name":"left_wrist","is_start":true,"vertices":[0,1,2],"perimeter_m":0.1600000000000001},{"name":"left_armhole","is_start":false,"vertices":[3,4,5],"perimeter_m":0.3200000000000001}],"source_body_sha256":"' + "7".repeat(64) + '"}';
