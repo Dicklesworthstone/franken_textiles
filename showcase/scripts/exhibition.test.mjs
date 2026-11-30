@@ -1047,10 +1047,10 @@ test("the posing room's precomputed opening was made with the staged engine and 
     if (s.refused) refused.push(`${left}-${right}`);
     else assert.equal(Buffer.from(s.cloth_f32_base64, "base64").length, s.cloth_vertices * 12);
   }
-  // PoseRoom's fine print names the one pair the solver refuses, and no preset is a refused pose.
-  assert.deepEqual(refused, ["135-135"], "update the refused poses in PoseRoom's fine print and presets");
+  // Every sampled pair of arm angles sews, PoseRoom does not claim a 135° refusal, and no preset is refused.
+  assert.deepEqual(refused, [], "update the refused poses in PoseRoom's fine print and presets");
   const room = await readFile(new URL("../components/doll/PoseRoom.tsx", import.meta.url), "utf8");
-  assert.match(room, /With both arms at 135° the\s+solver does not converge/);
+  assert.doesNotMatch(room, /does not converge/);
   for (const [, l, r] of room.matchAll(/\["[^"]+", (\d+), (\d+)\]/g)) assert.ok(!refused.includes(`${l}-${r}`), `preset ${l}-${r} is refused`);
   // The stand-in for the opening pose is the opening's own cloth.
   const opening = JSON.parse(await readFile(new URL(`exhibits/pose/sewn/${base}-${base}.json`, site), "utf8"));
