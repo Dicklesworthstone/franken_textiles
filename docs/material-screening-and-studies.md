@@ -101,13 +101,12 @@ making it an objective. A refused or missing required value excludes that altern
 independent results remain inspectable. Disabling a consumer does not silently erase its guards.
 
 **Compare using** selects the objectives' basis. Guided reported-range objectives cover complete
-assembly mass only, so clear the stock mode's goals when choosing that basis. Every mass contribution
-needs reported bounds; missing ranges and overlapping intervals do not become guessed uncertainty.
+assembly mass and the gross mass of the stock used for the selected roll, finite-stock or mixed job.
+Each consumed sheet needs both density endpoints. Choose a nominal basis for area, time or price.
 To impose stock, cutting-time or price limits while minimizing bounded garment mass, choose
 **Nominal computed values** under **Apply maximums using**. Each generated constraint explicitly
 records that nominal basis. Required stock, program and purchasing results still apply independently.
-Stock, manufacturing-time and cost decisions do not acquire reported ranges from a bounded mass
-objective. Unsupported range comparisons refuse instead of silently changing basis.
+Stock area, manufacturing time and cost retain their own nominal readings. Unsupported range comparisons refuse instead of silently changing basis.
 
 Complete garment mass needs an explicit declaration that the pattern includes every part and
 attachment, or an original `ftx-assembly-mass/1` inventory file with its own declaration and sourced
@@ -786,7 +785,7 @@ binding and ordinary planner reports; those outputs do not change when compariso
 
 `basis` is required. `nominal` explicitly compares computed central values and preserves the existing
 behavior for every metric. The separate `reported_bounds` mode below supports complete declared
-assembly mass, constant steady heat, vapor-potential transfer and final finite body-water quantities.
+assembly mass, stock mass, constant steady heat, vapor-potential transfer and final finite body-water quantities.
 It does not turn source ranges into intervals for cutting choices, sewing, cost, mechanical response
 or transient heat.
 This finite-candidate frontier is conditional on upstream screening, process options, quantities,
@@ -857,7 +856,15 @@ on the frontier with an explicit unresolved-range reason. They cannot be ordered
 values. Reported methods, conditions, evidence, exact material binding and complete-inventory gates
 still apply; allowing mixed protocols never bypasses missing bounds or a failed required consumer.
 
-`assembly_mass_kg`, the steady-heat metrics and the vapor metrics below support this mode. Unsupported metrics refuse the
+The same mass policy supports `stock_mass_kg` for rolls, `used_stock_mass_kg` for finite stock,
+and `cutting_job_stock_mass_kg` for a mixed job. For example, an inclusive 2 kg purchasing limit
+on a mixed job uses `{"metric":"cutting_job_stock_mass_kg","basis":"reported_bounds","maximum":2.0}`.
+The selected roll's gross purchase area and each used hide or remnant's whole area are fixed.
+The comparison multiplies those areas by the respective material density endpoints and sums
+them. Unused items contribute zero. A missing bound on any consumed material leaves the nominal
+reading available and excludes the candidate from the range decision.
+
+Assembly mass, stock mass, and the heat and vapor metrics below support this mode. Unsupported metrics refuse the
 policy before evaluation, including mixing a nominal cost objective into a reported-bounds
 comparison. Use explicit nominal mode when comparing those other computed objectives.
 The guarantee is conditional on the reported endpoints, fixed authored geometry and additive

@@ -29,7 +29,7 @@ mod wet_film;
 pub enum Basis {
     /// Explicitly compare nominal computed results, without a propagated uncertainty claim.
     Nominal,
-    /// Require complete source-reported endpoints for assembly mass, steady heat, vapor or body water.
+    /// Require complete source-reported endpoints for stock or assembly mass, heat, vapor or body water.
     /// Geometry, inventory, boundaries, initial liquid, supply and the sampled path stay fixed.
     ReportedBounds,
 }
@@ -315,6 +315,35 @@ pub enum Metric {
     TransientCoverageFinalMinTemperatureC,
     /// Highest covered/exposed cloth-cell temperature (C) at the final accepted mechanical sample.
     TransientCoverageFinalMaxTemperatureC,
+}
+
+// Scale the source-qualified dry-plus-retained-liquid density on exactly the gross areas in
+// the finished marker. Reuse the roll producer's nominal purchase width even when its cutting
+// layout used the conservative width. An unused finite-stock item contributes no inventory.
+fn stock_mass_bounds(
+    roll: Option<&crate::cutting::CutPlan>,
+    finite: Option<&crate::cutting::stock::Plan>,
+) -> Option<[f64; 2]> {
+    let rolls = roll
+        .into_iter()
+        .flat_map(|plan| &plan.rolls)
+        .map(|marker| (&marker.material, marker.stock_area_m2));
+    let used = finite
+        .into_iter()
+        .flat_map(|plan| plan.markers())
+        .filter(|marker| !marker.placements.is_empty())
+        .map(|marker| (&marker.material, marker.gross_area_m2));
+    let mut total = [0.0; 2];
+    for (material, area) in rolls.chain(used) {
+        let (_, bounds) = material
+            .material()
+            .sheet_areal_mass(material.allows_estimates())
+            .ok()?;
+        let [low, high] = bounds?;
+        total[0] += low * area;
+        total[1] += high * area;
+    }
+    total.iter().all(|v| v.is_finite()).then_some(total)
 }
 
 impl Metric {
@@ -926,6 +955,9 @@ impl Metric {
         matches!(
             self,
             Self::AssemblyMassKg
+                | Self::StockMassKg
+                | Self::UsedStockMassKg
+                | Self::CuttingJobStockMassKg
                 | Self::IndependentSurfacePowerW
                 | Self::BodyCoveragePowerW
                 | Self::VaporPotentialHeatFlowW
@@ -953,6 +985,12 @@ impl Metric {
     ) -> Option<[f64; 2]> {
         match self {
             Self::AssemblyMassKg => row.assembly_mass.value()?.assembly_mass.reported_bounds_kg,
+            Self::StockMassKg => stock_mass_bounds(Some(row.cutting.value()?), None),
+            Self::UsedStockMassKg => stock_mass_bounds(None, Some(row.finite_stock.value()?)),
+            Self::CuttingJobStockMassKg => {
+                let job = row.cutting_job.value()?;
+                stock_mass_bounds(job.roll.as_ref(), job.finite_stock.as_ref())
+            }
             Self::IndependentSurfacePowerW | Self::BodyCoveragePowerW => {
                 heat.get(&self.consumer()).copied()
             }
@@ -1210,7 +1248,7 @@ impl Policy {
         }
         if self.bounded_metrics().iter().any(|m| !m.supports_bounds()) {
             return Err(invalid(
-                "reported_bounds comparison supports assembly_mass_kg, constant steady heat, vapor potential and final finite-water metrics only; other computed objectives and constraints have no propagated reported bounds",
+                "reported_bounds comparison supports stock and assembly mass, constant steady heat, vapor potential and final finite-water metrics only; other computed objectives and constraints have no propagated reported bounds",
             ));
         }
         let unique: BTreeSet<_> = self.required_consumers.iter().collect();

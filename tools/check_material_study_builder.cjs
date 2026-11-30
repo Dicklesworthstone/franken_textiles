@@ -220,6 +220,18 @@ test('saved configurations remain whole variants through linked grids and named-
   }
 });
 
+test('reported bounds reach each selected stock-mass consumer', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  for (const [input,metric] of [[state(),'stock_mass_kg'],[stockState(),'used_stock_mass_kg'],
+    [stockState('cuttingJob'),'cutting_job_stock_mass_kg']]) {
+    const objectives=[{metric,direction:'minimize'}], constraints=[{metric,maximum:1}];
+    const result=JSON.parse(build({...input,basis:'reported_bounds',objectives,constraints}));
+    assert.equal(result.comparison.basis,'reported_bounds');
+    assert.deepEqual(result.comparison.objectives,objectives);
+    assert.deepEqual(result.comparison.constraints,constraints);
+  }
+});
+
 test('reported bounds require the explicit complete assembly inventory and preserve raw extra evidence', async () => {
   const {buildMaterialStudyRequest:build}=await modulePromise;
   const input=state();delete input.cutting;

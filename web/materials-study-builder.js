@@ -92,7 +92,8 @@ const METRIC_CONSUMERS = {
   transient_coverage_final_min_temperature_c: "transient_coverage", transient_coverage_final_max_temperature_c: "transient_coverage",
 };
 const REPORTED_BOUND_METRICS = new Set([
-  "assembly_mass_kg", "independent_surface_power_w", "body_coverage_power_w",
+  "stock_mass_kg", "used_stock_mass_kg", "cutting_job_stock_mass_kg", "assembly_mass_kg",
+  "independent_surface_power_w", "body_coverage_power_w",
   "independent_vapor_potential_heat_flow_w", "independent_vapor_potential_mass_flow_kg_s",
   "covered_vapor_potential_heat_flow_w", "covered_vapor_potential_mass_flow_kg_s",
   "motion_covered_vapor_potential_energy_j", "motion_covered_vapor_potential_mass_kg",
@@ -2299,7 +2300,7 @@ export function buildMaterialStudyRequest(state, scenario) {
     // Rust admits the actual source endpoints, geometry and thermal/vapor law; authoring never
     // supplies a range or changes signed heat into an absolute value.
     if (basis === "reported_bounds" && !REPORTED_BOUND_METRICS.has(key)) {
-      throw Error("Guided reported-bound comparison supports complete assembly mass, steady heat, vapor potential and final body-water totals only; use an explicit nominal basis for other guided metrics and guards.");
+      throw Error("Guided reported-bound comparison supports complete stock and assembly mass, steady heat, vapor potential and final body-water totals only; use an explicit nominal basis for other guided metrics and guards.");
     }
   };
   if (!Array.isArray(state.objectives) || !state.objectives.length || state.objectives.length > 16) throw Error("Choose 1–16 comparison objectives.");
