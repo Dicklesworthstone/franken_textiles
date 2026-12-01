@@ -280,6 +280,14 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ks-download{background:var(--dark);border-color:var(--dark);color:#f3efe3;text-align:left;line-height:1.3;padding:8px 14px}
 .ks-clear:hover{border-color:var(--ink)}
 .ks-turned{margin:8px 0 0;font-size:13px;line-height:1.45;color:#3f4b50}
+.ks-measures{margin:0;padding:10px 12px 4px;border:1px solid #ddd6c8;border-radius:8px;background:#fffdf8}
+.ks-measures legend{padding:0 4px;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#87402f}
+.ks-asked{width:100%;margin-top:12px;border-collapse:collapse;font-size:12.5px}
+.ks-asked caption{text-align:left;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#3f6b3a;padding-bottom:4px}
+.ks-asked th,.ks-asked td{padding:4px 6px 4px 0;border-bottom:1px solid #d7e2cc;text-align:left;font-weight:400}
+.ks-asked thead th{font-weight:600;color:#3f4b50}
+.ks-asked td{font-family:var(--mono);white-space:nowrap}
+.ks-asked td small{margin-left:6px;color:#58605b}
 .ks-refused-at line{stroke:#d0331f;stroke-width:1.6;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
 .ks-refused-at text{font:600 11px var(--sans);fill:#b4472f}
 .ks-download:hover{background:#2c3a41}

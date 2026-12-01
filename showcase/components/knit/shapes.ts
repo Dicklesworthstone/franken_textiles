@@ -7,6 +7,14 @@ import { edgePoints, type Piece } from "../alter/operations";
 
 export type Pt = [number, number];
 export interface Handle { key: string; label: string; at: Pt; min: Pt; max: Pt }
+/** A garment measurement read from and written to the handles (mm); `knittedMeasure` reads it off a knitted result. */
+export interface Measure {
+  key: string; label: string; min: number; max: number;
+  get: (h: Record<string, Pt>) => number;
+  set: (h: Record<string, Pt>, v: number) => Record<string, Pt>;
+}
+/** One course of a knitted result: its height (outline coordinates) and knitted stretches. */
+export interface KnitRow { y: number; knitted: [number, number][] }
 export interface Preset {
   id: string;
   name: string;
@@ -14,6 +22,55 @@ export interface Preset {
   handles: Handle[];
   outline: (h: Record<string, Pt>) => Pt[];
   rib: number;
+  measures?: Measure[];
+}
+
+const span = (r?: KnitRow) => r && r.knitted.length ? r.knitted[r.knitted.length - 1][1] - r.knitted[0][0] : null;
+const shift = (h: Record<string, Pt>, keys: string[], dy: number) =>
+  Object.fromEntries(Object.entries(h).map(([k, p]) => [k, keys.includes(k) ? [p[0], p[1] + dy] as Pt : p]));
+/** A wider or narrower shoulder keeps its angle (a pattern-maker's shoulder slope, here the angle `before` had), not
+ *  its drop: the shoulder tip moves down or up, and the underarm with it so the armhole depth stays. A flat shoulder
+ *  is beyond what decreases can follow, so holding the drop while widening would turn a knittable shape into one the
+ *  engine refuses. */
+function keepSlope(before: Record<string, Pt>, after: Record<string, Pt>): Record<string, Pt> {
+  const run0 = Math.max(1, before.tip[0] - before.neck[0]), drop0 = before.neck[1] - before.tip[1];
+  const run = Math.max(1, after.tip[0] - after.neck[0]), tipY = after.neck[1] - drop0 * run / run0;
+  const dy = tipY - after.tip[1];
+  return { ...after, tip: [after.tip[0], tipY], arm: [after.arm[0], after.arm[1] + dy] };
+}
+
+/** The measurements of a set-in-sleeve front (the bodice presets' handles: hem, arm, tip, neck, low). */
+const BODICE_MEASURES: Measure[] = [
+  { key: "hem", label: "Hem width", min: 120, max: 460, get: h => 2 * h.hem[0], set: (h, v) => ({ ...h, hem: [v / 2, h.hem[1]] }) },
+  { key: "chest", label: "Chest width, at the underarm", min: 140, max: 480, get: h => 2 * h.arm[0], set: (h, v) => ({ ...h, arm: [v / 2, h.arm[1]] }) },
+  { key: "length", label: "Length, hem to neck point", min: 180, max: 460, get: h => h.neck[1],
+    set: (h, v) => shift(h, ["arm", "tip", "neck", "low"], v - h.neck[1]) },
+  { key: "armhole", label: "Armhole depth", min: 70, max: 200, get: h => h.tip[1] - h.arm[1], set: (h, v) => ({ ...h, arm: [h.arm[0], h.tip[1] - v] }) },
+  { key: "shoulders", label: "Across the shoulders", min: 120, max: 420, get: h => 2 * h.tip[0], set: (h, v) => keepSlope(h, { ...h, tip: [v / 2, h.tip[1]] }) },
+  { key: "neck", label: "Neck width", min: 50, max: 240, get: h => 2 * h.neck[0], set: (h, v) => keepSlope(h, { ...h, neck: [v / 2, h.neck[1]] }) },
+  { key: "drop", label: "Neck depth", min: 10, max: 220, get: h => h.neck[1] - h.low[1], set: (h, v) => ({ ...h, low: [0, h.neck[1] - v] }) },
+];
+
+/** A measurement read off a knitted result. Widths are the knitted stretches' outer span at the course whose middle is
+ *  nearest the asked height; the length is the knitting's top; the neck depth runs from the course where the
+ *  knitting divides into two shoulders up to that top; the neck width is the gap between the shoulders at the top. */
+export function knittedMeasure(key: string, h: Record<string, Pt>, rows: KnitRow[], top: number, pitch: number, courseH: number): number | null {
+  const at = (y: number) => rows.reduce<KnitRow | undefined>((best, r) => !best || Math.abs(r.y - y) < Math.abs(best.y - y) ? r : best, undefined);
+  switch (key) {
+    case "hem": return span(rows[0]);
+    case "chest": return span(at(h.arm[1]));
+    case "length": return top;
+    case "shoulders": return span(at(h.tip[1] - courseH));
+    case "armhole": {
+      // From the top of the last course still as wide as the chest (within a stitch) to the shoulder tip's height.
+      const chest = span(at(h.arm[1])) ?? 0;
+      const under = rows.filter(r => r.y <= h.tip[1] && (span(r) ?? 0) >= chest - pitch).pop();
+      return under ? h.tip[1] - (under.y + courseH / 2) : null;
+    }
+    case "neck": { const r = rows[rows.length - 1]; return r && r.knitted.length === 2 ? r.knitted[1][0] - r.knitted[0][1] : null; }
+    case "drop": { const split = rows.find(r => r.knitted.length === 2); return split ? top - (split.y - courseH / 2) : null; }
+    default: return null;
+  }
 }
 
 const N = 14;
@@ -55,11 +112,12 @@ function bodice(h: Record<string, Pt>, neck: (n: Pt, d: Pt) => Pt[]): Pt[] {
 export const PRESETS: Preset[] = [
   {
     id: "scoop", name: "Sweater front", says: "Set-in armholes, sloped shoulders and a scoop neck: a child's sweater front.",
+    measures: BODICE_MEASURES,
     rib: 6,
     handles: [
       handle("hem", "Hem corner", [150, 0], [60, 0], [230, 0]),
       handle("arm", "Underarm", [160, 210], [70, 90], [240, 300]),
-      handle("tip", "Shoulder tip", [125, 320], [60, 150], [210, 420]),
+      handle("tip", "Shoulder tip", [125, 307], [60, 150], [210, 420]),
       handle("neck", "Neck point", [55, 335], [25, 160], [120, 440]),
       handle("low", "Neck depth", [0, 280], [0, 120], [0, 430]),
     ],
@@ -67,23 +125,25 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "vneck", name: "V-neck", says: "The same front with the neckline cut straight down to a point.",
+    measures: BODICE_MEASURES,
     rib: 6,
     handles: [
       handle("hem", "Hem corner", [150, 0], [60, 0], [230, 0]),
       handle("arm", "Underarm", [160, 210], [70, 90], [240, 300]),
-      handle("tip", "Shoulder tip", [125, 320], [60, 150], [210, 420]),
+      handle("tip", "Shoulder tip", [125, 307], [60, 150], [210, 420]),
       handle("neck", "Neck point", [55, 335], [25, 160], [120, 440]),
       handle("low", "Point of the V", [0, 240], [0, 120], [0, 430]),
     ],
     outline: h => bodice(h, (nk, low) => [...quad(nk, [(nk[0] + low[0]) / 2, (nk[1] + low[1]) / 2], [0, low[1]], 8), ...quad([0, low[1]], [-(nk[0] + low[0]) / 2, (nk[1] + low[1]) / 2], [-nk[0], nk[1]], 8).slice(0, -1)]),
   },
   {
-    id: "aline", name: "A-line", says: "Wide at the hem, narrowing to the chest: the shape the old panel shaper could not knit the other way round.",
+    id: "aline", name: "A-line", says: "Wide at the hem, narrowing to the chest.",
+    measures: BODICE_MEASURES,
     rib: 0,
     handles: [
       handle("hem", "Hem corner", [220, 0], [80, 0], [260, 0]),
       handle("arm", "Underarm", [130, 260], [60, 120], [240, 330]),
-      handle("tip", "Shoulder tip", [105, 360], [50, 180], [200, 440]),
+      handle("tip", "Shoulder tip", [105, 350], [50, 180], [200, 440]),
       handle("neck", "Neck point", [50, 372], [25, 190], [110, 450]),
       handle("low", "Neck depth", [0, 330], [0, 150], [0, 440]),
     ],

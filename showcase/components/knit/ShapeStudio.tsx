@@ -8,7 +8,7 @@
 // reason; no other shape is shown in its place.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createWorkerEngine, type EngineState } from "../site/workerEngine";
-import { PRESETS, compactStitches, presetOf, startHandles, strokeOutline, outlineRequest, type Preset, type Pt, type Stitch } from "./shapes";
+import { PRESETS, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, type Preset, type Pt, type Stitch } from "./shapes";
 import { PREVIEW_GAUGE } from "./requests";
 
 const studio = createWorkerEngine("/knitting/worker.js");
@@ -323,6 +323,17 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
           <Thumb preset={p} /><span>{p.name}</span></button>)}
       </div>
       <p className="ks-says">{preset.says}{presetId === FREE.id ? "" : " Drag the round handles, or focus one and use the arrow keys."}</p>
+      {preset.measures && <fieldset className="ks-measures">
+        <legend>Or knit it to measurements</legend>
+        {preset.measures.map(m => {
+          const v = Math.round(m.get(handles));
+          return <label key={m.key} className="kn-slider">
+            <span>{m.label}<b>{v} mm</b></span>
+            <input type="range" min={m.min} max={m.max} step={5} value={v} aria-label={m.label} aria-valuetext={`${v} millimetres`}
+              onChange={e => { touched.current = true; const n = Number(e.target.value); setHandles(h => m.set(h, n)); }} />
+          </label>;
+        })}
+      </fieldset>}
       {presetId === FREE.id && free && <button type="button" className="ks-clear" onClick={() => { setFree(null); setRefusal(null); }}>Clear and draw again</button>}
       {refusal ? <div className="ks-refused" role="alert">
         <b>The engine will not knit this shape.</b>
@@ -340,6 +351,17 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
           <div><dt>Shaping</dt><dd>{fmt(f.decreases)} · {fmt(f.cast_on_increases)}<small>decreases · cast-on increases</small></dd></div>
           {f.held_loops > 0 && <div><dt>Neckline</dt><dd>{f.held_loops} held<small>for {f.held_courses} courses, then two yarns</small></dd></div>}
         </dl>
+        {preset.measures && shown?.handles && <table className="ks-asked">
+          <caption>Asked, and knitted in whole stitches and courses</caption>
+          <thead><tr><th scope="col">Measurement</th><th scope="col">Asked</th><th scope="col">Knitted</th></tr></thead>
+          <tbody>{preset.measures.map(m => {
+            const rows = f.rows.map(r => ({ y: f.hem_y_mm + r.y_mm, knitted: r.knitted_mm }));
+            const top = f.hem_y_mm + f.formed_courses * f.course_height_mm;
+            const asked = m.get(shown.handles), got = knittedMeasure(m.key, shown.handles, rows, top, f.wale_pitch_mm, f.course_height_mm);
+            return <tr key={m.key}><th scope="row">{m.label}</th><td>{fmt(asked)} mm</td>
+              <td>{got === null ? "—" : `${fmt(got)} mm`}{got !== null && <small>{got - asked >= 0.5 ? "+" : got - asked <= -0.5 ? "−" : "±"}{fmt(Math.abs(got - asked))}</small>}</td></tr>;
+          })}</tbody>
+        </table>}
       </div>}
       <p className="ks-machine" data-state={vmBusy ? "loading" : vm ? "ready" : "idle"}>
         {vmBusy ? "Running it on the hand-knitting machine model…"
