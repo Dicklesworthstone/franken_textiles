@@ -117,92 +117,100 @@ const FREE: Preset = { id: "free", name: "Draw your own", says: "Draw any closed
 export interface StudioShape { name: string; patternJson: string }
 export interface StudioProgram { name: string; knitout: string; vm: Vm }
 
-export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
-  baked: ShapeBake; onKnit?: (s: StudioShape) => void; onProgram?: (p: StudioProgram) => void; onWatch?: () => void;
+export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInvalidate }: {
+  baked: ShapeBake; onKnit?: (s: StudioShape) => void; onProgram?: (p: StudioProgram) => void; onWatch?: () => void; onInvalidate?: () => void;
 }) {
   const [presetId, setPresetId] = useState(baked.preset);
   const preset = presetId === FREE.id ? FREE : presetOf(presetId);
   const [handles, setHandles] = useState<Record<string, Pt>>(() => startHandles(presetOf(baked.preset)));
   const [free, setFree] = useState<Pt[] | null>(null);
   const [stroke, setStroke] = useState<Pt[] | null>(null);
-  const [archive, setArchive] = useState<string | null>(null);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
-  const [shown, setShown] = useState<{ result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string;
+  // Every stage belongs to the complete source, including edits within the same preset. A previous result is
+  // unusable as soon as the input changes, before either debounce or an in-flight worker request finishes.
+  const source = JSON.stringify([presetId, outline, preset.rib, PREVIEW_GAUGE]);
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const [shown, setShown] = useState<{ source: string; result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string;
     turn?: number; knitOutline?: Pt[]; uprightRefusal?: string | null } | null>(
-    { result: baked.result, ms: null, live: false, handles: startHandles(presetOf(baked.preset)), preset: baked.preset });
-  const [refusal, setRefusal] = useState<{ code: string; message: string } | null>(null);
-  const [vm, setVm] = useState<Vm | null>(baked.vm);
-  const [vmBusy, setVmBusy] = useState(false);
-  const [busy, setBusy] = useState(false);
+    { source, result: baked.result, ms: null, live: false, handles: startHandles(presetOf(baked.preset)), preset: baked.preset });
+  const [failed, setFailed] = useState<{ source: string; code: string; message: string } | null>(null);
+  const [checked, setChecked] = useState<{ source: string; vm: Vm | null; archive: string | null } | null>({ source, vm: baked.vm, archive: null });
+  const [machinePending, setMachinePending] = useState<string | null>(null);
+  const [shapePending, setShapePending] = useState<string | null>(null);
+  const current = shown?.source === source && outline.length >= 3 ? shown : null;
+  const refusal = failed?.source === source ? failed : null;
+  const vm = current && checked?.source === source ? checked.vm : null;
+  const archive = current && checked?.source === source ? checked.archive : null;
+  const vmBusy = machinePending === source;
+  const busy = shapePending === source;
   const [seq, setSeq] = useState(0);
   const [state, setState] = useState<EngineState>(studio.engineState());
   const askShape = useMemo(() => studio.latest(), []);
   const askMachine = useMemo(() => studio.latest(), []);
   const touched = useRef(false);
   // The page's callbacks, read when an answer arrives (not effect dependencies: a new callback is not a new shape).
-  const onKnitRef = useRef(onKnit), onProgramRef = useRef(onProgram);
-  useEffect(() => { onKnitRef.current = onKnit; onProgramRef.current = onProgram; }, [onKnit, onProgram]);
+  const onKnitRef = useRef(onKnit), onProgramRef = useRef(onProgram), onInvalidateRef = useRef(onInvalidate);
+  useEffect(() => { onKnitRef.current = onKnit; onProgramRef.current = onProgram; onInvalidateRef.current = onInvalidate; }, [onKnit, onProgram, onInvalidate]);
   const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[] }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)) });
   useEffect(() => studio.onEngineState(setState), []);
 
   // Knit the outline on show (the opening preset's result is precomputed until the reader changes something).
   useEffect(() => {
+    if (touched.current) onInvalidateRef.current?.();
     if (!touched.current || outline.length < 3) return;
     let stale = false;
+    setShapePending(source);
     const timer = setTimeout(async () => {
-      setBusy(true);
       const request = outlineRequest(outline, preset.rib, `shape_${preset.id}`, PREVIEW_GAUGE);
       // A hand-drawn shape may be knitted turned (the worker tries each quarter-turn); a preset is knitted as drawn.
       const reply = await askShape("outline", presetId === FREE.id ? { auto: true, request } : request);
-      if (!reply || stale) return;
-      setBusy(false);
-      if (!reply.ok && reply.code === "engine_unavailable") return;
+      if (!reply || stale || sourceRef.current !== source) return;
+      setShapePending(null);
       setSeq(n => n + 1);
       if (reply.ok) {
-        setRefusal(null);
+        setFailed(null);
         const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count };
-        setShown({ result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
+        setShown({ source, result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
           turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
         lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined };
         onKnitRef.current?.({ name: shapeName(preset.id), patternJson: reply.result.pattern_json });
       } else {
         setShown(null);
-        setVm(null);
-        setVmBusy(false);
-        setRefusal({ code: reply.code, message: reply.message });
+        setChecked(null);
+        setMachinePending(null);
+        setFailed({ source, code: reply.code, message: reply.message });
       }
     }, 90);
     return () => { stale = true; clearTimeout(timer); };
-  }, [outline, preset, handles, askShape, presetId]);
+  }, [outline, preset, handles, askShape, presetId, source]);
 
   // The machine model runs once the shape has stayed still for a moment, so a drag is never queued behind it.
   useEffect(() => {
-    if (!shown?.live || !shown.patternJson) return;
+    if (!current?.live || !current.patternJson) return;
     let stale = false;
-    setVm(null);
-    setArchive(null);
-    setVmBusy(true);
+    setChecked(null);
+    setMachinePending(source);
     const timer = setTimeout(async () => {
-      const m = await askMachine("machine", { pattern_json: shown.patternJson });
-      if (!m || stale) return;
-      setVmBusy(false);
-      setVm(m.ok ? m.result.vm : null);
-      setArchive(m.ok ? m.result.archive_base64 ?? null : null);
-      if (!m.ok && m.code !== "engine_unavailable") setRefusal({ code: m.code, message: `The machine model refuses it: ${m.message}` });
+      const m = await askMachine("machine", { pattern_json: current.patternJson });
+      if (!m || stale || sourceRef.current !== source) return;
+      setMachinePending(null);
+      setChecked(m.ok ? { source, vm: m.result.vm, archive: m.result.archive_base64 ?? null } : null);
+      if (!m.ok) setFailed({ source, code: m.code, message: `The machine model could not check it: ${m.message}` });
       if (m.ok && m.result.archive_base64 && onProgramRef.current) {
         const knitout = await readArchive(m.result.archive_base64, "program.k").catch(() => null);
-        if (knitout && !stale) onProgramRef.current({ name: shapeName(shown.preset), knitout, vm: m.result.vm });
+        if (knitout && !stale && sourceRef.current === source) onProgramRef.current?.({ name: shapeName(current.preset), knitout, vm: m.result.vm });
       }
     }, 700);
     return () => { stale = true; clearTimeout(timer); };
-  }, [shown, askMachine]);
+  }, [current, source, askMachine]);
 
   const pick = (id: string) => {
     touched.current = true;
     setPresetId(id);
     // Nothing of the shape on show before carries over: not its refusal, not its download.
-    setRefusal(null);
-    setArchive(null);
+    setFailed(null);
+    setChecked(null);
     if (id === FREE.id) { setFree(null); setStroke(null); } else setHandles(startHandles(presetOf(id)));
   };
   // The fitting page's child: its chart tape values, turned into this front's measurements (shapes.ts bodiceFromTape).
@@ -212,15 +220,17 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
     setTapeError(null);
     try {
       const fit = await fetch("/exhibits/fit/fit.json").then(r => { if (!r.ok) throw Error(`HTTP ${r.status}`); return r.json(); }) as { chart: Record<string, { value_mm: number }> };
+      if (sourceRef.current !== source) return;
       const t = Object.fromEntries(Object.entries(fit.chart).map(([k, v]) => [k, v.value_mm]));
       const values = bodiceFromTape(t);
       const { handles: h, outside } = applyMeasures(preset, values);
       touched.current = true;
-      setRefusal(null);
-      setArchive(null);
+      setFailed(null);
+      setChecked(null);
       setHandles(h);
       setTape({ values, outside, head: t.head, handles: h });
     } catch (e) {
+      if (sourceRef.current !== source) return;
       setTapeError(`The fitting page's measurements did not load (${e instanceof Error ? e.message : String(e)}).`);
     }
   };
@@ -234,7 +244,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
   // hand, a fixed 40 x 40 cm sheet with a 10 cm grid.
   const svg = useRef<SVGSVGElement>(null);
   // A turned hand-drawn shape is shown as it is knitted: turned, in its own frame.
-  const turned = shown && shown.preset === presetId && shown.turn ? shown : null;
+  const turned = current?.turn ? current : null;
   const drawn = turned?.knitOutline ?? outline;
   const frame = useMemo(() => {
     const pad = 26;
@@ -280,15 +290,15 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
     return [Math.abs(p.x), -p.y];
   };
 
-  const f = shown?.result.fidelity;
+  const f = current?.result.fidelity;
   // The knitting on show belongs to the shape on show: none while a hand-drawn sheet is blank.
-  const result = shown && shown.preset === presetId && (presetId !== FREE.id || free) ? shown.result : null;
+  const result = current?.result ?? null;
   // Where a refusal names a height ("at 131.7 mm above the hem"), the drawing marks that course.
   const refusedAt = refusal ? Number(/at ([\d.]+) mm above the hem/.exec(refusal.message)?.[1]) : NaN;
   const refusedY = Number.isFinite(refusedAt) && outline.length ? Math.min(...outline.map(p => p[1])) + refusedAt : null;
   const mm = (n: number) => `${fmt(n, n < 10 ? 1 : 0)} mm`;
   return <div className="ks-studio" data-busy={busy || undefined} data-refused={!!refusal || undefined} data-preset={presetId}
-    data-outcome={refusal ? "refused" : result ? (shown?.live ? "knitted" : "precomputed") : "pending"}
+    data-outcome={refusal ? "refused" : result ? (current?.live ? "knitted" : "precomputed") : "pending"}
     data-worst={result ? result.fidelity.max_edge_error_mm.toFixed(3) : undefined}
     data-overlap={result ? result.fidelity.area_overlap.toFixed(4) : undefined}
     data-tolerance={result ? result.fidelity.tolerance_mm.toFixed(3) : undefined}
@@ -302,6 +312,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
           const p = strokeAt(e);
           if (!p) return;
           (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          touched.current = true;
+          setFree(null);
           setStroke([p]);
         }}
         onPointerMove={e => {
@@ -390,12 +402,12 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
           </label>;
         })}
       </fieldset>}
-      {presetId === FREE.id && free && <button type="button" className="ks-clear" onClick={() => { setFree(null); setRefusal(null); }}>Clear and draw again</button>}
+      {presetId === FREE.id && free && <button type="button" className="ks-clear" onClick={() => { setFree(null); setFailed(null); }}>Clear and draw again</button>}
       {refusal ? <div className="ks-refused" role="alert">
         <b>The engine will not knit this shape.</b>
         <p>{refusal.message}</p>
         <small className="ks-mono">{refusal.code}</small>
-        {shown === null && <button type="button" onClick={back}>Back to the last shape it knitted</button>}
+        {!current && <button type="button" onClick={back}>Back to the last shape it knitted</button>}
       </div> : result && f && <div className="ks-verdict" aria-live="polite">
         <b>{f.max_edge_error_mm <= f.wale_pitch_mm / 2 ? "Knitted to your line" : `Within ${mm(f.max_edge_error_mm)} of your line`}</b>
         {turned && <p className="ks-turned">Knitted turned {turned.turn === 2 ? "upside down" : "a quarter"}, so the courses run
@@ -407,13 +419,13 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
           <div><dt>Shaping</dt><dd>{fmt(f.decreases)} · {fmt(f.cast_on_increases)}<small>decreases · cast-on increases</small></dd></div>
           {f.held_loops > 0 && <div><dt>Neckline</dt><dd>{f.held_loops} held<small>for {f.held_courses} courses, then two yarns</small></dd></div>}
         </dl>
-        {preset.measures && shown?.handles && <table className="ks-asked">
+        {preset.measures && current?.handles && <table className="ks-asked">
           <caption>Asked, and knitted in whole stitches and courses</caption>
           <thead><tr><th scope="col">Measurement</th><th scope="col">Asked</th><th scope="col">Knitted</th></tr></thead>
           <tbody>{preset.measures.map(m => {
             const rows = f.rows.map(r => ({ y: f.hem_y_mm + r.y_mm, knitted: r.knitted_mm }));
             const top = f.hem_y_mm + f.formed_courses * f.course_height_mm;
-            const asked = m.get(shown.handles), got = knittedMeasure(m.key, shown.handles, rows, top, f.wale_pitch_mm, f.course_height_mm);
+            const asked = m.get(current.handles), got = knittedMeasure(m.key, current.handles, rows, top, f.wale_pitch_mm, f.course_height_mm);
             return <tr key={m.key}><th scope="row">{m.label}</th><td>{fmt(asked)} mm</td>
               <td>{got === null ? "—" : `${fmt(got)} mm`}{got !== null && <small>{got - asked >= 0.5 ? "+" : got - asked <= -0.5 ? "−" : "±"}{fmt(Math.abs(got - asked))}</small>}</td></tr>;
           })}</tbody>
@@ -426,13 +438,13 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
       </p>
       {archive && !refusal && <button type="button" className="ks-download" onClick={download}>
         Download it to knit: chart, row-by-row instructions and machine program (ZIP)</button>}
-      {onWatch && shown && !refusal && <button type="button" className="ks-watch" onClick={onWatch}>
+      {onWatch && current && !refusal && <button type="button" className="ks-watch" onClick={onWatch}>
         Watch the yarn knit it, stitch by stitch <span aria-hidden="true">↑</span></button>}
       <p className="ks-note">The engine knits whole stitches, {fmt(f?.wale_pitch_mm ?? 4.5, 1)} mm wide and {fmt(f?.course_height_mm ?? 3.3, 1)} mm tall at
         this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease) or out by {f?.max_widen_per_course ?? 2} (cast on); a line that
         turns faster is followed a few courses early or late, keeping inside it, the red marks show where, and past {mm(f?.tolerance_mm ?? 9.1)} from
         the line the shape is refused rather than bent.</p>
-      <p className="ks-engine" data-state={state}>{state === "loading" ? "Loading the engine…" : shown?.live ? `Knitted in this tab in ${shown.ms !== null ? (shown.ms < 1000 ? `${fmt(shown.ms)} ms` : `${fmt(shown.ms / 1000, 1)} s`) : "…"} by the project’s engine.` : state === "failed" ? "The engine could not start in this browser; the drawing shows the precomputed shape." : "Made in advance by the same engine. Drag a handle to knit it again in this tab."}</p>
+      <p className="ks-engine" data-state={state}>{state === "loading" ? "Loading the engine…" : current?.live ? `Knitted in this tab in ${current.ms !== null ? (current.ms < 1000 ? `${fmt(current.ms)} ms` : `${fmt(current.ms / 1000, 1)} s`) : "…"} by the project’s engine.` : state === "failed" ? "The engine could not check the current shape. No previous result is used for it." : current ? "Made in advance by the same engine. Drag a handle to knit it again in this tab." : "Your outline is waiting to be knitted."}</p>
     </div>
   </div>;
 }

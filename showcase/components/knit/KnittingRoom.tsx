@@ -641,10 +641,17 @@ export default function KnittingRoom() {
   // shape until the reader changes it.
   const [yarnPiece, setYarnPiece] = useState<{ key: string; name: string; piece: KnitPiece } | null>(null);
   const [studioProgram, setStudioProgram] = useState<StudioProgram | null>(null);
+  const [studioEdited, setStudioEdited] = useState(false);
+  const pieceRevision = useRef(0);
   const [replay, setReplay] = useState(0);
   const yarnChapter = useRef<HTMLDivElement>(null);
   const onKnit = useCallback((s: StudioShape) => {
-    setYarnPiece({ key: `${s.name}:${s.patternJson.length}:${s.patternJson.slice(-64)}`, name: s.name, piece: compactPiece(s.patternJson) });
+    setYarnPiece({ key: String(++pieceRevision.current), name: s.name, piece: compactPiece(s.patternJson) });
+  }, []);
+  const invalidateStudio = useCallback(() => {
+    setStudioEdited(true);
+    setYarnPiece(null);
+    setStudioProgram(null);
   }, []);
   const watch = useCallback(() => {
     yarnChapter.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
@@ -676,8 +683,9 @@ export default function KnittingRoom() {
               front, with a ribbed hem, curved armholes, sloped shoulders and a scoop neck. Draw or pick another and
               the yarn knits that one here.</p></div>
           <div ref={yarnChapter}>
-            <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath key={yarnPiece ? yarnPiece.key : "baked"} piece={yarnPiece?.piece ?? p.piece}
-              name={yarnPiece?.name ?? p.name} replay={replay} />} />
+            {studioEdited && !yarnPiece ? <p role="status">Waiting for the studio to knit the current outline.</p>
+              : <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath key={yarnPiece ? yarnPiece.key : "baked"} piece={yarnPiece?.piece ?? p.piece}
+                name={yarnPiece?.name ?? p.name} replay={replay} />} />}
           </div>
         </section>
 
@@ -688,7 +696,7 @@ export default function KnittingRoom() {
               together, where to split for a neckline. It measures how far whole stitches land from the drawing, at
               the preview gauge of 22 stitches and 30 courses per 100 mm, and runs the result on its model of a
               knitting machine.</p></div>
-          <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} onKnit={onKnit} onProgram={setStudioProgram} onWatch={watch} />} />
+          <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} onKnit={onKnit} onProgram={setStudioProgram} onWatch={watch} onInvalidate={invalidateStudio} />} />
           {shape && shape !== "failed" && shape.bolero && <div className="ks-bolero-block">
             <h3>The bolero from the altering page, knitted piece by piece</h3>
             <p>The engine drafts this bolero to sew for {shape.bolero.wearer}: back (cut on the fold, shown whole), front and
@@ -707,9 +715,10 @@ export default function KnittingRoom() {
             <p>A knitting machine has two beds of hooked needles facing each other. The program says, needle by
               needle, which loops to knit, which to move to the other bed and how far to slide the back bed. Here is
               the program of the shape on show in the studio, played back on a drawing of the beds.</p></div>
-          <Loaded<[ProgramData, SwatchData, PanelData]> data={[program, swatches, panel]} show={(p, s, pn) =>
+          {studioEdited && !studioProgram ? <p role="status">Waiting for the current shape&rsquo;s machine check.</p>
+            : <Loaded<[ProgramData, SwatchData, PanelData]> data={[program, swatches, panel]} show={(p, s, pn) =>
             <MachineRoom program={studioProgram ? { knitout: studioProgram.knitout, vm: studioProgram.vm as ProgramData["vm"] } : p}
-              name={studioProgram?.name ?? pn.name} swatches={s} />} />
+              name={studioProgram?.name ?? pn.name} swatches={s} />} />}
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-swatch">
