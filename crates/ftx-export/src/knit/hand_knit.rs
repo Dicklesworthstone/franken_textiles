@@ -639,6 +639,69 @@ pub fn export_hand_knit_document(
                         None,
                     );
                 }
+                if multi_carrier {
+                    let cl_y = cal_y + 58.0;
+                    cv.fill_gray(0.0);
+                    cv.text(
+                        leg_x,
+                        cl_y + 2.8,
+                        "Yarn Carriers / Colors",
+                        3.0,
+                        TextAnchor::Start,
+                        true,
+                        None,
+                    );
+                    let max_pdf_carriers = 5usize;
+                    let visible = if carrier_palette.len() > max_pdf_carriers {
+                        max_pdf_carriers - 1
+                    } else {
+                        carrier_palette.len()
+                    };
+                    for (idx, (cid, yid)) in carrier_palette.iter().take(visible).enumerate() {
+                        let cy = cl_y + 5.5 + idx as f64 * 6.5;
+                        let box_pts = [
+                            Vec2::new(leg_x, cy),
+                            Vec2::new(leg_x + 4.5, cy),
+                            Vec2::new(leg_x + 4.5, cy + 4.5),
+                            Vec2::new(leg_x, cy + 4.5),
+                        ];
+                        cv.width(0.25);
+                        cv.stroke_gray(0.2);
+                        if idx > 0 {
+                            cv.fill_gray(carrier_pdf_gray(idx));
+                            cv.path(&box_pts, true);
+                            cv.raw("B");
+                        } else {
+                            cv.path(&box_pts, true);
+                            cv.raw("S");
+                        }
+                        cv.fill_gray(0.0);
+                        let label = ascii_text(&format!("Carrier {cid}: {yid}"));
+                        cv.text(
+                            leg_x + 6.5,
+                            cy + 3.4,
+                            &label,
+                            2.8,
+                            TextAnchor::Start,
+                            false,
+                            None,
+                        );
+                    }
+                    if carrier_palette.len() > visible {
+                        let rem = carrier_palette.len() - visible;
+                        let cy = cl_y + 5.5 + visible as f64 * 6.5;
+                        cv.fill_gray(0.0);
+                        cv.text(
+                            leg_x,
+                            cy + 3.4,
+                            &format!("(+{rem} more carrier(s); see written guide)"),
+                            2.6,
+                            TextAnchor::Start,
+                            false,
+                            None,
+                        );
+                    }
+                }
                 cv.fill_gray(0.0);
                 let print_instruction = "Print A4 at 100% / Actual size. Join chart edges in tile order; no overlapping cells.";
                 cv.text(
@@ -2086,6 +2149,15 @@ mod tests {
         assert!(exported.svg_text.contains(r#"id="carrier-legend""#));
         assert!(exported.svg_text.contains(r##"fill="#dbeafe""##));
         assert!(exported.svg_text.contains("Carrier 2: merino-navy"));
+        // Multi-carrier A4 PDF tiles also include a grayscale carrier swatch legend
+        let pdf_streams: String = pdf_objects(&exported.pdf_bytes)
+            .values()
+            .filter_map(|(_, s)| s.as_ref())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+        assert!(pdf_streams.contains("Yarn Carriers / Colors"));
+        assert!(pdf_streams.contains("Carrier 1: merino-cream"));
+        assert!(pdf_streams.contains("Carrier 2: merino-navy"));
         // Bold 5x5 guide lines exist in SVG
         assert!(exported.svg_text.contains(r#"stroke-width="0.46""#));
         // Written guide includes yarn BOM, condensed repeat folding, and stitch counts
