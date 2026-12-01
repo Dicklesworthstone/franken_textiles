@@ -578,7 +578,21 @@ pub fn inspect_knit_doc(
         min_half_width_sts = min_half_width_sts.min(half);
         max_half_width_sts = max_half_width_sts.max(half);
     }
-    let course_count = formed_course_stitches.len() as u32;
+    let has_any_bind_off = doc
+        .stitches
+        .iter()
+        .any(|node| node.kind == LoopKind::BindOff);
+    let manual_flatbed_cast_on_zero_height = doc.metadata.get("bind_off_mode").map(String::as_str)
+        == Some("manual_flatbed_bind_off")
+        && !has_any_bind_off
+        && course_series
+            .first()
+            .is_some_and(|&(course, _, all_cast_on, _)| {
+                all_cast_on && formed_course_stitches.contains_key(&course)
+            })
+        && formed_course_stitches.len() > 1;
+    let course_count =
+        (formed_course_stitches.len() - usize::from(manual_flatbed_cast_on_zero_height)) as u32;
     if course_count == 0 {
         min_course_stitches = 0;
         min_half_width_sts = 0;
@@ -600,7 +614,11 @@ pub fn inspect_knit_doc(
     let finished_dimensions_supported =
         course_count > 0 && known_surface && doc.short_row_turns.is_empty();
     let dimension_note = if finished_dimensions_supported {
-        "Nominal dimensions from the unchanged source graph and stated gauge. Bind-off and held-only rows add no height; rib/cable relaxation, finishing and dressed fit are not separately modeled."
+        if manual_flatbed_cast_on_zero_height {
+            "Nominal dimensions from the unchanged source graph and stated gauge. Manual flatbed cast-on and held-only rows add no height; live top loops require manual bind-off, and rib/cable relaxation, finishing and dressed fit are not separately modeled."
+        } else {
+            "Nominal dimensions from the unchanged source graph and stated gauge. Bind-off and held-only rows add no height; rib/cable relaxation, finishing and dressed fit are not separately modeled."
+        }
     } else {
         "Source stitch-layout extents only: branches, short rows or undeclared surface topology do not identify one finished garment width or height. Use the original component sizing report; no whole-garment gauge-redraft recommendation is inferred."
     };
@@ -1158,19 +1176,33 @@ fn evaluate_machine_compatibility(
         && !dimensions.is_tubular
         && !uses_back
     {
-        let mut course_carriers: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+        let shoulder_start = doc
+            .metadata
+            .get("shoulder_start_course")
+            .and_then(|raw| raw.parse::<u32>().ok());
+        let mut course_state: BTreeMap<u32, (BTreeSet<&str>, BTreeSet<i32>)> = BTreeMap::new();
         for stitch in &doc.stitches {
-            if stitch.kind == LoopKind::Slip {
+            if stitch.kind == LoopKind::Slip || shoulder_start.is_some_and(|sh| stitch.course >= sh)
+            {
                 continue;
             }
-            let entry = course_carriers.entry(stitch.course).or_default();
+            let (carriers, wales) = course_state.entry(stitch.course).or_default();
+            wales.insert(stitch.wale);
             for carrier in &stitch.carrier_ids {
-                entry.insert(carrier.as_str());
+                carriers.insert(carrier.as_str());
             }
         }
-        let fair_isle_courses = course_carriers
+        let fair_isle_courses = course_state
             .values()
-            .filter(|carriers| carriers.len() == 2)
+            .filter(|(carriers, wales)| {
+                carriers.len() == 2
+                    && wales
+                        .first()
+                        .zip(wales.last())
+                        .is_some_and(|(&first, &last)| {
+                            i64::from(last) - i64::from(first) + 1 == wales.len() as i64
+                        })
+            })
             .count();
         if fair_isle_courses > 0 {
             advisories.push(format!(
@@ -1869,6 +1901,114 @@ mod tests {
                 .iter()
                 .any(|note| note.contains("KC-I + MC")),
             "single-color panel should not report Fair Isle KC-I + MC advisory"
+        );
+    }
+
+    #[test]
+    fn inspection_accounts_manual_flatbed_bind_off_height_and_skips_split_shoulder_fair_isle_false_positive()
+     {
+        let profile = MachineProfile::brother_kh930_ayab();
+        let pitch = profile.needle_pitch_mm;
+        let height = pitch * 0.8;
+        let gauge = GaugeSpec {
+            wales_per_100mm: 100.0 / pitch,
+            courses_per_100mm: 100.0 / height,
+            needle_pitch_mm: pitch,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let straight = draft_shaped_panel(
+            &ParametricPanelSpec {
+                name: "ayab_height_check".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                hem_width_mm: 12.0 * pitch,
+                chest_width_mm: 16.0 * pitch,
+                length_mm: 14.0 * height,
+                armhole_depth_mm: 0.0,
+                armhole_inset_total_mm: 0.0,
+                neck_width_mm: 0.0,
+                neck_depth_mm: 0.0,
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-180tex".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &gauge,
+            &profile,
+        )
+        .unwrap();
+        assert_eq!(
+            straight.metadata.get("bind_off_mode").map(String::as_str),
+            Some("manual_flatbed_bind_off")
+        );
+        let formed: u32 = straight.metadata["formed_course_count"].parse().unwrap();
+        assert_eq!(formed, 14);
+        let report = inspect_knit_doc(
+            &straight,
+            &KnitInspectOptions {
+                machines: vec![profile.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.dimensions.course_count, formed);
+        assert!(
+            (report.dimensions.height_mm - f64::from(formed) * height).abs() < 1e-9,
+            "manual flatbed panel height {} must match formed courses ({} mm)",
+            report.dimensions.height_mm,
+            f64::from(formed) * height
+        );
+        assert!(
+            (report.dimensions.width_min_mm - 12.0 * pitch).abs() < 1e-9,
+            "cast-on hem width must remain accounted in width_min_mm"
+        );
+        assert!(
+            report
+                .dimensions
+                .dimension_note
+                .contains("Manual flatbed cast-on")
+        );
+
+        // An open-neck Brother panel uses carriers A and B for separate shoulders across held
+        // center loops; inspection must NOT misclassify split shoulders as 2-color Fair Isle.
+        let open_neck = draft_shaped_panel(
+            &ParametricPanelSpec {
+                name: "ayab_open_neck_check".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                hem_width_mm: 16.0 * pitch,
+                chest_width_mm: 16.0 * pitch,
+                length_mm: 14.0 * height,
+                armhole_depth_mm: 0.0,
+                armhole_inset_total_mm: 0.0,
+                neck_width_mm: 4.0 * pitch,
+                neck_depth_mm: 3.0 * height,
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-180tex".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &gauge,
+            &profile,
+        )
+        .unwrap();
+        let neck_report = inspect_knit_doc(
+            &open_neck,
+            &KnitInspectOptions {
+                machines: vec![profile.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !neck_report.machine_compatibility[0]
+                .advisories
+                .iter()
+                .any(|note| note.contains("KC-I + MC") || note.contains("Fair Isle")),
+            "split-shoulder open neck must not trigger Fair Isle advisory: {:?}",
+            neck_report.machine_compatibility[0].advisories
         );
     }
 }
