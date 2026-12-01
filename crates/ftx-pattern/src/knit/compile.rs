@@ -1357,6 +1357,12 @@ pub fn compile_knit_doc(
                 compiler.gather(node, needle)?;
                 compiler.reset_rack();
                 if referenced_parents.contains(&node.id) {
+                    if node.parents.len() != 1 {
+                        return Err(topology_refusal(
+                            node,
+                            "a referenced slip ID must name one physical loop; retain the separate parent identities of a held stack",
+                        ));
+                    }
                     compiler.live.insert(needle, vec![node.id]);
                 } else if course_idx == last_course {
                     for parent in &node.parents {
@@ -4313,6 +4319,39 @@ mod tests {
         let sr_err = compile_knit_doc(&infant_sr, &profile, None, None, None).unwrap_err();
         assert_eq!(sr_err.code, RefusalCode::MaterialProcessHazard);
         assert!(sr_err.message.contains("short-row"));
+    }
+
+    #[test]
+    fn slip_alias_cannot_collapse_a_live_tuck_stack_into_one_parent() {
+        use Bed::Front as F;
+        use LoopKind::{CastOn, Knit, Slip, Tuck};
+        let profile = MachineProfile::hand_knit(4.0);
+        let mut doc = topology_doc(vec![
+            topology_node(0, 0, 0, F, CastOn, &[]),
+            topology_node(1, 1, 0, F, Tuck, &[0]),
+            topology_node(2, 2, 0, F, Slip, &[0, 1]),
+            topology_node(3, 3, 0, F, Knit, &[2]),
+        ]);
+        let error = compile_knit_doc(&doc, &profile, None, None, None).unwrap_err();
+        assert_eq!(error.code, RefusalCode::MachineStateInfeasible);
+        assert!(error.message.contains("one physical loop"));
+
+        // A slip can hold several loops, but subsequent formation must name
+        // their unchanged identities and bottom-to-top order separately.
+        doc.stitches[3].parents = vec![
+            crate::knit::ParentRef {
+                stitch_id: 0,
+                stack_pos: 0,
+            },
+            crate::knit::ParentRef {
+                stitch_id: 1,
+                stack_pos: 1,
+            },
+        ];
+        let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+        assert_eq!(bundle.vm_report.max_loops_on_hook, 2);
+        let hooks = replay_parentage(&doc, &bundle.program, &[0, 1, 3]);
+        assert_eq!(hooks.values().flatten().copied().collect::<Vec<_>>(), vec![3]);
     }
 
     #[test]
