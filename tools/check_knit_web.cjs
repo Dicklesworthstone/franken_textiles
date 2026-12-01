@@ -3394,6 +3394,18 @@ async function loadWorker(api) {
 }
 const loadedWorker = await loadWorker(workerApi);
 assert.equal(loadedWorker.messages[0].type, "ready");
+const outlineReq = { type: "outline", request: 987, payload: { panel: { outline_mm: [[0, 0], [40, 0], [20, 40]] } } };
+await loadedWorker.scope.self.onmessage({ data: outlineReq });
+assert.equal(loadedWorker.messages.at(-1).type, "error");
+assert.equal(loadedWorker.messages.at(-1).request, outlineReq.request);
+assert.match(loadedWorker.messages.at(-1).message, /no outline drafter/);
+workerApi.knit_outline_json = raw => {
+  assert.deepEqual(JSON.parse(raw), outlineReq.payload);
+  return JSON.stringify({ ok: true, result: { fidelity: { formed_courses: 10 } } });
+};
+await loadedWorker.scope.self.onmessage({ data: outlineReq });
+assert.equal(loadedWorker.messages.at(-1).kind, "outline");
+assert.equal(loadedWorker.messages.at(-1).result.fidelity.formed_courses, 10);
 await loadedWorker.scope.self.onmessage({ data: inspectReq });
 assert.equal(forwardedInspect.pattern_json, rawPattern);
 assert.equal(forwardedInspect.qualification_json, rawInspectQualification);
