@@ -67,18 +67,35 @@ impl LoopCompiler<'_> {
         self.set_rack(0);
     }
 
+    fn is_back_side(bed: Bed) -> bool {
+        matches!(bed, Bed::Back | Bed::BackSlider)
+    }
+
+    fn opposite_slider(bed: Bed) -> Bed {
+        if Self::is_back_side(bed) {
+            Bed::FrontSlider
+        } else {
+            Bed::BackSlider
+        }
+    }
+
     fn crossing_rack(from: Needle, to: Needle) -> Option<i64> {
-        match (from.bed, to.bed) {
-            (Bed::Front, Bed::Back) => Some((i64::from(from.index) - i64::from(to.index)) * 4),
-            (Bed::Back, Bed::Front) => Some((i64::from(to.index) - i64::from(from.index)) * 4),
-            _ => None,
+        let from_back = Self::is_back_side(from.bed);
+        let to_back = Self::is_back_side(to.bed);
+        if from_back == to_back {
+            return None;
+        }
+        if !from_back {
+            Some((i64::from(from.index) - i64::from(to.index)) * 4)
+        } else {
+            Some((i64::from(to.index) - i64::from(from.index)) * 4)
         }
     }
 
     fn live_bed_counts(&self) -> [usize; 2] {
         let mut counts = [0, 0];
         for needle in self.live.keys() {
-            counts[usize::from(needle.bed == Bed::Back)] += 1;
+            counts[usize::from(Self::is_back_side(needle.bed))] += 1;
         }
         counts
     }
@@ -114,11 +131,10 @@ impl LoopCompiler<'_> {
                 .then_some(delta.max(rack.unsigned_abs()))
         };
         for &(from, to) in route {
-            let rack = match (from.bed, to.bed) {
-                (Bed::Front, Bed::Back) => (i64::from(from.index) - i64::from(to.index)) * 4,
-                (Bed::Back, Bed::Front) => (i64::from(to.index) - i64::from(from.index)) * 4,
-                _ => return None,
-            };
+            if (from.bed.is_slider() || to.bed.is_slider()) && !self.profile.has_sliders {
+                return None;
+            }
+            let rack = Self::crossing_rack(from, to)?;
             if rack.abs() > i64::from(self.profile.max_racking_quarter_pitches)
                 || [from.index, to.index]
                     .iter()
@@ -139,9 +155,9 @@ impl LoopCompiler<'_> {
             if source == 0 || source + destination > usize::from(self.profile.max_loops_per_hook) {
                 return None;
             }
-            counts[usize::from(from.bed == Bed::Back)] -= 1;
+            counts[usize::from(Self::is_back_side(from.bed))] -= 1;
             if destination == 0 {
-                counts[usize::from(to.bed == Bed::Back)] += 1;
+                counts[usize::from(Self::is_back_side(to.bed))] += 1;
             }
             changed.insert(from, 0);
             changed.insert(to, source + destination);
@@ -165,10 +181,16 @@ impl LoopCompiler<'_> {
         to: Needle,
         check_return_zero: bool,
     ) -> Result<(), Refusal> {
+        if (from.bed.is_slider() || to.bed.is_slider()) && !self.profile.has_sliders {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                "slider transfer requires a slider-equipped V-bed profile",
+            ));
+        }
         let Some(rack) = Self::crossing_rack(from, to) else {
             return Err(Refusal::new(
                 RefusalCode::MachineStateInfeasible,
-                "parent transfer requires opposite main beds",
+                "parent transfer requires opposite beds",
             ));
         };
         if rack.abs() > i64::from(self.profile.max_racking_quarter_pitches) {
@@ -272,6 +294,30 @@ impl LoopCompiler<'_> {
                     self.cross_inner(source, target, false)?;
                 }
                 return Ok(());
+            }
+
+            // On slider-equipped industrial V-beds (Shima/Stoll/generic-slider-12e),
+            // route full-gauge same-bed shifts cleanly through an empty opposite slider
+            // hook in 2 transfers without disturbing live opposite-bed loops.
+            if self.profile.has_sliders {
+                let slider_bed = Self::opposite_slider(from.bed);
+                for &index in &middles {
+                    let middle = Needle::new(slider_bed, index as i32);
+                    if !self.live.contains_key(&middle) {
+                        let route = vec![(from, middle), (middle, to)];
+                        if let Some(cost) = self.route_cost(&route)
+                            && best.as_ref().is_none_or(|(previous, _)| cost < *previous)
+                        {
+                            best = Some((cost, route));
+                        }
+                    }
+                }
+                if let Some((_, route)) = best.take() {
+                    for (source, target) in route {
+                        self.cross_inner(source, target, false)?;
+                    }
+                    return Ok(());
+                }
             }
 
             // Full-gauge tubes occupy both beds. Temporarily park the opposite
@@ -412,7 +458,14 @@ impl LoopCompiler<'_> {
         for (from_wale, to_wale) in cable.transfers() {
             let from = map_needle(Bed::Front, from_wale);
             let to = map_needle(Bed::Front, to_wale);
-            let back = map_needle(Bed::Back, from_wale);
+            let back_main = map_needle(Bed::Back, from_wale);
+            let back = if !self.live.contains_key(&back_main) {
+                back_main
+            } else if self.profile.has_sliders {
+                map_needle(Bed::BackSlider, from_wale)
+            } else {
+                back_main
+            };
             let node = nodes
                 .iter()
                 .copied()
@@ -4427,5 +4480,163 @@ mod tests {
             "2x2 cable crossing should batch into 3 rack moves (+8, -8, 0)"
         );
         assert_eq!(cable_bundle.vm_report.total_transfers, 8);
+    }
+
+    #[test]
+    fn slider_beds_route_full_gauge_tube_transfers_and_circular_cables() {
+        use Bed::{Back as B, BackSlider as BS, Front as F};
+        use LoopKind::{Cable, CastOn, Decrease, Knit};
+
+        // 1) Full-gauge tube (f0..f31 and b0..b31 ALL occupied) shifting an interior front stitch
+        //    f15 -> f16 on generic-slider-12e must route via BackSlider in 2 transfers without
+        //    disturbing any back-bed hook, and pass full V-bed VM verification.
+        let mut slider = MachineProfile::generic_slider_12e();
+        slider.requires_calibration_swatch = false;
+        let mut sliderless = MachineProfile::generic_vbed_12e();
+        sliderless.requires_calibration_swatch = false;
+
+        let mut live = BTreeMap::new();
+        for i in 0..32i32 {
+            live.insert(Needle::new(F, i), vec![i as u32]);
+            live.insert(Needle::new(B, i), vec![(100 + i) as u32]);
+        }
+        let mut compiler = LoopCompiler {
+            profile: &slider,
+            live: live.clone(),
+            bridge_racks: BTreeSet::from([0]),
+            current_rack: 0,
+            ops: Vec::new(),
+        };
+        let from = Needle::new(F, 15);
+        let to = Needle::new(F, 16);
+        compiler.transfer(from, to).unwrap();
+        compiler.reset_rack();
+        let xfers: Vec<_> = compiler
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                KnitoutOp::Xfer { from, to } => Some((*from, *to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            xfers.len(),
+            2,
+            "slider transfer should take exactly 2 xfers"
+        );
+        assert!(
+            xfers.iter().any(|(a, b)| a.bed == BS || b.bed == BS),
+            "full-gauge front shift must route through BackSlider"
+        );
+        assert_eq!(compiler.live[&to], vec![16, 15]);
+        // Every back-bed hook must remain completely untouched
+        for i in 0..32i32 {
+            assert_eq!(compiler.live[&Needle::new(B, i)], vec![(100 + i) as u32]);
+        }
+
+        // 2) Full-gauge circular 2x2 front cable (with live back-bed tube stitches underneath!)
+        //    compiles cleanly on generic-slider-12e using BackSlider and refuses on sliderless V-bed.
+        let mut nodes = Vec::new();
+        let mut next_id = 0u32;
+        let mut front_prev = BTreeMap::new();
+        let mut back_prev = BTreeMap::new();
+        for w in 0..8i32 {
+            nodes.push(topology_node(next_id, 0, w, F, CastOn, &[]));
+            front_prev.insert(w, next_id);
+            next_id += 1;
+            nodes.push(topology_node(next_id, 0, w, B, CastOn, &[]));
+            back_prev.insert(w, next_id);
+            next_id += 1;
+        }
+        let mut front_c1 = BTreeMap::new();
+        let mut back_c1 = BTreeMap::new();
+        for w in 0..8i32 {
+            nodes.push(topology_node(next_id, 1, w, F, Knit, &[front_prev[&w]]));
+            front_c1.insert(w, next_id);
+            next_id += 1;
+            nodes.push(topology_node(next_id, 1, w, B, Knit, &[back_prev[&w]]));
+            back_c1.insert(w, next_id);
+            next_id += 1;
+        }
+        for w in 0..8i32 {
+            let (kind, parent) = match w {
+                2 => (Cable, front_c1[&4]),
+                3 => (Cable, front_c1[&5]),
+                4 => (Cable, front_c1[&2]),
+                5 => (Cable, front_c1[&3]),
+                _ => (Knit, front_c1[&w]),
+            };
+            nodes.push(topology_node(next_id, 2, w, F, kind, &[parent]));
+            next_id += 1;
+            nodes.push(topology_node(next_id, 2, w, B, Knit, &[back_c1[&w]]));
+            next_id += 1;
+        }
+        let mut tube_cable = topology_doc(nodes);
+        tube_cable.gauge.needle_pitch_mm = slider.needle_pitch_mm;
+        for st in &mut tube_cable.stitches {
+            st.cam_stitch_setting.machine_family = slider.id.clone();
+        }
+        tube_cable.cable_groups.push(CableGroup {
+            course: 2,
+            left_wales: vec![2, 3],
+            right_wales: vec![4, 5],
+            left_in_front: true,
+        });
+
+        let compiled = compile_knit_doc(&tube_cable, &slider, None, None, None).unwrap();
+        let used_slider = compiled.program.ops.iter().any(|op| {
+            matches!(
+                op,
+                KnitoutOp::Xfer { from, to } if from.bed.is_slider() || to.bed.is_slider()
+            )
+        });
+        assert!(
+            used_slider,
+            "circular full-gauge cable must park on BackSlider"
+        );
+        assert_eq!(compiled.vm_report.total_transfers, 8);
+
+        // Sliderless machine must refuse circular full-gauge cable with occupied back hooks!
+        let mut tube_no_slider = tube_cable.clone();
+        for st in &mut tube_no_slider.stitches {
+            st.cam_stitch_setting.machine_family = sliderless.id.clone();
+        }
+        let err = compile_knit_doc(&tube_no_slider, &sliderless, None, None, None).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+
+        // Full-gauge interior decrease in a tube also compiles cleanly on slider V-bed
+        let mut dec_nodes = Vec::new();
+        let mut did = 0u32;
+        let mut fp = BTreeMap::new();
+        let mut bp = BTreeMap::new();
+        for w in 0..8i32 {
+            dec_nodes.push(topology_node(did, 0, w, F, CastOn, &[]));
+            fp.insert(w, did);
+            did += 1;
+            dec_nodes.push(topology_node(did, 0, w, B, CastOn, &[]));
+            bp.insert(w, did);
+            did += 1;
+        }
+        // Course 1 narrows left edge on both beds (0..=7 -> 1..=7)
+        for w in 1..8i32 {
+            if w == 1 {
+                dec_nodes.push(topology_node(did, 1, w, F, Decrease, &[fp[&1], fp[&0]]));
+                did += 1;
+                dec_nodes.push(topology_node(did, 1, w, B, Decrease, &[bp[&1], bp[&0]]));
+                did += 1;
+            } else {
+                dec_nodes.push(topology_node(did, 1, w, F, Knit, &[fp[&w]]));
+                did += 1;
+                dec_nodes.push(topology_node(did, 1, w, B, Knit, &[bp[&w]]));
+                did += 1;
+            }
+        }
+        let mut dec_doc = topology_doc(dec_nodes);
+        dec_doc.gauge.needle_pitch_mm = slider.needle_pitch_mm;
+        for st in &mut dec_doc.stitches {
+            st.cam_stitch_setting.machine_family = slider.id.clone();
+        }
+        let dec_bundle = compile_knit_doc(&dec_doc, &slider, None, None, None).unwrap();
+        assert_eq!(dec_bundle.vm_report.total_transfers, 4);
     }
 }
