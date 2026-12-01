@@ -1372,12 +1372,9 @@ pub fn compile_knit_doc(
                 && previous.bed == node.bed
                 && (previous.kind != LoopKind::Tuck || previous.parents.is_empty())
                 && held_needles.iter().any(|&(held_needle, formed_id)| {
-                    last_formed_id.get(&held_needle) == Some(&formed_id)
+                    held_needle != needle
+                        && last_formed_id.get(&held_needle) == Some(&formed_id)
                         && compiler.live.contains_key(&held_needle)
-                        && match *previous_dir {
-                            CourseDir::Plus => held_needle.index > needle.index,
-                            CourseDir::Minus => held_needle.index < needle.index,
-                        }
                 })
             {
                 return Err(Refusal::new(
@@ -3565,6 +3562,7 @@ mod tests {
             profile: &profile,
             live: BTreeMap::from([(front, vec![0, 1])]),
             bridge_racks: BTreeSet::new(),
+            current_rack: 0,
             ops: Vec::new(),
         };
         compiler.cross(front, back).unwrap();
