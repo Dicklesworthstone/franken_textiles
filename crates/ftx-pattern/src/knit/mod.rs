@@ -14,6 +14,7 @@ pub mod inspect;
 pub mod ir;
 pub mod lifted_procir;
 pub mod lifted_tangle;
+pub mod outline;
 pub mod profile;
 pub mod receipts;
 pub mod shaping;
@@ -76,4 +77,5 @@ pub use receipts::{
     DRAPE_UNCERTAINTY_SCHEMA, DrapeUncertaintyReceipt, FourClaimsVerdict, KNIT_CERT_SCHEMA,
     KnitMachineCert, KnitSwatchQualification,
 };
+pub use outline::{OutlineDraft, OutlineFidelity, OutlinePanelSpec, OutlineRow, draft_outline_panel};
 pub use shaping::{BoundaryRing, EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};

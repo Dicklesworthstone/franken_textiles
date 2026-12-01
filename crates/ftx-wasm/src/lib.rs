@@ -11,6 +11,7 @@ pub mod fold;
 pub mod knit;
 pub mod knit_body;
 pub mod knit_drape;
+pub mod knit_outline;
 pub mod knit_shape;
 pub mod knit_shell;
 pub mod manufacturing;
