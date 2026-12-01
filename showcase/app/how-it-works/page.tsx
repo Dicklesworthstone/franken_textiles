@@ -162,7 +162,7 @@ export default function HowItWorks() {
     <Deliverables/>
     <PlatformCapabilities/>
 
-    <section className="ft-block"><div className="wrap ft-block-grid">
+    <section className="ft-block" id="body"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">The body</p><h2>A body, not a dress form.</h2>
         <p>The usual wearer is a small child, and a child is not a scaled-down adult.</p></div>
       <div className="ft-prose">
@@ -178,6 +178,7 @@ export default function HowItWorks() {
         <p>The fit reports what it could not match. Every value it reads off the fitted body without a measurement behind it is
           labelled <code>MODEL_FIT</code>, never “measured”. That label matters: a body fitted to height alone came out 62 to 75 mm too small
           around the chest, waist and hip of the 92 cm reference toddler.</p>
+        <p><a className="ft-text-link" href="/measuring/">Measure in the browser: which measurements, from a tape or a photo, and when they are enough →</a></p>
       </div>
     </div></section>
 

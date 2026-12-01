@@ -9,6 +9,7 @@ export interface SiteLink { href: string; label: string; note: string; thumb?: s
 export const exhibits: SiteLink[] = [
   { href: "/studies/skirt/", thumb: "skirt", label: "Skirt atelier", note: "Compare two hems on fitted adult forms" },
   { href: "/studies/wrap-skirt/", thumb: "wrap-skirt", label: "Wrap skirt overlap", note: "Check front overlap, tie reach, and neutral vs seated Anny slices" },
+  { href: "/measuring/", thumb: "measuring", label: "Measuring", note: "See which measurements a garment needs, measure from a photo, and find a point on a child who won't stand still" },
   { href: "/sections/studies/#drape-room", thumb: "drape-room", label: "Drape room", note: "Sew five flat pieces onto a fitted body" },
   { href: "/studies/pose/", thumb: "pose", label: "Posing room", note: "Drag an arm and the solver sews the bolero on again in your browser" },
   { href: "/studies/trousers/", thumb: "trousers", label: "Trouser study", note: "Bend knees, test elastic grip, and slice through sewn folds" },

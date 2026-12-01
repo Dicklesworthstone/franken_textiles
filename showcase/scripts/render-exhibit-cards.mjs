@@ -29,6 +29,7 @@ const captures = [
   ["embroidery", "/wardrobe/hussar/embroidery/", "main canvas", 1, false],
   ["tracing", "/sections/tracing/", "main figure", 1, false],
   ["knitting", "/knitting/", ".kn-swatch .kn-fabric", 1, false],
+  ["measuring", "/measuring/", ".ms-photo-frame", 1, false],
 ];
 // Index entries that already have a film still or a review picture: name, source file and, where the
 // picture is not near 3:2, the 3:2 part of it to use (in source pixels).

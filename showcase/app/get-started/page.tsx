@@ -105,7 +105,8 @@ export default function GetStarted() {
           Use a nickname, and keep the file out of anything you publish.</p></div>
         <CodeBlock title="Measure" code={own}/>
         <div className="ft-prose"><p>With only a height, the flat check answers <code>STATUS: BLOCKED</code> and lists each fit point it could not
-          measure. It does not guess. Add the measurements it names and run it again.</p></div>
+          measure. It does not guess. Add the measurements it names and run it again.</p>
+          <p><a className="ft-text-link" href="/measuring/">See what each garment needs, and watch the measurement gate decide →</a></p></div>
       </div>
     </div></section>
 
