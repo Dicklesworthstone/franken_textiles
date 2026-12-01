@@ -380,6 +380,14 @@ fn counts(
             "rib courses must leave body shaping below the armholes and sleeve shaping above the cuff",
         ));
     }
+    if spec.body_rib_courses == 0 && spec.cuff_rib_courses == 0 && spec.rib_kind != RibKind::Rib1x1
+    {
+        return Err(invalid(format!(
+            "rib_kind '{}' requires body_rib_courses > 0 or cuff_rib_courses > 0",
+            spec.rib_kind.name()
+        ))
+        .repair("supply body_rib_courses > 0 or cuff_rib_courses > 0, or omit rib_kind"));
+    }
     let estimate = 2 * u64::from(body_rows + 1) * u64::from(hem_wales.max(chest_wales))
         + 2 * u64::from(sleeve_rows + 1) * u64::from(head_wales);
     if estimate > MAX_GARMENT_STITCHES {
@@ -507,11 +515,29 @@ pub fn draft_seamed_pullover(
             {
                 let z0 = start_course.unwrap_or(1);
                 let mut z1 = sh_start.saturating_sub(1);
-                if matches!(texture, StitchTexture::StrandedFairIsle { .. })
-                    && z1 > z0
-                    && (z1 - z0 + 1) % 2 == 1
-                {
-                    z1 -= 1;
+                if z1 > z0 {
+                    match texture {
+                        StitchTexture::StrandedFairIsle { .. } if (z1 - z0 + 1) % 2 == 1 => {
+                            z1 -= 1;
+                        }
+                        StitchTexture::HorizontalStripes {
+                            primary_courses,
+                            secondary_courses,
+                            ..
+                        } if *primary_courses > 0
+                            && *secondary_courses > 0
+                            && *primary_courses % 2 == 0
+                            && *secondary_courses % 2 == 0 =>
+                        {
+                            let period = primary_courses.saturating_add(*secondary_courses);
+                            let phase = (z1 - z0) % period;
+                            if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1
+                            {
+                                z1 -= 1;
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 end_course = Some(z1);
             }
@@ -1433,6 +1459,15 @@ mod tests {
         assert_eq!(roundtrip.rib_kind, RibKind::Rib1x1);
         assert!(roundtrip.body_texture.is_none());
 
+        // Non-default rib_kind without any rib courses refuses fail-closed.
+        let mut no_rib = spec.clone();
+        no_rib.body_rib_courses = 0;
+        no_rib.cuff_rib_courses = 0;
+        no_rib.rib_kind = RibKind::Seed;
+        let err = draft_seamed_pullover(&no_rib, &gauge, &profile).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("rib_kind 'seed'"));
+
         // 1) 2x2 rib borders + Seed stitch body across all four pieces.
         spec.body_rib_courses = 4;
         spec.cuff_rib_courses = 4;
@@ -1477,6 +1512,21 @@ mod tests {
                 piece.role.as_str(),
                 bundle.vm_report.max_float_mm
             );
+        }
+
+        // 3) Horizontal stripes across widening bodice and tapered sleeves compile cleanly.
+        spec.body_texture = Some(StitchTexture::HorizontalStripes {
+            secondary_carrier: CarrierId("3".to_string()),
+            secondary_yarn_id: "synthetic-contrast-yarn".to_string(),
+            primary_courses: 2,
+            secondary_courses: 2,
+        });
+        let stripe_draft = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+        stripe_draft.validate().unwrap();
+        for piece in &stripe_draft.pieces {
+            assert_eq!(piece.doc.metadata["stitch_texture"], "horizontal_stripes");
+            super::super::compile::compile_knit_doc(&piece.doc, &profile, None, None, None)
+                .unwrap_or_else(|error| panic!("stripes {}: {error:?}", piece.role.as_str()));
         }
     }
 }

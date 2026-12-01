@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::BodyMeasure;
 
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
-use super::draft::{HalfGaugeRounds, connect_half_gauge_increases};
+use super::draft::{HalfGaugeRounds, RibKind, connect_half_gauge_increases, is_default_rib};
 use super::{
     Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineBackendKind, MachineProfile,
     WearerAgeClass, YarnRun,
@@ -43,10 +43,13 @@ pub struct BranchedTrousersSpec {
     pub crotch_to_hip_mm: f64,
     /// Formed height from the hip station to the waist, excluding added waist rib and bind-off.
     pub hip_to_waist_mm: f64,
-    /// 1x1 rib rounds inside the authored leg length; zero selects plain cuffs.
+    /// Rib rounds inside the authored leg length; zero selects plain cuffs.
     pub cuff_rib_courses: u32,
-    /// Additional 1x1 rib rounds above the waist station, before one terminal bind-off round.
+    /// Additional rib rounds above the waist station, before one terminal bind-off round.
     pub waist_rib_courses: u32,
+    /// Rib border pattern for ankle cuffs and waistband (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
     /// Stated machine/yarn cam setting.
     pub cam_setting: f64,
     /// Yarn identifier; qualification remains an independent export requirement.
@@ -83,6 +86,9 @@ pub struct BodyTrousersSpec {
     pub cuff_rib_courses: u32,
     /// Rib rounds added above the waist station.
     pub waist_rib_courses: u32,
+    /// Rib border pattern for ankle cuffs and waistband (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
     /// Stated machine/yarn cam setting.
     pub cam_setting: f64,
     /// Explicit yarn identifier.
@@ -324,6 +330,14 @@ pub fn draft_branched_trousers(
             "cuff rib must leave at least two plain rounds inside the authored leg length",
         ));
     }
+    if spec.cuff_rib_courses == 0 && spec.waist_rib_courses == 0 && spec.rib_kind != RibKind::Rib1x1
+    {
+        return Err(invalid(format!(
+            "rib_kind '{}' requires cuff_rib_courses > 0 or waist_rib_courses > 0",
+            spec.rib_kind.name()
+        ))
+        .repair("supply cuff_rib_courses > 0 or waist_rib_courses > 0, or omit rib_kind"));
+    }
     let terminal = u64::from(leg_courses)
         + u64::from(lower_rise_courses)
         + u64::from(upper_rise_courses)
@@ -375,11 +389,11 @@ pub fn draft_branched_trousers(
                     (address, ids)
                 })
                 .collect();
-            previous[index] = builder.push(
+            previous[index] = builder.push_with_rib(
                 course,
                 carrier,
                 &parents,
-                course > 0 && course <= spec.cuff_rib_courses,
+                (course > 0 && course <= spec.cuff_rib_courses).then_some((spec.rib_kind, course)),
                 false,
             )?;
         }
@@ -430,11 +444,11 @@ pub fn draft_branched_trousers(
             .iter()
             .map(|(address, id)| (*address, vec![*id]))
             .collect();
-        current = builder.push(
+        current = builder.push_with_rib(
             waist_course + rib,
             &spec.left_leg_carrier,
             &parents,
-            true,
+            Some((spec.rib_kind, rib)),
             false,
         )?;
     }
@@ -494,6 +508,9 @@ pub fn draft_branched_trousers(
         )),
     ] {
         metadata.insert(key.to_string(), value);
+    }
+    if spec.rib_kind != RibKind::Rib1x1 {
+        metadata.insert("rib_kind".to_string(), spec.rib_kind.name().to_string());
     }
     for (key, actual, requested) in [
         (
@@ -639,6 +656,7 @@ pub fn draft_trousers_from_body(
         hip_to_waist_mm: design.hip_to_waist_mm,
         cuff_rib_courses: design.cuff_rib_courses,
         waist_rib_courses: design.waist_rib_courses,
+        rib_kind: design.rib_kind,
         cam_setting: design.cam_setting,
         yarn_id: design.yarn_id.clone(),
         left_leg_carrier: design.left_leg_carrier.clone(),
@@ -749,6 +767,7 @@ mod tests {
             hip_to_waist_mm: 40.0,
             cuff_rib_courses: 2,
             waist_rib_courses: 2,
+            rib_kind: RibKind::Rib1x1,
             cam_setting: 4.0,
             yarn_id: "synthetic-test-yarn".into(),
             left_leg_carrier: CarrierId("1".into()),
@@ -773,6 +792,7 @@ mod tests {
             hip_to_waist_mm: 39.0,
             cuff_rib_courses: 2,
             waist_rib_courses: 2,
+            rib_kind: RibKind::Rib1x1,
             cam_setting: 4.0,
             yarn_id: "synthetic-test-yarn".into(),
             left_leg_carrier: CarrierId("1".into()),
@@ -1219,5 +1239,46 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn trousers_support_configurable_rib_kinds_and_refuse_zero_rib_non_default() {
+        let (spec, gauge, profile) = fixture();
+        let (body, design) = body_design();
+
+        let legacy_spec = serde_json::to_string(&spec).unwrap();
+        assert!(!legacy_spec.contains("rib_kind"));
+        let roundtrip_spec: BranchedTrousersSpec = serde_json::from_str(&legacy_spec).unwrap();
+        assert_eq!(roundtrip_spec.rib_kind, RibKind::Rib1x1);
+
+        let legacy_design = serde_json::to_string(&design).unwrap();
+        assert!(!legacy_design.contains("rib_kind"));
+        let roundtrip_design: BodyTrousersSpec = serde_json::from_str(&legacy_design).unwrap();
+        assert_eq!(roundtrip_design.rib_kind, RibKind::Rib1x1);
+
+        let mut no_rib = spec.clone();
+        no_rib.cuff_rib_courses = 0;
+        no_rib.waist_rib_courses = 0;
+        no_rib.rib_kind = RibKind::Garter;
+        let err = draft_branched_trousers(&no_rib, &gauge, &profile).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("rib_kind 'garter'"));
+
+        for rib_kind in [RibKind::Rib2x2, RibKind::Garter, RibKind::Seed] {
+            let mut variant = design.clone();
+            variant.rib_kind = rib_kind;
+            let draft = draft_trousers_from_body(
+                &body,
+                BodySizingBasis::FusedMeasurements,
+                &variant,
+                &gauge,
+                &profile,
+            )
+            .unwrap();
+            assert_eq!(draft.doc.metadata["rib_kind"], rib_kind.name());
+            assert_eq!(draft.report.resolved_spec.rib_kind, rib_kind);
+            compile_knit_doc(&draft.doc, &profile, None, None, None)
+                .unwrap_or_else(|e| panic!("trousers {:?}: {e:?}", rib_kind));
+        }
     }
 }

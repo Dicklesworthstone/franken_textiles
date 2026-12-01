@@ -250,6 +250,16 @@ assert(!page.includes(".innerHTML"), "knit-page.js must not inject SVG or table 
       waist_rib_courses: 4, left_leg_carrier: "1", right_leg_carrier: "2",
     },
   });
+  assert.deepEqual(
+    buildBodyKnitInput({ ...values, rib_kind: "rib_1x1" }),
+    buildBodyKnitInput(values),
+  );
+  assert.equal(buildBodyKnitInput({ ...values, rib_kind: "rib_2x2" }).design.rib_kind, "rib_2x2");
+  assert.deepEqual(
+    buildBodyKnitInput({ ...trousers, rib_kind: "rib_1x1" }),
+    buildBodyKnitInput(trousers),
+  );
+  assert.equal(buildBodyKnitInput({ ...trousers, rib_kind: "garter" }).design.rib_kind, "garter");
   for (const [key, invalidValues] of [
     ["wales_per_100mm", ["", " ", 0, -1, NaN, Infinity, "NaN", "Infinity", "0x10", "2x", true, [], null]],
     ["head_ease_mm", ["", " ", undefined, null, false]],

@@ -460,6 +460,14 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
           <label>Body Height (mm, including brim rib) <input id="bodyDesign_beanie_body_height_mm" type="number" min="0" step="any"></label>
           <label>Crown Depth (mm) <input id="bodyDesign_beanie_crown_depth_mm" type="number" min="0" step="any"></label>
           <label>Brim Rib Courses <input id="bodyDesign_beanie_brim_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Brim Rib Kind
+            <select id="bodyDesign_beanie_rib_kind">
+              <option value="rib_1x1">1x1 Rib (default)</option>
+              <option value="rib_2x2">2x2 Rib</option>
+              <option value="garter">Garter</option>
+              <option value="seed">Seed / Moss</option>
+            </select>
+          </label>
           <label>Carrier <input id="bodyDesign_beanie_carrier_id" type="text" value="1"></label>
         </div>
       </fieldset>
@@ -476,6 +484,14 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
           <label>Hip to Waist (mm, before waistband rib) <input id="bodyDesign_trousers_hip_to_waist_mm" type="number" min="0" step="any"></label>
           <label>Cuff Rib Courses <input id="bodyDesign_trousers_cuff_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
           <label>Waistband Rib Courses <input id="bodyDesign_trousers_waist_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Border Rib Kind
+            <select id="bodyDesign_trousers_rib_kind">
+              <option value="rib_1x1">1x1 Rib (default)</option>
+              <option value="rib_2x2">2x2 Rib</option>
+              <option value="garter">Garter</option>
+              <option value="seed">Seed / Moss</option>
+            </select>
+          </label>
           <label>Left Leg Carrier <input id="bodyDesign_trousers_left_leg_carrier" type="text" value="1"></label>
           <label>Right Leg Carrier <input id="bodyDesign_trousers_right_leg_carrier" type="text" value="2"></label>
         </div>

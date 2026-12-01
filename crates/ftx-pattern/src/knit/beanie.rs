@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::BodyMeasure;
 
 use super::body_draft::{BodyDimension, BodySizingBasis, check_wearer_age};
-use super::draft::HalfGaugeRounds;
+use super::draft::{HalfGaugeRounds, RibKind, is_default_rib};
 use super::{
     Bed, CarrierId, GaugeSpec, KNIT_SCHEMA, KnitDoc, MachineBackendKind, MachineProfile,
     WearerAgeClass, YarnRun,
@@ -36,8 +36,11 @@ pub struct BodyBeanieSpec {
     pub body_height_mm: f64,
     /// Shaped crown depth above the body, excluding the terminal bind-off and crown seam.
     pub crown_depth_mm: f64,
-    /// 1×1 rib rounds inside the authored body height; zero selects a plain brim.
+    /// Rib rounds inside the authored body height; zero selects a plain brim.
     pub brim_rib_courses: u32,
+    /// Rib border pattern for the brim (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
     /// Explicit machine/yarn cam setting; no stiffness or gauge is inferred from it.
     pub cam_setting: f64,
     /// Stated yarn identifier; export qualification remains independent.
@@ -275,6 +278,13 @@ pub fn draft_beanie_from_body(
             "beanie brim rib must fit inside the authored body height",
         ));
     }
+    if design.brim_rib_courses == 0 && design.rib_kind != RibKind::Rib1x1 {
+        return Err(invalid(format!(
+            "rib_kind '{}' requires brim_rib_courses > 0",
+            design.rib_kind.name()
+        ))
+        .repair("supply brim_rib_courses > 0 or omit rib_kind"));
+    }
     let terminal_course = body_courses + crown_courses + 1;
     if terminal_course > MAX_COURSES
         || u64::from(terminal_course + 1) * u64::from(stitch_count) > MAX_STITCHES
@@ -297,11 +307,11 @@ pub fn draft_beanie_from_body(
         .into_iter()
         .flat_map(|bed| (0..per_side).map(move |wale| ((bed, wale), Vec::new())))
         .collect();
-    let mut current = builder.push(
+    let mut current = builder.push_with_rib(
         0,
         &design.carrier_id,
         &cast_on,
-        design.brim_rib_courses > 0,
+        (design.brim_rib_courses > 0).then_some((design.rib_kind, 0)),
         false,
     )?;
     let mut courses = vec![BeanieCourse {
@@ -317,7 +327,13 @@ pub fn draft_beanie_from_body(
             .map(|(position, id)| (*position, vec![*id]))
             .collect();
         let rib = course <= design.brim_rib_courses;
-        current = builder.push(course, &design.carrier_id, &parents, rib, false)?;
+        current = builder.push_with_rib(
+            course,
+            &design.carrier_id,
+            &parents,
+            rib.then_some((design.rib_kind, course)),
+            false,
+        )?;
         courses.push(BeanieCourse {
             course,
             zone: if rib {
@@ -425,9 +441,14 @@ pub fn draft_beanie_from_body(
         .map(|stitch| stitch.yarn_length_mm.unwrap_or(0.0))
         .sum::<f64>()
         / 1000.0;
-    let metadata = BTreeMap::from([
+    let tube_structure = if design.rib_kind == RibKind::Rib1x1 {
+        "half_gauge_1x1_rib".to_string()
+    } else {
+        format!("half_gauge_{}", design.rib_kind.name())
+    };
+    let mut metadata = BTreeMap::from([
         ("pathway".into(), "body_sized_tubular_beanie".into()),
-        ("tube_structure".into(), "half_gauge_1x1_rib".into()),
+        ("tube_structure".into(), tube_structure),
         ("surface_topology".into(), "annular_unplaced".into()),
         (
             "crown_closure".into(),
@@ -439,6 +460,9 @@ pub fn draft_beanie_from_body(
             serde_json::to_string(&report).map_err(|error| invalid(error.to_string()))?,
         ),
     ]);
+    if design.rib_kind != RibKind::Rib1x1 {
+        metadata.insert("rib_kind".into(), design.rib_kind.name().into());
+    }
     let doc = KnitDoc {
         schema: KNIT_SCHEMA.into(),
         name: design.name.clone(),
@@ -481,6 +505,7 @@ mod tests {
             body_height_mm: 101.0,
             crown_depth_mm: 91.0,
             brim_rib_courses: 8,
+            rib_kind: RibKind::Rib1x1,
             cam_setting: 7.0,
             yarn_id: "synthetic-100tex".into(),
             carrier_id: CarrierId("1".into()),
@@ -757,5 +782,58 @@ mod tests {
             .code,
             RefusalCode::MachineStateInfeasible
         );
+    }
+
+    #[test]
+    fn beanie_supports_configurable_rib_kinds_and_refuses_zero_brim_non_default() {
+        let profile = MachineProfile::kniterate_7e();
+        let (body, design, gauge) = fixture(&profile);
+
+        let legacy_json = serde_json::to_string(&design).unwrap();
+        assert!(!legacy_json.contains("rib_kind"));
+        let roundtrip: BodyBeanieSpec = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(roundtrip.rib_kind, RibKind::Rib1x1);
+
+        let mut no_rib = design.clone();
+        no_rib.brim_rib_courses = 0;
+        no_rib.rib_kind = RibKind::Seed;
+        let err = draft_beanie_from_body(
+            &body,
+            BodySizingBasis::FusedMeasurements,
+            &no_rib,
+            &gauge,
+            &profile,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("rib_kind 'seed'"));
+
+        let qual = qualification(&profile, &gauge);
+        for rib_kind in [RibKind::Rib2x2, RibKind::Garter, RibKind::Seed] {
+            let mut variant = design.clone();
+            variant.rib_kind = rib_kind;
+            let draft = draft_beanie_from_body(
+                &body,
+                BodySizingBasis::FusedMeasurements,
+                &variant,
+                &gauge,
+                &profile,
+            )
+            .unwrap();
+            assert_eq!(draft.doc.metadata["rib_kind"], rib_kind.name());
+            assert_eq!(
+                draft.doc.metadata["tube_structure"],
+                format!("half_gauge_{}", rib_kind.name())
+            );
+            let bundle = compile_knit_doc(
+                &draft.doc,
+                &profile,
+                Some(&qual),
+                Some(&qual.material_sha256),
+                None,
+            )
+            .unwrap_or_else(|e| panic!("beanie {:?}: {e:?}", rib_kind));
+            assert!(bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+        }
     }
 }

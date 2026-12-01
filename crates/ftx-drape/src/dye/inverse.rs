@@ -300,7 +300,12 @@ pub fn knit_doc_to_stitch_map(
             ),
             (
                 Some("top_down_shaped_torso_tube" | "body_sized_tubular_beanie"),
-                Some("half_gauge_1x1_rib"),
+                Some(
+                    "half_gauge_1x1_rib"
+                        | "half_gauge_rib_2x2"
+                        | "half_gauge_garter"
+                        | "half_gauge_seed",
+                ),
             ) | (
                 Some("bottom_up_three_tube_raglan" | "bottom_up_two_leg_trousers"),
                 Some("interleaved_half_gauge"),

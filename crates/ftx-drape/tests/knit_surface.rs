@@ -754,6 +754,7 @@ fn beanie_retains_actual_open_crown_and_branched_trousers_still_refuse() {
             body_height_mm: 96.0,
             crown_depth_mm: 88.0,
             brim_rib_courses: 4,
+            rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
             cam_setting: 7.0,
             yarn_id: "merino-200tex".to_string(),
             carrier_id: CarrierId("1".to_string()),
@@ -813,6 +814,31 @@ fn beanie_retains_actual_open_crown_and_branched_trousers_still_refuse() {
         assert!(error.message.contains("manual crown finishing"));
     }
 
+    let seed_beanie = ftx_pattern::knit::draft_beanie_from_body(
+        &body,
+        ftx_pattern::knit::BodySizingBasis::FusedMeasurements,
+        &ftx_pattern::knit::BodyBeanieSpec {
+            name: "test_seed_beanie".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            head_ease_mm: -20.0,
+            body_height_mm: 96.0,
+            crown_depth_mm: 88.0,
+            brim_rib_courses: 4,
+            rib_kind: ftx_pattern::knit::RibKind::Seed,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+        },
+        &gauge,
+        &profile,
+    )
+    .unwrap()
+    .doc;
+    let seed_surface = mesh_knit_doc(&seed_beanie, 5_000).unwrap();
+    assert_eq!(seed_surface.placement, KnitSurfacePlacement::Head);
+    assert_eq!(seed_surface.topology, KnitSurfaceTopology::Tube);
+    assert_eq!(seed_surface.vertices.len(), seed_beanie.stitches.len());
+
     let trousers = ftx_pattern::knit::draft_branched_trousers(
         &ftx_pattern::knit::BranchedTrousersSpec {
             name: "test_trousers".to_string(),
@@ -826,6 +852,7 @@ fn beanie_retains_actual_open_crown_and_branched_trousers_still_refuse() {
             hip_to_waist_mm: 40.0,
             cuff_rib_courses: 2,
             waist_rib_courses: 2,
+            rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
             cam_setting: 7.0,
             yarn_id: "merino-200tex".to_string(),
             left_leg_carrier: CarrierId("1".to_string()),

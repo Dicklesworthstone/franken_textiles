@@ -225,8 +225,15 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
         Some("body_sized_tubular_beanie") => {
             if doc.metadata.get("crown_closure").map(String::as_str)
                 != Some("manual_permanent_sewn_seam_required")
-                || doc.metadata.get("tube_structure").map(String::as_str)
-                    != Some("half_gauge_1x1_rib")
+                || !matches!(
+                    doc.metadata.get("tube_structure").map(String::as_str),
+                    Some(
+                        "half_gauge_1x1_rib"
+                            | "half_gauge_rib_2x2"
+                            | "half_gauge_garter"
+                            | "half_gauge_seed"
+                    )
+                )
             {
                 return Err(unsupported(
                     "beanie surface requires its declared half-gauge tube and separate manual crown finishing; no sewn cap is inferred",
@@ -242,7 +249,9 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
     };
     let half_gauge = match doc.metadata.get("tube_structure").map(String::as_str) {
         None => false,
-        Some("half_gauge_1x1_rib") if topology == KnitSurfaceTopology::Tube => true,
+        Some(
+            "half_gauge_1x1_rib" | "half_gauge_rib_2x2" | "half_gauge_garter" | "half_gauge_seed",
+        ) if topology == KnitSurfaceTopology::Tube => true,
         Some(layout) => {
             return Err(unsupported(format!(
                 "knit surface does not admit tube layout '{layout}'"

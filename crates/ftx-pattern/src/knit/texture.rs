@@ -638,8 +638,30 @@ pub fn apply_stitch_texture(
                 z_end,
             )?;
             let period = primary_courses.saturating_add(*secondary_courses);
+            let mut effective_z_end = z_end;
+            if zone.end_course.is_none()
+                && z_end < last_course
+                && *primary_courses % 2 == 0
+                && *secondary_courses % 2 == 0
+                && z_end > z_start
+            {
+                let phase = (z_end - z_start) % period;
+                if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
+                    effective_z_end = z_end - 1;
+                    notes.push(format!(
+                        "Default horizontal_stripes zone adjusted end_course from {z_end} to {effective_z_end} to avoid truncating the final even contrast stripe to an odd course count before single-carrier knitting resumes."
+                    ));
+                }
+            }
             for (&course, idxs) in &by_course_indices {
-                if course < z_start || course > z_end {
+                if course < z_start || course > effective_z_end {
+                    continue;
+                }
+                if idxs
+                    .iter()
+                    .all(|&i| matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff))
+                {
+                    preserved_structural_stitches += idxs.len();
                     continue;
                 }
                 let phase = (course - z_start) % period;
@@ -648,7 +670,7 @@ pub fn apply_stitch_texture(
                 }
                 for &idx in idxs {
                     let st = &mut out.stitches[idx];
-                    if matches!(st.kind, LoopKind::CastOn | LoopKind::BindOff) {
+                    if st.kind == LoopKind::BindOff {
                         preserved_structural_stitches += 1;
                         continue;
                     }
@@ -719,7 +741,7 @@ pub fn apply_stitch_texture(
                     .filter(|&(&c, idxs)| {
                         c >= z_start
                             && c <= z_end
-                            && !idxs.iter().any(|&i| {
+                            && !idxs.iter().all(|&i| {
                                 matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff)
                             })
                             && (*tile_courses || ((c - z_start) as usize) < motif_h)
@@ -749,7 +771,7 @@ pub fn apply_stitch_texture(
                 }
                 if idxs
                     .iter()
-                    .any(|&i| matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff))
+                    .all(|&i| matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff))
                 {
                     preserved_structural_stitches += idxs.len();
                     continue;
@@ -777,7 +799,8 @@ pub fn apply_stitch_texture(
                 let mut mutable_flags: Vec<bool> = Vec::with_capacity(ordered.len());
                 for &idx in &ordered {
                     let st = &out.stitches[idx];
-                    let in_win = in_wale_window(st.wale, zone, c_min_w, c_max_w, sel);
+                    let in_win = in_wale_window(st.wale, zone, c_min_w, c_max_w, sel)
+                        && !matches!(st.kind, LoopKind::CastOn | LoopKind::BindOff);
                     mutable_flags.push(in_win);
                     if !in_win {
                         colors.push(false);
@@ -798,6 +821,7 @@ pub fn apply_stitch_texture(
                 let has_primary = colors.iter().any(|&c| !c);
                 let has_secondary = colors.iter().any(|&c| c);
                 if *trap_long_floats && has_primary && has_secondary {
+                    let initial_colors = colors.clone();
                     let lim = trap_limit as usize;
                     let mut run_start = 0usize;
                     while run_start < colors.len() {
@@ -830,13 +854,48 @@ pub fn apply_stitch_texture(
                                     break;
                                 };
                                 colors[pos] = !color;
-                                trapped_float_cells += 1;
                                 seg_start = pos + 1;
                                 first_split = false;
                             }
                         }
                         run_start = run_end;
                     }
+                    // Second pass: if a Pass-1 flip landed on a run boundary and merged with an
+                    // adjacent run of the opposite color (notably when `lim == 1` on chunky gauge),
+                    // sweep strictly-interior runs left-to-right so every interior float stays <= lim
+                    // and any even-length parity remainder lands safely on the trailing edge.
+                    for _ in 0..colors.len() {
+                        let mut fixed = false;
+                        let mut rs = 0usize;
+                        while rs < colors.len() {
+                            let c = colors[rs];
+                            let mut re = rs + 1;
+                            while re < colors.len() && colors[re] == c {
+                                re += 1;
+                            }
+                            if rs > 0 && re < colors.len() && re - rs > lim {
+                                let target = (rs + lim).min(re - 1);
+                                let chosen = (rs..=target)
+                                    .rev()
+                                    .find(|&p| mutable_flags[p])
+                                    .or_else(|| ((target + 1)..re).find(|&p| mutable_flags[p]));
+                                if let Some(pos) = chosen {
+                                    colors[pos] = !c;
+                                    fixed = true;
+                                    break;
+                                }
+                            }
+                            rs = re;
+                        }
+                        if !fixed {
+                            break;
+                        }
+                    }
+                    trapped_float_cells += colors
+                        .iter()
+                        .zip(&initial_colors)
+                        .filter(|(a, b)| a != b)
+                        .count();
                 }
 
                 for (&idx, &is_sec) in ordered.iter().zip(&colors) {

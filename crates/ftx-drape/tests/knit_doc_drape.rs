@@ -802,6 +802,7 @@ fn measured_beanie_uses_posed_head_crown_without_a_virtual_seam_or_attachment() 
             body_height_mm: 16.0,
             crown_depth_mm: 16.0,
             brim_rib_courses: 2,
+            rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
             cam_setting: 7.0,
             yarn_id: "synthetic-yarn".into(),
             carrier_id: CarrierId("1".into()),

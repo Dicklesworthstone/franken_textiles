@@ -18,12 +18,13 @@ export const BODY_KNIT_FIELDS = Object.freeze({
     "has_hood_or_neck_drawstring",
   ]),
   beanie: Object.freeze([
-    "head_ease_mm", "body_height_mm", "crown_depth_mm", "brim_rib_courses", "carrier_id",
+    "head_ease_mm", "body_height_mm", "crown_depth_mm", "brim_rib_courses", "rib_kind",
+    "carrier_id",
   ]),
   trousers: Object.freeze([
     "waist_ease_mm", "hip_ease_mm", "thigh_ease_mm", "ankle_ease_mm",
     "leg_length_below_crotch_mm", "crotch_to_hip_mm", "hip_to_waist_mm",
-    "cuff_rib_courses", "waist_rib_courses", "left_leg_carrier", "right_leg_carrier",
+    "cuff_rib_courses", "waist_rib_courses", "rib_kind", "left_leg_carrier", "right_leg_carrier",
   ]),
 });
 
