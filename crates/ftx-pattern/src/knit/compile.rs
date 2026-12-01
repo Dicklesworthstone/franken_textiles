@@ -34,8 +34,11 @@ struct LoopCompiler<'a> {
     profile: &'a MachineProfile,
     live: BTreeMap<Needle, Vec<u32>>,
     /// Rack positions at which currently live cross-bed bridges were established.
-    /// Mirrors the VM; every emitted transfer returns the carriage beds to rack zero.
+    /// Mirrors the VM; `reset_rack` restores rack zero before any forming operation.
     bridge_racks: BTreeSet<i32>,
+    /// Current machine bed racking in quarter-pitches; suppresses redundant rack emissions
+    /// and enables batching consecutive same-rack transfers before returning to rack zero.
+    current_rack: i32,
     ops: Vec<KnitoutOp>,
 }
 
@@ -51,6 +54,27 @@ fn topology_refusal(node: &StitchNode, detail: impl std::fmt::Display) -> Refusa
 }
 
 impl LoopCompiler<'_> {
+    fn set_rack(&mut self, rack: i32) {
+        if self.current_rack != rack {
+            self.ops.push(KnitoutOp::Rack {
+                quarter_pitches: rack,
+            });
+            self.current_rack = rack;
+        }
+    }
+
+    fn reset_rack(&mut self) {
+        self.set_rack(0);
+    }
+
+    fn crossing_rack(from: Needle, to: Needle) -> Option<i64> {
+        match (from.bed, to.bed) {
+            (Bed::Front, Bed::Back) => Some((i64::from(from.index) - i64::from(to.index)) * 4),
+            (Bed::Back, Bed::Front) => Some((i64::from(to.index) - i64::from(from.index)) * 4),
+            _ => None,
+        }
+    }
+
     fn live_bed_counts(&self) -> [usize; 2] {
         let mut counts = [0, 0];
         for needle in self.live.keys() {
@@ -126,17 +150,22 @@ impl LoopCompiler<'_> {
             } else if bridges.is_empty() {
                 bridges.insert(rack);
             }
-            cost = cost.max(rack_cost(0, counts, &bridges)?);
         }
+        cost = cost.max(rack_cost(0, counts, &bridges)?);
         Some(cost)
     }
 
     fn cross(&mut self, from: Needle, to: Needle) -> Result<(), Refusal> {
-        let rack = if from.bed == Bed::Front && to.bed == Bed::Back {
-            (i64::from(from.index) - i64::from(to.index)) * 4
-        } else if from.bed == Bed::Back && to.bed == Bed::Front {
-            (i64::from(to.index) - i64::from(from.index)) * 4
-        } else {
+        self.cross_inner(from, to, true)
+    }
+
+    fn cross_inner(
+        &mut self,
+        from: Needle,
+        to: Needle,
+        check_return_zero: bool,
+    ) -> Result<(), Refusal> {
+        let Some(rack) = Self::crossing_rack(from, to) else {
             return Err(Refusal::new(
                 RefusalCode::MachineStateInfeasible,
                 "parent transfer requires opposite main beds",
@@ -162,7 +191,7 @@ impl LoopCompiler<'_> {
                 "parent transfer would exceed the machine hook-stack limit",
             ));
         }
-        if self.route_cost(&[(from, to)]).is_none() {
+        if check_return_zero && self.route_cost(&[(from, to)]).is_none() {
             return Err(Refusal::new(
                 RefusalCode::MaterialProcessHazard,
                 "parent transfer exceeds the profile's live cross-bed racking strain envelope",
@@ -171,11 +200,8 @@ impl LoopCompiler<'_> {
                 "use smaller staged transfers through available hooks or reduce the shaping step",
             ));
         }
-        self.ops.push(KnitoutOp::Rack {
-            quarter_pitches: rack as i32,
-        });
+        self.set_rack(rack as i32);
         self.ops.push(KnitoutOp::Xfer { from, to });
-        self.ops.push(KnitoutOp::Rack { quarter_pitches: 0 });
         self.live.remove(&from);
         // Crossing beds reverses the transferred hook stack. A same-bed move
         // crosses twice; temporary parking also restores the original order.
@@ -243,7 +269,7 @@ impl LoopCompiler<'_> {
             }
             if let Some((_, route)) = best.take() {
                 for (source, target) in route {
-                    self.cross(source, target)?;
+                    self.cross_inner(source, target, false)?;
                 }
                 return Ok(());
             }
@@ -287,7 +313,7 @@ impl LoopCompiler<'_> {
             }
             if let Some((_, route)) = best {
                 for (source, target) in route {
-                    self.cross(source, target)?;
+                    self.cross_inner(source, target, false)?;
                 }
                 return Ok(());
             }
@@ -325,6 +351,7 @@ impl LoopCompiler<'_> {
         let mut pending = nodes.to_vec();
         while !pending.is_empty() {
             let count = pending.len();
+            let mut ready = Vec::new();
             let mut blocked = Vec::new();
             for node in pending {
                 let target = map_needle(node.bed, node.wale);
@@ -333,7 +360,24 @@ impl LoopCompiler<'_> {
                 let expected: Vec<_> = parents.iter().map(|parent| parent.stitch_id).collect();
                 let present = self.live.get(&target).map_or(&[][..], Vec::as_slice);
                 if expected.starts_with(present) {
-                    self.gather(node, target)?;
+                    // Group ready transfers that share the same direct crossing rack
+                    // so the bed moves once per distinct rack instead of oscillating.
+                    let rack_key = if present.len() == expected.len() {
+                        (0u8, 0i64)
+                    } else {
+                        let first_missing = expected[present.len()];
+                        match self
+                            .live
+                            .iter()
+                            .find(|(_, stack)| stack.contains(&first_missing))
+                            .and_then(|(&source, _)| Self::crossing_rack(source, target))
+                        {
+                            Some(rack) if rack == i64::from(self.current_rack) => (1u8, rack),
+                            Some(rack) => (2u8, rack),
+                            None => (3u8, 0i64),
+                        }
+                    };
+                    ready.push((rack_key, node, target));
                 } else {
                     blocked.push(node);
                 }
@@ -344,8 +388,13 @@ impl LoopCompiler<'_> {
                     "parent placement has a cycle or a target contains undeclared loops; crossings require an explicit cable group",
                 ));
             }
+            ready.sort_by_key(|&(rack_key, node, _)| (rack_key, node.bed, node.wale, node.id));
+            for (_, node, target) in ready {
+                self.gather(node, target)?;
+            }
             pending = blocked;
         }
+        self.reset_rack();
         Ok(())
     }
 
@@ -404,6 +453,7 @@ impl LoopCompiler<'_> {
         for &(_, back, target) in over.iter().chain(under) {
             self.cross(back, target)?;
         }
+        self.reset_rack();
         Ok(())
     }
 
@@ -528,6 +578,7 @@ impl LoopCompiler<'_> {
                 "split source must contain exactly its one declared parent",
             ));
         }
+        self.reset_rack();
         self.ops.push(KnitoutOp::Split {
             dir: direction,
             from: source,
@@ -540,6 +591,7 @@ impl LoopCompiler<'_> {
         self.bridge_racks.insert(0);
         if destination != parking {
             self.cross(parking, destination)?;
+            self.reset_rack();
         }
         Ok(())
     }
@@ -927,6 +979,7 @@ pub fn compile_knit_doc(
                 node.kind,
                 LoopKind::CastOn
                     | LoopKind::Tuck
+                    | LoopKind::Slip
                     | LoopKind::Knit
                     | LoopKind::Purl
                     | LoopKind::Cable
@@ -940,6 +993,20 @@ pub fn compile_knit_doc(
                 node,
                 "this loop operation has no supported parent-preserving lowering",
             ));
+        }
+        for carrier in &node.carrier_ids {
+            if !profile.carrier_ids.contains(carrier) {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "stitch {} uses carrier '{}' unavailable on machine '{}'",
+                        node.id,
+                        carrier.as_str(),
+                        profile.id
+                    ),
+                )
+                .repair("map stitch carriers to MachineProfile.carrier_ids"));
+            }
         }
     }
 
@@ -956,6 +1023,7 @@ pub fn compile_knit_doc(
     let mut max_wale = i32::MIN;
     let mut used_carriers: BTreeSet<CarrierId> = BTreeSet::new();
     let mut last_carrier_course = BTreeMap::new();
+    let mut referenced_parents: BTreeSet<u32> = BTreeSet::new();
     for st in &doc.stitches {
         by_course.entry(st.course).or_default().push(st);
         min_wale = min_wale.min(st.wale);
@@ -964,14 +1032,19 @@ pub fn compile_knit_doc(
             min_wale = min_wale.min(destination.wale);
             max_wale = max_wale.max(destination.wale);
         }
-        for c in &st.carrier_ids {
-            used_carriers.insert(c.clone());
-            last_carrier_course
-                .entry(c.clone())
-                .and_modify(|last: &mut u32| {
-                    *last = (*last).max(st.course);
-                })
-                .or_insert(st.course);
+        for parent in &st.parents {
+            referenced_parents.insert(parent.stitch_id);
+        }
+        if st.kind != LoopKind::Slip {
+            for c in &st.carrier_ids {
+                used_carriers.insert(c.clone());
+                last_carrier_course
+                    .entry(c.clone())
+                    .and_modify(|last: &mut u32| {
+                        *last = (*last).max(st.course);
+                    })
+                    .or_insert(st.course);
+            }
         }
     }
     if used_carriers.is_empty() {
@@ -1032,12 +1105,12 @@ pub fn compile_knit_doc(
         });
     }
 
+    let last_course = *by_course
+        .last_key_value()
+        .expect("validated nonempty document")
+        .0;
     let shoulders = ShoulderSchedule::read(doc)?;
     if let Some(schedule) = &shoulders {
-        let last_course = *by_course
-            .last_key_value()
-            .expect("validated nonempty document")
-            .0;
         let held_courses = last_course.saturating_sub(schedule.start).saturating_add(1);
         if held_courses > profile.max_roller_imbalance_courses {
             return Err(Refusal::new(
@@ -1050,6 +1123,7 @@ pub fn compile_knit_doc(
         profile,
         live: BTreeMap::new(),
         bridge_racks: BTreeSet::new(),
+        current_rack: 0,
         ops,
     };
     let mut flat_dir = CourseDir::Plus;
@@ -1060,8 +1134,12 @@ pub fn compile_knit_doc(
     let mut last_pass_dir = None;
     let mut previous_layout: Option<bool> = None;
     let source_nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
-    let mut last_infant_pass: BTreeMap<Vec<CarrierId>, (&StitchNode, CourseDir, BTreeSet<u32>)> =
-        BTreeMap::new();
+    let mut last_infant_pass: BTreeMap<
+        Vec<CarrierId>,
+        (&StitchNode, CourseDir, BTreeSet<(Needle, u32)>),
+    > = BTreeMap::new();
+    let mut last_formed_id: BTreeMap<Needle, u32> = BTreeMap::new();
+    let mut retained_final_slip_parents: BTreeSet<u32> = BTreeSet::new();
     for (&course_idx, nodes) in &by_course {
         // Each source course pays its own 100-unit Kniterate roller advance; intra-pass
         // suppression must never leak across course boundaries when consecutive courses share
@@ -1274,15 +1352,33 @@ pub fn compile_knit_doc(
             } else {
                 flat_dir
             };
+            let needle = map_needle(node.bed, node.wale);
+            if node.kind == LoopKind::Slip {
+                compiler.gather(node, needle)?;
+                compiler.reset_rack();
+                if referenced_parents.contains(&node.id) {
+                    compiler.live.insert(needle, vec![node.id]);
+                } else if course_idx == last_course {
+                    for parent in &node.parents {
+                        retained_final_slip_parents.insert(parent.stitch_id);
+                    }
+                }
+                continue;
+            }
             if doc.wearer_age_class.is_infant()
-                && let Some((previous, previous_dir, held)) =
+                && let Some((previous, previous_dir, held_needles)) =
                     last_infant_pass.get(&node.carrier_ids)
                 && *previous_dir != dir
                 && previous.bed == node.bed
                 && (previous.kind != LoopKind::Tuck || previous.parents.is_empty())
-                && held
-                    .iter()
-                    .any(|id| compiler.live.values().any(|stack| stack.contains(id)))
+                && held_needles.iter().any(|&(held_needle, formed_id)| {
+                    last_formed_id.get(&held_needle) == Some(&formed_id)
+                        && compiler.live.contains_key(&held_needle)
+                        && match *previous_dir {
+                            CourseDir::Plus => held_needle.index > needle.index,
+                            CourseDir::Minus => held_needle.index < needle.index,
+                        }
+                })
             {
                 return Err(Refusal::new(
                     RefusalCode::MaterialProcessHazard,
@@ -1313,9 +1409,9 @@ pub fn compile_knit_doc(
                 }
                 next_carrier_direction.insert(carrier.clone(), dir.reversed());
             }
-            let needle = map_needle(node.bed, node.wale);
             let ops_before_gather = compiler.ops.len();
             compiler.gather(node, needle)?;
+            compiler.reset_rack();
             let gathered_ops = compiler.ops.len() > ops_before_gather;
             let cam_int = (node.cam_stitch_setting.setting * 10.0).round() as i32;
             if last_cam_int != Some(cam_int) {
@@ -1370,12 +1466,13 @@ pub fn compile_knit_doc(
                 ));
             }
             if let Some(destination) = node.split_to {
-                compiler.split(
-                    node,
-                    needle,
-                    map_needle(destination.bed, destination.wale),
-                    dir,
-                )?;
+                let dst = map_needle(destination.bed, destination.wale);
+                let retained_formed = last_formed_id.get(&needle).copied();
+                compiler.split(node, needle, dst, dir)?;
+                if let Some(prev_formed) = retained_formed {
+                    last_formed_id.insert(dst, prev_formed);
+                }
+                last_formed_id.insert(needle, node.id);
             } else {
                 compiler.ops.push(if is_tuck {
                     KnitoutOp::Tuck {
@@ -1395,45 +1492,56 @@ pub fn compile_knit_doc(
                 } else {
                     compiler.live.insert(needle, vec![node.id]);
                 }
+                last_formed_id.insert(needle, node.id);
             }
             if !compiler.live_bed_counts().contains(&0) {
                 compiler.bridge_racks.insert(0);
             }
             if doc.wearer_age_class.is_infant() {
-                let held = compiler
+                let held_needles = compiler
                     .live
                     .iter()
-                    .filter(|(address, _)| {
+                    .filter_map(|(&address, stack)| {
                         if address.bed != needle.bed {
-                            return false;
+                            return None;
                         }
                         if let Some(schedule) = shoulder {
                             if node.wale < schedule.left_wale
                                 && address.index >= map_needle(Bed::Front, schedule.left_wale).index
                             {
-                                return false;
+                                return None;
                             }
                             if node.wale > schedule.right_wale
                                 && address.index
                                     <= map_needle(Bed::Front, schedule.right_wale).index
                             {
-                                return false;
+                                return None;
                             }
                         }
-                        match dir {
+                        let beyond = match dir {
                             CourseDir::Plus => address.index > needle.index,
                             CourseDir::Minus => address.index < needle.index,
+                        };
+                        if !beyond {
+                            return None;
+                        }
+                        let has_older = stack.iter().any(|id| {
+                            source_nodes[id].course < node.course
+                                && !shoulders
+                                    .as_ref()
+                                    .is_some_and(|schedule| schedule.held.contains(id))
+                        });
+                        if has_older {
+                            last_formed_id
+                                .get(&address)
+                                .copied()
+                                .map(|formed_id| (address, formed_id))
+                        } else {
+                            None
                         }
                     })
-                    .flat_map(|(_, stack)| stack.iter().copied())
-                    .filter(|id| {
-                        source_nodes[id].course < node.course
-                            && !shoulders
-                                .as_ref()
-                                .is_some_and(|schedule| schedule.held.contains(id))
-                    })
                     .collect();
-                last_infant_pass.insert(node.carrier_ids.clone(), (node, dir, held));
+                last_infant_pass.insert(node.carrier_ids.clone(), (node, dir, held_needles));
             }
             last_pass_dir = Some(dir);
         }
@@ -1488,7 +1596,9 @@ pub fn compile_knit_doc(
         .last_key_value()
         .into_iter()
         .flat_map(|(_, nodes)| nodes.iter().map(|node| node.id))
+        .chain(retained_final_slip_parents.iter().copied())
         .collect();
+    compiler.reset_rack();
     if compiler.live.values().flatten().any(|id| {
         !final_ids.contains(id)
             && !shoulders
@@ -3570,9 +3680,11 @@ mod tests {
             profile: &profile,
             live: original,
             bridge_racks: BTreeSet::from([0]),
+            current_rack: 0,
             ops: Vec::new(),
         };
         compiler.transfer(from, target).unwrap();
+        compiler.reset_rack();
         assert_eq!(compiler.live[&target], vec![2, 0, 1]);
         assert_eq!(compiler.live[&other], vec![3]);
         assert_eq!(compiler.live.len(), 2);
@@ -3584,7 +3696,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(racks, vec![-8, 0, 8, 0]);
+        assert_eq!(racks, vec![-8, 8, 0]);
         let verified = verify_knitout_program(&program(&compiler.ops), &profile, &context).unwrap();
         assert_eq!(verified.total_transfers, 2);
 
@@ -3594,6 +3706,7 @@ mod tests {
             profile: &profile,
             live: BTreeMap::from([(from, vec![0, 1]), (other, vec![3])]),
             bridge_racks: BTreeSet::from([0]),
+            current_rack: 0,
             ops: Vec::new(),
         };
         let before = impossible.live.clone();
@@ -3613,6 +3726,7 @@ mod tests {
             profile: &profile,
             live: BTreeMap::from([(from, vec![0]), (Needle::new(Bed::Front, 20), vec![1])]),
             bridge_racks: BTreeSet::new(),
+            current_rack: 0,
             ops: Vec::new(),
         };
         let back = Needle::new(Bed::Back, 12);
@@ -4122,5 +4236,158 @@ mod tests {
             mid_bundle.program.ops[roller_ops[0].0 + 1],
             KnitoutOp::Knit { .. }
         ));
+    }
+
+    #[test]
+    fn slip_stitches_preserve_held_loops_and_enforce_child_float_caps() {
+        use Bed::Front as F;
+        use LoopKind::{CastOn, Knit, Slip};
+
+        let profile = MachineProfile::hand_knit(4.0);
+        // Alternating linen-stitch swatch (6 wales x 4 courses):
+        // c0: CastOn all; c1 (+): k0, sl1, k2, sl3, k4, k5; c2 (-): k5, k4, sl3, k2, sl1, k0; c3 (+): all knit.
+        let mut stitches = Vec::new();
+        for w in 0..6 {
+            stitches.push(topology_node(w, 0, w as i32, F, CastOn, &[]));
+        }
+        for w in 0..6 {
+            let kind = if w == 1 || w == 3 { Slip } else { Knit };
+            stitches.push(topology_node(6 + w, 1, w as i32, F, kind, &[w]));
+        }
+        for w in 0..6 {
+            let kind = if w == 2 || w == 4 { Slip } else { Knit };
+            stitches.push(topology_node(12 + w, 2, w as i32, F, kind, &[6 + w]));
+        }
+        for w in 0..6 {
+            stitches.push(topology_node(18 + w, 3, w as i32, F, Knit, &[12 + w]));
+        }
+        let mut doc = topology_doc(stitches);
+        doc.wearer_age_class = WearerAgeClass::InfantUnder3;
+        let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+        // Single-stitch slips produce a 1-needle float (5.0 mm at 20 wales/100mm) <= 12 mm cap.
+        assert!(bundle.vm_report.max_float_mm > 0.0);
+        assert!(bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+        let knit_count = bundle
+            .program
+            .ops
+            .iter()
+            .filter(|op| matches!(op, KnitoutOp::Knit { .. }))
+            .count();
+        // 18 non-cast-on stitches minus 4 slipped stitches = 14 physical knits.
+        assert_eq!(knit_count, 14);
+
+        // A 4-stitch consecutive slip float (4 * 5 mm = 20 mm > 12 mm) MUST refuse on child/infant!
+        let mut wide_float = Vec::new();
+        for w in 0..6 {
+            wide_float.push(topology_node(w, 0, w as i32, F, CastOn, &[]));
+        }
+        for w in 0..6 {
+            let kind = if (1..=4).contains(&w) { Slip } else { Knit };
+            wide_float.push(topology_node(6 + w, 1, w as i32, F, kind, &[w]));
+        }
+        for w in 0..6 {
+            wide_float.push(topology_node(12 + w, 2, w as i32, F, Knit, &[6 + w]));
+        }
+        let mut wide_doc = topology_doc(wide_float);
+        wide_doc.wearer_age_class = WearerAgeClass::Child3To14;
+        let err = compile_knit_doc(&wide_doc, &profile, None, None, None).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MaterialProcessHazard);
+        assert!(err.message.contains("float"));
+
+        // An unanchored infant short row disguised with trailing Slip nodes MUST still refuse!
+        let mut hidden_short_row = Vec::new();
+        for w in 0..6 {
+            hidden_short_row.push(topology_node(w, 0, w as i32, F, CastOn, &[]));
+        }
+        for w in 0..6 {
+            let kind = if w >= 3 { Slip } else { Knit };
+            hidden_short_row.push(topology_node(6 + w, 1, w as i32, F, kind, &[w]));
+        }
+        for w in 0..6 {
+            let kind = if w >= 3 { Slip } else { Knit };
+            hidden_short_row.push(topology_node(12 + w, 2, w as i32, F, kind, &[6 + w]));
+        }
+        for w in 0..6 {
+            hidden_short_row.push(topology_node(18 + w, 3, w as i32, F, Knit, &[12 + w]));
+        }
+        let mut infant_sr = topology_doc(hidden_short_row);
+        infant_sr.wearer_age_class = WearerAgeClass::InfantUnder3;
+        let sr_err = compile_knit_doc(&infant_sr, &profile, None, None, None).unwrap_err();
+        assert_eq!(sr_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(sr_err.message.contains("short-row"));
+    }
+
+    #[test]
+    fn batched_same_rack_transfers_eliminate_redundant_rack_zero_cycles() {
+        use Bed::{Back as B, Front as F};
+        use LoopKind::{Cable, CastOn, Knit, Purl};
+
+        let profile = MachineProfile::hand_knit(4.0);
+        // 1) 1x1 rib -> front-bed jersey transition: all 6 back-to-front xfers sit at rack 0,
+        //    so ZERO Rack ops should be emitted.
+        let mut rib_nodes = Vec::new();
+        for w in 0..12 {
+            let bed = if w % 2 == 0 { F } else { B };
+            rib_nodes.push(topology_node(w, 0, w as i32, bed, CastOn, &[]));
+            let kind = if bed == F { Knit } else { Purl };
+            rib_nodes.push(topology_node(12 + w, 1, w as i32, bed, kind, &[w]));
+            rib_nodes.push(topology_node(24 + w, 2, w as i32, F, Knit, &[12 + w]));
+        }
+        let rib_doc = topology_doc(rib_nodes);
+        let rib_bundle = compile_knit_doc(&rib_doc, &profile, None, None, None).unwrap();
+        let rib_racks: Vec<_> = rib_bundle
+            .program
+            .ops
+            .iter()
+            .filter(|op| matches!(op, KnitoutOp::Rack { .. }))
+            .collect();
+        assert_eq!(
+            rib_racks.len(),
+            0,
+            "aligned rib-to-jersey transfer at rack 0 must emit zero redundant Rack ops"
+        );
+        assert_eq!(rib_bundle.vm_report.total_transfers, 6);
+
+        // 2) 2x2 front-bed cable crossing: 4 zero-rack parks + 2 over-returns (+8) + 2 under-returns (-8) + rack 0
+        //    must emit exactly 3 Rack ops ([8, -8, 0]) instead of 16.
+        let mut cable_nodes = Vec::new();
+        for w in 0..8 {
+            cable_nodes.push(topology_node(w, 0, w as i32, F, CastOn, &[]));
+            cable_nodes.push(topology_node(8 + w, 1, w as i32, F, Knit, &[w]));
+        }
+        // Course 2: wales 2,3 cross in front of wales 4,5 -> targets 2<-4, 3<-5, 4<-2, 5<-3
+        for w in 0..8 {
+            let (kind, parent) = match w {
+                2 => (Cable, 8 + 4),
+                3 => (Cable, 8 + 5),
+                4 => (Cable, 8 + 2),
+                5 => (Cable, 8 + 3),
+                _ => (Knit, 8 + w),
+            };
+            cable_nodes.push(topology_node(16 + w, 2, w as i32, F, kind, &[parent]));
+        }
+        let mut cable_doc = topology_doc(cable_nodes);
+        cable_doc.cable_groups.push(CableGroup {
+            course: 2,
+            left_wales: vec![2, 3],
+            right_wales: vec![4, 5],
+            left_in_front: true,
+        });
+        let cable_bundle = compile_knit_doc(&cable_doc, &profile, None, None, None).unwrap();
+        let cable_racks: Vec<i32> = cable_bundle
+            .program
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                KnitoutOp::Rack { quarter_pitches } => Some(*quarter_pitches),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cable_racks,
+            vec![8, -8, 0],
+            "2x2 cable crossing should batch into 3 rack moves (+8, -8, 0)"
+        );
+        assert_eq!(cable_bundle.vm_report.total_transfers, 8);
     }
 }
