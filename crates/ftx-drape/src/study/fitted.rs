@@ -1669,7 +1669,7 @@ mod tests {
         data.vertex_bone_indices[left_verts[1]] = 13;
         data.vertex_bone_indices[left_verts[2]] = 14;
         let model = AnnyModel::from_data(data).unwrap();
-        let digest = "b".repeat(64);
+        let digest = "a".repeat(64);
         let fitted = FittedBody::prepare(&model, &digest, &request()).unwrap();
         let original_report = fitted.report.clone();
         let original_collision = fitted.collision.vertices.clone();
