@@ -249,8 +249,10 @@ and drape. FrankenTextiles keeps the animation and the metrics and replaces both
 </div>
 
 *The same drafted bolero and the zouave trousers, sewn and draped by FrankenTextiles on an Anny body of the
-reference wearer's age fitted to fifteen of the wearer's tape measurements (2.5 years; each within 2.4 mm;
-drape pose with straightened arms): seams welded, barrier contact with Coulomb
+reference wearer's age fitted to the wearer's size-chart measurements, each held to the chart's own uncertainty
+(2.5 years; drape pose with straightened arms; with the fitter of 2026-12-01 all 21 land within one chart standard
+deviation except the shoulder, 9.2 mm short of a ±6 mm value, and the chest lands 22.7 mm under its ±30 mm value:
+see franken-textiles.com/fitting/): seams welded, barrier contact with Coulomb
 friction, 12 sewing and 36 draping steps of 1/24 s (`cargo run --release -p ftx-drape --example
 drape_drafted -- OUT zouave_trousers-920`). Neither raises a fit flag; the trousers' waistband and cuffs
 end within 7 mm of where they were drafted to sit. On a body fitted to stature alone (62–75 mm smaller
