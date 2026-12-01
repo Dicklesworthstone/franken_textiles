@@ -1483,6 +1483,233 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(shapedDoc.metadata.back_neck_short_row_pairs, '2');
   assert(shapedDoc.short_row_turns.length >= 4 && shapedDoc.short_row_turns.every((t) => t.anchored === true));
 
+  // 27. Live panel with StitchTexture::Rib2x2 plus four-piece seamed pullover (rib_2x2 + seed, and infant open-neck Fair Isle).
+  const rib2x2Panel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'hand-knit',
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+      texture: {kind: 'rib_2x2'},
+      panel: {
+        name: 'wasm_rib2x2_panel',
+        wearer_age_class: 'adult',
+        hem_width_mm: 80.0,
+        chest_width_mm: 80.0,
+        length_mm: 48.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(rib2x2Panel.texture_report.texture_name, 'rib_2x2');
+  assert(rib2x2Panel.texture_report.modified_stitches > 0);
+
+  const texturedPullover = await sendOk({
+    type: 'pullover',
+    payload: {
+      machine: 'hand-knit',
+      spec: {
+        name: 'wasm_seed_rib2x2_pullover',
+        wearer_age_class: 'child3_to14',
+        chest_girth_mm: 560,
+        hem_girth_mm: 520,
+        body_length_mm: 320,
+        armhole_depth_mm: 120,
+        sleeve_length_mm: 240,
+        cuff_girth_mm: 150,
+        neck_width_mm: 120,
+        front_neck_depth_mm: 16,
+        back_neck_depth_mm: 0,
+        body_rib_courses: 4,
+        cuff_rib_courses: 4,
+        rib_kind: 'rib_2x2',
+        body_texture: {kind: 'seed'},
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        max_seam_length_mismatch_mm: 6.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  for (const flag of ['machine_executable', 'hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(texturedPullover[flag], false, `texturedPullover.${flag}`);
+  }
+  const texturedPulloverZip = unpackZip(texturedPullover.archive_base64, 'textured-pullover', texturedPullover.files);
+  assert.equal(Object.keys(texturedPullover.pieces).length, 4);
+  assert.equal(texturedPullover.seam_count, 10);
+  for (const role of ['front', 'back', 'left_sleeve', 'right_sleeve']) {
+    const pieceEntry = [...texturedPulloverZip.keys()].find((k) => k.endsWith(`${role}/pattern.knit.json`));
+    assert(pieceEntry, `textured pullover ZIP must contain ${role}/pattern.knit.json`);
+    const pieceDoc = JSON.parse(texturedPulloverZip.get(pieceEntry).toString('utf8'));
+    assert.equal(pieceDoc.metadata.rib_kind, 'rib_2x2');
+    assert.equal(pieceDoc.metadata.stitch_texture, 'seed');
+  }
+
+  const infantFairIslePullover = await sendOk({
+    type: 'pullover',
+    payload: {
+      machine: 'hand-knit',
+      spec: {
+        name: 'wasm_infant_fair_isle_pullover',
+        wearer_age_class: 'infant_under3',
+        chest_girth_mm: 560,
+        hem_girth_mm: 520,
+        body_length_mm: 320,
+        armhole_depth_mm: 120,
+        sleeve_length_mm: 240,
+        cuff_girth_mm: 150,
+        neck_width_mm: 120,
+        front_neck_depth_mm: 16,
+        back_neck_depth_mm: 0,
+        body_rib_courses: 4,
+        cuff_rib_courses: 4,
+        body_texture: {
+          kind: 'stranded_fair_isle',
+          secondary_carrier: '3',
+          secondary_yarn_id: 'merino-contrast',
+          motif_rows: ['#.....#.', '.#.....#'],
+          tile_wales: true,
+          tile_courses: true,
+          trap_long_floats: true,
+        },
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        max_seam_length_mismatch_mm: 6.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  const fiPulloverZip = unpackZip(infantFairIslePullover.archive_base64, 'infant-fi-pullover', infantFairIslePullover.files);
+  for (const role of ['front', 'back', 'left_sleeve', 'right_sleeve']) {
+    const pieceEntry = [...fiPulloverZip.keys()].find((k) => k.endsWith(`${role}/pattern.knit.json`));
+    assert(pieceEntry, `infant Fair Isle pullover ZIP must contain ${role}/pattern.knit.json`);
+    const pieceDoc = JSON.parse(fiPulloverZip.get(pieceEntry).toString('utf8'));
+    assert.equal(pieceDoc.metadata.stitch_texture, 'stranded_fair_isle');
+  }
+
+  // 28. Live measured beanie (rib_2x2) and trousers (garter) built via web/knit-body-design.js.
+  const ribbedBeanieInput = buildBodyKnitInput({
+    garment: 'beanie',
+    machine: 'hand-knit-5.0mm',
+    use_priors: false,
+    name: 'wasm_rib2x2_beanie',
+    wearer_age_class: 'infant_under3',
+    cam_setting: '5.0',
+    yarn_id: 'merino-worsted',
+    wales_per_100mm: '20',
+    courses_per_100mm: '25',
+    needle_pitch_mm: '5.0',
+    yarn_tex: '200',
+    thickness_mm: '2.0',
+    relaxed_after_wash: true,
+    head_ease_mm: '-20',
+    body_height_mm: '96',
+    crown_depth_mm: '88',
+    brim_rib_courses: '6',
+    rib_kind: 'rib_2x2',
+    carrier_id: '1',
+  });
+  assert.equal(ribbedBeanieInput.design.rib_kind, 'rib_2x2');
+  const beanieRes = await sendOk({
+    type: 'measured',
+    model_bytes: new Uint8Array(),
+    payload: {
+      input_json: JSON.stringify(ribbedBeanieInput),
+      measurements_json: JSON.stringify({
+        schema: 'fabric-measurements/1',
+        wearer: {age_months: 24},
+        records: [
+          {name: 'head', value_mm: 480, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+        ],
+      }),
+    },
+  });
+  const beanieZip = unpackZip(beanieRes.archive_base64, 'rib2x2-beanie', beanieRes.files);
+  const beanieDoc = JSON.parse(beanieZip.get('pattern.knit.json').toString('utf8'));
+  assert.equal(beanieDoc.metadata.rib_kind, 'rib_2x2');
+  assert.equal(beanieDoc.metadata.tube_structure, 'half_gauge_rib_2x2');
+
+  const garterTrousersInput = buildBodyKnitInput({
+    garment: 'trousers',
+    machine: 'hand-knit-4.0mm',
+    use_priors: false,
+    name: 'wasm_garter_trousers',
+    wearer_age_class: 'adult',
+    cam_setting: '4.0',
+    yarn_id: 'merino-dk',
+    wales_per_100mm: '20',
+    courses_per_100mm: '25',
+    needle_pitch_mm: '4.0',
+    yarn_tex: '120',
+    thickness_mm: '2.0',
+    relaxed_after_wash: true,
+    waist_ease_mm: '10',
+    hip_ease_mm: '20',
+    thigh_ease_mm: '20',
+    ankle_ease_mm: '0',
+    leg_length_below_crotch_mm: '80',
+    crotch_to_hip_mm: '40',
+    hip_to_waist_mm: '40',
+    cuff_rib_courses: '2',
+    waist_rib_courses: '4',
+    rib_kind: 'garter',
+    left_leg_carrier: '1',
+    right_leg_carrier: '2',
+  });
+  assert.equal(garterTrousersInput.design.rib_kind, 'garter');
+  const trousersRes = await sendOk({
+    type: 'measured',
+    model_bytes: new Uint8Array(),
+    payload: {
+      input_json: JSON.stringify(garterTrousersInput),
+      measurements_json: JSON.stringify({
+        schema: 'fabric-measurements/1',
+        wearer: {age_months: 360},
+        records: [
+          {name: 'waist', value_mm: 150, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'hip', value_mm: 180, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'thigh', value_mm: 100, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'ankle', value_mm: 80, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+        ],
+      }),
+    },
+  });
+  const trousersZip = unpackZip(trousersRes.archive_base64, 'garter-trousers', trousersRes.files);
+  const trousersDoc = JSON.parse(trousersZip.get('pattern.knit.json').toString('utf8'));
+  assert.equal(trousersDoc.metadata.rib_kind, 'garter');
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
