@@ -694,7 +694,7 @@ export default function KnittingRoom() {
             <p>Pick a garment piece, or a heart, and drag its corners and curves. Or choose an outline and move its
               edges. The engine knits that line course by course: where to cast on, where to knit two or three
               together, where to split for a neckline. It measures how far whole stitches land from the drawing, at
-              the preview gauge of 22 stitches and 30 courses per 100 mm, and runs the result on its model of a
+              your chosen gauge (starting with 22 stitches and 30 courses per 100 mm), and runs the result on its model of a
               knitting machine.</p></div>
           <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} onKnit={onKnit} onProgram={setStudioProgram} onWatch={watch} onInvalidate={invalidateStudio} />} />
           {shape && shape !== "failed" && shape.bolero && <div className="ks-bolero-block">

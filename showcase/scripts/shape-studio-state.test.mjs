@@ -74,7 +74,10 @@ async function mount(t) {
     assert.equal(view.root.findAllByProps({ className: "ks-watch" }).length, 0);
     assert.equal(view.root.findByProps({ className: "ks-machine" }).props["data-state"], "idle");
   };
-  return { view, stage, edit, tick, next, answer, shapeReply, noOldResult, published, programs, invalidations: () => invalidations };
+  const number = async (label, value) => act(async () => {
+    view.root.findAllByType("input").find(n => n.props["aria-label"] === label).props.onChange({ target: { valueAsNumber: value } });
+  });
+  return { view, stage, edit, number, tick, next, answer, shapeReply, noOldResult, published, programs, pending, invalidations: () => invalidations };
 }
 
 test("same-preset edits immediately remove the old graph, approval and watch action", async t => {
@@ -138,5 +141,73 @@ test("a late chart fetch cannot install another preset's handles", async t => {
   await act(async () => { s.view.root.findByProps({ className: "ks-free" }).props.onClick(); });
   await act(async () => { resolveFetch({ ok: true, json: async () => ({ chart: {} }) }); });
   assert.equal(s.stage().props["data-preset"], "free");
+  s.noOldResult();
+});
+
+test("user gauge re-knits identical outline coordinates and retains the yarn label", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90);
+  const original = s.next("outline");
+  await s.answer(original, s.shapeReply());
+  await s.number("Stitches per 10 cm", 44);
+  s.noOldResult();
+  await s.tick(90);
+  const changed = s.next("outline");
+  assert.deepEqual(changed.payload.panel.outline_mm, original.payload.panel.outline_mm);
+  assert.equal(changed.payload.gauge.wales_per_100mm, 44);
+  assert.equal(changed.payload.panel.yarn_id, "studio-yarn");
+  await s.number("Metres per skein", 125); await s.tick(90);
+  assert.equal(s.next("outline").payload.gauge.yarn_tex, 400);
+});
+
+test("invalid gauge and yarn inputs hide old results and do not call the worker", async t => {
+  const s = await mount(t);
+  for (const [label, value] of [["Stitches per 10 cm", 0], ["Rows per 10 cm", NaN], ["Metres per skein", -5], ["Extra yarn allowance (%)", 101]]) {
+    await s.number(label, value); await s.tick(100);
+    s.noOldResult();
+    assert.equal(s.stage().props["data-outcome"], "refused");
+    assert.equal(s.pending.length, 0);
+  }
+});
+
+const inspectionReport = {
+  pattern_sha256: "source-document", total_stitches: 1,
+  yarn_bom: { total_yarn_m: 123.4, total_with_waste_m: 135.74, total_weight_g: 27.148, total_skeins: 2,
+    waste_factor_pct: 10, entries: [{ carrier_id: "1", yarn_id: "studio-yarn", estimate_basis: "yarn_runs" }] },
+  machine_compatibility: [{ machine_id: "hand-knit-4.0mm", backend_kind: "hand_knit_chart", machine_name: "Hand knitting",
+    blockers: ["Needle pitch differs from source."], advisories: ["Carriage kinematics do not estimate human hand-knitting time."] }],
+};
+
+test("inspection uses the accepted document and yarn label, and shows canonical availability", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90);
+  const reply = s.shapeReply();
+  await s.answer(s.next("outline"), reply);
+  await s.tick(700);
+  const inspect = s.next("inspect");
+  assert.equal(inspect.payload.pattern_json, reply.result.pattern_json);
+  assert.deepEqual(inspect.payload.options, {
+    skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10, machines: ["hand-knit"],
+  });
+  await s.answer(inspect, { ok: true, ms: 1, result: { report: inspectionReport } });
+  const estimate = s.view.root.findByProps({ className: "ks-verdict ks-yarn-estimate" });
+  assert.equal(estimate.props["data-pattern"], "source-document");
+  const rendered = JSON.stringify(s.view.toJSON());
+  assert.match(rendered, /135.7 m/);
+  assert.match(rendered, /Needle pitch differs from source/);
+  assert.match(rendered, /Carriage kinematics do not estimate human hand-knitting time/);
+  assert.match(rendered, /Unavailable/);
+  await s.number("Extra yarn allowance (%)", 20);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-yarn-estimate" }).length, 0);
+});
+
+test("late inspection cannot publish estimates for an earlier gauge", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90);
+  await s.answer(s.next("outline"), s.shapeReply()); await s.tick(700);
+  const old = s.next("inspect");
+  await s.number("Rows per 10 cm", 40);
+  await s.answer(old, { ok: true, ms: 1, result: { report: inspectionReport } });
+  assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-yarn-estimate" }).length, 0);
   s.noOldResult();
 });

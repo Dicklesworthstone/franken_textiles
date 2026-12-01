@@ -65,6 +65,10 @@ self.onmessage = async ({ data: msg }) => {
       // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
       const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));
       result = { vm: r.vm_report, archive_base64: r.archive_base64 };
+    } else if (msg.type === "inspect") {
+      // Keep inspection optional for an older staged bundle; its absence cannot invalidate a usable outline/export.
+      if (typeof ftx.knit_inspect_json !== "function") throw new Error("The staged engine does not include yarn inspection. Update the browser engine to show these estimates.");
+      result = envelope(ftx.knit_inspect_json(JSON.stringify(msg.payload)));
     } else {
       throw new Error(`unknown request ${msg.type}`);
     }
