@@ -514,4 +514,135 @@ mod pullover_tests {
             RefusalCode::VerificationMismatch
         );
     }
+
+    #[test]
+    fn brother_ayab_seamed_pullover_exports_four_piece_fair_isle_png_and_checklists() {
+        use ftx_pattern::knit::{KnitSwatchQualification, RibKind, StitchTexture};
+        use ftx_pattern::materials::{Evidence, Source};
+
+        let profile = MachineProfile::brother_kh930_ayab();
+        let pitch = profile.needle_pitch_mm;
+        let height = pitch * 0.8;
+        let gauge = GaugeSpec {
+            wales_per_100mm: 100.0 / pitch,
+            courses_per_100mm: 100.0 / height,
+            needle_pitch_mm: pitch,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let spec = SeamedPulloverSpec {
+            name: "synthetic-ayab-fair-isle-pullover".into(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            chest_girth_mm: 2.0 * 24.0 * pitch,
+            hem_girth_mm: 2.0 * 24.0 * pitch,
+            body_length_mm: 20.0 * height,
+            armhole_depth_mm: 10.0 * height,
+            sleeve_length_mm: 16.0 * height,
+            cuff_girth_mm: 16.0 * pitch,
+            neck_width_mm: 8.0 * pitch,
+            front_neck_depth_mm: 0.0,
+            back_neck_depth_mm: 0.0,
+            body_rib_courses: 0,
+            cuff_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            body_texture: Some(StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("B".into()),
+                secondary_yarn_id: "synthetic-contrast-yarn".into(),
+                motif_rows: vec!["#......#".into(), ".#....#.".into()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            }),
+            cam_setting: 6.0,
+            yarn_id: "synthetic-main-yarn".into(),
+            carrier_id: CarrierId("A".into()),
+            max_seam_length_mismatch_mm: 0.01,
+            has_hood_or_neck_drawstring: false,
+        };
+        let draft = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+        let material_sha = "synthetic-ayab-pullover-material-sha";
+        let qualification = KnitSwatchQualification {
+            id: "synthetic-ayab-pullover-qual".into(),
+            material_sha256: material_sha.into(),
+            machine_sha256: profile.canonical_sha256().unwrap(),
+            yarn_lot_id: "synthetic-ayab-lot".into(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: gauge.wales_per_100mm,
+            courses_per_100mm: gauge.courses_per_100mm,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 6.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: None,
+            yarn_intake_drift_sigma_eta: None,
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "test:synthetic-ayab-pullover".into(),
+                accessed_on: "2026-11-30".into(),
+                note: "Synthetic software fixture; no physical knitting experiment.".into(),
+            },
+            method: "synthetic software admission".into(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+        let receipts = BTreeMap::new();
+        let bundle = export_seamed_pullover(
+            &draft,
+            &profile,
+            Some(&qualification),
+            Some(material_sha),
+            &receipts,
+            "2026-11-30T12:00",
+        )
+        .unwrap();
+        assert_eq!(bundle.piece_certificates.len(), 4);
+        assert!(
+            bundle.backend_export_refusals.is_empty(),
+            "unexpected backend refusals: {:?}",
+            bundle.backend_export_refusals
+        );
+        let instructions = String::from_utf8(bundle.files["assembly_instructions.txt"].clone())
+            .expect("utf8 instructions");
+        assert!(instructions.contains("manual_flatbed_bind_off"));
+        for role in ["front", "back", "left_sleeve", "right_sleeve"] {
+            assert!(
+                bundle
+                    .files
+                    .contains_key(&format!("{role}/pattern_ayab.png"))
+            );
+            assert!(
+                bundle
+                    .files
+                    .contains_key(&format!("{role}/ayab_instructions.txt"))
+            );
+            assert!(
+                bundle
+                    .files
+                    .contains_key(&format!("{role}/ayab_schedule.csv"))
+            );
+            let checklist: AyabSessionChecklist = serde_json::from_slice(
+                &bundle.files[&format!("{role}/ayab_session_checklist.json")],
+            )
+            .unwrap();
+            assert_eq!(checklist.machine_id, "brother-kh930-ayab");
+            assert!(!checklist.automated_carriage_control);
+            assert!(checklist.automated_needle_selection);
+            assert!(
+                checklist
+                    .passes
+                    .iter()
+                    .any(|p| p.carriage_mode.as_deref() == Some("KC-I+MC")),
+                "{role} checklist must schedule KC-I+MC Fair Isle passes"
+            );
+            bundle.piece_certificates[role].verify_integrity().unwrap();
+            assert!(!bundle.piece_certificates[role].hardware_execution_authorized);
+            assert!(!bundle.piece_certificates[role].automated_carriage_control);
+            assert_eq!(
+                bundle.piece_certificates[role].wearer_age_class,
+                WearerAgeClass::InfantUnder3
+            );
+        }
+    }
 }

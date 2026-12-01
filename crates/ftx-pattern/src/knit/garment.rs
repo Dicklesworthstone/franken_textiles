@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::draft::{ParametricPanelSpec, RibKind, draft_shaped_panel, is_default_rib};
 use super::ir::{Bed, CarrierId, GaugeSpec, KnitDoc, LoopKind, StitchNode};
-use super::profile::{MachineProfile, WearerAgeClass};
+use super::profile::{MachineBackendKind, MachineProfile, WearerAgeClass};
 use super::texture::{StitchTexture, TextureZone, apply_stitch_texture};
 
 /// Version of the complete, manually assembled pullover document.
@@ -577,6 +577,7 @@ struct Boundary<'a> {
     height: f64,
     neck_half: i32,
     neck_rows: u32,
+    manual_flatbed_bind_off: bool,
 }
 
 impl<'a> Boundary<'a> {
@@ -599,6 +600,34 @@ impl<'a> Boundary<'a> {
                 "pullover piece identity, gauge, or construction differs from the specification",
             ));
         }
+        let manual_flatbed_bind_off = match doc.metadata.get("bind_off_mode").map(String::as_str) {
+            None => false,
+            Some("manual_flatbed_bind_off") => true,
+            Some(_) => {
+                return Err(invalid(
+                    "pullover piece declares an unsupported bind_off_mode",
+                ));
+            }
+        };
+        let manual_family = if manual_flatbed_bind_off {
+            let family = doc
+                .stitches
+                .first()
+                .map(|node| node.cam_stitch_setting.machine_family.as_str())
+                .unwrap_or_default();
+            let valid_manual = MachineProfile::from_id(family).is_some_and(|profile| {
+                profile.backend_kind == MachineBackendKind::BrotherAyab
+                    && !profile.automated_carriage_control
+            });
+            if !valid_manual {
+                return Err(invalid(
+                    "manual_flatbed_bind_off is only valid for manual-carriage Brother AYAB pullover pieces",
+                ));
+            }
+            Some(family)
+        } else {
+            None
+        };
         let body = matches!(
             piece.role,
             PulloverPieceRole::Front | PulloverPieceRole::Back
@@ -637,6 +666,12 @@ impl<'a> Boundary<'a> {
             {
                 return Err(invalid(
                     "pullover piece contains an unexpected course, bed, yarn, or cam setting",
+                ));
+            }
+            if manual_family.is_some_and(|family| node.cam_stitch_setting.machine_family != family)
+            {
+                return Err(invalid(
+                    "manual_flatbed_bind_off pullover piece must use one manual-carriage Brother AYAB profile on every stitch",
                 ));
             }
             rows[node.course as usize].push(node);
@@ -678,12 +713,23 @@ impl<'a> Boundary<'a> {
                         "pullover row is not a contiguous panel or its declared shoulder pair",
                     ));
                 }
-                if (course == 0 && node.kind != LoopKind::CastOn)
-                    || (course == courses as usize && node.kind != LoopKind::BindOff)
-                {
+                if course == 0 && node.kind != LoopKind::CastOn {
                     return Err(invalid(
                         "pullover piece requires an actual cast-on and terminal chain bind-off",
                     ));
+                }
+                if course == courses as usize {
+                    if manual_flatbed_bind_off {
+                        if node.bed != Bed::Front || node.kind != LoopKind::Knit {
+                            return Err(invalid(
+                                "manual_flatbed_bind_off pullover piece must finish with live front-bed knit loops awaiting manual bind-off",
+                            ));
+                        }
+                    } else if node.kind != LoopKind::BindOff {
+                        return Err(invalid(
+                            "pullover piece requires an actual cast-on and terminal chain bind-off",
+                        ));
+                    }
                 }
             }
             if (course == 0 && 2 * half != bottom)
@@ -702,6 +748,7 @@ impl<'a> Boundary<'a> {
             height: gauge.blocked_course_height_mm(),
             neck_half: n.neck_half as i32,
             neck_rows,
+            manual_flatbed_bind_off,
         };
         if neck_rows > 0 {
             let held = result.horizontal(
@@ -927,6 +974,15 @@ fn assemble(spec: &SeamedPulloverSpec, pieces: &[PulloverPiece]) -> Result<Assem
     let back = &boundaries[1];
     let left = &boundaries[2];
     let right = &boundaries[3];
+    let manual_flatbed_bind_off = front.manual_flatbed_bind_off;
+    if boundaries
+        .iter()
+        .any(|boundary| boundary.manual_flatbed_bind_off != manual_flatbed_bind_off)
+    {
+        return Err(invalid(
+            "all four pullover pieces must share one bind_off_mode",
+        ));
+    }
     for (a, b) in [(front, back), (left, right)] {
         if a.rows
             .iter()
@@ -1108,6 +1164,11 @@ fn assemble(spec: &SeamedPulloverSpec, pieces: &[PulloverPiece]) -> Result<Assem
     if n.front_neck_rows > 0 || n.back_neck_rows > 0 {
         instructions.push(
             "Finish the declared held neckline loops manually without joining them into a shoulder seam. Preserve the neck opening; use the individual piece instructions for carrier changes and held-loop IDs. Machine export remains subject to holding and roller limits.".to_string(),
+        );
+    }
+    if manual_flatbed_bind_off {
+        instructions.push(
+            "Each piece finishes with live front-bed top loops on the manual flatbed machine (bind_off_mode = manual_flatbed_bind_off). Bind off every shoulder, straight-neck center, and sleeve-head top edge manually before joining the marked seams.".to_string(),
         );
     }
     Ok(Assembly {
@@ -1528,5 +1589,239 @@ mod tests {
             super::super::compile::compile_knit_doc(&piece.doc, &profile, None, None, None)
                 .unwrap_or_else(|error| panic!("stripes {}: {error:?}", piece.role.as_str()));
         }
+    }
+
+    #[test]
+    fn brother_ayab_seamed_pullover_accepts_manual_flatbed_bind_off_and_rejects_spoofing() {
+        use super::super::compile::compile_knit_doc;
+        use super::super::ir::KnitoutOp;
+
+        for mut profile in [
+            MachineProfile::brother_kh930_ayab(),
+            MachineProfile::brother_kh270_ayab(),
+        ] {
+            profile.requires_calibration_swatch = false;
+            let pitch = profile.needle_pitch_mm;
+            let height = pitch * 0.8;
+            let gauge = GaugeSpec {
+                wales_per_100mm: 100.0 / pitch,
+                courses_per_100mm: 100.0 / height,
+                needle_pitch_mm: pitch,
+                yarn_tex: Some(
+                    0.5 * (profile.recommended_tex_range[0] + profile.recommended_tex_range[1]),
+                ),
+                thickness_mm: Some(2.0),
+                relaxed_after_wash: true,
+            };
+            let mut spec = SeamedPulloverSpec {
+                name: format!("synthetic-ayab-pullover-{}", profile.id),
+                wearer_age_class: WearerAgeClass::InfantUnder3,
+                chest_girth_mm: 2.0 * 24.0 * pitch,
+                hem_girth_mm: 2.0 * 24.0 * pitch,
+                body_length_mm: 20.0 * height,
+                armhole_depth_mm: 10.0 * height,
+                sleeve_length_mm: 16.0 * height,
+                cuff_girth_mm: 16.0 * pitch,
+                neck_width_mm: 8.0 * pitch,
+                front_neck_depth_mm: 0.0,
+                back_neck_depth_mm: 0.0,
+                body_rib_courses: 0,
+                cuff_rib_courses: 0,
+                rib_kind: RibKind::Rib1x1,
+                body_texture: None,
+                cam_setting: 6.0,
+                yarn_id: "synthetic-main-yarn".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                max_seam_length_mismatch_mm: 0.01,
+                has_hood_or_neck_drawstring: false,
+            };
+
+            let plain = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+            plain.validate().unwrap();
+            assert_eq!(plain.pieces.len(), 4);
+            assert_eq!(plain.seams.len(), 10);
+            assert_eq!(plain.openings.len(), 4);
+            assert!(
+                plain
+                    .instructions
+                    .iter()
+                    .any(|line| line.contains("manual_flatbed_bind_off")),
+                "{} pullover must disclose manual top-edge bind-off",
+                profile.id
+            );
+            let encoded = serde_json::to_vec(&plain).unwrap();
+            let decoded: SeamedPulloverDraft = serde_json::from_slice(&encoded).unwrap();
+            decoded.validate().unwrap();
+            for piece in &plain.pieces {
+                assert_eq!(
+                    piece.doc.metadata.get("bind_off_mode").map(String::as_str),
+                    Some("manual_flatbed_bind_off")
+                );
+                assert!(
+                    piece
+                        .doc
+                        .stitches
+                        .iter()
+                        .all(|s| s.kind != LoopKind::BindOff)
+                );
+                let compiled = compile_knit_doc(&piece.doc, &profile, None, None, None)
+                    .unwrap_or_else(|e| panic!("{} {}: {e:?}", profile.id, piece.role.as_str()));
+                assert!(
+                    !compiled
+                        .program
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op, KnitoutOp::Xfer { .. } | KnitoutOp::Rack { .. }))
+                );
+                assert!(
+                    compiled
+                        .program
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op, KnitoutOp::Pause { .. }))
+                );
+            }
+
+            // Infant 2-color trapped Fair Isle across all 4 pieces on Brother AYAB.
+            spec.body_texture = Some(StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("B".to_string()),
+                secondary_yarn_id: "synthetic-contrast-yarn".to_string(),
+                motif_rows: vec!["#......#".to_string(), ".#....#.".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            });
+            let fair_isle = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+            fair_isle.validate().unwrap();
+            for piece in &fair_isle.pieces {
+                assert_eq!(piece.doc.metadata["stitch_texture"], "stranded_fair_isle");
+                let compiled = compile_knit_doc(&piece.doc, &profile, None, None, None)
+                    .unwrap_or_else(|e| {
+                        panic!("{} fair_isle {}: {e:?}", profile.id, piece.role.as_str())
+                    });
+                assert!(
+                    compiled.vm_report.max_float_mm <= profile.child_float_cap_mm,
+                    "{} {} exceeded child float cap",
+                    profile.id,
+                    piece.role.as_str()
+                );
+                assert!(
+                    !compiled
+                        .program
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op, KnitoutOp::Xfer { .. } | KnitoutOp::Rack { .. }))
+                );
+            }
+        }
+
+        // Tamper 1: spoofing manual_flatbed_bind_off on a Kniterate piece must refuse fail-closed.
+        let (kniterate_spec, kniterate_gauge, kniterate_profile) = fixture();
+        let kniterate_draft =
+            draft_seamed_pullover(&kniterate_spec, &kniterate_gauge, &kniterate_profile).unwrap();
+        let mut spoofed = kniterate_draft.clone();
+        for piece in &mut spoofed.pieces {
+            let max_c = piece.doc.stitches.iter().map(|s| s.course).max().unwrap();
+            piece.doc.metadata.insert(
+                "bind_off_mode".to_string(),
+                "manual_flatbed_bind_off".to_string(),
+            );
+            for st in &mut piece.doc.stitches {
+                if st.course == max_c {
+                    st.kind = LoopKind::Knit;
+                    st.parents.truncate(1);
+                }
+            }
+        }
+        assert_eq!(
+            spoofed.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Tamper 2: unknown bind_off_mode refuses fail-closed.
+        let mut bad_mode = kniterate_draft.clone();
+        bad_mode.pieces[0]
+            .doc
+            .metadata
+            .insert("bind_off_mode".to_string(), "skip_bind_off".to_string());
+        assert_eq!(
+            bad_mode.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Tamper 3: mixed manual/automated piece sets refuse fail-closed, and stripping the
+        // manual bind-off instruction from a saved Brother draft refuses VerificationMismatch.
+        let mut kh930 = MachineProfile::brother_kh930_ayab();
+        kh930.requires_calibration_swatch = false;
+        let pitch = kh930.needle_pitch_mm;
+        let height = pitch * 0.8;
+        let ayab_gauge = GaugeSpec {
+            wales_per_100mm: 100.0 / pitch,
+            courses_per_100mm: 100.0 / height,
+            needle_pitch_mm: pitch,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let ayab_spec = SeamedPulloverSpec {
+            name: "synthetic-ayab-tamper".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            chest_girth_mm: 2.0 * 20.0 * pitch,
+            hem_girth_mm: 2.0 * 20.0 * pitch,
+            body_length_mm: 16.0 * height,
+            armhole_depth_mm: 8.0 * height,
+            sleeve_length_mm: 14.0 * height,
+            cuff_girth_mm: 12.0 * pitch,
+            neck_width_mm: 6.0 * pitch,
+            front_neck_depth_mm: 0.0,
+            back_neck_depth_mm: 0.0,
+            body_rib_courses: 0,
+            cuff_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            body_texture: None,
+            cam_setting: 6.0,
+            yarn_id: "synthetic-main-yarn".to_string(),
+            carrier_id: CarrierId("A".to_string()),
+            max_seam_length_mismatch_mm: 4.5,
+            has_hood_or_neck_drawstring: false,
+        };
+        let ayab_draft = draft_seamed_pullover(&ayab_spec, &ayab_gauge, &kh930).unwrap();
+
+        let mut stripped_instruction = ayab_draft.clone();
+        stripped_instruction.instructions.pop();
+        assert_eq!(
+            stripped_instruction.validate().unwrap_err().code,
+            RefusalCode::VerificationMismatch
+        );
+
+        let mut mixed_mode = ayab_draft.clone();
+        mixed_mode.pieces[0].doc.metadata.remove("bind_off_mode");
+        assert_eq!(
+            mixed_mode.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut slipped_top = ayab_draft;
+        let max_c = slipped_top.pieces[0]
+            .doc
+            .stitches
+            .iter()
+            .map(|s| s.course)
+            .max()
+            .unwrap();
+        let top_stitch = slipped_top.pieces[0]
+            .doc
+            .stitches
+            .iter_mut()
+            .find(|s| s.course == max_c)
+            .unwrap();
+        top_stitch.kind = LoopKind::Slip;
+        top_stitch.carrier_ids.clear();
+        top_stitch.yarn_length_mm = None;
+        assert_eq!(
+            slipped_top.validate().unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
     }
 }
