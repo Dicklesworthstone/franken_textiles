@@ -23,10 +23,11 @@ use ftx_pattern::dye::{
     YarnDyeingQualification,
 };
 use ftx_pattern::knit::{
-    CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSwatchQualification,
-    MachineBackendKind, MachineProfile, ParametricPanelSpec, SeamedPulloverSpec, WearerAgeClass,
+    CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions,
+    KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec,
+    SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass, apply_stitch_texture,
     compile_knit_doc, draft_connected_neckline_panel, draft_seamed_pullover,
-    draft_short_row_neckline_panel,
+    draft_short_row_neckline_panel, format_knit_inspection_text, inspect_knit_doc,
 };
 use ftx_trace::raster::load_target_raster_with_limit;
 use serde::{Deserialize, Serialize};
@@ -91,9 +92,26 @@ pub struct KnitPanelPreviewRequest {
     /// Optional tuck-and-return shoulder wedges inside the requested neck depth.
     #[serde(default)]
     pub shoulder_short_row_pairs: u32,
+    /// Optional stitch texture or 2-color motif overlay applied after drafting.
+    #[serde(default)]
+    pub texture: Option<StitchTexture>,
+    /// Optional zone bounds for `texture` (defaults to interior body above any rib hem).
+    #[serde(default)]
+    pub texture_zone: Option<TextureZone>,
     /// Deterministic creation date (`YYYY-MM-DDTHH:MM`).
     #[serde(default = "default_created")]
     pub created: String,
+}
+
+/// Request payload for [`knit_inspect_json`].
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnitInspectRequest {
+    /// Saved `ftx-knit/1` document JSON text.
+    pub pattern_json: String,
+    /// Optional actual-swatch gauge, skein sizing, waste factor, and target machine subset.
+    #[serde(default)]
+    pub options: KnitInspectOptions,
 }
 
 /// A saved pattern and optional measured evidence for [`knit_export_json`].
@@ -450,6 +468,17 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
     } else {
         draft_short_row_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
     };
+    let mut texture_report = None;
+    if let Some(texture) = req.texture {
+        let mut zone = req.texture_zone.unwrap_or_default();
+        if zone.start_course.is_none() && panel.rib_hem_courses > 0 {
+            // Preserve the drafted bottom rib hem by default when applying a body texture.
+            zone.start_course = Some(panel.rib_hem_courses.saturating_add(1));
+        }
+        let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+        doc = overlaid.doc;
+        texture_report = Some(overlaid.report);
+    }
     let cert = if let Some((material, q)) = evidence {
         doc.metadata
             .insert("material_sha256".into(), material.clone());
@@ -471,11 +500,41 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
         "stitch_count": doc.stitches.len(),
         "short_row_turns": doc.short_row_turns.len(),
         "metadata": doc.metadata,
+        "texture_report": texture_report,
         "chart_svg": hand.svg_text,
         "instructions_text": hand.instructions_text,
         "svg_checks_passed": svg_checks.iter().all(|c| c.ok),
         "fit_claimed": false,
         "hardware_execution_authorized": false,
+    });
+    encode_bounded_json(&payload)
+}
+
+/// Inspects any saved `ftx-knit/1` document: computes dimensions, stitch breakdown, shaping
+/// cadence, yarn/skein BOM, optional actual-swatch gauge drift, and a multi-machine compatibility
+/// matrix with software-scheduled timing estimates.
+///
+/// # Errors
+/// Budget, JSON, document validation, or invalid inspection option refusals.
+pub fn knit_inspect_json(request_json: &str) -> Result<String, Refusal> {
+    if request_json.len() > MAX_INPUT_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "knit inspect request exceeds 4 MiB budget",
+        ));
+    }
+    let req: KnitInspectRequest = serde_json::from_str(request_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let doc: KnitDoc = serde_json::from_str(&req.pattern_json)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let report = inspect_knit_doc(&doc, &req.options)?;
+    let text = format_knit_inspection_text(&report);
+    let payload = json!({
+        "report": report,
+        "text": text,
+        "hardware_execution_authorized": false,
+        "physical_knitting_validated": false,
+        "fit_claimed": false,
     });
     encode_bounded_json(&payload)
 }
@@ -1503,6 +1562,24 @@ pub fn web_knit_swatch_json(request_json: &str) -> String {
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_panel_preview_json)]
 pub fn web_knit_panel_preview_json(request_json: &str) -> String {
     match knit_panel_preview_json(request_json) {
+        Ok(json_str) => format!(r#"{{"ok":true,"result":{json_str}}}"#),
+        Err(refusal) => serde_json::to_string(&KnitWasmEnvelope {
+            ok: false,
+            result: None,
+            refusal: Some(refusal),
+        })
+        .unwrap_or_else(|_| {
+            r#"{"ok":false,"refusal":{"code":"invalid_document","message":"serialization error"}}"#
+                .to_string()
+        }),
+    }
+}
+
+/// Browser export wrapping [`knit_inspect_json`] with structured refusal JSON errors.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_inspect_json)]
+pub fn web_knit_inspect_json(request_json: &str) -> String {
+    match knit_inspect_json(request_json) {
         Ok(json_str) => format!(r#"{{"ok":true,"result":{json_str}}}"#),
         Err(refusal) => serde_json::to_string(&KnitWasmEnvelope {
             ok: false,
