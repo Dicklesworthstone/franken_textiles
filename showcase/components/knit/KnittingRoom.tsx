@@ -7,6 +7,7 @@ import Crumbs from "../site/Crumbs";
 import { repo, workbench } from "../site/links";
 import KnitFabric, { CAM_COLOURS, drawFabric, fabricBox, innerWidth, type FabricLook } from "./KnitFabric";
 import NeedleBed from "./NeedleBed";
+import OutlineStudio from "./OutlineStudio";
 import DyeYarn, { MotifSwatch } from "./DyeYarn";
 import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
 import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, panelRequest, pulloverRequest, type AgeClass, type DyeSettings, type PanelSettings, type PulloverSettings } from "./requests";
@@ -658,7 +659,7 @@ function Dye({ data, engine }: { data: DyeData; engine: EngineState }) {
 
 const CHAPTERS: [string, string][] = [
   ["kn-yarn", "The yarn’s path, stitch by stitch"],
-  ["kn-shape", "Redraft the panel from measurements"],
+  ["kn-shape", "Knit an outline"],
   ["kn-machine", "The machine, run in software"],
   ["kn-swatch", "A swatch for every machine"],
   ["kn-pullover", "A whole pullover, seams checked"],
@@ -667,6 +668,7 @@ const CHAPTERS: [string, string][] = [
 ];
 
 export default function KnittingRoom() {
+  const [outlineChapter, outlineVisible] = useInView<HTMLElement>();
   const panel = useJson<PanelData>("panel");
   const program = useJson<ProgramData>("program");
   const swatches = useJson<SwatchData>("swatches");
@@ -700,12 +702,14 @@ export default function KnittingRoom() {
           <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath data={p} />} />
         </section>
 
-        <section className="kn-chapter" aria-labelledby="kn-shape">
-          <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Change the measurements; the panel is redrafted</h2>
-            <p>Move a slider and the engine drafts the panel again: how many stitches to cast on, where to add one
-              and where to knit two together, where to turn for a short row. A stitch is a whole number, so it also says
-              how far the knitted size will be from the size you asked for.</p></div>
-          <Loaded<[PanelData]> data={[panel]} show={p => <PanelShaper data={p} engine={engine} />} />
+        <section className="kn-chapter" ref={outlineChapter} aria-labelledby="kn-shape">
+          <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Knit an outline</h2>
+            <p>Choose a piece and move its edges. See how closely whole stitches follow your drawing at the
+              preview gauge of 22 stitches and 30 courses per 100 mm.</p></div>
+          <OutlineStudio active={outlineVisible} />
+          <details className="kn-measured-panel"><summary>Draft a panel from measurements</summary>
+            <Loaded<[PanelData]> data={[panel]} show={p => <PanelShaper data={p} engine={engine} />} />
+          </details>
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-machine">
