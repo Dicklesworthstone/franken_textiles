@@ -777,6 +777,103 @@ fn elbow_flexion_must_match_every_requested_endpoint_before_comparison() {
 }
 
 #[test]
+fn leg_joint_pose_must_match_every_requested_endpoint_before_comparison() {
+    let mut request = motion_request();
+    request.comparison.as_mut().unwrap().allow_mixed_protocols = true;
+    let pattern = Pattern::from_json(PATTERN).unwrap();
+    let mut descriptor = motion_descriptor();
+    let leg_joints = json!({
+        "left_hip_deg": -25,
+        "left_knee_deg": 40,
+        "left_ankle_deg": -5,
+        "right_hip_deg": 10,
+        "right_knee_deg": 15,
+        "right_ankle_deg": 2
+    });
+    descriptor["scenario"]["motion"]["keyframes"][0]["leg_joint_pose"] = leg_joints.clone();
+    for fault in [
+        "none",
+        "missing",
+        "null",
+        "left_hip",
+        "right_ankle",
+        "swapped",
+        "inherited",
+        "extra",
+        "out_of_range",
+        "mixed_with_leg_pose",
+    ] {
+        let mut case_descriptor = descriptor.clone();
+        if fault == "mixed_with_leg_pose" {
+            case_descriptor["scenario"]["motion"]["keyframes"][0]["leg_pose"] =
+                json!({"posture": "seated", "fraction": 0.25});
+        }
+        let report = request
+            .evaluate_with(&pattern, &case_descriptor, |key, pattern| {
+                let mut result = synthetic_motion(pattern, 5.0);
+                let frames = &mut result["motion"]["result"]["keyframes"];
+                frames[0]["leg_joint_pose"] = json!({
+                    "left_hip_deg": -25.0,
+                    "left_knee_deg": 40.0,
+                    "left_ankle_deg": -5.0,
+                    "right_hip_deg": 10.0,
+                    "right_knee_deg": 15.0,
+                    "right_ankle_deg": 2.0
+                });
+                if fault == "mixed_with_leg_pose" {
+                    frames[0]["leg_pose"] = json!({"posture": "seated", "fraction": 0.25});
+                }
+                if key == "a" {
+                    match fault {
+                        "missing" => {
+                            frames[0].as_object_mut().unwrap().remove("leg_joint_pose");
+                        }
+                        "null" => frames[0]["leg_joint_pose"] = Value::Null,
+                        "left_hip" => frames[0]["leg_joint_pose"]["left_hip_deg"] = json!(-24.0),
+                        "right_ankle" => {
+                            frames[0]["leg_joint_pose"]["right_ankle_deg"] = json!(3.0);
+                        }
+                        "swapped" => {
+                            frames[0]["leg_joint_pose"] = json!({
+                                "left_hip_deg": 10.0,
+                                "left_knee_deg": 15.0,
+                                "left_ankle_deg": 2.0,
+                                "right_hip_deg": -25.0,
+                                "right_knee_deg": 40.0,
+                                "right_ankle_deg": -5.0
+                            });
+                        }
+                        "inherited" => frames[1]["leg_joint_pose"] = leg_joints.clone(),
+                        "extra" => frames[0]["leg_joint_pose"]["extra"] = json!(0),
+                        "out_of_range" => {
+                            frames[0]["leg_joint_pose"]["left_hip_deg"] = json!(-181.0);
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(result)
+            })
+            .unwrap();
+        let report = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            report["comparison"]["frontier"],
+            if fault == "none" {
+                json!(["a", "b"])
+            } else if fault == "mixed_with_leg_pose" {
+                json!([])
+            } else {
+                json!(["b"])
+            },
+            "{fault}"
+        );
+        assert_eq!(
+            report["manufacturing"]["alternatives"][0]["cutting"]["status"],
+            "available"
+        );
+    }
+}
+
+#[test]
 fn explicit_leg_poses_must_match_the_requested_motion_before_comparison() {
     let request = motion_request();
     let pattern = Pattern::from_json(PATTERN).unwrap();

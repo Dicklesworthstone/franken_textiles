@@ -61,9 +61,14 @@ pub struct Keyframe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elbow_pose: Option<ftx_body::drape::ElbowPose>,
     /// Optional seated/squat leg rotation. Omission keeps standing legs at this endpoint;
-    /// this is not an increment from the previous endpoint.
+    /// this is not an increment from the previous endpoint. Mutually exclusive with `leg_joint_pose`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leg_pose: Option<LegPose>,
+    /// Optional independent left/right hip, knee and ankle rotations about the source rest body's
+    /// +X axis, in degrees, −180..=180. Omission/null restores standing legs at this endpoint.
+    /// Mutually exclusive with `leg_pose`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leg_joint_pose: Option<ftx_body::drape::LegJointPose>,
     /// Absolute world-space displacement [x, y, z] in metres from the selected body's fixed
     /// origin, applied after source posing. Omission means zero, never the previous offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,12 +294,20 @@ impl Request {
             if let Some(elbows) = frame.elbow_pose {
                 elbows.validate()?;
             }
+            if frame.leg_pose.is_some() && frame.leg_joint_pose.is_some() {
+                return Err(invalid(
+                    "motion keyframe cannot specify both leg_pose and leg_joint_pose",
+                ));
+            }
             if frame.leg_pose.is_some_and(|pose| {
                 !pose.fraction.is_finite() || !(0.0..=1.0).contains(&pose.fraction)
             }) {
                 return Err(invalid(
                     "motion leg-pose fractions must be finite and in 0..=1",
                 ));
+            }
+            if let Some(leg_joints) = frame.leg_joint_pose {
+                leg_joints.validate()?;
             }
             if frame
                 .root_translation_m
@@ -855,6 +868,9 @@ fn evaluate_path(
         if let Some(pose) = frame.leg_pose {
             endpoint["leg_pose"] = json!(pose);
         }
+        if let Some(leg_joints) = frame.leg_joint_pose {
+            endpoint["leg_joint_pose"] = json!(leg_joints);
+        }
         if let Some(translation) = frame.root_translation_m {
             endpoint["root_translation_m"] = json!(translation);
         }
@@ -1104,6 +1120,78 @@ mod tests {
                     .unwrap()
                     .right_flexion_deg = invalid;
                 assert!(request.validate().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn leg_joint_endpoints_preserve_defaults_refuse_conflicts_and_require_complete_bounded_sets() {
+        let encoded = json!({
+            "schema": "ftx-drape-motion/1",
+            "keyframes": [{"time_s": 0.002, "arm_abduction_deg": 35.0}],
+            "max_step_s": 0.001,
+            "max_trials": 16,
+            "max_pairs": 100000,
+            "max_sample_vertices": 500000
+        });
+        let baseline: Request = serde_json::from_value(encoded.clone()).unwrap();
+        baseline.validate().unwrap();
+        assert_eq!(serde_json::to_value(&baseline).unwrap(), encoded);
+        let mut value = encoded.clone();
+        value["keyframes"][0]["leg_joint_pose"] = Value::Null;
+        let null: Request = serde_json::from_value(value).unwrap();
+        assert_eq!(hash(&null).unwrap(), hash(&baseline).unwrap());
+        let complete = json!({
+            "left_hip_deg": -25.0,
+            "left_knee_deg": 40.0,
+            "left_ankle_deg": -5.0,
+            "right_hip_deg": 10.0,
+            "right_knee_deg": 15.0,
+            "right_ankle_deg": 2.0
+        });
+        for malformed in [
+            json!({}),
+            json!([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            json!({"left_hip_deg": -25.0, "left_knee_deg": 40.0}),
+            {
+                let mut bad = complete.clone();
+                bad["right_ankle_deg"] = json!("2");
+                bad
+            },
+            {
+                let mut extra = complete.clone();
+                extra["extra"] = json!(0.0);
+                extra
+            },
+        ] {
+            let mut value = encoded.clone();
+            value["keyframes"][0]["leg_joint_pose"] = malformed;
+            assert!(serde_json::from_value::<Request>(value).is_err());
+        }
+        let mut valid_json = encoded.clone();
+        valid_json["keyframes"][0]["leg_joint_pose"] = complete.clone();
+        let mut request: Request = serde_json::from_value(valid_json.clone()).unwrap();
+        request.validate().unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), valid_json);
+        assert_ne!(hash(&request).unwrap(), hash(&baseline).unwrap());
+        // Cannot mix posture-level leg_pose and independent leg_joint_pose on one endpoint.
+        let mut conflict = valid_json.clone();
+        conflict["keyframes"][0]["leg_pose"] = json!({"posture": "seated", "fraction": 0.5});
+        let conflict_req: Request = serde_json::from_value(conflict).unwrap();
+        assert!(conflict_req.validate().is_err());
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -180.01, 180.01] {
+            for field in 0..6 {
+                let mut mutated = request.clone();
+                let joints = mutated.keyframes[0].leg_joint_pose.as_mut().unwrap();
+                match field {
+                    0 => joints.left_hip_deg = invalid,
+                    1 => joints.left_knee_deg = invalid,
+                    2 => joints.left_ankle_deg = invalid,
+                    3 => joints.right_hip_deg = invalid,
+                    4 => joints.right_knee_deg = invalid,
+                    _ => joints.right_ankle_deg = invalid,
+                }
+                assert!(mutated.validate().is_err());
             }
         }
     }

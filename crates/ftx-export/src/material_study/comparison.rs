@@ -4799,7 +4799,9 @@ fn admit_motion<'a>(descriptor: &Value, simulation: &'a Value) -> Result<&'a Val
             || finite(&endpoint["arm_abduction_deg"]) != finite(&frame["arm_abduction_deg"])
             || !same_opt_arm_pose(&endpoint["arm_pose"], &frame["arm_pose"])
             || !same_opt_elbow_pose(&endpoint["elbow_pose"], &frame["elbow_pose"])
+            || (!frame["leg_pose"].is_null() && !frame["leg_joint_pose"].is_null())
             || !same_opt_leg_pose(&endpoint["leg_pose"], &frame["leg_pose"])
+            || !same_opt_leg_joint_pose(&endpoint["leg_joint_pose"], &frame["leg_joint_pose"])
             || !same_opt_vec3(
                 &endpoint["root_translation_m"],
                 &frame["root_translation_m"],
@@ -4893,6 +4895,28 @@ fn same_opt_leg_pose(a: &Value, b: &Value) -> bool {
         let obj = value.as_object().filter(|o| o.len() == 2)?;
         Some((obj.get("posture")?.as_str()?, finite(obj.get("fraction")?)?))
     }
+    matches!((parse(a), parse(b)), (Some(pa), Some(pb)) if pa == pb)
+}
+
+fn same_opt_leg_joint_pose(a: &Value, b: &Value) -> bool {
+    if a.is_null() && b.is_null() {
+        return true;
+    }
+    let parse = |value: &Value| -> Option<[f64; 6]> {
+        let obj = value.as_object().filter(|o| o.len() == 6)?;
+        let angles = [
+            finite(obj.get("left_hip_deg")?)?,
+            finite(obj.get("left_knee_deg")?)?,
+            finite(obj.get("left_ankle_deg")?)?,
+            finite(obj.get("right_hip_deg")?)?,
+            finite(obj.get("right_knee_deg")?)?,
+            finite(obj.get("right_ankle_deg")?)?,
+        ];
+        angles
+            .iter()
+            .all(|angle| (-180.0..=180.0).contains(angle))
+            .then_some(angles)
+    };
     matches!((parse(a), parse(b)), (Some(pa), Some(pb)) if pa == pb)
 }
 

@@ -601,6 +601,7 @@ impl FittedBody {
             pose.arm_abduction_deg = Some(keyframe.arm_abduction_deg);
             pose.arm_pose = keyframe.arm_pose;
             pose.elbow_pose = keyframe.elbow_pose;
+            pose.leg_joint_pose = keyframe.leg_joint_pose;
             if let Some(legs) = keyframe.leg_pose {
                 pose.legs = match legs.posture {
                     motion::LegPosture::Seated => Legs::Seated,
@@ -1639,6 +1640,107 @@ mod tests {
         let straight = self::model();
         let selected = FittedBody::prepare(&straight, &digest, &request()).unwrap();
         assert!(selected.motion_path(&straight, &digest, &motion).is_err());
+        assert_eq!(fitted.report, original_report);
+        assert_eq!(fitted.collision.vertices, original_collision);
+    }
+
+    #[test]
+    fn leg_joint_motion_samples_independent_source_joints_and_returns_to_standing() {
+        use ftx_body::drape::LegJointPose;
+
+        let mut data = model().data().clone();
+        // Put real skin weights on upperleg (9/12), lowerleg (10/13), and foot (11/14) bones
+        // so all six independent leg joints move collision vertices, not metadata alone.
+        let right_verts: Vec<usize> = data
+            .vertex_bone_indices
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &bone)| (bone == 9).then_some(idx))
+            .collect();
+        let left_verts: Vec<usize> = data
+            .vertex_bone_indices
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &bone)| (bone == 12).then_some(idx))
+            .collect();
+        assert!(right_verts.len() >= 3 && left_verts.len() >= 3);
+        data.vertex_bone_indices[right_verts[1]] = 10;
+        data.vertex_bone_indices[right_verts[2]] = 11;
+        data.vertex_bone_indices[left_verts[1]] = 13;
+        data.vertex_bone_indices[left_verts[2]] = 14;
+        let model = AnnyModel::from_data(data).unwrap();
+        let digest = "b".repeat(64);
+        let fitted = FittedBody::prepare(&model, &digest, &request()).unwrap();
+        let original_report = fitted.report.clone();
+        let original_collision = fitted.collision.vertices.clone();
+        let rest = model.rest(&fitted.params).unwrap();
+        let target = LegJointPose {
+            left_hip_deg: -2.0,
+            left_knee_deg: 4.0,
+            left_ankle_deg: -1.0,
+            right_hip_deg: 1.0,
+            right_knee_deg: 2.0,
+            right_ankle_deg: 0.5,
+        };
+        let mut motion: motion::Request = serde_json::from_value(json!({
+            "schema": "ftx-drape-motion/1",
+            "keyframes": [
+                {"time_s": 0.004, "arm_abduction_deg": 35.0, "leg_joint_pose": target},
+                {"time_s": 0.008, "arm_abduction_deg": 35.0}
+            ],
+            "source_pose_sampling": {"max_step_s": 0.002, "max_segments": 4},
+            "max_step_s": 0.002, "max_trials": 8, "max_pairs": 100000,
+            "max_sample_vertices": 10000
+        }))
+        .unwrap();
+        let path = fitted.motion_path(&model, &digest, &motion).unwrap();
+        assert_eq!(path.source_vertices().len(), 4);
+        let half = LegJointPose {
+            left_hip_deg: -1.0,
+            left_knee_deg: 2.0,
+            left_ankle_deg: -0.5,
+            right_hip_deg: 0.5,
+            right_knee_deg: 1.0,
+            right_ankle_deg: 0.25,
+        };
+        for (actual, expected_legs) in
+            path.source_vertices()
+                .iter()
+                .zip([Some(half), Some(target), Some(half), None])
+        {
+            let mut pose = Pose::drape();
+            pose.leg_joint_pose = expected_legs;
+            let posed = model
+                .pose(&rest, &pose_deltas(&model, &rest, &pose, 1.0).unwrap())
+                .unwrap();
+            let expected = clothing_skin(&model, &posed.vertices).unwrap();
+            assert_eq!(expected.triangles, fitted.collision.triangles);
+            assert_eq!(expected.source_vertex, fitted.collision.source_vertex);
+            for (actual, expected) in actual.iter().zip(expected.vertices) {
+                assert!((*actual - expected).norm() < 1e-14);
+            }
+        }
+        assert_ne!(path.source_vertices()[1], original_collision);
+        assert_eq!(path.source_vertices()[3], original_collision);
+        motion.source_pose_sampling = None;
+        let endpoints = fitted.motion_path(&model, &digest, &motion).unwrap();
+        assert_eq!(path.source_vertices()[1], endpoints.source_vertices()[0]);
+        assert_eq!(path.source_vertices()[3], endpoints.source_vertices()[1]);
+        motion.keyframes[1].leg_joint_pose = None;
+        let mut null = serde_json::to_value(&motion).unwrap();
+        null["keyframes"][1]["leg_joint_pose"] = Value::Null;
+        let null: motion::Request = serde_json::from_value(null).unwrap();
+        assert_eq!(
+            fitted.motion_path(&model, &digest, &null).unwrap().sha256(),
+            endpoints.sha256()
+        );
+        // Mixing leg_pose and leg_joint_pose on one endpoint refuses without mutating the body.
+        let mut conflict = motion.clone();
+        conflict.keyframes[0].leg_pose = Some(motion::LegPose {
+            posture: motion::LegPosture::Seated,
+            fraction: 0.5,
+        });
+        assert!(fitted.motion_path(&model, &digest, &conflict).is_err());
         assert_eq!(fitted.report, original_report);
         assert_eq!(fitted.collision.vertices, original_collision);
     }

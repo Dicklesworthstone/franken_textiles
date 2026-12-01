@@ -23297,6 +23297,65 @@ test('guided elbow named cases freeze saved flexion through replacement removal 
   assert.equal(p.current().messages.at(-1).scenarioRequest,sent.scenarioRequest);
 });
 
+function guidedLegJointsDraft(p,joints) {
+  p.e.guidedMotionLegs.value='joints';p.e.guidedMotionLegs.handlers.change();
+  const map=[['LeftHip','left_hip_deg'],['LeftKnee','left_knee_deg'],['LeftAnkle','left_ankle_deg'],
+    ['RightHip','right_hip_deg'],['RightKnee','right_knee_deg'],['RightAnkle','right_ankle_deg']];
+  for(const [suffix,key] of map) {
+    p.e['guidedMotionLeg'+suffix].value=String(joints[key]);
+    p.e['guidedMotionLeg'+suffix].handlers.input();
+  }
+}
+
+test('guided independent leg joints preserve saved endpoints display six columns and reset with the source',async()=>{
+  const {p}=await guidedScenarioSetup();guidedMotionControls(p);
+  const legIds=['LeftHip','LeftKnee','LeftAnkle','RightHip','RightKnee','RightAnkle'].map(s=>'guidedMotionLeg'+s);
+  assert.ok(legIds.every(id=>p.e[id].disabled));
+  const first={left_hip_deg:-25,left_knee_deg:40,left_ankle_deg:-5,right_hip_deg:10,right_knee_deg:15,right_ankle_deg:2};
+  guidedLegJointsDraft(p,first);
+  assert.ok(p.e.guidedMotionLegFraction.disabled);
+  assert.ok(legIds.every(id=>!p.e[id].disabled));
+  p.e.guidedMotionTime.value='0.002';p.e.guidedMotionArm.value='35';
+  await p.e.addMotionKeyframe.onclick();
+  await addGuidedMotion(p,0.004,40,'seated',0.2);
+  await addGuidedMotion(p,0.006,35,'standing');
+  const expected=[
+    {time_s:0.002,arm_abduction_deg:35,leg_joint_pose:first},
+    {time_s:0.004,arm_abduction_deg:40,leg_pose:{posture:'seated',fraction:0.2}},
+    {time_s:0.006,arm_abduction_deg:35},
+  ];
+  assert.match(visibleText(p.e.guidedMotionKeyframes),/independent legs \(L hip -25°, knee 40°, ankle -5°; R hip 10°, knee 15°, ankle 2°\)/);
+  assert.match(visibleText(p.e.guidedMotionKeyframes),/seated at fraction 0\.2/);
+  assert.match(visibleText(p.e.guidedMotionKeyframes),/standing legs/);
+  await p.e.scenario.onclick();const sent=p.current().messages.at(-1);
+  assert.equal(sent.type,'scenario',p.e.error.textContent);
+  assert.deepEqual(JSON.parse(sent.scenarioRequest).motion.keyframes,expected);
+  const report=scenarioReport();report.scenario.scenario=JSON.parse(sent.scenarioRequest);
+  report.simulations.find(row=>row.key==='A').evaluation.result.motion=outcome({duration_s:0.006,
+    samples:[{},{},{}],trials:6,path_sha256:'independent-source-legs',metrics:{max_absolute_edge_strain_pct:1.25},
+    keyframes:expected.map(frame=>({...frame,surface:omitted(),coverage:omitted()}))});
+  p.emit(report,[{name:'scenario-request.json',text:sent.scenarioRequest}]);
+  const result=section(p,'Fresh drape and heat alternatives');
+  const table=descendants(result).find(node=>node.tag==='table'&&node.children[0].textContent.startsWith('A: endpoint'));
+  assert.ok(table);
+  assert.deepEqual(table.children[1].children.slice(2,10).map(node=>node.textContent),
+    ['Leg posture','Leg fraction','Left hip (degrees)','Left knee (degrees)','Left ankle (degrees)',
+      'Right hip (degrees)','Right knee (degrees)','Right ankle (degrees)']);
+  assert.deepEqual(table.children.slice(2).map(row=>row.children.slice(2,10).map(node=>node.textContent)),[
+    ['independent joints','—','-25','40','-5','10','15','2'],
+    ['seated','0.2','—','—','—','—','—','—'],
+    ['standing','—','0','0','0','0','0','0'],
+  ]);
+  for(const bad of [{...first,left_hip_deg:''},{...first,right_ankle_deg:180.5},{...first,left_knee_deg:-180.5}]) {
+    guidedLegJointsDraft(p,bad);
+    await guidedMotionAction(p,'Replace keyframe 1 from current controls');
+    assert.match(p.e.error.textContent,/leg|hip|knee|ankle/i);
+  }
+  await p.load();
+  assert.equal(p.e.guidedMotionLegs.value,'standing');
+  assert.ok(legIds.every(id=>p.e[id].value===''&&p.e[id].disabled));
+});
+
 function guidedRootRotationDraft(p,rotation,enabled=true) {
   p.e.guidedMotionRotate.checked=enabled;p.e.guidedMotionRotate.handlers.change();
   for(const [index,axis] of ['X','Y','Z'].entries()) {

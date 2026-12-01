@@ -23,6 +23,14 @@ let preparedBy = null;
 let originSource = null;
 const originDomainFields = [["originWarpMin", "originWarpMax"], ["originWeftMin", "originWeftMax"], ["originShearMin", "originShearMax"]];
 const originRationaleFields = ["originReference", "originAccessedOn", "originNote"];
+const legJointFields = [
+  ["LeftHip", "left_hip_deg", "left hip rotation in degrees"],
+  ["LeftKnee", "left_knee_deg", "left knee rotation in degrees"],
+  ["LeftAnkle", "left_ankle_deg", "left ankle rotation in degrees"],
+  ["RightHip", "right_hip_deg", "right hip rotation in degrees"],
+  ["RightKnee", "right_knee_deg", "right knee rotation in degrees"],
+  ["RightAnkle", "right_ankle_deg", "right ankle rotation in degrees"],
+];
 let preparedTreatment = null;
 let preparedImport = null, adoptedImport = false, selectedImportFit = null;
 let sourceText = null, outfit = null;
@@ -376,7 +384,11 @@ function controls() {
   for (const { button, unavailable, replace } of guidedScenarioButtons) button.disabled = unavailable || (replace && (!ready || !!pending));
   const motion = $("guidedScenarioMotion").checked, motionMode = guidedMotionMode();
   $("guidedMotionControls").hidden = !motion;
-  $("guidedMotionLegFraction").disabled = $("guidedMotionLegs").value === "standing";
+  const legMode = $("guidedMotionLegs").value;
+  $("guidedMotionLegFraction").disabled = !["seated", "squat"].includes(legMode);
+  for (const [suffix] of legJointFields) {
+    $("guidedMotionLeg" + suffix).disabled = motionMode !== "form" || legMode !== "joints";
+  }
   const motionWind = motionMode === "form" && $("guidedMotionWind").checked;
   $("guidedMotionWind").disabled = !source || !guidedScenarioMode() || motionMode !== "form";
   $("guidedMotionWindFields").hidden = !motionWind;
@@ -2103,6 +2115,13 @@ function motionComparison(op, parent, rows, simulations, requested, filePrefix =
         "Each endpoint is absolute; an omitted elbow pose returns both elbows to straight.";
       parent.append(info);
     }
+    const legJoints = result.keyframes.some(endpoint => endpoint.leg_joint_pose != null);
+    if (legJoints) {
+      const info = document.createElement("p");
+      info.textContent = `${row.key}: independent leg joint rotations are measured in degrees (−180 to 180) about the source rest body's +X axis ` +
+        "(−hip forward, +knee back, −ankle toes up). Each endpoint is absolute; omitting both leg fields returns to standing.";
+      parent.append(info);
+    }
     const wind = Array.isArray(result.air_velocity_schedule_m_s) || result.keyframes.some(endpoint => Object.hasOwn(endpoint, "air_velocity_m_s"));
     if (wind) {
       const info = document.createElement("p");
@@ -2113,6 +2132,8 @@ function motionComparison(op, parent, rows, simulations, requested, filePrefix =
     const endpoints = table(parent, `${row.key}: endpoint steady snapshots — not transient heat`, ["Time (s)",
       ...(independentArms ? ["Left arm angle (degrees)", "Right arm angle (degrees)"] : ["Arm angle (degrees)"]),
       ...(elbows ? ["Left elbow flexion (degrees)", "Right elbow flexion (degrees)"] : []), "Leg posture", "Leg fraction",
+      ...(legJoints ? ["Left hip (degrees)", "Left knee (degrees)", "Left ankle (degrees)",
+        "Right hip (degrees)", "Right knee (degrees)", "Right ankle (degrees)"] : []),
       ...(translated ? ["Root X (m)", "Root Y (m)", "Root Z (m)"] : []),
       ...(rotated ? ["Root rotation X (rad)", "Root rotation Y (rad)", "Root rotation Z (rad)"] : []),
       ...(wind ? ["World wind X (m/s)", "World wind Y (m/s)", "World wind Z (m/s)"] : []),
@@ -2123,7 +2144,11 @@ function motionComparison(op, parent, rows, simulations, requested, filePrefix =
           endpoint.arm_pose?.right_abduction_deg ?? endpoint.arm_abduction_deg].map(value => metric(value)) : [metric(endpoint.arm_abduction_deg)]),
         ...(elbows ? [endpoint.elbow_pose?.left_flexion_deg ?? 0,
           endpoint.elbow_pose?.right_flexion_deg ?? 0].map(value => metric(value)) : []),
-        endpoint.leg_pose?.posture || "standing", endpoint.leg_pose ? metric(endpoint.leg_pose.fraction) : "—",
+        endpoint.leg_joint_pose ? "independent joints" : (endpoint.leg_pose?.posture || "standing"),
+        endpoint.leg_pose ? metric(endpoint.leg_pose.fraction) : "—",
+        ...(legJoints ? legJointFields.map(([, field]) =>
+          endpoint.leg_joint_pose ? metric(endpoint.leg_joint_pose[field]) :
+            endpoint.leg_pose ? "—" : metric(0)) : []),
         ...(translated ? (endpoint.root_translation_m ?? [0, 0, 0]).map(value => metric(value)) : []),
         ...(rotated ? (endpoint.root_rotation_rad ?? [0, 0, 0]).map(value => metric(value)) : []),
         ...(wind ? [0, 1, 2].map(axis => metric(Array.isArray(endpoint.air_velocity_m_s) ? endpoint.air_velocity_m_s[axis] : null)) : []),
@@ -7321,6 +7346,7 @@ function guidedMotionInput(keyframes = guidedMotionKeyframes, includeHeat = true
       ({ ...frame, ...(frame.arm_pose ? { arm_pose: { ...frame.arm_pose } } : {}),
         ...(frame.elbow_pose ? { elbow_pose: { ...frame.elbow_pose } } : {}),
         ...(frame.leg_pose ? { leg_pose: { ...frame.leg_pose } } : {}),
+        ...(frame.leg_joint_pose ? { leg_joint_pose: { ...frame.leg_joint_pose } } : {}),
         ...(frame.root_translation_m ? { root_translation_m: frame.root_translation_m.slice() } : {}),
         ...(frame.root_rotation_rad ? { root_rotation_rad: frame.root_rotation_rad.slice() } : {}) })),
     max_step_s: number("guidedMotionStep", "maximum motion substep in seconds"),
@@ -7493,7 +7519,10 @@ function showGuidedMotionKeyframes() {
       (frame.arm_pose ? `left arm ${frame.arm_pose.left_abduction_deg}°, right arm ${frame.arm_pose.right_abduction_deg}°; ` :
         `arms ${frame.arm_abduction_deg}°; `) +
       (frame.elbow_pose ? `left elbow ${frame.elbow_pose.left_flexion_deg}°, right elbow ${frame.elbow_pose.right_flexion_deg}° from straight; ` : "elbows straight; ") +
-      (frame.leg_pose ? `${frame.leg_pose.posture} at fraction ${frame.leg_pose.fraction}.` : "standing legs.");
+      (frame.leg_joint_pose ?
+        `independent legs (L hip ${frame.leg_joint_pose.left_hip_deg}°, knee ${frame.leg_joint_pose.left_knee_deg}°, ankle ${frame.leg_joint_pose.left_ankle_deg}°; ` +
+        `R hip ${frame.leg_joint_pose.right_hip_deg}°, knee ${frame.leg_joint_pose.right_knee_deg}°, ankle ${frame.leg_joint_pose.right_ankle_deg}°).` :
+        frame.leg_pose ? `${frame.leg_pose.posture} at fraction ${frame.leg_pose.fraction}.` : "standing legs.");
     if (frame.root_translation_m) label.textContent += ` World offset (m): ${frame.root_translation_m.join(", ")}.`;
     if (frame.root_rotation_rad) label.textContent += ` Root rotation vector (rad): ${frame.root_rotation_rad.join(", ")}.`;
     if (frame.air_velocity_m_s) {
@@ -7641,10 +7670,17 @@ function saveGuidedMotionKeyframe(replacing = null) {
       return Number(raw);
     };
     const legs = $("guidedMotionLegs").value;
-    if (!["standing", "seated", "squat"].includes(legs)) throw Error("Choose standing, seated or squat legs explicitly.");
+    if (!["standing", "seated", "squat", "joints"].includes(legs)) {
+      throw Error("Choose standing, seated, squat or independent leg joints explicitly.");
+    }
     const frame = { time_s: number("guidedMotionTime", "endpoint time in seconds"),
       arm_abduction_deg: number("guidedMotionArm", "arm angle in degrees"),
-      ...(legs === "standing" ? {} : { leg_pose: { posture: legs, fraction: number("guidedMotionLegFraction", "leg-pose fraction") } }) };
+      ...(legs === "seated" || legs === "squat" ? { leg_pose: { posture: legs, fraction: number("guidedMotionLegFraction", "leg-pose fraction") } } : {}) };
+    if (legs === "joints") {
+      frame.leg_joint_pose = Object.fromEntries(
+        legJointFields.map(([suffix, field, label]) => [field, number("guidedMotionLeg" + suffix, label)]),
+      );
+    }
     if ($("guidedMotionIndependentArms").checked) frame.arm_pose = {
       left_abduction_deg: number("guidedMotionArmLeft", "left arm angle in degrees"),
       right_abduction_deg: number("guidedMotionArmRight", "right arm angle in degrees"),
@@ -8649,6 +8685,7 @@ for (const id of ["guidedMotionPoseSampling", "guidedMotionPoseStep", "guidedMot
   if (id !== "guidedMotionPoseSampling") $(id).addEventListener("input", changed);
 }
 for (const id of ["guidedMotionTime", "guidedMotionArm", "guidedMotionLegs", "guidedMotionLegFraction",
+  ...legJointFields.map(([suffix]) => "guidedMotionLeg" + suffix),
   "guidedMotionIndependentArms", "guidedMotionArmLeft", "guidedMotionArmRight",
   "guidedMotionElbows", "guidedMotionElbowLeft", "guidedMotionElbowRight",
   "guidedMotionTranslate", "guidedMotionRootX", "guidedMotionRootY", "guidedMotionRootZ",
@@ -9250,7 +9287,9 @@ function resetGuidedScenarios() {
   for (const axis of ["X", "Y", "Z"]) {
     $("guidedMotionRoot" + axis).value = "0"; $("guidedMotionRotation" + axis).value = "0";
   }
-  $("guidedMotionLegs").value = "standing"; $("guidedMotionLegFraction").value = "1"; showGuidedMotionKeyframes();
+  $("guidedMotionLegs").value = "standing"; $("guidedMotionLegFraction").value = "1";
+  for (const [suffix] of legJointFields) $("guidedMotionLeg" + suffix).value = "";
+  showGuidedMotionKeyframes();
   $("guidedMaterialStrain").checked = false; $("guidedMaterialStrainScope").value = "all";
   $("guidedMaterialStrainInstances").value = "";
   guidedMaterialStrainRegions.clear(); showGuidedMaterialStrainRegions();

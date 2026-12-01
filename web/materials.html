@@ -1824,7 +1824,7 @@ The engine checks exact retained ownership and each material's thermal domain.</
 <div class="study-fields">
 <label>Endpoint time (s) <input id="guidedMotionTime" type="number" min="0.000000001" max="60" step="any" placeholder="Cumulative time"></label>
 <label>Common arm angle from vertical (°) <input id="guidedMotionArm" type="number" min="0" max="180" step="any" placeholder="0–180"></label>
-<label>Leg posture <select id="guidedMotionLegs"><option value="standing">Standing</option><option value="seated">Seated</option><option value="squat">Squat</option></select></label>
+<label>Leg posture <select id="guidedMotionLegs"><option value="standing">Standing</option><option value="seated">Seated</option><option value="squat">Squat</option><option value="joints">Independent leg joints</option></select></label>
 <label>Fraction of seated or squat pose <input id="guidedMotionLegFraction" type="number" min="0" max="1" step="any" value="1" disabled></label>
 </div>
 <label><input id="guidedMotionIndependentArms" type="checkbox"> Set different left and right arm angles at this endpoint</label>
@@ -1842,6 +1842,16 @@ An unchecked endpoint uses its common angle for both arms. Use Add or Replace to
 <p class="note">Zero is straight; positive flexion follows each arm's source bend plane. These are absolute angles, independent of shoulder abduction.
 An unchecked endpoint returns both elbows to straight. Use Add or Replace to save the pair; editing the fields leaves saved endpoints unchanged.
 The source model and collision checks determine whether a requested movement can run.</p>
+<div class="study-fields">
+<label>Left hip (° about +X) <input id="guidedMotionLegLeftHip" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+<label>Left knee (° about +X) <input id="guidedMotionLegLeftKnee" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+<label>Left ankle (° about +X) <input id="guidedMotionLegLeftAnkle" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+<label>Right hip (° about +X) <input id="guidedMotionLegRightHip" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+<label>Right knee (° about +X) <input id="guidedMotionLegRightKnee" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+<label>Right ankle (° about +X) <input id="guidedMotionLegRightAnkle" type="number" min="-180" max="180" step="any" placeholder="-180–180" disabled></label>
+</div>
+<p class="note">Choose Independent leg joints in Leg posture above to author all six rotations (−180 to 180° about the source rest body's +X axis: −hip forward, +knee back, −ankle toes up).
+Independent leg joints replace seated/squat posture for this endpoint; standing returns all six leg joints to zero. Use Add or Replace to save; editing these fields alone leaves saved endpoints unchanged.</p>
 <label><input id="guidedMotionTranslate" type="checkbox"> Move the whole body at this endpoint</label>
 <div class="study-fields">
 <label>World X displacement (m) <input id="guidedMotionRootX" type="number" step="any" value="0" disabled></label>
@@ -2634,8 +2644,10 @@ do not override either scenario policy. Shape selection runs once;
 the chosen garment pose does not change that shape. Each alternative gets a fresh production drape and
 current-geometry heat evaluation. Without a <code>motion</code> request this remains a static pose.</p>
 <p class="note">Motion keyframes accept an arm angle and optional <code>leg_pose: {"posture":"seated","fraction":0.5}</code>
-with posture <code>seated</code> or <code>squat</code> and a fraction from 0 to 1.
-Each endpoint keeps the fitted shape and continues the sewn cloth. Omitted <code>leg_pose</code> selects standing at that endpoint.
+with posture <code>seated</code> or <code>squat</code> and a fraction from 0 to 1, or instead independent
+<code>leg_joint_pose: {"left_hip_deg":-25,"left_knee_deg":40,"left_ankle_deg":-5,"right_hip_deg":10,"right_knee_deg":15,"right_ankle_deg":2}</code>
+with all six finite angles in −180..180° about the source rest body's +X axis (mutually exclusive with <code>leg_pose</code>).
+Each endpoint keeps the fitted shape and continues the sewn cloth. Omitting both leg fields selects standing at that endpoint.
 Optional <code>elbow_pose: {"left_flexion_deg":90,"right_flexion_deg":0}</code> sets each elbow from straight in its source bend plane.
 Both values must be finite and from 0 to 180 degrees; omitted or null <code>elbow_pose</code> returns both elbows to straight at that endpoint.
 Use short pose increments: the checked path follows vertex chords between endpoints and can refuse intersecting geometry.

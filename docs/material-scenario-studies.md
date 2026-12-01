@@ -416,6 +416,25 @@ absolute endpoint choices, not cumulative adjustments. Unknown postures and inva
 The existing seated posture uses hip −90° and knee +90°; squat uses hip −100°, knee +110° and foot
 −10°, about the source rest body's +X axis. The trunk stays upright. Joint rotations alone leave
 the model root fixed; no floor contact, chair support or root descent is inferred.
+Alternatively, an endpoint may supply independent six-joint leg rotations instead of `leg_pose`:
+
+```json
+"keyframes": [
+  {"time_s": 0.2, "arm_abduction_deg": 35.0,
+   "leg_joint_pose": {"left_hip_deg": -25.0, "left_knee_deg": 40.0, "left_ankle_deg": -5.0,
+                      "right_hip_deg": 10.0, "right_knee_deg": 15.0, "right_ankle_deg": 2.0}},
+  {"time_s": 0.4, "arm_abduction_deg": 35.0}
+]
+```
+
+All six finite angles are absolute rotations in degrees (`-180..=180`) about the source rest body's
++X axis (negative hip moves the thigh forward, positive knee folds the lower leg back, negative
+ankle raises the toes). `leg_joint_pose` and `leg_pose` are mutually exclusive on the same
+keyframe; omitting both returns to standing at that endpoint. Partial objects, positional arrays,
+extra fields, non-finite values, out-of-range angles and conflicting `leg_pose`/`leg_joint_pose`
+pairs refuse. Optional source-pose sampling interpolates all six leg-joint rotation vectors
+alongside independent arm abduction, elbow flexion and root transforms.
+
 Author short explicit increments through the desired bend and return. The shared solver retains
 its surface/contact checks, budgets and whole-trajectory rollback. These are the existing linear
 blend skinning poses, including their known crotch webbing and volume loss; adding a motion route
@@ -454,9 +473,10 @@ their exact requested transforms, and endpoint tables display the recorded rotat
 Use short turn increments: the solver still checks linear vertex chords, not circular rotation arcs.
 
 The same scenario JSON reaches both native material-study commands and the browser's scenario
-input. Reports retain each requested `arm_pose`, `elbow_pose`, `leg_pose`, `root_translation_m` and
-`root_rotation_rad` beside its endpoint time, arm angle and exact collision geometry; motion
-comparisons reject a missing or changed requested arm pair, elbow pair, posture, translation or rotation. Existing symmetric-arm and translation-only inputs
+input. Reports retain each requested `arm_pose`, `elbow_pose`, `leg_pose`, `leg_joint_pose`,
+`root_translation_m` and `root_rotation_rad` beside its endpoint time, arm angle and exact
+collision geometry; motion comparisons reject a missing or changed requested arm pair, elbow pair,
+posture, leg-joint set, translation or rotation (and reject mixed `leg_pose`/`leg_joint_pose`). Existing symmetric-arm and translation-only inputs
 keep their previous behavior and serialized source identities. Calibrated nappy
 occupancy follows the same fixed occupied shape through every endpoint without recalibration.
 

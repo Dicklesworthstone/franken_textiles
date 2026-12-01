@@ -738,6 +738,22 @@ function motionElbowPose(frame) {
   }
 }
 
+function motionLegJointPose(frame) {
+  const hasPosture = own(frame, "leg_pose") && frame.leg_pose !== null;
+  const hasJoints = own(frame, "leg_joint_pose") && frame.leg_joint_pose !== null;
+  if (hasPosture && hasJoints) {
+    throw Error("Motion keyframe cannot specify both leg_pose and leg_joint_pose.");
+  }
+  if (!hasJoints) return;
+  const fields = ["left_hip_deg", "left_knee_deg", "left_ankle_deg",
+    "right_hip_deg", "right_knee_deg", "right_ankle_deg"];
+  const joints = object(frame.leg_joint_pose, fields, fields, "Motion leg joint pose");
+  if (fields.some(joint => typeof joints[joint] !== "number" || !Number.isFinite(joints[joint]) ||
+      joints[joint] < -180 || joints[joint] > 180)) {
+    throw Error("Motion leg joint pose needs all six finite absolute rotations from -180 to 180 degrees.");
+  }
+}
+
 function motionRootTranslation(frame) {
   if (!own(frame, "root_translation_m") || frame.root_translation_m === null) return;
   const offset = frame.root_translation_m;
@@ -950,9 +966,10 @@ export function buildMaterialMotionRequest(state, liquid = undefined, compressio
   }
   let previous = 0, minimumTrials = 0;
   for (const frame of state.keyframes) {
-    object(frame, ["time_s", "arm_abduction_deg", "arm_pose", "elbow_pose", "leg_pose", "root_translation_m", "root_rotation_rad"], ["time_s", "arm_abduction_deg"], "Motion endpoint");
+    object(frame, ["time_s", "arm_abduction_deg", "arm_pose", "elbow_pose", "leg_pose", "leg_joint_pose", "root_translation_m", "root_rotation_rad"], ["time_s", "arm_abduction_deg"], "Motion endpoint");
     motionArmPose(frame);
     motionElbowPose(frame);
+    motionLegJointPose(frame);
     motionRootTranslation(frame);
     motionRootRotation(frame);
     if (typeof frame.time_s !== "number" || !Number.isFinite(frame.time_s) || frame.time_s > 60 ||
@@ -1173,9 +1190,10 @@ function motionPolicy(value) {
   }
   let previous = 0, minimumTrials = 0;
   for (const frame of value.keyframes) {
-    object(frame, ["time_s", "arm_abduction_deg", "arm_pose", "elbow_pose", "leg_pose", "root_translation_m", "root_rotation_rad"], ["time_s", "arm_abduction_deg"], "Motion keyframe");
+    object(frame, ["time_s", "arm_abduction_deg", "arm_pose", "elbow_pose", "leg_pose", "leg_joint_pose", "root_translation_m", "root_rotation_rad"], ["time_s", "arm_abduction_deg"], "Motion keyframe");
     motionArmPose(frame);
     motionElbowPose(frame);
+    motionLegJointPose(frame);
     motionRootTranslation(frame);
     motionRootRotation(frame);
     if (!Number.isFinite(frame.time_s) || frame.time_s > 60 || frame.time_s - previous < 1e-9 ||

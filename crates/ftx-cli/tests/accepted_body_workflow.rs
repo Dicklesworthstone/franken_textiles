@@ -3817,6 +3817,127 @@ fn independent_elbow_motion_replays_native_and_portable_on_the_selected_body() {
 }
 
 #[test]
+fn independent_leg_joint_motion_replays_native_and_portable_on_the_selected_body() {
+    use ftx_drape::study::fitted::{BodyRequest, FittedBody};
+    use ftx_drape::study::motion;
+    use ftx_wasm::materials::scenario::on_model;
+
+    let dir = setup();
+    let bytes = model_bytes_with_elbows(true, &[], true);
+    let digest = sha256_hex(&bytes);
+    let model = ftx_wasm::fold::load_body(&bytes).unwrap();
+    let accepted = receipt(&digest);
+    let body = json!({"schema":"ftx-scenario-body/1","accepted_body_fit":accepted,
+        "arm_abduction_deg":35.0});
+    let fitted = FittedBody::prepare(&model, &digest, &BodyRequest::read(&body).unwrap()).unwrap();
+    let mut pattern: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/materials/synthetic-scenario-pattern.json"
+    ))
+    .unwrap();
+    let width = std::f64::consts::TAU * 180.0;
+    pattern["pieces"][0]["vertices"]["b"][0] = json!(width);
+    pattern["pieces"][0]["vertices"]["c"][0] = json!(width);
+    pattern["pieces"][0]["placement"]["radius_mm"] = json!(180.0);
+    pattern["pieces"][0]["placement"]["x0"] = json!(width / 2.0);
+    let study = json!({"schema":"ftx-material-study/1","variants":[{"key":"baseline",
+        "changes":{"schema":"ftx-material-bindings/1","default":pattern["fabric"]["material"]}}],
+        "cutting":{"copies":1,"gap_mm":1.0,"edge_margin_mm":0.0,"end_margin_mm":0.0}});
+    let scenario = json!({"schema":"ftx-drape-scenario/1",
+        "options":{"spacing":100.0,"sew_steps":3,"drape_steps":3,"step":0.001},
+        "fit_spec":{},"max_mesh_points":4096,"max_vertex_frames":1000000,
+        "motion":{"schema":"ftx-drape-motion/1","keyframes":[
+            {"time_s":0.002,"arm_abduction_deg":35.0,
+                "leg_joint_pose":{"left_hip_deg":-0.004,"left_knee_deg":0.006,"left_ankle_deg":-0.002,
+                    "right_hip_deg":0.002,"right_knee_deg":0.003,"right_ankle_deg":0.001}},
+            {"time_s":0.004,"arm_abduction_deg":35.0}],
+            "source_pose_sampling":{"max_step_s":0.001,"max_segments":4},
+            "max_step_s":0.001,"max_trials":16,"max_pairs":100000,"max_sample_vertices":10000}});
+    let portable: Value = serde_json::from_str(
+        &on_model(
+            &model,
+            &digest,
+            &pattern.to_string(),
+            &study.to_string(),
+            &scenario.to_string(),
+            &body.to_string(),
+            |_| {},
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let result = &portable["simulations"][0]["evaluation"]["result"]["motion"];
+    assert_eq!(result["status"], "available", "{result}");
+    let result = &result["result"];
+    let request: motion::Request = serde_json::from_value(scenario["motion"].clone()).unwrap();
+    assert_eq!(
+        result["path_sha256"],
+        fitted
+            .motion_path(&model, &digest, &request)
+            .unwrap()
+            .sha256()
+    );
+    assert_eq!(result["source_pose_sampling"]["generated_segments"], 4);
+    assert_eq!(
+        result["keyframes"][0]["leg_joint_pose"],
+        scenario["motion"]["keyframes"][0]["leg_joint_pose"]
+    );
+    assert!(result["keyframes"][1].get("leg_joint_pose").is_none());
+    let samples = result["samples"].as_array().unwrap();
+    let posed = result["keyframes"][0]["sample_index"].as_u64().unwrap() as usize;
+    let standing = result["keyframes"][1]["sample_index"].as_u64().unwrap() as usize;
+    assert_ne!(
+        samples[posed]["body_positions_m"],
+        result["initial_sample"]["body_positions_m"]
+    );
+    assert_eq!(
+        samples[standing]["body_positions_m"],
+        result["initial_sample"]["body_positions_m"]
+    );
+    assert_eq!(portable["scenario"]["body_fit"]["source_fit"], accepted);
+    assert_eq!(result["continuous_contact_checked"], true);
+    assert_eq!(result["fit_claim"], false);
+
+    std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
+    for (name, value) in [
+        ("pattern.json", &pattern),
+        ("study.json", &study),
+        ("scenario.json", &scenario),
+        ("body-input.json", &body),
+    ] {
+        save(&dir.join(name), value);
+    }
+    for (binary, prefix) in [
+        (
+            env!("CARGO_BIN_EXE_ftx"),
+            vec!["--json", "materials", "scenario-study"],
+        ),
+        (env!("CARGO_BIN_EXE_ftx-materials"), vec!["scenario-study"]),
+    ] {
+        let output = Command::new(binary)
+            .current_dir(&dir)
+            .args(prefix)
+            .args([
+                "pattern.json",
+                "study.json",
+                "scenario.json",
+                "body-input.json",
+                "model.ftxbody",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{} / {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let native: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(native.get("result").unwrap_or(&native), &portable);
+    }
+    assert_eq!(read(&dir.join("body-input.json")), body);
+}
+
+#[test]
 fn translated_seated_and_squat_continuation_replays_native_and_portable_with_occupied_shape() {
     occupied_root_continuation(false);
 }

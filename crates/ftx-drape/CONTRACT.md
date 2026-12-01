@@ -335,13 +335,16 @@ No turbulence, shielding, thermal convection or measured drag calibration is inf
 `docs/motion-wind.md` for the original JSON and guided authoring workflow.
 
 **Articulated garment continuation.** A material-study motion keyframe may add
-`leg_pose: {posture: "seated" | "squat", fraction: 0..1}`. It scales the existing body model's
-leg-joint rotations independently of the stated arm angle, on the same selected occupied shape.
-Each endpoint is absolute; an omitted leg pose means standing. Existing arm-only requests retain
-their serialized form. Reports and comparison admission bind the exact requested posture and
-fraction. Intermediate accepted steps follow the existing checked linear vertex chords; short
-authored pose increments approximate articulation, without an anatomical trajectory or chair/floor
-contact claim. Full body-surface, continuous collision and rollback checks remain mandatory.
+`leg_pose: {posture: "seated" | "squat", fraction: 0..1}` or independent
+`leg_joint_pose: {left_hip_deg, left_knee_deg, left_ankle_deg, right_hip_deg, right_knee_deg, right_ankle_deg}`
+(finite degrees in −180..=180 about the source rest body's +X axis; mutually exclusive with `leg_pose` on
+the same endpoint). Either drives the existing body model's leg-joint rotations independently of the stated
+arm angle, on the same selected occupied shape. Each endpoint is absolute; omitting both restores standing.
+Existing arm-only requests retain their serialized form. Reports and comparison admission bind the exact
+requested posture/fraction or independent six-joint leg pose. Intermediate accepted steps follow the existing
+checked linear vertex chords; short authored pose increments approximate articulation, without an anatomical
+trajectory or chair/floor contact claim. Full body-surface, continuous collision and rollback checks remain
+mandatory.
 Motion trials retain body topology and refit their geometry query indices using the bottom-up
 FrankenSim `fs-query` algorithm pinned in `bvh.rs`; geometry and all indices publish together.
 Brute-force/rebuilt-body equivalence and actual sewn-cloth continuation tests cover this reuse;
