@@ -179,6 +179,7 @@ export default function HowItWorks() {
         <p>The fit reports what it could not match. Every value it reads off the fitted body without a measurement behind it is
           labelled <code>MODEL_FIT</code>, never “measured”. That label matters: a body fitted to height alone came out 62 to 75 mm too small
           around the chest, waist and hip of the 92 cm reference toddler.</p>
+        <p><a className="ft-text-link" href="/fitting/">Watch the body change as the fit is told more of the tape, and see what it cannot match →</a></p>
         <p><a className="ft-text-link" href="/measuring/">Measure in the browser: which measurements, from a tape or a photo, and when they are enough →</a></p>
       </div>
     </div></section>

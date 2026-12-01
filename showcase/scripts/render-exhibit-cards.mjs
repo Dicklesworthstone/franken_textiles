@@ -31,6 +31,7 @@ const captures = [
   ["knitting", "/knitting/", ".kn-swatch .kn-fabric", 1, false],
   ["measuring", "/measuring/", ".ms-photo-frame", 1, false],
   ["altering", "/altering/", ".al-drawing", 1, false],
+  ["fitting", "/fitting/", ".fi-canvas", 1, false],
 ];
 // Index entries that already have a film still or a review picture: name, source file and, where the
 // picture is not near 3:2, the 3:2 part of it to use (in source pixels).
@@ -127,7 +128,7 @@ try {
     const stage = page.locator(selector).first();
     await stage.waitFor();
     // The 3D views' zoom buttons and drag hint sit over the canvas; a card shows the scene alone.
-    await page.addStyleTag({ content: ".view-tools,.view-hint{display:none!important}" });
+    await page.addStyleTag({ content: ".view-tools,.view-hint,.fi-turn{display:none!important}" });
     await page.evaluate(() => document.fonts.ready);
     // The stages fill in after their data and solver results arrive; a quiet network and a pause cover both.
     await page.waitForLoadState("networkidle").catch(() => {});
