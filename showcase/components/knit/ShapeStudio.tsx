@@ -21,7 +21,7 @@ const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDig
 export interface Row { course: number; y_mm: number; target_mm: [number, number][]; knitted_mm: [number, number][]; edge_error_mm: number }
 export interface Fidelity {
   origin_x_mm: number; hem_y_mm: number; wale_pitch_mm: number; course_height_mm: number; formed_courses: number; max_wales: number;
-  max_narrow_per_course: number; max_widen_per_course: number; max_edge_error_mm: number; mean_edge_error_mm: number; worst_course: number;
+  max_narrow_per_course: number; max_widen_per_course: number; max_widen_at_course_start?: number; max_edge_error_mm: number; mean_edge_error_mm: number; worst_course: number;
   height_residual_mm: number; area_overlap: number; tolerance_mm: number; decreases: number; cast_on_increases: number; held_loops: number;
   held_courses: number; rows: Row[];
 }
@@ -429,8 +429,10 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
       {onWatch && shown && !refusal && <button type="button" className="ks-watch" onClick={onWatch}>
         Watch the yarn knit it, stitch by stitch <span aria-hidden="true">↑</span></button>}
       <p className="ks-note">The engine knits whole stitches, {fmt(f?.wale_pitch_mm ?? 4.5, 1)} mm wide and {fmt(f?.course_height_mm ?? 3.3, 1)} mm tall at
-        this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease) or out by {f?.max_widen_per_course ?? 2} (cast on); a line that
-        turns faster is followed a few courses early or late, keeping inside it, the red marks show where, and past {mm(f?.tolerance_mm ?? 9.1)} from
+        this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease), or out by
+        casting on: {f?.max_widen_per_course ?? 2} where the course ends, since the yarn is already there,
+        {f?.max_widen_at_course_start !== undefined ? <> and {f.max_widen_at_course_start} where it starts, as far as the yarn may float to reach the first new stitch</> : null}.
+        A line that turns faster is followed a few courses early or late, keeping inside it, the red marks show where, and past {mm(f?.tolerance_mm ?? 9.1)} from
         the line the shape is refused rather than bent.</p>
       <p className="ks-engine" data-state={state}>{state === "loading" ? "Loading the engine…" : shown?.live ? `Knitted in this tab in ${shown.ms !== null ? (shown.ms < 1000 ? `${fmt(shown.ms)} ms` : `${fmt(shown.ms / 1000, 1)} s`) : "…"} by the project’s engine.` : state === "failed" ? "The engine could not start in this browser; the drawing shows the precomputed shape." : "Made in advance by the same engine. Drag a handle to knit it again in this tab."}</p>
     </div>
