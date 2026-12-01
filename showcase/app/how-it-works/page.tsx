@@ -155,6 +155,7 @@ export default function HowItWorks() {
         <p>A pattern has to be checked as geometry, and then on a body, before anyone cuts cloth. An earlier Python tool already did the
           first part. Its body was a stack of ellipses, though, and its cloth simulation could not say whether an elastic waistband holds.
           FrankenTextiles replaces both and rebuilds the rest in Rust, tested against that earlier tool case by case.</p>
+        <p><a className="ft-text-link" href="/altering/">Alter a pattern in the browser and watch every check run again →</a></p>
       </div>
     </div></section>
 
