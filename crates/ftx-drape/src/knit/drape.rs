@@ -1313,6 +1313,8 @@ mod tests {
                 body_length_below_arm_mm: 48.0,
                 collar_rib_courses: 0,
                 hem_rib_courses: 0,
+                rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
                 cam_setting: 7.0,
                 yarn_id: "synthetic-yarn".to_string(),
                 carrier_id: CarrierId("1".to_string()),

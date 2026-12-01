@@ -53,6 +53,8 @@ fn tube_spec(rib: bool) -> RaglanPulloverSpec {
         body_length_below_arm_mm: 24.0,
         collar_rib_courses: if rib { 2 } else { 0 },
         hem_rib_courses: if rib { 2 } else { 0 },
+        rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
+        back_neck_short_row_pairs: 0,
         cam_setting: 6.0,
         yarn_id: "synthetic-surface-fixture".to_string(),
         carrier_id: CarrierId("1".to_string()),

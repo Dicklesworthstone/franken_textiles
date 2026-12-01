@@ -32,7 +32,7 @@ pub use body_draft::{
 };
 pub use compile::{CompiledKnitBundle, compile_knit_doc};
 pub use draft::{
-    BranchedPulloverSpec, ParametricPanelSpec, RaglanPulloverSpec, apply_cable_crossings,
+    BranchedPulloverSpec, ParametricPanelSpec, RaglanPulloverSpec, RibKind, apply_cable_crossings,
     draft_branched_raglan_pullover, draft_calibration_swatch, draft_connected_neckline_panel,
     draft_connected_panel, draft_seamless_raglan_tube, draft_shaped_panel,
     draft_short_row_neckline_panel,

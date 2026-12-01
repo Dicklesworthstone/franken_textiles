@@ -12,12 +12,78 @@ use serde::{Deserialize, Serialize};
 
 use super::ir::{
     Bed, CableGroup, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA, KnitDoc,
-    KnitPass, LoopKind, ParentRef, SplitDestination, StitchNode, YarnRun,
+    KnitPass, LoopKind, ParentRef, ShortRowTurn, SplitDestination, StitchNode, YarnRun,
 };
 use super::profile::{CalibrationSwatchCaps, MachineBackendKind, MachineProfile, WearerAgeClass};
 
 /// Hard upper bound on drafted courses to prevent unbounded allocation on extreme dimensions.
 const MAX_DRAFT_COURSES: u32 = 5_000;
+
+/// Stitch pattern used for knitted rib borders (hem, cuff, and collar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RibKind {
+    /// Classic 1x1 rib alternating front and back beds every wale (default).
+    #[default]
+    Rib1x1,
+    /// 2x2 rib alternating 2-wale front/back blocks.
+    Rib2x2,
+    /// Garter border alternating knit and purl rows every course.
+    Garter,
+    /// Seed / moss border alternating front and back beds in a 1x1 checkerboard.
+    Seed,
+}
+
+impl RibKind {
+    /// Canonical lowercase identifier for metadata and reporting.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Rib1x1 => "rib_1x1",
+            Self::Rib2x2 => "rib_2x2",
+            Self::Garter => "garter",
+            Self::Seed => "seed",
+        }
+    }
+
+    /// True if a stitch at logical `(wale, course_in_rib)` sits on the opposite bed
+    /// from its home bed (purl face on a flat front-bed panel, or opposite-bed purl wale
+    /// on a half-gauge tubular side).
+    #[must_use]
+    pub const fn is_opposite_bed(self, wale: i32, course_in_rib: u32) -> bool {
+        match self {
+            Self::Rib1x1 => wale.rem_euclid(2) != 0,
+            Self::Rib2x2 => wale.rem_euclid(4) >= 2,
+            Self::Garter => course_in_rib % 2 == 1,
+            Self::Seed => (wale.rem_euclid(2) as u32 + course_in_rib) % 2 == 1,
+        }
+    }
+
+    /// Parse a CLI or user string (`"rib_1x1"`/`"1x1"`, `"rib_2x2"`/`"2x2"`, `"garter"`, `"seed"`).
+    ///
+    /// # Errors
+    /// [`RefusalCode::InvalidDocument`] for unrecognized rib kind names.
+    pub fn parse(raw: &str) -> Result<Self, Refusal> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "rib_1x1" | "1x1" => Ok(Self::Rib1x1),
+            "rib_2x2" | "2x2" => Ok(Self::Rib2x2),
+            "garter" => Ok(Self::Garter),
+            "seed" | "moss" => Ok(Self::Seed),
+            other => Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!("unknown rib kind '{other}' (expected rib_1x1, rib_2x2, garter, or seed)"),
+            )),
+        }
+    }
+}
+
+pub(crate) fn is_default_rib(kind: &RibKind) -> bool {
+    *kind == RibKind::Rib1x1
+}
+
+pub(crate) fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
 
 /// Parameters for drafting a measured fully-fashioned flat knitted panel (front/back bodice or sleeve).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,10 +137,18 @@ pub struct RaglanPulloverSpec {
     pub yoke_depth_mm: f64,
     /// Torso length below underarm to hem, in mm.
     pub body_length_below_arm_mm: f64,
-    /// Collar 1x1 rib course count. Ribbed tubes use interleaved half-gauge needles.
+    /// Collar rib course count. Ribbed tubes use interleaved half-gauge needles.
     pub collar_rib_courses: u32,
-    /// Bottom hem 1x1 rib course count, before the terminal bind-off pass.
+    /// Bottom hem rib course count, before the terminal bind-off pass.
     pub hem_rib_courses: u32,
+    /// Rib border stitch pattern used for collar, hem, and cuffs (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
+    /// Optional infant-safe tuck-anchored back-neck short-row pairs raising the back neckline
+    /// relative to the front (`0` = level circular neck). Each pair plus its rejoin adds
+    /// `2 * pairs + 2` back-bed courses.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub back_neck_short_row_pairs: u32,
     /// Dimensionless cam stitch setting.
     pub cam_setting: f64,
     /// Catalog yarn identifier.
@@ -1040,9 +1114,11 @@ pub fn draft_seamless_raglan_tube(
             "hem rib must fit inside the requested underarm-to-hem body length",
         ));
     }
+    let back_neck_courses = back_neck_short_row_courses(spec.back_neck_short_row_pairs)?;
     let total_courses = spec
         .collar_rib_courses
-        .checked_add(yoke_courses)
+        .checked_add(back_neck_courses)
+        .and_then(|c| c.checked_add(yoke_courses))
         .and_then(|c| c.checked_add(body_courses))
         .ok_or_else(|| Refusal::new(RefusalCode::OutOfRange, "raglan course count overflow"))?;
     if total_courses > MAX_DRAFT_COURSES {
@@ -1052,36 +1128,34 @@ pub fn draft_seamless_raglan_tube(
         ));
     }
     let est_loop_mm = 2.6 * wale_pitch;
+    let emit_passes = half_gauge || spec.back_neck_short_row_pairs > 0;
 
     let mut stitches = Vec::new();
     let mut passes = Vec::new();
+    let mut short_row_turns = Vec::new();
     let mut prev_front: BTreeMap<i32, u32> = BTreeMap::new();
     let mut prev_back: BTreeMap<i32, u32> = BTreeMap::new();
     let mut next_id = 0u32;
 
-    for c in 0..=total_courses {
-        let per_bed = if c <= spec.collar_rib_courses {
-            neck_st / 2
-        } else if c <= spec.collar_rib_courses + yoke_courses {
-            let t = f64::from(c - spec.collar_rib_courses) / f64::from(yoke_courses);
-            let cur = f64::from(neck_st) + t * f64::from(chest_st - neck_st);
-            ((cur * 0.5).round() as i32).max(4)
-        } else {
-            chest_st / 2
-        };
+    let emit_round = |c: u32,
+                      per_bed: i32,
+                      rib_course_offset: Option<u32>,
+                      bind_off: bool,
+                      stitches: &mut Vec<StitchNode>,
+                      passes: &mut Vec<KnitPass>,
+                      prev_front: &mut BTreeMap<i32, u32>,
+                      prev_back: &mut BTreeMap<i32, u32>,
+                      next_id: &mut u32|
+     -> Result<(), Refusal> {
         let half = per_bed / 2;
         let left = -half;
         let right = left + per_bed - 1;
         let mut cur_front = BTreeMap::new();
         let mut cur_back = BTreeMap::new();
-
-        let rib_course = c < total_courses
-            && ((spec.collar_rib_courses > 0 && c <= spec.collar_rib_courses)
-                || c >= total_courses - spec.hem_rib_courses);
         let mut bind_chain = None;
         for (home_bed, prev_bed, cur_bed) in [
-            (Bed::Front, &prev_front, &mut cur_front),
-            (Bed::Back, &prev_back, &mut cur_back),
+            (Bed::Front, &*prev_front, &mut cur_front),
+            (Bed::Back, &*prev_back, &mut cur_back),
         ] {
             let mut wales: Vec<i32> = (left..=right).collect();
             let direction = if home_bed == Bed::Front {
@@ -1093,14 +1167,17 @@ pub fn draft_seamless_raglan_tube(
             let mut pass_ids = Vec::new();
             for w in wales {
                 // The two logical tube sides occupy disjoint needle indices. Moving
-                // alternate loops to the opposite bed forms rib without exchanging
+                // selected loops to the opposite bed forms rib without exchanging
                 // the sides or changing their opposite yarn traversal directions.
                 let wale = if half_gauge {
                     2 * w + i32::from(home_bed == Bed::Back)
                 } else {
                     w
                 };
-                let bed = if half_gauge && rib_course && w.rem_euclid(2) != 0 {
+                let bed = if half_gauge
+                    && let Some(rib_off) = rib_course_offset
+                    && spec.rib_kind.is_opposite_bed(w, rib_off)
+                {
                     home_bed.opposite()
                 } else {
                     home_bed
@@ -1109,11 +1186,11 @@ pub fn draft_seamless_raglan_tube(
                 if let Some(&pid) = prev_bed.get(&w) {
                     append_parent(&mut parents, pid, profile)?;
                 }
-                let kind = if c == total_courses {
+                let kind = if bind_off {
                     if let Some(pid) = bind_chain {
                         append_parent(&mut parents, pid, profile)?;
                     }
-                    bind_chain = Some(next_id);
+                    bind_chain = Some(*next_id);
                     LoopKind::BindOff
                 } else if parents.is_empty() {
                     LoopKind::CastOn
@@ -1123,7 +1200,7 @@ pub fn draft_seamless_raglan_tube(
                     LoopKind::Knit
                 };
                 stitches.push(StitchNode {
-                    id: next_id,
+                    id: *next_id,
                     course: c,
                     wale,
                     bed,
@@ -1138,19 +1215,89 @@ pub fn draft_seamless_raglan_tube(
                     },
                     yarn_length_mm: Some(est_loop_mm),
                 });
-                pass_ids.push(next_id);
-                cur_bed.insert(w, next_id);
-                next_id += 1;
+                pass_ids.push(*next_id);
+                cur_bed.insert(w, *next_id);
+                *next_id += 1;
             }
-            if half_gauge {
+            if emit_passes {
                 passes.push(KnitPass {
                     direction,
                     stitch_ids: pass_ids,
                 });
             }
         }
-        prev_front = cur_front;
-        prev_back = cur_back;
+        *prev_front = cur_front;
+        *prev_back = cur_back;
+        Ok(())
+    };
+
+    for c in 0..=spec.collar_rib_courses {
+        let rib_off = (spec.collar_rib_courses > 0).then_some(c);
+        emit_round(
+            c,
+            neck_st / 2,
+            rib_off,
+            false,
+            &mut stitches,
+            &mut passes,
+            &mut prev_front,
+            &mut prev_back,
+            &mut next_id,
+        )?;
+    }
+
+    if spec.back_neck_short_row_pairs > 0 {
+        let mut back_live: BTreeMap<i32, Vec<u32>> =
+            prev_back.iter().map(|(&w, &id)| (w, vec![id])).collect();
+        push_back_neck_short_rows(
+            &mut stitches,
+            &mut passes,
+            &mut short_row_turns,
+            &mut back_live,
+            spec.collar_rib_courses + 1,
+            spec.back_neck_short_row_pairs,
+            half_gauge,
+            &spec.carrier_id,
+            &spec.yarn_id,
+            spec.cam_setting,
+            est_loop_mm,
+            profile,
+        )?;
+        prev_back = back_live
+            .into_iter()
+            .map(|(w, stack)| (w, *stack.last().expect("single live loop after rejoin")))
+            .collect();
+        next_id = u32::try_from(stitches.len()).map_err(|_| {
+            Refusal::new(
+                RefusalCode::BudgetExceeded,
+                "tubular draft exceeds the stitch identity range",
+            )
+        })?;
+    }
+
+    let yoke_base = spec.collar_rib_courses + back_neck_courses;
+    for c in (yoke_base + 1)..=total_courses {
+        let per_bed = if c <= yoke_base + yoke_courses {
+            let t = f64::from(c - yoke_base) / f64::from(yoke_courses);
+            let cur = f64::from(neck_st) + t * f64::from(chest_st - neck_st);
+            ((cur * 0.5).round() as i32).max(4)
+        } else {
+            chest_st / 2
+        };
+        let hem_start = total_courses - spec.hem_rib_courses;
+        let rib_off = (c < total_courses && spec.hem_rib_courses > 0 && c >= hem_start)
+            .then(|| c - hem_start);
+        emit_round(
+            c,
+            per_bed,
+            rib_off,
+            c == total_courses,
+            &mut stitches,
+            &mut passes,
+            &mut prev_front,
+            &mut prev_back,
+            &mut next_id,
+        )?;
     }
 
     let total_yarn_m = stitches.len() as f64 * est_loop_mm / 1000.0;
@@ -1160,10 +1307,15 @@ pub fn draft_seamless_raglan_tube(
         "top_down_shaped_torso_tube".to_string(),
     );
     if half_gauge {
-        metadata.insert(
-            "tube_structure".to_string(),
-            "half_gauge_1x1_rib".to_string(),
-        );
+        let tube_structure = if spec.rib_kind == RibKind::Rib1x1 {
+            "half_gauge_1x1_rib".to_string()
+        } else {
+            format!("half_gauge_{}", spec.rib_kind.name())
+        };
+        metadata.insert("tube_structure".to_string(), tube_structure);
+        if spec.rib_kind != RibKind::Rib1x1 {
+            metadata.insert("rib_kind".to_string(), spec.rib_kind.name().to_string());
+        }
         metadata.insert(
             "collar_rib_courses".to_string(),
             spec.collar_rib_courses.to_string(),
@@ -1175,6 +1327,20 @@ pub fn draft_seamless_raglan_tube(
         metadata.insert(
             "physical_needle_layout".to_string(),
             "front side: even indices; back side: odd indices; rib alternates beds".to_string(),
+        );
+    }
+    if spec.back_neck_short_row_pairs > 0 {
+        metadata.insert(
+            "back_neck_short_row_pairs".to_string(),
+            spec.back_neck_short_row_pairs.to_string(),
+        );
+        metadata.insert(
+            "back_neck_extra_courses".to_string(),
+            back_neck_courses.to_string(),
+        );
+        metadata.insert(
+            "back_neck_raise_mm".to_string(),
+            format!("{:.2}", f64::from(back_neck_courses) * course_height),
         );
     }
     metadata.insert(
@@ -1199,7 +1365,7 @@ pub fn draft_seamless_raglan_tube(
         gauge: gauge.clone(),
         stitches,
         passes,
-        short_row_turns: vec![],
+        short_row_turns,
         cable_groups: vec![],
         yarn_runs: vec![YarnRun {
             run_id: 0,
@@ -1301,6 +1467,206 @@ pub(crate) fn connect_half_gauge_increases(
     Ok(edges.len())
 }
 
+fn back_neck_short_row_courses(pairs: u32) -> Result<u32, Refusal> {
+    if pairs == 0 {
+        return Ok(0);
+    }
+    pairs
+        .checked_mul(2)
+        .and_then(|c| c.checked_add(2))
+        .ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::OutOfRange,
+                "back_neck_short_row_pairs course count overflow",
+            )
+        })
+}
+
+/// Append `pairs` tuck-anchored back-neck short-row wedges plus 2 full back-bed rejoin passes
+/// (`2 * pairs + 2` courses total) raising the center back neckline relative to the front bed.
+///
+/// Every turn tucks onto a live hook (`max_tuck_stack = 1`, `max_loops_per_hook = 2`,
+/// `anchored = true`), every consecutive stitch steps by exactly one logical wale (zero gap
+/// floats), and both rejoin passes knit off all anchors and return the carrier to the left edge
+/// with `CourseDir::Plus` ready for the next full tube round.
+#[allow(clippy::too_many_arguments)]
+fn push_back_neck_short_rows(
+    stitches: &mut Vec<StitchNode>,
+    passes: &mut Vec<KnitPass>,
+    short_row_turns: &mut Vec<ShortRowTurn>,
+    back_live: &mut BTreeMap<i32, Vec<u32>>,
+    start_course: u32,
+    pairs: u32,
+    half_gauge: bool,
+    carrier: &CarrierId,
+    yarn_id: &str,
+    cam_setting: f64,
+    loop_length_mm: f64,
+    profile: &MachineProfile,
+) -> Result<(), Refusal> {
+    if pairs == 0 {
+        return Ok(());
+    }
+    if profile.max_tuck_stack < 1 || profile.max_loops_per_hook < 2 {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "anchored back-neck short rows require max_tuck_stack >= 1 and max_loops_per_hook >= 2 on '{}'",
+                profile.id
+            ),
+        ));
+    }
+    let wales: Vec<i32> = back_live.keys().copied().collect();
+    let min_width = usize::try_from(pairs)
+        .ok()
+        .and_then(|p| p.checked_mul(2))
+        .and_then(|v| v.checked_add(3))
+        .ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::OutOfRange,
+                "back_neck_short_row_pairs overflow",
+            )
+        })?;
+    if wales.len() < min_width {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            format!(
+                "back_neck_short_row_pairs ({pairs}) requires at least {min_width} back-neck stitches (got {})",
+                wales.len()
+            ),
+        )
+        .repair("reduce back_neck_short_row_pairs or widen neck_girth_mm"));
+    }
+    let left = wales[0];
+    let right = wales[wales.len() - 1];
+    if i64::from(right) - i64::from(left) + 1 != wales.len() as i64 {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "back-neck short rows require contiguous logical back-bed wales",
+        ));
+    }
+
+    let phys_wale = |w: i32| -> i32 { if half_gauge { 2 * w + 1 } else { w } };
+
+    let mut emit_back_pass = |course: u32,
+                              direction: CourseDir,
+                              pass_wales: Vec<i32>,
+                              anchor_wale: Option<i32>|
+     -> Result<(), Refusal> {
+        let mut stitch_ids = Vec::with_capacity(pass_wales.len());
+        for w in pass_wales {
+            let id = u32::try_from(stitches.len()).map_err(|_| {
+                Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "tubular draft exceeds the stitch identity range",
+                )
+            })?;
+            let old = back_live.remove(&w).ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!("back-neck short row missing live back loop at wale {w}"),
+                )
+            })?;
+            let mut parent_refs = Vec::with_capacity(old.len());
+            for &parent in &old {
+                append_parent(&mut parent_refs, parent, profile)?;
+            }
+            let is_anchor = anchor_wale == Some(w);
+            let kind = if is_anchor {
+                if old.is_empty() {
+                    return Err(Refusal::new(
+                        RefusalCode::MachineStateInfeasible,
+                        "short-row anchor tuck requires an existing live loop",
+                    ));
+                }
+                LoopKind::Tuck
+            } else if old.len() > 1 {
+                LoopKind::Decrease
+            } else {
+                LoopKind::Purl
+            };
+            stitches.push(StitchNode {
+                id,
+                course,
+                wale: phys_wale(w),
+                bed: Bed::Back,
+                kind,
+                parents: parent_refs,
+                split_to: None,
+                carrier_ids: vec![carrier.clone()],
+                yarn_id: yarn_id.to_string(),
+                cam_stitch_setting: CamStitchSetting {
+                    setting: cam_setting,
+                    machine_family: profile.id.clone(),
+                },
+                yarn_length_mm: Some(loop_length_mm),
+            });
+            let next_stack = if is_anchor {
+                let mut stack = old;
+                stack.push(id);
+                stack
+            } else {
+                vec![id]
+            };
+            back_live.insert(w, next_stack);
+            stitch_ids.push(id);
+        }
+        if let Some(aw) = anchor_wale {
+            short_row_turns.push(ShortRowTurn {
+                course,
+                turn_wale: phys_wale(aw),
+                dir_after: direction.reversed(),
+                anchored: true,
+            });
+        }
+        passes.push(KnitPass {
+            direction,
+            stitch_ids,
+        });
+        Ok(())
+    };
+
+    for k in 0..pairs as i32 {
+        let out_start = if k == 0 { left } else { left + k + 1 };
+        let right_anchor = right - k - 1;
+        emit_back_pass(
+            start_course + (2 * k) as u32,
+            CourseDir::Plus,
+            (out_start..=right_anchor).collect(),
+            Some(right_anchor),
+        )?;
+
+        let ret_start = right - k - 2;
+        let left_anchor = left + k + 1;
+        emit_back_pass(
+            start_course + (2 * k + 1) as u32,
+            CourseDir::Minus,
+            (left_anchor..=ret_start).rev().collect(),
+            Some(left_anchor),
+        )?;
+    }
+
+    // Rejoin Pass A (Plus): knit off all right-side anchor tucks through `right`.
+    let rejoin_a_start = left + pairs as i32 + 1;
+    emit_back_pass(
+        start_course + 2 * pairs,
+        CourseDir::Plus,
+        (rejoin_a_start..=right).collect(),
+        None,
+    )?;
+
+    // Rejoin Pass B (Minus): sweep `right..=left`, knitting off all left-side anchor tucks
+    // and returning the carrier to `left` ready for the next full tube round.
+    emit_back_pass(
+        start_course + 2 * pairs + 1,
+        CourseDir::Minus,
+        (left..=right).rev().collect(),
+        None,
+    )?;
+
+    Ok(())
+}
+
 impl HalfGaugeRounds<'_> {
     pub(crate) fn push(
         &mut self,
@@ -1308,6 +1674,23 @@ impl HalfGaugeRounds<'_> {
         carrier: &CarrierId,
         parents: &BTreeMap<(Bed, i32), Vec<u32>>,
         rib: bool,
+        bind_off: bool,
+    ) -> Result<BTreeMap<(Bed, i32), u32>, Refusal> {
+        self.push_with_rib(
+            course,
+            carrier,
+            parents,
+            rib.then_some((RibKind::Rib1x1, 0)),
+            bind_off,
+        )
+    }
+
+    pub(crate) fn push_with_rib(
+        &mut self,
+        course: u32,
+        carrier: &CarrierId,
+        parents: &BTreeMap<(Bed, i32), Vec<u32>>,
+        rib: Option<(RibKind, u32)>,
         bind_off: bool,
     ) -> Result<BTreeMap<(Bed, i32), u32>, Refusal> {
         let mut current = BTreeMap::new();
@@ -1332,7 +1715,9 @@ impl HalfGaugeRounds<'_> {
                 for &parent in old {
                     append_parent(&mut parent_refs, parent, self.profile)?;
                 }
-                let bed = if rib && wale.rem_euclid(2) != 0 {
+                let bed = if let Some((rib_kind, rib_course)) = rib
+                    && rib_kind.is_opposite_bed(wale, rib_course)
+                {
                     home.opposite()
                 } else {
                     home
@@ -1533,8 +1918,10 @@ pub fn draft_branched_raglan_pullover(
         .ok_or_else(overflow)?;
     let lower_rounds = body_rounds.max(sleeve_rounds);
     let join_course = lower_rounds.checked_add(1).ok_or_else(overflow)?;
+    let back_neck_courses = back_neck_short_row_courses(torso.back_neck_short_row_pairs)?;
     let end_course = join_course
         .checked_add(yoke_courses)
+        .and_then(|value| value.checked_add(back_neck_courses))
         .and_then(|value| value.checked_add(torso.collar_rib_courses))
         .ok_or_else(overflow)?;
     if end_course > MAX_DRAFT_COURSES {
@@ -1621,11 +2008,11 @@ pub fn draft_branched_raglan_pullover(
                     );
                 }
             }
-            previous[index] = builder.push(
+            previous[index] = builder.push_with_rib(
                 course,
                 branch.carrier,
                 &parents,
-                branch.rib > 0 && local <= branch.rib,
+                (branch.rib > 0 && local <= branch.rib).then_some((torso.rib_kind, local)),
                 false,
             )?;
         }
@@ -1692,16 +2079,43 @@ pub fn draft_branched_raglan_pullover(
             false,
         )?;
     }
+    let mut short_row_turns = Vec::new();
+    if torso.back_neck_short_row_pairs > 0 {
+        let mut back_live: BTreeMap<i32, Vec<u32>> = current
+            .iter()
+            .filter_map(|(&(bed, w), &id)| (bed == Bed::Back).then_some((w, vec![id])))
+            .collect();
+        push_back_neck_short_rows(
+            &mut builder.stitches,
+            &mut builder.passes,
+            &mut short_row_turns,
+            &mut back_live,
+            join_course + yoke_courses,
+            torso.back_neck_short_row_pairs,
+            true,
+            &spec.left_sleeve_carrier,
+            &torso.yarn_id,
+            torso.cam_setting,
+            builder.loop_length_mm,
+            profile,
+        )?;
+        for (w, stack) in back_live {
+            current.insert(
+                (Bed::Back, w),
+                *stack.last().expect("single live loop after rejoin"),
+            );
+        }
+    }
     for collar in 0..torso.collar_rib_courses {
         let parents = current
             .iter()
             .map(|(address, id)| (*address, vec![*id]))
             .collect();
-        current = builder.push(
-            join_course + yoke_courses + collar,
+        current = builder.push_with_rib(
+            join_course + yoke_courses + back_neck_courses + collar,
             &spec.left_sleeve_carrier,
             &parents,
-            true,
+            Some((torso.rib_kind, collar)),
             false,
         )?;
     }
@@ -1825,6 +2239,23 @@ pub fn draft_branched_raglan_pullover(
     ] {
         metadata.insert(key.to_string(), format!("{:+.2}", actual - requested));
     }
+    if torso.rib_kind != RibKind::Rib1x1 {
+        metadata.insert("rib_kind".to_string(), torso.rib_kind.name().to_string());
+    }
+    if torso.back_neck_short_row_pairs > 0 {
+        metadata.insert(
+            "back_neck_short_row_pairs".to_string(),
+            torso.back_neck_short_row_pairs.to_string(),
+        );
+        metadata.insert(
+            "back_neck_extra_courses".to_string(),
+            back_neck_courses.to_string(),
+        );
+        metadata.insert(
+            "back_neck_raise_mm".to_string(),
+            format!("{:.2}", f64::from(back_neck_courses) * height),
+        );
+    }
     let doc = KnitDoc {
         schema: KNIT_SCHEMA.to_string(),
         name: torso.name.clone(),
@@ -1832,7 +2263,7 @@ pub fn draft_branched_raglan_pullover(
         gauge: gauge.clone(),
         stitches: builder.stitches,
         passes: builder.passes,
-        short_row_turns: Vec::new(),
+        short_row_turns,
         cable_groups: Vec::new(),
         yarn_runs,
         has_hood_or_neck_drawstring: torso.has_hood_or_neck_drawstring,
@@ -2465,6 +2896,8 @@ mod tests {
                 body_length_below_arm_mm: 200.0,
                 collar_rib_courses: 0,
                 hem_rib_courses: 0,
+                rib_kind: RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
                 cam_setting: 8.0,
                 yarn_id: "merino-180tex".to_string(),
                 carrier_id: CarrierId("1".to_string()),
@@ -2499,6 +2932,8 @@ mod tests {
                 body_length_below_arm_mm: 200.0,
                 collar_rib_courses: 6,
                 hem_rib_courses: 8,
+                rib_kind: RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
                 cam_setting: 8.0,
                 yarn_id: "merino-180tex".to_string(),
                 carrier_id: CarrierId("1".to_string()),
@@ -2634,6 +3069,8 @@ mod tests {
             body_length_below_arm_mm: 200.0,
             collar_rib_courses: 0,
             hem_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            back_neck_short_row_pairs: 0,
             cam_setting: 8.0,
             yarn_id: "merino-180tex".to_string(),
             carrier_id: CarrierId("1".to_string()),
@@ -2713,5 +3150,97 @@ mod tests {
                 profile.id
             );
         }
+    }
+
+    #[test]
+    fn pullovers_support_configurable_rib_kinds_and_infant_anchored_back_neck_short_rows() {
+        use crate::knit::compile_knit_doc;
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+
+        // 1) Top-down raglan tube with Rib2x2, Garter, Seed and 2 infant-safe anchored
+        //    back-neck short-row pairs compiles and passes full V-bed VM verification.
+        for rib_kind in [RibKind::Rib2x2, RibKind::Garter, RibKind::Seed] {
+            let spec = RaglanPulloverSpec {
+                name: format!("infant_topdown_{}", rib_kind.name()),
+                wearer_age_class: WearerAgeClass::InfantUnder3,
+                neck_girth_mm: 96.0, // 24 sts -> 12 back stitches (>= 2*2 + 3 = 7)
+                chest_girth_mm: 128.0,
+                yoke_depth_mm: 30.0,
+                body_length_below_arm_mm: 30.0,
+                collar_rib_courses: 4,
+                hem_rib_courses: 4,
+                rib_kind,
+                back_neck_short_row_pairs: 2,
+                cam_setting: 4.0,
+                yarn_id: "merino-180tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+            };
+            let doc = draft_seamless_raglan_tube(&spec, &gauge, &profile).unwrap();
+            assert_eq!(doc.metadata["rib_kind"], rib_kind.name());
+            assert_eq!(doc.metadata["back_neck_short_row_pairs"], "2");
+            assert_eq!(doc.metadata["back_neck_extra_courses"], "6");
+            assert_eq!(doc.short_row_turns.len(), 4);
+            assert!(doc.short_row_turns.iter().all(|t| t.anchored));
+            let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+            assert!(bundle.vm_report.max_tuck_depth <= 1);
+            assert!(bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+
+            // Without short rows, every non-terminal loop is consumed exactly once across rib kinds.
+            let mut plain_rib = spec.clone();
+            plain_rib.back_neck_short_row_pairs = 0;
+            let plain_doc = draft_seamless_raglan_tube(&plain_rib, &gauge, &profile).unwrap();
+            assert_consumed_once(&plain_doc);
+            compile_knit_doc(&plain_doc, &profile, None, None, None).unwrap();
+        }
+
+        // 2) Bottom-up three-tube branched pullover with Rib2x2 and 2 infant-safe anchored
+        //    back-neck short-row pairs compiles cleanly and raises center back relative to front.
+        let branched = BranchedPulloverSpec {
+            torso: RaglanPulloverSpec {
+                name: "infant_branched_back_neck".to_string(),
+                wearer_age_class: WearerAgeClass::InfantUnder3,
+                neck_girth_mm: 96.0,
+                chest_girth_mm: 128.0,
+                yoke_depth_mm: 30.0,
+                body_length_below_arm_mm: 30.0,
+                collar_rib_courses: 4,
+                hem_rib_courses: 4,
+                rib_kind: RibKind::Rib2x2,
+                back_neck_short_row_pairs: 2,
+                cam_setting: 4.0,
+                yarn_id: "merino-180tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            sleeve_cuff_girth_mm: 48.0,
+            sleeve_upper_arm_girth_mm: 64.0,
+            sleeve_length_mm: 30.0,
+            cuff_rib_courses: 4,
+            left_sleeve_carrier: CarrierId("2".to_string()),
+            right_sleeve_carrier: CarrierId("3".to_string()),
+        };
+        let bdoc = draft_branched_raglan_pullover(&branched, &gauge, &profile).unwrap();
+        assert_eq!(bdoc.metadata["rib_kind"], "rib_2x2");
+        assert_eq!(bdoc.metadata["back_neck_short_row_pairs"], "2");
+        assert_eq!(bdoc.short_row_turns.len(), 4);
+        assert!(bdoc.short_row_turns.iter().all(|t| t.anchored));
+        let bbundle = compile_knit_doc(&bdoc, &profile, None, None, None).unwrap();
+        assert!(bbundle.vm_report.max_tuck_depth <= 1);
+        assert!(bbundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+
+        // 3) Requesting more back-neck short-row pairs than the neck width supports refuses cleanly.
+        let mut too_many = branched;
+        too_many.torso.back_neck_short_row_pairs = 6; // needs 15 back stitches, only 12 exist
+        let err = draft_branched_raglan_pullover(&too_many, &gauge, &profile).unwrap_err();
+        assert_eq!(err.code, RefusalCode::OutOfRange);
     }
 }

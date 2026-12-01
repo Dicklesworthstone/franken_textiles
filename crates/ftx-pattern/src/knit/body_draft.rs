@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use crate::BodyMeasure;
 
 use super::beanie::{BEANIE_BODY_MEASUREMENTS, BodyBeanieSpec, draft_beanie_from_body};
+use super::draft::{is_default_rib, is_zero_u32};
 use super::trousers::{BodyTrousersSpec, TROUSERS_BODY_MEASUREMENTS, draft_trousers_from_body};
 use super::{
     BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, MachineProfile, RaglanPulloverSpec,
-    WearerAgeClass, draft_branched_raglan_pullover,
+    RibKind, WearerAgeClass, draft_branched_raglan_pullover,
 };
 
 /// The only body measurements consumed by this garment program, in canonical catalogue names.
@@ -196,6 +197,13 @@ pub struct BodyPulloverSpec {
     pub collar_rib_courses: u32,
     /// Cuff rib courses added below the stated plain sleeve length.
     pub cuff_rib_courses: u32,
+    /// Rib border pattern for hem, cuff, and collar (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
+    /// Optional infant-safe tuck-anchored back-neck short-row pairs raising the back neckline
+    /// relative to the front (`0` = level circular neck).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub back_neck_short_row_pairs: u32,
     /// Explicit cam setting for the selected yarn and machine.
     pub cam_setting: f64,
     /// Yarn identifier, subject to the normal qualification binding.
@@ -392,6 +400,8 @@ pub fn draft_pullover_from_body(
             body_length_below_arm_mm: design.body_length_below_arm_mm,
             collar_rib_courses: design.collar_rib_courses,
             hem_rib_courses: design.hem_rib_courses,
+            rib_kind: design.rib_kind,
+            back_neck_short_row_pairs: design.back_neck_short_row_pairs,
             cam_setting: design.cam_setting,
             yarn_id: design.yarn_id.clone(),
             carrier_id: design.body_carrier_id.clone(),
@@ -491,6 +501,8 @@ mod tests {
             hem_rib_courses: 2,
             collar_rib_courses: 2,
             cuff_rib_courses: 2,
+            rib_kind: RibKind::Rib1x1,
+            back_neck_short_row_pairs: 0,
             cam_setting: 13.0,
             yarn_id: "synthetic-yarn".into(),
             body_carrier_id: CarrierId("2".into()),
@@ -634,5 +646,37 @@ mod tests {
         design.check_wearer_age(Some(36.0)).unwrap();
         design.check_wearer_age(Some(179.0)).unwrap();
         assert!(design.check_wearer_age(Some(180.0)).is_err());
+    }
+
+    #[test]
+    fn body_pullover_forwards_rib_kind_and_back_neck_short_rows_and_keeps_legacy_json_compat() {
+        let (body, mut design, gauge, profile) = fixture();
+        // Default fields omit from serialized JSON and deserialize cleanly when absent.
+        let legacy_json = serde_json::to_string(&design).unwrap();
+        assert!(!legacy_json.contains("rib_kind"));
+        assert!(!legacy_json.contains("back_neck_short_row_pairs"));
+        let roundtrip: BodyPulloverSpec = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(roundtrip.rib_kind, RibKind::Rib1x1);
+        assert_eq!(roundtrip.back_neck_short_row_pairs, 0);
+
+        design.rib_kind = RibKind::Seed;
+        design.back_neck_short_row_pairs = 1;
+        let draft = draft_pullover_from_body(
+            &body,
+            BodySizingBasis::FusedMeasurements,
+            &design,
+            &gauge,
+            &profile,
+        )
+        .unwrap();
+        assert_eq!(draft.report.resolved_spec.torso.rib_kind, RibKind::Seed);
+        assert_eq!(
+            draft.report.resolved_spec.torso.back_neck_short_row_pairs,
+            1
+        );
+        assert_eq!(draft.doc.metadata["rib_kind"], "seed");
+        assert_eq!(draft.doc.short_row_turns.len(), 2);
+        assert!(draft.doc.short_row_turns.iter().all(|t| t.anchored));
+        crate::knit::compile_knit_doc(&draft.doc, &profile, None, None, None).unwrap();
     }
 }

@@ -51,7 +51,7 @@ use ftx_pattern::knit::{
     AutoKnitConfig, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps, CarrierId,
     DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions, KnitSafetyContext,
     KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec,
-    RaglanPulloverSpec, SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass,
+    RaglanPulloverSpec, RibKind, SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass,
     apply_cable_crossings, apply_stitch_texture, compile_knit_doc, draft_autoknit_from_shell,
     draft_branched_raglan_pullover, draft_connected_neckline_panel, draft_seamed_pullover,
     draft_seamless_raglan_tube, draft_short_row_neckline_panel, format_knit_inspection_text,
@@ -486,6 +486,8 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "shoulder-short-row-pairs",
             "connected-increases",
             "rib-courses",
+            "rib-kind",
+            "back-neck-short-rows",
             "yoke-mm",
             "collar-rib",
             "sleeve-cuff-mm",
@@ -633,6 +635,13 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
     let mut doc = match style {
         "panel" => {
+            if args.options.contains_key("rib-kind")
+                || args.options.contains_key("back-neck-short-rows")
+            {
+                return Err(bad_input(
+                    "--rib-kind and --back-neck-short-rows apply only to tubular styles (tube, raglan, pullover, rib)",
+                ));
+            }
             let panel_chest_default = if readings.is_some() {
                 0.5 * body_chest_girth_mm + 15.0
             } else {
@@ -695,6 +704,13 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 200.0
             };
             let default_rib = if style == "rib" { 8 } else { 0 };
+            let rib_kind = args
+                .options
+                .get("rib-kind")
+                .map(|raw| RibKind::parse(raw))
+                .transpose()?
+                .unwrap_or_default();
+            let back_neck_short_row_pairs = opt_u32(args, "back-neck-short-rows", 0)?;
             let torso = RaglanPulloverSpec {
                 name: args.options.get("name").cloned().unwrap_or_else(|| {
                     match style {
@@ -711,6 +727,8 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 body_length_below_arm_mm: opt_f64(args, "length-mm", len_default)?,
                 collar_rib_courses: opt_u32(args, "collar-rib", default_rib)?,
                 hem_rib_courses: opt_u32(args, "rib-courses", default_rib)?,
+                rib_kind,
+                back_neck_short_row_pairs,
                 cam_setting: cam,
                 yarn_id,
                 carrier_id: profile.carrier_ids[0].clone(),
@@ -5065,6 +5083,8 @@ mod tests {
             body_length_below_arm_mm: 80.0,
             collar_rib_courses: 0,
             hem_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            back_neck_short_row_pairs: 0,
             cam_setting: 7.0,
             yarn_id: "merino-200tex".to_string(),
             carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
@@ -5202,6 +5222,8 @@ mod tests {
                 body_length_below_arm_mm: 40.0,
                 collar_rib_courses: 2,
                 hem_rib_courses: 2,
+                rib_kind: RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
                 cam_setting: 7.0,
                 yarn_id: "merino-200tex".to_string(),
                 carrier_id: ftx_pattern::knit::CarrierId("1".to_string()),
