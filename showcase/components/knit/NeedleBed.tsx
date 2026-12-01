@@ -101,13 +101,23 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
   useEffect(() => { setAt(0); setPlaying(false); started.current = false; }, [ops]);
   useEffect(() => { if (playing && at >= ops.length) setPlaying(false); }, [playing, at, ops.length]);
 
-  // The machine starts by itself the first time most of it is in view, so the chapter never opens on empty
-  // beds; with reduced motion it opens, still, on the first transfer instead. Off screen it does not advance.
+  // Off screen it does not advance: "on screen" is any part of the player (drawing, controls or program), so a
+  // reader pressing Run with the drawing just scrolled away still sees the program move.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  // The machine starts by itself the first time most of the drawing is in view, so the chapter never opens on
+  // empty beds; with reduced motion it opens, still, on the first transfer instead.
   useEffect(() => {
     const el = canvas.current?.parentElement;
     if (!el) return;
     const io = new IntersectionObserver(([e]) => {
-      setVisible(e.isIntersecting);
       if (!e.isIntersecting || e.intersectionRatio < 0.5 || started.current) return;
       started.current = true;
       if (atNow.current !== 0) return; // the reader has already moved it
@@ -115,7 +125,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
         const first = marks.find(([label]) => label === "First transfer");
         if (first) setAt(first[1] + 1);
       } else setPlaying(true);
-    }, { threshold: [0, 0.5] });
+    }, { threshold: 0.5 });
     io.observe(el);
     return () => io.disconnect();
   }, [marks]);
@@ -175,7 +185,9 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     const count = range.hi - range.lo + 1;
     const s = w / count;
     const xOf = (col: number) => (col - range.lo + 0.5) * s;
-    const backY = 46, frontY = 96, fabricTop = 116;
+    // The fabric hangs below the front bed's label, so on a narrow screen (where needles reach the left
+    // edge) the label never sits under the stitches.
+    const backY = 46, frontY = 96, fabricTop = 132;
 
     // Beds.
     ctx.fillStyle = "#e9e2d3";
@@ -184,7 +196,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
     ctx.font = "500 10px 'IBM Plex Mono', monospace";
     ctx.fillStyle = "#6b6457";
     ctx.fillText(`BACK BED · rack ${m.rack}`, 6, backY - 20);
-    ctx.fillText("FRONT BED", 6, frontY + 28);
+    ctx.fillText("FRONT BED", 6, frontY + 27);
 
     const needle = (x: number, y: number, up: boolean, loops: number, lit: boolean) => {
       ctx.strokeStyle = lit ? "#a24628" : "#8d8577";
@@ -268,7 +280,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
   const lines = ops.slice(from, from + 9);
   const m = machine.current.m;
 
-  return <div className="kn-bed">
+  return <div className="kn-bed" ref={root}>
     <div className="kn-bed-stage">
       <canvas ref={canvas} role="img" aria-label={`${title}: knitting machine replay, operation ${at} of ${ops.length}`} />
     </div>
@@ -278,7 +290,9 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
       </button>
       <label className="kn-scrub">
         <span>Operation <b>{at.toLocaleString("en-GB")}</b> of {ops.length.toLocaleString("en-GB")}</span>
-        <input type="range" min={0} max={ops.length} value={at} onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
+        <input type="range" min={0} max={ops.length} value={at} aria-label="Operation"
+          aria-valuetext={`${at.toLocaleString("en-GB")} of ${ops.length.toLocaleString("en-GB")}`}
+          onChange={e => { setPlaying(false); setAt(Number(e.target.value)); }} />
       </label>
       <div className="kn-seg" role="group" aria-label="Replay speed">
         {SPEEDS.map((v, i) => <button key={v} type="button" aria-pressed={speed === i} onClick={() => setSpeed(i)}>{v}/s</button>)}
@@ -292,7 +306,7 @@ export default function NeedleBed({ ops, title }: { ops: KnitoutOp[]; title: str
         {lines.map(op => <li key={op.line} data-now={op === current || undefined}><span>{op.line + 1}</span>{op.text}</li>)}
       </ol>
       <dl className="kn-bed-stats">
-        <div><dt>Loops formed</dt><dd>{m.formed.toLocaleString("en-GB")}</dd></div>
+        <div><dt>Stitches knitted</dt><dd>{m.formed.toLocaleString("en-GB")}</dd></div>
         <div><dt>Loops transferred</dt><dd>{m.transfers.toLocaleString("en-GB")}</dd></div>
         <div><dt>Most loops on one hook</dt><dd>{m.maxLoops}</dd></div>
         <div><dt>Racking now</dt><dd>{m.rack}</dd></div>

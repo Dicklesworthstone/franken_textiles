@@ -41,7 +41,8 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-seg button[aria-pressed=true],.kn-look button[aria-pressed=true],.kn-motifs button[aria-pressed=true],.kn-tabs button[aria-selected=true]{
   background:var(--dark);border-color:var(--dark);color:#f3efe3}
 .kn-play{background:var(--rust);border-color:var(--rust);color:#fff8f0}
-:is(.kn-seg,.kn-look,.kn-hero-buttons,.kn-bed-marks,.kn-motifs,.kn-tabs,.kn-seams) button:hover{border-color:var(--ink)}
+:is(.kn-seg,.kn-look,.kn-hero-buttons,.kn-bed-marks,.kn-motifs,.kn-tabs,.kn-seams) button:hover:not(:disabled){border-color:var(--ink)}
+.kn-hero-buttons button:disabled{opacity:.45;cursor:default}
 
 .kn-slider{display:grid;gap:2px;margin:0 0 8px;font-size:13.5px}
 .kn-slider span{display:flex;justify-content:space-between;gap:8px}
@@ -56,6 +57,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-select select{min-height:40px;border:1px solid #cfc8b8;border-radius:6px;background:#fffdf8;font:inherit;padding:0 8px;cursor:pointer}
 .kn-check{display:flex;gap:10px;align-items:center;min-height:40px;font-size:13.5px;margin:2px 0 0;cursor:pointer}
 .kn-check input{width:18px;height:18px;margin:0;accent-color:var(--rust);cursor:pointer}
+@media(pointer:coarse){.kn-check input{width:24px;height:24px}}
 
 /* 01 */
 .kn-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,300px);gap:clamp(16px,2vw,28px);align-items:start}
@@ -72,8 +74,10 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 /* 02 */
 .kn-shaper{display:grid;grid-template-columns:minmax(0,1fr) minmax(270px,340px);gap:clamp(16px,2vw,28px);align-items:start}
 .kn-shaper-stage{position:relative;padding:clamp(40px,4vw,52px) clamp(12px,2vw,24px) 18px;border-radius:10px;background:#f1ebdf;transition:opacity .2s}
-.kn-shaper-stage[data-busy],.kn-pullover[data-busy] .kn-pullover-board{opacity:.72}
-.kn-pullover-board{transition:opacity .2s}
+/* On a desktop tall enough to hold the whole drawing, it stays in view beside the sliders as they scroll. */
+@media(min-width:961px) and (min-height:800px){.kn-shaper-stage{position:sticky;top:calc(var(--head-h) + 16px)}}
+.kn-shaper-stage[data-busy],.kn-pullover[data-busy] .kn-pullover-board,.kn-dye[data-busy] :is(.kn-dye-stage,.kn-dye-read){opacity:.72}
+.kn-pullover-board,.kn-dye-stage,.kn-dye-read{transition:opacity .2s}
 .kn-shaper-stage[data-refused] .kn-fabric{opacity:.35;filter:grayscale(.6)}
 .kn-look{position:absolute;left:12px;top:10px;display:flex;gap:4px}
 .kn-legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:14px 0 0;padding:0;font-size:12.5px;color:#4c585c}
@@ -139,7 +143,8 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-seams button b i{font:500 12px var(--mono);font-style:normal;color:#6b6457;margin-left:2px}
 .kn-seams button span{font:500 11px var(--mono);color:#6b6457}
 .kn-seams button[aria-pressed=true]{background:#fff;border-color:var(--seam)}
-.kn-pullover-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 24px;align-items:end}
+/* Three even columns (an auto-fit grid kept empty tracks open for the full-width note and bunched the sliders). */
+.kn-pullover-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 24px;align-items:end}
 .kn-pullover-controls .kn-engine,.kn-pullover-controls .kn-refused{grid-column:1/-1}
 
 /* 06 */
@@ -197,5 +202,6 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
   .kn-dye-stage{grid-template-columns:minmax(0,1fr)}
   .kn-ayab{grid-template-columns:minmax(0,1fr)}
   .kn-hero-cap{grid-template-columns:minmax(0,1fr)}
+  .kn-pullover-controls{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.kn-engine::before{animation:none!important}}

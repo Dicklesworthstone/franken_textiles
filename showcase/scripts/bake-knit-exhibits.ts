@@ -41,6 +41,9 @@ const machines = ["kniterate-7e", "generic-vbed-12e", "brother-kh930-ayab", "han
 const swatches: Record<string, unknown> = {};
 for (const machine of machines) {
   const env = call(ftx.knit_swatch_json, swatchRequest({ ...DEFAULT_SWATCH, machine }));
+  // The machine chapter replays the Kniterate swatch, so it must exist; any other machine's refusal is shown
+  // on its tab in the engine's words.
+  if (machine === "kniterate-7e") must("kniterate swatch", env);
   if (!env.ok) { swatches[machine] = { refusal: refusal(env) }; continue; }
   const r = env.result;
   swatches[machine] = {
