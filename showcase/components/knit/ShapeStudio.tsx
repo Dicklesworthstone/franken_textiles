@@ -11,6 +11,8 @@ import { createWorkerEngine, type EngineState } from "../site/workerEngine";
 import { CLASSIC_EASE_MM, PRESETS, applyMeasures, bodiceFromTape, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, type FromTape, type Preset, type Pt, type Stitch } from "./shapes";
 import { PREVIEW_GAUGE } from "./requests";
 import { readArchive } from "./engine";
+import ShapeShare, { type SharedShape } from "./ShapeShare";
+import LocalSilhouette from "./LocalSilhouette";
 import { DEFAULT_STUDIO_YARN, StudioYarnControls, StudioYarnEstimate, studioYarnError, type StudioGauge, type StudioYarnOptions, type StudioInspection } from "./StudioYarn";
 
 /** The shape-studio worker (public/knitting/worker.js); chapter 05's set-in pullover knits its pieces with it too. */
@@ -110,7 +112,7 @@ function Thumb({ preset }: { preset: Preset }) {
 }
 
 /** Drawing by hand: no handles; the outline is whatever the reader drew. */
-const FREE: Preset = { id: "free", name: "Draw your own", says: "Draw any closed shape on the 10 cm grid with your finger or mouse, and let go: the engine knits it.",
+const FREE: Preset = { id: "free", name: "Draw or trace a picture", says: "Draw a closed shape on the grid and let go, or trace a local picture below. The engine knits the resulting outline at your chosen gauge.",
   rib: 0, handles: [], outline: () => [] };
 
 /** What the studio tells the rest of the page about the shape on show, so chapter 01 knits it and chapter 03 plays
@@ -126,6 +128,12 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const [handles, setHandles] = useState<Record<string, Pt>>(() => startHandles(presetOf(baked.preset)));
   const [free, setFree] = useState<Pt[] | null>(null);
   const [stroke, setStroke] = useState<Pt[] | null>(null);
+  const drag = useRef<string | null>(null);
+  const [traceGeneration, setTraceGeneration] = useState(0);
+  const traceGenerationRef = useRef(0);
+  // Invalidate synchronously as well as remounting the image controls: a decoded image must not replace a later
+  // manual drawing, preset, reset or restored link before React has run the old component's cleanup.
+  const cancelImageTrace = () => { traceGenerationRef.current++; setTraceGeneration(traceGenerationRef.current); drag.current = null; setStroke(null); };
   const [gauge, setGauge] = useState<StudioGauge>({ ...PREVIEW_GAUGE });
   const [yarn, setYarn] = useState<StudioYarnOptions>({ ...DEFAULT_STUDIO_YARN });
   const inputError = studioYarnError(gauge, yarn);
@@ -148,7 +156,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const refusal = inputError ? { code: "InvalidGauge", message: inputError } : failed?.source === source ? failed : null;
   const vm = current && checked?.source === source ? checked.vm : null;
   const archive = current && checked?.source === source ? checked.archive : null;
-  const vmBusy = machinePending === source;
+  const vmBusy = !!current && machinePending === source;
   const busy = shapePending === source;
   const [seq, setSeq] = useState(0);
   const [state, setState] = useState<EngineState>(studio.engineState());
@@ -226,12 +234,29 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   }, [current, source, yarn, askInspection]);
 
   const pick = (id: string) => {
+    cancelImageTrace();
     touched.current = true;
     setPresetId(id);
     // Nothing of the shape on show before carries over: not its refusal, not its download.
     setFailed(null);
     setChecked(null);
     if (id === FREE.id) { setFree(null); setStroke(null); } else setHandles(startHandles(presetOf(id)));
+  };
+  const restoreShape = (saved: SharedShape) => {
+    cancelImageTrace();
+    touched.current = true;
+    setShown(null);
+    setFailed(null);
+    setChecked(null);
+    setInspection(null);
+    setShapePending(null);
+    setMachinePending(null);
+    setInspectionPending(null);
+    setPresetId(saved.preset);
+    setGauge(saved.gauge);
+    setYarn(saved.yarn);
+    setFree(saved.outline ?? null);
+    if (saved.handles) setHandles(saved.handles);
   };
   // The fitting page's child: its chart tape values, turned into this front's measurements (shapes.ts bodiceFromTape).
   const [tape, setTape] = useState<{ values: FromTape[]; outside: string[]; head: number; handles: Record<string, Pt> } | null>(null);
@@ -255,6 +280,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     }
   };
   const back = () => {
+    cancelImageTrace();
     touched.current = true;
     setPresetId(lastGood.current.preset);
     setGauge(lastGood.current.gauge);
@@ -262,18 +288,33 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     if (lastGood.current.preset === FREE.id) setFree(lastGood.current.free ?? null); else setHandles(lastGood.current.handles);
   };
 
-  // The drawing's frame: the outline and the knitting, whichever is larger, with room for the handles; drawing by
-  // hand, a fixed 40 x 40 cm sheet with a 10 cm grid.
+  // Keep the usual 40 cm drawing sheet, expanding it for a traced or restored physical outline. The frame stays
+  // fixed during a stroke so clearing the previous source cannot change pointer coordinates halfway through it.
   const svg = useRef<SVGSVGElement>(null);
+  const drawingFrame = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   // A turned hand-drawn shape is shown as it is knitted: turned, in its own frame.
   const turned = current?.turn ? current : null;
   const drawn = turned?.knitOutline ?? outline;
   const frame = useMemo(() => {
     const pad = 26;
-    if (presetId === FREE.id && !turned) return { x: -210, y: -410, w: 420, h: 420 };
+    if (presetId === FREE.id && stroke && drawingFrame.current) return drawingFrame.current;
+    if (presetId === FREE.id && !turned) {
+      if (drawn.length < 3) return { x: -210, y: -410, w: 420, h: 420 };
+      const b = bounds(drawn), x = Math.min(-210, b.x0 - pad), y = Math.min(-410, -b.y1 - pad);
+      return { x, y, w: Math.max(210, b.x1 + pad) - x, h: Math.max(10, -b.y0 + pad) - y };
+    }
     const b = bounds([...drawn, ...preset.handles.map(h => h.at)]);
     return { x: b.x0 - pad, y: -b.y1 - pad, w: b.x1 - b.x0 + 2 * pad, h: b.y1 - b.y0 + 2 * pad };
-  }, [drawn, presetId, preset, turned]);
+  }, [drawn, presetId, preset, turned, stroke]);
+  const grid = useMemo(() => {
+    const target = Math.max(frame.w, frame.h) / 10, decade = 10 ** Math.floor(Math.log10(target));
+    const fraction = target / decade;
+    const step = Math.max(100, decade * (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10));
+    const x0 = Math.ceil(frame.x / step), x1 = Math.floor((frame.x + frame.w) / step);
+    const y0 = Math.ceil(frame.y / step), y1 = Math.floor((frame.y + frame.h) / step);
+    return { step, xs: Array.from({ length: x1 - x0 + 1 }, (_, i) => (x0 + i) * step),
+      ys: Array.from({ length: y1 - y0 + 1 }, (_, i) => (y0 + i) * step) };
+  }, [frame]);
   const strokeAt = (e: React.PointerEvent): Pt | null => {
     const m = svg.current?.getScreenCTM();
     if (!m) return null;
@@ -298,7 +339,6 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
-  const drag = useRef<string | null>(null);
   const move = (key: string, to: Pt) => {
     const hd = preset.handles.find(h => h.key === key)!;
     const at: Pt = [Math.min(hd.max[0], Math.max(hd.min[0], to[0])), Math.min(hd.max[1], Math.max(hd.min[1], to[1]))];
@@ -334,6 +374,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           const p = strokeAt(e);
           if (!p) return;
           (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          cancelImageTrace();
+          drawingFrame.current = frame;
           touched.current = true;
           setFree(null);
           setStroke([p]);
@@ -349,9 +391,10 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         onPointerUp={() => { drag.current = null; if (presetId === FREE.id) finishStroke(); }}
         onPointerCancel={() => { drag.current = null; setStroke(null); }}>
         {presetId === FREE.id && <g className="ks-grid" aria-hidden="true">
-          {[-200, -100, 0, 100, 200].map(x => <line key={`x${x}`} x1={x} y1={0} x2={x} y2={-400} />)}
-          {[0, 100, 200, 300, 400].map(y => <line key={`y${y}`} x1={-200} y1={-y} x2={200} y2={-y} />)}
-          <text x={-196} y={-388}>10 cm</text>
+          {grid.xs.map(x => <line key={`x${x}`} x1={x} y1={frame.y} x2={x} y2={frame.y + frame.h} />)}
+          {grid.ys.map(y => <line key={`y${y}`} x1={frame.x} y1={y} x2={frame.x + frame.w} y2={y} />)}
+          <text x={frame.x + frame.w * 0.03} y={frame.y + frame.h * 0.06}
+            style={{ fontSize: Math.max(11, frame.h / 34) }}>{fmt(grid.step / 10)} cm grid</text>
         </g>}
         {drawn.length >= 3 && <Fabric result={result} outline={drawn} />}
         {refusedY !== null && <g className="ks-refused-at" aria-hidden="true">
@@ -395,8 +438,27 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           <Thumb preset={p} /><span>{p.name}</span></button>)}
       </div>
       <p className="ks-says">{preset.says}{presetId === FREE.id ? "" : " Drag the round handles, or focus one and use the arrow keys."}</p>
+      {presetId === FREE.id && <LocalSilhouette key={traceGeneration}
+        onStart={() => {
+          if (traceGenerationRef.current !== traceGeneration) return;
+          touched.current = true;
+          setFree(null);
+          setStroke(null);
+          setFailed(null);
+          setChecked(null);
+        }}
+        onTrace={points => {
+          if (traceGenerationRef.current !== traceGeneration) return;
+          touched.current = true;
+          setFree(points);
+          setStroke(null);
+          setFailed(null);
+        }} />}
       <StudioYarnControls gauge={gauge} yarn={yarn} onChange={(g, y) => { touched.current = true; setGauge(g); setYarn(y); }}
         onKnit={() => { touched.current = true; setGauge(g => ({ ...g })); }} />
+      <ShapeShare identity={source} disabled={!!inputError || outline.length < 3}
+        state={{ v: 1, preset: presetId, ...(presetId === FREE.id ? { outline } : { handles }), gauge, yarn }}
+        onRestore={restoreShape} onInvalid={() => pick(FREE.id)} />
       {preset.measures && <fieldset className="ks-measures">
         <legend>Or knit it to measurements</legend>
         <div className="ks-tape">
@@ -426,7 +488,9 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           </label>;
         })}
       </fieldset>}
-      {presetId === FREE.id && free && <button type="button" className="ks-clear" onClick={() => { setFree(null); setFailed(null); }}>Clear and draw again</button>}
+      {presetId === FREE.id && free && <button type="button" className="ks-clear" onClick={() => {
+        cancelImageTrace(); touched.current = true; setFree(null); setStroke(null); setFailed(null);
+      }}>Clear and draw again</button>}
       {refusal ? <div className="ks-refused" role="alert">
         <b>{inputError ? "Check the gauge and yarn." : refusal.code === "engine_unavailable" ? "The engine is unavailable." : "The engine will not knit this shape."}</b>
         <p>{refusal.message}</p>

@@ -9,15 +9,29 @@ import { test } from "node:test";
 import React from "react";
 import { act, create } from "react-test-renderer";
 import ts from "typescript";
+import { decodeShapeSession, encodeShapeSession } from "../components/knit/shapeSession.mjs";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const baked = JSON.parse(readFileSync(resolve(root, "public/exhibits/knit/shape.json"), "utf8"));
 
-async function mount(t) {
+async function mount(t, options = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const pending = [], published = [], programs = [];
+  const copied = [], listeners = new Map();
+  let scrolls = 0;
+  const globals = ["window", "navigator", "DOMPoint"].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  const location = { hash: options.hash ?? "", href: "https://studio.example/knitting/" + (options.hash ?? "") };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    location, addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+    document: { getElementById: () => ({ scrollIntoView: () => { scrolls++; } }) },
+  } });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async value => { copied.push(value); } } } });
+  Object.defineProperty(globalThis, "DOMPoint", { configurable: true, value: class {
+    constructor(x, y) { this.x = x; this.y = y; }
+    matrixTransform() { return this; }
+  } });
   let invalidations = 0;
   const engine = {
     engineState: () => "ready",
@@ -50,8 +64,13 @@ async function mount(t) {
   await act(async () => { view = create(React.createElement(Studio, {
     baked, onKnit: value => published.push(value), onProgram: value => programs.push(value),
     onInvalidate: () => { invalidations++; }, onWatch: () => {},
-  })); });
-  t.after(async () => { await act(async () => view.unmount()); t.mock.timers.reset(); });
+  }), { createNodeMock: element => element.type === "svg" ? { getScreenCTM: () => ({ inverse: () => ({}) }) } : null }); });
+  t.after(async () => {
+    await act(async () => view.unmount()); t.mock.timers.reset();
+    for (const [key, descriptor] of globals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+    }
+  });
   const stage = () => view.root.findByProps({ className: "ks-studio" });
   const edit = async () => act(async () => {
     const input = view.root.findAllByType("input").find(n => n.props["aria-label"] === "Hem width");
@@ -77,7 +96,12 @@ async function mount(t) {
   const number = async (label, value) => act(async () => {
     view.root.findAllByType("input").find(n => n.props["aria-label"] === label).props.onChange({ target: { valueAsNumber: value } });
   });
-  return { view, stage, edit, number, tick, next, answer, shapeReply, noOldResult, published, programs, pending, invalidations: () => invalidations };
+  const hash = async value => act(async () => {
+    location.hash = value; location.href = "https://studio.example/knitting/" + value;
+    listeners.get("hashchange")?.();
+  });
+  return { view, stage, edit, number, tick, next, answer, shapeReply, noOldResult, published, programs, pending, copied, hash,
+    presets: load(resolve(root, "components/knit/shapes.ts")).PRESETS, scrolls: () => scrolls, invalidations: () => invalidations };
 }
 
 test("same-preset edits immediately remove the old graph, approval and watch action", async t => {
@@ -210,4 +234,87 @@ test("late inspection cannot publish estimates for an earlier gauge", async t =>
   await s.answer(old, { ok: true, ms: 1, result: { report: inspectionReport } });
   assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-yarn-estimate" }).length, 0);
   s.noOldResult();
+});
+
+const savedDrawing = () => ({
+  v: 1, preset: "free", outline: [[-50, 0], [50, 0], [50, 200], [-50, 200]],
+  gauge: { wales_per_100mm: 27.125, courses_per_100mm: 42.5, needle_pitch_mm: 25.4 / 7, yarn_tex: 400, relaxed_after_wash: true },
+  yarn: { skein_length_m: 125, skein_weight_g: 50, waste_factor_pct: 15 },
+});
+
+test("opening a shape link restores exact inputs, scrolls to the studio and requests fresh knitting", async t => {
+  const saved = savedDrawing(), s = await mount(t, { hash: encodeShapeSession(saved, []) });
+  s.noOldResult();
+  assert.equal(s.stage().props["data-preset"], "free");
+  assert.equal(s.scrolls(), 1);
+  await s.tick(90);
+  const job = s.next("outline");
+  assert.equal(job.payload.auto, true);
+  assert.deepEqual(job.payload.request.panel.outline_mm, saved.outline);
+  assert.deepEqual(job.payload.request.gauge, saved.gauge);
+  await s.answer(job, s.shapeReply());
+  assert.equal(s.stage().props["data-outcome"], "knitted");
+});
+
+test("copying a preset preserves its edited gauge and a reopened link discards cached results", async t => {
+  const s = await mount(t);
+  await s.number("Stitches per 10 cm", 33);
+  await act(async () => { await s.view.root.findAllByType("button").find(n => n.children.includes("Copy shape link")).props.onClick(); });
+  assert.equal(s.copied.length, 1);
+  const hash = new URL(s.copied[0]).hash;
+  const saved = decodeShapeSession(hash, s.presets);
+  assert.equal(saved.preset, baked.preset);
+  assert.equal(saved.gauge.wales_per_100mm, 33);
+  assert.deepEqual(saved.yarn, { skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10 });
+  await s.tick(90); const first = s.next("outline");
+  await s.answer(first, s.shapeReply());
+  await s.hash(hash);
+  s.noOldResult();
+  await s.tick(90);
+  assert.deepEqual(s.next("outline").payload, first.payload);
+});
+
+test("corrupt shared inputs leave a visible error and an empty drawing, without knitting a substitute", async t => {
+  const s = await mount(t, { hash: "#kn-shape=%7B" });
+  s.noOldResult();
+  assert.equal(s.stage().props["data-preset"], "free");
+  assert.match(s.view.root.findByProps({ className: "ks-share" }).findByProps({ role: "alert" }).children.join(""), /Shared shape/);
+  await s.tick(100);
+  assert.equal(s.pending.length, 0);
+});
+
+test("share restoration invalidates a pending image trace before its callback can overwrite the outline", async t => {
+  const s = await mount(t);
+  await act(async () => s.view.root.findByProps({ className: "ks-free" }).props.onClick());
+  const staleImage = s.view.root.findAll(n => typeof n.type === "function" && n.type.name === "LocalSilhouette")[0].props;
+  const saved = savedDrawing();
+  await s.hash(encodeShapeSession(saved, []));
+  await act(async () => staleImage.onTrace([[0, 0], [90, 0], [0, 90]], {}));
+  await s.tick(90);
+  assert.deepEqual(s.next("outline").payload.request.panel.outline_mm, saved.outline);
+});
+
+test("large image outlines fit the frame and a replacement stroke retains that coordinate frame", async t => {
+  const s = await mount(t);
+  await act(async () => s.view.root.findByProps({ className: "ks-free" }).props.onClick());
+  const image = s.view.root.findAll(n => typeof n.type === "function" && n.type.name === "LocalSilhouette")[0].props;
+  await act(async () => image.onTrace([[-2500, 0], [2500, 0], [2500, 2000], [-2500, 2000]], {}));
+  const drawing = () => s.view.root.findByProps({ className: "ks-drawing" });
+  const frame = drawing().props.viewBox, [x, y, w, h] = frame.split(" ").map(Number);
+  assert.ok(x < -2500 && x + w > 2500 && y < -2000 && y + h > 0);
+  await act(async () => drawing().props.onPointerDown({ clientX: 0, clientY: -200, pointerId: 1, currentTarget: {} }));
+  assert.equal(drawing().props.viewBox, frame);
+  s.noOldResult();
+});
+
+test("a shared drawing cancels an active handle drag before the next pointer move", async t => {
+  const s = await mount(t);
+  await act(async () => s.view.root.findAllByProps({ className: "ks-handle" })[0].props.onPointerDown({
+    pointerId: 1, currentTarget: {}, preventDefault() {},
+  }));
+  const saved = savedDrawing();
+  await s.hash(encodeShapeSession(saved, []));
+  await act(async () => s.view.root.findByProps({ className: "ks-drawing" }).props.onPointerMove({ clientX: 20, clientY: -100 }));
+  await s.tick(90);
+  assert.deepEqual(s.next("outline").payload.request.panel.outline_mm, saved.outline);
 });
