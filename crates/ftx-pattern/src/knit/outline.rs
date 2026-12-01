@@ -5,9 +5,10 @@
 //! stretch of fabric, or two above a neckline (the second shoulder on a second carrier, with the held-neck schedule
 //! the compiler admits for [`super::draft::draft_shaped_panel`]). Between courses an edge moves as a machine can
 //! move it: in by at most `max_loops_per_hook - 1` stitches, every loop it leaves taken into the edge stitch as a
-//! fully-fashioned decrease; out by at most [`MAX_WIDEN_PER_COURSE`] cast-on stitches, so no cast-on float passes
-//! the child float cap; not at all on the bind-off course, whose stitches each take only their own loop and the
-//! chain's. A neckline holds the
+//! fully-fashioned decrease; out by cast-on stitches: up to [`MAX_CAST_ON_AT_COURSE_END`] at the edge where the
+//! course ends (the yarn is already there: no float), and at the edge where it starts only as many as keep the yarn's
+//! float to the outermost new needle within the child float cap; not at all on the bind-off course, whose stitches
+//! each take only their own loop and the chain's. A neckline holds the
 //! loops at its base and then only widens, by decreases at its inner edges; both shoulders reach the top course, and
 //! the last course binds off everything live. No other loop is left on a needle.
 //!
@@ -33,8 +34,19 @@ use super::profile::{MachineBackendKind, MachineProfile, WearerAgeClass};
 const MAX_OUTLINE_POINTS: usize = 2_000;
 /// Same course cap as the measured drafters.
 const MAX_OUTLINE_COURSES: u32 = 5_000;
-/// Stitches cast on at one edge in one course: wider steps leave a cast-on float past the child float cap.
-pub const MAX_WIDEN_PER_COURSE: i32 = 2;
+/// Stitches cast on at the edge where a course ENDS: the yarn arrives there from the course's last stitch and runs
+/// on outwards, so the cast-on adds no float. A drafting bound (about 55 mm a course at 22 stitches per 100 mm), not
+/// a machine limit.
+pub const MAX_CAST_ON_AT_COURSE_END: i32 = 12;
+
+/// Stitches cast on at the edge where a course STARTS. The yarn waits there from the course below; the course's first
+/// stitch is the outermost new one, so the yarn floats past the other `k - 1` new needles to reach it, a float the
+/// machine model measures over `max(needle pitch, stitch width)` (vm.rs). At most as many as keep that float within
+/// the profile's child float cap (applied to every wearer, as the stricter case), and at least one.
+fn cast_on_at_course_start(profile: &MachineProfile, wale_pitch_mm: f64) -> i32 {
+    let float_pitch = profile.needle_pitch_mm.max(wale_pitch_mm);
+    1 + ((profile.child_float_cap_mm / float_pitch).floor() as i32).max(0)
+}
 
 /// A flat panel drafted from its outline.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,8 +107,10 @@ pub struct OutlineFidelity {
     pub max_wales: u32,
     /// Stitches an edge may move in per course (a decrease) and out per course (cast-ons).
     pub max_narrow_per_course: u32,
-    /// See `max_narrow_per_course`.
+    /// Cast-ons an edge may add in a course when the course ends at that edge (no float).
     pub max_widen_per_course: u32,
+    /// Cast-ons an edge may add in a course when the course starts at that edge (the yarn floats to the outermost).
+    pub max_widen_at_course_start: u32,
     /// Largest distance from any knitted edge to the outline's edge at the same course (mm).
     pub max_edge_error_mm: f64,
     /// Mean of those distances over every edge of every course (mm).
@@ -421,18 +435,44 @@ pub fn draft_outline_panel(
     }
     let mut spans: Vec<Vec<(i32, i32)>> = Vec::with_capacity(wanted.len());
     let mut split_course: Option<u32> = None;
+    let start_limit = cast_on_at_course_start(profile, pitch);
     spans.push(desired[0].clone());
     for i in 1..wanted.len() {
         let course = i as u32 + 1;
         // A bind-off stitch takes exactly its own loop and the chain's (compile.rs), so the last course neither
         // decreases nor casts on: its edges stay where the course below left them.
         let last = i + 1 == wanted.len();
-        let (narrow, widen) = if last { (0, 0) } else { (max_stack - 1, MAX_WIDEN_PER_COURSE) };
-        let follow = |target: i32, prev: i32, inward_is_up: bool| -> i32 {
+        let narrow = if last { 0 } else { max_stack - 1 };
+        // Cast-ons at the edge a stretch's course starts from float; at the edge it ends at, they do not.
+        let widen = |starts_here: bool| -> i32 {
+            if last {
+                0
+            } else if starts_here {
+                start_limit
+            } else {
+                MAX_CAST_ON_AT_COURSE_END
+            }
+        };
+        let follow = |target: i32, prev: i32, inward_is_up: bool, widen: i32| -> i32 {
             if inward_is_up {
                 target.clamp(prev - widen, prev + narrow)
             } else {
                 target.clamp(prev - narrow, prev + widen)
+            }
+        };
+        // Whether stretch `k` of this course starts at its left edge, as the stitch order below runs it (and the
+        // compiler's alternating flat direction, course 0 left to right): one stretch runs left to right on even
+        // courses; two begin at their outer edges on the dividing course and then alternate.
+        let starts_left = |k: usize, two: bool| -> bool {
+            if two {
+                let since = course - split_course.unwrap_or(course);
+                if k == 0 {
+                    since.is_multiple_of(2)
+                } else {
+                    !since.is_multiple_of(2)
+                }
+            } else {
+                course.is_multiple_of(2)
             }
         };
         let prev = spans[i - 1].clone();
@@ -443,7 +483,11 @@ pub fn draft_outline_panel(
                 .zip(want)
                 .enumerate()
                 .map(|(k, (&(pl, pr), &(tl, tr)))| {
-                    let (mut l, mut r) = (follow(tl, pl, true), follow(tr, pr, false));
+                    let left_start = starts_left(k, prev.len() == 2);
+                    let (mut l, mut r) = (
+                        follow(tl, pl, true, widen(left_start)),
+                        follow(tr, pr, false, widen(!left_start)),
+                    );
                     if prev.len() == 2 {
                         // A neckline only widens upwards: its inner edges never move back over the held loops.
                         if k == 0 {
@@ -477,7 +521,11 @@ pub fn draft_outline_panel(
                 }
                 split_course = Some(course);
                 let (pl, pr) = prev[0];
-                vec![(follow(want[0].0, pl, true), want[0].1), (want[1].0, follow(want[1].1, pr, false))]
+                // Both stretches start at their outer edges on the dividing course.
+                vec![
+                    (follow(want[0].0, pl, true, widen(true)), want[0].1),
+                    (want[1].0, follow(want[1].1, pr, false, widen(true))),
+                ]
             }
             _ => {
                 return Err(bad(format!(
@@ -705,7 +753,7 @@ pub fn draft_outline_panel(
     if worst > tolerance {
         let row = &rows[worst_course as usize - 1];
         return Err(bad(format!(
-            "the knitted edge lands {worst:.1} mm from the outline at {:.1} mm above the hem (course {worst_course}); the tolerance is {tolerance:.1} mm. An edge moves at most {} stitches in and {MAX_WIDEN_PER_COURSE} out per course ({:.1} mm a course).",
+            "the knitted edge lands {worst:.1} mm from the outline at {:.1} mm above the hem (course {worst_course}); the tolerance is {tolerance:.1} mm. An edge moves at most {} stitches in per course, and out by {start_limit} where a course starts or {MAX_CAST_ON_AT_COURSE_END} where it ends ({:.1} mm a course).",
             row.y_mm,
             max_stack - 1,
             course_h
@@ -731,7 +779,8 @@ pub fn draft_outline_panel(
         formed_courses: formed,
         max_wales,
         max_narrow_per_course: (max_stack - 1) as u32,
-        max_widen_per_course: MAX_WIDEN_PER_COURSE as u32,
+        max_widen_per_course: MAX_CAST_ON_AT_COURSE_END as u32,
+        max_widen_at_course_start: start_limit as u32,
         max_edge_error_mm: worst,
         mean_edge_error_mm: if edges > 0 { sum / f64::from(edges) } else { 0.0 },
         worst_course,
@@ -999,16 +1048,23 @@ mod tests {
             ("fir tree", vec![[-20.0, 0.0], [20.0, 0.0], [20.0, 30.0], [100.0, 30.0], [40.0, 90.0], [80.0, 90.0], [25.0, 150.0], [55.0, 150.0], [0.0, 220.0], [-55.0, 150.0], [-25.0, 150.0], [-80.0, 90.0], [-40.0, 90.0], [-100.0, 30.0], [-20.0, 30.0]]),
         ];
         let (mut knitted_upright, mut knitted_some_way) = (Vec::new(), Vec::new());
+        // Every knitted shape must also compile and pass the hand-knitting machine model (as the page runs it), its
+        // floats within the child cap: the drafter's cast-on rules are judged by the compiler and the model.
+        let hand = MachineProfile::hand_knit(4.0);
         for (name, pts) in &corpus {
             let mut line = format!("{name:>16}:");
             for q in 0..4 {
                 let outcome = match draft_outline_panel(&spec(rotate(pts, q), 0), &g, &prof) {
                     Ok(d) => {
+                        consumed_exactly_once_or_held(&d);
+                        let bundle = crate::knit::compile_knit_doc(&d.doc, &hand, None, None, None)
+                            .unwrap_or_else(|r| panic!("{name} at {}°: compiles: {r}", q * 90));
+                        assert!(bundle.vm_report.max_float_mm <= hand.child_float_cap_mm, "{name} at {}°: float {}", q * 90, bundle.vm_report.max_float_mm);
                         if q == 0 {
                             knitted_upright.push(*name);
                         }
                         knitted_some_way.push(*name);
-                        format!(" [{}° knit, {:.1} mm, {:.1}%]", q * 90, d.fidelity.max_edge_error_mm, d.fidelity.area_overlap * 100.0)
+                        format!(" [{}° knit, {:.1} mm, {:.1}%, float {:.1}]", q * 90, d.fidelity.max_edge_error_mm, d.fidelity.area_overlap * 100.0, bundle.vm_report.max_float_mm)
                     }
                     Err(r) => {
                         let m = r.to_string();
@@ -1020,11 +1076,13 @@ mod tests {
             }
             println!("{line}");
         }
-        // Measured 2026-12-01 (before pointed hems were trimmed the heart knitted only on its side).
-        for must in ["circle", "ellipse", "house", "cat head", "heart"] {
+        // Measured 2026-12-01 (before pointed hems were trimmed the heart knitted only on its side). With cast-ons of up
+        // to 12 stitches where a course ends (no float) the fir tree's tiers knit upright, and the blob and the star at
+        // some turn; the mitten's thumb (a side ending below the top) is still refused at every turn.
+        for must in ["circle", "ellipse", "house", "cat head", "heart", "fir tree"] {
             assert!(knitted_upright.contains(&must), "{must} should knit upright; knitted: {knitted_upright:?}");
         }
-        for must in ["wobbly circle"] {
+        for must in ["wobbly circle", "blob", "five-point star", "fish"] {
             assert!(knitted_some_way.contains(&must), "{must} should knit at some quarter-turn");
         }
     }
@@ -1084,9 +1142,27 @@ mod tests {
         assert!(draft_outline_panel(&spec(flare, 8), &g, &prof).is_err(), "rib width change");
         let crown = vec![[0.0, 0.0], [300.0, 0.0], [300.0, 200.0], [260.0, 200.0], [240.0, 120.0], [170.0, 120.0], [160.0, 200.0], [130.0, 200.0], [120.0, 120.0], [60.0, 120.0], [40.0, 200.0], [0.0, 200.0]];
         assert!(draft_outline_panel(&spec(crown, 0), &g, &prof).is_err(), "three prongs");
-        // A T: the sleeves widen 120 mm in one course, far faster than two stitches a course.
-        let tee = vec![[-60.0, 0.0], [60.0, 0.0], [60.0, 150.0], [180.0, 150.0], [180.0, 250.0], [-180.0, 250.0], [-180.0, 150.0], [-60.0, 150.0]];
-        let err = draft_outline_panel(&spec(tee, 0), &g, &prof).unwrap_err();
+        // A T whose sleeves widen 120 mm at the underarm knits as a kimono front does: the sleeves cast on over a few
+        // courses, most at the edge each course ends at (no float), and the result compiles with its floats in cap.
+        let tee = |reach: f64| vec![[-60.0, 0.0], [60.0, 0.0], [60.0, 150.0], [reach, 150.0], [reach, 250.0], [-reach, 250.0], [-reach, 150.0], [-60.0, 150.0]];
+        let d = draft_outline_panel(&spec(tee(180.0), 0), &g, &prof).unwrap_or_else(|r| panic!("{r}"));
+        assert!(d.fidelity.cast_on_increases >= 2 * 24, "cast-ons {}", d.fidelity.cast_on_increases);
+        let hand = MachineProfile::hand_knit(4.0);
+        let bundle = crate::knit::compile_knit_doc(&d.doc, &hand, None, None, None).unwrap_or_else(|r| panic!("{r}"));
+        assert!(bundle.vm_report.max_float_mm <= hand.child_float_cap_mm, "float {}", bundle.vm_report.max_float_mm);
+        // Sleeves reaching 260 mm past the body take more courses to cast on than the tolerance allows: refused, not
+        // drawn narrower.
+        let err = draft_outline_panel(&spec(tee(320.0), 0), &g, &prof).unwrap_err();
         assert!(err.to_string().contains("from the outline"), "{err}");
+    }
+
+    #[test]
+    fn cast_ons_float_only_where_a_course_starts() {
+        // The yarn waits at the edge a course starts from; casting on k stitches there floats it past k - 1 needles.
+        // At the preview gauge (4.5 mm a stitch) the 12 mm child cap admits a 2-needle float: 3 cast-ons.
+        let prof = MachineProfile::kniterate_7e();
+        assert_eq!(cast_on_at_course_start(&prof, gauge(&prof).blocked_wale_pitch_mm()), 3);
+        let coarse = MachineProfile { child_float_cap_mm: 4.0, ..prof.clone() };
+        assert_eq!(cast_on_at_course_start(&coarse, 4.5), 1, "a float cap under one stitch still allows one cast-on: no float");
     }
 }
