@@ -1284,3 +1284,173 @@ fn generalized_alpha_knit_drape_resets_acceleration_at_gravity_onset() {
         "test fixture must develop non-zero sew acceleration so missing reset_acceleration is detected"
     );
 }
+
+#[test]
+fn measured_beanie_uses_posed_head_crown_without_a_virtual_seam_or_attachment() {
+    struct HeadFrames {
+        frame: Option<PartFrame>,
+        crown_mm: Option<f64>,
+    }
+    impl PartFrames for HeadFrames {
+        fn frame(&self, part: &str) -> Option<PartFrame> {
+            (part == "head").then_some(self.frame).flatten()
+        }
+        fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+            (part == "head" && name == "crown")
+                .then_some(self.crown_mm)
+                .flatten()
+        }
+        fn section_radius(&self, _part: &str, _height: f64) -> f64 {
+            1000.0 // Never resize source gauge to this deliberately unrelated radius.
+        }
+    }
+    let profile = MachineProfile::kniterate_7e();
+    let doc = ftx_pattern::knit::draft_beanie_from_body(
+        &ftx_pattern::Measurements(json!({"head":80.0})),
+        ftx_pattern::knit::BodySizingBasis::FusedMeasurements,
+        &ftx_pattern::knit::BodyBeanieSpec {
+            name: "synthetic-small-open-crown".into(),
+            wearer_age_class: WearerAgeClass::Adult,
+            head_ease_mm: 0.0,
+            body_height_mm: 16.0,
+            crown_depth_mm: 16.0,
+            brim_rib_courses: 2,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-yarn".into(),
+            carrier_id: CarrierId("1".into()),
+        },
+        &gauge(&profile),
+        &profile,
+    )
+    .unwrap()
+    .doc;
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.sew_steps = 2;
+    options.drape_opts.drape_steps = 2;
+    let mut local_initial: Option<Vec<Vec3>> = None;
+    for frame in [
+        PartFrame {
+            origin: Vec3::new(30.0, -50.0, 900.0),
+            up: Vec3::new(0.0, 0.0, 1.0),
+            front: Vec3::new(0.0, -1.0, 0.0),
+            lat: Vec3::new(1.0, 0.0, 0.0),
+        },
+        PartFrame {
+            origin: Vec3::new(450.0, 20.0, 700.0),
+            up: Vec3::new(0.6, 0.0, 0.8),
+            front: Vec3::new(0.0, -1.0, 0.0),
+            lat: Vec3::new(0.8, 0.0, -0.6),
+        },
+    ] {
+        let frames = HeadFrames {
+            frame: Some(frame),
+            crown_mm: Some(30.0),
+        };
+        // A closed independent ellipsoid: 15 mm axial semiaxis and 7 mm radial semiaxis.
+        let mut vertices = vec![frame.origin * 0.001];
+        let mut triangles = Vec::new();
+        let segments = 12usize;
+        for ring in 1..6 {
+            let (sin_phi, cos_phi) = det::sin_cos(std::f64::consts::PI * ring as f64 / 6.0);
+            for segment in 0..segments {
+                let (sin_theta, cos_theta) =
+                    det::sin_cos(std::f64::consts::TAU * segment as f64 / segments as f64);
+                vertices.push(
+                    frame.origin * 0.001
+                        + frame.up * (0.015 * (1.0 - cos_phi))
+                        + (frame.front * cos_theta + frame.lat * sin_theta) * (0.007 * sin_phi),
+                );
+            }
+        }
+        let top = vertices.len();
+        vertices.push(frame.origin * 0.001 + frame.up * 0.030);
+        for segment in 0..segments {
+            let next = (segment + 1) % segments;
+            triangles.push([0, 1 + next, 1 + segment]);
+            for ring in 0..4 {
+                let a = 1 + ring * segments + segment;
+                let b = 1 + ring * segments + next;
+                let c = b + segments;
+                let d = a + segments;
+                triangles.extend([[a, b, c], [a, c, d]]);
+            }
+            triangles.push([1 + 4 * segments + segment, 1 + 4 * segments + next, top]);
+        }
+        let body = DrapeBody {
+            frames: &frames,
+            collision: (&vertices, &triangles),
+            display: (&vertices, &triangles),
+            arm_deg: 35.0,
+            arm_pose: None,
+        };
+        let result = drape_knit_doc(&doc, &body, &options).unwrap();
+        assert_eq!(result.surface.placement, KnitSurfacePlacement::Head);
+        assert_eq!(result.surface.boundary_loops.len(), 2);
+        assert_eq!(result.surface.vertices.len(), doc.stitches.len());
+        assert_eq!(result.surface.pattern_sha256, doc.canonical_sha256().unwrap());
+        assert_eq!(result.steps_run, 4);
+        assert_eq!(result.solver.free_dofs(), 3 * doc.stitches.len());
+        let report = &result.material_report["placement"];
+        assert_eq!(report["part"], "head");
+        assert_eq!(report["landmark"], "crown");
+        assert_eq!(report["support_stitch_ids"], json!([]));
+        assert_eq!(report["crown_closure_simulated"], false);
+        assert_eq!(report["manual_crown_finishing_required"], true);
+        assert_eq!(report["tube_radius_resized"], false);
+        assert_eq!(report["dimensions_resized"], false);
+        assert_eq!(report["crown_boundary_stitch_ids"].as_array().unwrap().len(), 8);
+        let local: Vec<Vec3> = result.frames[0]
+            .iter()
+            .map(|&p| {
+                let delta = p - frame.origin * 0.001;
+                Vec3::new(
+                    delta.dot(frame.front),
+                    delta.dot(frame.lat),
+                    delta.dot(frame.up),
+                )
+            })
+            .collect();
+        if let Some(previous) = &local_initial {
+            for (a, b) in local.iter().zip(previous) {
+                assert!((*a - *b).norm() < 5e-15);
+            }
+        } else {
+            local_initial = Some(local);
+        }
+        let supports = report["initial_crown_anchor_stitch_ids"].as_array().unwrap();
+        let support_height = supports
+            .iter()
+            .map(|id| {
+                let index = result
+                    .surface
+                    .vertices
+                    .iter()
+                    .position(|v| u64::from(v.stitch_id) == id.as_u64().unwrap())
+                    .unwrap();
+                (result.frames[0][index] - frame.origin * 0.001).dot(frame.up)
+            })
+            .sum::<f64>()
+            / 2.0;
+        let clearance = report["crown_clearance_m"].as_f64().unwrap();
+        assert!((support_height - 0.030 - clearance).abs() < 5e-15);
+        let area: f64 = result
+            .surface
+            .tri_rest_m
+            .iter()
+            .map(|c| 0.5 * (c[1] - c[0]).cross(c[2] - c[0]))
+            .sum();
+        assert!((result.solver.model.mass.iter().sum::<f64>() - 0.2 * area).abs() < 1e-15);
+        for missing_frame in [false, true] {
+            let absent = HeadFrames {
+                frame: if missing_frame { None } else { Some(frame) },
+                crown_mm: None,
+            };
+            let missing_body = DrapeBody {
+                frames: &absent,
+                ..body
+            };
+            let error = drape_knit_doc(&doc, &missing_body, &options).unwrap_err();
+            assert!(error.message.contains("head"));
+        }
+    }
+}

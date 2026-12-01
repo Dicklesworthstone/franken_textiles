@@ -253,6 +253,15 @@ shoulder tip, side neck point, C7 and head top, with the reference's formulas wh
 others (hip = crotch + 0.45 × (waist − crotch), calf = ankle + 0.6 × (knee − ankle), across back midway
 between chest and shoulder); torso and independent right/left arm and leg frames in the reference's
 convention (spec 04 §3.2); section radii from the vertices of each region (by dominant skinning bone).
+The separate `head` frame retains the actual posed head bone's origin and local axes
+(`up = +Y`, `front = +Z`, `lat = +X`). Its `crown` landmark is the greatest head-axis coordinate
+of skin assigned by dominant weight to the head or its descendants, so a raised hand cannot supply
+the crown. Missing head skin leaves this landmark unavailable without withdrawing torso/limb
+readings. These source-frame and crown definitions support beanie initialization; they do not
+replace the existing horizontal head tape or global `head_top` landmark, and make no independent
+anatomical measurement or fit claim. Synthetic rotated-head and missing-skin controls are included
+in `landmarks.rs`; runtime validation remains a separate result.
+
 Explicit left panels use the actual left upper-arm bone, shoulder/wrist distance and upper-arm
 radius. Left leg placement uses its own hip-to-ankle axis, ankle/calf/knee levels and left-leg/pelvis
 vertices; shared torso levels retain their original definitions. Generated mirrored pattern

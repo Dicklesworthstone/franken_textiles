@@ -992,6 +992,8 @@ mod tests {
             landmarks: BTreeMap::new(),
             neck: axis,
             head_bone: Vec3::ZERO,
+            head: axis,
+            head_crown_h: None,
             shoulder_joint_r: Vec3::ZERO,
             torso_points: Vec::new(),
             leg_points: Vec::new(),

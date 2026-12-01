@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 pub enum KnitSurfaceTopology {
     /// A connected open panel, including a held-centre neckline and separate shoulders.
     Panel,
-    /// A declared, connected torso or sleeve tube with two uncapped boundary rings.
+    /// A declared, connected torso, sleeve or beanie tube with two uncapped boundary rings.
     Tube,
 }
 
@@ -31,6 +31,8 @@ pub enum KnitSurfacePlacement {
     LeftSleeve,
     /// Source annulus bounded by the right wrist cuff and right armhole.
     RightSleeve,
+    /// Bottom-up beanie with its actual small open crown requiring separate manual finishing.
+    Head,
 }
 
 /// Logical fabric side, independent of which needle bed temporarily holds a rib loop.
@@ -121,7 +123,7 @@ fn unsupported(message: impl Into<String>) -> Refusal {
 /// Builds an intrinsic continuum mesh from admitted parent-loop topology.
 ///
 /// This bounded surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off panels,
-/// same-bed outward edge split increases, and explicitly declared torso and sleeve tubes. Split
+/// same-bed outward edge split increases, and explicitly declared torso, sleeve and beanie tubes. Split
 /// cells retain both original loop identities and require both descendants in the next course. It refuses
 /// branched joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
 /// live-loop ownership, and unknown circular layouts. A caller's vertex budget is a refusal bound,
@@ -221,9 +223,16 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             ));
         }
         Some("body_sized_tubular_beanie") => {
-            return Err(unsupported(
-                "tubular beanie requires a head-crown placement surface; torso-tube draping is not its geometry",
-            ));
+            if doc.metadata.get("crown_closure").map(String::as_str)
+                != Some("manual_permanent_sewn_seam_required")
+                || doc.metadata.get("tube_structure").map(String::as_str)
+                    != Some("half_gauge_1x1_rib")
+            {
+                return Err(unsupported(
+                    "beanie surface requires its declared half-gauge tube and separate manual crown finishing; no sewn cap is inferred",
+                ));
+            }
+            (KnitSurfaceTopology::Tube, true, KnitSurfacePlacement::Head)
         }
         _ => (
             KnitSurfaceTopology::Panel,

@@ -2184,6 +2184,8 @@ mod tests {
             arm_length_l: 0.0,
             neck: dummy,
             head_bone: Vec3::ZERO,
+            head: dummy,
+            head_crown_h: None,
             shoulder_joint_r: Vec3::ZERO,
             torso_points: Vec::new(),
             leg_points: Vec::new(),

@@ -731,7 +731,7 @@ fn unsupported_split_ownership_and_placements_refuse_before_surface_filling() {
 }
 
 #[test]
-fn beanie_and_branched_trousers_refuse_explicitly_without_panel_fallback() {
+fn beanie_retains_actual_open_crown_and_branched_trousers_still_refuse() {
     let profile = MachineProfile::kniterate_7e();
     let gauge = GaugeSpec {
         wales_per_100mm: 20.0,
@@ -761,9 +761,55 @@ fn beanie_and_branched_trousers_refuse_explicitly_without_panel_fallback() {
     )
     .unwrap()
     .doc;
-    let beanie_err = mesh_knit_doc(&beanie, 5_000).unwrap_err();
-    assert_eq!(beanie_err.code, RefusalCode::UnqualifiedProcess);
-    assert!(beanie_err.message.contains("head-crown"));
+    let surface = mesh_knit_doc(&beanie, 5_000).unwrap();
+    assert_eq!(surface.placement, KnitSurfacePlacement::Head);
+    assert_eq!(surface.topology, KnitSurfaceTopology::Tube);
+    assert!(surface.course_growth_upward);
+    assert_eq!(surface.vertices.len(), beanie.stitches.len());
+    assert_eq!(surface.boundary_loops.len(), 2);
+    let edges = surface_edges(&surface);
+    assert_eq!(
+        surface.vertices.len() + surface.triangles.len(),
+        edges.len()
+    );
+    let mut ring_lengths = Vec::new();
+    for ring in &surface.boundary_loops {
+        let course = surface.vertices[ring[0]].course;
+        assert!(surface.course_range.contains(&course));
+        assert!(ring.iter().all(|&i| surface.vertices[i].course == course));
+        ring_lengths.push(ring.len());
+    }
+    ring_lengths.sort_unstable();
+    assert_eq!(ring_lengths, vec![8, 92]);
+    let by_id: BTreeMap<_, _> = surface
+        .vertices
+        .iter()
+        .enumerate()
+        .map(|(i, vertex)| (vertex.stitch_id, i))
+        .collect();
+    for stitch in &beanie.stitches {
+        for parent in &stitch.parents {
+            let a = by_id[&stitch.id];
+            let b = by_id[&parent.stitch_id];
+            assert!(edges.contains(&(a.min(b), a.max(b))));
+        }
+    }
+    assert_eq!(surface.wale_pitch_m, 0.005);
+    assert_eq!(surface.course_height_m, 0.004);
+    assert_eq!(surface.pattern_sha256, beanie.canonical_sha256().unwrap());
+    let mut reordered = beanie.clone();
+    reordered.stitches.reverse();
+    let reordered_surface = mesh_knit_doc(&reordered, 5_000).unwrap();
+    assert_eq!(surface.vertices, reordered_surface.vertices);
+    assert_eq!(surface.triangles, reordered_surface.triangles);
+    assert_eq!(surface.tri_rest_m, reordered_surface.tri_rest_m);
+    for key in ["crown_closure", "tube_structure"] {
+        let mut undeclared = beanie.clone();
+        undeclared.metadata.remove(key);
+        let error = mesh_knit_doc(&undeclared, 5_000).unwrap_err();
+        assert_eq!(error.code, RefusalCode::UnqualifiedProcess);
+        assert!(error.message.contains("manual crown finishing"));
+    }
 
     let trousers = ftx_pattern::knit::draft_branched_trousers(
         &ftx_pattern::knit::BranchedTrousersSpec {

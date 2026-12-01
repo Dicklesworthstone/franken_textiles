@@ -336,6 +336,7 @@ fn place_surface(
         KnitSurfacePlacement::Torso => ("torso", "snp"),
         KnitSurfacePlacement::LeftSleeve => ("arm_L", "wrist"),
         KnitSurfacePlacement::RightSleeve => ("arm_R", "wrist"),
+        KnitSurfacePlacement::Head => ("head", "crown"),
     };
     let frame = body
         .frames
@@ -361,7 +362,13 @@ fn place_surface(
         )));
     }
     let origin = frame.origin * 0.001;
-    let anchor = origin + frame.up * (anchor_mm * 0.001);
+    let is_head = surface.placement == KnitSurfacePlacement::Head;
+    let is_sleeve = matches!(
+        surface.placement,
+        KnitSurfacePlacement::LeftSleeve | KnitSurfacePlacement::RightSleeve
+    );
+    let clearance = opts.contact.thickness + opts.contact.dhat;
+    let anchor = origin + frame.up * (anchor_mm * 0.001 + if is_head { clearance } else { 0.0 });
     let mut front_extent = f64::NEG_INFINITY;
     for vertex in body.collision.0 {
         if !vertex.is_finite() {
@@ -382,7 +389,6 @@ fn place_surface(
         .map(|v| v.course_distance_m)
         .fold(0.0, f64::max);
     let center_wale = 0.5 * (f64::from(surface.wale_range[0]) + f64::from(surface.wale_range[1]));
-    let clearance = opts.contact.thickness + opts.contact.dhat;
     let mut positions = Vec::with_capacity(surface.vertices.len());
     let anchor_course = if surface.course_growth_upward {
         surface.course_range[1]
@@ -407,8 +413,10 @@ fn place_surface(
         [anchors[0], *anchors.last().unwrap()]
     };
     let mut fixed = vec![[false; 3]; surface.vertices.len()];
-    for &i in &supports {
-        fixed[i] = [true; 3];
+    if !is_head {
+        for &i in &supports {
+            fixed[i] = [true; 3];
+        }
     }
     let shaped_tube = is_tube
         && surface.vertices.first().is_some_and(|first| {
@@ -438,7 +446,7 @@ fn place_surface(
             };
             let theta = orientation * std::f64::consts::TAU * pos / count;
             let (sin, cos) = det::sin_cos(theta);
-            let height = if surface.placement != KnitSurfacePlacement::Torso {
+            let height = if is_sleeve {
                 // Source cuff semantics anchor the actual wrist, including horizontal or raised
                 // arms. Axial gauge spacing is never resized to force the armhole onto the body.
                 if surface.course_growth_upward {
@@ -482,14 +490,31 @@ fn place_surface(
             positions.push(position);
         }
     }
-    let report = json!({
-        "model":if surface.placement != KnitSurfacePlacement::Torso {"source_gauge_posed_sleeve_rings"} else if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
+    let mut report = json!({
+        "model":if is_head {"source_gauge_posed_head_crown_rings"} else if is_sleeve {"source_gauge_posed_sleeve_rings"} else if is_tube {"source_gauge_torso_rings"} else {"source_gauge_front_hanging_panel"},
         "part":part, "landmark":landmark, "support_stitch_ids":supports.map(|i| surface.vertices[i].stitch_id),
         "tube_radius_resized":false, "dimensions_resized":false,
         "shaped_tube_intrinsic_relaxation":shaped_tube,
         "course_growth_upward":surface.course_growth_upward,
         "scope":"numerical initial placement in the selected body part frame with two explicit proximal support loops; sleeve cuffs anchor the source wrist on straight arms without changing gauge dimensions; no bent-elbow dressing or physical shoulder attachment claim",
     });
+    if is_head {
+        report["support_stitch_ids"] = json!([]);
+        report["initial_crown_anchor_stitch_ids"] =
+            json!(supports.map(|i| surface.vertices[i].stitch_id));
+        report["crown_boundary_stitch_ids"] = json!(
+            anchors
+                .iter()
+                .map(|&i| surface.vertices[i].stitch_id)
+                .collect::<Vec<_>>()
+        );
+        report["crown_clearance_m"] = json!(clearance);
+        report["crown_closure_simulated"] = json!(false);
+        report["manual_crown_finishing_required"] = json!(true);
+        report["scope"] = json!(
+            "source-gauge small-open-crown beanie initialized at the actual posed head crown; all source loops remain free in the contact/gravity solve, without a virtual cap, head attachment or simulated manual crown seam; intersecting or out-of-domain starts refuse"
+        );
+    }
     Ok(Placement {
         positions,
         fixed,
@@ -512,7 +537,11 @@ fn relax_shaped_tube_isometric(
     if n == 0 || surface.triangles.is_empty() {
         return;
     }
-    let anchor_z_before = if surface.placement == KnitSurfacePlacement::Torso {
+    let sleeve = matches!(
+        surface.placement,
+        KnitSurfacePlacement::LeftSleeve | KnitSurfacePlacement::RightSleeve
+    );
+    let anchor_z_before = if !sleeve {
         0.5 * (local_pos[supports[0]][2] + local_pos[supports[1]][2])
     } else {
         let cuff_course = if surface.course_growth_upward {
@@ -755,7 +784,7 @@ fn relax_shaped_tube_isometric(
     let inv_n = 1.0 / n as f64;
     let mean_x = local_pos.iter().map(|p| p[0]).sum::<f64>() * inv_n;
     let mean_y = local_pos.iter().map(|p| p[1]).sum::<f64>() * inv_n;
-    let anchor_z_after = if surface.placement == KnitSurfacePlacement::Torso {
+    let anchor_z_after = if !sleeve {
         0.5 * (local_pos[supports[0]][2] + local_pos[supports[1]][2])
     } else {
         let cuff_course = if surface.course_growth_upward {

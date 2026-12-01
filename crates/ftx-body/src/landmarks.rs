@@ -19,6 +19,7 @@
 //! | snp | `neck01` head; c7 = snp + 5 mm (the reference form's snp = C7 − 5); head_top = highest skin point |
 //! | torso frame | origin (0, y_c, floor) with y_c the waist loop's mid-depth; up +Z, front −Y, lat +X |
 //! | arm_R / arm_L frame | origin the corresponding `upperarm01` head, up from elbow to shoulder, front −Y made orthogonal |
+//! | head frame | origin the posed `head` bone head; up local +Y, front local +Z, lat local +X; crown is the greatest axial coordinate of head-descendant skin vertices |
 //! | upper-arm radius r | median distance of upper-arm vertices from the arm axis; `tip_h = 0.8·r` as the reference |
 //! | leg_R / leg_L frame | origin (corresponding hip-joint x, y_c, crotch + 25 mm), up from that ankle to hip joint |
 //! | section radius | torso: farthest torso vertex from the axis within ±10 mm of h; arm: 1.15·r of that arm; leg: farthest same-leg vertex from its axis within ±10 mm of h, and same-half torso vertices when within 20 mm below the origin or above (the pelvis) |
@@ -86,6 +87,11 @@ pub struct BodyFrames {
     pub neck: Frame,
     /// The `head` bone's head (mm): the axis of the horizontal head sections.
     pub head_bone: Vec3,
+    /// Actual posed head-bone frame (mm), including its tilt and axial rotation.
+    pub head: Frame,
+    /// Furthest head-descendant skin coordinate along the head frame's `up` (mm).
+    /// Absent when the source has no head skin; a raised hand never supplies the crown.
+    pub head_crown_h: Option<f64>,
     /// The wearer's-right shoulder joint, the `upperarm01.R` head (mm).
     pub shoulder_joint_r: Vec3,
     /// Torso vertices (head and neck included; mm).
@@ -364,6 +370,26 @@ impl BodyFrames {
         let head_bone = head("head")?;
         let mut neck = orthonormal_frame("neck", head_bone - head("neck01")?)?;
         neck.origin = head("neck01")?;
+        // The head frame retains the source bone rotation, unlike torso-height landmarks.
+        // Missing head skin does not withdraw otherwise useful torso/limb measurements.
+        let head_index = bone("head")?;
+        let head_pose = posed.bone_poses[head_index];
+        let head_frame = Frame {
+            origin: head_bone,
+            up: head_pose.m.col(1),
+            front: head_pose.m.col(2),
+            lat: head_pose.m.col(0),
+        };
+        let head_chain = descendants(parents, head_index);
+        let head_crown_h = (0..mm.len())
+            .filter(|&v| {
+                let row = &data.vertex_bone_weights[v * k..(v + 1) * k];
+                let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
+                head_chain[data.vertex_bone_indices[v * k + best] as usize]
+            })
+            .map(|v| (mm[v] - head_bone).dot(head_frame.up))
+            .reduce(f64::max)
+            .filter(|height| height.is_finite() && *height > 0.0);
         let landmarks: BTreeMap<String, f64> = [
             ("floor", floor_z),
             ("ankle", ankle.z),
@@ -432,6 +458,8 @@ impl BodyFrames {
             landmarks,
             neck,
             head_bone,
+            head: head_frame,
+            head_crown_h,
             shoulder_joint_r: shoulder,
             torso_points: pick(Region::Torso),
             leg_points: pick(Region::LegR),
@@ -440,11 +468,12 @@ impl BodyFrames {
         })
     }
 
-    /// The frame of `part` (`torso`, `arm_R`, `arm_L`, `leg_R`, `leg_L`).
+    /// The frame of `part` (`torso`, `head`, `arm_R`, `arm_L`, `leg_R`, `leg_L`).
     #[must_use]
     pub fn frame(&self, part: &str) -> Option<Frame> {
         match part {
             "torso" => Some(self.torso),
+            "head" => Some(self.head),
             "arm_R" => Some(self.arm_r),
             "arm_L" => Some(self.arm_l),
             "leg_R" => Some(self.leg_r),
@@ -459,6 +488,7 @@ impl BodyFrames {
     pub fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
         match part {
             "torso" => self.landmarks.get(name).copied(),
+            "head" => (name == "crown").then_some(self.head_crown_h).flatten(),
             "arm_R" => match name {
                 "shoulder_tip" => Some(self.tip_h),
                 "elbow" => Some(self.tip_h - 0.55 * self.arm_length),
@@ -607,6 +637,8 @@ mod tests {
             landmarks,
             neck: up_z,
             head_bone: Vec3::ZERO,
+            head: up_z,
+            head_crown_h: None,
             shoulder_joint_r: Vec3::ZERO,
             torso_points: Vec::new(),
             leg_points: Vec::new(),
@@ -737,5 +769,45 @@ mod tests {
         let extra_bone_model = AnnyModel::from_data(extra_bone).unwrap();
         let err = BodyFrames::new(&extra_bone_model, &posed).unwrap_err();
         assert_eq!(err.code, RefusalCode::InvalidDocument);
+
+        // A real head frame follows its own source pose, and the crown comes only from head
+        // skin, not the global highest point (a raised hand can be higher).
+        let mut head_model = make_model(vec![0], 1).data().clone();
+        let head_origin_m = Vec3::new(0.03, -0.05, 0.85);
+        let head_rotation = Mat3::from_rows([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+        let mut head_posed = posed.clone();
+        head_posed.bone_poses[2] = Affine {
+            m: head_rotation,
+            t: head_origin_m,
+        };
+        let head_skin = [
+            head_origin_m + Vec3::new(0.05, 0.02, 0.0),
+            head_origin_m + Vec3::new(0.10, 0.0, 0.0),
+            head_origin_m + Vec3::new(0.08, -0.02, 0.0),
+            Vec3::new(-0.1, 0.0, 3.0),
+        ];
+        head_model.header.counts.vertices += head_skin.len();
+        head_model.template_vertices.extend(head_skin);
+        head_model.base_mesh_vertex_indices.extend(4..8);
+        head_model.vertex_bone_indices.extend([2, 2, 2, 5]);
+        head_model.vertex_bone_weights.extend([1.0; 4]);
+        head_model.header.labels.bone_parents[5] = 3;
+        head_posed.vertices.extend(head_skin);
+        let head_model = AnnyModel::from_data(head_model).unwrap();
+        let frames = BodyFrames::new(&head_model, &head_posed).unwrap();
+        let frame = frames.frame("head").unwrap();
+        assert_eq!(frame.origin, head_origin_m * 1000.0);
+        assert_eq!(frame.up, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(frame.front, Vec3::new(0.0, 0.0, 1.0));
+        assert_eq!(frame.lat, Vec3::new(0.0, -1.0, 0.0));
+        assert!((frames.landmark_h("head", "crown").unwrap() - 100.0).abs() < 1e-12);
+        assert!(frames.landmarks["head_top"] > 2_000.0);
+        assert_eq!(frames.landmark_h("head", "snp"), None);
+
+        let mut no_head_skin = posed.clone();
+        no_head_skin.bone_poses[2].t = head_origin_m;
+        let no_head_frames = BodyFrames::new(&make_model(vec![0], 1), &no_head_skin).unwrap();
+        assert!(no_head_frames.frame("head").is_some());
+        assert_eq!(no_head_frames.landmark_h("head", "crown"), None);
     }
 }

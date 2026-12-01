@@ -1623,6 +1623,18 @@ annular straight-arm initial placement, without bent-elbow dressing, radius/leng
 a physical shoulder attachment. Source-shell drafting, both arms/directions, outward normals,
 material mass and native/portable receipt agreement have focused regressions.
 
+Measured beanies retain the source half-gauge annulus and its small open crown, including every
+bound-off loop. `Head` placement uses the actual posed head frame and its head-skin crown coordinate;
+the source-gauge intrinsic relaxation aligns only the initial crown height plus contact clearance.
+Every beanie degree of freedom remains free during preparation and gravity. The report retains
+crown loop identities, geometric anchor identities, and the required manual permanent crown finish;
+it never infers a cap, sewn crown closure or head attachment. Reference area, mass and material
+domains remain the same source-bound authorities. Missing head anatomy, undeclared finishing and
+intersecting or out-of-domain starts refuse, including negative-ease cases without an admissible
+initial placement. The mesh and synthetic posed-head regressions are in `tests/knit_surface.rs` and
+`tests/knit_doc_drape.rs`; their execution status is reported separately. Physical knitting, closed-seam
+behavior, anatomical accuracy and wearer fit remain unqualified.
+
 **Cylindrical-holder forward experiment** (`cylinder`, `ftx-tm2.1` software core). `ftx-cylinder-experiment/1`
 evaluates a characterized 3D sheet wrapped on an isometric chord-radius welded cylinder (`R_mesh` such that
 `n_theta` chords sum to `2π R`, facet apothem `R_mesh cos(π / n_theta)`) between rigid coaxial lower/upper
