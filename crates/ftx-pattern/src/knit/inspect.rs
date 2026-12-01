@@ -1154,6 +1154,31 @@ fn evaluate_machine_compatibility(
         );
     }
 
+    if profile.backend_kind == MachineBackendKind::BrotherAyab
+        && !dimensions.is_tubular
+        && !uses_back
+    {
+        let mut course_carriers: BTreeMap<u32, BTreeSet<&str>> = BTreeMap::new();
+        for stitch in &doc.stitches {
+            if stitch.kind == LoopKind::Slip {
+                continue;
+            }
+            let entry = course_carriers.entry(stitch.course).or_default();
+            for carrier in &stitch.carrier_ids {
+                entry.insert(carrier.as_str());
+            }
+        }
+        let fair_isle_courses = course_carriers
+            .values()
+            .filter(|carriers| carriers.len() == 2)
+            .count();
+        if fair_isle_courses > 0 {
+            advisories.push(format!(
+                "2-color Fair Isle detected ({fair_isle_courses} courses): Brother AYAB exports a 1-bit needle-selection PNG and checklist for KC-I + MC carriage mode (Feeder A primary, Feeder B contrast)"
+            ));
+        }
+    }
+
     if dimensions
         .beds_used
         .iter()
@@ -1779,6 +1804,71 @@ mod tests {
             row.blockers
                 .iter()
                 .any(|reason| reason.contains("cam settings"))
+        );
+    }
+
+    #[test]
+    fn inspection_reports_brother_ayab_fair_isle_kc_mc_advisory_only_for_two_color_courses() {
+        use crate::knit::texture::{StitchTexture, TextureZone, apply_stitch_texture};
+
+        let profile = MachineProfile::brother_kh930_ayab();
+        let base = crate::knit::draft_calibration_swatch(&profile, "synthetic-main", 8, 8, &[6.0])
+            .unwrap();
+        let mut fair_isle = apply_stitch_texture(
+            &base,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("B".into()),
+                secondary_yarn_id: "synthetic-contrast".into(),
+                motif_rows: vec!["#.".into(), ".#".into()],
+                max_float_stitches: Some(4),
+                trap_long_floats: true,
+                tile_wales: true,
+                tile_courses: true,
+            },
+            &TextureZone {
+                start_course: Some(2),
+                end_course: Some(5),
+                start_wale: None,
+                end_wale: None,
+                preserve_selvedge_wales: 0,
+            },
+            &profile,
+        )
+        .unwrap()
+        .doc;
+        fair_isle.wearer_age_class = WearerAgeClass::CalibrationSwatchOnly;
+        let report = inspect_knit_doc(
+            &fair_isle,
+            &KnitInspectOptions {
+                machines: vec![profile.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let row = &report.machine_compatibility[0];
+        assert!(row.hardware_compatible, "blockers: {:?}", row.blockers);
+        assert!(
+            row.advisories.iter().any(|note| note
+                .contains("2-color Fair Isle detected (4 courses)")
+                && note.contains("KC-I + MC")),
+            "expected AYAB Fair Isle advisory, got {:?}",
+            row.advisories
+        );
+
+        let base_report = inspect_knit_doc(
+            &base,
+            &KnitInspectOptions {
+                machines: vec![profile.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !base_report.machine_compatibility[0]
+                .advisories
+                .iter()
+                .any(|note| note.contains("KC-I + MC")),
+            "single-color panel should not report Fair Isle KC-I + MC advisory"
         );
     }
 }
