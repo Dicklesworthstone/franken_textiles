@@ -3210,7 +3210,24 @@ mod tests {
         }
         let mut too_fast = spec;
         too_fast.length_mm = 16.0;
-        assert!(crate::knit::draft_connected_panel(&too_fast, &gauge, &profile).is_err());
+        let fallback = crate::knit::draft_connected_panel(&too_fast, &gauge, &profile).unwrap();
+        assert_eq!(
+            fallback.metadata.get("increase_construction").map(String::as_str),
+            Some("cast_on_fallback")
+        );
+        assert_eq!(
+            fallback.metadata.get("connected_split_count").map(String::as_str),
+            Some("0")
+        );
+        assert!(fallback.metadata.contains_key("increase_fallback_reason"));
+        compile_knit_doc(
+            &fallback,
+            &profile,
+            Some(&qualification),
+            Some("synthetic-topology-material"),
+            None,
+        )
+        .unwrap();
     }
 
     #[test]

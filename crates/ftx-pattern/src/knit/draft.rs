@@ -410,6 +410,15 @@ pub fn draft_shaped_panel(
     gauge: &GaugeSpec,
     profile: &MachineProfile,
 ) -> Result<KnitDoc, Refusal> {
+    draft_shaped_panel_with_mode(spec, gauge, profile, false)
+}
+
+fn draft_shaped_panel_with_mode(
+    spec: &ParametricPanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    schedule_connected_increases: bool,
+) -> Result<KnitDoc, Refusal> {
     gauge.validate()?;
     profile.validate()?;
     if spec.name.trim().is_empty() || spec.yarn_id.trim().is_empty() {
@@ -628,7 +637,7 @@ pub fn draft_shaped_panel(
     let mut prev_map: BTreeMap<i32, u32> = BTreeMap::new();
     let mut next_id = 0u32;
 
-    let half_wales_at = |c: u32| -> i32 {
+    let linear_half_wales_at = |c: u32| -> i32 {
         let c = c.min(last_body_course);
         if c <= spec.rib_hem_courses {
             hem_wales / 2
@@ -642,6 +651,71 @@ pub fn draft_shaped_panel(
             let t = (f64::from(c - armhole_start) / span).min(1.0);
             let dec = (t * f64::from(armhole_inset_per_side)).round() as i32;
             chest_wales / 2 - dec
+        }
+    };
+
+    // When connected split increases are requested, preserve byte-exact linear shaping whenever
+    // the linear schedule already lands on admissible courses (at most +1 wale per side, at least
+    // 2 courses apart, strictly after an established stockinette course). Otherwise reschedule
+    // the widening steps onto admissible courses when capacity permits.
+    let mut rescheduled_increase_courses: Option<Vec<u32>> = None;
+    if schedule_connected_increases && chest_wales > hem_wales {
+        let first_admissible = spec.rib_hem_courses.saturating_add(2);
+        let mut linear_admissible = true;
+        let mut prev_inc_course: Option<u32> = None;
+        for c in 1..=last_body_course {
+            let diff = linear_half_wales_at(c) - linear_half_wales_at(c - 1);
+            if diff > 0 {
+                if diff > 1
+                    || c < first_admissible
+                    || (neck_courses > 0 && c >= neck_start)
+                    || prev_inc_course.is_some_and(|prev| c < prev.saturating_add(2))
+                {
+                    linear_admissible = false;
+                    break;
+                }
+                prev_inc_course = Some(c);
+            }
+        }
+        if !linear_admissible {
+            let delta_half = (chest_wales - hem_wales) / 2;
+            let mut last_admissible = armhole_start.min(last_body_course);
+            if neck_courses > 0 {
+                last_admissible = last_admissible.min(neck_start.saturating_sub(1));
+            }
+            let max_connected_steps = if last_admissible >= first_admissible {
+                ((last_admissible - first_admissible) / 2 + 1) as i32
+            } else {
+                0
+            };
+            if delta_half > 0 && delta_half <= max_connected_steps {
+                let courses = if delta_half == 1 {
+                    vec![first_admissible + (last_admissible - first_admissible) / 2]
+                } else {
+                    let avail = u64::from(last_admissible - first_admissible);
+                    let intervals = (delta_half - 1) as u64;
+                    let excess = avail - 2 * intervals;
+                    (0..delta_half as u64)
+                        .map(|k| first_admissible + (2 * k + (k * excess) / intervals) as u32)
+                        .collect()
+                };
+                rescheduled_increase_courses = Some(courses);
+            }
+        }
+    }
+
+    let half_wales_at = |c: u32| -> i32 {
+        let c = c.min(last_body_course);
+        if let Some(ref inc_courses) = rescheduled_increase_courses
+            && c < armhole_start
+        {
+            if c <= spec.rib_hem_courses {
+                hem_wales / 2
+            } else {
+                hem_wales / 2 + inc_courses.partition_point(|&ic| ic <= c) as i32
+            }
+        } else {
+            linear_half_wales_at(c)
         }
     };
 
@@ -764,6 +838,12 @@ pub fn draft_shaped_panel(
         metadata.insert(
             "bind_off_mode".to_string(),
             "manual_flatbed_bind_off".to_string(),
+        );
+    }
+    if rescheduled_increase_courses.is_some() {
+        metadata.insert(
+            "connected_increase_schedule".to_string(),
+            "rescheduled_admissible_courses".to_string(),
         );
     }
     metadata.insert(
@@ -899,14 +979,17 @@ pub fn draft_shaped_panel(
 ///
 /// An established edge loop is split in the preceding course: its new loop stays
 /// on the original wale and its retained parent moves to the new edge wale. The
-/// next course knits both separately. Existing course counts, gauge residuals and
-/// per-formed-loop yarn estimates are preserved; no extra cast-on substitutes for
-/// a connected increase. A split needs an empty opposing hook during compilation.
+/// next course knits both separately. When the default linear widening schedule
+/// would place an increase before an established plain course or on consecutive
+/// courses, increases are rescheduled onto admissible courses (at most one per
+/// side every second course after an established stockinette course). If the
+/// widening rate exceeds that capacity, the drafter falls back cleanly to cast-on
+/// edge increases and records `increase_construction = "cast_on_fallback"` with
+/// the reason rather than refusing for scheduling alone.
 ///
 /// # Errors
-/// The ordinary panel refusals apply. Refuses growth before an established plain
-/// course, across rib/decrease/cable/tuck stitches, or by more than one wale per
-/// edge in one course. The ordinary compiler still checks actual machine feasibility.
+/// Propagates ordinary panel and hardware refusals (single-bed or manual-carriage
+/// Brother AYAB profiles refuse connected split increases).
 pub fn draft_connected_panel(
     spec: &ParametricPanelSpec,
     gauge: &GaugeSpec,
@@ -918,9 +1001,11 @@ pub fn draft_connected_panel(
 /// Drafts a connected-edge panel with optional tuck-anchored shoulder short rows.
 /// The shoulder schedule is built first, so the edge splits refer to final stitch
 /// identities and leave the held neckline, turn anchors, and pass order intact.
+/// Widening that cannot fit on admissible connected-increase courses falls back
+/// to cast-on edge increases with the choice recorded in `doc.metadata`.
 ///
 /// # Errors
-/// Propagates panel, shoulder and connected-edge feasibility refusals.
+/// Propagates panel, shoulder and machine-bed capability refusals.
 pub fn draft_connected_neckline_panel(
     spec: &ParametricPanelSpec,
     gauge: &GaugeSpec,
@@ -936,7 +1021,13 @@ pub fn draft_connected_neckline_panel(
             "connected panel increases require a second main bed with automated split/racking support (or hand-knit)",
         ));
     }
-    let mut doc = draft_short_row_neckline_panel(spec, gauge, profile, shoulder_short_row_pairs)?;
+    let mut doc = draft_short_row_neckline_panel_with_mode(
+        spec,
+        gauge,
+        profile,
+        shoulder_short_row_pairs,
+        true,
+    )?;
     let locations: BTreeMap<_, _> = doc
         .stitches
         .iter()
@@ -951,6 +1042,11 @@ pub fn draft_connected_neckline_panel(
         .map(|(index, node)| ((node.course, node.wale), index))
         .collect();
     new_edges.sort_unstable();
+    let new_edge_indices: BTreeSet<usize> = new_edges.iter().map(|&(_, idx)| idx).collect();
+    let mut planned_splits: Vec<(usize, usize, Bed, i32)> = Vec::with_capacity(new_edges.len());
+    let mut claimed_sources: BTreeSet<usize> = BTreeSet::new();
+    let mut fallback_detail: Option<String> = None;
+
     for &(_, index) in &new_edges {
         let edge = &doc.stitches[index];
         let course = edge.course;
@@ -961,17 +1057,11 @@ pub fn draft_connected_neckline_panel(
             .flatten()
             .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
             .collect::<Vec<_>>();
-        let invalid = || {
-            Refusal::new(
-                RefusalCode::MachineStateInfeasible,
-                format!(
-                    "connected increase at course {course}, wale {wale} requires one adjacent established stockinette edge in the preceding course"
-                ),
-            )
-            .repair("lengthen the shaping interval so each edge grows by at most one wale per course, and leave a plain course after cast-on or rib")
-        };
         if previous.len() != 1 {
-            return Err(invalid());
+            fallback_detail = Some(format!(
+                "course {course}, wale {wale} does not have a unique adjacent edge loop in the preceding course"
+            ));
+            break;
         }
         let source_index = previous[0];
         let source = &doc.stitches[source_index];
@@ -979,27 +1069,57 @@ pub fn draft_connected_neckline_panel(
             || !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
             || source.parents.len() != 1
             || source.split_to.is_some()
+            || new_edge_indices.contains(&source_index)
+            || !claimed_sources.insert(source_index)
         {
-            return Err(invalid());
+            fallback_detail = Some(format!(
+                "course {course}, wale {wale} exceeds connected-split scheduling capacity (at most one per side every second course after an established stockinette edge)"
+            ));
+            break;
         }
-        let retained = source.parents[0];
-        doc.stitches[source_index].kind = LoopKind::Increase;
-        doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
-        doc.stitches[index].kind = if bed == Bed::Front {
-            LoopKind::Knit
-        } else {
-            LoopKind::Purl
-        };
-        doc.stitches[index].parents = vec![retained];
+        planned_splits.push((source_index, index, bed, wale));
     }
-    doc.metadata.insert(
-        "increase_construction".to_string(),
-        "connected_split_increases".to_string(),
-    );
-    doc.metadata.insert(
-        "connected_split_count".to_string(),
-        new_edges.len().to_string(),
-    );
+
+    if let Some(detail) = fallback_detail {
+        doc.metadata.remove("connected_increase_schedule");
+        doc.metadata.insert(
+            "increase_construction".to_string(),
+            "cast_on_fallback".to_string(),
+        );
+        doc.metadata
+            .insert("connected_split_count".to_string(), "0".to_string());
+        doc.metadata.insert(
+            "cast_on_increase_count".to_string(),
+            new_edges.len().to_string(),
+        );
+        doc.metadata.insert(
+            "increase_fallback_reason".to_string(),
+            format!(
+                "{detail}; fell back to {} cast-on edge increases",
+                new_edges.len()
+            ),
+        );
+    } else {
+        for (source_index, index, bed, wale) in planned_splits {
+            let retained = doc.stitches[source_index].parents[0];
+            doc.stitches[source_index].kind = LoopKind::Increase;
+            doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
+            doc.stitches[index].kind = if bed == Bed::Front {
+                LoopKind::Knit
+            } else {
+                LoopKind::Purl
+            };
+            doc.stitches[index].parents = vec![retained];
+        }
+        doc.metadata.insert(
+            "increase_construction".to_string(),
+            "connected_split_increases".to_string(),
+        );
+        doc.metadata.insert(
+            "connected_split_count".to_string(),
+            new_edges.len().to_string(),
+        );
+    }
     doc.validate()?;
     Ok(doc)
 }
@@ -2346,7 +2466,23 @@ pub fn draft_short_row_neckline_panel(
     profile: &MachineProfile,
     shoulder_short_row_pairs: u32,
 ) -> Result<KnitDoc, Refusal> {
-    let original = draft_shaped_panel(spec, gauge, profile)?;
+    draft_short_row_neckline_panel_with_mode(
+        spec,
+        gauge,
+        profile,
+        shoulder_short_row_pairs,
+        false,
+    )
+}
+
+fn draft_short_row_neckline_panel_with_mode(
+    spec: &ParametricPanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    shoulder_short_row_pairs: u32,
+    schedule_connected_increases: bool,
+) -> Result<KnitDoc, Refusal> {
+    let original = draft_shaped_panel_with_mode(spec, gauge, profile, schedule_connected_increases)?;
     if shoulder_short_row_pairs == 0 {
         return Ok(original);
     }
