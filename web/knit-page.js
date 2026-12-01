@@ -1741,13 +1741,14 @@ runPanelBtn.addEventListener("click", async () => {
   }
   const machine = document.getElementById("panelMachine").value;
   const defaults = PANEL_MACHINE_DEFAULTS[machine] || PANEL_MACHINE_DEFAULTS["kniterate-7e"];
-  if (rib > 0 && (machine === "brother-kh930-ayab" || machine === "brother-kh270-ayab")) {
+  const isBrotherAyab = machine === "brother-kh930-ayab" || machine === "brother-kh270-ayab";
+  if (rib > 0 && isBrotherAyab) {
     statusEl.textContent = "Unsupported construction.";
     showError("This single-bed Brother profile cannot form the requested rib. Set Rib Hem Courses to zero or choose a double-bed profile.");
     return;
   }
-  const armholeDepth = Math.min(95, Math.max(10, Math.round(length * 0.31)));
-  const armholeInset = Math.min(36, Math.max(0, Math.round(chest * 0.13)));
+  const armholeDepth = isBrotherAyab ? 0 : Math.min(95, Math.max(10, Math.round(length * 0.31)));
+  const armholeInset = isBrotherAyab ? 0 : Math.min(36, Math.max(0, Math.round(chest * 0.13)));
   let source;
   try {
     const file = document.getElementById("panelQualification").files[0];
@@ -1771,7 +1772,7 @@ runPanelBtn.addEventListener("click", async () => {
         relaxed_after_wash: false,
       } };
     }
-    const texture = buildTextureSpec("panel", defaults);
+    const texture = buildTextureSpec(panelTextureEls(), defaults);
     const payload = {
       machine,
       ...source,
@@ -1873,16 +1874,46 @@ usePanelForDyeBtn.addEventListener("click", () => {
     `Loaded ${handedOffDyePattern.pattern_name} from Section 2 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
-function buildTextureSpec(prefix, defaults, { defaultSecondaryCarrier = defaults.secondary_carrier_id } = {}) {
-  const textureKind = document.getElementById(`${prefix}Texture`).value || "stockinette";
+function panelTextureEls() {
+  return {
+    texture: document.getElementById("panelTexture"),
+    colorworkOptions: document.getElementById("panelColorworkOptions"),
+    stripeOptions: document.getElementById("panelStripeOptions"),
+    fairIsleOptions: document.getElementById("panelFairIsleOptions"),
+    secondaryCarrier: document.getElementById("panelSecondaryCarrier"),
+    secondaryYarn: document.getElementById("panelSecondaryYarn"),
+    stripePrimary: document.getElementById("panelStripePrimary"),
+    stripeSecondary: document.getElementById("panelStripeSecondary"),
+    fairIsleMotif: document.getElementById("panelFairIsleMotif"),
+    fairIsleTrapFloats: document.getElementById("panelFairIsleTrapFloats"),
+  };
+}
+
+function pulloverTextureEls() {
+  return {
+    texture: document.getElementById("pulloverTexture"),
+    colorworkOptions: document.getElementById("pulloverColorworkOptions"),
+    stripeOptions: document.getElementById("pulloverStripeOptions"),
+    fairIsleOptions: document.getElementById("pulloverFairIsleOptions"),
+    secondaryCarrier: document.getElementById("pulloverSecondaryCarrier"),
+    secondaryYarn: document.getElementById("pulloverSecondaryYarn"),
+    stripePrimary: document.getElementById("pulloverStripePrimary"),
+    stripeSecondary: document.getElementById("pulloverStripeSecondary"),
+    fairIsleMotif: document.getElementById("pulloverFairIsleMotif"),
+    fairIsleTrapFloats: document.getElementById("pulloverFairIsleTrapFloats"),
+  };
+}
+
+function buildTextureSpec(els, defaults, { defaultSecondaryCarrier = defaults.secondary_carrier_id } = {}) {
+  const textureKind = els.texture.value || "stockinette";
   if (textureKind === "stockinette") return null;
   if (textureKind === "basketweave") {
     return { kind: "basketweave", block_wales: 3, block_courses: 3 };
   }
   if (textureKind === "horizontal_stripes" || textureKind === "stranded_fair_isle") {
-    const secondaryCarrier = document.getElementById(`${prefix}SecondaryCarrier`).value.trim()
+    const secondaryCarrier = els.secondaryCarrier.value.trim()
       || defaultSecondaryCarrier;
-    const secondaryYarn = document.getElementById(`${prefix}SecondaryYarn`).value.trim();
+    const secondaryYarn = els.secondaryYarn.value.trim();
     if (!secondaryCarrier || !/^[!-~]+$/.test(secondaryCarrier) || /[;,]/.test(secondaryCarrier)) {
       throw new Error("Secondary carrier must be one ASCII token without whitespace, commas or semicolons.");
     }
@@ -1893,8 +1924,8 @@ function buildTextureSpec(prefix, defaults, { defaultSecondaryCarrier = defaults
       throw new Error("Supply a non-empty secondary yarn ID for 2-color stitch patterns.");
     }
     if (textureKind === "horizontal_stripes") {
-      const primaryCourses = Number(document.getElementById(`${prefix}StripePrimary`).value);
-      const secondaryCourses = Number(document.getElementById(`${prefix}StripeSecondary`).value);
+      const primaryCourses = Number(els.stripePrimary.value);
+      const secondaryCourses = Number(els.stripeSecondary.value);
       if (!Number.isInteger(primaryCourses) || primaryCourses < 1 ||
           !Number.isInteger(secondaryCourses) || secondaryCourses < 1) {
         throw new Error("Stripe course counts must be whole numbers of at least 1.");
@@ -1907,7 +1938,7 @@ function buildTextureSpec(prefix, defaults, { defaultSecondaryCarrier = defaults
         secondary_courses: secondaryCourses,
       };
     }
-    const motifRows = document.getElementById(`${prefix}FairIsleMotif`).value
+    const motifRows = els.fairIsleMotif.value
       .split("\n")
       .map((line) => line.replace(/\r$/, ""))
       .filter((line) => line.length > 0);
@@ -1925,22 +1956,22 @@ function buildTextureSpec(prefix, defaults, { defaultSecondaryCarrier = defaults
       motif_rows: motifRows,
       tile_wales: true,
       tile_courses: true,
-      trap_long_floats: document.getElementById(`${prefix}FairIsleTrapFloats`).checked,
+      trap_long_floats: els.fairIsleTrapFloats.checked,
     };
   }
   return { kind: textureKind };
 }
 
-function updateTextureUi(prefix) {
-  const kind = document.getElementById(`${prefix}Texture`).value || "stockinette";
+function updateTextureUi(els) {
+  const kind = els.texture.value || "stockinette";
   const isStripes = kind === "horizontal_stripes";
   const isFairIsle = kind === "stranded_fair_isle";
-  document.getElementById(`${prefix}ColorworkOptions`).hidden = !(isStripes || isFairIsle);
-  document.getElementById(`${prefix}StripeOptions`).hidden = !isStripes;
-  document.getElementById(`${prefix}FairIsleOptions`).hidden = !isFairIsle;
+  els.colorworkOptions.hidden = !(isStripes || isFairIsle);
+  els.stripeOptions.hidden = !isStripes;
+  els.fairIsleOptions.hidden = !isFairIsle;
 }
-updateTextureUi("panel");
-updateTextureUi("pullover");
+updateTextureUi(panelTextureEls());
+updateTextureUi(pulloverTextureEls());
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
   "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
@@ -1949,7 +1980,7 @@ for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "pa
   "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
   const changed = () => {
-    if (id === "panelTexture") updateTextureUi("panel");
+    if (id === "panelTexture") updateTextureUi(panelTextureEls());
     invalidatePanel();
   };
   control.addEventListener("input", changed);
@@ -1993,7 +2024,7 @@ runPulloverBtn.addEventListener("click", async () => {
       (frontNeckDepth > 0 || backNeckDepth > 0) && defaults.secondary_carrier_id === "2"
         ? "3"
         : defaults.secondary_carrier_id;
-    const bodyTexture = buildTextureSpec("pullover", defaults, {
+    const bodyTexture = buildTextureSpec(pulloverTextureEls(), defaults, {
       defaultSecondaryCarrier: defaultPulloverSecondary,
     });
     const qualFile = document.getElementById("pulloverQualification").files[0];
@@ -2122,7 +2153,7 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
-    if (id === "pulloverTexture") updateTextureUi("pullover");
+    if (id === "pulloverTexture") updateTextureUi(pulloverTextureEls());
     invalidatePullover();
     clearError();
     statusEl.textContent = engineReady
