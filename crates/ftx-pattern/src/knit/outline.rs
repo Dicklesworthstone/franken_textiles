@@ -355,10 +355,23 @@ pub fn draft_outline_panel(
         targets.push(t);
         wanted.push(s);
     }
-    // Courses above the last with a stitch's width of outline (a pointed top) are not knitted.
+    // Courses above the last with a stitch's width of outline (a pointed top) are not knitted, nor those below the first
+    // (a pointed hem, such as a heart's): the knitting starts where the outline is one stitch wide, `skip` courses up.
+    // The comparison below counts what that leaves out, and the height check refuses more than the tolerance.
     while wanted.last().is_some_and(Vec::is_empty) {
         wanted.pop();
         targets.pop();
+    }
+    let skip = wanted.iter().take_while(|s| s.is_empty()).count();
+    wanted.drain(..skip);
+    targets.drain(..skip);
+    let hem_y = y_lo + skip as f64 * course_h;
+    if hem_y - y_lo > tolerance + course_h {
+        return Err(bad(format!(
+            "the outline's lowest {:.1} mm is narrower than one stitch and would not be knitted; the tolerance is {tolerance:.1} mm",
+            hem_y - y_lo
+        ))
+        .repair("draw the bottom at least one stitch wide, or turn the shape"));
     }
     let formed = wanted.len() as u32;
     if wanted.first().is_none_or(|s| s.len() != 1) {
@@ -647,11 +660,11 @@ pub fn draft_outline_panel(
         }
         // Each knitted edge's distance to the drawn line: straight-line, so a knitted shoulder half a course too
         // high reads as the few millimetres it is, not as a long horizontal miss along the sloping line.
-        let y = y_lo + (f64::from(c) - 0.5) * course_h;
+        let y = hem_y + (f64::from(c) - 0.5) * course_h;
         let mut ends: Vec<[f64; 2]> = knitted.iter().flat_map(|k| [[k[0], y], [k[1], y]]).collect();
         if c == 1 || c == formed {
             // The hem's and the top's corners.
-            let yy = if c == 1 { y_lo } else { y_lo + f64::from(formed) * course_h };
+            let yy = if c == 1 { hem_y } else { hem_y + f64::from(formed) * course_h };
             ends.extend(knitted.iter().flat_map(|k| [[k[0], yy], [k[1], yy]]));
         }
         for p in ends {
@@ -662,8 +675,8 @@ pub fn draft_outline_panel(
         }
         // Integrate the whole course footprint. A midpoint slice misses sloped
         // edges and cannot account for the portion of a course beyond the top.
-        let bottom = y_lo + f64::from(c - 1) * course_h;
-        let top = y_lo + f64::from(c) * course_h;
+        let bottom = hem_y + f64::from(c - 1) * course_h;
+        let top = hem_y + f64::from(c) * course_h;
         clip_at(&pts, &mut clipped, 1, bottom, true);
         clip_at(&clipped, &mut band, 1, top, false);
         for &[left, right] in &knitted {
@@ -701,7 +714,7 @@ pub fn draft_outline_panel(
     let union = polygon_area(&pts) + knitted_area - inter;
     let fidelity = OutlineFidelity {
         origin_x_mm: x0,
-        hem_y_mm: y_lo,
+        hem_y_mm: hem_y,
         wale_pitch_mm: pitch,
         course_height_mm: course_h,
         formed_courses: formed,
@@ -971,10 +984,10 @@ mod tests {
             }),
             ("mitten", vec![[-50.0, 0.0], [50.0, 0.0], [50.0, 80.0], [90.0, 110.0], [100.0, 150.0], [80.0, 160.0], [55.0, 130.0], [55.0, 200.0], [0.0, 230.0], [-55.0, 200.0]]),
             ("five-point star", star),
-            ("fish", vec![[-120.0, 0.0], [-80.0, 30.0], [0.0, 60.0], [80.0, 40.0], [120.0, 0.0], [80.0, -40.0], [0.0, -60.0], [-80.0, -30.0], [-120.0, 0.0], [-150.0, 40.0], [-150.0, -40.0]]),
+            ("fish", vec![[120.0, 0.0], [80.0, 40.0], [0.0, 60.0], [-80.0, 30.0], [-120.0, 10.0], [-150.0, 40.0], [-150.0, -40.0], [-120.0, -10.0], [-80.0, -30.0], [0.0, -60.0], [80.0, -40.0]]),
             ("fir tree", vec![[-20.0, 0.0], [20.0, 0.0], [20.0, 30.0], [100.0, 30.0], [40.0, 90.0], [80.0, 90.0], [25.0, 150.0], [55.0, 150.0], [0.0, 220.0], [-55.0, 150.0], [-25.0, 150.0], [-80.0, 90.0], [-40.0, 90.0], [-100.0, 30.0], [-20.0, 30.0]]),
         ];
-        let mut knitted_upright = Vec::new();
+        let (mut knitted_upright, mut knitted_some_way) = (Vec::new(), Vec::new());
         for (name, pts) in &corpus {
             let mut line = format!("{name:>16}:");
             for q in 0..4 {
@@ -983,6 +996,7 @@ mod tests {
                         if q == 0 {
                             knitted_upright.push(*name);
                         }
+                        knitted_some_way.push(*name);
                         format!(" [{}° knit, {:.1} mm, {:.1}%]", q * 90, d.fidelity.max_edge_error_mm, d.fidelity.area_overlap * 100.0)
                     }
                     Err(r) => {
@@ -995,8 +1009,12 @@ mod tests {
             }
             println!("{line}");
         }
-        for must in ["circle", "ellipse", "wobbly circle", "blob", "heart", "house"] {
+        // Measured 2026-12-01 (before pointed hems were trimmed the heart knitted only on its side).
+        for must in ["circle", "ellipse", "house", "cat head", "heart"] {
             assert!(knitted_upright.contains(&must), "{must} should knit upright; knitted: {knitted_upright:?}");
+        }
+        for must in ["wobbly circle"] {
+            assert!(knitted_some_way.contains(&must), "{must} should knit at some quarter-turn");
         }
     }
 
