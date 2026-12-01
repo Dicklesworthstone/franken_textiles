@@ -635,19 +635,27 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
     let mut doc = match style {
         "panel" => {
-            if args.options.contains_key("rib-kind")
-                || args.options.contains_key("back-neck-short-rows")
-            {
+            if args.options.contains_key("back-neck-short-rows") {
                 return Err(bad_input(
-                    "--rib-kind and --back-neck-short-rows apply only to tubular styles (tube, raglan, pullover, rib)",
+                    "--back-neck-short-rows applies only to tubular styles (tube, raglan, pullover, rib)",
                 ));
             }
+            let rib_kind = args
+                .options
+                .get("rib-kind")
+                .map(|raw| RibKind::parse(raw))
+                .transpose()?
+                .unwrap_or_default();
+            let manual_brother_ayab = profile.backend_kind == MachineBackendKind::BrotherAyab
+                && !profile.automated_carriage_control;
             let panel_chest_default = if readings.is_some() {
                 0.5 * body_chest_girth_mm + 15.0
             } else {
                 280.0
             };
-            let panel_hem_default = if readings.is_some() {
+            let panel_hem_default = if manual_brother_ayab {
+                panel_chest_default
+            } else if readings.is_some() {
                 (panel_chest_default - 20.0).max(120.0)
             } else {
                 260.0
@@ -667,25 +675,65 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 hem_width_mm: opt_f64(args, "width-mm", panel_hem_default)?,
                 chest_width_mm: opt_f64(args, "chest-mm", panel_chest_default)?,
                 length_mm: opt_f64(args, "length-mm", panel_len_default)?,
-                armhole_depth_mm: opt_f64(args, "armhole-mm", 110.0)?,
-                armhole_inset_total_mm: opt_f64(args, "armhole-inset-mm", 35.0)?,
+                armhole_depth_mm: opt_f64(
+                    args,
+                    "armhole-mm",
+                    if manual_brother_ayab { 0.0 } else { 110.0 },
+                )?,
+                armhole_inset_total_mm: opt_f64(
+                    args,
+                    "armhole-inset-mm",
+                    if manual_brother_ayab { 0.0 } else { 35.0 },
+                )?,
                 neck_width_mm: opt_f64(args, "neck-mm", 0.0)?,
                 neck_depth_mm: opt_f64(args, "neck-depth-mm", 0.0)?,
                 rib_hem_courses: opt_u32(
                     args,
                     "rib-courses",
-                    if profile.has_back_bed { 8 } else { 0 },
+                    if profile.has_back_bed && !manual_brother_ayab {
+                        8
+                    } else {
+                        0
+                    },
                 )?,
                 cam_setting: cam,
                 yarn_id,
                 carrier_id: profile.carrier_ids[0].clone(),
                 has_hood_or_neck_drawstring: has_drawstring,
             };
-            if connected_increases {
+            if spec.rib_hem_courses == 0 && rib_kind != RibKind::Rib1x1 {
+                return Err(Refusal::new(
+                    RefusalCode::InvalidDocument,
+                    format!("rib_kind '{}' requires --rib-courses > 0", rib_kind.name()),
+                )
+                .repair("supply --rib-courses > 0 or omit --rib-kind"));
+            }
+            let mut panel_doc = if connected_increases {
                 draft_connected_neckline_panel(&spec, &gauge, &profile, shoulder_short_row_pairs)?
             } else {
                 draft_short_row_neckline_panel(&spec, &gauge, &profile, shoulder_short_row_pairs)?
+            };
+            if rib_kind != RibKind::Rib1x1 && spec.rib_hem_courses > 0 {
+                let rib_tex = match rib_kind {
+                    RibKind::Rib1x1 => StitchTexture::Rib1x1,
+                    RibKind::Rib2x2 => StitchTexture::Rib2x2,
+                    RibKind::Garter => StitchTexture::Garter,
+                    RibKind::Seed => StitchTexture::Seed,
+                };
+                let rib_zone = TextureZone {
+                    start_course: Some(1),
+                    end_course: Some(spec.rib_hem_courses),
+                    start_wale: None,
+                    end_wale: None,
+                    preserve_selvedge_wales: 0,
+                };
+                panel_doc = apply_stitch_texture(&panel_doc, &rib_tex, &rib_zone, &profile)?.doc;
+                panel_doc.metadata.remove("stitch_texture");
+                panel_doc
+                    .metadata
+                    .insert("rib_kind".to_string(), rib_kind.name().to_string());
             }
+            panel_doc
         }
         "tube" | "raglan" | "pullover" | "rib" => {
             let chest_default = if readings.is_some() {
@@ -7257,5 +7305,245 @@ mod tests {
         let refusal = cmd_knit(&bad_exp_args).unwrap_err();
         assert_eq!(refusal.code, RefusalCode::MaterialProcessHazard);
         assert!(!bad_export_dir.exists());
+    }
+
+    #[test]
+    fn knit_draft_brother_ayab_panel_defaults_compile_and_export_cleanly() {
+        use ftx_pattern::knit::{KnitDoc, KnitSwatchQualification, LoopKind};
+        use ftx_pattern::materials::{Evidence, Source};
+
+        let root = std::env::temp_dir().join(format!(
+            "ftx_cli_ayab_draft_defaults_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        for (machine_id, profile) in [
+            ("brother-kh930-ayab", MachineProfile::brother_kh930_ayab()),
+            ("brother-kh270-ayab", MachineProfile::brother_kh270_ayab()),
+        ] {
+            let mat_sha = "d".repeat(64);
+            let qual = KnitSwatchQualification {
+                id: format!("qual-{machine_id}-defaults"),
+                material_sha256: mat_sha.clone(),
+                machine_sha256: profile.canonical_sha256().unwrap(),
+                yarn_lot_id: "merino-main".to_string(),
+                was_washed_and_blocked: true,
+                wales_per_100mm: 100.0 / profile.needle_pitch_mm,
+                courses_per_100mm: 100.0 / (profile.needle_pitch_mm * 0.8),
+                thickness_mm: 2.0,
+                cam_stitch_setting: 5.0,
+                wick_dispersion_mm: None,
+                shrinkage_axial_pct: Some(0.0),
+                yarn_intake_drift_eps: Some(0.0),
+                yarn_intake_drift_sigma_eta: Some(0.01),
+                evidence: Evidence::Measured,
+                source: Source {
+                    reference: "test:synthetic-ayab-defaults".to_string(),
+                    accessed_on: "2026-11-30".to_string(),
+                    note: "Synthetic CLI default Brother AYAB test fixture only.".to_string(),
+                },
+                method: "synthetic test fixture".to_string(),
+                conditioning: std::collections::BTreeMap::new(),
+                allow_estimates: false,
+            };
+            let qual_path = root.join(format!("qual_{machine_id}.json"));
+            std::fs::write(&qual_path, serde_json::to_vec_pretty(&qual).unwrap()).unwrap();
+
+            let draft_dir = root.join(format!("draft_{machine_id}"));
+            let draft_args = parse(
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "panel",
+                    "--machine",
+                    machine_id,
+                    "--age-class",
+                    "adult",
+                    "--qual",
+                    qual_path.to_str().unwrap(),
+                    "--material-sha256",
+                    &mat_sha,
+                    "--out",
+                    draft_dir.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let (_, draft_code, _) = cmd_knit(&draft_args).unwrap();
+            assert_eq!(draft_code, 0);
+
+            let pattern_path = draft_dir.join("pattern.knit.json");
+            let drafted: KnitDoc =
+                serde_json::from_str(&std::fs::read_to_string(&pattern_path).unwrap()).unwrap();
+            assert!(
+                drafted
+                    .stitches
+                    .iter()
+                    .all(|s| s.kind != LoopKind::BindOff && s.kind != LoopKind::Decrease),
+                "{machine_id} default CLI panel must omit motorized decreases and chain bind-off"
+            );
+            assert_eq!(
+                drafted.metadata.get("bind_off_mode").map(String::as_str),
+                Some("manual_flatbed_bind_off")
+            );
+
+            let tex_path = root.join(format!("fair_isle_{machine_id}.knit.json"));
+            let tex_args = parse(
+                &[
+                    "knit",
+                    "texture",
+                    pattern_path.to_str().unwrap(),
+                    "--machine",
+                    machine_id,
+                    "--texture",
+                    "stranded_fair_isle",
+                    "--secondary-carrier",
+                    "B",
+                    "--secondary-yarn",
+                    "merino-contrast",
+                    "--motif",
+                    "#.../.#..",
+                    "--trap-floats",
+                    "--out",
+                    tex_path.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let (_, tex_code, _) = cmd_knit(&tex_args).unwrap();
+            assert_eq!(tex_code, 0);
+
+            let export_dir = root.join(format!("export_{machine_id}"));
+            let export_args = parse(
+                &[
+                    "knit",
+                    "export",
+                    tex_path.to_str().unwrap(),
+                    "--target",
+                    "ayab",
+                    "--machine",
+                    machine_id,
+                    "--qual",
+                    qual_path.to_str().unwrap(),
+                    "--material-sha256",
+                    &mat_sha,
+                    "--out",
+                    export_dir.to_str().unwrap(),
+                    "--created",
+                    "2026-11-30T12:00",
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let (exp_val, exp_code, _) = cmd_knit(&export_args).unwrap();
+            assert_eq!(exp_code, 0);
+            assert_eq!(exp_val["hardware_execution_authorized"], false);
+            assert!(export_dir.join("pattern_ayab.png").exists());
+            let checklist: Value = serde_json::from_str(
+                &std::fs::read_to_string(export_dir.join("ayab_session_checklist.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(checklist["automated_needle_selection"], true);
+            assert_eq!(checklist["automated_carriage_control"], false);
+        }
+    }
+
+    #[test]
+    fn knit_draft_panel_supports_rib_kind_and_refuses_zero_rib_or_back_neck_short_rows() {
+        let root = fresh_dir("knit-draft-panel-rib-kind");
+        let out_ok = root.join("panel_rib2x2");
+        let ok_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "adult",
+                "--machine",
+                "hand-knit",
+                "--width-mm",
+                "160",
+                "--chest-mm",
+                "160",
+                "--length-mm",
+                "120",
+                "--armhole-mm",
+                "0",
+                "--armhole-inset-mm",
+                "0",
+                "--rib-courses",
+                "4",
+                "--rib-kind",
+                "rib_2x2",
+                "--out",
+                out_ok.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (_, code, _) = cmd_knit(&ok_args).unwrap();
+        assert_eq!(code, 0);
+        let doc: KnitDoc = serde_json::from_str(
+            &std::fs::read_to_string(out_ok.join("pattern.knit.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            doc.metadata.get("rib_kind").map(String::as_str),
+            Some("rib_2x2")
+        );
+        assert!(!doc.metadata.contains_key("stitch_texture"));
+
+        let out_zero = root.join("panel_zero_rib");
+        let zero_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "adult",
+                "--machine",
+                "hand-knit",
+                "--rib-courses",
+                "0",
+                "--rib-kind",
+                "seed",
+                "--out",
+                out_zero.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = cmd_knit(&zero_args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("rib_kind 'seed'"));
+        assert!(!out_zero.exists());
+
+        let out_sr = root.join("panel_short_row_refused");
+        let sr_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "adult",
+                "--machine",
+                "hand-knit",
+                "--back-neck-short-rows",
+                "2",
+                "--out",
+                out_sr.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let sr_err = cmd_knit(&sr_args).unwrap_err();
+        assert_eq!(sr_err.code, RefusalCode::InvalidDocument);
+        assert!(sr_err.message.contains("--back-neck-short-rows"));
     }
 }
