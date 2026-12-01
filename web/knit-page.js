@@ -57,6 +57,12 @@ const DEFAULT_ADAPTIVE_BARRIER = Object.freeze({
   kappa_min: 1e-3,
   kappa_max: 1e5,
 });
+const DEFAULT_AIR_DRAG = Object.freeze({
+  rho_air_kg_m3: 1.225,
+  c_normal: 1.2,
+  c_tangent: 0.05,
+  eps_v_m_s: 1e-3,
+});
 let drapeMesh = null;
 let latestSwatchKnit = null;
 let latestPanelKnit = null;
@@ -925,8 +931,36 @@ function renderDrape(res, drapeContext) {
   const archive = decodeBase64Bytes(res.archive_base64);
   if (archive.length < 22) throw new Error("The engine returned an incomplete drape ZIP.");
   const report = res.report || JSON.parse(res.report_json);
-  const requestedAdaptiveBarrier = Boolean(document.getElementById("drapeAdaptiveBarrier").checked);
-  const requestedTimeSubdivision = Boolean(document.getElementById("drapeTimeSubdivision").checked);
+  const reqSettings = drapeContext?.requested_settings || null;
+  const requestedAdaptiveBarrier = reqSettings
+    ? Boolean(reqSettings.adaptive_barrier)
+    : Boolean(document.getElementById("drapeAdaptiveBarrier").checked);
+  const requestedTimeSubdivision = reqSettings
+    ? reqSettings.time_subdivision === true
+    : Boolean(document.getElementById("drapeTimeSubdivision").checked);
+  if (reqSettings?.newton_strategy &&
+      report.settings?.newton_strategy?.kind !== reqSettings.newton_strategy.kind) {
+    throw new Error("This engine omitted the requested Newton strategy. Rebuild and reload the current WASM bundle.");
+  }
+  if (reqSettings?.integrator &&
+      (report.settings?.integrator?.kind !== reqSettings.integrator.kind ||
+       (reqSettings.integrator.kind === "generalized_alpha" &&
+        report.settings?.integrator?.rho_inf !== reqSettings.integrator.rho_inf))) {
+    throw new Error("This engine omitted the requested time integrator. Rebuild and reload the current WASM bundle.");
+  }
+  if (reqSettings?.bending_model &&
+      report.settings?.bending_model !== reqSettings.bending_model) {
+    throw new Error("This engine omitted the requested bending model. Rebuild and reload the current WASM bundle.");
+  }
+  if (reqSettings?.damping) {
+    const rd = report.settings?.damping;
+    if (!rd || typeof rd !== "object" ||
+        (reqSettings.damping.air_drag && (!rd.air_drag || typeof rd.air_drag !== "object")) ||
+        (reqSettings.damping.rayleigh_membrane_s > 0 && rd.rayleigh_membrane_s !== reqSettings.damping.rayleigh_membrane_s) ||
+        (reqSettings.damping.rayleigh_bending_s > 0 && rd.rayleigh_bending_s !== reqSettings.damping.rayleigh_bending_s)) {
+      throw new Error("This engine omitted the requested damping settings. Rebuild and reload the current WASM bundle.");
+    }
+  }
   if (requestedAdaptiveBarrier &&
       (!report.settings?.adaptive_barrier || typeof report.settings.adaptive_barrier !== "object")) {
     throw new Error("This engine omitted the requested adaptive IPC barrier policy. Rebuild and reload the current WASM bundle.");
@@ -1006,6 +1040,21 @@ function renderDrape(res, drapeContext) {
     ? ` · Rung-1 zoom (${rung1.zone_id || "unknown"}): evidence=${rung1.evidence || "unknown"}`
     : "";
   const solverTags = [];
+  if (report.settings?.newton_strategy?.kind && report.settings.newton_strategy.kind !== "projected_newton") {
+    solverTags.push(report.settings.newton_strategy.kind);
+  }
+  if (report.settings?.integrator?.kind && report.settings.integrator.kind !== "implicit_euler") {
+    const rho = Number.isFinite(report.settings.integrator.rho_inf)
+      ? `(rho_inf=${report.settings.integrator.rho_inf})`
+      : "";
+    solverTags.push(`${report.settings.integrator.kind}${rho}`);
+  }
+  if (report.settings?.bending_model && report.settings.bending_model !== "quadratic") {
+    solverTags.push(report.settings.bending_model);
+  }
+  if (report.settings?.damping && typeof report.settings.damping === "object") {
+    solverTags.push("damping");
+  }
   if (report.settings?.adaptive_barrier) solverTags.push("adaptive_barrier");
   if (report.settings?.time_subdivision === true) solverTags.push("time_subdivision");
   const solverSuffix = solverTags.length ? ` · solver=${solverTags.join("+")}` : "";
@@ -2190,6 +2239,53 @@ runDrapeBtn.addEventListener("click", async () => {
         files.reduce((total, file) => total + file.size, handedOffPatternBytes) > MAX_DRAPE_INPUT_BYTES) {
       throw new Error("Drape sources must each fit 16 MiB and together fit 32 MiB.");
     }
+    const newtonChoice = document.getElementById("drapeNewtonStrategy").value || "projected_newton";
+    let newtonStrategy;
+    if (newtonChoice === "projected_newton") {
+      newtonStrategy = undefined;
+    } else if (newtonChoice === "adaptive_ilu") {
+      newtonStrategy = { kind: "adaptive_ilu", pcg_iters: 64, max_shifts: 4 };
+    } else if (newtonChoice === "trust_region_steihaug") {
+      newtonStrategy = {
+        kind: "trust_region_steihaug",
+        initial_radius: 0.05,
+        max_radius: 0.5,
+        min_radius: 1e-12,
+        cg_iters: 0,
+      };
+    } else {
+      throw new Error("Choose a supported Newton strategy (projected_newton, adaptive_ilu, or trust_region_steihaug).");
+    }
+    const integratorChoice = document.getElementById("drapeIntegrator").value || "implicit_euler";
+    let integrator;
+    if (integratorChoice === "implicit_euler") {
+      integrator = undefined;
+    } else if (integratorChoice === "generalized_alpha") {
+      const rhoInf = parseFiniteInput("drapeRhoInf", "Generalized-α ρ∞");
+      if (rhoInf < 0 || rhoInf > 1) {
+        throw new Error("Generalized-α ρ∞ must be between 0 and 1.");
+      }
+      integrator = { kind: "generalized_alpha", rho_inf: rhoInf };
+    } else {
+      throw new Error("Choose a supported time integrator (implicit_euler or generalized_alpha).");
+    }
+    const bendingModel = document.getElementById("drapeBendingModel").value || "quadratic";
+    if (!["quadratic", "discrete_shells"].includes(bendingModel)) {
+      throw new Error("Choose a supported bending model (quadratic or discrete_shells).");
+    }
+    const airDrag = Boolean(document.getElementById("drapeAirDrag").checked);
+    const rayleighMembrane = parseFiniteInput("drapeRayleighMembraneS", "Rayleigh Membrane Damping (s)");
+    const rayleighBending = parseFiniteInput("drapeRayleighBendingS", "Rayleigh Bending Damping (s)");
+    if (rayleighMembrane < 0 || rayleighBending < 0) {
+      throw new Error("Rayleigh damping time constants cannot be negative.");
+    }
+    const damping = (airDrag || rayleighMembrane > 0 || rayleighBending > 0)
+      ? {
+        ...(airDrag ? { air_drag: { ...DEFAULT_AIR_DRAG } } : {}),
+        ...(rayleighMembrane > 0 ? { rayleigh_membrane_s: rayleighMembrane } : {}),
+        ...(rayleighBending > 0 ? { rayleigh_bending_s: rayleighBending } : {}),
+      }
+      : undefined;
     const settings = {
       sew_steps: parseIntRange("drapeSewSteps", "Preparation Steps", 0, 512),
       drape_steps: parseIntRange("drapeGravitySteps", "Gravity Steps", 0, 512),
@@ -2197,6 +2293,10 @@ runDrapeBtn.addEventListener("click", async () => {
       step_s: parseFiniteInput("drapeStep", "Seconds per Step"),
       newton_tolerance_m_s: parseFiniteInput("drapeTolerance", "Newton Correction Tolerance"),
       self_contact: document.getElementById("drapeSelfContact").value === "true",
+      ...(newtonStrategy !== undefined ? { newton_strategy: newtonStrategy } : {}),
+      ...(integrator !== undefined ? { integrator } : {}),
+      ...(bendingModel !== "quadratic" ? { bending_model: bendingModel } : {}),
+      ...(damping !== undefined ? { damping } : {}),
       ...(document.getElementById("drapeAdaptiveBarrier").checked
         ? { adaptive_barrier: { ...DEFAULT_ADAPTIVE_BARRIER } }
         : {}),
@@ -2244,7 +2344,7 @@ runDrapeBtn.addEventListener("click", async () => {
     }
     const modelBytes = new Uint8Array(await model.arrayBuffer());
     if (request !== latestRequestByKind.drape || !engineReady) return;
-    drapePatternByRequest.set(request, { pattern_json: resolvedPatternJson });
+    drapePatternByRequest.set(request, { pattern_json: resolvedPatternJson, requested_settings: settings });
     statusEl.textContent = "Simulating the source stitch surface with the selected material…";
     worker.postMessage({ type: "drape", request, payload, model_bytes: modelBytes }, [modelBytes.buffer]);
     dispatched = true;
@@ -2271,10 +2371,19 @@ clearDrapePatternHandoffBtn.addEventListener("click", () => {
     : "Waiting for the local engine…";
 });
 
+function syncDrapeSolverControls() {
+  document.getElementById("drapeRhoInf").disabled =
+    document.getElementById("drapeIntegrator").value !== "generalized_alpha";
+}
+
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
-  "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep", "drapeTolerance", "drapeSelfContact", "drapeAdaptiveBarrier", "drapeTimeSubdivision", "drapePatch", "drapePatchRung1"]) {
+  "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep",
+  "drapeTolerance", "drapeSelfContact", "drapeNewtonStrategy", "drapeIntegrator", "drapeRhoInf", "drapeBendingModel",
+  "drapeAirDrag", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeTimeSubdivision",
+  "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
     if (id === "drapePattern") clearDrapePatternHandoff();
+    syncDrapeSolverControls();
     invalidateDrape();
     clearError();
     statusEl.textContent = engineReady ? "Drape inputs changed. Simulate again for current results." : "Waiting for the local engine…";
@@ -2928,6 +3037,7 @@ selectExportMode();
 selectDyeMode();
 selectDyeExportMode();
 selectShellMode();
+syncDrapeSolverControls();
 updateExportPatternHandoffUi();
 updateShellHandoffUi();
 updateDrapePatternHandoffUi();

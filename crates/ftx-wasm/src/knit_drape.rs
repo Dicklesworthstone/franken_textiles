@@ -2,12 +2,17 @@
 
 use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
-use ftx_drape::AdaptiveBarrierPolicy;
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
-use ftx_drape::knit::{KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc};
+use ftx_drape::knit::{
+    KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
+    validate_knit_drape_inputs,
+};
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::stepping::SubdivisionOptions;
 use ftx_drape::study::fitted::{BodyRequest, FittedBody};
+use ftx_drape::{
+    AdaptiveBarrierPolicy, BendingModel, DampingOptions, NewtonStrategy, TimeIntegrator,
+};
 use ftx_pattern::knit::KnitDoc;
 use ftx_pattern::material_catalog::Selection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -38,6 +43,18 @@ pub struct KnitDrapeSettings {
     pub newton_tolerance_m_s: f64,
     /// Enable cloth self-contact using the selected source's thickness and friction.
     pub self_contact: bool,
+    /// Nonlinear globalization and linear-solve strategy (omitted when legacy `ProjectedNewton`).
+    #[serde(default, skip_serializing_if = "NewtonStrategy::is_default")]
+    pub newton_strategy: NewtonStrategy,
+    /// Structural time-integration scheme (omitted when legacy `ImplicitEuler`).
+    #[serde(default, skip_serializing_if = "TimeIntegrator::is_default")]
+    pub integrator: TimeIntegrator,
+    /// Hinge bending formulation (omitted when legacy `Quadratic`).
+    #[serde(default, skip_serializing_if = "BendingModel::is_default")]
+    pub bending_model: BendingModel,
+    /// Opt-in aerodynamic drag and SE(3)-invariant Rayleigh internal damping (omitted when disabled).
+    #[serde(default, skip_serializing_if = "DampingOptions::is_default")]
+    pub damping: DampingOptions,
     /// Opt-in Li et al. (2020) adaptive IPC barrier stiffness scaling (`None` preserves fixed `kappa`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adaptive_barrier: Option<AdaptiveBarrierPolicy>,
@@ -56,6 +73,10 @@ impl Default for KnitDrapeSettings {
             step_s: options.step,
             newton_tolerance_m_s: options.tol,
             self_contact: true,
+            newton_strategy: options.newton_strategy,
+            integrator: options.integrator,
+            bending_model: options.bending_model,
+            damping: options.damping,
             adaptive_barrier: options.adaptive_barrier,
             time_subdivision: false,
         }
@@ -79,6 +100,19 @@ impl KnitDrapeSettings {
                 "knit browser drape exceeds 500,000 retained vertex-frames; no stitches or time intervals were dropped",
             ));
         }
+        let strategy_within_budget = match self.newton_strategy {
+            NewtonStrategy::ProjectedNewton => true,
+            NewtonStrategy::AdaptiveIlu {
+                pcg_iters,
+                max_shifts,
+            } => pcg_iters <= 256 && max_shifts <= 16,
+            NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+        };
+        if !strategy_within_budget {
+            return Err(budget(
+                "configured knit newton_strategy exceeds the browser solver work budget",
+            ));
+        }
         let defaults = DrapeOptions::default();
         let options = DrapeOptions {
             sew_steps: self.sew_steps,
@@ -87,6 +121,10 @@ impl KnitDrapeSettings {
             step: self.step_s,
             tol: self.newton_tolerance_m_s,
             self_contact: self.self_contact.then_some(defaults.contact),
+            newton_strategy: self.newton_strategy,
+            integrator: self.integrator,
+            bending_model: self.bending_model,
+            damping: self.damping,
             adaptive_barrier: self.adaptive_barrier,
             time_subdivision: self.time_subdivision.then(SubdivisionOptions::default),
             ..defaults
@@ -262,7 +300,11 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
             "selected material has no coupled knit constitutive law",
         ));
     }
-    material.mechanics_for_contacts(request.settings.self_contact)?;
+    let knit_options = KnitDrapeOptions {
+        drape_opts: options,
+        material: material.clone(),
+    };
+    validate_knit_drape_inputs(&doc, &knit_options)?;
     let raw_measurements: Value = parse(&request.measurements_json, "measurements")?;
     if raw_measurements["records"]
         .as_array()
@@ -295,14 +337,7 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     // The selected collider and frames own what the solve needs; release model tensors first.
     drop(model);
     let body = fitted.body();
-    let result = drape_knit_doc(
-        &doc,
-        &body,
-        &KnitDrapeOptions {
-            drape_opts: options,
-            material: material.clone(),
-        },
-    )?;
+    let result = drape_knit_doc(&doc, &body, &knit_options)?;
     let patch = request
         .audit_patch
         .as_deref()
@@ -576,10 +611,80 @@ mod tests {
         );
         assert!(opt_in_drape.time_subdivision.is_some());
 
-        // Legacy default settings omit adaptive_barrier and time_subdivision in serialized JSON.
+        // Legacy default settings omit all opt-in solver controls in serialized JSON.
         let default_json = serde_json::to_value(parsed_default.settings).unwrap();
-        assert!(default_json.get("adaptive_barrier").is_none());
-        assert!(default_json.get("time_subdivision").is_none());
+        for key in [
+            "newton_strategy",
+            "integrator",
+            "bending_model",
+            "damping",
+            "adaptive_barrier",
+            "time_subdivision",
+        ] {
+            assert!(
+                default_json.get(key).is_none(),
+                "default KnitDrapeSettings must omit '{key}'"
+            );
+        }
+
+        // Opt-in newton_strategy, integrator, bending_model, and damping parse and forward cleanly.
+        let parsed_solver: KnitDrapeRequest = parse(
+            r#"{
+                "pattern_json":"{}",
+                "material_json":"{}",
+                "measurements_json":"{}",
+                "settings":{
+                    "newton_strategy":{"kind":"adaptive_ilu","pcg_iters":64,"max_shifts":4},
+                    "integrator":{"kind":"generalized_alpha","rho_inf":0.75},
+                    "bending_model":"discrete_shells",
+                    "damping":{"rayleigh_membrane_s":0.002,"rayleigh_bending_s":0.001}
+                }
+            }"#,
+            "req",
+        )
+        .unwrap();
+        let solver_opts = parsed_solver.settings.options(64).unwrap();
+        assert_eq!(
+            solver_opts.newton_strategy,
+            NewtonStrategy::AdaptiveIlu {
+                pcg_iters: 64,
+                max_shifts: 4,
+            }
+        );
+        assert_eq!(
+            solver_opts.integrator,
+            TimeIntegrator::GeneralizedAlpha { rho_inf: 0.75 }
+        );
+        assert_eq!(solver_opts.bending_model, BendingModel::DiscreteShells);
+        assert_eq!(solver_opts.damping.rayleigh_membrane_s, 0.002);
+        assert_eq!(solver_opts.damping.rayleigh_bending_s, 0.001);
+
+        // Oversized newton_strategy budgets refuse before model loading.
+        for bad_strategy in [
+            NewtonStrategy::AdaptiveIlu {
+                pcg_iters: 257,
+                max_shifts: 4,
+            },
+            NewtonStrategy::AdaptiveIlu {
+                pcg_iters: 64,
+                max_shifts: 17,
+            },
+            NewtonStrategy::TrustRegionSteihaug {
+                initial_radius: 0.05,
+                max_radius: 0.5,
+                min_radius: 1e-12,
+                cg_iters: 4097,
+            },
+        ] {
+            let over = KnitDrapeSettings {
+                newton_strategy: bad_strategy,
+                ..Default::default()
+            };
+            assert_eq!(
+                over.options(64).unwrap_err().code,
+                RefusalCode::BudgetExceeded
+            );
+        }
 
         // Invalid adaptive_barrier bounds refuse fail-closed during option validation.
         let bad_barrier = KnitDrapeSettings {
@@ -593,6 +698,62 @@ mod tests {
         assert_eq!(
             bad_barrier.options(64).unwrap_err().code,
             RefusalCode::OutOfRange
+        );
+
+        // Fail-fast preflight catches mismatched material_sha256 and solver-vs-knit-law conflicts
+        // BEFORE decoding empty model_bytes.
+        let profile = ftx_pattern::knit::MachineProfile::hand_knit(4.0);
+        let gauge = ftx_pattern::knit::GaugeSpec {
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: 4.0,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let panel = ftx_pattern::knit::ShapedPanelSpec {
+            name: "wasm_preflight_panel".into(),
+            wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
+            hem_width_mm: 120.0,
+            chest_width_mm: 120.0,
+            length_mm: 120.0,
+            armhole_depth_mm: 30.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".into(),
+            carrier_id: "1".into(),
+            has_hood_or_neck_drawstring: false,
+        };
+        let mut doc = ftx_pattern::knit::draft_shaped_panel(&panel, &gauge, &profile).unwrap();
+        let mat_json =
+            include_str!("../../../tests/fixtures/materials/synthetic-coupled-knit.json");
+        let ga_conflict = json!({
+            "pattern_json": serde_json::to_string(&doc).unwrap(),
+            "material_json": mat_json,
+            "measurements_json": "{}",
+            "settings": { "integrator": { "kind": "generalized_alpha", "rho_inf": 0.5 } }
+        });
+        assert_eq!(
+            knit_drape_json(&ga_conflict.to_string(), &[])
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        doc.metadata
+            .insert("material_sha256".into(), "0".repeat(64));
+        let mismatch = json!({
+            "pattern_json": serde_json::to_string(&doc).unwrap(),
+            "material_json": mat_json,
+            "measurements_json": "{}",
+        });
+        assert_eq!(
+            knit_drape_json(&mismatch.to_string(), &[])
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
         );
     }
 }

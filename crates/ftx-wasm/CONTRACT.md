@@ -748,9 +748,16 @@ torso tubes retain their actual loop vertices, parent-derived faces and intrinsi
 branched garments, anchored short rows, cable cells and unplaced annuli retain the shared refusal.
 
 `settings` contains `sew_steps`, `drape_steps`, `max_settle_steps`, `step_s`,
-`newton_tolerance_m_s`, and `self_contact`, plus opt-in `adaptive_barrier` (Li et al. 2020 adaptive
-IPC barrier stiffness scaling; omitted by default) and `time_subdivision` (automatic step halving
-with default `SubdivisionOptions`; false and omitted by default). Thickness, mass, friction, nonlinear response, bending
+`newton_tolerance_m_s`, and `self_contact`, plus opt-in `newton_strategy` (`projected_newton`
+default, `adaptive_ilu` bounded to `pcg_iters <= 256` and `max_shifts <= 16`, or
+`trust_region_steihaug` bounded to `cg_iters <= 4096`), `integrator` (`implicit_euler` default or
+`generalized_alpha` with `rho_inf` in `[0, 1]`), `bending_model` (`quadratic` default or
+`discrete_shells`), `damping` (`air_drag`, `rayleigh_membrane_s`, `rayleigh_bending_s`),
+`adaptive_barrier` (Li et al. 2020 adaptive IPC barrier stiffness scaling; omitted by default) and
+`time_subdivision` (automatic step halving with default `SubdivisionOptions`; false and omitted by
+default). Material identity, gauge densities, and solver-vs-knit-law compatibility are validated
+through the shared `ftx_drape::knit::validate_knit_drape_inputs` preflight before decoding the body
+model. Thickness, mass, friction, nonlinear response, bending
 and optional history come from the selected material, never gauge defaults. The optional
 `audit_patch` (`all`, `boundary`, `selvedge`) samples that same continuum law and is not an
 independent yarn-level audit. The optional `audit_patch_rung1` (`all`, `boundary`, `selvedge`,

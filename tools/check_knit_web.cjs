@@ -112,12 +112,25 @@ assert(html.includes('id="pulloverFrontNeckDepth"') && html.includes('id="pullov
 assert(html.includes('id="useSwatchForDyeBtn"') && html.includes('id="usePanelForExportBtn"') && html.includes('id="usePanelForDrapeBtn"') && html.includes('id="usePanelForDyeBtn"') && html.includes('id="exportPatternHandoff"') && html.includes('id="clearExportPatternHandoff"'), "web/knit.html missing Section 1/2 -> Section 4/5/6 handoff controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
+assert(
+  html.includes('id="drapeNewtonStrategy"') &&
+  html.includes('id="drapeIntegrator"') &&
+  html.includes('id="drapeRhoInf"') &&
+  html.includes('id="drapeBendingModel"') &&
+  html.includes('id="drapeAirDrag"') &&
+  html.includes('id="drapeRayleighMembraneS"') &&
+  html.includes('id="drapeRayleighBendingS"'),
+  "web/knit.html missing Section 5 newton_strategy, integrator, bending_model, or damping controls",
+);
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
   ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
+  ["drapeNewtonStrategy", new Set(["projected_newton", "adaptive_ilu", "trust_region_steihaug"])],
+  ["drapeIntegrator", new Set(["implicit_euler", "generalized_alpha"])],
+  ["drapeBendingModel", new Set(["quadratic", "discrete_shells"])],
   ["dyeMode", new Set(["circular", "flatbed", "auto"])],
   ["shellRegion", new Set(["left_sleeve", "right_sleeve", "torso", "full_upper_body", "full_lower_body"])],
   ["shellPose", new Set(["drape", "rest", "arms-up", "seated", "squat"])],
@@ -305,6 +318,13 @@ elMap.exportBodyDesignMode.value = "file";
 elMap.bodyDesign_garment.value = "pullover";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeIntegrator.value = "implicit_euler";
+elMap.drapeRhoInf.value = "0";
+elMap.drapeBendingModel.value = "quadratic";
+elMap.drapeAirDrag.checked = false;
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeRayleighBendingS.value = "0";
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeTimeSubdivision.checked = false;
 elMap.dyeMachine.value = "piezo-cmyk";
@@ -1505,6 +1525,13 @@ assert.match(elMap.error.textContent, /Rung-1 local yarn patch zoom/);
 elMap.drapePatchRung1.value = "selvedge";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeIntegrator.value = "implicit_euler";
+elMap.drapeRhoInf.value = "0";
+elMap.drapeBendingModel.value = "quadratic";
+elMap.drapeAirDrag.checked = false;
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeRayleighBendingS.value = "0";
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeTimeSubdivision.checked = false;
 await elMap.runDrape.handlers.click();
@@ -1516,17 +1543,54 @@ assert.equal(drapeReq.payload.measurements_json, rawMeasurements);
 assert.equal(drapeReq.payload.body_fit_json, rawBodyFit);
 assert.deepEqual(Array.from(drapeReq.model_bytes), [0, 128, 255, 1]);
 assert.equal(drapeReq.payload.settings.self_contact, true);
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "newton_strategy"), false, "default projected_newton must be omitted from drape payload");
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "integrator"), false, "default implicit_euler must be omitted from drape payload");
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "bending_model"), false, "default quadratic bending_model must be omitted from drape payload");
+assert.equal(Object.hasOwn(drapeReq.payload.settings, "damping"), false, "zero damping must be omitted from drape payload");
 assert.equal(Object.hasOwn(drapeReq.payload.settings, "adaptive_barrier"), false, "unchecked drapeAdaptiveBarrier must be omitted from drape payload");
 assert.equal(Object.hasOwn(drapeReq.payload.settings, "time_subdivision"), false, "unchecked drapeTimeSubdivision must be omitted from drape payload");
+assert.equal(elMap.drapeRhoInf.disabled, true, "drapeRhoInf must stay disabled when implicit_euler is selected");
 assert.equal(drapeReq.payload.use_priors, false);
 assert.equal(Object.hasOwn(drapeReq.payload, "skinning"), false, "default lbs must be omitted from drape payload");
 assert.equal(Object.hasOwn(drapeReq.payload, "hand_collider"), false, "default wrist collider must be omitted from drape payload");
 assert.equal(drapeReq.payload.audit_patch_rung1, "selvedge");
-// Opt-in adaptive_barrier + time_subdivision forward exact Rust schema fields and invalidate on change.
+// Opt-in newton_strategy, integrator, bending_model, damping, adaptive_barrier, and time_subdivision forward exact Rust schema fields and validate bounds fail-closed.
+elMap.drapeIntegrator.value = "generalized_alpha";
+elMap.drapeIntegrator.handlers.change();
+assert.equal(elMap.drapeRhoInf.disabled, false, "drapeRhoInf must enable when generalized_alpha is selected");
+elMap.drapeRhoInf.value = "1.5";
+const beforeBadSolver = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadSolver, "out-of-range rho_inf must refuse before posting");
+assert.match(elMap.error.textContent, /Generalized-α ρ∞/);
+elMap.drapeRhoInf.value = "0.75";
+elMap.drapeRayleighMembraneS.value = "-0.01";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadSolver, "negative Rayleigh damping must refuse before posting");
+assert.match(elMap.error.textContent, /Rayleigh damping/);
+elMap.drapeRayleighMembraneS.value = "0.002";
+elMap.drapeRayleighBendingS.value = "0";
+elMap.drapeAirDrag.checked = true;
+elMap.drapeNewtonStrategy.value = "adaptive_ilu";
+elMap.drapeBendingModel.value = "discrete_shells";
 elMap.drapeAdaptiveBarrier.checked = true;
 elMap.drapeTimeSubdivision.checked = true;
 await elMap.runDrape.handlers.click();
 const adaptiveDrapeReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.newton_strategy)), {
+  kind: "adaptive_ilu",
+  pcg_iters: 64,
+  max_shifts: 4,
+});
+assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.integrator)), {
+  kind: "generalized_alpha",
+  rho_inf: 0.75,
+});
+assert.equal(adaptiveDrapeReq.payload.settings.bending_model, "discrete_shells");
+assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.damping)), {
+  air_drag: { rho_air_kg_m3: 1.225, c_normal: 1.2, c_tangent: 0.05, eps_v_m_s: 1e-3 },
+  rayleigh_membrane_s: 0.002,
+});
 assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.adaptive_barrier)), {
   target_gap_fraction: 0.5,
   min_gap_fraction: 0.05,
@@ -1536,6 +1600,15 @@ assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.ada
   kappa_max: 1e5,
 });
 assert.equal(adaptiveDrapeReq.payload.settings.time_subdivision, true);
+elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeIntegrator.value = "implicit_euler";
+elMap.drapeIntegrator.handlers.change();
+assert.equal(elMap.drapeRhoInf.disabled, true);
+elMap.drapeRhoInf.value = "0";
+elMap.drapeBendingModel.value = "quadratic";
+elMap.drapeAirDrag.checked = false;
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeRayleighBendingS.value = "0";
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeTimeSubdivision.checked = false;
 // Invalid skinning/hand_collider values must refuse before posting; opt-in dqs + knuckle must forward cleanly.
@@ -1556,6 +1629,13 @@ assert.equal(dqsDrapeReq.payload.skinning, "dqs");
 assert.equal(dqsDrapeReq.payload.hand_collider, "knuckle");
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeIntegrator.value = "implicit_euler";
+elMap.drapeRhoInf.value = "0";
+elMap.drapeBendingModel.value = "quadratic";
+elMap.drapeAirDrag.checked = false;
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeRayleighBendingS.value = "0";
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeTimeSubdivision.checked = false;
 await elMap.runDrape.handlers.click();
@@ -1778,6 +1858,78 @@ workerInstance.onmessage({
 });
 assert.match(elMap.error.textContent, /omitted the requested automatic step halving setting/);
 assert.equal(elMap.drapeOut.hidden, true);
+// Stale WASM omitting requested newton_strategy / damping must also refuse fail-closed.
+elMap.drapeAdaptiveBarrier.checked = false;
+elMap.drapeTimeSubdivision.checked = false;
+elMap.drapeNewtonStrategy.value = "adaptive_ilu";
+elMap.drapeRayleighMembraneS.value = "0.002";
+await elMap.runDrape.handlers.click();
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: posted.at(-1).request,
+    result: {
+      report: { settled: true, gating: [], settings: { damping: { rayleigh_membrane_s: 0.002 } } },
+      report_json: JSON.stringify({ settled: true, gating: [], settings: { damping: { rayleigh_membrane_s: 0.002 } } }),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.match(elMap.error.textContent, /omitted the requested Newton strategy/);
+assert.equal(elMap.drapeOut.hidden, true);
+await elMap.runDrape.handlers.click();
+const fullSolverReport = {
+  settled: true,
+  gating: [],
+  pattern_name: "ilu_panel",
+  pattern_sha256: "b".repeat(64),
+  settings: {
+    newton_strategy: { kind: "adaptive_ilu", pcg_iters: 64, max_shifts: 4 },
+    damping: { rayleigh_membrane_s: 0.002 },
+  },
+};
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: posted.at(-1).request,
+    result: {
+      report: fullSolverReport,
+      report_json: JSON.stringify(fullSolverReport),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.equal(elMap.drapeOut.hidden, false);
+assert.match(elMap.drapeSummary.textContent, /solver=adaptive_ilu\+damping/);
+elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeNewtonStrategy.handlers.change();
+assert.equal(elMap.drapeOut.hidden, true, "changing drapeNewtonStrategy must invalidate stale drape results");
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeRayleighMembraneS.handlers.change();
 elMap.drapeAdaptiveBarrier.checked = false;
 elMap.drapeAdaptiveBarrier.handlers.change();
 assert.equal(elMap.drapeOut.hidden, true, "toggling drapeAdaptiveBarrier must invalidate stale drape results");

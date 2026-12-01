@@ -495,6 +495,35 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Cloth Self-Contact
       <select id="drapeSelfContact"><option value="true">Enabled</option><option value="false">Disabled (report retains limitation)</option></select>
     </label>
+    <label>Newton Strategy
+      <select id="drapeNewtonStrategy">
+        <option value="projected_newton">Projected Newton (default)</option>
+        <option value="adaptive_ilu">Adaptive ILU-PCG</option>
+        <option value="trust_region_steihaug">Trust-Region Steihaug CG</option>
+      </select>
+    </label>
+    <label>Time Integrator
+      <select id="drapeIntegrator">
+        <option value="implicit_euler">Implicit Euler (default)</option>
+        <option value="generalized_alpha">Generalized-α (non-hysteretic knits only)</option>
+      </select>
+    </label>
+    <label>Generalized-α ρ∞ (0–1)
+      <input id="drapeRhoInf" type="number" min="0" max="1" step="0.05" value="0" disabled>
+    </label>
+    <label>Hinge Bending Model
+      <select id="drapeBendingModel">
+        <option value="quadratic">Quadratic Patch / Hinge (default)</option>
+        <option value="discrete_shells">Discrete Shells (no panel bending law)</option>
+      </select>
+    </label>
+    <label><input id="drapeAirDrag" type="checkbox"> Ambient Air Drag</label>
+    <label>Rayleigh Membrane Damping (s)
+      <input id="drapeRayleighMembraneS" type="number" min="0" step="any" value="0">
+    </label>
+    <label>Rayleigh Bending Damping (s)
+      <input id="drapeRayleighBendingS" type="number" min="0" step="any" value="0">
+    </label>
     <label><input id="drapeAdaptiveBarrier" type="checkbox"> Adaptive IPC Barrier</label>
     <label><input id="drapeTimeSubdivision" type="checkbox"> Automatic Step Halving</label>
     <label>Continuum Patch Report

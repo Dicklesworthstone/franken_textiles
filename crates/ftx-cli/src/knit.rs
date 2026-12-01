@@ -1791,8 +1791,14 @@ pub(super) fn cmd_drape_knit(
         qual.as_ref(),
         expected_knit_material(args)?,
     )?;
-    // Resolve all active mechanical/contact capabilities before reserving an output directory.
+    // Resolve all active mechanical/contact capabilities and knit-law solver compatibility before
+    // reserving an output directory or decoding the body model.
     ftx_drape::material::resolve(&ftx_pattern::Pattern::new(material_pattern), opts)?;
+    let knit_opts = KnitDrapeOptions {
+        drape_opts: *opts,
+        material: material.clone(),
+    };
+    ftx_drape::knit::validate_knit_drape_inputs(&doc, &knit_opts)?;
     // The shared source-surface authority admits anatomy and topology before model loading or
     // output creation, identically to the portable route. Unknown annuli never fall back to torso.
     mesh_knit_doc(&doc, 12_000)?;
@@ -1824,14 +1830,7 @@ pub(super) fn cmd_drape_knit(
     };
 
     let started = std::time::Instant::now();
-    let drape_res = drape_knit_doc(
-        &doc,
-        &body,
-        &KnitDrapeOptions {
-            drape_opts: *opts,
-            material: material.clone(),
-        },
-    )?;
+    let drape_res = drape_knit_doc(&doc, &body, &knit_opts)?;
 
     let patch_audit = if let Some(zone) = audit_zone {
         Some(audit_solver_knit_patch(
@@ -6550,5 +6549,98 @@ mod tests {
         assert_eq!(report["damping"]["rayleigh_membrane_s"], 0.002);
         assert!(report["adaptive_barrier"].is_object());
         assert!(report["time_subdivision"].is_object());
+    }
+
+    #[test]
+    fn cmd_drape_knit_refuses_incompatible_solver_options_before_reserving_output_dir() {
+        let root = std::env::temp_dir().join(format!(
+            "ftx_cli_knit_drape_preflight_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: 4.0,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let panel = ftx_pattern::knit::ShapedPanelSpec {
+            name: "preflight_panel".into(),
+            wearer_age_class: WearerAgeClass::Adult,
+            hem_width_mm: 120.0,
+            chest_width_mm: 120.0,
+            length_mm: 120.0,
+            armhole_depth_mm: 30.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".into(),
+            carrier_id: "1".into(),
+            has_hood_or_neck_drawstring: false,
+        };
+        let doc = ftx_pattern::knit::draft_shaped_panel(&panel, &gauge, &profile).unwrap();
+        let pat_val = serde_json::to_value(&doc).unwrap();
+        let pat_path = root.join("panel.knit.json");
+        std::fs::write(&pat_path, serde_json::to_vec_pretty(&pat_val).unwrap()).unwrap();
+
+        let sel_json: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/materials/synthetic-coupled-knit.json"
+        ))
+        .unwrap();
+        let fabric_path = root.join("fabric.json");
+        std::fs::write(
+            &fabric_path,
+            serde_json::to_vec_pretty(&json!({"material": sel_json})).unwrap(),
+        )
+        .unwrap();
+
+        let out_dir = root.join("never_created");
+        let missing_meas = root.join("missing_measurements.json");
+        let args = parse(
+            &[
+                "drape",
+                pat_path.to_str().unwrap(),
+                "--fabric",
+                fabric_path.to_str().unwrap(),
+                "--measurements",
+                missing_meas.to_str().unwrap(),
+                "--out",
+                out_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+
+        let bad_opts = ftx_drape::run::DrapeOptions {
+            integrator: ftx_drape::TimeIntegrator::GeneralizedAlpha { rho_inf: 0.5 },
+            ..ftx_drape::run::DrapeOptions::default()
+        };
+        let err = cmd_drape_knit(
+            &args,
+            pat_path.to_str().unwrap(),
+            &pat_val,
+            &bad_opts,
+            ftx_body::Pose::a_pose(35.0),
+            None,
+            ftx_body::SkinningMode::LinearBlend,
+            ftx_body::HandCollider::Wrist,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(
+            !out_dir.exists(),
+            "incompatible knit solver options must refuse before reserving --out"
+        );
     }
 }

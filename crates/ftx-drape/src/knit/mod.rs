@@ -21,7 +21,7 @@ pub use constitutive::{
 };
 pub use drape::{
     KnitDrapeOptions, KnitDrapeResult, KnitPatchAuditReport, audit_solver_knit_patch,
-    drape_knit_doc,
+    drape_knit_doc, validate_knit_drape_inputs,
 };
 pub use local_patch_audit::{
     Rung1PatchAuditResult, Rung1PatchAuditSpec, audit_flagged_knit_patch_rung1,

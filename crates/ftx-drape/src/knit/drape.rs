@@ -781,6 +781,19 @@ fn relax_shaped_tube_isometric(
     }
 }
 
+/// Validates a knitted document's structure, material identity, gauge densities, and solver-option
+/// compatibility before loading a body model or reserving output directories.
+///
+/// # Errors
+/// Any document, constitutive, contact-friction, gauge-density, material-identity, or solver-option
+/// refusal that [`drape_knit_doc`] would raise.
+pub fn validate_knit_drape_inputs(doc: &KnitDoc, opts: &KnitDrapeOptions) -> Result<(), Refusal> {
+    doc.validate()?;
+    check_material_gauge(doc, &opts.material)?;
+    resolve_material(&opts.material, &opts.drape_opts)?;
+    Ok(())
+}
+
 /// Drapes a validated `ftx-knit/1` [`KnitDoc`] on a [`DrapeBody`] using Rung-2 homogenized knit
 /// constitutive laws and emits a sealed Seam-4 `DrapeUncertaintyReceipt` for the admitted continuum
 /// diagnostics. The material report identifies mechanisms that have not been assessed.
@@ -1343,6 +1356,87 @@ mod tests {
         assert!(
             worst_margin > 0.5,
             "adult-scale shaped raglan must relax deeply inside the jamming hull (got {worst_margin:.4})"
+        );
+    }
+
+    #[test]
+    fn validate_knit_drape_inputs_rejects_material_and_solver_conflicts_before_body_loading() {
+        let selection: ftx_pattern::material_catalog::Selection = serde_json::from_str(
+            include_str!("../../../../tests/fixtures/materials/synthetic-coupled-knit.json"),
+        )
+        .unwrap();
+        let material = ftx_pattern::textile_import::resolve_fabric(&json!({"material": selection}))
+            .unwrap()
+            .unwrap();
+        let profile = ftx_pattern::knit::MachineProfile::hand_knit(4.0);
+        let gauge = ftx_pattern::knit::GaugeSpec {
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: 4.0,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let panel = ftx_pattern::knit::ShapedPanelSpec {
+            name: "validate_inputs_panel".into(),
+            wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
+            hem_width_mm: 120.0,
+            chest_width_mm: 120.0,
+            length_mm: 120.0,
+            armhole_depth_mm: 30.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".into(),
+            carrier_id: "1".into(),
+            has_hood_or_neck_drawstring: false,
+        };
+        let mut doc = ftx_pattern::knit::draft_shaped_panel(&panel, &gauge, &profile).unwrap();
+
+        let base_opts = KnitDrapeOptions {
+            drape_opts: DrapeOptions::default(),
+            material: material.clone(),
+        };
+        validate_knit_drape_inputs(&doc, &base_opts).unwrap();
+
+        // Non-default compatible options pass preflight cleanly.
+        let mut ok_opts = base_opts.clone();
+        ok_opts.drape_opts.newton_strategy = crate::NewtonStrategy::adaptive_ilu_default();
+        ok_opts.drape_opts.damping.rayleigh_membrane_s = 0.002;
+        validate_knit_drape_inputs(&doc, &ok_opts).unwrap();
+
+        // Incompatible solver controls refuse before any body model is decoded.
+        let mut ga_opts = base_opts.clone();
+        ga_opts.drape_opts.integrator = crate::TimeIntegrator::GeneralizedAlpha { rho_inf: 0.5 };
+        assert_eq!(
+            validate_knit_drape_inputs(&doc, &ga_opts).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut ds_opts = base_opts.clone();
+        ds_opts.drape_opts.bending_model = crate::BendingModel::DiscreteShells;
+        assert_eq!(
+            validate_knit_drape_inputs(&doc, &ds_opts).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut rb_opts = base_opts.clone();
+        rb_opts.drape_opts.damping.rayleigh_bending_s = 0.002;
+        assert_eq!(
+            validate_knit_drape_inputs(&doc, &rb_opts).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // Mismatched retained material_sha256 refuses fail-fast with VerificationMismatch.
+        doc.metadata
+            .insert("material_sha256".into(), "0".repeat(64));
+        assert_eq!(
+            validate_knit_drape_inputs(&doc, &base_opts)
+                .unwrap_err()
+                .code,
+            RefusalCode::VerificationMismatch
         );
     }
 }

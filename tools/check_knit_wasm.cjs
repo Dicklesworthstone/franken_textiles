@@ -1072,10 +1072,119 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   });
   assert.equal(orphanDyeMatRefusal.code, 'invalid_document');
 
+  // 20. KnitDrapeSettings solver-control parity, browser solver work budget, and fail-fast pre-model material/solver validation.
+  const coupledKnitMaterialJson = fs.readFileSync(
+    path.join(repoRoot, 'tests/fixtures/materials/synthetic-coupled-knit.json'),
+    'utf8',
+  );
+  const overBudgetIluRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: coupledKnitMaterialJson,
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        newton_strategy: {kind: 'adaptive_ilu', pcg_iters: 257, max_shifts: 4},
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(overBudgetIluRefusal.code, 'budget_exceeded');
+
+  const badIntegratorRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: coupledKnitMaterialJson,
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        integrator: {kind: 'generalized_alpha', rho_inf: 1.5},
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(badIntegratorRefusal.code, 'out_of_range');
+
+  const badDampingRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: coupledKnitMaterialJson,
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        damping: {rayleigh_membrane_s: -0.01},
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(badDampingRefusal.code, 'out_of_range');
+
+  const hysteresisGaConflictRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: kniterateSwatch.pattern_json,
+      material_json: coupledKnitMaterialJson,
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        integrator: {kind: 'generalized_alpha', rho_inf: 0.5},
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(hysteresisGaConflictRefusal.code, 'invalid_document');
+  assert.match(hysteresisGaConflictRefusal.message, /ImplicitEuler/);
+
+  const mismatchedMatDoc = JSON.parse(kniterateSwatch.pattern_json);
+  mismatchedMatDoc.metadata = {...(mismatchedMatDoc.metadata || {}), material_sha256: '0'.repeat(64)};
+  const mismatchedMatPreflightRefusal = await sendRefusal({
+    type: 'drape',
+    payload: {
+      pattern_json: JSON.stringify(mismatchedMatDoc),
+      material_json: coupledKnitMaterialJson,
+      measurements_json: '{}',
+      settings: {
+        sew_steps: 2,
+        drape_steps: 4,
+        max_settle_steps: 0,
+        step_s: 0.01,
+        newton_tolerance_m_s: 0.001,
+        self_contact: true,
+        newton_strategy: {kind: 'adaptive_ilu', pcg_iters: 64, max_shifts: 4},
+        damping: {rayleigh_membrane_s: 0.002},
+      },
+    },
+    model_bytes: new Uint8Array(),
+  });
+  assert.equal(mismatchedMatPreflightRefusal.code, 'verification_mismatch');
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `23 live workflows + 30 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `23 live workflows + 35 fail-closed refusals + ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);
