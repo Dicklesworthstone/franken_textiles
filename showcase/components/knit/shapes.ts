@@ -164,22 +164,30 @@ export function simplify(pts: Pt[], eps: number): Pt[] {
   return [...simplify(pts.slice(0, at + 1), eps).slice(0, -1), ...simplify(pts.slice(at), eps)];
 }
 
-/** A finished hand-drawn stroke as an outline: simplified, without the closing repeat, hem at y = 0. */
+/** A finished hand-drawn stroke as an outline: smoothed, simplified, without the closing repeat. */
 export function strokeOutline(stroke: Pt[]): Pt[] | null {
   if (stroke.length < 6) return null;
-  // A hand wobbles: average each point with its neighbours round the closed stroke (a 7-point window), then keep the
-  // fewest points within 2 mm.
-  const n = stroke.length, k = 3;
-  const smooth = stroke.map((_, i) => {
+  // A hand wobbles, but a drawn corner is meant. Resample the closed stroke every millimetre, average each point over
+  // the 2 mm either side of it (so a tremor goes and a star keeps its points), then keep the fewest points within
+  // 1.5 mm. A window counted in points instead of millimetres rounded a sparsely sampled star into a blob.
+  const loop = [...stroke, stroke[0]];
+  const even: Pt[] = [];
+  for (let i = 1; i < loop.length; i++) {
+    const [a, b] = [loop[i - 1], loop[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let s = 0; s < len; s += 1) even.push([a[0] + (b[0] - a[0]) * s / len, a[1] + (b[1] - a[1]) * s / len]);
+  }
+  const n = even.length, k = 2;
+  if (n < 6) return null;
+  const smooth = even.map((_, i) => {
     let x = 0, y = 0;
-    for (let j = -k; j <= k; j++) { const p = stroke[(i + j + n) % n]; x += p[0]; y += p[1]; }
+    for (let j = -k; j <= k; j++) { const p = even[(i + j + n) % n]; x += p[0]; y += p[1]; }
     return [x / (2 * k + 1), y / (2 * k + 1)] as Pt;
   });
-  const s = simplify(smooth, 2);
+  const s = simplify(smooth, 1.5);
   if (s.length > 3 && Math.hypot(s[0][0] - s[s.length - 1][0], s[0][1] - s[s.length - 1][1]) < 1e-6) s.pop();
   if (s.length < 3) return null;
-  const y0 = Math.min(...s.map(p => p[1]));
-  return s.map(([x, y]) => [Math.round(x * 10) / 10, Math.round((y - y0) * 10) / 10] as Pt);
+  // Kept where it was drawn: the engine takes the lowest point as the hem wherever it is.
+  return s.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10] as Pt);
 }
 export const startHandles = (p: Preset) => Object.fromEntries(p.handles.map(h => [h.key, h.at])) as Record<string, Pt>;
 

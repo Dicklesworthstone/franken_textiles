@@ -717,7 +717,9 @@ export default function KnittingRoom() {
               pieces&rsquo; shapes, not a knitted garment&rsquo;s pattern.</p>
             <BoleroKnitted bolero={shape.bolero} />
           </div>}
-          <OutlineStudio active={outlineVisible} />
+          <details className="kn-measured-panel"><summary>Edit an outline point by point</summary>
+            <OutlineStudio active={outlineVisible} />
+          </details>
           <details className="kn-measured-panel"><summary>Draft a panel from measurements</summary>
             <Loaded<[PanelData]> data={[panel]} show={p => <PanelShaper data={p} engine={engine} />} />
           </details>

@@ -123,6 +123,7 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   const [vm, setVm] = useState<Vm | null>(baked.vm);
   const [vmBusy, setVmBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seq, setSeq] = useState(0);
   const [state, setState] = useState<EngineState>(studio.engineState());
   const askShape = useMemo(() => studio.latest(), []);
   const askMachine = useMemo(() => studio.latest(), []);
@@ -142,6 +143,7 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
       if (!reply || stale) return;
       setBusy(false);
       if (!reply.ok && reply.code === "engine_unavailable") return;
+      setSeq(n => n + 1);
       if (reply.ok) {
         setRefusal(null);
         const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count };
@@ -179,7 +181,10 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   const pick = (id: string) => {
     touched.current = true;
     setPresetId(id);
-    if (id === FREE.id) { setFree(null); setStroke(null); setRefusal(null); } else setHandles(startHandles(presetOf(id)));
+    // Nothing of the shape on show before carries over: not its refusal, not its download.
+    setRefusal(null);
+    setArchive(null);
+    if (id === FREE.id) { setFree(null); setStroke(null); } else setHandles(startHandles(presetOf(id)));
   };
   const back = () => {
     touched.current = true;
@@ -238,16 +243,20 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   };
 
   const f = shown?.result.fidelity;
-  const result = shown && shown.preset === presetId ? shown.result : null;
+  // The knitting on show belongs to the shape on show: none while a hand-drawn sheet is blank.
+  const result = shown && shown.preset === presetId && (presetId !== FREE.id || free) ? shown.result : null;
+  // Where a refusal names a height ("at 131.7 mm above the hem"), the drawing marks that course.
+  const refusedAt = refusal ? Number(/at ([\d.]+) mm above the hem/.exec(refusal.message)?.[1]) : NaN;
+  const refusedY = Number.isFinite(refusedAt) && outline.length ? Math.min(...outline.map(p => p[1])) + refusedAt : null;
   const mm = (n: number) => `${fmt(n, n < 10 ? 1 : 0)} mm`;
   return <div className="ks-studio" data-busy={busy || undefined} data-refused={!!refusal || undefined} data-preset={presetId}
     data-outcome={refusal ? "refused" : result ? (shown?.live ? "knitted" : "precomputed") : "pending"}
     data-worst={result ? result.fidelity.max_edge_error_mm.toFixed(3) : undefined}
     data-overlap={result ? result.fidelity.area_overlap.toFixed(4) : undefined}
     data-tolerance={result ? result.fidelity.tolerance_mm.toFixed(3) : undefined}
-    data-stitches={result ? result.count : undefined} data-turn={turned?.turn ?? 0}>
+    data-stitches={result ? result.count : undefined} data-turn={turned?.turn ?? 0} data-seq={seq}>
     <figure className="ks-stage">
-      <svg ref={svg} className="ks-drawing" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} role="img"
+      <svg ref={svg} className="ks-drawing" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} role="group"
         aria-label={`${preset.name}: your outline${result ? `, knitted in ${fmt(result.count)} stitches, worst edge ${mm(result.fidelity.max_edge_error_mm)} from the line` : refusal ? ", refused by the engine" : ""}`}
         data-mode={presetId === FREE.id ? "draw" : "handles"}
         onPointerDown={e => {
@@ -273,6 +282,10 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
           <text x={-196} y={-388}>10 cm</text>
         </g>}
         {drawn.length >= 3 && <Fabric result={result} outline={drawn} />}
+        {refusedY !== null && <g className="ks-refused-at" aria-hidden="true">
+          <line x1={frame.x + 6} x2={frame.x + frame.w - 6} y1={-refusedY} y2={-refusedY} />
+          <text x={frame.x + 10} y={-refusedY - 6}>refused here</text>
+        </g>}
         {stroke && <path className="ks-ink" d={stroke.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(-y).toFixed(1)}`).join("")} />}
         {presetId === FREE.id && !free && !stroke && <text className="ks-hint" x={0} y={-200} textAnchor="middle">Draw a closed shape here</text>}
         {preset.handles.map(hd => {

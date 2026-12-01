@@ -45,7 +45,10 @@ self.onmessage = async ({ data: msg }) => {
           first ??= error;
         }
       }
-      if (!result) throw first;
+      if (!result) {
+        if (auto) first.message = `${first.message} (Turned a quarter either way or upside down, it was refused too.)`;
+        throw first;
+      }
     } else if (msg.type === "machine") {
       // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
       const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));

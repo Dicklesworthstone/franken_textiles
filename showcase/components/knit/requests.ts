@@ -72,8 +72,9 @@ export function pulloverRequest(p: PulloverSettings) {
       sleeve_length_mm: p.sleeve,
       cuff_girth_mm: 150,
       neck_width_mm: 120,
-      front_neck_depth_mm: 0.0,
-      back_neck_depth_mm: 0.0,
+      // A front neckline deeper than the back's, as a pullover has (both 0 drew front and back as the same rectangle).
+      front_neck_depth_mm: 45.0,
+      back_neck_depth_mm: 15.0,
       body_rib_courses: 0,
       cuff_rib_courses: 0,
       cam_setting: 7.0,
