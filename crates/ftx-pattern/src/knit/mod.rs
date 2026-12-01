@@ -10,12 +10,14 @@ pub mod body_draft;
 pub mod compile;
 pub mod draft;
 pub mod garment;
+pub mod inspect;
 pub mod ir;
 pub mod lifted_procir;
 pub mod lifted_tangle;
 pub mod profile;
 pub mod receipts;
 pub mod shaping;
+pub mod texture;
 pub mod trousers;
 pub mod vm;
 
@@ -39,6 +41,16 @@ pub use garment::{
     AssemblySeam, GarmentEdge, GarmentEdgeKind, GarmentOpening, PulloverPiece, PulloverPieceRole,
     SEAMED_PULLOVER_SCHEMA, SeamJoinGroup, SeamedPulloverDraft, SeamedPulloverSpec,
     draft_seamed_pullover,
+};
+pub use inspect::{
+    DEFAULT_INSPECT_MACHINES, EstimatedMachineTime, GaugeDriftReport, KNIT_INSPECT_SCHEMA,
+    KnitDimensionsSummary, KnitInspectOptions, KnitInspectReport, MachineCompatibilityRow,
+    ShapingPhase, YarnBomEntry, YarnBomSummary, estimate_knitout_time, format_knit_inspection_text,
+    inspect_knit_doc,
+};
+pub use texture::{
+    StitchTexture, TextureFloatWarning, TextureOverlayReport, TextureOverlayResult, TextureZone,
+    apply_stitch_texture,
 };
 pub use trousers::{
     BodyTrousersDraft, BodyTrousersReport, BodyTrousersSpec, BranchedTrousersSpec,
