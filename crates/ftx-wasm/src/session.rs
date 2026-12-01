@@ -72,7 +72,20 @@ struct Header {
     /// `arm_L` and `arm_R`, one entry per sampled angle. Without them a drape can only start in the base pose.
     #[serde(default)]
     arm_frames: BTreeMap<String, Vec<ArmFrameDoc>>,
+    /// Further pose channels (a forward bend, a turn): each moves its own vertices, sampled at its own values,
+    /// with the arms at the base angle. Absent in a body baked before channels existed.
+    #[serde(default)]
+    channels: Vec<ChannelDoc>,
     arrays: BTreeMap<String, ArrayDoc>,
+}
+
+/// One pose channel in the header: its name (arrays `channel_<name>_<surface>_{indices,offsets}`), the values it
+/// was sampled at (increasing, in its own unit, e.g. degrees of forward bend) and its rest value among them.
+#[derive(Clone, Debug, Deserialize)]
+struct ChannelDoc {
+    name: String,
+    values: Vec<f64>,
+    base: f64,
 }
 
 /// One arm's displacement of a surface from the base pose: the vertices it moves, and where each is at
@@ -90,6 +103,8 @@ struct Surface {
     triangles: Vec<[usize; 3]>,
     left: Arm,
     right: Arm,
+    /// One displacement per pose channel, in the header's channel order (sampled at that channel's values).
+    extra: Vec<Arm>,
 }
 
 /// One arm at one sampled angle: its frame and its landmark heights (mm).
@@ -109,6 +124,8 @@ pub struct PosableBody {
     radius_h0: f64,
     collision: Surface,
     display: Surface,
+    /// Pose channels beyond the arms, in header order (empty for a body baked without them).
+    channels: Vec<Channel>,
 }
 
 /// The frames a drape starts from with each arm at a sampled angle: the base pose's, with each arm's own
@@ -263,12 +280,55 @@ fn surface(header: &Header, data: &[u8], stem: &str, samples: usize) -> Result<S
             "posable body: the {stem} surface is empty or its triangles are incomplete"
         ));
     }
+    let extra = header
+        .channels
+        .iter()
+        .map(|c| {
+            arm(
+                header,
+                data,
+                &format!("channel_{}_{stem}", c.name),
+                base.len(),
+                c.values.len(),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(Surface {
         triangles: corners.as_chunks::<3>().0.to_vec(),
         left: arm(header, data, &format!("left_{stem}"), base.len(), samples)?,
         right: arm(header, data, &format!("right_{stem}"), base.len(), samples)?,
+        extra,
         base,
     })
+}
+
+/// A pose channel as the body keeps it: name, sampled values (increasing) and the rest value.
+#[derive(Clone, Debug)]
+pub struct Channel {
+    /// The channel's name (lowercase), as in the header and the session summary.
+    pub name: String,
+    /// The values it was sampled at, increasing, in its own unit (degrees for a bend or a turn).
+    pub values: Vec<f64>,
+    /// Its rest value, one of `values`: the body as baked without this channel.
+    pub base: f64,
+}
+
+/// The sample index below `value` in increasing `values` and the fraction toward the next, `value` clamped to their
+/// range (a non-finite value reads as `fallback`).
+fn bracket_in(values: &[f64], value: f64, fallback: f64) -> (usize, f64) {
+    let (low, high) = (values[0], values[values.len() - 1]);
+    let value = if value.is_finite() {
+        value.clamp(low, high)
+    } else {
+        fallback
+    };
+    let upper = values
+        .iter()
+        .position(|&a| a >= value)
+        .unwrap_or(values.len() - 1)
+        .max(1);
+    let (a, b) = (values[upper - 1], values[upper]);
+    (upper - 1, (value - a) / (b - a))
 }
 
 impl PosableBody {
@@ -355,17 +415,86 @@ impl PosableBody {
             }
             arm_frames.insert(part.clone(), samples);
         }
+        let mut names = std::collections::BTreeSet::new();
+        for c in &header.channels {
+            let increasing = c.values.windows(2).all(|pair| pair[0] < pair[1]);
+            let simple = !c.name.is_empty()
+                && c.name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if !simple
+                || !names.insert(c.name.clone())
+                || c.values.len() < 2
+                || !increasing
+                || c.values.iter().any(|v| !v.is_finite())
+                || !c.values.contains(&c.base)
+            {
+                return Err(format!(
+                    "posable body: channel {:?} needs a unique lowercase name and increasing finite values including its base",
+                    c.name
+                ));
+            }
+        }
         Ok(Self {
             base_deg: header.base_arm_deg,
             radius_h0: header.radius_h0_mm,
             collision: surface(&header, data, "collision", angles.len())?,
             display: surface(&header, data, "display", angles.len())?,
+            channels: header
+                .channels
+                .iter()
+                .map(|c| Channel {
+                    name: c.name.clone(),
+                    values: c.values.clone(),
+                    base: c.base,
+                })
+                .collect(),
             angles,
             frames,
             landmarks: header.landmarks,
             arm_frames,
             radius,
         })
+    }
+
+    /// The pose channels beyond the arms (empty for a body baked without them).
+    #[must_use]
+    pub fn channels(&self) -> &[Channel] {
+        &self.channels
+    }
+
+    /// Each channel's rest value, in channel order.
+    #[must_use]
+    pub fn channel_bases(&self) -> Vec<f64> {
+        self.channels.iter().map(|c| c.base).collect()
+    }
+
+    /// `surface` with the arms at these angles and each channel at its value (clamped to its sampled range; a
+    /// missing value is the channel's base). A channel's displacement adds to the arms' (it was baked with the
+    /// arms at the base angle).
+    fn posed_pose(&self, surface: &Surface, left: f64, right: f64, extra: &[f64]) -> Vec<Vec3> {
+        let mut points = self.posed(surface, left, right);
+        for ((channel, moved), k) in self.channels.iter().zip(&surface.extra).zip(0..) {
+            let value = extra.get(k).copied().unwrap_or(channel.base);
+            let (sample, t) = bracket_in(&channel.values, value, channel.base);
+            let (from, to) = (&moved.offsets[sample], &moved.offsets[sample + 1]);
+            for (i, &vertex) in moved.indices.iter().enumerate() {
+                points[vertex] = points[vertex] + from[i] * (1.0 - t) + to[i] * t;
+            }
+        }
+        points
+    }
+
+    /// The collision surface at this pose (m).
+    #[must_use]
+    pub fn collision_at_pose(&self, left: f64, right: f64, extra: &[f64]) -> Vec<Vec3> {
+        self.posed_pose(&self.collision, left, right, extra)
+    }
+
+    /// The displayed surface at this pose (m).
+    #[must_use]
+    pub fn display_at_pose(&self, left: f64, right: f64, extra: &[f64]) -> Vec<Vec3> {
+        self.posed_pose(&self.display, left, right, extra)
     }
 
     /// The angles each arm was sampled at (degrees from vertical). A drape can start with either arm at
@@ -439,21 +568,44 @@ impl PosableBody {
         points
     }
 
-    // Angles vary linearly in time, but the baked surface is only linear between its samples.
-    // The union of both arms' sample crossings partitions the displayed path into the exact
-    // vertex chords the moving-body solver checks. Coalesce crossings within `KNOT_MERGE_FRACTION`
-    // of an endpoint or an earlier crossing: at most 1e-6 of a move (< 2e-4 deg, sub-micrometre
-    // on a limb) prevents 1-ULP symmetric two-arm discrepancies or near-knot endpoints from
-    // generating sub-nanosecond segments or f32-indistinguishable replay timestamps, without ever
-    // shortcutting a macroscopic sample excursion. Include the final endpoint exactly once.
+    // The arms-only path (tests).
+    #[cfg(test)]
     fn motion_fractions(&self, from: [f64; 2], to: [f64; 2]) -> Vec<f64> {
+        self.motion_fractions_pose(from, &[], to, &[])
+    }
+
+    // Angles (and channel values) vary linearly in time, but the baked surface is only linear between its
+    // samples. The union of both arms' and every channel's sample crossings partitions the displayed path
+    // into the exact vertex chords the moving-body solver checks (a channel with no value given is unchanged).
+    // Coalesce crossings within `KNOT_MERGE_FRACTION` of an endpoint or an earlier crossing: at most 1e-6 of
+    // a move (< 2e-4 deg, sub-micrometre on a limb) prevents 1-ULP symmetric two-arm discrepancies or
+    // near-knot endpoints from generating sub-nanosecond segments or f32-indistinguishable replay
+    // timestamps, without ever shortcutting a macroscopic sample excursion. Include the final endpoint
+    // exactly once.
+    fn motion_fractions_pose(
+        &self,
+        from: [f64; 2],
+        from_extra: &[f64],
+        to: [f64; 2],
+        to_extra: &[f64],
+    ) -> Vec<f64> {
         const KNOT_MERGE_FRACTION: f64 = 1e-6;
         let mut raw = Vec::new();
-        for (from, to) in from.into_iter().zip(to) {
+        let mut paths: Vec<(f64, f64, &[f64])> = from
+            .into_iter()
+            .zip(to)
+            .map(|(a, b)| (a, b, self.angles.as_slice()))
+            .collect();
+        for (k, channel) in self.channels.iter().enumerate() {
+            if let (Some(&a), Some(&b)) = (from_extra.get(k), to_extra.get(k)) {
+                paths.push((a, b, channel.values.as_slice()));
+            }
+        }
+        for (from, to, samples) in paths {
             if from == to {
                 continue;
             }
-            for &angle in &self.angles {
+            for &angle in samples {
                 if angle > from.min(to) && angle < from.max(to) {
                     raw.push((angle - from) / (to - from));
                 }
@@ -598,6 +750,8 @@ pub struct Session {
     body: PosableBody,
     scene: Scene,
     arms: [f64; 2],
+    /// Each pose channel's present value, in the body's channel order.
+    extra: Vec<f64>,
     replay: Vec<f32>,
     summary: Value,
     motion: MotionOptions,
@@ -784,8 +938,10 @@ impl Session {
             "arm_range_deg": [low, high],
             "arm_angles_deg": body.arm_angles(),
             "arms_deg": [left_deg, right_deg],
+            "channels": body.channels().iter().map(|c| json!({"name": c.name, "values": c.values, "base": c.base})).collect::<Vec<_>>(),
             "report": run.report,
         });
+        let extra = body.channel_bases();
         let replay = run
             .fold
             .frames
@@ -796,6 +952,7 @@ impl Session {
             body,
             scene: run.scene,
             arms: [left_deg, right_deg],
+            extra,
             replay,
             summary,
             motion: MotionOptions {
@@ -856,6 +1013,12 @@ impl Session {
         flat(&self.body.display_at(left_deg, right_deg)).collect()
     }
 
+    /// The displayed body at this pose, the channels in the body's order: vertex xyz (m).
+    #[must_use]
+    pub fn display_pose(&self, left_deg: f64, right_deg: f64, extra: &[f64]) -> Vec<f32> {
+        flat(&self.body.display_at_pose(left_deg, right_deg, extra)).collect()
+    }
+
     /// The displayed body's triangles.
     #[must_use]
     pub fn display_triangles(&self) -> Vec<u32> {
@@ -898,8 +1061,43 @@ impl Session {
         right_deg: f64,
         seconds: f64,
     ) -> Result<Vec<f32>, String> {
+        let extra = self.extra.clone();
+        self.advance_pose(left_deg, right_deg, &extra, seconds)
+    }
+
+    /// The pose channels' present values (the body's channel order; empty without channels).
+    #[must_use]
+    pub fn extra(&self) -> &[f64] {
+        &self.extra
+    }
+
+    /// As [`Session::advance`], with every pose channel moved to its value in `extra` too (in the body's channel
+    /// order, each clamped to its sampled range); crossing a channel's samples follows them in order as an
+    /// arm's are.
+    ///
+    /// # Errors
+    /// As [`Session::advance`]; a channel count other than the body's, or a non-finite channel value.
+    pub fn advance_pose(
+        &mut self,
+        left_deg: f64,
+        right_deg: f64,
+        extra: &[f64],
+        seconds: f64,
+    ) -> Result<Vec<f32>, String> {
         if !left_deg.is_finite() || !right_deg.is_finite() {
             return Err("arm angles must be finite".into());
+        }
+        if extra.len() != self.body.channels.len() || extra.iter().any(|v| !v.is_finite()) {
+            return Err(format!(
+                "a pose needs {} finite channel values ({})",
+                self.body.channels.len(),
+                self.body
+                    .channels
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
         if !seconds.is_finite() || seconds <= 0.0 || seconds > MAX_MOVE_S {
             return Err(format!(
@@ -908,10 +1106,19 @@ impl Session {
         }
         let (low, high) = self.body.arm_range();
         let (left, right) = (left_deg.clamp(low, high), right_deg.clamp(low, high));
-        let fractions = self.body.motion_fractions(self.arms, [left, right]);
+        let to_extra: Vec<f64> = self
+            .body
+            .channels
+            .iter()
+            .zip(extra)
+            .map(|(c, &v)| v.clamp(c.values[0], c.values[c.values.len() - 1]))
+            .collect();
+        let fractions =
+            self.body
+                .motion_fractions_pose(self.arms, &self.extra, [left, right], &to_extra);
         let report = if fractions.len() == 1 {
             // Retain the established arithmetic, tolerances and receipts within one sampled cell.
-            let target = self.body.collision_at(left, right);
+            let target = self.body.collision_at_pose(left, right, &to_extra);
             match self.carry_m {
                 Some(radius) => advance_body_carried(
                     &mut self.scene.solver,
@@ -924,11 +1131,13 @@ impl Session {
             }
             .map_err(|refusal| refusal.to_string())?
         } else {
-            let (solver, report) = self.advance_sampled([left, right], seconds, &fractions)?;
+            let (solver, report) =
+                self.advance_sampled([left, right], &to_extra, seconds, &fractions)?;
             self.scene.solver = solver;
             report
         };
         self.arms = [left, right];
+        self.extra = to_extra;
         let per_substep = |field: fn(&ftx_drape::SolveReport) -> usize| {
             report
                 .samples
@@ -969,6 +1178,7 @@ impl Session {
     fn advance_sampled(
         &self,
         to: [f64; 2],
+        to_extra: &[f64],
         seconds: f64,
         fractions: &[f64],
     ) -> Result<(ftx_drape::Solver, MotionReport), String> {
@@ -1030,7 +1240,16 @@ impl Session {
                     self.arms[side] + (to[side] - self.arms[side]) * fraction
                 })
             };
-            let target = self.body.collision_at(angles[0], angles[1]);
+            let extra: Vec<f64> = if fraction == 1.0 {
+                to_extra.to_vec()
+            } else {
+                self.extra
+                    .iter()
+                    .zip(to_extra)
+                    .map(|(&a, &b)| a + (b - a) * fraction)
+                    .collect()
+            };
+            let target = self.body.collision_at_pose(angles[0], angles[1], &extra);
             let options = MotionOptions {
                 max_trials: self.motion.max_trials - report.trials,
                 max_sample_vertices: self.motion.max_sample_vertices - used,
@@ -1275,7 +1494,7 @@ mod tests {
             let original = session.scene.solver.clone();
             let fractions = session.body.motion_fractions(session.arms, [45.0, 35.0]);
             let (expected, report) = session
-                .advance_sampled([45.0, 35.0], 0.25, &fractions)
+                .advance_sampled([45.0, 35.0], &[], 0.25, &fractions)
                 .unwrap();
             assert!(report.samples.iter().any(|sample| sample.time_s == 0.125));
             for sample in &report.samples {
@@ -1407,7 +1626,7 @@ mod tests {
         session.motion = original_options;
         let fractions = session.body.motion_fractions(session.arms, [45.0, 35.0]);
         let (expected, _) = session
-            .advance_sampled([45.0, 35.0], 0.25, &fractions)
+            .advance_sampled([45.0, 35.0], &[], 0.25, &fractions)
             .unwrap();
         session.advance(45.0, 35.0, 0.25).unwrap();
         assert_eq!(
@@ -1529,6 +1748,100 @@ mod tests {
             PosableBody::parse(&doc.to_string(), &data)
                 .unwrap_err()
                 .contains("one per sampled angle")
+        );
+    }
+
+    #[test]
+    fn a_pose_channel_moves_its_vertices_between_samples_and_a_move_carries_the_cloth_with_it() {
+        // `baked(0.0)` with a pose channel `push`, sampled at 0 (rest) and 10, that moves the whole cylinder 20 mm
+        // along +y: as a bend or turn moves the trunk with the arms at the base angle.
+        let (header, mut data) = baked(0.0);
+        let mut header: Value = serde_json::from_str(&header).unwrap();
+        let n = 2 * RING;
+        for stem in ["collision", "display"] {
+            let at = data.len();
+            for v in 0..n {
+                data.extend((v as u32).to_le_bytes());
+            }
+            header["arrays"][format!("channel_push_{stem}_indices")] =
+                json!({"dtype": "u32", "offset": at, "count": n});
+            let at = data.len();
+            for sample in 0..2 {
+                for _ in 0..n {
+                    for c in [0.0_f32, if sample == 1 { 0.02 } else { 0.0 }, 0.0] {
+                        data.extend(c.to_le_bytes());
+                    }
+                }
+            }
+            header["arrays"][format!("channel_push_{stem}_offsets")] =
+                json!({"dtype": "f32", "offset": at, "count": 6 * n});
+        }
+        header["channels"] = json!([{"name": "push", "values": [0.0, 10.0], "base": 0.0}]);
+        let body = PosableBody::parse(&header.to_string(), &data).unwrap();
+        assert_eq!(body.channel_bases(), vec![0.0]);
+        let rest = body.collision_at(35.0, 35.0);
+        // The rest value adds nothing: exactly the arm-only surface, at any arm pose.
+        assert_eq!(
+            body.collision_at_pose(45.0, 35.0, &[0.0]),
+            body.collision_at(45.0, 35.0)
+        );
+        for (value, shift) in [(5.0, 0.01), (10.0, 0.02), (25.0, 0.02)] {
+            for (a, b) in rest
+                .iter()
+                .zip(&body.collision_at_pose(35.0, 35.0, &[value]))
+            {
+                assert!(
+                    (b.y - a.y - shift).abs() < 1e-6 && (b.x - a.x).abs() < 1e-12,
+                    "{value}: {a:?} -> {b:?}"
+                );
+            }
+        }
+        // A bad channel is refused when the body is read.
+        let mut bad = header.clone();
+        bad["channels"] = json!([{"name": "push", "values": [10.0, 0.0], "base": 0.0}]);
+        assert!(PosableBody::parse(&bad.to_string(), &data).is_err());
+
+        let pattern: Value = serde_json::from_str(PATTERN).unwrap();
+        let settings = SessionSettings {
+            sew_steps: 24,
+            drape_steps: 0,
+            ..SessionSettings::default()
+        };
+        let mut session = Session::start(body, &pattern, &json!({}), settings, |_| {}).unwrap();
+        session.scene.solver.gravity = Vec3::ZERO;
+        assert_eq!(
+            session.summary()["channels"],
+            json!([{"name": "push", "values": [0.0, 10.0], "base": 0.0}])
+        );
+        assert_eq!(session.extra(), &[0.0]);
+        let before = session.cloth();
+        // Refused requests leave the session exactly where it was.
+        assert!(session.advance_pose(35.0, 35.0, &[], 0.1).is_err());
+        assert!(session.advance_pose(35.0, 35.0, &[f64::NAN], 0.1).is_err());
+        assert_eq!(session.cloth(), before);
+        session.advance_pose(35.0, 35.0, &[10.0], 0.25).unwrap();
+        assert_eq!(session.extra(), &[10.0]);
+        let count = before.len() / 3;
+        let mean_y = |cloth: &[f32]| {
+            cloth
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|p| f64::from(p[1]))
+                .sum::<f64>()
+                / count as f64
+        };
+        let pushed = mean_y(&session.cloth()) - mean_y(&before);
+        assert!(
+            pushed > 0.004,
+            "the channel's cylinder carried the band with it: {pushed} m"
+        );
+        // An arms-only move keeps the channel where it is.
+        session.advance(36.0, 35.0, 0.05).unwrap();
+        assert_eq!(session.extra(), &[10.0]);
+        assert_eq!(
+            session.display_pose(36.0, 35.0, &[10.0]).len(),
+            session.display(36.0, 35.0).len()
         );
     }
 

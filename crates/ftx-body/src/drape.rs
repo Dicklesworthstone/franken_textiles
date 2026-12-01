@@ -882,6 +882,134 @@ pub fn pose_deltas(
     Ok(deltas)
 }
 
+/// A trunk posture: a forward bend, a turn and a side bend, spread over the five spine bones (`spine05`, next to
+/// the pelvis, up to `spine01` under the neck). Degrees about the rest pose's world axes (z up, the wearer facing
+/// −y): `flexion_deg` tips the upper body forward (about +x), `twist_deg` turns it to the wearer's left (about +z),
+/// `lateral_deg` bends it to the wearer's left (about +y). The pelvis and legs stay put; the arms, neck and head
+/// ride on the spine. A modelling posture for draping, not a measured range of motion: the shares below put a
+/// bend mostly low in the back, a turn mostly high, a side bend evenly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TorsoPose {
+    /// Forward bend (degrees; negative leans back).
+    #[serde(default)]
+    pub flexion_deg: f64,
+    /// Turn to the wearer's left (degrees; negative turns right).
+    #[serde(default)]
+    pub twist_deg: f64,
+    /// Side bend to the wearer's left (degrees; negative bends right).
+    #[serde(default)]
+    pub lateral_deg: f64,
+}
+
+/// The spine bones a trunk posture rotates, pelvis upward.
+pub const SPINE_BONES: [&str; 5] = ["spine05", "spine04", "spine03", "spine02", "spine01"];
+const FLEXION_SHARES: [f64; 5] = [0.30, 0.25, 0.20, 0.15, 0.10];
+const TWIST_SHARES: [f64; 5] = [0.10, 0.15, 0.20, 0.25, 0.30];
+const LATERAL_SHARES: [f64; 5] = [0.20; 5];
+/// Largest magnitudes admitted for flexion, twist and side bend (degrees). Beyond them a standing body's surface
+/// folds into itself long before a garment can be judged on it; a request past them is refused, not clamped.
+pub const TORSO_LIMITS_DEG: [f64; 3] = [90.0, 60.0, 40.0];
+
+impl TorsoPose {
+    /// # Errors
+    /// [`RefusalCode::OutOfRange`] for a non-finite angle or one past [`TORSO_LIMITS_DEG`].
+    pub fn validate(&self) -> Result<(), Refusal> {
+        for ((name, value), limit) in [
+            ("flexion_deg", self.flexion_deg),
+            ("twist_deg", self.twist_deg),
+            ("lateral_deg", self.lateral_deg),
+        ]
+        .into_iter()
+        .zip(TORSO_LIMITS_DEG)
+        {
+            if !(value.is_finite() && value.abs() <= limit) {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!("torso {name} {value} must be finite and within ±{limit}°"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Quaternions [w, x, y, z]: a rotation of `angle` about a unit `axis`, and the Hamilton product (b first, then a).
+fn axis_quat(axis: Vec3, angle: f64) -> [f64; 4] {
+    let (s, c) = det::sin_cos(angle / 2.0);
+    [c, axis.x * s, axis.y * s, axis.z * s]
+}
+fn quat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+        a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+        a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+    ]
+}
+
+/// The spine bones' rotations for a trunk posture: on each bone its share of the side bend, then of the forward
+/// bend, then of the turn, combined into one rotation about a world axis. Neutral angles give no rotation.
+///
+/// # Errors
+/// As [`TorsoPose::validate`]; [`RefusalCode::InvalidDocument`] when the model lacks a spine bone.
+pub fn torso_rotations(
+    model: &AnnyModel,
+    torso: &TorsoPose,
+) -> Result<Vec<JointRotation>, Refusal> {
+    torso.validate()?;
+    let mut out = Vec::new();
+    for (i, label) in SPINE_BONES.into_iter().enumerate() {
+        let q = quat_mul(
+            axis_quat(
+                Vec3::new(0.0, 0.0, 1.0),
+                (torso.twist_deg * TWIST_SHARES[i]).to_radians(),
+            ),
+            quat_mul(
+                axis_quat(
+                    Vec3::new(1.0, 0.0, 0.0),
+                    (torso.flexion_deg * FLEXION_SHARES[i]).to_radians(),
+                ),
+                axis_quat(
+                    Vec3::new(0.0, 1.0, 0.0),
+                    (torso.lateral_deg * LATERAL_SHARES[i]).to_radians(),
+                ),
+            ),
+        );
+        let v = Vec3::new(q[1], q[2], q[3]);
+        let s = v.norm();
+        let b = bone(model, label)?;
+        if s == 0.0 {
+            continue;
+        }
+        out.push(JointRotation {
+            bone: b,
+            axis: v * (1.0 / s),
+            angle: 2.0 * det::atan2(s, q[0]),
+        });
+    }
+    Ok(out)
+}
+
+/// [`pose_deltas`] with a trunk posture on the spine bones, both ramped from rest by `t`. A neutral posture
+/// returns [`pose_deltas`] exactly.
+///
+/// # Errors
+/// As [`pose_deltas`] and [`torso_rotations`].
+pub fn pose_deltas_with_torso(
+    model: &AnnyModel,
+    rest: &RestBody,
+    pose: &Pose,
+    t: f64,
+    torso: &TorsoPose,
+) -> Result<Vec<Affine>, Refusal> {
+    let mut deltas = pose_deltas(model, rest, pose, t)?;
+    for j in torso_rotations(model, torso)? {
+        deltas[j.bone] = Affine::from_rotvec(local_joint_vector(rest, j, t), Vec3::ZERO);
+    }
+    Ok(deltas)
+}
+
 /// Body parameters with a nappy of size `s` added to `params`' local changes
 /// (`buttocks-volume-incr` += s, `hip-scale-depth-incr` += s/2).
 ///
@@ -3072,5 +3200,132 @@ mod tests {
         let extra_label_model = AnnyModel::from_data(extra_label).unwrap();
         let err = trimmed_skin(&extra_label_model, &rest.vertices, &["ghost_bone"]).unwrap_err();
         assert_eq!(err.code, RefusalCode::InvalidDocument);
+    }
+
+    /// The thumb rig's left chain (bones 1..=5 in a line, 6 and 7 below them) relabelled as the spine, with rest
+    /// frames turned off the world axes so a world-axis rotation is not a local-axis one.
+    fn spine_fixture() -> (AnnyModel, RestBody) {
+        let (model, mut rest) = thumb_fixture();
+        let mut data = model.data().clone();
+        for (index, label) in SPINE_BONES.into_iter().enumerate().map(|(i, l)| (i + 1, l)) {
+            data.header.labels.bones[index] = label.into();
+            rest.bone_frames[index].m = ftx_core::Mat3::rotation(
+                Vec3::new(0.0, 0.0, 1.0),
+                (13.0 * index as f64).to_radians(),
+            );
+            rest.bone_tails[index] = rest.bone_heads[index] + rest.bone_frames[index].m.col(1);
+        }
+        (AnnyModel::from_data(data).unwrap(), rest)
+    }
+
+    #[test]
+    fn a_torso_bend_turn_or_side_bend_rotates_the_spine_chain_about_its_world_axis() {
+        // Independently: rotate about `axis` through `pivot` by `degrees` (Rodrigues, std trig).
+        fn turn(point: Vec3, pivot: Vec3, axis: Vec3, degrees: f64) -> Vec3 {
+            let q = point - pivot;
+            let (s, c) = degrees.to_radians().sin_cos();
+            pivot + q * c + axis.cross(q) * s + axis * (axis.dot(q) * (1.0 - c))
+        }
+        let (model, rest) = spine_fixture();
+        let cases = [
+            (
+                TorsoPose {
+                    flexion_deg: 40.0,
+                    ..TorsoPose::default()
+                },
+                Vec3::new(1.0, 0.0, 0.0),
+                40.0,
+                FLEXION_SHARES,
+            ),
+            (
+                TorsoPose {
+                    twist_deg: -35.0,
+                    ..TorsoPose::default()
+                },
+                Vec3::new(0.0, 0.0, 1.0),
+                -35.0,
+                TWIST_SHARES,
+            ),
+            (
+                TorsoPose {
+                    lateral_deg: 25.0,
+                    ..TorsoPose::default()
+                },
+                Vec3::new(0.0, 1.0, 0.0),
+                25.0,
+                LATERAL_SHARES,
+            ),
+        ];
+        for (torso, axis, degrees, shares) in cases {
+            for ramp in [0.5, 1.0] {
+                let deltas =
+                    pose_deltas_with_torso(&model, &rest, &Pose::rest(), ramp, &torso).unwrap();
+                let posed = model.pose(&rest, &deltas).unwrap();
+                // The fixture's hierarchy (thumb_fixture): one vertex per bone, each moved by every spine bone on
+                // its path to the root, the nearest first.
+                let parents: [i32; 15] = [-1, 0, 1, 2, 3, 4, 5, 4, 0, 8, 9, 10, 11, 12, 11];
+                for (index, actual) in posed.vertices.iter().enumerate() {
+                    let mut expected = rest.vertices[index];
+                    let mut b = index as i32;
+                    while b >= 0 {
+                        let k = b as usize;
+                        if (1..=5).contains(&k) {
+                            expected = turn(
+                                expected,
+                                rest.bone_heads[k],
+                                axis,
+                                degrees * shares[k - 1] * ramp,
+                            );
+                        }
+                        b = parents[k];
+                    }
+                    expected -= rest.bone_heads[0];
+                    assert!(
+                        (*actual - expected).norm() < 1e-12,
+                        "{torso:?} ramp {ramp} vertex {index}: {actual:?} != {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_neutral_torso_changes_nothing_and_an_extreme_one_is_refused() {
+        let (model, rest) = spine_fixture();
+        let pose = Pose {
+            arm_abduction_deg: Some(60.0),
+            ..Pose::rest()
+        };
+        let plain = pose_deltas(&model, &rest, &pose, 1.0);
+        let neutral = pose_deltas_with_torso(&model, &rest, &pose, 1.0, &TorsoPose::default());
+        assert_eq!(format!("{plain:?}"), format!("{neutral:?}"));
+        for torso in [
+            TorsoPose {
+                flexion_deg: 91.0,
+                ..TorsoPose::default()
+            },
+            TorsoPose {
+                twist_deg: -61.0,
+                ..TorsoPose::default()
+            },
+            TorsoPose {
+                lateral_deg: f64::NAN,
+                ..TorsoPose::default()
+            },
+        ] {
+            assert_eq!(
+                torso_rotations(&model, &torso).unwrap_err().code,
+                RefusalCode::OutOfRange
+            );
+        }
+        let parsed: TorsoPose = serde_json::from_str(r#"{"flexion_deg": 30}"#).unwrap();
+        assert_eq!(
+            parsed,
+            TorsoPose {
+                flexion_deg: 30.0,
+                ..TorsoPose::default()
+            }
+        );
+        assert!(serde_json::from_str::<TorsoPose>(r#"{"bend": 30}"#).is_err());
     }
 }

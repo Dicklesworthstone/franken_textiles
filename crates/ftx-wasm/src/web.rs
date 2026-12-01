@@ -1110,6 +1110,30 @@ impl WebDrapeSession {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// As `advance`, with the body's further pose channels (the summary's `channels`, in that order: a
+    /// forward bend, a turn) moved to the values in `extra` too. A body baked without channels takes an
+    /// empty `extra`.
+    ///
+    /// # Errors
+    /// As `advance`; a channel count other than the body's or a non-finite channel value.
+    pub fn advance_pose(
+        &mut self,
+        left_deg: f64,
+        right_deg: f64,
+        extra: &[f64],
+        seconds: f64,
+    ) -> Result<Vec<f32>, JsError> {
+        self.inner
+            .advance_pose(left_deg, right_deg, extra, seconds)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// The displayed body at this pose, the channels in the summary's order.
+    #[must_use]
+    pub fn display_pose(&self, left_deg: f64, right_deg: f64, extra: &[f64]) -> Vec<f32> {
+        self.inner.display_pose(left_deg, right_deg, extra)
+    }
+
     /// The last accepted move's work as JSON: `trials` (rejected ones included), `substeps` and each
     /// substep's `newton_iterations`; `null` before the first move.
     #[must_use]

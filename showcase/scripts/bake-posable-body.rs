@@ -16,9 +16,9 @@
 //! measurements.
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Pose, Wearer,
-    clothing_skin_with_hands, fit_tape, nappy_occupancy, pose_deltas, skin_mesh, tape_targets,
-    trimmed_skin,
+    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Pose, TorsoPose,
+    Wearer, clothing_skin_with_hands, fit_tape, nappy_occupancy, pose_deltas_with_torso, skin_mesh,
+    tape_targets, trimmed_skin,
 };
 use ftx_core::Vec3;
 use serde_json::{Map, Value, json};
@@ -266,11 +266,49 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     };
     let upper = cut_mm.is_some();
-    if !(6..=7).contains(&args.len()) {
+    if !(6..=8).contains(&args.len()) {
         return Err(
-            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM]".into(),
+            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,...]".into(),
         );
     }
+    // Trunk channels (degrees, each must include 0): `bend` forward (flexion), `twist` to the wearer's left,
+    // `side` to the wearer's left (ftx_body::TorsoPose).
+    let channels: Vec<(String, Vec<f64>)> = match args.get(7) {
+        None => Vec::new(),
+        Some(spec) => spec
+            .strip_prefix("channels=")
+            .ok_or("the eighth argument is channels=NAME:V,V,.../NAME:V,...")?
+            .split('/')
+            .map(|part| -> Result<(String, Vec<f64>), Box<dyn Error>> {
+                let (name, values) = part.split_once(':').ok_or("a channel is NAME:V,V,...")?;
+                if !["bend", "twist", "side"].contains(&name) {
+                    return Err(format!("unknown channel {name}: bend, twist or side").into());
+                }
+                let mut values: Vec<f64> = values
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()?;
+                values.push(0.0);
+                values.sort_by(f64::total_cmp);
+                values.dedup();
+                Ok((name.to_string(), values))
+            })
+            .collect::<Result<_, _>>()?,
+    };
+    let torso_of = |name: &str, value: f64| match name {
+        "bend" => TorsoPose {
+            flexion_deg: value,
+            ..TorsoPose::default()
+        },
+        "twist" => TorsoPose {
+            twist_deg: value,
+            ..TorsoPose::default()
+        },
+        _ => TorsoPose {
+            lateral_deg: value,
+            ..TorsoPose::default()
+        },
+    };
     // Legs end at the top of the thigh: everything skinned to either upper leg and below is removed.
     let legs: &[&str] = if upper {
         &["upperleg01.R", "upperleg01.L"]
@@ -301,7 +339,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let occupancy = nappy_occupancy(&model, &fit.params, &measurements)?;
     let params = occupancy.as_ref().map_or(&fit.params, |o| &o.params);
     let rest = model.rest(params)?;
-    let posed_at = |left: f64, right: f64| -> Result<_, Box<dyn Error>> {
+    let posed_at_pose = |left: f64, right: f64, torso: &TorsoPose| -> Result<_, Box<dyn Error>> {
         let mut pose = Pose::drape();
         pose.arm_abduction_deg = Some(base);
         pose.arm_pose = Some(ArmPose {
@@ -309,7 +347,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             right_abduction_deg: right,
         });
         pose.validate()?;
-        let posed = model.pose(&rest, &pose_deltas(&model, &rest, &pose, 1.0)?)?;
+        let posed = model.pose(
+            &rest,
+            &pose_deltas_with_torso(&model, &rest, &pose, 1.0, torso)?,
+        )?;
         let (collision, display) = if upper {
             let mut roots = vec!["wrist.R", "wrist.L"];
             roots.extend(legs);
@@ -330,6 +371,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         Ok((posed, collision, display))
     };
+    let posed_at = |left: f64, right: f64| posed_at_pose(left, right, &TorsoPose::default());
 
     let (posed, collision_skin, display_skin) = posed_at(base, base)?;
     let frames = BodyFrames::new(&model, &posed)?;
@@ -520,6 +562,71 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
+    // Trunk channels, each on its own with the arms at the base angle, offsets from the base pose as an arm's are.
+    // Samples are taken outward from 0 on each side; the first whose collision surface crosses itself ends that
+    // side (it and anything beyond are left out and named), so a move never interpolates across a crossing.
+    let mut channel_docs = Vec::new();
+    for (name, values) in &channels {
+        let mut kept: Vec<(f64, Vec<Vec3>, Vec<Vec3>)> =
+            vec![(0.0, collision.clone(), display.clone())];
+        let mut refused_values = Vec::new();
+        let ascending: Vec<f64> = values.iter().copied().filter(|&v| v > 0.0).collect();
+        let descending: Vec<f64> = values.iter().rev().copied().filter(|&v| v < 0.0).collect();
+        for side in [ascending, descending] {
+            let mut stopped = false;
+            for v in side {
+                if stopped {
+                    refused_values.push(v);
+                    continue;
+                }
+                let (_, c, d) = posed_at_pose(base, base, &torso_of(name, v))?;
+                let (c, d) = surfaces(&c, &d);
+                if crossings(&c)?.is_some() {
+                    refused_values.push(v);
+                    stopped = true;
+                } else {
+                    kept.push((v, c, d));
+                }
+            }
+        }
+        kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if kept.len() < 2 {
+            return Err(format!("channel {name}: no sample besides rest has a collision surface that does not cross itself").into());
+        }
+        for (surface, base_points, which) in
+            [("collision", &collision, 0), ("display", &display, 1)]
+        {
+            let points_of = |k: &(f64, Vec<Vec3>, Vec<Vec3>)| {
+                if which == 0 { k.1.clone() } else { k.2.clone() }
+            };
+            let samples: Vec<Vec<Vec3>> = kept.iter().map(points_of).collect();
+            let moved: Vec<usize> = (0..base_points.len())
+                .filter(|&v| {
+                    samples
+                        .iter()
+                        .any(|s| (s[v] - base_points[v]).norm() > 1e-9)
+                })
+                .collect();
+            blob.indices(
+                &format!("channel_{name}_{surface}_indices"),
+                moved.iter().copied(),
+            );
+            blob.floats(
+                &format!("channel_{name}_{surface}_offsets"),
+                samples.iter().flat_map(|s| {
+                    let moved = &moved;
+                    moved.iter().flat_map(move |&v| {
+                        let d = s[v] - base_points[v];
+                        [d.x, d.y, d.z]
+                    })
+                }),
+            );
+        }
+        refused_values.sort_by(f64::total_cmp);
+        channel_docs.push(json!({"name": name, "values": kept.iter().map(|k| k.0).collect::<Vec<_>>(), "base": 0.0,
+            "refused": refused_values, "unit": "deg"}));
+    }
+
     let header = json!({
         "schema": "ftx-posable-body/1",
         "note": "A synthetic body baked for the browser's posing session: frames in mm, surfaces in metres (z up, facing -y), single precision.",
@@ -540,6 +647,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "display_vertices": display.len(), "display_triangles": display_triangles.len(),
         },
         "fit": {"iterations": fit.iterations, "mass_kg": fit.mass_kg},
+        "channels": channel_docs,
         "arrays": blob.directory,
     });
     fs::write(out.join("posable.json"), serde_json::to_vec(&header)?)?;
