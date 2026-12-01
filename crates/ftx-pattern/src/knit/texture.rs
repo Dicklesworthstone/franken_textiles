@@ -64,8 +64,10 @@ pub enum StitchTexture {
     /// 2-course x 1-wale double moss (Irish moss) stitch.
     DoubleMoss,
     /// 1x1 vertical rib (`Knit`, `Purl`).
+    #[serde(rename = "rib_1x1", alias = "rib1x1")]
     Rib1x1,
     /// 2x2 vertical rib (`Knit`, `Knit`, `Purl`, `Purl`).
+    #[serde(rename = "rib_2x2", alias = "rib2x2")]
     Rib2x2,
     /// Alternating rectangular knit/purl blocks (`block_wales >= 1`, `block_courses >= 1`).
     Basketweave {
@@ -1957,5 +1959,33 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
         assert!(err.message.contains("opposite edge"));
+    }
+
+    #[test]
+    fn stitch_texture_serde_uses_canonical_rib_names_and_accepts_legacy_aliases() {
+        assert_eq!(
+            serde_json::to_string(&StitchTexture::Rib1x1).unwrap(),
+            r#"{"kind":"rib_1x1"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&StitchTexture::Rib2x2).unwrap(),
+            r#"{"kind":"rib_2x2"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<StitchTexture>(r#"{"kind":"rib_1x1"}"#).unwrap(),
+            StitchTexture::Rib1x1
+        );
+        assert_eq!(
+            serde_json::from_str::<StitchTexture>(r#"{"kind":"rib_2x2"}"#).unwrap(),
+            StitchTexture::Rib2x2
+        );
+        assert_eq!(
+            serde_json::from_str::<StitchTexture>(r#"{"kind":"rib1x1"}"#).unwrap(),
+            StitchTexture::Rib1x1
+        );
+        assert_eq!(
+            serde_json::from_str::<StitchTexture>(r#"{"kind":"rib2x2"}"#).unwrap(),
+            StitchTexture::Rib2x2
+        );
     }
 }

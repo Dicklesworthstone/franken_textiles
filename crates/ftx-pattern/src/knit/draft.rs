@@ -25,8 +25,10 @@ const MAX_DRAFT_COURSES: u32 = 5_000;
 pub enum RibKind {
     /// Classic 1x1 rib alternating front and back beds every wale (default).
     #[default]
+    #[serde(rename = "rib_1x1", alias = "rib1x1")]
     Rib1x1,
     /// 2x2 rib alternating 2-wale front/back blocks.
+    #[serde(rename = "rib_2x2", alias = "rib2x2")]
     Rib2x2,
     /// Garter border alternating knit and purl rows every course.
     Garter,
@@ -3539,5 +3541,38 @@ mod tests {
                 RefusalCode::MaterialProcessHazard
             );
         }
+    }
+
+    #[test]
+    fn rib_kind_serde_uses_canonical_underscored_names_and_accepts_legacy_aliases() {
+        assert_eq!(
+            serde_json::to_string(&RibKind::Rib1x1).unwrap(),
+            "\"rib_1x1\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RibKind::Rib2x2).unwrap(),
+            "\"rib_2x2\""
+        );
+        assert_eq!(
+            serde_json::to_string(&RibKind::Garter).unwrap(),
+            "\"garter\""
+        );
+        assert_eq!(serde_json::to_string(&RibKind::Seed).unwrap(), "\"seed\"");
+        assert_eq!(
+            serde_json::from_str::<RibKind>("\"rib_1x1\"").unwrap(),
+            RibKind::Rib1x1
+        );
+        assert_eq!(
+            serde_json::from_str::<RibKind>("\"rib_2x2\"").unwrap(),
+            RibKind::Rib2x2
+        );
+        assert_eq!(
+            serde_json::from_str::<RibKind>("\"rib1x1\"").unwrap(),
+            RibKind::Rib1x1
+        );
+        assert_eq!(
+            serde_json::from_str::<RibKind>("\"rib2x2\"").unwrap(),
+            RibKind::Rib2x2
+        );
     }
 }
