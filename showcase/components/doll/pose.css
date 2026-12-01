@@ -38,6 +38,29 @@
 .pose-slider b{font:500 13px var(--mono)}
 .pose-slider input{width:100%;accent-color:var(--rust)}
 .pose-note{margin:0 0 14px;font-size:12.5px;line-height:1.45;color:#6b6457}
+.pose-panel .pose-h2{margin-top:22px}
+.pose-materials{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}
+.pose-materials button{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto;column-gap:8px;align-items:center;
+  min-height:44px;padding:6px 10px;border:1px solid #cfc8b8;border-radius:6px;background:#fffdf8;color:var(--ink);text-align:left;cursor:pointer}
+.pose-materials button b{font:600 13px/1.2 var(--sans)}
+.pose-materials button small{grid-column:2;font:500 11px var(--mono);color:#6b6457}
+.pose-materials button:hover:not(:disabled){border-color:var(--ink)}
+.pose-materials button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:#f3efe3}
+.pose-materials button[aria-pressed=true] small{color:#cfc8b8}
+.pose-materials button:disabled{opacity:.45;cursor:default}
+.pose-materials button:focus-visible{outline:2px solid #2a5d8a;outline-offset:2px}
+.pose-swatch{grid-row:1/3;width:18px;height:18px;border-radius:50%;border:2px solid}
+.pose-material-says{min-height:3.2em}
+.pose-sources{max-width:none}
+.pose-table{width:100%;border-collapse:collapse;font-size:12.5px;line-height:1.4}
+.pose-table th,.pose-table td{padding:6px 10px 6px 0;border-bottom:1px solid #e2dbcc;text-align:left;vertical-align:top;font-weight:400}
+.pose-table thead th{font-weight:600;color:#3f4b50}
+.pose-table tbody th{font-weight:600}
+.pose-mono{font-family:var(--mono);white-space:nowrap}
+.pose-ev{margin-left:4px;font:500 10.5px var(--mono);letter-spacing:.04em;text-transform:uppercase}
+.pose-ev-measured{color:#3f6b3a}.pose-ev-derived{color:#5a5f2a}.pose-ev-estimate{color:#87402f}
+@media (max-width:700px){.pose-table thead{display:none}.pose-table tr{display:grid;grid-template-columns:1fr}.pose-table th,.pose-table td{border:0;padding:2px 0}
+  .pose-table tbody tr{border-bottom:1px solid #e2dbcc;padding:6px 0}.pose-mono{white-space:normal}}
 .pose-settle{width:100%}
 .pose-refused{margin:12px 0 0;padding:10px 12px;border-radius:6px;background:#f8ece6;border:1px solid #e1c3b6;font-size:13.5px;line-height:1.45}
 .pose-refused small{display:block;margin-top:4px;font:500 11px/1.4 var(--mono);color:#6b4a3c;word-break:break-word}
