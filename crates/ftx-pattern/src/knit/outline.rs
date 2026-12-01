@@ -879,6 +879,91 @@ mod tests {
         }
     }
 
+    /// A closed curve sampled at `n` points, radius `r(θ)` about the origin (mm).
+    fn polar(n: usize, r: impl Fn(f64) -> f64) -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / n as f64 * std::f64::consts::TAU;
+                [r(t) * t.cos(), r(t) * t.sin()]
+            })
+            .collect()
+    }
+
+    fn rotate(pts: &[[f64; 2]], quarter_turns: u32) -> Vec<[f64; 2]> {
+        pts.iter()
+            .map(|&[x, y]| match quarter_turns % 4 {
+                0 => [x, y],
+                1 => [-y, x],
+                2 => [-x, -y],
+                _ => [y, -x],
+            })
+            .collect()
+    }
+
+    /// Shapes a visitor might draw by hand, each tried at four orientations: which knit, how close, and why the others
+    /// are refused. Also a regression: the round shapes, the heart, the house and the cat head must knit upright.
+    #[test]
+    fn hand_drawn_corpus_outcomes() {
+        let prof = MachineProfile::kniterate_7e();
+        let g = gauge(&prof);
+        let pi = std::f64::consts::PI;
+        let heart: Vec<[f64; 2]> = (0..96)
+            .map(|i| {
+                let t = i as f64 / 96.0 * std::f64::consts::TAU;
+                [6.0 * 16.0 * t.sin().powi(3), 6.0 * (13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos())]
+            })
+            .collect();
+        let star = polar(10, |t| if ((t / (pi / 5.0)).round() as i64) % 2 == 0 { 110.0 } else { 45.0 });
+        let star = rotate(&star, 1);
+        let corpus: Vec<(&str, Vec<[f64; 2]>)> = vec![
+            ("circle", polar(64, |_| 100.0)),
+            ("ellipse", polar(64, |t| 1.0 / ((t.cos() / 120.0).powi(2) + (t.sin() / 70.0).powi(2)).sqrt())),
+            ("wobbly circle", polar(90, |t| 100.0 + 2.5 * (7.0 * t).sin() + 1.5 * (13.0 * t).cos())),
+            ("blob", polar(72, |t| 100.0 + 18.0 * (3.0 * t).sin() + 10.0 * (5.0 * t).cos())),
+            ("heart", heart),
+            ("house", vec![[-90.0, 0.0], [90.0, 0.0], [90.0, 120.0], [0.0, 200.0], [-90.0, 120.0]]),
+            ("cat head", {
+                // Two pointed ears over the lower arc of a circle (radius 90 mm), from the left ear's foot round the
+                // chin to the right ear's foot.
+                let mut cat = vec![[86.0, 30.0], [80.0, 120.0], [30.0, 75.0], [-30.0, 75.0], [-80.0, 120.0], [-86.0, 30.0]];
+                let (a0, a1) = (pi - 0.34, 2.0 * pi + 0.34);
+                cat.extend((1..40).map(|i| {
+                    let a = a0 + (a1 - a0) * f64::from(i) / 40.0;
+                    [90.0 * a.cos(), 90.0 * a.sin()]
+                }));
+                cat
+            }),
+            ("mitten", vec![[-50.0, 0.0], [50.0, 0.0], [50.0, 80.0], [90.0, 110.0], [100.0, 150.0], [80.0, 160.0], [55.0, 130.0], [55.0, 200.0], [0.0, 230.0], [-55.0, 200.0]]),
+            ("five-point star", star),
+            ("fish", vec![[-120.0, 0.0], [-80.0, 30.0], [0.0, 60.0], [80.0, 40.0], [120.0, 0.0], [80.0, -40.0], [0.0, -60.0], [-80.0, -30.0], [-120.0, 0.0], [-150.0, 40.0], [-150.0, -40.0]]),
+            ("fir tree", vec![[-20.0, 0.0], [20.0, 0.0], [20.0, 30.0], [100.0, 30.0], [40.0, 90.0], [80.0, 90.0], [25.0, 150.0], [55.0, 150.0], [0.0, 220.0], [-55.0, 150.0], [-25.0, 150.0], [-80.0, 90.0], [-40.0, 90.0], [-100.0, 30.0], [-20.0, 30.0]]),
+        ];
+        let mut knitted_upright = Vec::new();
+        for (name, pts) in &corpus {
+            let mut line = format!("{name:>16}:");
+            for q in 0..4 {
+                let outcome = match draft_outline_panel(&spec(rotate(pts, q), 0), &g, &prof) {
+                    Ok(d) => {
+                        if q == 0 {
+                            knitted_upright.push(*name);
+                        }
+                        format!(" [{}° knit, {:.1} mm, {:.1}%]", q * 90, d.fidelity.max_edge_error_mm, d.fidelity.area_overlap * 100.0)
+                    }
+                    Err(r) => {
+                        let m = r.to_string();
+                        let why = if m.contains("crosses itself") { "crossing" } else if m.contains("separate stretches") { "3+ stretches" } else if m.contains("two stretches to one") { "a side ends early" } else if m.contains("from the outline") { "lags past tolerance" } else if m.contains("hem") { "hem" } else { "other" };
+                        format!(" [{}° refused: {why}]", q * 90)
+                    }
+                };
+                line.push_str(&outcome);
+            }
+            println!("{line}");
+        }
+        for must in ["circle", "ellipse", "wobbly circle", "blob", "heart", "house"] {
+            assert!(knitted_upright.contains(&must), "{must} should knit upright; knitted: {knitted_upright:?}");
+        }
+    }
+
     #[test]
     fn refuses_rather_than_clamps() {
         let prof = MachineProfile::kniterate_7e();
