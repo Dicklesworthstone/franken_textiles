@@ -1134,10 +1134,8 @@ pub fn compile_knit_doc(
     let mut last_pass_dir = None;
     let mut previous_layout: Option<bool> = None;
     let source_nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
-    let mut last_infant_pass: BTreeMap<
-        Vec<CarrierId>,
-        (&StitchNode, CourseDir, BTreeSet<(Needle, u32)>),
-    > = BTreeMap::new();
+    type InfantPass<'a> = (&'a StitchNode, CourseDir, BTreeSet<(Needle, u32)>);
+    let mut last_infant_pass: BTreeMap<Vec<CarrierId>, InfantPass<'_>> = BTreeMap::new();
     let mut last_formed_id: BTreeMap<Needle, u32> = BTreeMap::new();
     let mut retained_final_slip_parents: BTreeSet<u32> = BTreeSet::new();
     for (&course_idx, nodes) in &by_course {

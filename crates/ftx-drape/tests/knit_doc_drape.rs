@@ -812,8 +812,8 @@ fn measured_beanie_uses_posed_head_crown_without_a_virtual_seam_or_attachment() 
     .unwrap()
     .doc;
     let mut options = preparation(flat_material(false));
-    options.drape_opts.sew_steps = 2;
-    options.drape_opts.drape_steps = 2;
+    options.drape_opts.sew_steps = 3;
+    options.drape_opts.drape_steps = 3;
     let mut local_initial: Option<Vec<Vec3>> = None;
     for frame in [
         PartFrame {
@@ -878,7 +878,7 @@ fn measured_beanie_uses_posed_head_crown_without_a_virtual_seam_or_attachment() 
             result.surface.pattern_sha256,
             doc.canonical_sha256().unwrap()
         );
-        assert_eq!(result.steps_run, 4);
+        assert_eq!(result.steps_run, 6);
         assert_eq!(result.solver.free_dofs(), 3 * doc.stitches.len());
         let report = &result.material_report["placement"];
         assert_eq!(report["part"], "head");
