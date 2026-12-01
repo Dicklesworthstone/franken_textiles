@@ -4351,7 +4351,10 @@ mod tests {
         let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
         assert_eq!(bundle.vm_report.max_loops_on_hook, 2);
         let hooks = replay_parentage(&doc, &bundle.program, &[0, 1, 3]);
-        assert_eq!(hooks.values().flatten().copied().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(
+            hooks.values().flatten().copied().collect::<Vec<_>>(),
+            vec![3]
+        );
     }
 
     #[test]

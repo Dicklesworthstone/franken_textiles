@@ -31,6 +31,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     'wasm_interface_stamp',
     'knit_swatch_json',
     'knit_panel_preview_json',
+    'knit_inspect_json',
     'knit_export_json',
     'knit_shape_json',
     'knit_body_json',
@@ -159,6 +160,54 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(kniterateSwatch.kcode_verification.takedown.physical_takedown_calibrated, false);
   assert(kniterateSwatch.chart_svg.includes('<svg'));
   assert.equal(typeof kniterateSwatch.pattern_json, 'string');
+
+  // Inspect the original saved source through both the worker and compiled binding.
+  const inspectSource = kniterateSwatch.pattern_json;
+  const inspectDoc = JSON.parse(inspectSource);
+  const inspectPayload = {
+    pattern_json: inspectSource,
+    options: {
+      machines: ['kniterate-7e', 'hand-knit'],
+      skein_length_m: 100,
+      waste_factor_pct: 10,
+      actual_gauge: {
+        ...inspectDoc.gauge,
+        wales_per_100mm: inspectDoc.gauge.wales_per_100mm * 1.25,
+        courses_per_100mm: inspectDoc.gauge.courses_per_100mm * 0.8,
+        relaxed_after_wash: true,
+      },
+    },
+  };
+  const inspection = await sendOk({type: 'inspect', payload: inspectPayload});
+  const directInspection = JSON.parse(ftx.knit_inspect_json(JSON.stringify(inspectPayload)));
+  assert.equal(directInspection.ok, true);
+  assert.deepEqual(inspection, directInspection.result);
+  assert.equal(inspection.report.schema, 'ftx-knit-inspect/1');
+  assert.equal(inspection.report.pattern_sha256, kniterateSwatch.pattern_sha256);
+  assert.equal(inspectPayload.pattern_json, inspectSource);
+  assert.equal(kniterateSwatch.pattern_json, inspectSource);
+  assert.equal(inspection.report.machine_compatibility.length, 2);
+  assert.equal(inspection.report.machine_compatibility[0].hardware_compatible, true);
+  assert.equal(inspection.report.machine_compatibility[0].estimated_time.software_estimate_only, true);
+  assert.equal(inspection.report.machine_compatibility[1].hardware_compatible, false);
+  assert.equal(inspection.report.machine_compatibility[1].estimated_time, undefined);
+  assert(Math.abs(inspection.report.gauge_drift.width_delta_pct + 20) < 1e-9);
+  assert(Math.abs(inspection.report.gauge_drift.height_delta_pct - 25) < 1e-9);
+  assert.equal(inspection.report.yarn_bom.total_weight_g, undefined, 'Unknown yarn tex must not produce a mass estimate');
+  assert.equal(typeof inspection.text, 'string');
+  for (const flag of ['hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+    assert.equal(inspection[flag], false, `inspect.${flag}`);
+    assert.equal(inspection.report[flag], false, `inspect.report.${flag}`);
+  }
+  for (const [payload, expected] of [
+    [{pattern_json: '{broken'}, 'invalid_document'],
+    [{pattern_json: inspectSource, qualification_json: '{broken'}, 'invalid_document'],
+    [{pattern_json: inspectSource, options: {machines: ['unknown-machine']}}, 'invalid_document'],
+    [{pattern_json: inspectSource, options: {skein_length_m: 0}}, 'out_of_range'],
+  ]) {
+    const refused = await sendRefusal({type: 'inspect', payload});
+    assert.equal(refused.code, expected);
+  }
 
   // 2. Swatch (Brother KH-930 AYAB) -> PNG + manual checklist + instructions + schedule.
   const ayabSwatch = await sendOk({
@@ -1182,9 +1231,9 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(mismatchedMatPreflightRefusal.code, 'verification_mismatch');
 
   console.log(
-    `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, 12/12 exports verified live via web/knit-worker.js, ` +
+    `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
-    `23 live workflows + 35 fail-closed refusals + ZIP SHA-256 manifests passed)`
+    `live workflows including saved-pattern inspection, structured refusals and ZIP SHA-256 manifests passed)`
   );
 })().catch((err) => {
   console.error(err);

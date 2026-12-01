@@ -2,6 +2,7 @@
 //! - `ftx knit swatch` — hard-capped `CalibrationSwatchOnly` kit (`.k`, AYAB, CYC SVG/PDF, cert, template)
 //! - `ftx knit draft` — measured flat panel or shaped torso tube with child-safety gates
 //! - `ftx knit verify` — 7-check V-bed VM & child-safety verifier for any `ftx-knit/1` document
+//! - `ftx knit inspect` — gauge dimensions, complete yarn estimates and machine admission
 //! - `ftx knit export` — recompile and export a saved document with its current qualification
 //! - `ftx knit pullover` — four-piece garment with checked manual seam assembly
 //! - `ftx knit shape` — source-bound annular shell to verified knit program
@@ -48,11 +49,12 @@ use ftx_pattern::dye::{
 };
 use ftx_pattern::knit::{
     AutoKnitConfig, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps,
-    DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitSafetyContext, KnitSwatchQualification,
-    MachineBackendKind, MachineProfile, ParametricPanelSpec, RaglanPulloverSpec,
-    SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings, compile_knit_doc,
-    draft_autoknit_from_shell, draft_branched_raglan_pullover, draft_connected_neckline_panel,
-    draft_seamed_pullover, draft_seamless_raglan_tube, draft_short_row_neckline_panel,
+    DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions, KnitSafetyContext,
+    KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec,
+    RaglanPulloverSpec, SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings,
+    compile_knit_doc, draft_autoknit_from_shell, draft_branched_raglan_pullover,
+    draft_connected_neckline_panel, draft_seamed_pullover, draft_seamless_raglan_tube,
+    draft_short_row_neckline_panel, format_knit_inspection_text, inspect_knit_doc,
 };
 use ftx_pattern::{
     material_catalog::{
@@ -193,7 +195,7 @@ fn no_extra_positional(args: &Args, expected: usize, usage: &str) -> Result<(), 
     Ok(())
 }
 
-/// Dispatches `ftx knit <swatch|draft|measured|pullover|shape|verify|export|shell|poincloux|import-rve> ...`.
+/// Dispatches the native knitting workflows and read-only pattern inspection.
 pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
     match args.positional.get(1).map(String::as_str) {
         Some("swatch") => cmd_knit_swatch(args),
@@ -205,12 +207,13 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
         Some("shape") => cmd_knit_shape(args),
         Some("verify") => cmd_knit_verify(args),
+        Some("inspect") => cmd_knit_inspect(args),
         Some("export") => cmd_knit_export(args),
         Some("shell") => crate::knit_shell::cmd_knit_shell(args),
         Some("poincloux") => cmd_knit_poincloux(args),
         Some("import-rve") => cmd_knit_import_rve(args),
         _ => Err(bad_input(
-            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|export|shell|poincloux|import-rve`",
+            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|inspect|export|shell|poincloux|import-rve`",
         )),
     }
 }
@@ -1496,6 +1499,54 @@ fn read_optional_knit_json<T: serde::de::DeserializeOwned>(
                 .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))
         })
         .transpose()
+}
+
+fn cmd_knit_inspect(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    known_options(
+        args,
+        "knit inspect",
+        &[
+            "actual-gauge",
+            "skein-length-m",
+            "skein-weight-g",
+            "waste-pct",
+            "machines",
+            "qual",
+            "material-sha256",
+        ],
+    )?;
+    no_extra_positional(
+        args,
+        3,
+        "ftx knit inspect PATTERN.knit.json [--actual-gauge GAUGE.json] [--skein-length-m M | --skein-weight-g G] [--waste-pct PCT] [--machines ID,ID] [--qual SWATCH.json --material-sha256 SHA256] [--json]",
+    )?;
+    let doc: KnitDoc = serde_json::from_str(&read_utf8(
+        Path::new(&args.positional[2]),
+        "knit pattern document",
+    )?)
+    .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let numeric = |key: &str| {
+        args.options
+            .get(key)
+            .map(|_| opt_f64(args, key, 0.0))
+            .transpose()
+    };
+    let options = KnitInspectOptions {
+        actual_gauge: read_optional_knit_json(args, "actual-gauge", "actual swatch gauge")?,
+        skein_length_m: numeric("skein-length-m")?,
+        skein_weight_g: numeric("skein-weight-g")?,
+        waste_factor_pct: numeric("waste-pct")?,
+        machines: args.options.get("machines").map_or_else(Vec::new, |value| {
+            value.split(',').map(|id| id.trim().to_owned()).collect()
+        }),
+        qualification: read_knit_qualification(args)?,
+        material_sha256: expected_knit_material(args)?.map(str::to_owned),
+    };
+    let report = inspect_knit_doc(&doc, &options)?;
+    let text = format_knit_inspection_text(&report);
+    let result = serde_json::to_value(report)
+        .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    Ok((result, 0, text))
 }
 
 fn cmd_knit_verify(args: &Args) -> Result<(Value, i32, String), Refusal> {

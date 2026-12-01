@@ -212,6 +212,7 @@ const USAGE: &str = "usage:
       pullover: [--sleeve-cuff-mm N --upper-arm-mm N --sleeve-length-mm N --cuff-rib N] [--rib-courses N --collar-rib N]
   ftx knit shape --age-class infant|child|adult --out NEW_DIR (--measurements M | --body-fit REPORT | --shell SHELL.json | --input ANATOMY.json) [--model PATH] [--region torso|left_sleeve|right_sleeve|full_upper_body|tube] [--ease EASE.json] [--allow-negative-ease] [--machine ID] [--qual SWATCH.json --material-sha256 SHA256] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit verify PATTERN.knit.json [--machine ID] [--age-class infant|child|adult|swatch] [--strict-knitout] [--qual SWATCH.json --material-sha256 SHA256] [--json]
+  ftx knit inspect PATTERN.knit.json [--actual-gauge GAUGE.json] [--skein-length-m M] [--skein-weight-g G] [--waste-pct PCT] [--machines ID,ID] [--qual SWATCH.json --material-sha256 SHA256] [--json]
   ftx knit export PATTERN.knit.json --out DIR [--target knitout|kniterate|ayab|hand-pdf|shima-handoff|stoll-handoff] [--machine ID] [--allow-proprietary-binary] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit pullover SPEC.json --gauge GAUGE.json --out DIR [--machine hand-knit|ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipts RECEIPTS.json] [--json]
   ftx knit shell --input SOURCE.json --out NEW_DIR [--json]

@@ -112,6 +112,9 @@ pub struct KnitInspectRequest {
     /// Optional actual-swatch gauge, skein sizing, waste factor, and target machine subset.
     #[serde(default)]
     pub options: KnitInspectOptions,
+    /// Original qualification text, parsed in Rust to preserve its exact numeric values.
+    /// Must not be supplied together with `options.qualification`.
+    pub qualification_json: Option<String>,
 }
 
 /// A saved pattern and optional measured evidence for [`knit_export_json`].
@@ -523,8 +526,20 @@ pub fn knit_inspect_json(request_json: &str) -> Result<String, Refusal> {
             "knit inspect request exceeds 4 MiB budget",
         ));
     }
-    let req: KnitInspectRequest = serde_json::from_str(request_json)
+    let mut req: KnitInspectRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    if let Some(raw) = req.qualification_json {
+        if req.options.qualification.is_some() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "supply qualification_json or options.qualification, not both",
+            ));
+        }
+        req.options.qualification = Some(
+            serde_json::from_str(&raw)
+                .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
+        );
+    }
     let doc: KnitDoc = serde_json::from_str(&req.pattern_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let report = inspect_knit_doc(&doc, &req.options)?;
@@ -1677,6 +1692,173 @@ pub fn web_dye_optimize_json(request_json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_inspection_preserves_raw_qualification_and_source_bindings() {
+        let profile = MachineProfile::kniterate_7e();
+        let material = "synthetic-inspection-material";
+        let kit = export_calibration_swatch_kit(&profile, "synthetic-yarn", material, 8, 4, &[7.0])
+            .unwrap();
+        let mut doc = kit.doc;
+        let mut qualification = kit.qualification_template;
+        doc.wearer_age_class = WearerAgeClass::Adult;
+        doc.gauge.relaxed_after_wash = true;
+        doc.gauge.wales_per_100mm = 23.5;
+        doc.gauge.courses_per_100mm = 31.5;
+        doc.gauge.thickness_mm = Some(1.25);
+        qualification.yarn_lot_id = "synthetic-inspection-lot".into();
+        qualification.was_washed_and_blocked = true;
+        qualification.wales_per_100mm = doc.gauge.wales_per_100mm;
+        qualification.courses_per_100mm = doc.gauge.courses_per_100mm;
+        qualification.thickness_mm = 1.25;
+        qualification.cam_stitch_setting = 7.0;
+        qualification.source.reference = "test:synthetic-inspection".into();
+        qualification.evidence = ftx_pattern::materials::Evidence::Estimate;
+        qualification.allow_estimates = true;
+        doc.metadata
+            .insert("material_sha256".into(), material.into());
+        doc.metadata
+            .insert("yarn_lot_id".into(), qualification.yarn_lot_id.clone());
+        doc.metadata.insert(
+            "qualification_sha256".into(),
+            qualification.canonical_sha256().unwrap(),
+        );
+        let source = format!("\n{}\n", serde_json::to_string_pretty(&doc).unwrap());
+        let qualification_json = format!(
+            "\n{}\n",
+            serde_json::to_string_pretty(&qualification).unwrap(),
+        );
+        let options = KnitInspectOptions {
+            machines: vec![profile.id.clone(), "generic-vbed-12e".into()],
+            qualification: Some(qualification.clone()),
+            material_sha256: Some(material.into()),
+            ..KnitInspectOptions::default()
+        };
+        let native = inspect_knit_doc(&doc, &options).unwrap();
+        let request = json!({
+            "pattern_json": source,
+            "qualification_json": qualification_json,
+            "options": {"machines": options.machines, "material_sha256": material},
+        });
+        let result: Value =
+            serde_json::from_str(&knit_inspect_json(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(result["report"], serde_json::to_value(&native).unwrap());
+        assert_eq!(
+            result["report"]["pattern_sha256"],
+            doc.canonical_sha256().unwrap()
+        );
+        assert_eq!(request["pattern_json"], source);
+        assert_eq!(request["qualification_json"], qualification_json);
+        let rows = result["report"]["machine_compatibility"]
+            .as_array()
+            .unwrap();
+        assert_eq!(rows[0]["hardware_compatible"], true);
+        assert_eq!(rows[0]["estimated_time"]["software_estimate_only"], true);
+        assert_eq!(rows[1]["hardware_compatible"], false);
+        assert!(rows[1].get("estimated_time").is_none());
+        for flag in [
+            "hardware_execution_authorized",
+            "physical_knitting_validated",
+            "fit_claimed",
+        ] {
+            assert_eq!(result[flag], false);
+            assert_eq!(result["report"][flag], false);
+        }
+        assert!(!result["text"].as_str().unwrap().is_empty());
+
+        let mut duplicate = request.clone();
+        duplicate["options"]["qualification"] = serde_json::to_value(&qualification).unwrap();
+        let refused = knit_inspect_json(&duplicate.to_string()).unwrap_err();
+        assert_eq!(refused.code, RefusalCode::InvalidDocument);
+        assert!(refused.message.contains("not both"));
+
+        // Changing the observation invalidates its source binding; inspection reports the blocker.
+        qualification
+            .source
+            .note
+            .push_str(" changed synthetic observation");
+        let mut stale = request.clone();
+        stale["qualification_json"] = json!(serde_json::to_string(&qualification).unwrap());
+        let stale: Value =
+            serde_json::from_str(&knit_inspect_json(&stale.to_string()).unwrap()).unwrap();
+        let row = &stale["report"]["machine_compatibility"][0];
+        assert_eq!(row["hardware_compatible"], false);
+        assert!(row.get("estimated_time").is_none());
+        assert!(
+            row["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reason| { reason.as_str().unwrap().contains("verification_mismatch") })
+        );
+        assert_eq!(stale["report"]["pattern_sha256"], native.pattern_sha256);
+
+        let mut missing_material = request;
+        missing_material["options"]
+            .as_object_mut()
+            .unwrap()
+            .remove("material_sha256");
+        let missing_material: Value =
+            serde_json::from_str(&knit_inspect_json(&missing_material.to_string()).unwrap())
+                .unwrap();
+        assert_eq!(
+            missing_material["report"]["machine_compatibility"][0]["hardware_compatible"],
+            false
+        );
+        assert_eq!(
+            missing_material["report"]["pattern_sha256"],
+            native.pattern_sha256
+        );
+    }
+
+    #[test]
+    fn portable_inspection_defaults_and_refusals_are_bounded() {
+        let profile = MachineProfile::kniterate_7e();
+        let doc =
+            ftx_pattern::knit::draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[7.0])
+                .unwrap();
+        let source = serde_json::to_string(&doc).unwrap();
+        let out: Value = serde_json::from_str(
+            &knit_inspect_json(&json!({"pattern_json": source}).to_string()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            out["report"]["machine_compatibility"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
+        assert_eq!(out["report"]["schema"], "ftx-knit-inspect/1");
+        for request in [
+            json!({}),
+            json!({"pattern_json": "{broken"}),
+            json!({"pattern_json": source, "qualification_json": "{broken"}),
+            json!({"pattern_json": source, "unexpected": true}),
+            json!({"pattern_json": source, "options": {"unexpected": true}}),
+            json!({"pattern_json": source, "options": {"machines": ["unknown-machine"]}}),
+        ] {
+            assert_eq!(
+                knit_inspect_json(&request.to_string()).unwrap_err().code,
+                RefusalCode::InvalidDocument,
+                "{request}",
+            );
+        }
+        assert_eq!(
+            knit_inspect_json(
+                &json!({"pattern_json": source, "options": {"skein_length_m": 0}}).to_string()
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::OutOfRange,
+        );
+        assert_eq!(
+            knit_inspect_json(&" ".repeat(MAX_INPUT_BYTES + 1))
+                .unwrap_err()
+                .code,
+            RefusalCode::BudgetExceeded,
+        );
+    }
 
     #[test]
     fn portable_dye_swatch_packages_native_bytes_and_replays_saved_sources() {

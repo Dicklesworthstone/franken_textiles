@@ -30,6 +30,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; max-hei
 canvas { image-rendering: pixelated; border: 1px solid #82909b; border-radius: 4px; max-width: 100%; }
 table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,144,155,.35); }
+#inspectMachineRows td:last-child { white-space: pre-line; }
 .downloads a { display: inline-block; margin: 6px 14px 6px 0; }
 [hidden] { display: none !important; }
 </style>
@@ -456,7 +457,8 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 <section id="drapeSection">
   <h2>5. Drape Knitting on a Body</h2>
   <p>Simulate a saved knit pattern using its stitch topology, relaxed gauge and an explicitly selected material. Choose your local body model and original measurements; an accepted body report reuses that exact shape. The material selection must supply the required membrane, mass and contact properties, with explicit permission for any estimates.</p>
-  <p>This drape route places supported panels, torso tubes, and shell-derived sleeves on their named left or right arm. A sleeve needs its same-side wrist-cuff and armhole boundaries; its cuff starts at the selected body's wrist, with the supplied gauge and length preserved. Two proximal loops support the numerical simulation. Bent-elbow sleeves, branched pullovers and trousers, beanies, unplaced shell tubes, cables and short-row surfaces still require additional support.</p>
+  <p>This drape route places supported panels and torso tubes on the torso, shell-derived sleeves on their named left or right arm, and body-sized tubular beanies on the selected body's posed head. A sleeve needs its same-side wrist-cuff and armhole boundaries; its cuff starts at the selected body's wrist, with the supplied gauge and length preserved. Two proximal loops support the sleeve simulation.</p>
+  <p>A beanie starts at the actual posed head crown with its source gauge and real small crown opening preserved. Its loops remain free during contact and gravity simulation, without hidden support pins or a virtual crown cap. The crown still requires permanent manual finishing; its sewn closure is not simulated, and the result does not establish fit. Bent-elbow sleeves, branched pullovers and trousers, unplaced shell tubes, cables and short-row surfaces still require additional support.</p>
   <div class="row">
     <label>Knit Pattern JSON <input id="drapePattern" type="file" accept=".json,application/json"></label>
     <label>Material Selection JSON <input id="drapeMaterial" type="file" accept=".json,application/json"></label>
@@ -830,6 +832,71 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <button id="useExtractedShellBtn" type="button" disabled>Send shell.json to Section 4 Shaping</button>
     </div>
     <pre id="shellPre"></pre>
+  </div>
+</section>
+
+<section id="inspectSection">
+  <h2>9. Inspect a Saved Knitting Pattern</h2>
+  <p>Check stitch structure, shaping, nominal dimensions, yarn requirements, and compilation against several machine profiles at once. A measured gauge comparison shows what changes if you knit the saved pattern unchanged; it does not redraft the pattern. Branched garments and short-row shaping retain their source-layout scope when finished dimensions cannot be established.</p>
+  <div class="row">
+    <label>Pattern JSON (required)
+      <input id="inspectPattern" type="file" accept=".json,application/json">
+    </label>
+    <label>Actual Gauge JSON (optional)
+      <input id="inspectGauge" type="file" accept=".json,application/json">
+    </label>
+    <label>Washed-Swatch Qualification JSON (optional)
+      <input id="inspectQualification" type="file" accept=".json,application/json">
+    </label>
+  </div>
+  <p>Actual gauge uses <code>GaugeSpec</code>: wales and courses per 100 mm, needle pitch in mm, and an explicit <code>relaxed_after_wash</code> flag; yarn tex and thickness are optional. Production machine checks use the original pattern and qualification without changing their material, cam, or gauge settings. Missing evidence appears as a refusal in the affected machine row.</p>
+  <div class="row">
+    <label>Source Material SHA-256 (independently selected)
+      <input id="inspectMaterialSha256" type="text" placeholder="64-character hex digest" maxlength="64" spellcheck="false">
+    </label>
+    <label>Machine Profile IDs (optional, comma-separated)
+      <input id="inspectMachines" type="text" placeholder="Blank checks all 8 built-in profiles" spellcheck="false">
+    </label>
+  </div>
+  <details>
+    <summary>Available machine profiles</summary>
+    <p><code>hand-knit</code>, <code>kniterate-7e</code>, <code>brother-kh930-ayab</code>, <code>brother-kh270-ayab</code>, <code>generic-vbed-12e</code>, <code>generic-slider-12e</code>, <code>shima-seiki-12e-handoff</code>, <code>stoll-12e-handoff</code>. A custom hand needle diameter may be selected as <code>hand-knit-4.5mm</code>. Enter up to 16 profiles.</p>
+  </details>
+  <div class="row">
+    <label>Length per Skein (m, optional)
+      <input id="inspectSkeinLength" type="number" min="0" step="any" placeholder="e.g. 200">
+    </label>
+    <label>Mass per Skein (g, optional)
+      <input id="inspectSkeinWeight" type="number" min="0" step="any" placeholder="e.g. 100">
+    </label>
+    <label>Extra Yarn Allowance (%, 0–100)
+      <input id="inspectWaste" type="number" min="0" max="100" step="any" value="0">
+    </label>
+    <button id="runInspect" class="primary" type="button" disabled>Inspect Pattern</button>
+    <button id="cancelInspect" type="button" disabled>Cancel current work</button>
+  </div>
+  <p>All files stay local. Combined requests are limited to 4 MiB, 100,000 stitches, and 1,000,000 stitch × machine checks. Yarn quantities remain unknown when source lengths are incomplete; grams require declared yarn tex. Skein counts use length when supplied, otherwise mass. Finishing tails and extra swatches are not added automatically: include them in the extra yarn allowance. Timing is a software schedule estimate and excludes operator work.</p>
+  <div id="inspectOut" hidden>
+    <h3>Pattern Inspection</h3>
+    <p id="inspectSummary"></p>
+    <p id="inspectDimensionNote"></p>
+    <div id="inspectDownloads" class="downloads"></div>
+    <div class="preview-box">
+      <table aria-label="Machine compilation and VM feasibility">
+        <thead><tr><th scope="col">Machine Profile</th><th scope="col">Software Compile / VM</th><th scope="col">Bed Use</th><th scope="col">Estimated Schedule</th><th scope="col">Refusals &amp; Advisories</th></tr></thead>
+        <tbody id="inspectMachineRows"></tbody>
+      </table>
+    </div>
+    <h3>Yarn Requirements</h3>
+    <p id="inspectYarnSummary"></p>
+    <div class="preview-box">
+      <table aria-label="Yarn requirements by carrier and yarn">
+        <thead><tr><th scope="col">Carrier / Yarn</th><th scope="col">Declared Length (m)</th><th scope="col">With Allowance (m)</th><th scope="col">Estimated Mass (g)</th><th scope="col">Skeins</th><th scope="col">Basis</th></tr></thead>
+        <tbody id="inspectYarnRows"></tbody>
+      </table>
+    </div>
+    <h3>Dimensions, Gauge Drift &amp; Shaping Details</h3>
+    <pre id="inspectPre"></pre>
   </div>
 </section>
 

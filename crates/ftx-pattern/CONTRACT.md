@@ -547,6 +547,15 @@ acyclic DAG and a mechanical extraction boundary).
   the washed swatch's gauge, any supplied thickness and cam setting, the machine pitch/family, and retained
   material/yarn-lot metadata. `ftx knit draft|verify` accept `--material-sha256`; a qualification's
   own digest cannot select the active material implicitly.
+- `knit::inspect` reports source-identified layout, shaping, yarn requirements, gauge drift, and
+  software compatibility against the original machine profiles. `ftx knit inspect` and portable
+  `knit_inspect_json` share this calculation; qualification and the independently selected material
+  digest remain intact through compiler admission. Incomplete/overlapping yarn coverage and unknown
+  supply counts remain unknown, and arithmetic overflow refuses. Lengths use declared loop/run totals;
+  finishing tails and swatch allowances require an explicit waste margin. Bind-off and held-only rows
+  do not add fabric height. Branched/short-row layouts do not imply one finished rectangle or a global
+  gauge redraft. Machine times are estimates; software admission never authorizes hardware execution,
+  validates physical knitting, or establishes fit. Inspection does not mutate or redraft the source.
 - Supported drafting includes flat panels with side/armhole decreases, straight tops or held-center
   necklines with separately carried shoulders and tuck-anchored short rows, shaped torso tubes,
   half-gauge 1x1 collar/hem rib, and symmetric three-branch sleeve/torso pullovers. Four actual

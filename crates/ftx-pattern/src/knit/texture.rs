@@ -285,12 +285,18 @@ pub fn apply_stitch_texture(
     // Default zone skips initial CastOn and terminal BindOff courses automatically.
     let default_start = by_course_indices
         .iter()
-        .find(|(_, idxs)| idxs.iter().any(|&i| doc.stitches[i].kind != LoopKind::CastOn))
+        .find(|(_, idxs)| {
+            idxs.iter()
+                .any(|&i| doc.stitches[i].kind != LoopKind::CastOn)
+        })
         .map_or(first_course, |(&c, _)| c);
     let default_end = by_course_indices
         .iter()
         .rev()
-        .find(|(_, idxs)| idxs.iter().any(|&i| doc.stitches[i].kind != LoopKind::BindOff))
+        .find(|(_, idxs)| {
+            idxs.iter()
+                .any(|&i| doc.stitches[i].kind != LoopKind::BindOff)
+        })
         .map_or(last_course, |(&c, _)| c);
 
     let z_start = zone.start_course.unwrap_or(default_start);
@@ -372,8 +378,8 @@ pub fn apply_stitch_texture(
                         preserved_structural_stitches += 1;
                         continue;
                     }
-                    let w_rel = (i64::from(st.wale) - i64::from(wale_origin)).rem_euclid(1_000_000)
-                        as u32;
+                    let w_rel =
+                        (i64::from(st.wale) - i64::from(wale_origin)).rem_euclid(1_000_000) as u32;
                     let is_purl = match texture {
                         StitchTexture::Stockinette => false,
                         StitchTexture::Garter => c_rel % 2 == 1,
@@ -841,14 +847,10 @@ fn in_wale_window(
     course_max_wale: i32,
     selvedge: i64,
 ) -> bool {
-    let left_bound = (i64::from(course_min_wale) + selvedge).max(
-        zone.start_wale
-            .map_or(i64::MIN, i64::from),
-    );
-    let right_bound = (i64::from(course_max_wale) - selvedge).min(
-        zone.end_wale
-            .map_or(i64::MAX, i64::from),
-    );
+    let left_bound =
+        (i64::from(course_min_wale) + selvedge).max(zone.start_wale.map_or(i64::MIN, i64::from));
+    let right_bound =
+        (i64::from(course_max_wale) - selvedge).min(zone.end_wale.map_or(i64::MAX, i64::from));
     let w = i64::from(wale);
     w >= left_bound && w <= right_bound
 }
@@ -959,8 +961,8 @@ fn rebuild_yarn_runs(doc: &mut KnitDoc) {
         .iter()
         .filter_map(|r| r.cut_tail_mm.map(|t| (r.carrier_id.clone(), t)))
         .collect();
-    let est_loop_mm = 2.2 * doc.gauge.blocked_wale_pitch_mm()
-        + 2.0 * doc.gauge.blocked_course_height_mm();
+    let est_loop_mm =
+        2.2 * doc.gauge.blocked_wale_pitch_mm() + 2.0 * doc.gauge.blocked_course_height_mm();
 
     let mut accs: BTreeMap<(CarrierId, String), RunAcc> = BTreeMap::new();
     for st in &doc.stitches {
@@ -1187,7 +1189,10 @@ mod tests {
         let base = base_flat_panel(WearerAgeClass::InfantUnder3, &profile);
         let zone = TextureZone::default();
         // Motif with a wide 7-stitch single-color block -> 29 mm float without trapping!
-        let wide_motif = vec!["#.......#.......".to_string(), ".#.......#......".to_string()];
+        let wide_motif = vec![
+            "#.......#.......".to_string(),
+            ".#.......#......".to_string(),
+        ];
 
         // 1) Without trapping: warnings report child cap violation AND infant compilation refuses!
         let untrapped = apply_stitch_texture(

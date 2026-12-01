@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::compile::compile_knit_doc;
 use super::ir::{Bed, CarrierId, GaugeSpec, KnitDoc, KnitoutOp, LoopKind};
 use super::profile::{MachineBackendKind, MachineProfile, WearerAgeClass};
+use super::receipts::KnitSwatchQualification;
 
 /// Schema tag for serialized knitting pattern inspection reports.
 pub const KNIT_INSPECT_SCHEMA: &str = "ftx-knit-inspect/1";
@@ -49,6 +50,12 @@ pub struct KnitInspectOptions {
     /// Optional subset of machine profile IDs to evaluate (empty = all 8 built-in profiles).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<String>,
+    /// Original source-bound washed-swatch qualification for actual compilation admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualification: Option<KnitSwatchQualification>,
+    /// Independently selected active material digest; never copied out of source metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_sha256: Option<String>,
 }
 
 impl KnitInspectOptions {
@@ -59,6 +66,18 @@ impl KnitInspectOptions {
     pub fn validate(&self) -> Result<(), Refusal> {
         if let Some(gauge) = &self.actual_gauge {
             gauge.validate()?;
+        }
+        if let Some(qualification) = &self.qualification {
+            qualification.validate_for_production(
+                &qualification.material_sha256,
+                &qualification.machine_sha256,
+            )?;
+        }
+        if self.material_sha256.as_ref().is_some_and(|id| id.trim().is_empty()) {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "inspection material_sha256 must be nonempty when supplied",
+            ));
         }
         if let Some(len) = self.skein_length_m {
             Refusal::finite("skein_length_m", len)?;
@@ -94,7 +113,7 @@ impl KnitInspectOptions {
 /// Geometry and physical dimension metrics at the document's stated gauge.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KnitDimensionsSummary {
-    /// Total distinct courses (`max_course - min_course + 1`).
+    /// Distinct formed courses; pure bind-off and held-only rows add no fabric height.
     pub course_count: u32,
     /// Horizontal needle span across the full document (`max_wale - min_wale + 1`).
     pub needle_span: u32,
@@ -121,8 +140,14 @@ pub struct KnitDimensionsSummary {
     /// Maximum full circumference for tubular documents, in mm (`None` for flat panels).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circumference_max_mm: Option<f64>,
-    /// Total height at stated gauge (`course_count * blocked_course_height_mm`), in mm.
+    /// Nominal source-course height at stated gauge, in mm; see the supported-scope flag.
     pub height_mm: f64,
+    /// True only for declared unbranched panels/tubes without short-row shaping.
+    #[serde(default)]
+    pub finished_dimensions_supported: bool,
+    /// Distinguishes nominal finished estimates from unresolved garment-layout extents.
+    #[serde(default)]
+    pub dimension_note: String,
 }
 
 /// Condensed shaping phase over consecutive courses.
@@ -167,7 +192,7 @@ pub struct YarnBomEntry {
     /// Estimated whole skeins needed, when a skein length or weight is provided.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_skeins: Option<u32>,
-    /// Source of the length value (`"declared_yarn_runs"`, `"stitch_yarn_lengths"`, or `"unavailable"`).
+    /// Length basis or explicit incomplete/overlapping/unavailable evidence reason.
     pub estimate_basis: String,
 }
 
@@ -176,7 +201,7 @@ pub struct YarnBomEntry {
 pub struct YarnBomSummary {
     /// Per-(carrier, yarn) breakdown.
     pub entries: Vec<YarnBomEntry>,
-    /// Sum of known yarn lengths across all entries, in metres.
+    /// Total yarn length only when every supply has complete length evidence, in metres.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_yarn_m: Option<f64>,
     /// Total length including waste allowance, in metres.
@@ -185,7 +210,7 @@ pub struct YarnBomSummary {
     /// Total mass in grams when `gauge.yarn_tex` is present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_weight_g: Option<f64>,
-    /// Total skeins (sum of per-entry ceiling counts, because distinct colors cannot share a skein).
+    /// Total skeins only when every supply has a count; distinct supplies are rounded separately.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_skeins: Option<u32>,
     /// Waste percentage applied (`0.0` when omitted).
@@ -263,11 +288,9 @@ pub struct MachineCompatibilityRow {
     pub machine_name: String,
     /// Backend kind.
     pub backend_kind: MachineBackendKind,
-    /// True if all static hardware/safety checks pass (compilation may still require a washed swatch).
+    /// True only when the unchanged source/evidence passes target checks and actual compilation.
     pub hardware_compatible: bool,
-    /// True if compiling the unmodified document without a swatch qualification succeeds directly
-    /// (for profiles that require a washed swatch, `dry_run_compiled` reports whether topology/VM passes
-    /// when static checks pass).
+    /// True when this production target requires a washed-swatch qualification.
     pub requires_washed_swatch: bool,
     /// True for Tier-B proprietary handoff targets (Knitout v2 handoff only).
     pub proprietary_handoff_only: bool,
@@ -275,9 +298,9 @@ pub struct MachineCompatibilityRow {
     pub bed_utilization_pct: f64,
     /// Exact blocking issues preventing execution on this machine (empty when compatible).
     pub blockers: Vec<String>,
-    /// Non-blocking advisories (e.g. carrier remapping needed, washed swatch required, manual carriage).
+    /// Non-blocking scope advisories, including manual carriage and vendor handoff.
     pub advisories: Vec<String>,
-    /// Software-estimated knit duration when a Knitout dry-run succeeded.
+    /// Software-estimated duration only when original source/evidence compilation succeeds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub estimated_time: Option<EstimatedMachineTime>,
 }
@@ -308,6 +331,9 @@ pub struct KnitInspectReport {
     pub gauge_drift: Option<GaugeDriftReport>,
     /// Compatibility matrix across evaluated knitting machines.
     pub machine_compatibility: Vec<MachineCompatibilityRow>,
+    /// Always false: inspection does not authorize hardware execution.
+    #[serde(default)]
+    pub hardware_execution_authorized: bool,
     /// Explicit Four-Claims honesty boundary.
     pub physical_knitting_validated: bool,
     /// Explicit Four-Claims honesty boundary.
@@ -433,8 +459,26 @@ pub fn inspect_knit_doc(
     doc: &KnitDoc,
     options: &KnitInspectOptions,
 ) -> Result<KnitInspectReport, Refusal> {
+    if doc.stitches.len() > 100_000
+        || doc.yarn_runs.len() > 100_000
+        || options.machines.len() > 16
+        || doc.stitches.len().saturating_mul(options.machines.len().max(8)) > 1_000_000
+    {
+        return Err(Refusal::new(
+            RefusalCode::BudgetExceeded,
+            "knit inspection exceeds its 100000-stitch, 16-machine, or one-million stitch-by-machine work budget",
+        ));
+    }
     doc.validate()?;
     options.validate()?;
+    if doc.stitches.iter().any(|node| node.course == u32::MAX)
+        || doc.yarn_runs.iter().any(|run| run.end_course == u32::MAX)
+    {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "knit inspection cannot represent a one-based course beyond u32::MAX",
+        ));
+    }
 
     let pattern_sha256 = doc.canonical_sha256()?;
     let mut stitch_counts_by_kind: BTreeMap<String, usize> = BTreeMap::new();
@@ -456,6 +500,7 @@ pub fn inspect_knit_doc(
         if let Some(dst) = st.split_to {
             min_wale = min_wale.min(dst.wale);
             max_wale = max_wale.max(dst.wale);
+            beds_set.insert(dst.bed);
             has_splits = true;
         }
         if st.kind == LoopKind::Slip {
@@ -463,10 +508,14 @@ pub fn inspect_knit_doc(
         }
     }
 
-    let first_course = *by_course.first_key_value().expect("nonempty").0;
-    let last_course = *by_course.last_key_value().expect("nonempty").0;
-    let course_count = last_course.saturating_sub(first_course).saturating_add(1);
-    let needle_span = (i64::from(max_wale) - i64::from(min_wale) + 1) as u32;
+    let needle_span = u32::try_from(i64::from(max_wale) - i64::from(min_wale) + 1)
+        .map_err(|_| {
+            Refusal::new(
+                RefusalCode::OutOfRange,
+                "knit needle span exceeds the supported integer range",
+            )
+        })?;
+    let mut formed_course_stitches = BTreeMap::new();
 
     let mut is_tubular = false;
     let mut min_course_stitches = usize::MAX;
@@ -493,8 +542,17 @@ pub fn inspect_knit_doc(
             is_tubular = true;
         }
         let count = nodes.len();
-        min_course_stitches = min_course_stitches.min(count);
-        max_course_stitches = max_course_stitches.max(count);
+        if nodes.iter().any(|node| !matches!(node.kind, LoopKind::BindOff | LoopKind::Slip)) {
+            let occupied: BTreeSet<_> = nodes
+                .iter()
+                .filter(|node| node.kind != LoopKind::BindOff)
+                .map(|node| (node.bed, node.wale))
+                .collect();
+            let formed_count = occupied.len();
+            min_course_stitches = min_course_stitches.min(formed_count);
+            max_course_stitches = max_course_stitches.max(formed_count);
+            formed_course_stitches.insert(course, formed_count);
+        }
         let all_cast_on = nodes.iter().all(|n| n.kind == LoopKind::CastOn);
         let all_bind_off = nodes.iter().all(|n| n.kind == LoopKind::BindOff);
         course_series.push((course, count, all_cast_on, all_bind_off));
@@ -507,22 +565,45 @@ pub fn inspect_knit_doc(
         is_tubular = true;
     }
 
-    for (_, nodes) in &by_course {
-        let half = if is_tubular {
-            nodes.len().div_ceil(2)
-        } else {
-            nodes.len()
-        };
+    for &count in formed_course_stitches.values() {
+        let half = if is_tubular { count.div_ceil(2) } else { count };
         min_half_width_sts = min_half_width_sts.min(half);
         max_half_width_sts = max_half_width_sts.max(half);
     }
+    let course_count = formed_course_stitches.len() as u32;
+    if course_count == 0 {
+        min_course_stitches = 0;
+        min_half_width_sts = 0;
+    }
+    let pathway = doc.metadata.get("pathway").map(String::as_str);
+    let known_surface = matches!(
+        pathway,
+        Some(
+            "measured_fully_fashioned_panel"
+                | "top_down_shaped_torso_tube"
+                | "body_sized_tubular_beanie"
+                | "autoknit_annular_intrinsic_harmonic"
+        )
+    ) || doc.metadata.get("calibration_swatch_only").map(String::as_str) == Some("true");
+    let finished_dimensions_supported =
+        course_count > 0 && known_surface && doc.short_row_turns.is_empty();
+    let dimension_note = if finished_dimensions_supported {
+        "Nominal dimensions from the unchanged source graph and stated gauge. Bind-off and held-only rows add no height; rib/cable relaxation, finishing and dressed fit are not separately modeled."
+    } else {
+        "Source stitch-layout extents only: branches, short rows or undeclared surface topology do not identify one finished garment width or height. Use the original component sizing report; no whole-garment gauge-redraft recommendation is inferred."
+    };
 
     let wale_pitch_mm = doc.gauge.blocked_wale_pitch_mm();
     let course_height_mm = doc.gauge.blocked_course_height_mm();
-    let width_min_mm = min_half_width_sts as f64 * wale_pitch_mm;
-    let width_max_mm = max_half_width_sts as f64 * wale_pitch_mm;
-    let circumference_max_mm = is_tubular.then_some(max_course_stitches as f64 * wale_pitch_mm);
-    let height_mm = f64::from(course_count) * course_height_mm;
+    let width_min_mm =
+        Refusal::finite("minimum gauge width", min_half_width_sts as f64 * wale_pitch_mm)?;
+    let width_max_mm =
+        Refusal::finite("maximum gauge width", max_half_width_sts as f64 * wale_pitch_mm)?;
+    let circumference_max_mm = is_tubular
+        .then(|| Refusal::finite("gauge circumference", max_course_stitches as f64 * wale_pitch_mm))
+        .transpose()?;
+    let height_mm =
+        Refusal::finite("gauge height", f64::from(course_count) * course_height_mm)?;
 
     let dimensions = KnitDimensionsSummary {
         course_count,
@@ -539,44 +620,55 @@ pub fn inspect_knit_doc(
         width_max_mm,
         circumference_max_mm,
         height_mm,
+        finished_dimensions_supported,
+        dimension_note: dimension_note.to_string(),
     };
 
     // Build condensed shaping cadence phases
     let shaping_phases = summarize_shaping_phases(&course_series);
 
     // Build Yarn BOM
-    let yarn_bom = build_yarn_bom(doc, options);
+    let yarn_bom = build_yarn_bom(doc, options)?;
 
     // Optional actual-swatch gauge drift report
-    let gauge_drift = options.actual_gauge.as_ref().map(|actual| {
+    let gauge_drift = options
+        .actual_gauge
+        .as_ref()
+        .filter(|_| finished_dimensions_supported)
+        .map(|actual| -> Result<GaugeDriftReport, Refusal> {
         let ref_sts = if is_tubular {
             max_course_stitches as u32
         } else {
             max_half_width_sts as u32
         };
-        let target_width_mm = f64::from(ref_sts) * wale_pitch_mm;
+        let target_width_mm =
+            Refusal::finite("target gauge width", f64::from(ref_sts) * wale_pitch_mm)?;
         let actual_wale_pitch = actual.blocked_wale_pitch_mm();
         let actual_course_height = actual.blocked_course_height_mm();
-        let actual_width_mm = f64::from(ref_sts) * actual_wale_pitch;
+        let actual_width_mm =
+            Refusal::finite("actual gauge width", f64::from(ref_sts) * actual_wale_pitch)?;
         let width_delta_mm = actual_width_mm - target_width_mm;
-        let width_delta_pct = (width_delta_mm / target_width_mm) * 100.0;
+        let width_delta_pct =
+            Refusal::finite("gauge width drift percent", (width_delta_mm / target_width_mm) * 100.0)?;
         let target_height_mm = height_mm;
-        let actual_height_mm = f64::from(course_count) * actual_course_height;
+        let actual_height_mm =
+            Refusal::finite("actual gauge height", f64::from(course_count) * actual_course_height)?;
         let height_delta_mm = actual_height_mm - target_height_mm;
-        let height_delta_pct = (height_delta_mm / target_height_mm) * 100.0;
-        let mut recommended_max_stitches =
-            (target_width_mm / actual_wale_pitch).round().max(1.0) as u32;
-        if is_tubular && !recommended_max_stitches.is_multiple_of(2) {
-            recommended_max_stitches += 1;
-        }
-        let recommended_width_residual_mm =
-            f64::from(recommended_max_stitches) * actual_wale_pitch - target_width_mm;
-        let recommended_courses = (target_height_mm / actual_course_height)
-            .round()
-            .max(1.0) as u32;
-        let recommended_height_residual_mm =
-            f64::from(recommended_courses) * actual_course_height - target_height_mm;
-        GaugeDriftReport {
+        let height_delta_pct =
+            Refusal::finite("gauge height drift percent", (height_delta_mm / target_height_mm) * 100.0)?;
+        let recommended_max_stitches =
+            checked_gauge_count(target_width_mm / actual_wale_pitch, is_tubular)?;
+        let recommended_width_residual_mm = Refusal::finite(
+            "recommended gauge width residual",
+            f64::from(recommended_max_stitches) * actual_wale_pitch - target_width_mm,
+        )?;
+        let recommended_courses =
+            checked_gauge_count(target_height_mm / actual_course_height, false)?;
+        let recommended_height_residual_mm = Refusal::finite(
+            "recommended gauge height residual",
+            f64::from(recommended_courses) * actual_course_height - target_height_mm,
+        )?;
+        Ok(GaugeDriftReport {
             target_gauge: doc.gauge.clone(),
             actual_gauge: actual.clone(),
             target_width_mm,
@@ -592,8 +684,8 @@ pub fn inspect_knit_doc(
             recommended_courses,
             recommended_height_residual_mm,
             note: "Geometric gauge comparison only; redraft through the pattern generator and verify a washed swatch before production.".to_string(),
-        }
-    });
+        })
+    }).transpose()?;
 
     // Multi-machine compatibility matrix
     let machine_ids: Vec<String> = if options.machines.is_empty() {
@@ -605,6 +697,7 @@ pub fn inspect_knit_doc(
         options.machines.clone()
     };
     let mut profiles = Vec::with_capacity(machine_ids.len());
+    let mut seen_profiles = BTreeSet::new();
     for id in &machine_ids {
         let profile = MachineProfile::from_id(id).ok_or_else(|| {
             Refusal::new(
@@ -612,12 +705,14 @@ pub fn inspect_knit_doc(
                 format!("unknown knitting machine profile '{id}'"),
             )
         })?;
-        profiles.push(profile);
+        if seen_profiles.insert(profile.id.clone()) {
+            profiles.push(profile);
+        }
     }
 
     let machine_compatibility = profiles
         .iter()
-        .map(|profile| evaluate_machine_compatibility(doc, profile, &dimensions))
+        .map(|profile| evaluate_machine_compatibility(doc, profile, &dimensions, options))
         .collect();
 
     Ok(KnitInspectReport {
@@ -632,9 +727,28 @@ pub fn inspect_knit_doc(
         yarn_bom,
         gauge_drift,
         machine_compatibility,
+        hardware_execution_authorized: false,
         physical_knitting_validated: false,
         fit_claimed: false,
     })
+}
+
+fn checked_gauge_count(value: f64, even: bool) -> Result<u32, Refusal> {
+    let rounded = Refusal::finite("recommended gauge count", value.round())?;
+    if rounded < 1.0 || rounded > f64::from(u32::MAX) {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "actual gauge requires an unrepresentable positive stitch/course count",
+        ));
+    }
+    let count = rounded as u32;
+    if even && !count.is_multiple_of(2) {
+        count.checked_add(1).ok_or_else(|| {
+            Refusal::new(RefusalCode::OutOfRange, "even tubular stitch count exceeds u32 range")
+        })
+    } else {
+        Ok(count)
+    }
 }
 
 fn summarize_shaping_phases(course_series: &[(u32, usize, bool, bool)]) -> Vec<ShapingPhase> {
@@ -722,18 +836,33 @@ fn summarize_shaping_phases(course_series: &[(u32, usize, bool, bool)]) -> Vec<S
     coalesced
 }
 
-fn build_yarn_bom(doc: &KnitDoc, options: &KnitInspectOptions) -> YarnBomSummary {
+fn checked_skein_count(length: f64, package: f64) -> Result<u32, Refusal> {
+    let count = (length / package).ceil();
+    Refusal::finite("skein count", count)?;
+    if count > f64::from(u32::MAX) {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "skein count exceeds the supported integer range",
+        ));
+    }
+    Ok(count as u32)
+}
+
+fn build_yarn_bom(
+    doc: &KnitDoc,
+    options: &KnitInspectOptions,
+) -> Result<YarnBomSummary, Refusal> {
     let waste_pct = options.waste_factor_pct.unwrap_or(0.0);
     let waste_mult = 1.0 + waste_pct / 100.0;
 
-    // Group stitches by (carrier_id, yarn_id)
     #[derive(Default)]
     struct Acc {
         stitch_count: usize,
         min_course: u32,
         max_course: u32,
         stitch_len_mm: f64,
-        has_stitch_len: bool,
+        known_stitch_lengths: usize,
+        courses: BTreeSet<u32>,
     }
     let mut map: BTreeMap<(CarrierId, String), Acc> = BTreeMap::new();
     for st in &doc.stitches {
@@ -744,66 +873,98 @@ fn build_yarn_bom(doc: &KnitDoc, options: &KnitInspectOptions) -> YarnBomSummary
             let entry = map
                 .entry((cid.clone(), st.yarn_id.clone()))
                 .or_insert_with(|| Acc {
-                    stitch_count: 0,
                     min_course: st.course,
                     max_course: st.course,
-                    stitch_len_mm: 0.0,
-                    has_stitch_len: false,
+                    ..Acc::default()
                 });
             entry.stitch_count += 1;
             entry.min_course = entry.min_course.min(st.course);
             entry.max_course = entry.max_course.max(st.course);
+            entry.courses.insert(st.course);
             if let Some(mm) = st.yarn_length_mm {
-                entry.stitch_len_mm += mm;
-                entry.has_stitch_len = true;
+                entry.stitch_len_mm =
+                    Refusal::finite("total stitch yarn length", entry.stitch_len_mm + mm)?;
+                entry.known_stitch_lengths += 1;
             }
         }
     }
 
-    let mut run_totals: BTreeMap<(CarrierId, String), f64> = BTreeMap::new();
+    type Supply = (CarrierId, String);
+    let mut run_totals: BTreeMap<Supply, f64> = BTreeMap::new();
+    let mut run_ranges: BTreeMap<Supply, Vec<(u32, u32)>> = BTreeMap::new();
     for run in &doc.yarn_runs {
-        *run_totals
-            .entry((run.carrier_id.clone(), run.yarn_id.clone()))
-            .or_insert(0.0) += run.total_yarn_length_m;
+        let key = (run.carrier_id.clone(), run.yarn_id.clone());
+        let total = run_totals.entry(key.clone()).or_default();
+        *total = Refusal::finite("total declared yarn length", *total + run.total_yarn_length_m)?;
+        run_ranges
+            .entry(key.clone())
+            .or_default()
+            .push((run.start_course, run.end_course));
+        map.entry(key).or_insert_with(|| Acc {
+            min_course: run.start_course,
+            max_course: run.end_course,
+            ..Acc::default()
+        });
+    }
+    for ranges in run_ranges.values_mut() {
+        ranges.sort_unstable();
     }
 
     let mut entries = Vec::with_capacity(map.len());
     let mut total_yarn_m = 0.0;
     let mut all_have_length = !map.is_empty();
-    let mut total_skeins = 0u32;
-    let mut any_skeins = false;
+    let mut total_skeins = 0_u32;
+    let mut all_have_skeins = !map.is_empty();
 
     for ((carrier_id, yarn_id), acc) in map {
+        let key = (carrier_id.clone(), yarn_id.clone());
         let (estimated_yarn_m, estimate_basis) =
-            if let Some(&run_m) = run_totals.get(&(carrier_id.clone(), yarn_id.clone())) {
-                (Some(run_m), "declared_yarn_runs".to_string())
-            } else if acc.has_stitch_len {
-                (
-                    Some(acc.stitch_len_mm * 0.001),
-                    "stitch_yarn_lengths".to_string(),
-                )
+            if let Some(&run_m) = run_totals.get(&key) {
+                let ranges = &run_ranges[&key];
+                let overlap = ranges.windows(2).any(|pair| pair[0].1 >= pair[1].0);
+                let covered = acc.stitch_count > 0
+                    && acc.courses.iter().all(|course| {
+                        let index = ranges.partition_point(|(start, _)| start <= course);
+                        index > 0 && *course <= ranges[index - 1].1
+                    });
+                if overlap {
+                    (None, "overlapping_yarn_runs")
+                } else if !covered {
+                    (None, "incomplete_or_unused_yarn_runs")
+                } else {
+                    (Some(run_m), "declared_yarn_runs")
+                }
+            } else if acc.stitch_count > 0 && acc.known_stitch_lengths == acc.stitch_count {
+                (Some(acc.stitch_len_mm * 0.001), "stitch_yarn_lengths")
+            } else if acc.known_stitch_lengths > 0 {
+                (None, "incomplete_stitch_yarn_lengths")
             } else {
-                all_have_length = false;
-                (None, "unavailable".to_string())
+                (None, "unavailable")
             };
+        all_have_length &= estimated_yarn_m.is_some();
         if let Some(m) = estimated_yarn_m {
-            total_yarn_m += m;
+            total_yarn_m = Refusal::finite("total yarn length", total_yarn_m + m)?;
         }
-        let length_with_waste_m = estimated_yarn_m.map(|m| m * waste_mult);
+        let length_with_waste_m = estimated_yarn_m
+            .map(|m| Refusal::finite("yarn length with waste", m * waste_mult))
+            .transpose()?;
         let estimated_weight_g = length_with_waste_m
-            .and_then(|m| doc.gauge.yarn_tex.map(|tex| m * tex / 1000.0));
-        let estimated_skeins = if let (Some(m), Some(sk_m)) =
-            (length_with_waste_m, options.skein_length_m)
-        {
-            Some((m / sk_m).ceil().max(1.0) as u32)
-        } else if let (Some(g), Some(sk_g)) = (estimated_weight_g, options.skein_weight_g) {
-            Some((g / sk_g).ceil().max(1.0) as u32)
-        } else {
-            None
-        };
+            .zip(doc.gauge.yarn_tex)
+            .map(|(m, tex)| Refusal::finite("yarn weight", m * (tex / 1000.0)))
+            .transpose()?;
+        let estimated_skeins =
+            if let (Some(m), Some(sk_m)) = (length_with_waste_m, options.skein_length_m) {
+                Some(checked_skein_count(m, sk_m)?)
+            } else if let (Some(g), Some(sk_g)) = (estimated_weight_g, options.skein_weight_g) {
+                Some(checked_skein_count(g, sk_g)?)
+            } else {
+                None
+            };
+        all_have_skeins &= estimated_skeins.is_some();
         if let Some(s) = estimated_skeins {
-            total_skeins += s;
-            any_skeins = true;
+            total_skeins = total_skeins.checked_add(s).ok_or_else(|| {
+                Refusal::new(RefusalCode::OutOfRange, "total skein count exceeds u32 range")
+            })?;
         }
         entries.push(YarnBomEntry {
             carrier_id,
@@ -814,29 +975,34 @@ fn build_yarn_bom(doc: &KnitDoc, options: &KnitInspectOptions) -> YarnBomSummary
             length_with_waste_m,
             estimated_weight_g,
             estimated_skeins,
-            estimate_basis,
+            estimate_basis: estimate_basis.to_string(),
         });
     }
 
     let total_yarn_m = all_have_length.then_some(total_yarn_m);
-    let total_with_waste_m = total_yarn_m.map(|m| m * waste_mult);
-    let total_weight_g =
-        total_with_waste_m.and_then(|m| doc.gauge.yarn_tex.map(|tex| m * tex / 1000.0));
+    let total_with_waste_m = total_yarn_m
+        .map(|m| Refusal::finite("total yarn with waste", m * waste_mult))
+        .transpose()?;
+    let total_weight_g = total_with_waste_m
+        .zip(doc.gauge.yarn_tex)
+        .map(|(m, tex)| Refusal::finite("total yarn weight", m * (tex / 1000.0)))
+        .transpose()?;
 
-    YarnBomSummary {
+    Ok(YarnBomSummary {
         entries,
         total_yarn_m,
         total_with_waste_m,
         total_weight_g,
-        total_skeins: any_skeins.then_some(total_skeins),
+        total_skeins: all_have_skeins.then_some(total_skeins),
         waste_factor_pct: waste_pct,
-    }
+    })
 }
 
 fn evaluate_machine_compatibility(
     doc: &KnitDoc,
     profile: &MachineProfile,
     dimensions: &KnitDimensionsSummary,
+    options: &KnitInspectOptions,
 ) -> MachineCompatibilityRow {
     let mut blockers = Vec::new();
     let mut advisories = Vec::new();
@@ -885,7 +1051,7 @@ fn evaluate_machine_compatibility(
             .filter(|cid| !profile.carrier_ids.iter().any(|p| p.as_str() == *cid))
             .collect();
         if !missing_names.is_empty() {
-            advisories.push(format!(
+            blockers.push(format!(
                 "carrier IDs {:?} require remapping to {} carriers ({:?})",
                 missing_names,
                 profile.id,
@@ -916,7 +1082,7 @@ fn evaluate_machine_compatibility(
         }
     }
     if cam_out_of_range {
-        advisories.push(format!(
+        blockers.push(format!(
             "one or more cam settings fall outside {} range [{:.1}, {:.1}] and require recalibration for this machine",
             profile.id, profile.cam_setting_range[0], profile.cam_setting_range[1]
         ));
@@ -957,25 +1123,47 @@ fn evaluate_machine_compatibility(
         );
     }
 
-    // Attempt a dry-run compilation on a non-swatch-gated copy of the profile when static checks pass
-    // and carrier names/cam settings already match, to surface exact transfer/float/VM checks and timing!
+    if dimensions.beds_used.iter().any(|bed| bed.ends_with("_slider")) && !profile.has_sliders {
+        blockers.push(format!("source uses transfer sliders unavailable on {}", profile.id));
+    }
+    if doc.gauge.needle_pitch_mm != profile.needle_pitch_mm {
+        blockers.push(format!(
+            "source needle pitch {} mm differs from {} pitch {} mm; redraft and qualify this process",
+            doc.gauge.needle_pitch_mm, profile.id, profile.needle_pitch_mm
+        ));
+    }
+    if let Some(stitch) = doc
+        .stitches
+        .iter()
+        .find(|node| node.cam_stitch_setting.machine_family != profile.id)
+    {
+        blockers.push(format!(
+            "stitch {} cam family '{}' differs from target '{}'",
+            stitch.id, stitch.cam_stitch_setting.machine_family, profile.id
+        ));
+    }
+
+    // Inspection never weakens the target profile or removes source-bound material/lot evidence.
     let mut estimated_time = None;
-    if blockers.is_empty() && !cam_out_of_range && doc_carriers.iter().all(|cid| {
-        profile.carrier_ids.iter().any(|p| p.as_str() == *cid)
-    }) {
-        let mut dry_profile = profile.clone();
-        dry_profile.requires_calibration_swatch = false;
-        let mut dry_doc = doc.clone();
-        dry_doc.metadata.remove("material_sha256");
-        dry_doc.metadata.remove("qualification_sha256");
-        dry_doc.metadata.remove("yarn_lot_id");
-        match compile_knit_doc(&dry_doc, &dry_profile, None, None, None) {
-            Ok(compiled) => {
+    match compile_knit_doc(
+        doc,
+        profile,
+        options.qualification.as_ref(),
+        options.material_sha256.as_deref(),
+        None,
+    ) {
+        Ok(compiled) if blockers.is_empty() => {
+            if profile.backend_kind == MachineBackendKind::HandKnitChart {
+                advisories.push(
+                    "carriage kinematics do not estimate human hand-knitting time".to_string(),
+                );
+            } else {
                 estimated_time = Some(estimate_knitout_time(&compiled.program.ops, profile));
             }
-            Err(refusal) => {
-                blockers.push(format!("{:?}: {}", refusal.code, refusal.message));
-            }
+        }
+        Ok(_) => {}
+        Err(refusal) => {
+            blockers.push(format!("{}: {}", refusal.code, refusal.message));
         }
     }
 
@@ -984,7 +1172,8 @@ fn evaluate_machine_compatibility(
         machine_name: profile.name.clone(),
         backend_kind: profile.backend_kind,
         hardware_compatible: blockers.is_empty(),
-        requires_washed_swatch: profile.requires_calibration_swatch,
+        requires_washed_swatch: profile.requires_calibration_swatch
+            && doc.wearer_age_class != WearerAgeClass::CalibrationSwatchOnly,
         proprietary_handoff_only: profile.backend_kind.is_opaque_proprietary(),
         bed_utilization_pct,
         blockers,
@@ -1011,7 +1200,16 @@ pub fn format_knit_inspection_text(report: &KnitInspectReport) -> String {
         report.dimensions.needle_span,
         report.dimensions.is_tubular
     );
-    if let Some(circ) = report.dimensions.circumference_max_mm {
+    let _ = writeln!(out, "Dimension scope: {}", report.dimensions.dimension_note);
+    if !report.dimensions.finished_dimensions_supported {
+        let _ = writeln!(
+            out,
+            "Source layout: {:.1}..{:.1} mm x {:.1} mm (not finished garment dimensions)",
+            report.dimensions.width_min_mm,
+            report.dimensions.width_max_mm,
+            report.dimensions.height_mm
+        );
+    } else if let Some(circ) = report.dimensions.circumference_max_mm {
         let _ = writeln!(
             out,
             "Dimensions at stated gauge: half-width {:.1}..{:.1} mm (max circ {:.1} mm) x height {:.1} mm",
@@ -1135,7 +1333,7 @@ pub fn format_knit_inspection_text(report: &KnitInspectReport) -> String {
     }
     let _ = writeln!(
         out,
-        "\nHonesty: physical_knitting_validated=false, fit_claimed=false (software analysis only)"
+        "\nHonesty: hardware_execution_authorized=false, physical_knitting_validated=false, fit_claimed=false (software analysis only)"
     );
     out
 }
@@ -1190,6 +1388,7 @@ mod tests {
             skein_weight_g: None,
             waste_factor_pct: Some(10.0),
             machines: Vec::new(),
+            ..KnitInspectOptions::default()
         };
         let report = inspect_knit_doc(&doc, &options).unwrap();
         assert_eq!(report.schema, KNIT_INSPECT_SCHEMA);
@@ -1212,7 +1411,7 @@ mod tests {
         assert!(drift.height_delta_mm > 0.0);
         assert!(drift.recommended_max_stitches < report.dimensions.max_course_stitches as u32);
 
-        // Single-bed Brother KH-270 must block rib hem (back-bed stitches), while Kniterate & Hand-Knit pass!
+        // Single-bed Brother KH-270 blocks rib; production Kniterate still needs source qualification.
         let kh270 = report
             .machine_compatibility
             .iter()
@@ -1226,9 +1425,9 @@ mod tests {
             .iter()
             .find(|r| r.machine_id == "kniterate-7e")
             .unwrap();
-        assert!(kniterate.hardware_compatible);
-        assert!(kniterate.estimated_time.as_ref().unwrap().total_s > 0.0);
-        assert!(kniterate.estimated_time.as_ref().unwrap().software_estimate_only);
+        assert!(!kniterate.hardware_compatible);
+        assert!(kniterate.blockers.iter().any(|reason| reason.contains("unqualified_process")));
+        assert!(kniterate.estimated_time.is_none());
 
         let text = format_knit_inspection_text(&report);
         assert!(text.contains("Knit Pattern Inspection: inspect_test_panel"));
@@ -1261,4 +1460,227 @@ mod tests {
             RefusalCode::InvalidDocument
         );
     }
+
+    #[test]
+    fn inspection_excludes_bind_off_and_held_only_rows_from_height() {
+        let doc = sample_panel_doc();
+        let report = inspect_knit_doc(&doc, &KnitInspectOptions::default()).unwrap();
+        let formed: u32 = doc.metadata["formed_course_count"].parse().unwrap();
+        assert_eq!(report.dimensions.course_count, formed);
+        assert_eq!(
+            report.dimensions.height_mm,
+            f64::from(formed) * doc.gauge.blocked_course_height_mm()
+        );
+
+        let profile = MachineProfile::generic_vbed_12e();
+        let mut swatch =
+            crate::knit::draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[4.0])
+                .unwrap();
+        let before = inspect_knit_doc(&swatch, &KnitInspectOptions::default()).unwrap();
+        let last_course = swatch.stitches.iter().map(|node| node.course).max().unwrap();
+        let mut held: Vec<_> = swatch
+            .stitches
+            .iter()
+            .filter(|node| node.course == last_course)
+            .cloned()
+            .collect();
+        let next_id = swatch.stitches.iter().map(|node| node.id).max().unwrap() + 1;
+        for (offset, node) in held.iter_mut().enumerate() {
+            node.parents = vec![super::super::ir::ParentRef {
+                stitch_id: node.id,
+                stack_pos: 0,
+            }];
+            node.id = next_id + offset as u32;
+            node.course += 7;
+            node.kind = LoopKind::Slip;
+            node.carrier_ids.clear();
+            node.yarn_length_mm = None;
+        }
+        swatch.stitches.extend(held);
+        let after = inspect_knit_doc(&swatch, &KnitInspectOptions::default()).unwrap();
+        assert_eq!(before.dimensions.course_count, after.dimensions.course_count);
+        assert_eq!(before.dimensions.height_mm, after.dimensions.height_mm);
+        assert_eq!(before.dimensions.width_max_mm, after.dimensions.width_max_mm);
+    }
+
+    #[test]
+    fn inspection_does_not_redraft_branches_as_one_rectangle() {
+        let mut doc = sample_panel_doc();
+        doc.metadata.insert("pathway".into(), "bottom_up_three_tube_raglan".into());
+        let options = KnitInspectOptions {
+            actual_gauge: Some(doc.gauge.clone()),
+            ..KnitInspectOptions::default()
+        };
+        let report = inspect_knit_doc(&doc, &options).unwrap();
+        assert!(!report.dimensions.finished_dimensions_supported);
+        assert!(report.gauge_drift.is_none());
+        assert!(format_knit_inspection_text(&report).contains("not finished garment dimensions"));
+    }
+
+    #[test]
+    fn inspection_keeps_partial_stitch_lengths_and_partial_skein_totals_unknown() {
+        let mut doc = sample_panel_doc();
+        doc.yarn_runs.clear();
+        doc.stitches[0].yarn_length_mm = None;
+        let options = KnitInspectOptions {
+            skein_length_m: Some(100.0),
+            ..KnitInspectOptions::default()
+        };
+        let bom = build_yarn_bom(&doc, &options).unwrap();
+        assert!(bom.total_yarn_m.is_none());
+        assert!(bom.total_skeins.is_none());
+        assert_eq!(bom.entries[0].estimate_basis, "incomplete_stitch_yarn_lengths");
+
+        let mut doc = sample_panel_doc();
+        let last = doc.stitches.last_mut().unwrap();
+        last.carrier_ids = vec![CarrierId("2".into())];
+        last.yarn_id = "synthetic-unknown-second-yarn".into();
+        last.yarn_length_mm = None;
+        let bom = build_yarn_bom(&doc, &options).unwrap();
+        assert_eq!(bom.entries.len(), 2);
+        assert!(bom.entries.iter().any(|entry| entry.estimated_skeins.is_some()));
+        assert!(bom.total_yarn_m.is_none());
+        assert!(bom.total_with_waste_m.is_none());
+        assert!(bom.total_weight_g.is_none());
+        assert!(bom.total_skeins.is_none());
+    }
+
+    #[test]
+    fn inspection_requires_nonoverlapping_complete_yarn_run_coverage() {
+        let mut doc = sample_panel_doc();
+        doc.yarn_runs[0].end_course = 0;
+        let bom = build_yarn_bom(&doc, &KnitInspectOptions::default()).unwrap();
+        assert!(bom.total_yarn_m.is_none());
+        assert_eq!(bom.entries[0].estimate_basis, "incomplete_or_unused_yarn_runs");
+
+        let mut doc = sample_panel_doc();
+        let mut repeated = doc.yarn_runs[0].clone();
+        repeated.run_id = doc.yarn_runs.iter().map(|run| run.run_id).max().unwrap() + 1;
+        doc.yarn_runs.push(repeated);
+        let bom = build_yarn_bom(&doc, &KnitInspectOptions::default()).unwrap();
+        assert!(bom.total_yarn_m.is_none());
+        assert_eq!(bom.entries[0].estimate_basis, "overlapping_yarn_runs");
+    }
+
+    #[test]
+    fn inspection_refuses_overflows_instead_of_wrapping_or_clamping() {
+        let mut doc = sample_panel_doc();
+        doc.stitches[0].wale = i32::MIN;
+        doc.stitches.last_mut().unwrap().wale = i32::MAX;
+        assert_eq!(
+            inspect_knit_doc(&doc, &KnitInspectOptions::default()).unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+        assert_eq!(checked_skein_count(0.0, 100.0).unwrap(), 0);
+        assert_eq!(
+            checked_skein_count(f64::from(u32::MAX) + 1.0, 1.0).unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+        assert_eq!(
+            checked_gauge_count(f64::from(u32::MAX), true).unwrap_err().code,
+            RefusalCode::OutOfRange
+        );
+        let options = KnitInspectOptions {
+            machines: vec!["hand-knit".into(); 17],
+            ..KnitInspectOptions::default()
+        };
+        assert_eq!(
+            inspect_knit_doc(&sample_panel_doc(), &options).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
+    }
+
+    fn qualified_inspection_swatch() -> (KnitDoc, KnitSwatchQualification, MachineProfile) {
+        let profile = MachineProfile::generic_vbed_12e();
+        let mut doc =
+            crate::knit::draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[4.0])
+                .unwrap();
+        doc.wearer_age_class = WearerAgeClass::Adult;
+        doc.gauge.relaxed_after_wash = true;
+        let qualification = KnitSwatchQualification {
+            id: "synthetic-inspection-qualification".into(),
+            material_sha256: "synthetic-inspection-material".into(),
+            machine_sha256: profile.canonical_sha256().unwrap(),
+            yarn_lot_id: "synthetic-inspection-lot".into(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: doc.gauge.wales_per_100mm,
+            courses_per_100mm: doc.gauge.courses_per_100mm,
+            thickness_mm: 1.0,
+            cam_stitch_setting: 4.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: None,
+            yarn_intake_drift_sigma_eta: None,
+            evidence: crate::materials::Evidence::Estimate,
+            source: crate::materials::Source {
+                reference: "test:synthetic-inspection".into(),
+                accessed_on: "2026-11-30".into(),
+                note: "Synthetic software fixture; no physical knitting experiment.".into(),
+            },
+            method: "synthetic software admission".into(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+        (doc, qualification, profile)
+    }
+
+    #[test]
+    fn inspection_preserves_source_bindings_and_admits_only_the_qualified_machine() {
+        let (mut doc, qualification, profile) = qualified_inspection_swatch();
+        doc.metadata.insert("material_sha256".into(), qualification.material_sha256.clone());
+        doc.metadata.insert("yarn_lot_id".into(), qualification.yarn_lot_id.clone());
+        doc.metadata.insert("qualification_sha256".into(), qualification.canonical_sha256().unwrap());
+        let before = doc.canonical_sha256().unwrap();
+        let options = KnitInspectOptions {
+            machines: vec![profile.id.clone()],
+            ..KnitInspectOptions::default()
+        };
+        let report = inspect_knit_doc(&doc, &options).unwrap();
+        assert!(!report.machine_compatibility[0].hardware_compatible);
+        assert!(report.machine_compatibility[0].estimated_time.is_none());
+        assert!(report.machine_compatibility[0].blockers.iter().any(|reason| {
+            reason.contains("verification_mismatch")
+        }));
+
+        let options = KnitInspectOptions {
+            machines: vec![profile.id.clone(), "kniterate-7e".into()],
+            material_sha256: Some(qualification.material_sha256.clone()),
+            qualification: Some(qualification),
+            ..KnitInspectOptions::default()
+        };
+        let report = inspect_knit_doc(&doc, &options).unwrap();
+        assert!(report.machine_compatibility[0].hardware_compatible);
+        assert!(report.machine_compatibility[0].estimated_time.as_ref().unwrap().total_s > 0.0);
+        assert!(!report.machine_compatibility[1].hardware_compatible);
+        assert!(!report.hardware_execution_authorized);
+        assert!(!report.physical_knitting_validated);
+        assert!(!report.fit_claimed);
+        assert_eq!(report.pattern_sha256, before);
+        assert_eq!(doc.canonical_sha256().unwrap(), before);
+    }
+
+    #[test]
+    fn inspection_blocks_unknown_carriers_and_invalid_cam_values_without_dry_run_bypass() {
+        let profile = MachineProfile::generic_vbed_12e();
+        let mut doc =
+            crate::knit::draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[4.0])
+                .unwrap();
+        for node in &mut doc.stitches {
+            node.carrier_ids = vec![CarrierId("unmapped".into())];
+            node.cam_stitch_setting.setting = 1000.0;
+        }
+        let report = inspect_knit_doc(
+            &doc,
+            &KnitInspectOptions {
+                machines: vec![profile.id],
+                ..KnitInspectOptions::default()
+            },
+        ).unwrap();
+        let row = &report.machine_compatibility[0];
+        assert!(!row.hardware_compatible);
+        assert!(row.estimated_time.is_none());
+        assert!(row.blockers.iter().any(|reason| reason.contains("carrier IDs")));
+        assert!(row.blockers.iter().any(|reason| reason.contains("cam settings")));
+    }
+
 }

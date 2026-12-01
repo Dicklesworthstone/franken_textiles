@@ -242,10 +242,7 @@ pub fn export_hand_knit_document(
                     } else {
                         "none"
                     };
-                    let carrier_attr = stitch
-                        .carrier_ids
-                        .first()
-                        .map_or("", |c| c.as_str());
+                    let carrier_attr = stitch.carrier_ids.first().map_or("", |c| c.as_str());
                     let _ = write!(
                         svg,
                         r##"<g id="hand-knit-stitch-{id}" data-bed="{bed}" data-course="{course}" data-wale="{wale}" data-carrier="{carrier}"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="{fill}" stroke="#444444" stroke-width="0.22"/>"##,
@@ -719,7 +716,13 @@ pub fn export_hand_knit_document(
                 total_m += run.total_yarn_length_m;
                 let wt = doc.gauge.yarn_tex.map_or_else(
                     || "weight unknown (yarn_tex not supplied)".to_string(),
-                    |tex| format!("est {:.1} g at {:.0} tex", run.total_yarn_length_m * tex / 1000.0, tex),
+                    |tex| {
+                        format!(
+                            "est {:.1} g at {:.0} tex",
+                            run.total_yarn_length_m * tex / 1000.0,
+                            tex
+                        )
+                    },
                 );
                 let _ = writeln!(
                     instr,
@@ -953,14 +956,16 @@ pub fn export_hand_knit_document(
             }
         }
         let end = &formatted_rows[end_idx];
-        let delta_str = prev_bed_count.get(&start.bed).map_or_else(String::new, |&prev| {
-            let delta = start.stitch_count as isize - prev as isize;
-            if delta != 0 {
-                format!(", {delta:+}")
-            } else {
-                String::new()
-            }
-        });
+        let delta_str = prev_bed_count
+            .get(&start.bed)
+            .map_or_else(String::new, |&prev| {
+                let delta = start.stitch_count as isize - prev as isize;
+                if delta != 0 {
+                    format!(", {delta:+}")
+                } else {
+                    String::new()
+                }
+            });
         prev_bed_count.insert(start.bed, end.stitch_count);
         if start.course_1based == end.course_1based {
             let _ = writeln!(

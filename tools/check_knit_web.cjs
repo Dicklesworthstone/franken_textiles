@@ -90,10 +90,11 @@ assert(!page.includes("tr.innerHTML"), "knit-page.js must build table rows with 
 assert(html.includes('id="panelLength" type="number" min="120"'), "panelLength min must stay >= 120 mm");
 
 // 5. Worker enforces WASM interface stamp, cache-busting revision, & local-only execution (no fetch/XMLHttpRequest)
-assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-29.1"'), "worker missing updated stamp check");
-assert(worker.includes('ftx_wasm.js?v=2026-11-29.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-29.1'), "worker missing matching ?v=2026-11-29.1 cache buster");
+assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-30.1"'), "worker missing updated stamp check");
+assert(worker.includes('ftx_wasm.js?v=2026-11-30.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-30.1'), "worker missing matching ?v=2026-11-30.1 cache buster");
 assert(worker.includes("ftx.knit_swatch_json"), "worker missing knit_swatch_json call");
 assert(worker.includes("ftx.knit_panel_preview_json"), "worker missing knit_panel_preview_json call");
+assert(worker.includes("ftx.knit_inspect_json"), "worker missing knit_inspect_json call");
 assert(worker.includes("ftx.knit_export_json"), "worker missing knit_export_json call");
 assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json call");
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
@@ -125,6 +126,9 @@ assert(
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
+for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste", "inspectMachineRows", "inspectYarnRows", "cancelInspect"]) {
+  assert(seenIds.has(id), `web/knit.html missing inspection control ${id}`);
+}
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
   ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
@@ -350,6 +354,7 @@ elMap.shellTorsoEase.value = "12";
 elMap.shellLimbEase.value = "8";
 elMap.shellMinClearance.value = "2";
 elMap.shellAllowNegativeEase.checked = false;
+elMap.inspectWaste.value = "0";
 const paretoTbody = new MockEl("tbody");
 
 const posted = [];
@@ -2957,9 +2962,167 @@ assert.equal(elMap.dyeRegime.value, "auto", "Section 4 handoff must reset stale 
 assert.equal(elMap.dyeKnitoutFile.value, "");
 assert.equal(elMap.dyeKnitMachine.value, "");
 
+// Section 9: original sources, independently selected evidence, bounded inputs, and an honest matrix.
+windowHandlers.pagehide();
+const beforeInspect = posted.length;
+await elMap.runInspect.handlers.click();
+assert.equal(posted.length, beforeInspect);
+assert.match(elMap.error.textContent, /Choose a saved knitting pattern/);
+elMap.inspectPattern.files = [{ size: 4 * 1024 * 1024 + 1, text: () => { throw new Error("oversize input was read"); } }];
+await elMap.runInspect.handlers.click();
+assert.equal(posted.length, beforeInspect);
+assert.match(elMap.error.textContent, /4 MiB/);
+elMap.inspectPattern.files = [localFile(rawPattern)];
+for (const [id, bad, good] of [
+  ["inspectSkeinLength", "0", ""], ["inspectSkeinWeight", "-1", ""],
+  ["inspectWaste", "101", "0"], ["inspectMaterialSha256", "bad", ""],
+  ["inspectMachines", "hand-knit,,kniterate-7e", ""],
+  ["inspectMachines", Array(17).fill("hand-knit").join(","), ""],
+]) {
+  elMap[id].value = bad;
+  await elMap.runInspect.handlers.click();
+  assert.equal(posted.length, beforeInspect, `${id} must refuse invalid inspection options before dispatch`);
+  assert.equal(elMap.cancelInspect.disabled, true);
+  elMap[id].value = good;
+}
+elMap.inspectGauge.files = [localFile("null")];
+await elMap.runInspect.handlers.click();
+assert.equal(posted.length, beforeInspect);
+assert.match(elMap.error.textContent, /GaugeSpec JSON object/);
+const actualInspectGauge = { wales_per_100mm: 21, courses_per_100mm: 26, needle_pitch_mm: 4, relaxed_after_wash: true };
+elMap.inspectGauge.files = [localFile(JSON.stringify(actualInspectGauge))];
+const rawInspectQualification = '{\n "measured": 1.0000000000000001, "source": "original"\n}\n';
+elMap.inspectQualification.files = [localFile(rawInspectQualification)];
+elMap.inspectMaterialSha256.value = "a".repeat(64);
+elMap.inspectSkeinLength.value = "200";
+elMap.inspectSkeinWeight.value = "100";
+elMap.inspectWaste.value = "10";
+elMap.inspectMachines.value = "hand-knit, kniterate-7e";
+await elMap.runInspect.handlers.click();
+const inspectReq = posted.at(-1);
+assert.equal(inspectReq.type, "inspect");
+assert.equal(inspectReq.payload.pattern_json, rawPattern, "inspection must preserve source pattern text");
+assert.equal(inspectReq.payload.qualification_json, rawInspectQualification, "qualification must stay raw for Rust parsing");
+assert.deepEqual(JSON.parse(JSON.stringify(inspectReq.payload.options)), {
+  actual_gauge: actualInspectGauge, material_sha256: "a".repeat(64),
+  skein_length_m: 200, skein_weight_g: 100, waste_factor_pct: 10,
+  machines: ["hand-knit", "kniterate-7e"],
+});
+const inspectResult = {
+  report: {
+    schema: "ftx-knit-inspect/1", name: "Synthetic branched garment", pattern_sha256: "b".repeat(64),
+    total_stitches: 120,
+    dimensions: { course_count: 12, finished_dimensions_supported: false, dimension_note: "Branched source layout; finished dimensions unresolved." },
+    yarn_bom: {
+      waste_factor_pct: 10,
+      entries: [{ carrier_id: "1", yarn_id: "source-yarn", estimate_basis: "incomplete_stitch_yarn_lengths" }],
+    },
+    machine_compatibility: [
+      { machine_id: "hand-knit", machine_name: "Hand knit", hardware_compatible: true, bed_utilization_pct: 12, blockers: [], advisories: ["Physical fit has not been validated."] },
+      { machine_id: "kniterate-7e", machine_name: "Kniterate", hardware_compatible: false, bed_utilization_pct: 10,
+        blockers: ["unqualified_process: source qualification mismatch <kept as text>"], advisories: [], requires_washed_swatch: true },
+    ],
+    hardware_execution_authorized: false, physical_knitting_validated: false, fit_claimed: false,
+  },
+  text: "Inspection of the original source\nGauge comparison only; no redrafting.\n",
+  hardware_execution_authorized: false, physical_knitting_validated: false, fit_claimed: false,
+};
+const replyInspect = (request, result = inspectResult) => workerInstance.onmessage({ data: { type: "result", kind: "inspect", request, result } });
+await elMap.runInspect.handlers.click();
+const replacementInspect = posted.at(-1);
+replyInspect(inspectReq.request);
+assert.equal(elMap.inspectOut.hidden, true, "superseded inspection must not publish");
+assert.equal(elMap.cancelInspect.disabled, false, "stale completion must leave current inspection cancellable");
+replyInspect(replacementInspect.request);
+assert.equal(elMap.inspectOut.hidden, false);
+assert.equal(elMap.cancelInspect.disabled, true);
+assert.equal(elMap.inspectMachineRows.children.length, 2);
+assert.equal(elMap.inspectMachineRows.children[0].children[1].textContent, "Passed software checks");
+assert.equal(elMap.inspectMachineRows.children[0].children[3].textContent, "Unavailable", "do not invent hand-knitting timing");
+assert.equal(elMap.inspectMachineRows.children[1].children[1].textContent, "Refused");
+assert.match(elMap.inspectMachineRows.children[1].children[4].textContent, /source qualification mismatch <kept as text>/);
+assert.match(elMap.inspectDimensionNote.textContent, /Source layout only; finished dimensions are unresolved/);
+assert.equal(elMap.inspectYarnRows.children[0].children[1].textContent, "Unknown");
+assert.match(elMap.inspectYarnSummary.textContent, /Total declared yarn: Unknown m/);
+assert.equal(elMap.inspectPre.textContent, inspectResult.text);
+const inspectTextLink = elMap.inspectDownloads.children.find((a) => a.download === "knit_inspection.txt");
+const inspectJsonLink = elMap.inspectDownloads.children.find((a) => a.download === "knit_inspection.json");
+assert.equal(await blobByUrl.get(inspectTextLink.href).text(), inspectResult.text);
+assert.deepEqual(JSON.parse(await blobByUrl.get(inspectJsonLink.href).text()), inspectResult.report);
+assert.equal(activeUrls.size, 2);
+elMap.inspectWaste.handlers.input();
+assert.equal(elMap.inspectOut.hidden, true);
+assert.equal(activeUrls.size, 0, "inspection edits must revoke old report downloads");
+workerInstance.onmessage({ data: { type: "refusal", kind: "inspect", request: replacementInspect.request, code: "old", message: "stale" } });
+assert.equal(elMap.error.hidden, true, "stale refusal must not overwrite edited inspection state");
+
+let releaseInspectRead;
+elMap.inspectPattern.files = [{ size: 10, text: () => new Promise((resolve) => { releaseInspectRead = resolve; }) }];
+const readingInspect = elMap.runInspect.handlers.click();
+const beforeInspectRead = posted.length;
+elMap.inspectMachines.handlers.input();
+assert.equal(elMap.cancelInspect.disabled, false, "pending file read must remain cancellable after an edit");
+releaseInspectRead(rawPattern);
+await readingInspect;
+assert.equal(posted.length, beforeInspectRead, "edited file read must not dispatch a stale inspection");
+assert.equal(elMap.cancelInspect.disabled, true);
+elMap.inspectPattern.files = [localFile('"'.repeat(2200000))];
+await elMap.runInspect.handlers.click();
+assert.equal(posted.length, beforeInspectRead, "encoded escaping must count toward the 4 MiB budget");
+assert.match(elMap.error.textContent, /encoded pattern inspection/);
+elMap.inspectPattern.files = [localFile(rawPattern)];
+await elMap.runInspect.handlers.click();
+const cancelledInspect = posted.at(-1);
+const inspectWorker = workerInstance;
+elMap.cancelInspect.handlers.click();
+assert.equal(inspectWorker.terminated, true);
+assert.equal(elMap.cancelInspect.disabled, true);
+assert.equal(elMap.runInspect.disabled, true);
+inspectWorker.onmessage({ data: { type: "result", kind: "inspect", request: cancelledInspect.request, result: inspectResult } });
+assert.equal(elMap.inspectOut.hidden, true, "terminated worker must not publish inspection downloads");
+workerInstance.onmessage({ data: { type: "ready" } });
+assert.equal(elMap.runInspect.disabled, false);
+for (const type of ["refusal", "error"]) {
+  await elMap.runInspect.handlers.click();
+  workerInstance.onmessage({ data: { type, kind: "inspect", request: posted.at(-1).request, code: "invalid_document", message: "Source pattern is invalid." } });
+  assert.equal(elMap.inspectOut.hidden, true);
+  assert.equal(elMap.cancelInspect.disabled, true);
+  assert.match(elMap.error.textContent, /Source pattern is invalid/);
+  assert.equal(activeUrls.size, 0);
+}
+for (const badResult of [
+  { ...inspectResult, fit_claimed: true },
+  { ...inspectResult, report: { ...inspectResult.report, hardware_execution_authorized: true } },
+  { ...inspectResult, report: { ...inspectResult.report, dimensions: { course_count: 12 } } },
+]) {
+  await elMap.runInspect.handlers.click();
+  replyInspect(posted.at(-1).request, badResult);
+  assert.equal(elMap.inspectOut.hidden, true, "unsupported claim or missing dimension scope must refuse");
+  assert.equal(activeUrls.size, 0);
+}
+await elMap.runInspect.handlers.click();
+replyInspect(posted.at(-1).request);
+workerInstance.onerror({ message: "inspection engine outage" });
+assert.equal(elMap.inspectOut.hidden, true);
+assert.equal(elMap.runInspect.disabled, true);
+assert.equal(activeUrls.size, 0, "engine failure must withdraw inspection downloads");
+const beforeUnavailableInspect = posted.length;
+await elMap.runInspect.handlers.click();
+assert.equal(posted.length, beforeUnavailableInspect);
+workerInstance.onmessage({ data: { type: "ready" } });
+elMap.inspectGauge.value = "";
+elMap.inspectQualification.value = "";
+for (const id of ["inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste"]) elMap[id].value = "";
+await elMap.runInspect.handlers.click();
+assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1).payload.options)), {}, "blank inspection options must use native defaults");
+assert.equal("qualification_json" in posted.at(-1).payload, false);
+replyInspect(posted.at(-1).request);
+windowHandlers.pagehide();
+assert.equal(activeUrls.size, 0, "pagehide must revoke inspection downloads");
+
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
-  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-29.1";', "")
+  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-30.1";', "")
   .replace("import.meta.url", '"https://local.invalid/knit-worker.js"');
 let forwardedRequest;
 let forwardedModel;
@@ -2968,10 +3131,15 @@ let forwardedDyeExport;
 let forwardedDyeSwatch;
 let forwardedShellExplicit;
 let forwardedShellAnny;
+let forwardedInspect;
 const workerApi = {
-  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-29.1",
+  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-30.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
   knit_panel_preview_json: () => '{"ok":true,"result":{}}',
+  knit_inspect_json: (raw) => {
+    forwardedInspect = JSON.parse(raw);
+    return JSON.stringify({ ok: true, result: inspectResult });
+  },
   knit_pullover_json: (raw) => {
     forwardedPullover = JSON.parse(raw);
     return JSON.stringify({ ok: true, result: pulloverResult });
@@ -3024,6 +3192,12 @@ async function loadWorker(api) {
 }
 const loadedWorker = await loadWorker(workerApi);
 assert.equal(loadedWorker.messages[0].type, "ready");
+await loadedWorker.scope.self.onmessage({ data: inspectReq });
+assert.equal(forwardedInspect.pattern_json, rawPattern);
+assert.equal(forwardedInspect.qualification_json, rawInspectQualification);
+assert.deepEqual(forwardedInspect.options, JSON.parse(JSON.stringify(inspectReq.payload.options)));
+assert.equal(loadedWorker.messages.at(-1).kind, "inspect");
+assert.equal(loadedWorker.messages.at(-1).result.report.schema, "ftx-knit-inspect/1");
 await loadedWorker.scope.self.onmessage({ data: pulloverReq });
 assert.equal(forwardedPullover.qualification_json, rawPulloverQual);
 assert.equal(loadedWorker.messages.at(-1).kind, "pullover");
@@ -3082,7 +3256,7 @@ const missingExportWorker = await loadWorker({ ...workerApi, knit_export_json: u
 assert.equal(missingExportWorker.messages[0].type, "loadError", "old bundle without saved-document export must refuse readiness");
 await missingExportWorker.scope.self.onmessage({ data: firstExport });
 assert.equal(missingExportWorker.messages.at(-1).type, "error");
-for (const binding of ["knit_shape_json", "knit_body_json", "knit_drape_json", "knit_shell_json", "knit_anny_shell_json", "dye_export_json", "dye_swatch_json"]) {
+for (const binding of ["knit_inspect_json", "knit_shape_json", "knit_body_json", "knit_drape_json", "knit_shell_json", "knit_anny_shell_json", "dye_export_json", "dye_swatch_json"]) {
   const missing = await loadWorker({ ...workerApi, [binding]: undefined });
   assert.equal(missing.messages[0].type, "loadError", `old bundle without ${binding} must refuse readiness`);
 }

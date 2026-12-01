@@ -28,15 +28,18 @@ const runShellBtn = document.getElementById("runShell");
 const cancelShellBtn = document.getElementById("cancelShell");
 const useExtractedShellBtn = document.getElementById("useExtractedShellBtn");
 const clearShellHandoffBtn = document.getElementById("clearShellHandoff");
+const runInspectBtn = document.getElementById("runInspect");
+const cancelInspectBtn = document.getElementById("cancelInspect");
 
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0, shell: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
 const pendingExportRequests = new Set();
 const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
+const pendingInspectRequests = new Set();
 const targetByRequest = new Map();
 const swatchContextByRequest = new Map();
 const panelContextByRequest = new Map();
@@ -147,6 +150,20 @@ function clearPulloverResult() {
 function invalidatePullover() {
   latestRequestByKind.pullover = ++reqId;
   clearPulloverResult();
+}
+
+function clearInspectResult() {
+  cancelInspectBtn.disabled = pendingInspectRequests.size === 0;
+  clearDownloads(document.getElementById("inspectDownloads"));
+  document.getElementById("inspectOut").hidden = true;
+  for (const id of ["inspectSummary", "inspectDimensionNote", "inspectYarnSummary", "inspectMachineRows", "inspectYarnRows", "inspectPre"]) {
+    document.getElementById(id).textContent = "";
+  }
+}
+
+function invalidateInspect() {
+  latestRequestByKind.inspect = ++reqId;
+  clearInspectResult();
 }
 
 function updateExportPatternHandoffUi() {
@@ -1356,12 +1373,84 @@ function renderShell(res) {
   document.getElementById("shellOut").hidden = false;
 }
 
+function renderInspect(res) {
+  clearInspectResult();
+  const report = res?.report;
+  for (const flag of ["hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
+    if (res?.[flag] !== false || report?.[flag] !== false) {
+      throw new Error("The engine returned an unsupported pattern inspection claim. Rebuild and reload the current WASM bundle.");
+    }
+  }
+  if (report.schema !== "ftx-knit-inspect/1" || typeof report.name !== "string" ||
+      !/^[a-f0-9]{64}$/.test(report.pattern_sha256 || "") ||
+      !Number.isSafeInteger(report.total_stitches) || report.total_stitches < 0 ||
+      typeof report.dimensions?.finished_dimensions_supported !== "boolean" ||
+      typeof report.dimensions.dimension_note !== "string" ||
+      !Array.isArray(report.machine_compatibility) || report.machine_compatibility.length === 0 ||
+      !Array.isArray(report.yarn_bom?.entries) || typeof res.text !== "string" || !res.text.trim()) {
+    throw new Error("This engine returned an incomplete pattern inspection. Rebuild and reload the current WASM bundle.");
+  }
+  const number = (value, digits = 2) => Number.isFinite(value) ? value.toFixed(digits) : "Unknown";
+  const appendRow = (container, values) => {
+    const row = document.createElement("tr");
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = String(value);
+      row.append(cell);
+    }
+    container.append(row);
+  };
+  const machineRows = document.getElementById("inspectMachineRows");
+  for (const row of report.machine_compatibility) {
+    if (typeof row.machine_id !== "string" || typeof row.machine_name !== "string" ||
+        typeof row.hardware_compatible !== "boolean" || !Array.isArray(row.blockers) ||
+        !row.blockers.every((s) => typeof s === "string") || !Array.isArray(row.advisories) ||
+        !row.advisories.every((s) => typeof s === "string") ||
+        (row.estimated_time != null && (row.estimated_time.software_estimate_only !== true ||
+          !Number.isFinite(row.estimated_time.total_min) || row.estimated_time.total_min < 0))) {
+      throw new Error("The engine returned an incomplete machine inspection row.");
+    }
+    const notes = [...row.blockers, ...row.advisories.map((note) => `Advisory: ${note}`)];
+    if (row.requires_washed_swatch) notes.push("Production admission requires measured washed-swatch evidence.");
+    if (row.proprietary_handoff_only) notes.push("Proprietary programming-system handoff only.");
+    appendRow(machineRows, [
+      `${row.machine_name} (${row.machine_id})`,
+      row.hardware_compatible ? "Passed software checks" : "Refused",
+      Number.isFinite(row.bed_utilization_pct) ? `${number(row.bed_utilization_pct, 1)}%` : "Unknown",
+      row.estimated_time ? `${number(row.estimated_time.total_min)} min (software)` : "Unavailable",
+      notes.join("\n") || "No software blockers reported.",
+    ]);
+  }
+  const bom = report.yarn_bom;
+  const yarnRows = document.getElementById("inspectYarnRows");
+  for (const entry of bom.entries) {
+    appendRow(yarnRows, [
+      `${entry.carrier_id} / ${entry.yarn_id}`,
+      number(entry.estimated_yarn_m), number(entry.length_with_waste_m),
+      number(entry.estimated_weight_g), number(entry.estimated_skeins, 0),
+      entry.estimate_basis,
+    ]);
+  }
+  document.getElementById("inspectSummary").textContent =
+    `${report.name} · ${report.total_stitches} stitches · ${report.dimensions.course_count} formed courses · ${report.machine_compatibility.length} machine profiles · pattern SHA-256 ${report.pattern_sha256} · hardware execution authorized: false · physical knitting validated: false · fit claimed: false`;
+  document.getElementById("inspectDimensionNote").textContent =
+    `${report.dimensions.finished_dimensions_supported ? "Nominal dimensions at the stated gauge" : "Source layout only; finished dimensions are unresolved"}: ${report.dimensions.dimension_note}`;
+  document.getElementById("inspectYarnSummary").textContent =
+    `Total declared yarn: ${number(bom.total_yarn_m)} m · with ${number(bom.waste_factor_pct, 1)}% allowance: ${number(bom.total_with_waste_m)} m · estimated mass: ${number(bom.total_weight_g)} g · skeins: ${number(bom.total_skeins, 0)}. Unknown quantities remain unknown. Include finishing tails and extra swatches in your allowance; they are not added automatically.`;
+  document.getElementById("inspectPre").textContent = res.text;
+  const dl = document.getElementById("inspectDownloads");
+  makeDownload(dl, "knit_inspection.json", JSON.stringify(report, null, 2) + "\n", "application/json");
+  makeDownload(dl, "knit_inspection.txt", res.text);
+  document.getElementById("inspectOut").hidden = false;
+}
+
 function failEngine(message) {
   engineReady = false;
   pendingExportRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
+  pendingInspectRequests.clear();
   invalidateSwatch();
   invalidatePanel();
   invalidatePullover();
@@ -1370,6 +1459,7 @@ function failEngine(message) {
   invalidateDye();
   invalidateDyeExport();
   invalidateShell();
+  invalidateInspect();
   statusEl.textContent = "Engine unavailable.";
   runSwatchBtn.disabled = true;
   runPanelBtn.disabled = true;
@@ -1381,6 +1471,8 @@ function failEngine(message) {
   cancelDyeExportBtn.disabled = true;
   runShellBtn.disabled = true;
   cancelShellBtn.disabled = true;
+  runInspectBtn.disabled = true;
+  cancelInspectBtn.disabled = true;
   showError(message);
 }
 
@@ -1422,6 +1514,10 @@ function startWorker() {
       pendingShellRequests.delete(msg.request);
       cancelShellBtn.disabled = pendingShellRequests.size === 0;
     }
+    if (msg.kind === "inspect" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingInspectRequests.delete(msg.request);
+      cancelInspectBtn.disabled = pendingInspectRequests.size === 0;
+    }
     if (msg.type === "ready") {
       engineReady = true;
       statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
@@ -1433,6 +1529,7 @@ function startWorker() {
       runDyeBtn.disabled = false;
       runDyeExportBtn.disabled = false;
       runShellBtn.disabled = false;
+      runInspectBtn.disabled = false;
     } else if (msg.type === "loadError") {
       failEngine(msg.message);
     } else if (msg.type === "refusal") {
@@ -1450,6 +1547,7 @@ function startWorker() {
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
       if (msg.kind === "shell") clearShellResult();
+      if (msg.kind === "inspect") clearInspectResult();
       statusEl.textContent = `Refused (${msg.code}).`;
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
@@ -1467,6 +1565,7 @@ function startWorker() {
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
       if (msg.kind === "shell") clearShellResult();
+      if (msg.kind === "inspect") clearInspectResult();
       statusEl.textContent = "Error.";
       showError(msg.message);
     } else if (msg.type === "result") {
@@ -1492,6 +1591,7 @@ function startWorker() {
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h, target);
         else if (msg.kind === "dye_export") renderDyeExport(msg.result);
         else if (msg.kind === "shell") renderShell(msg.result);
+        else if (msg.kind === "inspect") renderInspect(msg.result);
       } catch (err) {
         if (msg.kind === "swatch") clearSwatchResult();
         if (msg.kind === "panel") clearPanelResult();
@@ -1501,6 +1601,7 @@ function startWorker() {
         if (msg.kind === "dye") clearDyeResult();
         if (msg.kind === "dye_export") clearDyeExportResult();
         if (msg.kind === "shell") clearShellResult();
+        if (msg.kind === "inspect") clearInspectResult();
         statusEl.textContent = "Render refused.";
         showError(String(err?.message || err));
       }
@@ -2177,11 +2278,13 @@ function cancelCurrentWork() {
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
+  pendingInspectRequests.clear();
   invalidateExport();
   invalidatePullover();
   invalidateDrape();
   invalidateDyeExport();
   invalidateShell();
+  invalidateInspect();
   for (const kind of ["swatch", "panel", "dye"]) latestRequestByKind[kind] = ++reqId;
   targetByRequest.clear();
   swatchContextByRequest.clear();
@@ -2189,7 +2292,7 @@ function cancelCurrentWork() {
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn]) {
+  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn, runInspectBtn]) {
     button.disabled = true;
   }
   clearError();
@@ -2201,6 +2304,7 @@ cancelExportBtn.addEventListener("click", cancelCurrentWork);
 cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
 cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
 cancelShellBtn.addEventListener("click", cancelCurrentWork);
+cancelInspectBtn.addEventListener("click", cancelCurrentWork);
 
 runDrapeBtn.addEventListener("click", async () => {
   clearError();
@@ -3019,6 +3123,108 @@ for (const id of [
   input.addEventListener("change", changed);
 }
 
+runInspectBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateInspect();
+  const request = latestRequestByKind.inspect;
+  let dispatched = false;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const pattern = document.getElementById("inspectPattern").files[0];
+    if (!pattern) throw new Error("Choose a saved knitting pattern JSON file.");
+    const actualGauge = document.getElementById("inspectGauge").files[0];
+    const qualification = document.getElementById("inspectQualification").files[0];
+    const sources = {
+      pattern_json: pattern,
+      ...(actualGauge ? { actual_gauge_json: actualGauge } : {}),
+      ...(qualification ? { qualification_json: qualification } : {}),
+    };
+    const files = Object.values(sources);
+    if (files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0) ||
+        files.reduce((total, file) => total + file.size, 0) > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("Pattern, actual gauge, and qualification files must be nonempty and fit the combined 4 MiB budget.");
+    }
+    // Freeze all controls before asynchronous reads; source and evidence stay as original text.
+    const options = {};
+    for (const [id, key, label] of [
+      ["inspectSkeinLength", "skein_length_m", "Length per Skein (m)"],
+      ["inspectSkeinWeight", "skein_weight_g", "Mass per Skein (g)"],
+      ["inspectWaste", "waste_factor_pct", "Extra Yarn Allowance (%)"],
+    ]) {
+      if (!document.getElementById(id).value.trim()) continue;
+      const value = parseFiniteInput(id, label);
+      if (key === "waste_factor_pct" ? value < 0 || value > 100 : value <= 0) {
+        throw new Error(`${label} must be ${key === "waste_factor_pct" ? "between 0 and 100" : "strictly positive"}.`);
+      }
+      options[key] = value;
+    }
+    const materialSha256 = document.getElementById("inspectMaterialSha256").value.trim();
+    if (materialSha256) {
+      if (!/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
+        throw new Error("Source Material SHA-256 must contain exactly 64 hexadecimal characters.");
+      }
+      options.material_sha256 = materialSha256;
+    }
+    const rawMachines = document.getElementById("inspectMachines").value.trim();
+    if (rawMachines) {
+      const machines = rawMachines.split(",").map((id) => id.trim());
+      if (machines.some((id) => !id) || machines.length > 16) {
+        throw new Error("Enter at most 16 comma-separated machine profile IDs, without empty entries.");
+      }
+      options.machines = machines;
+    }
+    pendingInspectRequests.add(request);
+    cancelInspectBtn.disabled = false;
+    statusEl.textContent = "Reading the local pattern, actual gauge, and qualification…";
+    const texts = Object.fromEntries(await Promise.all(
+      Object.entries(sources).map(async ([name, file]) => [name, await file.text()]),
+    ));
+    if (request !== latestRequestByKind.inspect || !engineReady) return;
+    if (actualGauge) {
+      try {
+        options.actual_gauge = JSON.parse(texts.actual_gauge_json);
+      } catch {
+        throw new Error("Actual Gauge must contain valid JSON.");
+      }
+      if (!options.actual_gauge || typeof options.actual_gauge !== "object" || Array.isArray(options.actual_gauge)) {
+        throw new Error("Actual Gauge must be a GaugeSpec JSON object.");
+      }
+    }
+    const payload = {
+      pattern_json: texts.pattern_json,
+      options,
+      ...(qualification ? { qualification_json: texts.qualification_json } : {}),
+    };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("The encoded pattern inspection request exceeds the 4 MiB budget.");
+    }
+    statusEl.textContent = "Inspecting the pattern and compiling each selected machine profile…";
+    worker.postMessage({ type: "inspect", request, payload });
+    dispatched = true;
+  } catch (err) {
+    if (request !== latestRequestByKind.inspect) return;
+    clearInspectResult();
+    statusEl.textContent = "Pattern inspection refused.";
+    showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingInspectRequests.delete(request);
+    cancelInspectBtn.disabled = pendingInspectRequests.size === 0;
+  }
+});
+
+for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste"]) {
+  const input = document.getElementById(id);
+  const changed = () => {
+    invalidateInspect();
+    clearError();
+    statusEl.textContent = engineReady
+      ? "Inspection inputs changed. Inspect again for a current report."
+      : "Waiting for the local engine…";
+  };
+  input.addEventListener("input", changed);
+  input.addEventListener("change", changed);
+}
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("pagehide", () => {
     invalidateSwatch();
@@ -3030,6 +3236,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     invalidateDye();
     invalidateDyeExport();
     invalidateShell();
+    invalidateInspect();
   });
 }
 

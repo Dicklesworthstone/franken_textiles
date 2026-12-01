@@ -3,7 +3,9 @@
 
 use ftx_core::receipt::sha256_hex;
 use ftx_export::knit::{export_calibration_swatch_kit, export_knit_document};
-use ftx_pattern::knit::{MachineProfile, WearerAgeClass, draft_calibration_swatch};
+use ftx_pattern::knit::{
+    KnitInspectOptions, MachineProfile, WearerAgeClass, draft_calibration_swatch, inspect_knit_doc,
+};
 use ftx_pattern::materials::Evidence;
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
@@ -36,6 +38,138 @@ fn run(dir: &std::path::Path, args: &[&str], success: bool) -> Value {
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn saved_inspection_matches_native_and_portable_without_rewriting_source() {
+    let dir = workspace("inspect-parity");
+    let profile = MachineProfile::kniterate_7e();
+    let mut doc = draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[7.0]).unwrap();
+    doc.gauge.yarn_tex = Some(200.0);
+    // The declared run is an independent synthetic accounting input, not a physical measurement.
+    doc.yarn_runs[0].total_yarn_length_m = 2.0;
+    let source = format!("\n{}\n", serde_json::to_string_pretty(&doc).unwrap());
+    let source_sha = doc.canonical_sha256().unwrap();
+    fs::write(dir.join("saved.json"), &source).unwrap();
+    let mut actual_gauge = doc.gauge.clone();
+    actual_gauge.wales_per_100mm *= 1.25;
+    actual_gauge.courses_per_100mm *= 0.8;
+    actual_gauge.relaxed_after_wash = true;
+    fs::write(
+        dir.join("actual-gauge.json"),
+        serde_json::to_vec(&actual_gauge).unwrap(),
+    )
+    .unwrap();
+    let options = KnitInspectOptions {
+        actual_gauge: Some(actual_gauge),
+        skein_length_m: Some(1.0),
+        waste_factor_pct: Some(10.0),
+        machines: vec!["kniterate-7e".into(), "hand-knit".into()],
+        ..KnitInspectOptions::default()
+    };
+    let native = inspect_knit_doc(&doc, &options).unwrap();
+    let cli = run(
+        &dir,
+        &[
+            "knit",
+            "inspect",
+            "saved.json",
+            "--actual-gauge",
+            "actual-gauge.json",
+            "--skein-length-m",
+            "1",
+            "--waste-pct",
+            "10",
+            "--machines",
+            "kniterate-7e, hand-knit",
+        ],
+        true,
+    );
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit::knit_inspect_json(
+            &json!({"pattern_json": source, "options": options}).to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cli["result"], serde_json::to_value(&native).unwrap());
+    assert_eq!(portable["report"], cli["result"]);
+    assert_eq!(native.pattern_sha256, source_sha);
+    assert_eq!(fs::read_to_string(dir.join("saved.json")).unwrap(), source);
+    assert_eq!(native.yarn_bom.total_yarn_m, Some(2.0));
+    assert!((native.yarn_bom.total_with_waste_m.unwrap() - 2.2).abs() < 1e-12);
+    assert!((native.yarn_bom.total_weight_g.unwrap() - 0.44).abs() < 1e-12);
+    assert_eq!(native.yarn_bom.total_skeins, Some(3));
+    let drift = native.gauge_drift.unwrap();
+    assert!((drift.width_delta_pct + 20.0).abs() < 1e-10);
+    assert!((drift.height_delta_pct - 25.0).abs() < 1e-10);
+    for flag in [
+        "hardware_execution_authorized",
+        "physical_knitting_validated",
+        "fit_claimed",
+    ] {
+        assert_eq!(portable[flag], false);
+        assert_eq!(cli["result"][flag], false);
+    }
+    assert!(
+        portable["text"]
+            .as_str()
+            .unwrap()
+            .contains("synthetic-yarn")
+    );
+}
+
+#[test]
+fn inspection_refuses_malformed_sources_options_and_missing_arguments() {
+    let dir = workspace("inspect-refusals");
+    let profile = MachineProfile::kniterate_7e();
+    let doc = draft_calibration_swatch(&profile, "synthetic-yarn", 8, 4, &[7.0]).unwrap();
+    let source = serde_json::to_string(&doc).unwrap();
+    fs::write(dir.join("saved.json"), &source).unwrap();
+    fs::write(dir.join("malformed.json"), "{broken").unwrap();
+    for (args, code) in [
+        (vec!["knit", "inspect"], "invalid_document"),
+        (
+            vec!["knit", "inspect", "malformed.json"],
+            "invalid_document",
+        ),
+        (
+            vec![
+                "knit",
+                "inspect",
+                "saved.json",
+                "--actual-gauge",
+                "malformed.json",
+            ],
+            "invalid_document",
+        ),
+        (
+            vec!["knit", "inspect", "saved.json", "--qual", "malformed.json"],
+            "invalid_document",
+        ),
+        (
+            vec![
+                "knit",
+                "inspect",
+                "saved.json",
+                "--machines",
+                "unknown-machine",
+            ],
+            "invalid_document",
+        ),
+        (
+            vec!["knit", "inspect", "saved.json", "--skein-length-m", "0"],
+            "out_of_range",
+        ),
+        (
+            vec!["knit", "inspect", "saved.json", "--waste-pct", "101"],
+            "out_of_range",
+        ),
+    ] {
+        let refused = run(&dir, &args, false);
+        assert_eq!(refused["refusal"]["code"], code, "{args:?}");
+    }
+    assert_eq!(fs::read_to_string(dir.join("saved.json")).unwrap(), source);
 }
 
 #[test]
@@ -190,6 +324,10 @@ fn production_export_consumes_the_selected_qualification_and_rejects_stale_gauge
     qual.cam_stitch_setting = 7.0;
     qual.evidence = Evidence::Estimate;
     qual.allow_estimates = true;
+    doc.metadata.insert(
+        "qualification_sha256".into(),
+        qual.canonical_sha256().unwrap(),
+    );
     fs::write(dir.join("saved.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
     fs::write(dir.join("qual.json"), serde_json::to_vec(&qual).unwrap()).unwrap();
     let cli = run(
@@ -222,6 +360,67 @@ fn production_export_consumes_the_selected_qualification_and_rejects_stale_gauge
         false
     );
 
+    let inspection_args = [
+        "knit",
+        "inspect",
+        "saved.json",
+        "--qual",
+        "qual.json",
+        "--material-sha256",
+        "synthetic-material",
+        "--machines",
+        "kniterate-7e,generic-vbed-12e",
+    ];
+    let inspection = run(&dir, &inspection_args, true);
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit::knit_inspect_json(
+            &json!({
+                "pattern_json": fs::read_to_string(dir.join("saved.json")).unwrap(),
+                "qualification_json": fs::read_to_string(dir.join("qual.json")).unwrap(),
+                "options": {
+                    "machines": ["kniterate-7e", "generic-vbed-12e"],
+                    "material_sha256": "synthetic-material",
+                },
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(inspection["result"], portable["report"]);
+    assert_eq!(
+        inspection["result"]["pattern_sha256"],
+        doc.canonical_sha256().unwrap()
+    );
+    let matrix = inspection["result"]["machine_compatibility"]
+        .as_array()
+        .unwrap();
+    assert_eq!(matrix[0]["hardware_compatible"], true);
+    assert_eq!(matrix[0]["estimated_time"]["software_estimate_only"], true);
+    assert_eq!(matrix[1]["hardware_compatible"], false);
+    assert!(matrix[1].get("estimated_time").is_none());
+    // A report without the independently selected evidence must retain the source binding.
+    let unqualified = run(
+        &dir,
+        &[
+            "knit",
+            "inspect",
+            "saved.json",
+            "--machines",
+            "kniterate-7e",
+        ],
+        true,
+    );
+    assert_eq!(
+        unqualified["result"]["machine_compatibility"][0]["hardware_compatible"],
+        false
+    );
+    assert!(
+        unqualified["result"]["machine_compatibility"][0]
+            .get("estimated_time")
+            .is_none()
+    );
+
     // Changing the pattern after measurement must not leave a seemingly certified directory.
     doc.gauge.wales_per_100mm += 1.0;
     fs::write(dir.join("changed.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
@@ -242,4 +441,17 @@ fn production_export_consumes_the_selected_qualification_and_rejects_stale_gauge
     );
     assert_eq!(refused["refusal"]["code"], "verification_mismatch");
     assert!(!dir.join("stale-gauge").exists());
+    let mut stale_inspection_args = inspection_args;
+    stale_inspection_args[2] = "changed.json";
+    let stale = run(&dir, &stale_inspection_args, true);
+    let row = &stale["result"]["machine_compatibility"][0];
+    assert_eq!(row["hardware_compatible"], false);
+    assert!(row.get("estimated_time").is_none());
+    assert!(
+        row["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reason| { reason.as_str().unwrap().contains("verification_mismatch") })
+    );
 }
