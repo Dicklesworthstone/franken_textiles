@@ -702,16 +702,16 @@ mod tests {
 
         // Fail-fast preflight catches mismatched material_sha256 and solver-vs-knit-law conflicts
         // BEFORE decoding empty model_bytes.
-        let profile = ftx_pattern::knit::MachineProfile::hand_knit(4.0);
+        let profile = ftx_pattern::knit::MachineProfile::kniterate_7e();
         let gauge = ftx_pattern::knit::GaugeSpec {
             wales_per_100mm: 22.0,
             courses_per_100mm: 30.0,
-            needle_pitch_mm: 4.0,
-            yarn_tex: Some(180.0),
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
             thickness_mm: Some(2.0),
             relaxed_after_wash: true,
         };
-        let panel = ftx_pattern::knit::ShapedPanelSpec {
+        let panel = ftx_pattern::knit::ParametricPanelSpec {
             name: "wasm_preflight_panel".into(),
             wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
             hem_width_mm: 120.0,
@@ -724,7 +724,7 @@ mod tests {
             rib_hem_courses: 0,
             cam_setting: 7.0,
             yarn_id: "merino-200tex".into(),
-            carrier_id: "1".into(),
+            carrier_id: ftx_pattern::knit::CarrierId("1".into()),
             has_hood_or_neck_drawstring: false,
         };
         let mut doc = ftx_pattern::knit::draft_shaped_panel(&panel, &gauge, &profile).unwrap();
