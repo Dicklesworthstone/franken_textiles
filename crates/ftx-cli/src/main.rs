@@ -209,7 +209,7 @@ const USAGE: &str = "usage:
   ftx knit swatch --out DIR [--machine ID] [--yarn ID] [--material-sha256 SHA256] [--needles N] [--courses-per-zone N] [--cams C1,C2,...] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit draft --age-class infant|child|adult --out DIR [--style panel|tube|pullover|rib] [--measurements M] [--body-fit REPORT] [--model PATH] [--machine ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--has-drawstring] [--json]
       panel: [--neck-mm N --neck-depth-mm N --shoulder-short-row-pairs N] [--cables GROUPS.json]
-      pullover: [--sleeve-cuff-mm N --upper-arm-mm N --sleeve-length-mm N --cuff-rib N] [--rib-courses N --collar-rib N]
+      pullover: [--sleeve-cuff-mm N --upper-arm-mm N --sleeve-length-mm N --cuff-rib N] [--rib-courses N --collar-rib N] [--rib-kind rib_1x1|rib_2x2|garter|seed] [--back-neck-short-rows N]
   ftx knit shape --age-class infant|child|adult --out NEW_DIR (--measurements M | --body-fit REPORT | --shell SHELL.json | --input ANATOMY.json) [--model PATH] [--region torso|left_sleeve|right_sleeve|full_upper_body|tube] [--ease EASE.json] [--allow-negative-ease] [--machine ID] [--qual SWATCH.json --material-sha256 SHA256] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit verify PATTERN.knit.json [--machine ID] [--age-class infant|child|adult|swatch] [--strict-knitout] [--qual SWATCH.json --material-sha256 SHA256] [--json]
   ftx knit inspect PATTERN.knit.json [--actual-gauge GAUGE.json] [--skein-length-m M] [--skein-weight-g G] [--waste-pct PCT] [--machines ID,ID] [--qual SWATCH.json --material-sha256 SHA256] [--json]
