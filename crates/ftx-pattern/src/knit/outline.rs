@@ -362,16 +362,18 @@ pub fn draft_outline_panel(
         wanted.pop();
         targets.pop();
     }
-    let skip = wanted.iter().take_while(|s| s.is_empty()).count();
+    // Likewise a hem that rises in the middle (a pattern piece's slightly curved hem) meets only its corners in its
+    // lowest course: those courses, too, start above the first that is one stretch.
+    let skip = wanted.iter().take_while(|s| s.len() != 1).count();
     wanted.drain(..skip);
     targets.drain(..skip);
     let hem_y = y_lo + skip as f64 * course_h;
     if hem_y - y_lo > tolerance + course_h {
         return Err(bad(format!(
-            "the outline's lowest {:.1} mm is narrower than one stitch and would not be knitted; the tolerance is {tolerance:.1} mm",
+            "the outline's lowest {:.1} mm is not one stretch of fabric a stitch wide (it is narrower, or divided) and would not be knitted; the tolerance is {tolerance:.1} mm",
             hem_y - y_lo
         ))
-        .repair("draw the bottom at least one stitch wide, or turn the shape"));
+        .repair("draw the bottom as one piece at least one stitch wide, or turn the shape"));
     }
     let formed = wanted.len() as u32;
     if wanted.first().is_none_or(|s| s.len() != 1) {
@@ -453,6 +455,15 @@ pub fn draft_outline_panel(
                     if l > r {
                         let m = (l + r) / 2;
                         (l, r) = (m, m);
+                    }
+                    // A single stitch takes in the loops beyond both its edges: keep the stretch two stitches wide
+                    // until both edges' loops fit on one hook with its own.
+                    while l == r && (l - pl).max(0) + (pr - r).max(0) > narrow && (l > pl || r < pr) {
+                        if l > pl {
+                            l -= 1;
+                        } else {
+                            r += 1;
+                        }
                     }
                     (l, r)
                 })
