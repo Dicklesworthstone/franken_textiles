@@ -28,8 +28,24 @@ self.onmessage = async ({ data: msg }) => {
     if (loadFailure) throw loadFailure;
     let result;
     if (msg.type === "outline") {
-      const r = envelope(ftx.knit_outline_json(JSON.stringify(msg.payload)));
-      result = { pattern_json: r.pattern_json, fidelity: r.fidelity, metadata: r.metadata, stitch_count: r.stitch_count };
+      // A hand-drawn shape ({auto: true, request}) is tried upright, then a quarter-turn each way, then upside down
+      // (the courses then run across the drawing); the first the engine knits is returned with its turn, and the
+      // upright refusal is kept so the page can say why it turned the shape.
+      const auto = msg.payload.auto === true, request = auto ? msg.payload.request : msg.payload;
+      const turn = (pts, q) => pts.map(([x, y]) => q === 1 ? [-y, x] : q === 2 ? [-x, -y] : q === 3 ? [y, -x] : [x, y]);
+      let first = null;
+      for (const q of auto ? [0, 1, 3, 2] : [0]) {
+        const outline = turn(request.panel.outline_mm, q);
+        try {
+          const r = envelope(ftx.knit_outline_json(JSON.stringify({ ...request, panel: { ...request.panel, outline_mm: outline } })));
+          result = { pattern_json: r.pattern_json, fidelity: r.fidelity, metadata: r.metadata, stitch_count: r.stitch_count,
+            turn: q, outline, upright_refusal: q ? first?.message ?? null : null };
+          break;
+        } catch (error) {
+          first ??= error;
+        }
+      }
+      if (!result) throw first;
     } else if (msg.type === "machine") {
       // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
       const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));

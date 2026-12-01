@@ -167,7 +167,15 @@ export function simplify(pts: Pt[], eps: number): Pt[] {
 /** A finished hand-drawn stroke as an outline: simplified, without the closing repeat, hem at y = 0. */
 export function strokeOutline(stroke: Pt[]): Pt[] | null {
   if (stroke.length < 6) return null;
-  const s = simplify(stroke, 1.5);
+  // A hand wobbles: average each point with its neighbours round the closed stroke (a 7-point window), then keep the
+  // fewest points within 2 mm.
+  const n = stroke.length, k = 3;
+  const smooth = stroke.map((_, i) => {
+    let x = 0, y = 0;
+    for (let j = -k; j <= k; j++) { const p = stroke[(i + j + n) % n]; x += p[0]; y += p[1]; }
+    return [x / (2 * k + 1), y / (2 * k + 1)] as Pt;
+  });
+  const s = simplify(smooth, 2);
   if (s.length > 3 && Math.hypot(s[0][0] - s[s.length - 1][0], s[0][1] - s[s.length - 1][1]) < 1e-6) s.pop();
   if (s.length < 3) return null;
   const y0 = Math.min(...s.map(p => p[1]));

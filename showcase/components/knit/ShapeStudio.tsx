@@ -116,7 +116,8 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   const [stroke, setStroke] = useState<Pt[] | null>(null);
   const [archive, setArchive] = useState<string | null>(null);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
-  const [shown, setShown] = useState<{ result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string } | null>(
+  const [shown, setShown] = useState<{ result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string;
+    turn?: number; knitOutline?: Pt[]; uprightRefusal?: string | null } | null>(
     { result: baked.result, ms: null, live: false, handles: startHandles(presetOf(baked.preset)), preset: baked.preset });
   const [refusal, setRefusal] = useState<{ code: string; message: string } | null>(null);
   const [vm, setVm] = useState<Vm | null>(baked.vm);
@@ -135,14 +136,17 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
-      const reply = await askShape("outline", outlineRequest(outline, preset.rib, `shape_${preset.id}`, PREVIEW_GAUGE));
+      const request = outlineRequest(outline, preset.rib, `shape_${preset.id}`, PREVIEW_GAUGE);
+      // A hand-drawn shape may be knitted turned (the worker tries each quarter-turn); a preset is knitted as drawn.
+      const reply = await askShape("outline", presetId === FREE.id ? { auto: true, request } : request);
       if (!reply || stale) return;
       setBusy(false);
       if (!reply.ok && reply.code === "engine_unavailable") return;
       if (reply.ok) {
         setRefusal(null);
         const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count };
-        setShown({ result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json });
+        setShown({ result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
+          turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
         lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined };
       } else {
         setShown(null);
@@ -186,12 +190,15 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   // The drawing's frame: the outline and the knitting, whichever is larger, with room for the handles; drawing by
   // hand, a fixed 40 x 40 cm sheet with a 10 cm grid.
   const svg = useRef<SVGSVGElement>(null);
+  // A turned hand-drawn shape is shown as it is knitted: turned, in its own frame.
+  const turned = shown && shown.preset === presetId && shown.turn ? shown : null;
+  const drawn = turned?.knitOutline ?? outline;
   const frame = useMemo(() => {
-    if (presetId === FREE.id) return { x: -210, y: -410, w: 420, h: 420 };
-    const b = bounds([...outline, ...preset.handles.map(h => h.at)]);
     const pad = 26;
+    if (presetId === FREE.id && !turned) return { x: -210, y: -410, w: 420, h: 420 };
+    const b = bounds([...drawn, ...preset.handles.map(h => h.at)]);
     return { x: b.x0 - pad, y: -b.y1 - pad, w: b.x1 - b.x0 + 2 * pad, h: b.y1 - b.y0 + 2 * pad };
-  }, [outline, presetId, preset]);
+  }, [drawn, presetId, preset, turned]);
   const strokeAt = (e: React.PointerEvent): Pt | null => {
     const m = svg.current?.getScreenCTM();
     if (!m) return null;
@@ -238,7 +245,7 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
     data-worst={result ? result.fidelity.max_edge_error_mm.toFixed(3) : undefined}
     data-overlap={result ? result.fidelity.area_overlap.toFixed(4) : undefined}
     data-tolerance={result ? result.fidelity.tolerance_mm.toFixed(3) : undefined}
-    data-stitches={result ? result.count : undefined}>
+    data-stitches={result ? result.count : undefined} data-turn={turned?.turn ?? 0}>
     <figure className="ks-stage">
       <svg ref={svg} className="ks-drawing" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} role="img"
         aria-label={`${preset.name}: your outline${result ? `, knitted in ${fmt(result.count)} stitches, worst edge ${mm(result.fidelity.max_edge_error_mm)} from the line` : refusal ? ", refused by the engine" : ""}`}
@@ -265,7 +272,7 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
           {[0, 100, 200, 300, 400].map(y => <line key={`y${y}`} x1={-200} y1={-y} x2={200} y2={-y} />)}
           <text x={-196} y={-388}>10 cm</text>
         </g>}
-        {outline.length >= 3 && <Fabric result={result} outline={outline} />}
+        {drawn.length >= 3 && <Fabric result={result} outline={drawn} />}
         {stroke && <path className="ks-ink" d={stroke.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(-y).toFixed(1)}`).join("")} />}
         {presetId === FREE.id && !free && !stroke && <text className="ks-hint" x={0} y={-200} textAnchor="middle">Draw a closed shape here</text>}
         {preset.handles.map(hd => {
@@ -311,6 +318,8 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
         {shown === null && <button type="button" onClick={back}>Back to the last shape it knitted</button>}
       </div> : result && f && <div className="ks-verdict" aria-live="polite">
         <b>{f.max_edge_error_mm <= f.wale_pitch_mm / 2 ? "Knitted to your line" : `Within ${mm(f.max_edge_error_mm)} of your line`}</b>
+        {turned && <p className="ks-turned">Knitted turned {turned.turn === 2 ? "upside down" : "a quarter"}, so the courses run
+          {turned.turn === 2 ? " the other way up" : " across your drawing"}: upright, the engine refused it. {turned.uprightRefusal}</p>}
         <dl>
           <div><dt>Worst edge</dt><dd>{mm(f.max_edge_error_mm)}<small>half a stitch is {mm(f.wale_pitch_mm / 2)}</small></dd></div>
           <div><dt>Shape shared</dt><dd>{fmt(f.area_overlap * 100, 1)}%<small>of the drawn and knitted area</small></dd></div>
