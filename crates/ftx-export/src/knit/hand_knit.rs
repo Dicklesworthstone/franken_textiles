@@ -66,11 +66,17 @@ pub fn export_hand_knit_document(
     // Bed identity is therefore part of the chart address, never a display-only annotation.
     let mut beds = BTreeSet::new();
     let mut grid = BTreeMap::new();
+    let mut carrier_yarn: BTreeMap<String, String> = BTreeMap::new();
     for st in &doc.stitches {
         min_w = min_w.min(st.wale);
         max_w = max_w.max(st.wale);
         max_c = max_c.max(st.course);
         beds.insert(st.bed);
+        if let Some(cid) = st.carrier_ids.first() {
+            carrier_yarn
+                .entry(cid.as_str().to_string())
+                .or_insert_with(|| st.yarn_id.clone());
+        }
         if grid.insert((st.bed, st.course, st.wale), st).is_some() {
             return Err(Refusal::new(
                 RefusalCode::InvalidDocument,
@@ -82,6 +88,13 @@ pub fn export_hand_knit_document(
             .repair("give distinct stitch operations distinct courses or needle-bed addresses"));
         }
     }
+    let carrier_palette: Vec<(String, String)> = carrier_yarn.into_iter().collect();
+    let carrier_index: BTreeMap<&str, usize> = carrier_palette
+        .iter()
+        .enumerate()
+        .map(|(idx, (cid, _))| (cid.as_str(), idx))
+        .collect();
+    let multi_carrier = carrier_palette.len() > 1;
     let cols_i64 = i64::from(max_w) - i64::from(min_w) + 1;
     let rows_u64 = u64::from(max_c) + 1;
     if cols_i64 <= 0
@@ -146,8 +159,14 @@ pub fn export_hand_knit_document(
     let panel_gap = 14.0;
     let all_charts_h = chart_h * beds.len() as f64 + panel_gap * (beds.len() - 1) as f64;
     let cal_block_w = 112.0; // holds 100 mm calibration square + legend
+    let carrier_legend_extra_h = if multi_carrier {
+        carrier_palette.len() as f64 * 7.5 + 16.0
+    } else {
+        0.0
+    };
     let page_w = (margin * 2.0 + chart_w.max(cal_block_w) + 18.0).max(210.0);
-    let svg_h = (margin * 2.0 + header_h + all_charts_h + 125.0).max(297.0);
+    let svg_h =
+        (margin * 2.0 + header_h + all_charts_h + 125.0 + carrier_legend_extra_h).max(297.0);
     let chart_x = margin + 10.0;
     let chart_y = margin + header_h;
     // Tile only at cell boundaries: a stitch is never clipped, duplicated or scaled to fit.
@@ -213,11 +232,27 @@ pub fn export_hand_knit_document(
                 let wale = min_w + c as i32;
                 let x0 = chart_x + c as f64 * cell;
                 if let Some(stitch) = grid.get(&(bed, course, wale)) {
+                    let c_idx = stitch
+                        .carrier_ids
+                        .first()
+                        .and_then(|c| carrier_index.get(c.as_str()).copied())
+                        .unwrap_or(0);
+                    let cell_fill = if multi_carrier {
+                        carrier_svg_fill(c_idx)
+                    } else {
+                        "none"
+                    };
+                    let carrier_attr = stitch
+                        .carrier_ids
+                        .first()
+                        .map_or("", |c| c.as_str());
                     let _ = write!(
                         svg,
-                        r##"<g id="hand-knit-stitch-{id}" data-bed="{bed}" data-course="{course}" data-wale="{wale}"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="none" stroke="#444444" stroke-width="0.22"/>"##,
+                        r##"<g id="hand-knit-stitch-{id}" data-bed="{bed}" data-course="{course}" data-wale="{wale}" data-carrier="{carrier}"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="{fill}" stroke="#444444" stroke-width="0.22"/>"##,
                         id = stitch.id,
                         bed = bed.knitout_prefix(),
+                        carrier = xml_escape(&ascii_text(carrier_attr)),
+                        fill = cell_fill,
                         x = fnum(x0, 2),
                         y = fnum(y0, 2),
                         s = fnum(cell, 2)
@@ -253,6 +288,40 @@ pub fn export_hand_knit_document(
                     r#"<text x="{x}" y="{y}" font-family="Helvetica, sans-serif" font-size="2.5">{row_num}</text>"#,
                     x = fnum(chart_x + chart_w + 2.0, 2),
                     y = fnum(y0 + cell * 0.72, 2)
+                );
+            }
+        }
+        // Bold 5x5 major counting guide lines (lines only, no transforms)
+        for c in (5..cols).step_by(5) {
+            let gx = chart_x + c as f64 * cell;
+            let _ = write!(
+                svg,
+                r##"<line x1="{gx}" y1="{y1}" x2="{gx}" y2="{y2}" stroke="#1a1a1a" stroke-width="0.46"/>"##,
+                gx = fnum(gx, 2),
+                y1 = fnum(panel_y, 2),
+                y2 = fnum(panel_y + chart_h, 2),
+            );
+        }
+        for course_mark in (5..rows).step_by(5) {
+            let gy = panel_y + (rows - course_mark) as f64 * cell;
+            let _ = write!(
+                svg,
+                r##"<line x1="{x1}" y1="{gy}" x2="{x2}" y2="{gy}" stroke="#1a1a1a" stroke-width="0.46"/>"##,
+                x1 = fnum(chart_x, 2),
+                x2 = fnum(chart_x + chart_w, 2),
+                gy = fnum(gy, 2),
+            );
+        }
+        // 5-wale column numbering along the bottom of each chart panel
+        let col_label_y = panel_y + chart_h + 3.4;
+        for c in 0..cols {
+            let col_num = c + 1;
+            if col_num == 1 || col_num.is_multiple_of(5) || col_num == cols {
+                let _ = write!(
+                    svg,
+                    r#"<text x="{x}" y="{y}" font-family="Helvetica, sans-serif" font-size="2.3" text-anchor="middle">{col_num}</text>"#,
+                    x = fnum(chart_x + (c as f64 + 0.5) * cell, 2),
+                    y = fnum(col_label_y, 2),
                 );
             }
         }
@@ -305,7 +374,34 @@ pub fn export_hand_knit_document(
             lbl = xml_escape(label)
         );
     }
-    svg.push_str("</g>\n</svg>\n");
+    svg.push_str("</g>\n");
+    if multi_carrier {
+        let cl_y = cal_y + 106.0;
+        svg.push_str(r#"<g id="carrier-legend">"#);
+        let _ = write!(
+            svg,
+            r#"<text x="{x}" y="{y}" font-family="Helvetica, sans-serif" font-size="3.2" font-weight="bold">Yarn Carriers / Colors</text>"#,
+            x = fnum(cal_x, 2),
+            y = fnum(cl_y + 3.0, 2),
+        );
+        for (idx, (cid, yid)) in carrier_palette.iter().enumerate() {
+            let cy = cl_y + 6.0 + idx as f64 * 7.0;
+            let fill = carrier_svg_fill(idx);
+            let label = ascii_text(&format!("Carrier {cid}: {yid}"));
+            let _ = write!(
+                svg,
+                r##"<rect x="{x}" y="{y}" width="5" height="5" fill="{fill}" stroke="#333333" stroke-width="0.25"/><text x="{tx}" y="{ty}" font-family="Helvetica, sans-serif" font-size="3">{lbl}</text>"##,
+                x = fnum(cal_x, 2),
+                y = fnum(cy, 2),
+                fill = fill,
+                tx = fnum(cal_x + 7.0, 2),
+                ty = fnum(cy + 3.8, 2),
+                lbl = xml_escape(&label),
+            );
+        }
+        svg.push_str("</g>\n");
+    }
+    svg.push_str("</svg>\n");
 
     // 2. Build vector PDF using ftx-export's native PdfDoc/Canvas engine
     let mut pdf = PdfDoc::new(
@@ -394,9 +490,20 @@ pub fn export_hand_knit_document(
                             Vec2::new(x0, y0 + cell),
                         ];
                         if let Some(stitch) = grid.get(&(bed, course, wale)) {
+                            let c_idx = stitch
+                                .carrier_ids
+                                .first()
+                                .and_then(|c| carrier_index.get(c.as_str()).copied())
+                                .unwrap_or(0);
                             cv.stroke_gray(0.25);
-                            cv.path(&box_pts, true);
-                            cv.raw("S");
+                            if multi_carrier && c_idx > 0 {
+                                cv.fill_gray(carrier_pdf_gray(c_idx));
+                                cv.path(&box_pts, true);
+                                cv.raw("B");
+                            } else {
+                                cv.path(&box_pts, true);
+                                cv.raw("S");
+                            }
                             if let Some(mark) = cable_marks.get(&(bed, course, wale)) {
                                 cv.fill_gray(0.0);
                                 cv.text(
@@ -426,6 +533,46 @@ pub fn export_hand_knit_document(
                             &row_num.to_string(),
                             2.4,
                             TextAnchor::Start,
+                            false,
+                            None,
+                        );
+                    }
+                }
+                // Bold 5x5 major counting guide lines (2-point lines only, no extra cell boxes)
+                cv.width(0.46);
+                cv.stroke_gray(0.1);
+                for c in first_col..last_col {
+                    if c > first_col && c.is_multiple_of(5) {
+                        let gx = chart_x + (c - first_col) as f64 * cell;
+                        cv.path(
+                            &[Vec2::new(gx, chart_y), Vec2::new(gx, chart_y + tile_h)],
+                            false,
+                        );
+                        cv.raw("S");
+                    }
+                }
+                for r in first_row..last_row {
+                    let course_above = rows - r;
+                    if r > first_row && course_above.is_multiple_of(5) {
+                        let gy = chart_y + (r - first_row) as f64 * cell;
+                        cv.path(
+                            &[Vec2::new(chart_x, gy), Vec2::new(chart_x + tile_w, gy)],
+                            false,
+                        );
+                        cv.raw("S");
+                    }
+                }
+                // 5-wale column numbering along the bottom edge of this tile
+                cv.fill_gray(0.0);
+                for c in first_col..last_col {
+                    let col_num = c + 1;
+                    if c == first_col || c + 1 == last_col || col_num.is_multiple_of(5) {
+                        cv.text(
+                            chart_x + ((c - first_col) as f64 + 0.5) * cell,
+                            chart_y + tile_h + 3.4,
+                            &col_num.to_string(),
+                            2.2,
+                            TextAnchor::Middle,
                             false,
                             None,
                         );
@@ -536,6 +683,71 @@ pub fn export_hand_knit_document(
         instr,
         "The guide below lists source stitch operations in increasing wale order. Bed names do not imply right/wrong sides or a working direction; follow the pattern's flat or circular construction and chart legend. Gaps are no-stitch cells.\n"
     );
+
+    // Pattern summary and honest yarn estimate (no fabricated weights when yarn_tex is absent)
+    {
+        let wale_pitch = doc.gauge.blocked_wale_pitch_mm();
+        let course_height = doc.gauge.blocked_course_height_mm();
+        let width_mm = cols as f64 * wale_pitch;
+        let height_mm = rows as f64 * course_height;
+        let _ = writeln!(instr, "## Pattern summary and yarn estimate\n");
+        let _ = writeln!(
+            instr,
+            "- Total source stitches: {} across {} courses and {} wale columns ({} bed panel(s))",
+            doc.stitches.len(),
+            rows,
+            cols,
+            beds.len()
+        );
+        let _ = writeln!(
+            instr,
+            "- Nominal flat span at stated gauge: {:.1} mm wide x {:.1} mm tall (software gauge estimate, not a fit claim)",
+            width_mm, height_mm
+        );
+        let mut kind_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for st in &doc.stitches {
+            *kind_counts.entry(cyc_abbrev(st.kind)).or_insert(0) += 1;
+        }
+        let breakdown: Vec<String> = kind_counts
+            .iter()
+            .map(|(k, n)| format!("{k}={n}"))
+            .collect();
+        let _ = writeln!(instr, "- Stitch counts by symbol: {}", breakdown.join(", "));
+        if !doc.yarn_runs.is_empty() {
+            let mut total_m = 0.0;
+            for run in &doc.yarn_runs {
+                total_m += run.total_yarn_length_m;
+                let wt = doc.gauge.yarn_tex.map_or_else(
+                    || "weight unknown (yarn_tex not supplied)".to_string(),
+                    |tex| format!("est {:.1} g at {:.0} tex", run.total_yarn_length_m * tex / 1000.0, tex),
+                );
+                let _ = writeln!(
+                    instr,
+                    "- Carrier {} ({}): courses {}-{}, est {:.2} m ({wt})",
+                    ascii_text(run.carrier_id.as_str()),
+                    ascii_text(&run.yarn_id),
+                    run.start_course + 1,
+                    run.end_course + 1,
+                    run.total_yarn_length_m,
+                );
+            }
+            let total_wt = doc.gauge.yarn_tex.map_or_else(
+                || "weight unknown".to_string(),
+                |tex| format!("est {:.1} g", total_m * tex / 1000.0),
+            );
+            let _ = writeln!(
+                instr,
+                "- Total estimated yarn across runs: {:.2} m ({total_wt})\n",
+                total_m
+            );
+        } else {
+            let _ = writeln!(
+                instr,
+                "- Yarn length: not declared in yarn_runs (estimate unavailable)\n"
+            );
+        }
+    }
+
     if let Some(finishing) = doc.metadata.get("manual_finishing") {
         let _ = writeln!(
             instr,
@@ -648,6 +860,16 @@ pub fn export_hand_knit_document(
         }
         instr.push('\n');
     }
+    // Build per-(course, bed) formatted rows once, then emit BOTH a human-friendly condensed
+    // repeat-folded guide and the exact course-by-course reference!
+    struct FormattedRow {
+        course_1based: u32,
+        bed: Bed,
+        stitch_count: usize,
+        raw_text: String,
+        folded_text: String,
+    }
+    let mut formatted_rows: Vec<FormattedRow> = Vec::new();
     for course in 0..=max_c {
         for &bed in &beds {
             let present_wales: Vec<i32> = (min_w..=max_w)
@@ -657,32 +879,123 @@ pub fn export_hand_knit_document(
             else {
                 continue;
             };
-            let mut runs: Vec<(Option<LoopKind>, usize)> = Vec::new();
+            let stitch_count = present_wales.len();
+            // Raw run-length encoding (kind only) for exact legacy reference lines
+            let mut raw_runs: Vec<(Option<LoopKind>, usize)> = Vec::new();
+            // Carrier-aware run-length encoding for condensed human-readable instructions
+            let mut rich_runs: Vec<(Option<(LoopKind, &str)>, usize)> = Vec::new();
             for wale in first_w..=last_w {
-                let entry = grid.get(&(bed, course, wale)).map(|s| s.kind);
-                if let Some(last) = runs.last_mut()
-                    && last.0 == entry
+                let st_opt = grid.get(&(bed, course, wale));
+                let kind_entry = st_opt.map(|s| s.kind);
+                if let Some(last) = raw_runs.last_mut()
+                    && last.0 == kind_entry
                 {
                     last.1 += 1;
-                    continue;
+                } else {
+                    raw_runs.push((kind_entry, 1));
                 }
-                runs.push((entry, 1));
+                let rich_entry = st_opt.map(|s| {
+                    let cid = s.carrier_ids.first().map_or("", |c| c.as_str());
+                    (s.kind, cid)
+                });
+                if let Some(last) = rich_runs.last_mut()
+                    && last.0 == rich_entry
+                {
+                    last.1 += 1;
+                } else {
+                    rich_runs.push((rich_entry, 1));
+                }
             }
-            let tokens: Vec<String> = runs
+            let raw_tokens: Vec<String> = raw_runs
                 .into_iter()
                 .map(|(k, n)| match k {
                     Some(kind) => format!("{}{n}", cyc_abbrev(kind)),
                     None => format!("gap {n}"),
                 })
                 .collect();
+            let rich_tokens: Vec<String> = rich_runs
+                .into_iter()
+                .map(|(entry, n)| match entry {
+                    Some((kind, cid)) if multi_carrier && !cid.is_empty() => {
+                        format!("[C{}] {}{n}", ascii_text(cid), cyc_abbrev(kind))
+                    }
+                    Some((kind, _)) => format!("{}{n}", cyc_abbrev(kind)),
+                    None => format!("gap {n}"),
+                })
+                .collect();
+            let folded_tokens = fold_stitch_repeats(&rich_tokens);
+            formatted_rows.push(FormattedRow {
+                course_1based: course + 1,
+                bed,
+                stitch_count,
+                raw_text: raw_tokens.join(", "),
+                folded_text: folded_tokens.join(", "),
+            });
+        }
+    }
+
+    // Condensed repeat-folded guide with identical-course consolidation and stitch-count deltas
+    let _ = writeln!(instr, "## Condensed row-by-row guide\n");
+    let mut prev_bed_count: BTreeMap<Bed, usize> = BTreeMap::new();
+    let mut idx = 0usize;
+    while idx < formatted_rows.len() {
+        let start = &formatted_rows[idx];
+        let mut end_idx = idx;
+        if beds.len() == 1 {
+            while end_idx + 1 < formatted_rows.len()
+                && formatted_rows[end_idx + 1].bed == start.bed
+                && formatted_rows[end_idx + 1].folded_text == start.folded_text
+                && formatted_rows[end_idx + 1].stitch_count == start.stitch_count
+                && formatted_rows[end_idx + 1].course_1based
+                    == formatted_rows[end_idx].course_1based + 1
+            {
+                end_idx += 1;
+            }
+        }
+        let end = &formatted_rows[end_idx];
+        let delta_str = prev_bed_count.get(&start.bed).map_or_else(String::new, |&prev| {
+            let delta = start.stitch_count as isize - prev as isize;
+            if delta != 0 {
+                format!(", {delta:+}")
+            } else {
+                String::new()
+            }
+        });
+        prev_bed_count.insert(start.bed, end.stitch_count);
+        if start.course_1based == end.course_1based {
             let _ = writeln!(
                 instr,
-                "Course {} - {}: {}",
-                course + 1,
-                bed_label(bed),
-                tokens.join(", ")
+                "Course {} - {}: {} [{} sts{delta_str}]",
+                start.course_1based,
+                bed_label(start.bed),
+                start.folded_text,
+                start.stitch_count
+            );
+        } else {
+            let span = end.course_1based - start.course_1based + 1;
+            let _ = writeln!(
+                instr,
+                "Courses {}-{} ({span} courses) - {}: {} [{} sts{delta_str}]",
+                start.course_1based,
+                end.course_1based,
+                bed_label(start.bed),
+                start.folded_text,
+                start.stitch_count
             );
         }
+        idx = end_idx + 1;
+    }
+
+    let _ = writeln!(instr, "\n## Full course-by-course reference\n");
+    for row in &formatted_rows {
+        let _ = writeln!(
+            instr,
+            "Course {} - {}: {} [{} sts]",
+            row.course_1based,
+            bed_label(row.bed),
+            row.raw_text,
+            row.stitch_count
+        );
     }
 
     let svg_sha256 = sha256_hex(svg.as_bytes());
@@ -703,6 +1016,65 @@ const fn bed_label(bed: Bed) -> &'static str {
         Bed::FrontSlider => "Front slider",
         Bed::BackSlider => "Back slider",
     }
+}
+
+/// High-contrast, pastel cell tints for multi-carrier SVG charts (keeps black CYC symbols crisp).
+const fn carrier_svg_fill(index: usize) -> &'static str {
+    match index % 6 {
+        0 => "#ffffff",
+        1 => "#dbeafe",
+        2 => "#fef3c7",
+        3 => "#dcfce7",
+        4 => "#fce7f3",
+        _ => "#e0e7ff",
+    }
+}
+
+/// Soft grayscale fills for multi-carrier PDF tiles (carrier 0 stays white).
+const fn carrier_pdf_gray(index: usize) -> f64 {
+    match index % 5 {
+        0 => 1.0,
+        1 => 0.90,
+        2 => 0.80,
+        3 => 0.72,
+        _ => 0.64,
+    }
+}
+
+/// Fold consecutive repeating stitch blocks (period 2..=8) into standard knitting repeat prose
+/// such as `*k2, p2* x6` so human hand-knitters do not have to parse ungrouped 100-token rows.
+fn fold_stitch_repeats(tokens: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let n = tokens.len();
+    let mut i = 0usize;
+    while i < n {
+        let mut best: Option<(usize, usize)> = None; // (period, reps)
+        let max_p = 8usize.min((n - i) / 2);
+        for p in 2..=max_p {
+            let block = &tokens[i..i + p];
+            let mut reps = 1usize;
+            while i + (reps + 1) * p <= n && &tokens[i + reps * p..i + (reps + 1) * p] == block {
+                reps += 1;
+            }
+            if reps >= 2 && p * reps >= 4 {
+                let better = match best {
+                    None => true,
+                    Some((bp, br)) => p * reps > bp * br || (p * reps == bp * br && p < bp),
+                };
+                if better {
+                    best = Some((p, reps));
+                }
+            }
+        }
+        if let Some((p, reps)) = best {
+            out.push(format!("*{}* x{reps}", tokens[i..i + p].join(", ")));
+            i += p * reps;
+        } else {
+            out.push(tokens[i].clone());
+            i += 1;
+        }
+    }
+    out
 }
 
 /// Dedicated acceptance check for human hand-knit CYC vector SVG outputs (`FTX-K07`).
@@ -1644,5 +2016,86 @@ mod tests {
                 .iter()
                 .all(|c| c.ok)
         );
+    }
+
+    #[test]
+    fn repeat_folding_column_numbers_carrier_tinting_and_yarn_bom_render_cleanly() {
+        use ftx_pattern::knit::{
+            CarrierId, GaugeSpec, MachineProfile, ParametricPanelSpec, StitchTexture, TextureZone,
+            WearerAgeClass, apply_stitch_texture, draft_shaped_panel,
+        };
+
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 24.0,
+            courses_per_100mm: 32.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(1.6),
+            relaxed_after_wash: true,
+        };
+        let spec = ParametricPanelSpec {
+            name: "fair_isle_hand_chart".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            hem_width_mm: 80.0,
+            chest_width_mm: 80.0,
+            length_mm: 50.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 4.0,
+            yarn_id: "merino-cream".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let base = draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+        let fair_isle = apply_stitch_texture(
+            &base,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("2".to_string()),
+                secondary_yarn_id: "merino-navy".to_string(),
+                motif_rows: vec!["..##".to_string(), "##..".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: false,
+            },
+            &TextureZone::default(),
+            &profile,
+        )
+        .unwrap();
+        let exported = export_hand_knit_document(&fair_isle.doc, "2026-11-30T12:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&exported.svg_text, "fair-isle.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&exported.pdf_bytes, "fair-isle.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        // Multi-carrier SVG includes pastel tint fill and carrier legend
+        assert!(exported.svg_text.contains(r#"id="carrier-legend""#));
+        assert!(exported.svg_text.contains(r##"fill="#dbeafe""##));
+        assert!(exported.svg_text.contains("Carrier 2: merino-navy"));
+        // Bold 5x5 guide lines exist in SVG
+        assert!(exported.svg_text.contains(r#"stroke-width="0.46""#));
+        // Written guide includes yarn BOM, condensed repeat folding, and stitch counts
+        assert!(
+            exported
+                .instructions_text
+                .contains("## Pattern summary and yarn estimate")
+        );
+        assert!(
+            exported
+                .instructions_text
+                .contains("## Condensed row-by-row guide")
+        );
+        assert!(exported.instructions_text.contains("*[C1] k2, [C2] k2* x"));
+        assert!(exported.instructions_text.contains("est "));
+        assert!(exported.instructions_text.contains("200 tex"));
     }
 }
