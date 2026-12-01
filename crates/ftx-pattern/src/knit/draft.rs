@@ -395,9 +395,11 @@ pub fn draft_calibration_swatch(
 }
 
 /// Drafts a measured flat panel with hem rib, side taper, armhole decreases, and explicit
-/// chain bind-off. An open neckline holds its center loops while two separate yarn carriers
-/// form the shoulder sections and their independent bind-off chains. The held neck loops
-/// require manual finishing; no anchored short-row construction is claimed.
+/// chain bind-off on automated V-bed / hand-knit profiles (or live top loops for explicit manual
+/// flatbed bind-off on manual-carriage Brother AYAB profiles). An open neckline holds its center
+/// loops while two separate yarn carriers form the shoulder sections and their independent top
+/// finishes. The held neck loops require manual finishing; no anchored short-row construction is
+/// claimed.
 ///
 /// # Errors
 /// [`RefusalCode::OutOfRange`], [`RefusalCode::NonFinite`], or [`RefusalCode::MaterialProcessHazard`].
@@ -616,6 +618,8 @@ pub fn draft_shaped_panel(
         .repair("increase the panel or armhole depth, or reduce the rib course count"));
     }
 
+    let manual_brother_ayab = profile.backend_kind == MachineBackendKind::BrotherAyab
+        && !profile.automated_carriage_control;
     let est_loop_mm = 2.6 * wale_pitch;
     let mut stitches = Vec::new();
     let mut held_neck_stitches = Vec::new();
@@ -706,7 +710,7 @@ pub fn draft_shaped_panel(
                     append_parent(&mut parents, pid, profile)?;
                 }
             }
-            let kind = if c == total_courses {
+            let kind = if c == total_courses && !manual_brother_ayab {
                 if let Some(&pid) = bind_chains.get(carrier) {
                     append_parent(&mut parents, pid, profile)?;
                 }
@@ -754,6 +758,12 @@ pub fn draft_shaped_panel(
         "pathway".to_string(),
         "measured_fully_fashioned_panel".to_string(),
     );
+    if manual_brother_ayab {
+        metadata.insert(
+            "bind_off_mode".to_string(),
+            "manual_flatbed_bind_off".to_string(),
+        );
+    }
     metadata.insert(
         "hem_width_residual_mm".to_string(),
         format!("{hem_residual_mm:+.2}"),
@@ -841,10 +851,15 @@ pub fn draft_shaped_panel(
             "completion".to_string(),
             "manual_neckline_finishing".to_string(),
         );
+        let bind_off_note = if manual_brother_ayab {
+            "The shoulders end with live loops on the needles for manual flatbed bind-off; secure them and finish the held neckline manually."
+        } else {
+            "The shoulders have independent bind-off chains; secure their final loops and finish the held neckline manually."
+        };
         metadata.insert(
             "manual_finishing".to_string(),
             format!(
-                "Neckline stitch IDs [{held_ids}] remain on hold after chart course {}. Work the left/right shoulders with carriers {}/{} using separate supplies of the stated yarn. The shoulders have independent bind-off chains; secure their final loops and finish the held neckline manually. No anchored short-row construction is claimed.",
+                "Neckline stitch IDs [{held_ids}] remain on hold after chart course {}. Work the left/right shoulders with carriers {}/{} using separate supplies of the stated yarn. {bind_off_note} No anchored short-row construction is claimed.",
                 neck_start,
                 left_carrier.as_str(),
                 right_carrier.as_str(),
@@ -1256,6 +1271,24 @@ pub fn draft_seamless_raglan_tube(
         )?;
     }
 
+    let pre_short_row_neck_rounds =
+        u32::from(spec.collar_rib_courses == 0 && spec.back_neck_short_row_pairs > 0);
+    if pre_short_row_neck_rounds > 0 {
+        // Knit one plain foundation round off the cast-on tucks before anchoring back-neck
+        // short-row tucks so hook tuck depth stays <= 1 on every needle.
+        emit_round(
+            1,
+            neck_st / 2,
+            None,
+            false,
+            &mut stitches,
+            &mut passes,
+            &mut prev_front,
+            &mut prev_back,
+            &mut next_id,
+        )?;
+    }
+
     if spec.back_neck_short_row_pairs > 0 {
         let mut back_live: BTreeMap<i32, Vec<u32>> =
             prev_back.iter().map(|(&w, &id)| (w, vec![id])).collect();
@@ -1264,7 +1297,7 @@ pub fn draft_seamless_raglan_tube(
             &mut passes,
             &mut short_row_turns,
             &mut back_live,
-            spec.collar_rib_courses + 1,
+            spec.collar_rib_courses + pre_short_row_neck_rounds + 1,
             spec.back_neck_short_row_pairs,
             half_gauge,
             &spec.carrier_id,
@@ -1285,10 +1318,11 @@ pub fn draft_seamless_raglan_tube(
         })?;
     }
 
-    let yoke_base = spec.collar_rib_courses + back_neck_courses;
+    let yoke_base = spec.collar_rib_courses + pre_short_row_neck_rounds + back_neck_courses;
+    let remaining_yoke_courses = yoke_courses - pre_short_row_neck_rounds;
     for c in (yoke_base + 1)..=total_courses {
-        let per_bed = if c <= yoke_base + yoke_courses {
-            let t = f64::from(c - yoke_base) / f64::from(yoke_courses);
+        let per_bed = if c <= yoke_base + remaining_yoke_courses {
+            let t = f64::from(c - yoke_base) / f64::from(remaining_yoke_courses);
             let cur = f64::from(neck_st) + t * f64::from(chest_st - neck_st);
             ((cur * 0.5).round() as i32).max(4)
         } else {
@@ -2471,6 +2505,8 @@ pub fn draft_short_row_neckline_panel(
             if direction == CourseDir::Minus {
                 templates.reverse();
             }
+            let manual_brother_ayab = profile.backend_kind == MachineBackendKind::BrotherAyab
+                && !profile.automated_carriage_control;
             let mut ids = Vec::new();
             let mut bind_chain = None;
             for template in templates {
@@ -2487,7 +2523,7 @@ pub fn draft_short_row_neckline_panel(
                     }
                 }
                 let is_anchor = partial && outgoing && node.wale == anchor;
-                node.kind = if course == end {
+                node.kind = if course == end && !manual_brother_ayab {
                     if let Some(id) = bind_chain {
                         append_parent(&mut node.parents, id, profile)?;
                     }
@@ -3362,6 +3398,146 @@ mod tests {
                 assert!(bundle.vm_report.max_tuck_depth <= 1);
                 assert!(bundle.vm_report.max_float_mm <= prof.child_float_cap_mm);
             }
+        }
+    }
+
+    #[test]
+    fn brother_ayab_rectangular_panel_omits_motorized_chain_bind_off_and_compiles() {
+        use crate::knit::{
+            KnitoutOp, StitchTexture, TextureZone, apply_stitch_texture, compile_knit_doc,
+        };
+
+        for mut profile in [
+            MachineProfile::brother_kh930_ayab(),
+            MachineProfile::brother_kh270_ayab(),
+        ] {
+            profile.requires_calibration_swatch = false;
+            let pitch = profile.needle_pitch_mm;
+            let gauge = GaugeSpec {
+                wales_per_100mm: 100.0 / pitch,
+                courses_per_100mm: 100.0 / (pitch * 0.8),
+                needle_pitch_mm: pitch,
+                yarn_tex: Some(240.0),
+                thickness_mm: Some(2.0),
+                relaxed_after_wash: true,
+            };
+            let spec = ParametricPanelSpec {
+                name: format!("ayab_rect_{}", profile.id),
+                wearer_age_class: WearerAgeClass::InfantUnder3,
+                hem_width_mm: 12.0 * pitch,
+                chest_width_mm: 12.0 * pitch,
+                length_mm: 10.0 * pitch * 0.8,
+                armhole_depth_mm: 0.0,
+                armhole_inset_total_mm: 0.0,
+                neck_width_mm: 0.0,
+                neck_depth_mm: 0.0,
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-main".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                has_hood_or_neck_drawstring: false,
+            };
+            let plain = draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+            assert!(
+                plain.stitches.iter().all(|s| s.kind != LoopKind::BindOff),
+                "{} must leave live top loops for manual flatbed bind-off",
+                profile.id
+            );
+            assert_eq!(
+                plain.metadata.get("bind_off_mode").map(String::as_str),
+                Some("manual_flatbed_bind_off")
+            );
+            let plain_bundle = compile_knit_doc(&plain, &profile, None, None, None).unwrap();
+            assert!(
+                !plain_bundle
+                    .program
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, KnitoutOp::Xfer { .. } | KnitoutOp::Rack { .. })),
+                "{} plain panel must emit zero motorized xfer/rack ops",
+                profile.id
+            );
+            assert!(
+                plain_bundle
+                    .program
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, KnitoutOp::Pause { .. })),
+                "{} plain panel must emit an explicit manual bind-off pause",
+                profile.id
+            );
+
+            // 2-color horizontal stripes (2+2 even cadence) compile cleanly with zero transfers.
+            let striped = apply_stitch_texture(
+                &plain,
+                &StitchTexture::HorizontalStripes {
+                    secondary_carrier: CarrierId("B".to_string()),
+                    secondary_yarn_id: "merino-contrast".to_string(),
+                    primary_courses: 2,
+                    secondary_courses: 2,
+                },
+                &TextureZone::default(),
+                &profile,
+            )
+            .unwrap();
+            let striped_bundle =
+                compile_knit_doc(&striped.doc, &profile, None, None, None).unwrap();
+            assert!(
+                !striped_bundle
+                    .program
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, KnitoutOp::Xfer { .. } | KnitoutOp::Rack { .. }))
+            );
+
+            // 2-color Fair Isle: trapped floats stay <= child_float_cap_mm and compile cleanly
+            // with zero transfers on both KH-930 (4.5 mm) and KH-270 (9.0 mm); untrapped infant
+            // floats refuse fail-closed with MaterialProcessHazard.
+            let fair_isle_tex = StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("B".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#......#".to_string(), ".#....#.".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            };
+            let fair_isle =
+                apply_stitch_texture(&plain, &fair_isle_tex, &TextureZone::default(), &profile)
+                    .unwrap();
+            assert!(fair_isle.report.trapped_float_cells > 0);
+            assert!(fair_isle.report.max_float_mm <= profile.child_float_cap_mm);
+            let fi_bundle = compile_knit_doc(&fair_isle.doc, &profile, None, None, None).unwrap();
+            assert!(
+                !fi_bundle
+                    .program
+                    .ops
+                    .iter()
+                    .any(|op| matches!(op, KnitoutOp::Xfer { .. } | KnitoutOp::Rack { .. }))
+            );
+            assert!(fi_bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+
+            let untrapped = apply_stitch_texture(
+                &plain,
+                &StitchTexture::StrandedFairIsle {
+                    secondary_carrier: CarrierId("B".to_string()),
+                    secondary_yarn_id: "merino-contrast".to_string(),
+                    motif_rows: vec!["#......#".to_string(), ".#....#.".to_string()],
+                    tile_wales: true,
+                    tile_courses: true,
+                    max_float_stitches: None,
+                    trap_long_floats: false,
+                },
+                &TextureZone::default(),
+                &profile,
+            )
+            .unwrap();
+            assert_eq!(
+                compile_knit_doc(&untrapped.doc, &profile, None, None, None)
+                    .unwrap_err()
+                    .code,
+                RefusalCode::MaterialProcessHazard
+            );
         }
     }
 }

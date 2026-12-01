@@ -1430,7 +1430,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   const shapedBodyInput = buildBodyKnitInput({
     garment: 'pullover',
     machine: 'hand-knit-5.0mm',
-    use_priors: true,
+    use_priors: false,
     name: 'wasm_seed_shortrow_pullover',
     wearer_age_class: 'infant_under3',
     cam_setting: '5.0',
@@ -1467,12 +1467,12 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
       input_json: JSON.stringify(shapedBodyInput),
       measurements_json: JSON.stringify({
         schema: 'fabric-measurements/1',
-        age_months: 24,
+        wearer: {age_months: 24},
         records: [
-          {measurement: 'chest_girth', value_mm: 520, source: 'tape'},
-          {measurement: 'neck_base_girth', value_mm: 240, source: 'tape'},
-          {measurement: 'upper_arm_girth', value_mm: 160, source: 'tape'},
-          {measurement: 'wrist_girth', value_mm: 110, source: 'tape'},
+          {name: 'chest', value_mm: 520, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'neck_base', value_mm: 240, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'upper_arm', value_mm: 160, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
+          {name: 'wrist', value_mm: 110, sigma_mm: 4.0, provenance: 'MEASURED_TAPE', method: 'synthetic test tape'},
         ],
       }),
     },
