@@ -1057,6 +1057,16 @@ pub fn draft_seamless_raglan_tube(
     }
 
     let half_gauge = spec.collar_rib_courses != 0 || spec.hem_rib_courses != 0;
+    if !half_gauge && spec.rib_kind != RibKind::Rib1x1 {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "rib_kind '{}' requires collar_rib_courses > 0 or hem_rib_courses > 0",
+                spec.rib_kind.name()
+            ),
+        )
+        .repair("supply collar_rib_courses > 0 or hem_rib_courses > 0, or omit rib_kind"));
+    }
 
     let wale_pitch = gauge.blocked_wale_pitch_mm();
     let course_height = gauge.blocked_course_height_mm();
@@ -1911,6 +1921,20 @@ pub fn draft_branched_raglan_pullover(
             RefusalCode::OutOfRange,
             "hem rib must fit inside the requested underarm-to-hem body length",
         ));
+    }
+    if torso.collar_rib_courses == 0
+        && torso.hem_rib_courses == 0
+        && spec.cuff_rib_courses == 0
+        && torso.rib_kind != RibKind::Rib1x1
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "rib_kind '{}' requires collar_rib_courses > 0, hem_rib_courses > 0, or cuff_rib_courses > 0",
+                torso.rib_kind.name()
+            ),
+        )
+        .repair("supply at least one non-zero rib course count (collar, hem, or cuff), or omit rib_kind"));
     }
     let body_rounds = body_courses;
     let sleeve_rounds = sleeve_courses
@@ -3238,9 +3262,106 @@ mod tests {
         assert!(bbundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
 
         // 3) Requesting more back-neck short-row pairs than the neck width supports refuses cleanly.
-        let mut too_many = branched;
+        let mut too_many = branched.clone();
         too_many.torso.back_neck_short_row_pairs = 6; // needs 15 back stitches, only 12 exist
         let err = draft_branched_raglan_pullover(&too_many, &gauge, &profile).unwrap_err();
         assert_eq!(err.code, RefusalCode::OutOfRange);
+
+        // 4) Non-default rib_kind with zero rib courses must refuse instead of silently ignoring
+        //    or stamping false rib_kind metadata onto a plain garment. Default Rib1x1 with zero
+        //    rib courses remains allowed.
+        let plain_zero_rib = RaglanPulloverSpec {
+            name: "plain_full_gauge_back_neck".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            neck_girth_mm: 96.0,
+            chest_girth_mm: 128.0,
+            yoke_depth_mm: 30.0,
+            body_length_below_arm_mm: 30.0,
+            collar_rib_courses: 0,
+            hem_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            back_neck_short_row_pairs: 2,
+            cam_setting: 4.0,
+            yarn_id: "merino-180tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let full_gauge_doc = draft_seamless_raglan_tube(&plain_zero_rib, &gauge, &profile).unwrap();
+        assert!(!full_gauge_doc.metadata.contains_key("rib_kind"));
+        assert_eq!(full_gauge_doc.short_row_turns.len(), 4);
+        assert!(full_gauge_doc.short_row_turns.iter().all(|t| t.anchored));
+        let fg_bundle = compile_knit_doc(&full_gauge_doc, &profile, None, None, None).unwrap();
+        assert!(fg_bundle.vm_report.max_tuck_depth <= 1);
+        assert!(fg_bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+
+        let mut bad_zero_rib_tube = plain_zero_rib;
+        bad_zero_rib_tube.rib_kind = RibKind::Seed;
+        assert_eq!(
+            draft_seamless_raglan_tube(&bad_zero_rib_tube, &gauge, &profile)
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+
+        let mut zero_rib_branched = branched.clone();
+        zero_rib_branched.torso.collar_rib_courses = 0;
+        zero_rib_branched.torso.hem_rib_courses = 0;
+        zero_rib_branched.cuff_rib_courses = 0;
+        assert_eq!(
+            draft_branched_raglan_pullover(&zero_rib_branched, &gauge, &profile)
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        zero_rib_branched.torso.rib_kind = RibKind::Rib1x1;
+        let plain_branched =
+            draft_branched_raglan_pullover(&zero_rib_branched, &gauge, &profile).unwrap();
+        assert!(!plain_branched.metadata.contains_key("rib_kind"));
+        compile_knit_doc(&plain_branched, &profile, None, None, None).unwrap();
+
+        // 5) Odd collar_rib_courses (Garter / Seed) and odd right_anchor (Rib1x1 / Rib2x2 at
+        //    28 neck stitches -> per_bed=14 -> right_anchor=5) place the anchor's parent loop on
+        //    the opposite bed before back-neck short rows; compilation must transfer cleanly on
+        //    both hand-knit and V-bed machines.
+        let mut kniterate = MachineProfile::kniterate_7e();
+        kniterate.requires_calibration_swatch = false;
+        let kniterate_gauge = GaugeSpec {
+            wales_per_100mm: 100.0 / kniterate.needle_pitch_mm,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: kniterate.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        for (rib_kind, collar_rib, neck_sts) in [
+            (RibKind::Garter, 3, 24),
+            (RibKind::Seed, 3, 24),
+            (RibKind::Rib1x1, 4, 28),
+            (RibKind::Rib2x2, 4, 28),
+        ] {
+            for (prof, g, cam) in [(&profile, &gauge, 4.0), (&kniterate, &kniterate_gauge, 6.0)] {
+                let pitch = g.blocked_wale_pitch_mm();
+                let spec = RaglanPulloverSpec {
+                    name: format!("opp_bed_anchor_{}_{}", rib_kind.name(), prof.id),
+                    wearer_age_class: WearerAgeClass::InfantUnder3,
+                    neck_girth_mm: f64::from(neck_sts) * pitch,
+                    chest_girth_mm: f64::from(neck_sts + 8) * pitch,
+                    yoke_depth_mm: 30.0,
+                    body_length_below_arm_mm: 30.0,
+                    collar_rib_courses: collar_rib,
+                    hem_rib_courses: collar_rib,
+                    rib_kind,
+                    back_neck_short_row_pairs: 2,
+                    cam_setting: cam,
+                    yarn_id: "merino-180tex".to_string(),
+                    carrier_id: CarrierId("1".to_string()),
+                    has_hood_or_neck_drawstring: false,
+                };
+                let doc = draft_seamless_raglan_tube(&spec, g, prof).unwrap();
+                let bundle = compile_knit_doc(&doc, prof, None, None, None).unwrap();
+                assert!(bundle.vm_report.max_tuck_depth <= 1);
+                assert!(bundle.vm_report.max_float_mm <= prof.child_float_cap_mm);
+            }
+        }
     }
 }
