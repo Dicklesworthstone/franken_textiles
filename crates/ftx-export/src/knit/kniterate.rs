@@ -427,27 +427,63 @@ impl Scheduler {
         if kind != Kind::Miss {
             self.clear_other_carriers(needle, carrier)?;
         }
-        let mergeable = self.pending.as_ref().is_some_and(|p| {
-            p.kind == kind
-                && p.dir == dir
-                && p.carrier == carrier
-                && p.rack == self.rack
-                && p.speed == self.speed
-                && self.add_roller == 0
-                && !p.out
-                && to.is_none()
-                && if dir == CourseDir::Plus {
-                    slot > p.last
-                } else {
-                    slot < p.last
-                }
-        });
-        if !mergeable {
+        let upgrade_miss = to.is_none()
+            && matches!(kind, Kind::Knit | Kind::Tuck)
+            && self.pending.as_ref().is_some_and(|p| {
+                p.kind == Kind::Miss
+                    && p.front.is_empty()
+                    && p.back.is_empty()
+                    && p.roller == 0
+                    && p.dir == dir
+                    && p.carrier == carrier
+                    && p.rack == self.rack
+                    && p.speed == self.speed
+                    && !p.out
+                    && if dir == CourseDir::Plus {
+                        slot > p.last
+                    } else {
+                        slot < p.last
+                    }
+            });
+        let mergeable = !upgrade_miss
+            && self.pending.as_ref().is_some_and(|p| {
+                let kind_ok = (p.kind == kind
+                    && (to.is_none() || matches!(kind, Kind::Transfer(_))))
+                    || (to.is_none()
+                        && carrier != 0
+                        && matches!(p.kind, Kind::Knit | Kind::Tuck)
+                        && kind == Kind::Miss);
+                kind_ok
+                    && p.dir == dir
+                    && p.carrier == carrier
+                    && p.rack == self.rack
+                    && p.speed == self.speed
+                    && self.add_roller == 0
+                    && !p.out
+                    && if dir == CourseDir::Plus {
+                        slot > p.last
+                    } else {
+                        slot < p.last
+                    }
+            });
+        if upgrade_miss {
+            let pass = self.pending.as_mut().expect("upgradeable miss pass");
+            pass.kind = kind;
+            pass.roller = 100i32
+                .checked_add(self.add_roller)
+                .ok_or_else(|| unsupported("roller advance overflow"))?;
+            self.add_roller = 0;
+            if !(0..=2000).contains(&pass.roller) {
+                return Err(unsupported(
+                    "KCode roller advance must be within 0..2000 units",
+                ));
+            }
+        } else if !mergeable {
             self.flush()?;
             self.prepare_carrier(carrier, dir, slot)?;
             let mut pass = self.blank(dir, carrier, slot);
             pass.kind = kind;
-            pass.roller = if matches!(kind, Kind::Transfer(_) | Kind::Split(_)) {
+            pass.roller = if matches!(kind, Kind::Transfer(_) | Kind::Split(_) | Kind::Miss) {
                 0
             } else {
                 100
@@ -503,6 +539,43 @@ impl Scheduler {
     }
 }
 
+fn xfer_dir(
+    s: &Scheduler,
+    ops: &[KnitoutOp],
+    op_index: usize,
+    from: Needle,
+) -> Result<CourseDir, Refusal> {
+    let cur_slot = s.slot(from)?;
+    if let Some(p) = &s.pending
+        && p.kind == Kind::Transfer(from.bed)
+        && p.rack == s.rack
+        && p.speed == s.speed
+        && s.add_roller == 0
+        && !p.out
+        && if p.dir == CourseDir::Plus {
+            cur_slot > p.last
+        } else {
+            cur_slot < p.last
+        }
+    {
+        return Ok(p.dir);
+    }
+    if let Some(KnitoutOp::Xfer {
+        from: next_from, ..
+    }) = ops.get(op_index + 1)
+        && next_from.bed == from.bed
+    {
+        let next_slot = s.slot(*next_from)?;
+        if next_slot > cur_slot {
+            return Ok(CourseDir::Plus);
+        }
+        if next_slot < cur_slot {
+            return Ok(CourseDir::Minus);
+        }
+    }
+    Ok(s.next)
+}
+
 fn schedule(program: &KnitoutProgram, profile: &MachineProfile) -> Result<Vec<Entry>, Refusal> {
     if !(2..=12).contains(&profile.min_carrier_spacing) {
         return Err(unsupported(
@@ -525,7 +598,7 @@ fn schedule(program: &KnitoutProgram, profile: &MachineProfile) -> Result<Vec<En
         spacing: profile.min_carrier_spacing as i32,
         add_roller: 0,
     };
-    for op in &program.ops {
+    for (op_index, op) in program.ops.iter().enumerate() {
         match op {
             KnitoutOp::Comment { .. } => {}
             KnitoutOp::In { carriers } => {
@@ -592,9 +665,8 @@ fn schedule(program: &KnitoutProgram, profile: &MachineProfile) -> Result<Vec<En
                 s.action(kind, *dir, *needle, None, carrier)?;
             }
             KnitoutOp::Xfer { from, to } => {
-                s.flush()?;
-                s.action(Kind::Transfer(from.bed), s.next, *from, Some(*to), 0)?;
-                s.flush()?;
+                let dir = xfer_dir(&s, &program.ops, op_index, *from)?;
+                s.action(Kind::Transfer(from.bed), dir, *from, Some(*to), 0)?;
             }
             KnitoutOp::Split {
                 dir,

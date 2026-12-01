@@ -625,3 +625,206 @@ fn mid_pass_split_exports_exact_single_course_kniterate_roller_advance() {
     assert_eq!(exported.verification.takedown.roller_pass_count, 3);
     assert_eq!(exported.verification.takedown.roller_advance_units, 300);
 }
+
+#[test]
+fn miss_ops_merge_with_forming_passes_and_do_not_multiply_roller_advance() {
+    let c1 = vec![CarrierId("1".into())];
+    let f = |n| Needle::new(Bed::Front, n);
+    let p = program(vec![
+        KnitoutOp::In {
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Stitch {
+            leading: 50,
+            trailing: 50,
+        },
+        // Course 0 (Plus): cast-on f10..=f14
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: f(10),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: f(11),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: f(12),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: f(13),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Tuck {
+            dir: CourseDir::Plus,
+            needle: f(14),
+            carriers: c1.clone(),
+        },
+        // Course 1 (Minus): leading Miss + alternating Knit/Miss -> single Kn-Kn pass (roller 100)
+        KnitoutOp::Miss {
+            dir: CourseDir::Minus,
+            needle: f(14),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Knit {
+            dir: CourseDir::Minus,
+            needle: f(13),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Miss {
+            dir: CourseDir::Minus,
+            needle: f(12),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Knit {
+            dir: CourseDir::Minus,
+            needle: f(11),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Miss {
+            dir: CourseDir::Minus,
+            needle: f(10),
+            carriers: c1.clone(),
+        },
+        // Course 2 (Plus): Knit/Miss/Knit/Miss/Knit -> single Kn-Kn pass (roller 100)
+        KnitoutOp::Knit {
+            dir: CourseDir::Plus,
+            needle: f(10),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Miss {
+            dir: CourseDir::Plus,
+            needle: f(11),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Knit {
+            dir: CourseDir::Plus,
+            needle: f(12),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Miss {
+            dir: CourseDir::Plus,
+            needle: f(13),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Knit {
+            dir: CourseDir::Plus,
+            needle: f(14),
+            carriers: c1.clone(),
+        },
+        // Standalone Miss after rack bounce must carry 0 roller advance.
+        KnitoutOp::Rack { quarter_pitches: 4 },
+        KnitoutOp::Rack { quarter_pitches: 0 },
+        KnitoutOp::Miss {
+            dir: CourseDir::Minus,
+            needle: f(10),
+            carriers: c1.clone(),
+        },
+        KnitoutOp::Out { carriers: c1 },
+    ]);
+    let profile = MachineProfile::kniterate_7e();
+    let entries = schedule(&p, &profile).unwrap();
+    let kc = render(&entries).unwrap();
+    let (report, takedown) = check_readback(&kc, &p, &entries, &profile).unwrap();
+    // 3 forming courses (1 Tuck + 2 Knit/Miss) -> exactly 3 forming passes and 300 roller units.
+    assert_eq!(takedown.forming_pass_count, 3);
+    assert_eq!(takedown.roller_pass_count, 3);
+    assert_eq!(takedown.roller_advance_units, 300);
+    assert_eq!(report.tuck_count, 5);
+    assert_eq!(report.knit_count, 5);
+}
+
+#[test]
+fn same_rack_transfers_batch_into_single_kniterate_carriage_passes() {
+    use ftx_pattern::knit::{
+        GaugeSpec, KnitSwatchQualification, ParametricPanelSpec, StitchTexture, TextureZone,
+        WearerAgeClass, apply_stitch_texture, draft_shaped_panel,
+    };
+    use ftx_pattern::materials::{Evidence, Source};
+
+    let profile = MachineProfile::kniterate_7e();
+    let gauge = GaugeSpec {
+        wales_per_100mm: 100.0 / profile.needle_pitch_mm,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: profile.needle_pitch_mm,
+        yarn_tex: Some(200.0),
+        thickness_mm: Some(2.0),
+        relaxed_after_wash: true,
+    };
+    let spec = ParametricPanelSpec {
+        name: "kniterate-batched-garter".into(),
+        wearer_age_class: WearerAgeClass::Adult,
+        hem_width_mm: 16.0 * profile.needle_pitch_mm,
+        chest_width_mm: 16.0 * profile.needle_pitch_mm,
+        length_mm: 32.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 5.0,
+        yarn_id: "synthetic-yarn".into(),
+        carrier_id: CarrierId("1".into()),
+        has_hood_or_neck_drawstring: false,
+    };
+    let base = draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+    let garter = apply_stitch_texture(
+        &base,
+        &StitchTexture::Garter,
+        &TextureZone {
+            preserve_selvedge_wales: 1,
+            ..TextureZone::default()
+        },
+        &profile,
+    )
+    .unwrap();
+    let qual = KnitSwatchQualification {
+        id: "synthetic-garter-qual".into(),
+        material_sha256: "synthetic-garter-material".into(),
+        machine_sha256: profile.canonical_sha256().unwrap(),
+        yarn_lot_id: "synthetic-yarn".into(),
+        was_washed_and_blocked: true,
+        wales_per_100mm: gauge.wales_per_100mm,
+        courses_per_100mm: gauge.courses_per_100mm,
+        thickness_mm: 2.0,
+        cam_stitch_setting: 5.0,
+        wick_dispersion_mm: None,
+        shrinkage_axial_pct: Some(0.0),
+        yarn_intake_drift_eps: Some(0.0),
+        yarn_intake_drift_sigma_eta: Some(0.01),
+        evidence: Evidence::Measured,
+        source: Source {
+            reference: "test:synthetic-garter-qual".into(),
+            accessed_on: "2026-11-30".into(),
+            note: "Synthetic admission fixture only; no physical machine experiment.".into(),
+        },
+        method: "synthetic test values".into(),
+        conditioning: BTreeMap::new(),
+        allow_estimates: false,
+    };
+    let bundle = compile_knit_doc(
+        &garter.doc,
+        &profile,
+        Some(&qual),
+        Some("synthetic-garter-material"),
+        None,
+    )
+    .unwrap();
+    let exported = export_kniterate_kc(&bundle, &profile).unwrap();
+    verify_kniterate_kc_roundtrip(&exported.kc_text, &bundle, &profile).unwrap();
+    assert!(
+        exported.verification.readback.transfer_count >= 40,
+        "garter panel must perform many bed transfers"
+    );
+    // Batching same-rack monotone transfers keeps physical passes dramatically below transfer count.
+    assert!(
+        exported.verification.readback.pass_count < exported.verification.readback.transfer_count,
+        "expected batched transfer passes ({}) < individual transfer ops ({})",
+        exported.verification.readback.pass_count,
+        exported.verification.readback.transfer_count
+    );
+}
