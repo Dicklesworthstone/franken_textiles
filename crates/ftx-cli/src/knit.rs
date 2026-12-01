@@ -7067,4 +7067,193 @@ mod tests {
         assert_eq!(err.code, RefusalCode::InvalidDocument);
         assert!(err.message.contains("trap-floats"));
     }
+
+    #[test]
+    fn knit_fair_isle_cli_textures_and_exports_brother_ayab_needle_selection() {
+        let root = fresh_dir("knit-fair-isle-ayab-cli");
+        let profile = MachineProfile::brother_kh930_ayab();
+        let mat_sha = "a".repeat(64);
+        let qual_path = root.join("kh930_qual.json");
+        let qual_json = json!({
+            "id": "synthetic-kh930-fi-qual",
+            "material_sha256": mat_sha,
+            "machine_sha256": profile.canonical_sha256().unwrap(),
+            "yarn_lot_id": "merino-cream",
+            "was_washed_and_blocked": true,
+            "wales_per_100mm": 22.5,
+            "courses_per_100mm": 30.0,
+            "thickness_mm": 1.6,
+            "cam_stitch_setting": 6.0,
+            "evidence": "measured",
+            "source": {
+                "reference": "local:synthetic-kh930-swatch",
+                "accessed_on": "2026-11-30",
+                "note": "synthetic CLI software test only"
+            },
+            "method": "washed flat",
+            "conditioning": {},
+            "allow_estimates": false
+        });
+        std::fs::write(&qual_path, serde_json::to_vec_pretty(&qual_json).unwrap()).unwrap();
+
+        let gauge = GaugeSpec {
+            wales_per_100mm: 22.5,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(150.0),
+            thickness_mm: Some(1.6),
+            relaxed_after_wash: true,
+        };
+        let spec = ParametricPanelSpec {
+            name: "cli_ayab_fair_isle_panel".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            hem_width_mm: 72.0,
+            chest_width_mm: 72.0,
+            length_mm: 35.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "merino-cream".to_string(),
+            carrier_id: CarrierId("A".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let base = ftx_pattern::knit::draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+        let base_path = root.join("base_ayab.knit.json");
+        std::fs::write(&base_path, serde_json::to_vec_pretty(&base).unwrap()).unwrap();
+
+        // 1) Trapped infant Fair Isle textures cleanly and exports Brother AYAB 2-color bundle.
+        let trapped_path = root.join("trapped_ayab.knit.json");
+        let tex_args = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "brother-kh930-ayab",
+                "--secondary-carrier",
+                "B",
+                "--secondary-yarn",
+                "merino-navy",
+                "--motif",
+                "#......#/.#......",
+                "--trap-floats",
+                "--out",
+                trapped_path.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (tex_val, tex_code, _) = cmd_knit(&tex_args).unwrap();
+        assert_eq!(tex_code, 0);
+        assert!(
+            tex_val["texture_report"]["trapped_float_cells"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        assert!(tex_val["texture_report"]["max_float_mm"].as_f64().unwrap() <= 12.0);
+
+        let export_dir = root.join("ayab_fair_isle_export");
+        let exp_args = parse(
+            &[
+                "knit",
+                "export",
+                trapped_path.to_str().unwrap(),
+                "--machine",
+                "brother-kh930-ayab",
+                "--qual",
+                qual_path.to_str().unwrap(),
+                "--material-sha256",
+                &mat_sha,
+                "--created",
+                "2026-11-30T12:00",
+                "--out",
+                export_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (exp_val, exp_code, _) = cmd_knit(&exp_args).unwrap();
+        assert_eq!(exp_code, 0);
+        assert_eq!(exp_val["hardware_execution_authorized"], false);
+        assert_eq!(exp_val["fit_claimed"], false);
+        assert!(export_dir.join("pattern_ayab.png").is_file());
+        let checklist: Value = serde_json::from_str(
+            &std::fs::read_to_string(export_dir.join("ayab_session_checklist.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(checklist["automated_needle_selection"], true);
+        assert_eq!(checklist["automated_carriage_control"], false);
+        assert!(
+            checklist["passes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["carriage_mode"] == "KC-I+MC" && p["feeder"] == "A+B")
+        );
+        let actions: Vec<&str> = checklist["operator_steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["action"].as_str())
+            .collect();
+        assert!(actions.contains(&"preselect_kc_i"));
+        assert!(actions.contains(&"engage_fair_isle_kc_mc"));
+        assert!(actions.contains(&"disengage_fair_isle_kc_mc"));
+        let instr = std::fs::read_to_string(export_dir.join("ayab_instructions.txt")).unwrap();
+        assert!(instr.contains("2-COLOR FAIR ISLE"));
+        assert!(instr.contains("Feeder B"));
+
+        // 2) Untrapped infant Fair Isle (> 12 mm float) refuses fail-closed on Brother AYAB export.
+        let untrapped_path = root.join("untrapped_ayab.knit.json");
+        let untrapped_args = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "brother-kh930-ayab",
+                "--secondary-carrier",
+                "B",
+                "--secondary-yarn",
+                "merino-navy",
+                "--motif",
+                "#......#/.#......",
+                "--out",
+                untrapped_path.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (_, ut_code, _) = cmd_knit(&untrapped_args).unwrap();
+        assert_eq!(ut_code, 0);
+        let bad_export_dir = root.join("ayab_untrapped_refused");
+        let bad_exp_args = parse(
+            &[
+                "knit",
+                "export",
+                untrapped_path.to_str().unwrap(),
+                "--machine",
+                "brother-kh930-ayab",
+                "--qual",
+                qual_path.to_str().unwrap(),
+                "--material-sha256",
+                &mat_sha,
+                "--out",
+                bad_export_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let refusal = cmd_knit(&bad_exp_args).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::MaterialProcessHazard);
+        assert!(!bad_export_dir.exists());
+    }
 }

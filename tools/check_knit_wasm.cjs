@@ -1293,6 +1293,196 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(texturedInspect.report.machine_compatibility.length, 2);
   assert.equal(texturedInspect.report.machine_compatibility[0].hardware_compatible, true);
 
+  // 25. Live Brother KH-930 AYAB 2-color Fair Isle export (ftx-n4ao):
+  //     trapped infant Fair Isle panel -> export ZIP with automated_needle_selection=true,
+  //     KC-I+MC passes, synchronized preselect/engage/disengage stops, and untrapped child refusal.
+  const kh930MatSha = 'b'.repeat(64);
+  const kh930SwatchForQual = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      yarn_id: 'merino-cream',
+      needles: 12,
+      courses_per_zone: 4,
+      cam_settings: [6.0],
+    },
+  });
+  const kh930QualObj = {
+    id: 'wasm-kh930-fi-qual',
+    material_sha256: kh930MatSha,
+    machine_sha256: kh930SwatchForQual.cert.machine_sha256,
+    yarn_lot_id: 'merino-cream',
+    was_washed_and_blocked: true,
+    wales_per_100mm: 22.5,
+    courses_per_100mm: 30.0,
+    thickness_mm: 1.6,
+    cam_stitch_setting: 6.0,
+    evidence: 'measured',
+    source: {
+      reference: 'local:wasm-kh930-fi-test',
+      accessed_on: '2026-11-30',
+      note: 'synthetic live WASM test only',
+    },
+    method: 'washed flat',
+    conditioning: {},
+    allow_estimates: false,
+  };
+  const kh930QualJson = JSON.stringify(kh930QualObj);
+  const ayabFairIslePanel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      swatch: {qualification_json: kh930QualJson, material_sha256: kh930MatSha},
+      texture: {
+        kind: 'stranded_fair_isle',
+        secondary_carrier: 'B',
+        secondary_yarn_id: 'merino-navy',
+        motif_rows: ['#......#', '.#......'],
+        tile_wales: true,
+        tile_courses: true,
+        trap_long_floats: true,
+      },
+      panel: {
+        name: 'wasm_ayab_fair_isle',
+        wearer_age_class: 'infant_under3',
+        hem_width_mm: 72.0,
+        chest_width_mm: 72.0,
+        length_mm: 35.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 6.0,
+        yarn_id: 'merino-cream',
+        carrier_id: 'A',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(ayabFairIslePanel.texture_report.texture_name, 'stranded_fair_isle');
+  assert(ayabFairIslePanel.texture_report.trapped_float_cells > 0);
+  assert(ayabFairIslePanel.texture_report.max_float_mm <= 12.0);
+  const ayabFairIsleExport = await sendOk({
+    type: 'export',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      pattern_json: ayabFairIslePanel.pattern_json,
+      qualification_json: kh930QualJson,
+      material_sha256: kh930MatSha,
+      created: '2026-11-30T12:00',
+    },
+  });
+  const ayabZipFiles = unpackZip(
+    ayabFairIsleExport.archive_base64,
+    'ayab-fair-isle',
+    ayabFairIsleExport.files,
+  );
+  const ayabChecklist = JSON.parse(ayabZipFiles.get('ayab_session_checklist.json').toString('utf8'));
+  assert.equal(ayabChecklist.automated_needle_selection, true);
+  assert.equal(ayabChecklist.automated_carriage_control, false);
+  assert(ayabChecklist.passes.some((p) => p.carriage_mode === 'KC-I+MC' && p.feeder === 'A+B'));
+  const ayabActions = ayabChecklist.operator_steps.map((s) => s.action);
+  assert(ayabActions.includes('preselect_kc_i'));
+  assert(ayabActions.includes('engage_fair_isle_kc_mc'));
+  assert(ayabActions.includes('disengage_fair_isle_kc_mc'));
+  assert(ayabZipFiles.get('pattern_ayab.png').subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])));
+  assert(ayabZipFiles.get('ayab_instructions.txt').toString('utf8').includes('2-COLOR FAIR ISLE'));
+
+  // Untrapped infant Fair Isle (> 12 mm float) must refuse fail-closed in live WASM too.
+  const untrappedAyabRefusal = await sendRefusal({
+    type: 'panel',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      swatch: {qualification_json: kh930QualJson, material_sha256: kh930MatSha},
+      texture: {
+        kind: 'stranded_fair_isle',
+        secondary_carrier: 'B',
+        secondary_yarn_id: 'merino-navy',
+        motif_rows: ['#......#', '.#......'],
+        tile_wales: true,
+        tile_courses: true,
+        trap_long_floats: false,
+      },
+      panel: {
+        name: 'wasm_ayab_fair_isle_untrapped',
+        wearer_age_class: 'infant_under3',
+        hem_width_mm: 72.0,
+        chest_width_mm: 72.0,
+        length_mm: 35.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 6.0,
+        yarn_id: 'merino-cream',
+        carrier_id: 'A',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(untrappedAyabRefusal.code, 'material_process_hazard');
+
+  // 26. Live measured pullover with configurable rib_kind and anchored back-neck short rows (ftx-77e0)
+  //     built directly through web/knit-body-design.js and compiled via knit_body_json.
+  const {buildBodyKnitInput} = await import(path.join(root, 'web/knit-body-design.js'));
+  const shapedBodyInput = buildBodyKnitInput({
+    garment: 'pullover',
+    machine: 'hand-knit-5.0mm',
+    use_priors: true,
+    name: 'wasm_seed_shortrow_pullover',
+    wearer_age_class: 'infant_under3',
+    cam_setting: '5.0',
+    yarn_id: 'merino-worsted',
+    wales_per_100mm: '18',
+    courses_per_100mm: '24',
+    needle_pitch_mm: '5.0',
+    yarn_tex: '250',
+    thickness_mm: '2.2',
+    relaxed_after_wash: true,
+    chest_ease_mm: '40',
+    neck_ease_mm: '20',
+    upper_arm_ease_mm: '20',
+    wrist_ease_mm: '10',
+    yoke_depth_mm: '100',
+    body_length_below_arm_mm: '150',
+    sleeve_length_below_arm_mm: '130',
+    hem_rib_courses: '4',
+    collar_rib_courses: '4',
+    cuff_rib_courses: '4',
+    rib_kind: 'seed',
+    back_neck_short_row_pairs: '2',
+    body_carrier_id: '2',
+    left_sleeve_carrier_id: '1',
+    right_sleeve_carrier_id: '3',
+    has_hood_or_neck_drawstring: false,
+  });
+  assert.equal(shapedBodyInput.design.rib_kind, 'seed');
+  assert.equal(shapedBodyInput.design.back_neck_short_row_pairs, 2);
+  const shapedBodyRes = await sendOk({
+    type: 'measured',
+    model_bytes: new Uint8Array(),
+    payload: {
+      input_json: JSON.stringify(shapedBodyInput),
+      measurements_json: JSON.stringify({
+        schema: 'fabric-measurements/1',
+        age_months: 24,
+        records: [
+          {measurement: 'chest_girth', value_mm: 520, source: 'tape'},
+          {measurement: 'neck_base_girth', value_mm: 240, source: 'tape'},
+          {measurement: 'upper_arm_girth', value_mm: 160, source: 'tape'},
+          {measurement: 'wrist_girth', value_mm: 110, source: 'tape'},
+        ],
+      }),
+    },
+  });
+  const shapedBodyZip = unpackZip(shapedBodyRes.archive_base64, 'shaped-body-pullover', shapedBodyRes.files);
+  const shapedDoc = JSON.parse(shapedBodyZip.get('pattern.knit.json').toString('utf8'));
+  assert.equal(shapedDoc.metadata.rib_kind, 'seed');
+  assert.equal(shapedDoc.metadata.back_neck_short_row_pairs, '2');
+  assert(shapedDoc.short_row_turns.length >= 4 && shapedDoc.short_row_turns.every((t) => t.anchored === true));
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +
