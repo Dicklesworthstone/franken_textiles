@@ -455,3 +455,164 @@ fn production_export_consumes_the_selected_qualification_and_rejects_stale_gauge
             .any(|reason| { reason.as_str().unwrap().contains("verification_mismatch") })
     );
 }
+
+#[test]
+fn brother_ayab_fair_isle_texture_cli_and_portable_export_match() {
+    let dir = workspace("ayab-fair-isle");
+    let profile = MachineProfile::brother_kh930_ayab();
+    let kit = export_calibration_swatch_kit(
+        &profile,
+        "main-lot",
+        "synthetic-ayab-material",
+        16,
+        6,
+        &[5.0],
+    )
+    .unwrap();
+    let mut base = kit.doc;
+    let mut qual = kit.qualification_template;
+    base.wearer_age_class = WearerAgeClass::InfantUnder3;
+    base.gauge.wales_per_100mm = 100.0 / profile.needle_pitch_mm;
+    base.gauge.courses_per_100mm = 100.0 / (profile.needle_pitch_mm * 0.8);
+    base.gauge.relaxed_after_wash = true;
+    base.gauge.thickness_mm = Some(2.0);
+    base.metadata
+        .insert("material_sha256".into(), "synthetic-ayab-material".into());
+    base.metadata
+        .insert("yarn_lot_id".into(), "main-lot".into());
+    qual.yarn_lot_id = "main-lot".into();
+    qual.was_washed_and_blocked = true;
+    qual.wales_per_100mm = base.gauge.wales_per_100mm;
+    qual.courses_per_100mm = base.gauge.courses_per_100mm;
+    qual.thickness_mm = 2.0;
+    qual.cam_stitch_setting = 5.0;
+    qual.evidence = Evidence::Estimate;
+    qual.allow_estimates = true;
+
+    fs::write(
+        dir.join("base.knit.json"),
+        serde_json::to_vec_pretty(&base).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("qual.json"),
+        serde_json::to_vec_pretty(&qual).unwrap(),
+    )
+    .unwrap();
+
+    // Apply an infant-safe float-trapped 2-color Fair Isle motif via `ftx knit texture`.
+    let textured = run(
+        &dir,
+        &[
+            "knit",
+            "texture",
+            "base.knit.json",
+            "--machine",
+            "brother-kh930-ayab",
+            "--texture",
+            "stranded_fair_isle",
+            "--secondary-carrier",
+            "B",
+            "--secondary-yarn",
+            "contrast-lot",
+            "--motif",
+            "#......#/.#......",
+            "--start-course",
+            "2",
+            "--end-course",
+            "5",
+            "--selvedge",
+            "1",
+            "--trap-floats",
+            "--out",
+            "fair_isle.knit.json",
+        ],
+        true,
+    );
+    assert!(
+        textured["result"]["texture_report"]["trapped_float_cells"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(
+        textured["result"]["texture_report"]["max_float_mm"]
+            .as_f64()
+            .unwrap()
+            <= profile.child_float_cap_mm
+    );
+
+    // Export the textured pattern through `ftx knit export --target ayab` and compare byte-for-byte
+    // against portable `ftx_wasm::knit::knit_export_json`.
+    let created = "2026-11-30T12:00";
+    let cli = run(
+        &dir,
+        &[
+            "knit",
+            "export",
+            "fair_isle.knit.json",
+            "--target",
+            "ayab",
+            "--qual",
+            "qual.json",
+            "--material-sha256",
+            "synthetic-ayab-material",
+            "--out",
+            "ayab_out",
+            "--created",
+            created,
+        ],
+        true,
+    );
+    let fair_isle_source = fs::read_to_string(dir.join("fair_isle.knit.json")).unwrap();
+    let qual_source = fs::read_to_string(dir.join("qual.json")).unwrap();
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit::knit_export_json(
+            &json!({
+                "machine": "brother-kh930-ayab",
+                "pattern_json": fair_isle_source,
+                "qualification_json": qual_source,
+                "material_sha256": "synthetic-ayab-material",
+                "created": created,
+            })
+            .to_string(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(cli["result"]["cert"], portable["cert"]);
+    assert_eq!(cli["result"]["pattern_sha256"], portable["pattern_sha256"]);
+    assert_eq!(cli["result"]["hardware_execution_authorized"], false);
+    assert_eq!(portable["hardware_execution_authorized"], false);
+
+    let checklist_bytes = fs::read(dir.join("ayab_out/ayab_session_checklist.json")).unwrap();
+    let checklist: Value = serde_json::from_slice(&checklist_bytes).unwrap();
+    assert_eq!(checklist["schema"], "ftx-ayab-checklist/2");
+    assert_eq!(checklist["machine_id"], "brother-kh930-ayab");
+    assert_eq!(checklist["automated_needle_selection"], true);
+    assert_eq!(checklist["automated_carriage_control"], false);
+    assert!(
+        checklist["passes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["carriage_mode"] == "KC-I+MC" && p["feeder"] == "A+B")
+    );
+    let png_bytes = fs::read(dir.join("ayab_out/pattern_ayab.png")).unwrap();
+    assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let portable_png = portable["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "pattern_ayab.png")
+        .unwrap();
+    assert_eq!(portable_png["sha256"], sha256_hex(&png_bytes));
+    let portable_checklist = portable["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "ayab_session_checklist.json")
+        .unwrap();
+    assert_eq!(portable_checklist["sha256"], sha256_hex(&checklist_bytes));
+}
