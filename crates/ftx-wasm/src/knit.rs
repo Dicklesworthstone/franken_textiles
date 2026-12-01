@@ -24,7 +24,7 @@ use ftx_pattern::dye::{
 };
 use ftx_pattern::knit::{
     CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions,
-    KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec,
+    KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec, RibKind,
     SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass, apply_stitch_texture,
     compile_knit_doc, draft_connected_neckline_panel, draft_seamed_pullover,
     draft_short_row_neckline_panel, format_knit_inspection_text, inspect_knit_doc,
@@ -92,6 +92,9 @@ pub struct KnitPanelPreviewRequest {
     /// Optional tuck-and-return shoulder wedges inside the requested neck depth.
     #[serde(default)]
     pub shoulder_short_row_pairs: u32,
+    /// Optional border rib kind for `panel.rib_hem_courses` (`rib_1x1` by default).
+    #[serde(default)]
+    pub rib_kind: RibKind,
     /// Optional stitch texture or 2-color motif overlay applied after drafting.
     #[serde(default)]
     pub texture: Option<StitchTexture>,
@@ -466,17 +469,84 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
             ));
         }
     };
+    if panel.rib_hem_courses == 0 && req.rib_kind != RibKind::Rib1x1 {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "rib_kind '{}' requires panel.rib_hem_courses > 0",
+                req.rib_kind.name()
+            ),
+        )
+        .repair("supply panel.rib_hem_courses > 0 or omit rib_kind"));
+    }
     let mut doc = if req.connected_increases {
         draft_connected_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
     } else {
         draft_short_row_neckline_panel(&panel, &gauge, &profile, req.shoulder_short_row_pairs)?
     };
+    if req.rib_kind != RibKind::Rib1x1 && panel.rib_hem_courses > 0 {
+        let rib_tex = match req.rib_kind {
+            RibKind::Rib1x1 => StitchTexture::Rib1x1,
+            RibKind::Rib2x2 => StitchTexture::Rib2x2,
+            RibKind::Garter => StitchTexture::Garter,
+            RibKind::Seed => StitchTexture::Seed,
+        };
+        let rib_zone = TextureZone {
+            start_course: Some(1),
+            end_course: Some(panel.rib_hem_courses),
+            start_wale: None,
+            end_wale: None,
+            preserve_selvedge_wales: 0,
+        };
+        doc = apply_stitch_texture(&doc, &rib_tex, &rib_zone, &profile)?.doc;
+        doc.metadata.remove("stitch_texture");
+        doc.metadata
+            .insert("rib_kind".to_string(), req.rib_kind.name().to_string());
+    }
     let mut texture_report = None;
     if let Some(texture) = req.texture {
         let mut zone = req.texture_zone.unwrap_or_default();
         if zone.start_course.is_none() && panel.rib_hem_courses > 0 {
             // Preserve the drafted bottom rib hem by default when applying a body texture.
             zone.start_course = Some(panel.rib_hem_courses.saturating_add(1));
+        }
+        let is_colorwork = matches!(
+            texture,
+            StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
+        );
+        if zone.end_course.is_none()
+            && is_colorwork
+            && let Some(sh_start) = doc
+                .metadata
+                .get("shoulder_start_course")
+                .and_then(|s| s.parse::<u32>().ok())
+        {
+            let z0 = zone.start_course.unwrap_or(1);
+            let mut z1 = sh_start.saturating_sub(1);
+            if z1 > z0 {
+                match &texture {
+                    StitchTexture::StrandedFairIsle { .. } if (z1 - z0 + 1) % 2 == 1 => {
+                        z1 -= 1;
+                    }
+                    StitchTexture::HorizontalStripes {
+                        primary_courses,
+                        secondary_courses,
+                        ..
+                    } if *primary_courses > 0
+                        && *secondary_courses > 0
+                        && *primary_courses % 2 == 0
+                        && *secondary_courses % 2 == 0 =>
+                    {
+                        let period = primary_courses.saturating_add(*secondary_courses);
+                        let phase = (z1 - z0) % period;
+                        if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
+                            z1 -= 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            zone.end_course = Some(z1);
         }
         let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
         doc = overlaid.doc;
@@ -3560,5 +3630,191 @@ mod tests {
         assert_eq!(five_out["hardware_execution_authorized"], false);
         assert_eq!(five_out["physical_dyeing_validated"], false);
         assert_eq!(five_out["fit_claimed"], false);
+    }
+
+    #[test]
+    fn panel_preview_supports_rib_kind_open_neck_colorwork_and_brother_ayab_pullover() {
+        let hand = MachineProfile::hand_knit(4.0);
+        let base_req = |rib_courses: u32, rib_kind: Option<&str>, texture: Option<Value>| {
+            let mut req = json!({
+                "machine": "hand-knit",
+                "gauge": {
+                    "wales_per_100mm": 22.0,
+                    "courses_per_100mm": 30.0,
+                    "needle_pitch_mm": hand.needle_pitch_mm,
+                    "yarn_tex": 200.0,
+                    "relaxed_after_wash": true
+                },
+                "shoulder_short_row_pairs": 2,
+                "panel": {
+                    "name": "open_neck_colorwork_panel",
+                    "wearer_age_class": "infant_under3",
+                    "hem_width_mm": 220.0,
+                    "chest_width_mm": 220.0,
+                    "length_mm": 180.0,
+                    "armhole_depth_mm": 50.0,
+                    "armhole_inset_total_mm": 0.0,
+                    "neck_width_mm": 80.0,
+                    "neck_depth_mm": 20.0,
+                    "rib_hem_courses": rib_courses,
+                    "cam_setting": 7.0,
+                    "yarn_id": "merino-200tex",
+                    "carrier_id": "1",
+                    "has_hood_or_neck_drawstring": false
+                }
+            });
+            if let Some(kind) = rib_kind {
+                req["rib_kind"] = json!(kind);
+            }
+            if let Some(tex) = texture {
+                req["texture"] = tex;
+            }
+            req.to_string()
+        };
+
+        // Non-default rib_kind without rib courses must refuse fail-closed.
+        let bad_rib = knit_panel_preview_json(&base_req(0, Some("seed"), None)).unwrap_err();
+        assert_eq!(bad_rib.code, RefusalCode::InvalidDocument);
+        assert!(bad_rib.message.contains("rib_kind 'seed'"));
+
+        // 2x2 rib hem + open neckline with 2 short-row pairs + infant trapped Fair Isle (default zone).
+        let fi_tex = json!({
+            "kind": "stranded_fair_isle",
+            "secondary_carrier": "3",
+            "secondary_yarn_id": "merino-contrast",
+            "motif_rows": ["#.....#.", ".#.....#"],
+            "tile_wales": true,
+            "tile_courses": true,
+            "trap_long_floats": true
+        });
+        let fi_out: Value = serde_json::from_str(
+            &knit_panel_preview_json(&base_req(4, Some("rib_2x2"), Some(fi_tex))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fi_out["svg_checks_passed"], true);
+        assert_eq!(fi_out["short_row_turns"], 4);
+        assert_eq!(fi_out["metadata"]["rib_kind"], "rib_2x2");
+        assert_eq!(fi_out["metadata"]["stitch_texture"], "stranded_fair_isle");
+        assert!(
+            fi_out["texture_report"]["modified_stitches"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        let fi_doc: KnitDoc =
+            serde_json::from_str(fi_out["pattern_json"].as_str().unwrap()).unwrap();
+        let fi_compiled = compile_knit_doc(&fi_doc, &hand, None, None, None).unwrap();
+        assert!(fi_compiled.vm_report.max_float_mm <= hand.child_float_cap_mm);
+
+        // Horizontal stripes (2+2) on the same open-neck short-row panel also stay below shoulders.
+        let stripe_tex = json!({
+            "kind": "horizontal_stripes",
+            "secondary_carrier": "3",
+            "secondary_yarn_id": "merino-contrast",
+            "primary_courses": 2,
+            "secondary_courses": 2
+        });
+        let stripe_out: Value = serde_json::from_str(
+            &knit_panel_preview_json(&base_req(4, Some("garter"), Some(stripe_tex))).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stripe_out["metadata"]["rib_kind"], "garter");
+        assert_eq!(
+            stripe_out["metadata"]["stitch_texture"],
+            "horizontal_stripes"
+        );
+        let stripe_doc: KnitDoc =
+            serde_json::from_str(stripe_out["pattern_json"].as_str().unwrap()).unwrap();
+        compile_knit_doc(&stripe_doc, &hand, None, None, None).unwrap();
+
+        // Four-piece Brother KH-930 Fair Isle seamed pullover through knit_pullover_json.
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let pitch = kh930.needle_pitch_mm;
+        let height = pitch * 0.8;
+        let mat_sha = "a".repeat(64);
+        let qual = KnitSwatchQualification {
+            id: "wasm-ayab-pullover-qual".into(),
+            material_sha256: mat_sha.clone(),
+            machine_sha256: kh930.canonical_sha256().unwrap(),
+            yarn_lot_id: "merino-main".into(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: 100.0 / pitch,
+            courses_per_100mm: 100.0 / height,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 6.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: None,
+            yarn_intake_drift_sigma_eta: None,
+            evidence: ftx_pattern::materials::Evidence::Estimate,
+            source: ftx_pattern::materials::Source {
+                reference: "test:wasm-ayab-pullover".into(),
+                accessed_on: "2026-12-01".into(),
+                note: "Synthetic software test fixture; no physical knitting experiment.".into(),
+            },
+            method: "synthetic software admission".into(),
+            conditioning: std::collections::BTreeMap::new(),
+            allow_estimates: true,
+        };
+        let pullover_req = json!({
+            "machine": "brother-kh930-ayab",
+            "qualification_json": serde_json::to_string(&qual).unwrap(),
+            "material_sha256": mat_sha,
+            "gauge": {
+                "wales_per_100mm": 100.0 / pitch,
+                "courses_per_100mm": 100.0 / height,
+                "needle_pitch_mm": pitch,
+                "yarn_tex": 180.0,
+                "thickness_mm": 2.0,
+                "relaxed_after_wash": true
+            },
+            "spec": {
+                "name": "wasm-ayab-fair-isle",
+                "wearer_age_class": "infant_under3",
+                "chest_girth_mm": 2.0 * 24.0 * pitch,
+                "hem_girth_mm": 2.0 * 24.0 * pitch,
+                "body_length_mm": 20.0 * height,
+                "armhole_depth_mm": 10.0 * height,
+                "sleeve_length_mm": 16.0 * height,
+                "cuff_girth_mm": 16.0 * pitch,
+                "neck_width_mm": 8.0 * pitch,
+                "front_neck_depth_mm": 0.0,
+                "back_neck_depth_mm": 0.0,
+                "body_rib_courses": 0,
+                "cuff_rib_courses": 0,
+                "body_texture": {
+                    "kind": "stranded_fair_isle",
+                    "secondary_carrier": "B",
+                    "secondary_yarn_id": "merino-contrast",
+                    "motif_rows": ["#......#", ".#....#."],
+                    "tile_wales": true,
+                    "tile_courses": true,
+                    "trap_long_floats": true
+                },
+                "cam_setting": 6.0,
+                "yarn_id": "merino-main",
+                "carrier_id": "A",
+                "max_seam_length_mismatch_mm": 0.01,
+                "has_hood_or_neck_drawstring": false
+            }
+        })
+        .to_string();
+        let pullover_out: Value =
+            serde_json::from_str(&knit_pullover_json(&pullover_req).unwrap()).unwrap();
+        assert_eq!(pullover_out["machine"], "brother-kh930-ayab");
+        assert_eq!(pullover_out["seam_count"], 10);
+        assert_eq!(pullover_out["backend_export_refusals"], json!({}));
+        assert_eq!(pullover_out["hardware_execution_authorized"], false);
+        assert_eq!(pullover_out["fit_claimed"], false);
+        let file_names: Vec<&str> = pullover_out["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        for role in ["front", "back", "left_sleeve", "right_sleeve"] {
+            assert!(file_names.contains(&format!("{role}/pattern_ayab.png").as_str()));
+            assert!(file_names.contains(&format!("{role}/ayab_session_checklist.json").as_str()));
+        }
     }
 }
