@@ -459,13 +459,13 @@ export function compactStitches(patternJson: string): Stitch[] {
 }
 
 /** The knitting page's request for an outline (the same gauge, machine and yarn as the rest of the page). */
-export function outlineRequest(outline: Pt[], rib: number, name: string, gauge: object) {
+export function outlineRequest(outline: Pt[], rib: number, name: string, gauge: object, yarnId = "merino-200tex") {
   return {
     machine: "kniterate-7e",
     gauge,
     panel: {
       name, wearer_age_class: "child3_to14", outline_mm: outline.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]),
-      rib_hem_courses: rib, cam_setting: 7.0, yarn_id: "merino-200tex", carrier_id: "1",
+      rib_hem_courses: rib, cam_setting: 7.0, yarn_id: yarnId, carrier_id: "1",
     },
   };
 }
