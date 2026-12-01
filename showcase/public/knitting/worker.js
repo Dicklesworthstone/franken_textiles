@@ -49,6 +49,18 @@ self.onmessage = async ({ data: msg }) => {
         if (auto) first.message = `${first.message} (Turned a quarter either way or upside down, it was refused too.)`;
         throw first;
       }
+    } else if (msg.type === "pieces") {
+      // A garment's pieces ({name: request}), each knitted from its outline as drawn; the first refusal names its piece.
+      result = {};
+      for (const [name, request] of Object.entries(msg.payload)) {
+        try {
+          const r = envelope(ftx.knit_outline_json(JSON.stringify(request)));
+          result[name] = { pattern_json: r.pattern_json, fidelity: r.fidelity, stitch_count: r.stitch_count };
+        } catch (error) {
+          error.message = `the ${name.replace(/_/g, " ")}: ${error.message}`;
+          throw error;
+        }
+      }
     } else if (msg.type === "machine") {
       // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
       const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));

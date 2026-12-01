@@ -145,7 +145,15 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-seams button[aria-pressed=true]{background:#fff;border-color:var(--seam)}
 /* Three even columns (an auto-fit grid kept empty tracks open for the full-width note and bunched the sliders). */
 .kn-pullover-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 24px;align-items:end}
-.kn-pullover-controls .kn-engine,.kn-pullover-controls .kn-refused{grid-column:1/-1}
+.kn-pullover-controls .kn-engine,.kn-pullover-controls .kn-refused,.kn-pullover-controls .kn-construction,
+.kn-pullover-controls .kn-setin,.kn-pullover-controls > .kn-fine{grid-column:1/-1}
+.kn-construction{margin:14px 0 4px}
+.kn-setin{display:grid;gap:8px;margin-top:6px;font-size:13.5px;line-height:1.5;color:#3f4b50}
+.kn-setin p{margin:0}
+.kn-agree,.kn-disagree{padding:8px 12px;border-radius:6px}
+.kn-agree{background:#ecf1e3;color:#2f4a2b}
+.kn-disagree{background:#f6e3dc;color:#7a2a1a}
+@media (max-width:700px){.kn-pullover-controls{grid-template-columns:minmax(0,1fr)}}
 
 /* 06 */
 .kn-dye{display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);gap:clamp(16px,2vw,28px);align-items:start}

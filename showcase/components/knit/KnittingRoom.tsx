@@ -10,9 +10,10 @@ import NeedleBed from "./NeedleBed";
 import OutlineStudio from "./OutlineStudio";
 import DyeYarn, { MotifSwatch } from "./DyeYarn";
 import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
-import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, pulloverRequest, type DyeSettings, type PulloverSettings } from "./requests";
+import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, PREVIEW_GAUGE, dyeRequest, pulloverRequest, type DyeSettings, type PulloverSettings } from "./requests";
 import { latest, onEngineState, readArchive, engineFailure, engineState, type EngineState } from "./engine";
-import ShapeStudio, { BoleroKnitted, type ShapeBake, type StudioProgram, type StudioShape } from "./ShapeStudio";
+import ShapeStudio, { BoleroKnitted, studio, type ShapeBake, type StudioProgram, type StudioShape } from "./ShapeStudio";
+import { SET_IN, knitSetIn, type PieceFit } from "./shapes";
 import "./knit.css";
 
 type Refusal = { code: string; message: string };
@@ -24,7 +25,12 @@ interface ProgramData { knitout: string; vm: { op_count: number; total_transfers
 /** One machine's swatch files, or (any machine but the Kniterate, which the bake requires) the engine's refusal. */
 interface SwatchMachine { refusal?: Refusal; knitout: string; kc: string | null; kcodeCheck: { passes: number; needleOps: number } | null; ayabPng: string | null; ayabChecklist: { operator_steps: { detail: string }[] } | null; chartSvg: string | null; instructions: string; checks: string[]; limitations: string[]; handoff: { operator_handoff_steps: string[] } | null; piece?: KnitPiece }
 interface SwatchData { machines: Record<string, SwatchMachine> }
-interface PulloverData { request: PulloverSettings; pieces: Record<string, KnitPiece>; seams: SeamView[]; residuals: Record<string, number>; seamCount: number }
+/** The set-in pullover as baked (and as the page re-knits it): pieces, fidelity, seams measured on the knitting. */
+interface SetInBake {
+  pieces: Record<"front" | "back" | "sleeve", KnitPiece>; fits: Record<"front" | "back" | "sleeve", PieceFit>; seams: SeamView[];
+  armholeMm: number; capHalfMm: number; sleeve: { widthMm: number; capHeightMm: number; narrowed: boolean };
+}
+interface PulloverData { request: PulloverSettings; pieces: Record<string, KnitPiece>; seams: SeamView[]; residuals: Record<string, number>; seamCount: number; setIn: SetInBake }
 interface DyeData { request: DyeSettings; results: Record<string, DyeView | { refusal: Refusal; target: [number, number, number][] }> }
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -361,15 +367,74 @@ function PulloverBoard({ pieces, seams }: { pieces: Record<string, KnitPiece>; s
   </div>;
 }
 
+type Construction = "setin" | "drop";
+
+/** Chapter 05's set-in pullover: each piece knitted from its outline by the studio's drafter (shapes.ts knitSetIn),
+ *  the seams measured along the knitted edges. */
+function setInShown(b: SetInBake) {
+  return { pieces: { front: b.pieces.front, back: b.pieces.back, left_sleeve: b.pieces.sleeve, right_sleeve: b.pieces.sleeve }, seams: b.seams };
+}
+
+function SetInFacts({ b }: { b: SetInBake }) {
+  const worst = Math.max(...b.seams.map(s => Math.abs(s.a.mm - s.b.mm)));
+  const fit = (n: "front" | "back" | "sleeve") => `${fmt(b.fits[n].max_edge_error_mm, 1)} mm`;
+  return <div className="kn-setin" data-worst-seam={worst.toFixed(1)}>
+    <p>Each piece is knitted from its outline, as in the studio: the knitting stays within {fit("front")} of the
+      front&rsquo;s line, {fit("back")} of the back&rsquo;s and {fit("sleeve")} of the sleeve&rsquo;s. The sleeve is
+      {" "}{fmt(b.sleeve.widthMm)} mm wide at the underarm{b.sleeve.narrowed ? <> (narrowed, so its cap fits the armhole)</> : null}, with a
+      cap {fmt(b.sleeve.capHeightMm)} mm high: half the cap is {fmt(b.capHalfMm, 1)} mm along its knitted edge, the
+      armhole it is sewn to {fmt(b.armholeMm, 1)} mm.</p>
+    <p className={worst <= 6 ? "kn-agree" : "kn-disagree"}><b>{worst <= 6 ? "Every seam agrees" : "A seam disagrees"}</b>: the two edges of each
+      differ by at most {fmt(worst, 1)} mm, measured stitch by stitch along the knitted edges as the engine&rsquo;s own seam
+      check measures them{worst <= 6 ? " (it allows 6 mm)" : "; the engine's seamed pullover would refuse more than 6 mm"}.</p>
+    <p className="kn-fine">Choices, not measurements: hem {SET_IN.hemOfChest} of the chest; armhole {SET_IN.armholeOfLength} of the
+      length deep; shoulders {SET_IN.shouldersOfChestWidth} of the front&rsquo;s width, sloping about 22&deg;; neck {SET_IN.neckWidth} mm
+      wide, {SET_IN.frontNeck} mm deep in front and {SET_IN.backNeck} at the back; cuff {SET_IN.cuff} mm; sleeve
+      {" "}{SET_IN.sleeveWidthOfChest} of the chest wide unless its cap would not fit. At the preview gauge of 22 stitches and
+      30 courses per 100 mm.</p>
+  </div>;
+}
+
 function Pullover({ data, engine }: { data: PulloverData; engine: EngineState }) {
+  const [construction, setConstruction] = useState<Construction>("setin");
   const [settings, setSettings] = useState<PulloverSettings>(data.request);
   const [shown, setShown] = useState({ pieces: data.pieces, seams: data.seams, ms: null as number | null, live: false });
+  const [setIn, setSetIn] = useState<{ bake: SetInBake; ms: number | null; live: boolean }>({ bake: data.setIn, ms: null, live: false });
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
   const ask = useMemo(() => latest(), []);
+  const askPieces = useMemo(() => studio.latest(), []);
+  useEffect(() => {
+    // The opening settings are the baked pullovers': nothing to run until the reader changes one.
+    if (settings === data.request || construction !== "setin") return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      const t0 = performance.now();
+      try {
+        const k = await knitSetIn(settings, PREVIEW_GAUGE, async requests => {
+          const reply = await askPieces("pieces", requests);
+          if (stale || !reply) throw Object.assign(new Error("superseded"), { code: "superseded" });
+          if (!reply.ok) throw Object.assign(new Error(reply.message), { code: reply.code });
+          return reply.result;
+        }, compactPiece);
+        if (stale) return;
+        setRefusal(null);
+        setSetIn({ bake: { pieces: k.pieces, fits: k.fits, seams: k.seams, armholeMm: k.armholeMm, capHalfMm: k.capHalfMm,
+          sleeve: { widthMm: 2 * k.d.sleeveHandles.arm[0], capHeightMm: k.d.sleeveHandles.cap[1] - k.d.sleeveHandles.arm[1], narrowed: k.d.narrowed } },
+          ms: performance.now() - t0, live: true });
+      } catch (e) {
+        const code = (e as { code?: string }).code ?? "refused";
+        if (!stale && code !== "superseded" && code !== "engine_unavailable") setRefusal({ code, message: (e as Error).message });
+      } finally {
+        if (!stale) setBusy(false);
+      }
+    }, 260);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [settings, construction, askPieces, data.request]);
   useEffect(() => {
     // The opening settings are the baked pullover's: nothing to run until the reader changes one.
-    if (settings === data.request) return;
+    if (settings === data.request || construction !== "drop") return;
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
@@ -400,18 +465,29 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
       }
     }, 260);
     return () => { stale = true; clearTimeout(timer); };
-  }, [settings, ask, data.request]);
+  }, [settings, construction, ask, data.request]);
   const set = (k: keyof PulloverSettings, v: number) => setSettings(s => ({ ...s, [k]: v }));
-  return <div className="kn-pullover" data-busy={busy || undefined}>
-    <PulloverBoard pieces={shown.pieces} seams={shown.seams} />
+  const pick = (c: Construction) => { setRefusal(null); setConstruction(c); };
+  const board = construction === "setin" ? setInShown(setIn.bake) : shown;
+  const sleeveLabel = construction === "setin" ? "Sleeve, cuff to underarm" : "Sleeve length";
+  return <div className="kn-pullover" data-busy={busy || undefined} data-construction={construction}>
+    <PulloverBoard key={construction} pieces={board.pieces} seams={board.seams} />
     <div className="kn-pullover-controls">
-      {([["chest", "Chest girth", 440, 760], ["length", "Body length", 240, 420], ["sleeve", "Sleeve length", 160, 340]] as const).map(([k, label, min, max]) =>
+      <div className="kn-seg kn-construction" role="group" aria-label="Construction">
+        <button type="button" aria-pressed={construction === "setin"} onClick={() => pick("setin")}>Set-in sleeves</button>
+        <button type="button" aria-pressed={construction === "drop"} onClick={() => pick("drop")}>Drop shoulders</button>
+      </div>
+      {([["chest", "Chest girth", 440, 760], ["length", "Length, hem to neck point", 240, 420], ["sleeve", sleeveLabel, 160, 340]] as const).map(([k, label, min, max]) =>
         <label className="kn-slider" key={k}><span>{label}<b>{settings[k]} mm</b></span>
           <input type="range" min={min} max={max} step={10} value={settings[k]} aria-label={label} aria-valuetext={`${settings[k]} mm`}
             onChange={e => set(k, Number(e.target.value))} /></label>)}
       {refusal && <p className="kn-refused" role="alert"><b>The engine refuses this pullover.</b> {refusal.message}
         <small>{refusal.code} · the drawing is the last pullover it accepted</small></p>}
-      <EngineNote state={engine} ms={shown.ms} live={shown.live} />
+      {construction === "setin" ? <SetInFacts b={setIn.bake} />
+        : <p className="kn-fine">The engine&rsquo;s seamed-pullover drafter: straight armholes and a sleeve whose head is as wide
+          as the front and back armholes together, necklines held on the needles. It checks every seam itself, stitch by
+          stitch, and refuses a pullover whose seams differ by more than 6 mm.</p>}
+      <EngineNote state={engine} ms={construction === "setin" ? setIn.ms : shown.ms} live={construction === "setin" ? setIn.live : shown.live} />
     </div>
   </div>;
 }
@@ -646,8 +722,11 @@ export default function KnittingRoom() {
 
         <section className="kn-chapter" aria-labelledby="kn-pullover">
           <div className="kn-chapter-head"><span>05</span><h2 id="kn-pullover">A whole pullover, in four pieces whose seams agree</h2>
-            <p>Front, back and two sleeves, each drafted and checked on its own, and every seam checked against the
-              edge it will be sewn to. Pick a seam to see both of its edges.</p></div>
+            <p>Front, back and two sleeves. With set-in sleeves each piece is knitted from its outline, as in the
+              studio: curved armholes, sloped shoulders, a scoop neck in front and a shallow one at the back, and a
+              sleeve cap sized to the knitted armhole it is sewn into. Every seam&rsquo;s two edges are measured along
+              the knitted stitches. Drop shoulders is the engine&rsquo;s seamed-pullover drafter, which checks each seam
+              itself. Pick a seam to see both of its edges.</p></div>
           <Loaded<[PulloverData]> data={[pullover]} show={p => <Pullover data={p} engine={engine} />} />
         </section>
 

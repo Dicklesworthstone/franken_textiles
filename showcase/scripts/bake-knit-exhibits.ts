@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { compactPiece, countKinds, dyeView, motifPixels, seamViews, zipEntries } from "../components/knit/knitData";
 import { DEFAULT_PANEL, DEFAULT_PULLOVER, DEFAULT_SWATCH, DYE_DEFAULTS, PREVIEW_GAUGE, panelRequest, pulloverRequest, swatchRequest, dyeRequest } from "../components/knit/requests";
-import { compactStitches, outlineRequest, pieceOutline, presetOf, startHandles } from "../components/knit/shapes";
+import { compactStitches, knitSetIn, outlineRequest, pieceOutline, presetOf, startHandles, type PieceFit } from "../components/knit/shapes";
 import type { Piece } from "../components/alter/operations";
 
 const here = new URL("..", import.meta.url);
@@ -80,6 +80,21 @@ const pieces = Object.fromEntries(pieceNames.map(name => [name, compactPiece(pie
 const assembly = JSON.parse(pfiles.get("assembly.json")!.toString("utf8"));
 const seams = seamViews(pieceDocs, assembly.seams);
 
+// 4b. The same sizes as a set-in-sleeve pullover, each piece knitted from its outline (the page's default
+// construction): curved armholes, sloped shoulders, scoop front neck, a cap sized to the knitted armhole.
+const setIn = await knitSetIn(DEFAULT_PULLOVER, PREVIEW_GAUGE, async requests => Object.fromEntries(Object.entries(requests).map(([name, request]) => {
+  const r = must(`set-in ${name}`, call(ftx.knit_outline_json, request));
+  return [name, { pattern_json: r.pattern_json, fidelity: r.fidelity }];
+})), compactPiece);
+const fitOf = (f: PieceFit): PieceFit => ({ hem_y_mm: f.hem_y_mm, course_height_mm: f.course_height_mm, formed_courses: f.formed_courses,
+  max_edge_error_mm: f.max_edge_error_mm, area_overlap: f.area_overlap, tolerance_mm: f.tolerance_mm });
+const setInBake = {
+  pieces: setIn.pieces, fits: { front: fitOf(setIn.fits.front), back: fitOf(setIn.fits.back), sleeve: fitOf(setIn.fits.sleeve) },
+  seams: setIn.seams, armholeMm: setIn.armholeMm, capHalfMm: setIn.capHalfMm,
+  sleeve: { widthMm: 2 * setIn.d.sleeveHandles.arm[0], capHeightMm: setIn.d.sleeveHandles.cap[1] - setIn.d.sleeveHandles.arm[1], narrowed: setIn.d.narrowed },
+};
+console.log(`set-in pullover: armhole ${setIn.armholeMm.toFixed(1)} / half cap ${setIn.capHalfMm.toFixed(1)} mm; worst seam ${Math.max(...setIn.seams.map(s => Math.abs(s.a.mm - s.b.mm))).toFixed(1)} mm`);
+
 // 5. Yarn dyeing: each motif knitted as a tube and flat, at the page's default drift.
 const dye: Record<string, unknown> = {};
 for (const motif of ["stripes", "ombre", "checks", "heart"] as const) {
@@ -124,7 +139,7 @@ const chapters = {
   shape: { preset: opening.id, result: shapeResult, vm: { op_count: shapeVm.op_count, checks_passed: shapeVm.checks_passed },
     bolero: { wearer: "the 92 cm reference child", pieces: boleroPieces } },
   swatches: { request: DEFAULT_SWATCH, machines: swatches },
-  pullover: { request: DEFAULT_PULLOVER, pieces, seams, residuals: pullover.residuals_mm, seamCount: pullover.seam_count, assembly: pullover.assembly },
+  pullover: { request: DEFAULT_PULLOVER, pieces, seams, residuals: pullover.residuals_mm, seamCount: pullover.seam_count, assembly: pullover.assembly, setIn: setInBake },
   dye: { request: DYE_DEFAULTS, results: dye },
 };
 const dir = new URL("public/exhibits/knit/", here);

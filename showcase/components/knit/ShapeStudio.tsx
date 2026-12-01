@@ -12,7 +12,8 @@ import { CLASSIC_EASE_MM, PRESETS, applyMeasures, bodiceFromTape, compactStitche
 import { PREVIEW_GAUGE } from "./requests";
 import { readArchive } from "./engine";
 
-const studio = createWorkerEngine("/knitting/worker.js");
+/** The shape-studio worker (public/knitting/worker.js); chapter 05's set-in pullover knits its pieces with it too. */
+export const studio = createWorkerEngine("/knitting/worker.js");
 /** What the rest of the page calls the shape: the preset's name, or the reader's own drawing. */
 const shapeName = (id: string) => id === "free" ? "Your drawing" : PRESETS.find(p => p.id === id)?.name ?? id;
 const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });

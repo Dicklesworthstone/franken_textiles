@@ -4,6 +4,7 @@
 // decides what is knittable.
 
 import { edgePoints, type Piece } from "../alter/operations";
+import { edgeAlong, type KnitPiece, type SeamView } from "./knitData";
 
 export type Pt = [number, number];
 export interface Handle { key: string; label: string; at: Pt; min: Pt; max: Pt }
@@ -139,12 +140,147 @@ function mirrored(right: Pt[], middle: Pt[] = []): Pt[] {
 }
 const handle = (key: string, label: string, at: Pt, min: Pt, max: Pt): Handle => ({ key, label, at, min, max });
 
+/** The armhole of a set-in-sleeve front or back, from the underarm up to the shoulder tip (after `arm`). */
+const armholeCurve = (arm: Pt, tip: Pt) => quad(arm, [tip[0] + 4, arm[1] + (tip[1] - arm[1]) * 0.35], tip);
+/** Half a sleeve cap, from the underarm up to the edge of its flat top (after `arm`); the top is 0.28 of the sleeve's
+ *  half-width each side of the middle, 3 mm under the cap height. */
+const capCurve = (arm: Pt, cap: Pt) => quad(arm, [arm[0] * 0.75, arm[1] + (cap[1] - arm[1]) * 0.9], [arm[0] * 0.28, cap[1] - 3]);
+const pathLength = (pts: Pt[]) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
+const scoopNeck = (nk: Pt, low: Pt) => scoop(nk[0], nk[1], nk[1] - low[1]);
+
 /** A set-in-sleeve front: hem, sides to the underarm, a curved armhole, a sloped shoulder, then the neckline. */
 function bodice(h: Record<string, Pt>, neck: (n: Pt, d: Pt) => Pt[]): Pt[] {
   const [hem, arm, tip, nk, low] = [h.hem, h.arm, h.tip, h.neck, h.low];
   // The hem rises straight for a rib's height (a rib is knitted straight) before the side turns.
-  const right: Pt[] = [hem, [hem[0], RIB_RISE], arm, ...quad(arm, [tip[0] + 4, arm[1] + (tip[1] - arm[1]) * 0.35], tip), nk];
+  const right: Pt[] = [hem, [hem[0], RIB_RISE], arm, ...armholeCurve(arm, tip), nk];
   return mirrored(right, neck(nk, low));
+}
+/** A sleeve: cuff, the underarm seam widening to the underarm, and a rounded cap to set into the armhole. */
+function sleeveOutline(h: Record<string, Pt>): Pt[] {
+  const { cuff, arm, cap } = h;
+  return mirrored([cuff, [cuff[0], RIB_RISE], arm, ...capCurve(arm, cap)]);
+}
+
+// ---- A set-in-sleeve pullover ------------------------------------------------------------------------------
+
+/** The pullover's sizes the page asks for (garment measurements, mm): chest girth, length from hem to the neck
+ *  point, and sleeve length from cuff to underarm. */
+export interface PulloverSizes { chest: number; length: number; sleeve: number }
+
+/** Proportions the three sizes do not give: stated choices, printed on the page. Hem girth and armhole depth are the
+ *  engine's drop-shoulder pullover's (requests.ts); the rest are this drafter's. */
+export const SET_IN = {
+  hemOfChest: 0.93, armholeOfLength: 0.375, shouldersOfChestWidth: 0.8, neckWidth: 120, frontNeck: 45, backNeck: 15,
+  cuff: 150, sleeveWidthOfChest: 0.37, rib: 6, cuffRib: 8,
+} as const;
+/** Shoulder drop per millimetre of shoulder: about 22 degrees, what decreases follow at the preview gauge. */
+const SHOULDER_DROP = 0.4;
+
+/** The body of a set-in-sleeve pullover: front and back outlines and their handles (hem, arm, tip, neck, low = the
+ *  front neck's bottom). */
+export interface SetInBody { front: Pt[]; back: Pt[]; body: Record<string, Pt> }
+/** The sleeve, sized to an armhole: its outline, handles (cuff, arm, cap), half its cap along the drawn line, the
+ *  armhole length it was sized to, and whether it had to be narrower than SET_IN's share of the chest. */
+export interface SetInSleeve { sleeve: Pt[]; sleeveHandles: Record<string, Pt>; capHalfMm: number; targetMm: number; narrowed: boolean }
+export type SetInPullover = SetInBody & SetInSleeve;
+
+export function setInBody(s: PulloverSizes): SetInBody {
+  const q = s.chest / 4, neckX = SET_IN.neckWidth / 2, tipX = SET_IN.shouldersOfChestWidth * q;
+  const tipY = s.length - SHOULDER_DROP * (tipX - neckX), armY = tipY - SET_IN.armholeOfLength * s.length;
+  const body: Record<string, Pt> = { hem: [SET_IN.hemOfChest * q, 0], arm: [q, armY], tip: [tipX, tipY], neck: [neckX, s.length], low: [0, s.length - SET_IN.frontNeck] };
+  return { front: bodice(body, scoopNeck), back: bodice({ ...body, low: [0, s.length - SET_IN.backNeck] }, scoopNeck), body };
+}
+
+/** A cap lower than this share of the armhole's depth is no longer a set-in sleeve's. */
+const MIN_CAP_OF_ARMHOLE = 0.45;
+
+/** The sleeve whose half cap, along its line, is `armholeMm` long: each half is sewn to one armhole (the front's or
+ *  the back's), so the page passes the KNITTED armhole's length. The cap's height is solved at the sleeve width SET_IN
+ *  gives; if even the lowest set-in cap is longer than the armhole, the sleeve is narrowed instead (and says so). */
+export function setInSleeve(s: PulloverSizes, b: SetInBody, armholeMm: number): SetInSleeve {
+  const depth = b.body.tip[1] - b.body.arm[1], hMin = MIN_CAP_OF_ARMHOLE * depth;
+  const capHalf = (halfW: number, h: number) => { const arm: Pt = [halfW, s.sleeve]; return pathLength([arm, ...capCurve(arm, [0, s.sleeve + h])]) + halfW * 0.28; };
+  const solve = (f: (x: number) => number, lo: number, hi: number) => {
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (f(m) < armholeMm) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  let halfW = SET_IN.sleeveWidthOfChest * s.chest / 2, h: number, narrowed = false;
+  if (capHalf(halfW, hMin) > armholeMm) {
+    narrowed = true;
+    h = hMin;
+    halfW = solve(w => capHalf(w, hMin), SET_IN.cuff / 2, halfW);
+  } else {
+    h = solve(x => capHalf(halfW, x), hMin, 3 * depth);
+  }
+  const sleeveHandles: Record<string, Pt> = { cuff: [SET_IN.cuff / 2, 0], arm: [halfW, s.sleeve], cap: [0, s.sleeve + h] };
+  return { sleeve: sleeveOutline(sleeveHandles), sleeveHandles, capHalfMm: capHalf(halfW, h), targetMm: armholeMm, narrowed };
+}
+
+type Knitted = { pattern_json: string; fidelity: PieceFit };
+/** A knitted set-in pullover: the outlines and handles, the three pieces (the two sleeves are one piece knitted
+ *  twice), their fidelity, the ten seams, and the armhole and half-cap lengths along the knitted edges. */
+export interface SetInKnit {
+  sizes: PulloverSizes; d: SetInPullover; pieces: Record<"front" | "back" | "sleeve", KnitPiece>;
+  fits: Record<"front" | "back" | "sleeve", PieceFit>; seams: SeamView[]; armholeMm: number; capHalfMm: number;
+}
+/** Knit a set-in pullover as the page and the bake do: front and back first; then the sleeve, its cap sized to the
+ *  knitted armhole, and once more if its knitted half cap still differs by more than 2 mm. `knit` sends outline
+ *  requests by piece name to the engine (knit_outline_json) and rejects with the engine's refusal. */
+export async function knitSetIn(s: PulloverSizes, gauge: object, knit: (requests: Record<string, object>) => Promise<Record<string, Knitted>>,
+  compact: (patternJson: string) => KnitPiece): Promise<SetInKnit> {
+  const b = setInBody(s);
+  const body = await knit({ front: outlineRequest(b.front, SET_IN.rib, "pullover_front", gauge), back: outlineRequest(b.back, SET_IN.rib, "pullover_back", gauge) });
+  const front = compact(body.front.pattern_json), back = compact(body.back.pattern_json);
+  const armholeMm = (knittedArmhole(b, front, body.front.fidelity, "right") + knittedArmhole(b, back, body.back.fidelity, "left")) / 2;
+  let sl = setInSleeve(s, b, armholeMm);
+  let sk = (await knit({ sleeve: outlineRequest(sl.sleeve, SET_IN.cuffRib, "pullover_sleeve", gauge) })).sleeve;
+  let sleeve = compact(sk.pattern_json), capHalfMm = knittedCapHalf(sl, sleeve, sk.fidelity);
+  if (Math.abs(capHalfMm - armholeMm) > 2) {
+    sl = { ...setInSleeve(s, b, 2 * armholeMm - capHalfMm), targetMm: armholeMm };
+    sk = (await knit({ sleeve: outlineRequest(sl.sleeve, SET_IN.cuffRib, "pullover_sleeve", gauge) })).sleeve;
+    sleeve = compact(sk.pattern_json);
+    capHalfMm = knittedCapHalf(sl, sleeve, sk.fidelity);
+  }
+  const d = { ...b, ...sl }, pieces = { front, back, sleeve };
+  const fits = { front: body.front.fidelity, back: body.back.fidelity, sleeve: sk.fidelity };
+  return { sizes: s, d, pieces, fits, seams: setInSeams(d, pieces, fits), armholeMm, capHalfMm };
+}
+
+/** One armhole of a knitted front or back, along its knitted edge (underarm to shoulder tip), as the seams measure it. */
+export function knittedArmhole(b: SetInBody, piece: KnitPiece, fit: PieceFit, side: "left" | "right"): number {
+  return edgeAlong(piece, side, courseAt(fit, b.body.arm[1]), courseAt(fit, b.body.tip[1])).mm;
+}
+/** Half a knitted sleeve's cap (underarm to the middle of its top), as the seams measure it. */
+export function knittedCapHalf(sl: SetInSleeve, piece: KnitPiece, fit: PieceFit): number {
+  return edgeAlong(piece, "left", courseAt(fit, sl.sleeveHandles.arm[1]), fit.formed_courses, "half").mm;
+}
+
+/** What the seams need from a knitted piece's fidelity report. */
+export interface PieceFit { hem_y_mm: number; course_height_mm: number; formed_courses: number; max_edge_error_mm: number; area_overlap: number; tolerance_mm: number }
+/** The formed course whose middle is nearest height `y` of the drawing. */
+const courseAt = (f: PieceFit, y: number) => Math.min(f.formed_courses, Math.max(1, Math.round((y - f.hem_y_mm) / f.course_height_mm + 0.5)));
+
+/** The set-in pullover's ten seams, each edge measured on the knitted pieces (edgeAlong): shoulders, the four
+ *  sleeve-head halves (each half of a cap against the front or back armhole), sides and underarms. The front is seen
+ *  from outside, so the wearer's left is its right edge; the back, seen from outside, has the wearer's left on its left. */
+export function setInSeams(d: SetInPullover, pieces: Record<"front" | "back" | "sleeve", KnitPiece>, fit: Record<"front" | "back" | "sleeve", PieceFit>): SeamView[] {
+  const { front, back, sleeve } = pieces;
+  const arm = courseAt(fit.front, d.body.arm[1]), tip = courseAt(fit.front, d.body.tip[1]);
+  const sArm = courseAt(fit.sleeve, d.sleeveHandles.arm[1]), sTop = fit.sleeve.formed_courses;
+  const e = (name: string, p: KnitPiece, side: "left" | "right", a: number, b: number, top: "none" | "stretch" | "half" = "none") => ({ piece: name, ...edgeAlong(p, side, a, b, top) });
+  const seam = (name: string, a: SeamView["a"], b: SeamView["b"]) => ({ name, a, b });
+  return [
+    seam("left_shoulder", e("front", front, "right", tip, fit.front.formed_courses, "stretch"), e("back", back, "left", tip, fit.back.formed_courses, "stretch")),
+    seam("right_shoulder", e("front", front, "left", tip, fit.front.formed_courses, "stretch"), e("back", back, "right", tip, fit.back.formed_courses, "stretch")),
+    seam("left_front_armhole", e("front", front, "right", arm, tip), e("left_sleeve", sleeve, "right", sArm, sTop, "half")),
+    seam("left_back_armhole", e("back", back, "left", arm, tip), e("left_sleeve", sleeve, "left", sArm, sTop, "half")),
+    seam("right_front_armhole", e("front", front, "left", arm, tip), e("right_sleeve", sleeve, "left", sArm, sTop, "half")),
+    seam("right_back_armhole", e("back", back, "right", arm, tip), e("right_sleeve", sleeve, "right", sArm, sTop, "half")),
+    seam("left_body_side", e("front", front, "right", 0, arm), e("back", back, "left", 0, arm)),
+    seam("right_body_side", e("front", front, "left", 0, arm), e("back", back, "right", 0, arm)),
+    seam("left_underarm", e("left_sleeve", sleeve, "left", 0, sArm), e("left_sleeve", sleeve, "right", 0, sArm)),
+    seam("right_underarm", e("right_sleeve", sleeve, "left", 0, sArm), e("right_sleeve", sleeve, "right", 0, sArm)),
+  ];
 }
 
 export const PRESETS: Preset[] = [
@@ -159,7 +295,7 @@ export const PRESETS: Preset[] = [
       handle("neck", "Neck point", [55, 335], [25, 160], [120, 440]),
       handle("low", "Neck depth", [0, 280], [0, 120], [0, 430]),
     ],
-    outline: h => bodice(h, (nk, low) => scoop(nk[0], nk[1], nk[1] - low[1])),
+    outline: h => bodice(h, scoopNeck),
   },
   {
     id: "vneck", name: "V-neck", says: "The same front with the neckline cut straight down to a point.",
@@ -185,7 +321,7 @@ export const PRESETS: Preset[] = [
       handle("neck", "Neck point", [50, 372], [25, 190], [110, 450]),
       handle("low", "Neck depth", [0, 330], [0, 150], [0, 440]),
     ],
-    outline: h => bodice(h, (nk, low) => scoop(nk[0], nk[1], nk[1] - low[1])),
+    outline: h => bodice(h, scoopNeck),
   },
   {
     id: "raglan", name: "Raglan front", says: "No shoulder seam: straight raglan lines run from the underarm to the neck.",
@@ -206,11 +342,7 @@ export const PRESETS: Preset[] = [
       handle("arm", "Underarm", [125, 250], [60, 120], [200, 360]),
       handle("cap", "Cap height", [0, 340], [0, 180], [0, 460]),
     ],
-    outline: h => {
-      const { cuff, arm, cap } = h;
-      const right: Pt[] = [cuff, [cuff[0], RIB_RISE], arm, ...quad(arm, [arm[0] * 0.75, arm[1] + (cap[1] - arm[1]) * 0.9], [arm[0] * 0.28, cap[1] - 3])];
-      return mirrored(right);
-    },
+    outline: sleeveOutline,
   },
   {
     id: "heart", name: "Heart", says: "Two lobes are two stretches of fabric: the engine knits them as two shoulders, each on its own yarn.",

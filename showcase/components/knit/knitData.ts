@@ -113,6 +113,39 @@ export interface SeamView {
   b: { piece: string; mm: number; at: [number, number][] };
 }
 
+/** One edge of a knitted piece from course `from` to course `to` (inclusive): the outermost stitch of each course on
+ *  `side` (lowest wale on the left), and its length from stitch to stitch at the piece's gauge, in mm. With `top`, the
+ *  edge goes on along the top course from that outer stitch inwards: across the whole stretch it starts ("stretch",
+ *  a shoulder's bound-off top) or to the middle of the course ("half", a sleeve cap's top, half for each armhole). */
+export function edgeAlong(piece: KnitPiece, side: "left" | "right", from: number, to: number, top: "none" | "stretch" | "half" = "none"): { mm: number; at: [number, number][] } {
+  const pitch = 100 / piece.gauge[0], height = 100 / piece.gauge[1];
+  const byCourse = new Map<number, number[]>();
+  piece.course.forEach((c, i) => {
+    if (c < from || c > to) return;
+    const row = byCourse.get(c);
+    if (row) row.push(piece.wale[i]); else byCourse.set(c, [piece.wale[i]]);
+  });
+  const courses = [...byCourse.keys()].sort((a, b) => a - b);
+  const at: [number, number][] = courses.map(c => {
+    const w = byCourse.get(c)!;
+    return [c, side === "left" ? Math.min(...w) : Math.max(...w)];
+  });
+  if (top !== "none" && courses.length) {
+    const c = courses[courses.length - 1];
+    const w = [...new Set(byCourse.get(c)!)].sort((a, b) => side === "left" ? a - b : b - a);
+    const run = [w[0]];
+    for (const x of w.slice(1)) {
+      if (Math.abs(x - run[run.length - 1]) !== 1) break;
+      run.push(x);
+    }
+    const mid = (Math.min(...w) + Math.max(...w)) / 2;
+    for (const x of run.slice(1)) if (top === "stretch" || (side === "left" ? x <= mid : x >= mid)) at.push([c, x]);
+  }
+  let mm = 0;
+  for (let i = 1; i < at.length; i++) mm += Math.hypot((at[i][1] - at[i - 1][1]) * pitch, (at[i][0] - at[i - 1][0]) * height);
+  return { mm, at };
+}
+
 /** The kind of seam a construction step joins, for grouping the pairs on the page. */
 export function seamKind(name: string) {
   if (name.endsWith("_shoulder")) return "Shoulder";
