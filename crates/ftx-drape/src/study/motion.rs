@@ -1170,7 +1170,7 @@ mod tests {
         }
         let mut valid_json = encoded.clone();
         valid_json["keyframes"][0]["leg_joint_pose"] = complete.clone();
-        let mut request: Request = serde_json::from_value(valid_json.clone()).unwrap();
+        let request: Request = serde_json::from_value(valid_json.clone()).unwrap();
         request.validate().unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), valid_json);
         assert_ne!(hash(&request).unwrap(), hash(&baseline).unwrap());
