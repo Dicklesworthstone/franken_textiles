@@ -212,6 +212,29 @@ assert(!page.includes(".innerHTML"), "knit-page.js must not inject SVG or table 
       has_hood_or_neck_drawstring: false,
     },
   });
+  // Default rib_kind ("rib_1x1") and back_neck_short_row_pairs ("0") stay omitted for legacy byte compat;
+  // non-default values forward strictly and invalid values refuse fail-closed.
+  assert.deepEqual(
+    buildBodyKnitInput({ ...pullover, rib_kind: "rib_1x1", back_neck_short_row_pairs: "0" }),
+    buildBodyKnitInput(pullover),
+  );
+  const shapedPullover = buildBodyKnitInput({
+    ...pullover, rib_kind: "seed", back_neck_short_row_pairs: "2",
+  });
+  assert.equal(shapedPullover.design.rib_kind, "seed");
+  assert.equal(shapedPullover.design.back_neck_short_row_pairs, 2);
+  assert.throws(
+    () => buildBodyKnitInput({ ...pullover, rib_kind: "brioche" }),
+    /rib_1x1, rib_2x2, garter or seed/,
+  );
+  assert.throws(
+    () => buildBodyKnitInput({ ...pullover, back_neck_short_row_pairs: "-1" }),
+    /whole number/,
+  );
+  assert.throws(
+    () => buildBodyKnitInput({ ...pullover, back_neck_short_row_pairs: "1.5" }),
+    /whole number/,
+  );
   const trousers = {
     ...values, garment: "trousers", waist_ease_mm: "0", hip_ease_mm: "20",
     thigh_ease_mm: "10", ankle_ease_mm: "-2", leg_length_below_crotch_mm: "80",
@@ -1033,9 +1056,74 @@ assert.match(elMap.panelSummary.textContent, /texture seed \(12 stitches modifie
 elMap.panelTexture.value = "basketweave";
 elMap.panelTexture.handlers.change();
 assert.equal(elMap.panelOut.hidden, true, "changing stitch texture must invalidate stale panel output");
+assert.equal(elMap.panelColorworkOptions.hidden, true, "single-color textures must keep colorwork options hidden");
 elMap.runPanel.handlers.click();
 assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1).payload.texture)), { kind: "basketweave", block_wales: 3, block_courses: 3 });
+
+// 2-color Horizontal Stripes & Stranded Fair Isle toggle colorwork UI, auto-select AYAB Feeder B, and report floats.
+const prevPanelRib = elMap.panelRib.value;
+elMap.panelMachine.value = "brother-kh930-ayab";
+elMap.panelRib.value = "0";
+elMap.panelTexture.value = "horizontal_stripes";
+elMap.panelTexture.handlers.change();
+assert.equal(elMap.panelColorworkOptions.hidden, false);
+assert.equal(elMap.panelStripeOptions.hidden, false);
+assert.equal(elMap.panelFairIsleOptions.hidden, true);
+elMap.panelSecondaryCarrier.value = "";
+elMap.panelSecondaryYarn.value = "merino-navy";
+elMap.panelStripePrimary.value = "3";
+elMap.panelStripeSecondary.value = "2";
+elMap.runPanel.handlers.click();
+assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1).payload.texture)), {
+  kind: "horizontal_stripes",
+  secondary_carrier: "B",
+  secondary_yarn_id: "merino-navy",
+  primary_courses: 3,
+  secondary_courses: 2,
+});
+
+elMap.panelTexture.value = "stranded_fair_isle";
+elMap.panelTexture.handlers.change();
+assert.equal(elMap.panelColorworkOptions.hidden, false);
+assert.equal(elMap.panelStripeOptions.hidden, true);
+assert.equal(elMap.panelFairIsleOptions.hidden, false);
+elMap.panelFairIsleMotif.value = "#   \n #  ";
+elMap.panelFairIsleTrapFloats.checked = true;
+elMap.runPanel.handlers.click();
+const fiPanelReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(fiPanelReq.payload.texture)), {
+  kind: "stranded_fair_isle",
+  secondary_carrier: "B",
+  secondary_yarn_id: "merino-navy",
+  motif_rows: ["#   ", " #  "],
+  tile_wales: true,
+  tile_courses: true,
+  trap_long_floats: true,
+});
+workerInstance.onmessage({ data: {
+  type: "result", kind: "panel", request: fiPanelReq.request, result: {
+    stitch_count: 48, pattern_json: '{"stitches":[]}', doc_sha256: "abcdef1234567890",
+    chart_svg: "<svg></svg>", instructions_text: "Fair Isle.", svg_checks_passed: true,
+    fit_claimed: false, metadata: { stitch_texture: "stranded_fair_isle" },
+    texture_report: {
+      texture_name: "stranded_fair_isle", modified_stitches: 20,
+      max_float_mm: 9.0, trapped_float_cells: 4, float_warnings: [],
+    },
+  },
+} });
+assert.match(elMap.panelSummary.textContent, /texture stranded_fair_isle \(20 stitches modified, max float 9\.0 mm, 4 trapped cells\)/);
+elMap.panelFairIsleMotif.value = "bad\nrow!";
+const beforeBadMotif = posted.length;
+elMap.panelFairIsleMotif.handlers.input();
+assert.equal(elMap.panelOut.hidden, true, "editing Fair Isle motif must invalidate stale panel output");
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeBadMotif, "malformed Fair Isle motif must refuse before worker dispatch");
+assert.match(elMap.error.textContent, /Fair Isle motif rows/);
+elMap.panelMachine.value = "kniterate-7e";
+elMap.panelRib.value = prevPanelRib;
 elMap.panelTexture.value = "stockinette";
+elMap.panelTexture.handlers.change();
+assert.equal(elMap.panelColorworkOptions.hidden, true);
 
 // Saved documents and their sealed evidence cross the browser boundary as original text.
 const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615,"name":"écharpe"}\r\n';

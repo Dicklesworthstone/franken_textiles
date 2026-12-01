@@ -462,6 +462,8 @@ mod pullover_tests {
             back_neck_depth_mm: 0.0,
             body_rib_courses: 0,
             cuff_rib_courses: 0,
+            rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
+            body_texture: None,
             cam_setting: 0.5 * (profile.cam_setting_range[0] + profile.cam_setting_range[1]),
             yarn_id: "synthetic-test-yarn".into(),
             carrier_id: CarrierId("1".into()),

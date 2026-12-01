@@ -80,14 +80,14 @@ let latestOptimizedDye = null;
 let handedOffDye = null;
 
 const PANEL_MACHINE_DEFAULTS = {
-  "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, carrier_id: "1", cam_setting: 7.0, yarn_tex: 200.0 },
-  "brother-kh930-ayab": { needle_pitch_mm: 4.5, carrier_id: "A", cam_setting: 7.0, yarn_tex: 150.0 },
-  "brother-kh270-ayab": { needle_pitch_mm: 9.0, carrier_id: "A", cam_setting: 6.0, yarn_tex: 400.0 },
-  "generic-vbed-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", cam_setting: 45.0, yarn_tex: 80.0 },
-  "generic-slider-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", cam_setting: 45.0, yarn_tex: 80.0 },
-  "hand-knit": { needle_pitch_mm: 4.0, carrier_id: "1", cam_setting: 7.0, yarn_tex: 180.0 },
-  "shima-seiki-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", cam_setting: 45.0, yarn_tex: 80.0 },
-  "stoll-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", cam_setting: 11.0, yarn_tex: 80.0 },
+  "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 200.0 },
+  "brother-kh930-ayab": { needle_pitch_mm: 4.5, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 7.0, yarn_tex: 150.0 },
+  "brother-kh270-ayab": { needle_pitch_mm: 9.0, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 6.0, yarn_tex: 400.0 },
+  "generic-vbed-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "generic-slider-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "hand-knit": { needle_pitch_mm: 4.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 180.0 },
+  "shima-seiki-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "stoll-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 11.0, yarn_tex: 80.0 },
 };
 
 function showError(msg) {
@@ -733,8 +733,20 @@ function renderPanel(res, panelContext) {
   const swatch = res.metadata?.qualification_sha256
     ? ` · swatch lot ${res.metadata.yarn_lot_id} · machine program verified for this qualification`
     : "";
-  const texture = res.texture_report?.texture_name
-    ? ` · texture ${res.texture_report.texture_name} (${res.texture_report.modified_stitches} stitches modified)`
+  const textureReport = res.texture_report;
+  const floatParts = [];
+  if (Number.isFinite(textureReport?.max_float_mm) && textureReport.max_float_mm > 0) {
+    floatParts.push(`max float ${textureReport.max_float_mm.toFixed(1)} mm`);
+  }
+  if (Number.isInteger(textureReport?.trapped_float_cells) && textureReport.trapped_float_cells > 0) {
+    floatParts.push(`${textureReport.trapped_float_cells} trapped cells`);
+  }
+  if (Array.isArray(textureReport?.float_warnings) && textureReport.float_warnings.length > 0) {
+    floatParts.push(`${textureReport.float_warnings.length} float warning(s)`);
+  }
+  const floatDetail = floatParts.length ? `, ${floatParts.join(", ")}` : "";
+  const texture = textureReport?.texture_name
+    ? ` · texture ${textureReport.texture_name} (${textureReport.modified_stitches} stitches modified${floatDetail})`
     : "";
   document.getElementById("panelSummary").textContent =
     `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${texture}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
@@ -1761,10 +1773,59 @@ runPanelBtn.addEventListener("click", async () => {
     }
     const textureKind = document.getElementById("panelTexture").value || "stockinette";
     let texture = null;
-    if (textureKind !== "stockinette") {
-      texture = textureKind === "basketweave"
-        ? { kind: "basketweave", block_wales: 3, block_courses: 3 }
-        : { kind: textureKind };
+    if (textureKind === "basketweave") {
+      texture = { kind: "basketweave", block_wales: 3, block_courses: 3 };
+    } else if (textureKind === "horizontal_stripes" || textureKind === "stranded_fair_isle") {
+      const secondaryCarrier = document.getElementById("panelSecondaryCarrier").value.trim()
+        || defaults.secondary_carrier_id;
+      const secondaryYarn = document.getElementById("panelSecondaryYarn").value.trim();
+      if (!secondaryCarrier || !/^[!-~]+$/.test(secondaryCarrier) || /[;,]/.test(secondaryCarrier)) {
+        throw new Error("Secondary carrier must be one ASCII token without whitespace, commas or semicolons.");
+      }
+      if (secondaryCarrier === defaults.carrier_id) {
+        throw new Error(`Secondary carrier must differ from primary carrier '${defaults.carrier_id}'.`);
+      }
+      if (!secondaryYarn) {
+        throw new Error("Supply a non-empty secondary yarn ID for 2-color stitch patterns.");
+      }
+      if (textureKind === "horizontal_stripes") {
+        const primaryCourses = Number(document.getElementById("panelStripePrimary").value);
+        const secondaryCourses = Number(document.getElementById("panelStripeSecondary").value);
+        if (!Number.isInteger(primaryCourses) || primaryCourses < 1 ||
+            !Number.isInteger(secondaryCourses) || secondaryCourses < 1) {
+          throw new Error("Stripe course counts must be whole numbers of at least 1.");
+        }
+        texture = {
+          kind: "horizontal_stripes",
+          secondary_carrier: secondaryCarrier,
+          secondary_yarn_id: secondaryYarn,
+          primary_courses: primaryCourses,
+          secondary_courses: secondaryCourses,
+        };
+      } else {
+        const motifRows = document.getElementById("panelFairIsleMotif").value
+          .split("\n")
+          .map((line) => line.replace(/\r$/, ""))
+          .filter((line) => line.length > 0);
+        if (!motifRows.length) {
+          throw new Error("Supply at least one Fair Isle motif row (use '.' or '0' for Feeder A, '#' or '1' for Feeder B).");
+        }
+        const expectedWidth = motifRows[0].length;
+        if (motifRows.some((row) => row.length !== expectedWidth || !/^[.0 #1]+$/.test(row))) {
+          throw new Error("Fair Isle motif rows must share one rectangular width and use only '.', '0', ' ', '#', or '1'.");
+        }
+        texture = {
+          kind: "stranded_fair_isle",
+          secondary_carrier: secondaryCarrier,
+          secondary_yarn_id: secondaryYarn,
+          motif_rows: motifRows,
+          tile_wales: true,
+          tile_courses: true,
+          trap_long_floats: document.getElementById("panelFairIsleTrapFloats").checked,
+        };
+      }
+    } else if (textureKind !== "stockinette") {
+      texture = { kind: textureKind };
     }
     const payload = {
       machine,
@@ -1867,12 +1928,28 @@ usePanelForDyeBtn.addEventListener("click", () => {
     `Loaded ${handedOffDyePattern.pattern_name} from Section 2 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
+function updatePanelTextureUi() {
+  const kind = document.getElementById("panelTexture").value || "stockinette";
+  const isStripes = kind === "horizontal_stripes";
+  const isFairIsle = kind === "stranded_fair_isle";
+  document.getElementById("panelColorworkOptions").hidden = !(isStripes || isFairIsle);
+  document.getElementById("panelStripeOptions").hidden = !isStripes;
+  document.getElementById("panelFairIsleOptions").hidden = !isFairIsle;
+}
+updatePanelTextureUi();
+
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
   "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
-  "panelTexture", "panelQualification", "panelMaterialSha256"]) {
+  "panelTexture", "panelSecondaryCarrier", "panelSecondaryYarn", "panelStripePrimary",
+  "panelStripeSecondary", "panelFairIsleMotif", "panelFairIsleTrapFloats",
+  "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
-  control.addEventListener("input", invalidatePanel);
-  control.addEventListener("change", invalidatePanel);
+  const changed = () => {
+    if (id === "panelTexture") updatePanelTextureUi();
+    invalidatePanel();
+  };
+  control.addEventListener("input", changed);
+  control.addEventListener("change", changed);
 }
 
 runPulloverBtn.addEventListener("click", async () => {

@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use ftx_core::{Refusal, RefusalCode, det};
 use serde::{Deserialize, Serialize};
 
-use super::draft::{ParametricPanelSpec, draft_shaped_panel};
+use super::draft::{ParametricPanelSpec, RibKind, draft_shaped_panel, is_default_rib};
 use super::ir::{Bed, CarrierId, GaugeSpec, KnitDoc, LoopKind, StitchNode};
 use super::profile::{MachineProfile, WearerAgeClass};
+use super::texture::{StitchTexture, TextureZone, apply_stitch_texture};
 
 /// Version of the complete, manually assembled pullover document.
 pub const SEAMED_PULLOVER_SCHEMA: &str = "ftx-knit-seamed-pullover/1";
@@ -48,6 +49,12 @@ pub struct SeamedPulloverSpec {
     pub body_rib_courses: u32,
     /// Number of initial rib courses on each sleeve.
     pub cuff_rib_courses: u32,
+    /// Rib border pattern for body hem and sleeve cuffs (`rib_1x1` by default).
+    #[serde(default, skip_serializing_if = "is_default_rib")]
+    pub rib_kind: RibKind,
+    /// Optional stitch texture or 2-color motif applied to all four pieces above their rib borders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_texture: Option<StitchTexture>,
     /// Dimensionless cam setting for the stated yarn and machine.
     pub cam_setting: f64,
     /// Catalog yarn identifier shared by all four pieces.
@@ -462,6 +469,61 @@ pub fn draft_seamed_pullover(
             has_hood_or_neck_drawstring: spec.has_hood_or_neck_drawstring,
         };
         let mut doc = draft_shaped_panel(&panel, gauge, profile)?;
+        if spec.rib_kind != RibKind::Rib1x1 && panel.rib_hem_courses > 0 {
+            let rib_tex = match spec.rib_kind {
+                RibKind::Rib1x1 => StitchTexture::Rib1x1,
+                RibKind::Rib2x2 => StitchTexture::Rib2x2,
+                RibKind::Garter => StitchTexture::Garter,
+                RibKind::Seed => StitchTexture::Seed,
+            };
+            let rib_zone = TextureZone {
+                start_course: Some(1),
+                end_course: Some(panel.rib_hem_courses),
+                start_wale: None,
+                end_wale: None,
+                preserve_selvedge_wales: 0,
+            };
+            doc = apply_stitch_texture(&doc, &rib_tex, &rib_zone, profile)?.doc;
+            doc.metadata.remove("stitch_texture");
+            doc.metadata
+                .insert("rib_kind".to_string(), spec.rib_kind.name().to_string());
+        }
+        if let Some(texture) = &spec.body_texture {
+            let start_course = if panel.rib_hem_courses > 0 {
+                Some(panel.rib_hem_courses.saturating_add(1))
+            } else {
+                None
+            };
+            let is_colorwork = matches!(
+                texture,
+                StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
+            );
+            let mut end_course = None;
+            if is_colorwork
+                && let Some(sh_start) = doc
+                    .metadata
+                    .get("shoulder_start_course")
+                    .and_then(|s| s.parse::<u32>().ok())
+            {
+                let z0 = start_course.unwrap_or(1);
+                let mut z1 = sh_start.saturating_sub(1);
+                if matches!(texture, StitchTexture::StrandedFairIsle { .. })
+                    && z1 > z0
+                    && (z1 - z0 + 1) % 2 == 1
+                {
+                    z1 -= 1;
+                }
+                end_course = Some(z1);
+            }
+            let zone = TextureZone {
+                start_course,
+                end_course,
+                start_wale: None,
+                end_wale: None,
+                preserve_selvedge_wales: 1,
+            };
+            doc = apply_stitch_texture(&doc, texture, &zone, profile)?.doc;
+        }
         doc.metadata.insert(
             "garment_construction".to_string(),
             "four_piece_seamed_drop_shoulder".to_string(),
@@ -527,11 +589,24 @@ impl<'a> Boundary<'a> {
             PulloverPieceRole::LeftSleeve | PulloverPieceRole::RightSleeve => 0,
         };
         let neck_start = courses - neck_rows + 1;
+        let allowed_secondary_yarn = match spec.body_texture.as_ref() {
+            Some(
+                StitchTexture::HorizontalStripes {
+                    secondary_yarn_id, ..
+                }
+                | StitchTexture::StrandedFairIsle {
+                    secondary_yarn_id, ..
+                },
+            ) => Some(secondary_yarn_id.as_str()),
+            _ => None,
+        };
         let mut rows = vec![Vec::new(); courses as usize + 1];
         for node in &doc.stitches {
+            let yarn_ok = node.yarn_id == spec.yarn_id
+                || allowed_secondary_yarn.is_some_and(|sec| node.yarn_id == sec);
             if node.course > courses
                 || !matches!(node.bed, Bed::Front | Bed::Back)
-                || node.yarn_id != spec.yarn_id
+                || !yarn_ok
                 || node.cam_stitch_setting.setting != spec.cam_setting
             {
                 return Err(invalid(
@@ -1047,6 +1122,8 @@ mod tests {
             back_neck_depth_mm: 0.0,
             body_rib_courses: 0,
             cuff_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            body_texture: None,
             cam_setting: 8.0,
             yarn_id: "synthetic-test-yarn".to_string(),
             carrier_id: CarrierId("1".to_string()),
@@ -1338,6 +1415,68 @@ mod tests {
                 super::super::compile::compile_knit_doc(&piece.doc, &profile, None, None, None)
                     .unwrap_or_else(|error| panic!("{}: {error:?}", piece.role.as_str()));
             }
+        }
+    }
+
+    #[test]
+    fn seamed_pullover_supports_rib_kind_seed_and_infant_fair_isle_across_all_four_pieces() {
+        let (mut spec, mut gauge, _) = fixture();
+        let profile = MachineProfile::hand_knit(4.0);
+        gauge.needle_pitch_mm = profile.needle_pitch_mm;
+        spec.cam_setting = 13.0;
+
+        // Default fields omit cleanly for legacy JSON compatibility.
+        let legacy_json = serde_json::to_string(&spec).unwrap();
+        assert!(!legacy_json.contains("rib_kind"));
+        assert!(!legacy_json.contains("body_texture"));
+        let roundtrip: SeamedPulloverSpec = serde_json::from_str(&legacy_json).unwrap();
+        assert_eq!(roundtrip.rib_kind, RibKind::Rib1x1);
+        assert!(roundtrip.body_texture.is_none());
+
+        // 1) 2x2 rib borders + Seed stitch body across all four pieces.
+        spec.body_rib_courses = 4;
+        spec.cuff_rib_courses = 4;
+        spec.rib_kind = RibKind::Rib2x2;
+        spec.body_texture = Some(StitchTexture::Seed);
+        let seed_draft = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+        seed_draft.validate().unwrap();
+        assert_eq!(seed_draft.seams.len(), 10);
+        for piece in &seed_draft.pieces {
+            assert_eq!(piece.doc.metadata["rib_kind"], "rib_2x2");
+            assert_eq!(piece.doc.metadata["stitch_texture"], "seed");
+            super::super::compile::compile_knit_doc(&piece.doc, &profile, None, None, None)
+                .unwrap_or_else(|error| panic!("seed {}: {error:?}", piece.role.as_str()));
+        }
+
+        // 2) Infant 2-color Stranded Fair Isle with automatic float trapping and open front neck
+        //    (contrast on carrier "3" so open-neck right shoulder carrier "2" stays conflict-free).
+        spec.wearer_age_class = WearerAgeClass::InfantUnder3;
+        spec.body_rib_courses = 4;
+        spec.cuff_rib_courses = 4;
+        spec.rib_kind = RibKind::Rib1x1;
+        spec.body_texture = Some(StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("3".to_string()),
+            secondary_yarn_id: "synthetic-contrast-yarn".to_string(),
+            motif_rows: vec!["#.....#.".to_string(), ".#.....#".to_string()],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: true,
+        });
+        let fi_draft = draft_seamed_pullover(&spec, &gauge, &profile).unwrap();
+        fi_draft.validate().unwrap();
+        assert_eq!(fi_draft.seams.len(), 10);
+        for piece in &fi_draft.pieces {
+            assert_eq!(piece.doc.metadata["stitch_texture"], "stranded_fair_isle");
+            let bundle =
+                super::super::compile::compile_knit_doc(&piece.doc, &profile, None, None, None)
+                    .unwrap_or_else(|error| panic!("fair_isle {}: {error:?}", piece.role.as_str()));
+            assert!(
+                bundle.vm_report.max_float_mm <= profile.child_float_cap_mm,
+                "{} float {:.1}mm exceeded infant cap",
+                piece.role.as_str(),
+                bundle.vm_report.max_float_mm
+            );
         }
     }
 }

@@ -165,6 +165,8 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         <option value="basketweave">Basketweave 3x3 (double bed)</option>
         <option value="waffle_tuck">Waffle Tuck (thermal tuck, front bed)</option>
         <option value="linen_slip">Linen Slip (woven slip-stitch, front bed)</option>
+        <option value="horizontal_stripes">Horizontal Stripes (2-color alternating rows)</option>
+        <option value="stranded_fair_isle">Stranded Fair Isle (2-color motif, front bed / AYAB)</option>
       </select>
     </label>
     <label>Swatch qualification (optional)
@@ -174,6 +176,29 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <input id="panelMaterialSha256" type="text" spellcheck="false">
     </label>
     <button id="runPanel" class="primary" type="button" disabled>Draft &amp; Chart Panel</button>
+  </div>
+  <div id="panelColorworkOptions" class="row" hidden>
+    <label>Secondary Carrier (blank = B on AYAB, 2 otherwise)
+      <input id="panelSecondaryCarrier" type="text" spellcheck="false" placeholder="Auto (B / 2)">
+    </label>
+    <label>Secondary Yarn ID
+      <input id="panelSecondaryYarn" type="text" spellcheck="false" value="merino-contrast">
+    </label>
+    <span id="panelStripeOptions" class="row" hidden>
+      <label>Primary Stripe Courses
+        <input id="panelStripePrimary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+      <label>Secondary Stripe Courses
+        <input id="panelStripeSecondary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+    </span>
+    <span id="panelFairIsleOptions" class="row" hidden>
+      <label>Fair Isle Motif Rows (bottom-to-top; <code>.</code>=Feeder A, <code>#</code>=Feeder B)
+        <textarea id="panelFairIsleMotif" rows="3" cols="20" spellcheck="false">.#.#
+#.#.</textarea>
+      </label>
+      <label><input id="panelFairIsleTrapFloats" type="checkbox" checked> Auto-trap long floats (child/infant &le; 12 mm)</label>
+    </span>
   </div>
   <p>Choose a washed swatch qualification and its material digest to size the panel with that lot’s stitch count, row count, thickness, and cam setting. The draft records the swatch used for subsequent export. With both fields empty, preview gauge is 22 stitches and 30 rows per 100 mm.</p>
   <div id="panelOut" hidden>
@@ -412,6 +437,15 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
           <label>Hem Rib Courses <input id="bodyDesign_pullover_hem_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
           <label>Collar Rib Courses <input id="bodyDesign_pullover_collar_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
           <label>Cuff Rib Courses <input id="bodyDesign_pullover_cuff_rib_courses" type="number" min="0" max="4294967295" step="1" value="0"></label>
+          <label>Border Rib Kind
+            <select id="bodyDesign_pullover_rib_kind">
+              <option value="rib_1x1">1x1 Rib (default)</option>
+              <option value="rib_2x2">2x2 Rib</option>
+              <option value="garter">Garter</option>
+              <option value="seed">Seed / Moss</option>
+            </select>
+          </label>
+          <label>Anchored Back-Neck Short-Row Pairs <input id="bodyDesign_pullover_back_neck_short_row_pairs" type="number" min="0" max="4294967295" step="1" value="0"></label>
           <label>Body Carrier <input id="bodyDesign_pullover_body_carrier_id" type="text" value="2"></label>
           <label>Left Sleeve Carrier <input id="bodyDesign_pullover_left_sleeve_carrier_id" type="text" value="1"></label>
           <label>Right Sleeve Carrier <input id="bodyDesign_pullover_right_sleeve_carrier_id" type="text" value="3"></label>

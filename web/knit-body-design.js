@@ -13,6 +13,7 @@ export const BODY_KNIT_FIELDS = Object.freeze({
     "chest_ease_mm", "neck_ease_mm", "upper_arm_ease_mm", "wrist_ease_mm",
     "yoke_depth_mm", "body_length_below_arm_mm", "sleeve_length_below_arm_mm",
     "hem_rib_courses", "collar_rib_courses", "cuff_rib_courses",
+    "rib_kind", "back_neck_short_row_pairs",
     "body_carrier_id", "left_sleeve_carrier_id", "right_sleeve_carrier_id",
     "has_hood_or_neck_drawstring",
   ]),
@@ -33,6 +34,7 @@ const MACHINES = new Set([
   "hand-knit", "hand",
 ]);
 const AGE_CLASSES = new Set(["infant_under3", "child3_to14", "adult"]);
+const RIB_KINDS = new Set(["rib_1x1", "rib_2x2", "garter", "seed"]);
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const label = key => key.replace(/_/g, " ");
 
@@ -127,6 +129,18 @@ export function buildBodyKnitInput(values) {
   for (const key of BODY_KNIT_FIELDS[garment]) {
     if (key === "has_hood_or_neck_drawstring") {
       design[key] = boolean(values, key);
+    } else if (key === "rib_kind") {
+      const raw = values[key];
+      if (raw == null || (typeof raw === "string" && !raw.trim())) continue;
+      if (typeof raw !== "string" || !RIB_KINDS.has(raw.trim())) {
+        throw new Error("Choose rib_1x1, rib_2x2, garter or seed for rib kind.");
+      }
+      if (raw.trim() !== "rib_1x1") design[key] = raw.trim();
+    } else if (key === "back_neck_short_row_pairs") {
+      const raw = values[key];
+      if (raw == null || (typeof raw === "string" && !raw.trim())) continue;
+      const pairs = count(values, key);
+      if (pairs > 0) design[key] = pairs;
     } else if (key.includes("carrier")) {
       design[key] = carrier(values, key);
       carriers.push(design[key]);
