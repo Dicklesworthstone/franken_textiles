@@ -53,6 +53,11 @@ self.onmessage = async ({ data: msg }) => {
       raw = ftx.knit_export_json(JSON.stringify(msg.payload));
     } else if (msg.type === "shape") {
       raw = ftx.knit_shape_json(JSON.stringify(msg.payload));
+    } else if (msg.type === "outline") {
+      if (typeof ftx.knit_outline_json !== "function") {
+        throw new Error("The loaded engine has no outline drafter. Rebuild web/pkg via ./tools/build_web.sh");
+      }
+      raw = ftx.knit_outline_json(JSON.stringify(msg.payload));
     } else if (msg.type === "measured") {
       raw = ftx.knit_body_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
     } else if (msg.type === "drape") {

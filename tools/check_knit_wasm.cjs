@@ -34,6 +34,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     'knit_inspect_json',
     'knit_export_json',
     'knit_shape_json',
+    'knit_outline_json',
     'knit_body_json',
     'knit_drape_json',
     'knit_pullover_json',
@@ -137,6 +138,26 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     }
     return entries;
   };
+
+  // The outline worker returns the exact graph that its row-by-row comparison describes.
+  const outlineRequest = {
+    machine: 'hand-knit',
+    gauge: {wales_per_100mm: 20, courses_per_100mm: 25, needle_pitch_mm: 4, relaxed_after_wash: true},
+    panel: {
+      name: 'square', wearer_age_class: 'adult', outline_mm: [[0, 0], [40, 0], [40, 40], [0, 40]],
+      rib_hem_courses: 0, cam_setting: 7, yarn_id: 'merino-200tex', carrier_id: '1',
+    },
+  };
+  const outline = await sendOk({type: 'outline', payload: outlineRequest});
+  assert.equal(outline.fidelity.formed_courses, 10);
+  assert.equal(outline.fidelity.max_wales, 8);
+  assert.equal(outline.fidelity.area_overlap, 1);
+  assert.equal(outline.fidelity.max_edge_error_mm, 0);
+  assert.equal(outline.stitch_count, JSON.parse(outline.pattern_json).stitches.length);
+  assert.equal(outline.fit_claimed, false);
+  assert.equal(outline.hardware_execution_authorized, false);
+  const crossed = {...outlineRequest.panel, outline_mm: [[0, 0], [40, 40], [40, 0], [0, 40]]};
+  await sendRefusal({type: 'outline', payload: {...outlineRequest, panel: crossed}});
 
   // 1. Swatch (Kniterate 7E) -> exact KCode read-back verification + replay into knit_export_json.
   const kniterateSwatch = await sendOk({
