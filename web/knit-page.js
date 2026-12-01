@@ -1771,62 +1771,7 @@ runPanelBtn.addEventListener("click", async () => {
         relaxed_after_wash: false,
       } };
     }
-    const textureKind = document.getElementById("panelTexture").value || "stockinette";
-    let texture = null;
-    if (textureKind === "basketweave") {
-      texture = { kind: "basketweave", block_wales: 3, block_courses: 3 };
-    } else if (textureKind === "horizontal_stripes" || textureKind === "stranded_fair_isle") {
-      const secondaryCarrier = document.getElementById("panelSecondaryCarrier").value.trim()
-        || defaults.secondary_carrier_id;
-      const secondaryYarn = document.getElementById("panelSecondaryYarn").value.trim();
-      if (!secondaryCarrier || !/^[!-~]+$/.test(secondaryCarrier) || /[;,]/.test(secondaryCarrier)) {
-        throw new Error("Secondary carrier must be one ASCII token without whitespace, commas or semicolons.");
-      }
-      if (secondaryCarrier === defaults.carrier_id) {
-        throw new Error(`Secondary carrier must differ from primary carrier '${defaults.carrier_id}'.`);
-      }
-      if (!secondaryYarn) {
-        throw new Error("Supply a non-empty secondary yarn ID for 2-color stitch patterns.");
-      }
-      if (textureKind === "horizontal_stripes") {
-        const primaryCourses = Number(document.getElementById("panelStripePrimary").value);
-        const secondaryCourses = Number(document.getElementById("panelStripeSecondary").value);
-        if (!Number.isInteger(primaryCourses) || primaryCourses < 1 ||
-            !Number.isInteger(secondaryCourses) || secondaryCourses < 1) {
-          throw new Error("Stripe course counts must be whole numbers of at least 1.");
-        }
-        texture = {
-          kind: "horizontal_stripes",
-          secondary_carrier: secondaryCarrier,
-          secondary_yarn_id: secondaryYarn,
-          primary_courses: primaryCourses,
-          secondary_courses: secondaryCourses,
-        };
-      } else {
-        const motifRows = document.getElementById("panelFairIsleMotif").value
-          .split("\n")
-          .map((line) => line.replace(/\r$/, ""))
-          .filter((line) => line.length > 0);
-        if (!motifRows.length) {
-          throw new Error("Supply at least one Fair Isle motif row (use '.' or '0' for Feeder A, '#' or '1' for Feeder B).");
-        }
-        const expectedWidth = motifRows[0].length;
-        if (motifRows.some((row) => row.length !== expectedWidth || !/^[.0 #1]+$/.test(row))) {
-          throw new Error("Fair Isle motif rows must share one rectangular width and use only '.', '0', ' ', '#', or '1'.");
-        }
-        texture = {
-          kind: "stranded_fair_isle",
-          secondary_carrier: secondaryCarrier,
-          secondary_yarn_id: secondaryYarn,
-          motif_rows: motifRows,
-          tile_wales: true,
-          tile_courses: true,
-          trap_long_floats: document.getElementById("panelFairIsleTrapFloats").checked,
-        };
-      }
-    } else if (textureKind !== "stockinette") {
-      texture = { kind: textureKind };
-    }
+    const texture = buildTextureSpec("panel", defaults);
     const payload = {
       machine,
       ...source,
@@ -1928,15 +1873,74 @@ usePanelForDyeBtn.addEventListener("click", () => {
     `Loaded ${handedOffDyePattern.pattern_name} from Section 2 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
-function updatePanelTextureUi() {
-  const kind = document.getElementById("panelTexture").value || "stockinette";
+function buildTextureSpec(prefix, defaults, { defaultSecondaryCarrier = defaults.secondary_carrier_id } = {}) {
+  const textureKind = document.getElementById(`${prefix}Texture`).value || "stockinette";
+  if (textureKind === "stockinette") return null;
+  if (textureKind === "basketweave") {
+    return { kind: "basketweave", block_wales: 3, block_courses: 3 };
+  }
+  if (textureKind === "horizontal_stripes" || textureKind === "stranded_fair_isle") {
+    const secondaryCarrier = document.getElementById(`${prefix}SecondaryCarrier`).value.trim()
+      || defaultSecondaryCarrier;
+    const secondaryYarn = document.getElementById(`${prefix}SecondaryYarn`).value.trim();
+    if (!secondaryCarrier || !/^[!-~]+$/.test(secondaryCarrier) || /[;,]/.test(secondaryCarrier)) {
+      throw new Error("Secondary carrier must be one ASCII token without whitespace, commas or semicolons.");
+    }
+    if (secondaryCarrier === defaults.carrier_id) {
+      throw new Error(`Secondary carrier must differ from primary carrier '${defaults.carrier_id}'.`);
+    }
+    if (!secondaryYarn) {
+      throw new Error("Supply a non-empty secondary yarn ID for 2-color stitch patterns.");
+    }
+    if (textureKind === "horizontal_stripes") {
+      const primaryCourses = Number(document.getElementById(`${prefix}StripePrimary`).value);
+      const secondaryCourses = Number(document.getElementById(`${prefix}StripeSecondary`).value);
+      if (!Number.isInteger(primaryCourses) || primaryCourses < 1 ||
+          !Number.isInteger(secondaryCourses) || secondaryCourses < 1) {
+        throw new Error("Stripe course counts must be whole numbers of at least 1.");
+      }
+      return {
+        kind: "horizontal_stripes",
+        secondary_carrier: secondaryCarrier,
+        secondary_yarn_id: secondaryYarn,
+        primary_courses: primaryCourses,
+        secondary_courses: secondaryCourses,
+      };
+    }
+    const motifRows = document.getElementById(`${prefix}FairIsleMotif`).value
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""))
+      .filter((line) => line.length > 0);
+    if (!motifRows.length) {
+      throw new Error("Supply at least one Fair Isle motif row (use '.' or '0' for Feeder A, '#' or '1' for Feeder B).");
+    }
+    const expectedWidth = motifRows[0].length;
+    if (motifRows.some((row) => row.length !== expectedWidth || !/^[.0 #1]+$/.test(row))) {
+      throw new Error("Fair Isle motif rows must share one rectangular width and use only '.', '0', ' ', '#', or '1'.");
+    }
+    return {
+      kind: "stranded_fair_isle",
+      secondary_carrier: secondaryCarrier,
+      secondary_yarn_id: secondaryYarn,
+      motif_rows: motifRows,
+      tile_wales: true,
+      tile_courses: true,
+      trap_long_floats: document.getElementById(`${prefix}FairIsleTrapFloats`).checked,
+    };
+  }
+  return { kind: textureKind };
+}
+
+function updateTextureUi(prefix) {
+  const kind = document.getElementById(`${prefix}Texture`).value || "stockinette";
   const isStripes = kind === "horizontal_stripes";
   const isFairIsle = kind === "stranded_fair_isle";
-  document.getElementById("panelColorworkOptions").hidden = !(isStripes || isFairIsle);
-  document.getElementById("panelStripeOptions").hidden = !isStripes;
-  document.getElementById("panelFairIsleOptions").hidden = !isFairIsle;
+  document.getElementById(`${prefix}ColorworkOptions`).hidden = !(isStripes || isFairIsle);
+  document.getElementById(`${prefix}StripeOptions`).hidden = !isStripes;
+  document.getElementById(`${prefix}FairIsleOptions`).hidden = !isFairIsle;
 }
-updatePanelTextureUi();
+updateTextureUi("panel");
+updateTextureUi("pullover");
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
   "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
@@ -1945,7 +1949,7 @@ for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "pa
   "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
   const changed = () => {
-    if (id === "panelTexture") updatePanelTextureUi();
+    if (id === "panelTexture") updateTextureUi("panel");
     invalidatePanel();
   };
   control.addEventListener("input", changed);
@@ -1981,6 +1985,17 @@ runPulloverBtn.addEventListener("click", async () => {
     }
     const bodyRib = parseIntRange("pulloverBodyRib", "Body Rib Courses", 0, 40);
     const cuffRib = parseIntRange("pulloverCuffRib", "Cuff Rib Courses", 0, 40);
+    const pulloverRibKind = document.getElementById("pulloverRibKind").value || "rib_1x1";
+    if (!["rib_1x1", "rib_2x2", "garter", "seed"].includes(pulloverRibKind)) {
+      throw new Error("Border Rib Kind must be rib_1x1, rib_2x2, garter, or seed.");
+    }
+    const defaultPulloverSecondary =
+      (frontNeckDepth > 0 || backNeckDepth > 0) && defaults.secondary_carrier_id === "2"
+        ? "3"
+        : defaults.secondary_carrier_id;
+    const bodyTexture = buildTextureSpec("pullover", defaults, {
+      defaultSecondaryCarrier: defaultPulloverSecondary,
+    });
     const qualFile = document.getElementById("pulloverQualification").files[0];
     const drapeReceiptsFile = document.getElementById("pulloverDrapeReceipts").files[0];
     const pulloverFiles = [qualFile, drapeReceiptsFile].filter(Boolean);
@@ -2043,6 +2058,8 @@ runPulloverBtn.addEventListener("click", async () => {
         back_neck_depth_mm: backNeckDepth,
         body_rib_courses: bodyRib,
         cuff_rib_courses: cuffRib,
+        ...(pulloverRibKind !== "rib_1x1" ? { rib_kind: pulloverRibKind } : {}),
+        ...(bodyTexture ? { body_texture: bodyTexture } : {}),
         cam_setting: qualCam,
         yarn_id: qualYarnId,
         carrier_id: defaults.carrier_id,
@@ -2089,6 +2106,14 @@ for (const id of [
   "pulloverBackNeckDepth",
   "pulloverBodyRib",
   "pulloverCuffRib",
+  "pulloverRibKind",
+  "pulloverTexture",
+  "pulloverSecondaryCarrier",
+  "pulloverSecondaryYarn",
+  "pulloverStripePrimary",
+  "pulloverStripeSecondary",
+  "pulloverFairIsleMotif",
+  "pulloverFairIsleTrapFloats",
   "pulloverSeamTolerance",
   "pulloverQualification",
   "pulloverDrapeReceipts",
@@ -2097,6 +2122,7 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
+    if (id === "pulloverTexture") updateTextureUi("pullover");
     invalidatePullover();
     clearError();
     statusEl.textContent = engineReady

@@ -275,6 +275,29 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Cuff Rib Courses
       <input id="pulloverCuffRib" type="number" min="0" max="40" value="0">
     </label>
+    <label>Border Rib Kind
+      <select id="pulloverRibKind">
+        <option value="rib_1x1">1x1 Rib (default)</option>
+        <option value="rib_2x2">2x2 Rib</option>
+        <option value="garter">Garter</option>
+        <option value="seed">Seed / Moss</option>
+      </select>
+    </label>
+    <label>Body &amp; Sleeve Stitch Texture
+      <select id="pulloverTexture">
+        <option value="stockinette">Stockinette (plain jersey)</option>
+        <option value="garter">Garter (alternating K/P rows, double bed)</option>
+        <option value="seed">Seed / Moss (1x1 checkerboard, double bed)</option>
+        <option value="double_moss">Double Moss (2-row moss, double bed)</option>
+        <option value="rib_1x1">1x1 Rib (double bed)</option>
+        <option value="rib_2x2">2x2 Rib (double bed)</option>
+        <option value="basketweave">Basketweave 3x3 (double bed)</option>
+        <option value="waffle_tuck">Waffle Tuck (thermal tuck, front bed)</option>
+        <option value="linen_slip">Linen Slip (woven slip-stitch, front bed)</option>
+        <option value="horizontal_stripes">Horizontal Stripes (2-color alternating rows)</option>
+        <option value="stranded_fair_isle">Stranded Fair Isle (2-color motif, front bed / AYAB)</option>
+      </select>
+    </label>
     <label>Max Seam Mismatch (mm)
       <input id="pulloverSeamTolerance" type="number" min="0" max="40" step="0.5" value="6">
     </label>
@@ -291,6 +314,29 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <input id="pulloverCreated" type="datetime-local">
     </label>
     <button id="runPullover" class="primary" type="button" disabled>Draft &amp; Package 4-Piece Pullover ZIP</button>
+  </div>
+  <div id="pulloverColorworkOptions" class="row" hidden>
+    <label>Secondary Carrier (blank = B on AYAB, 3 with open neck, 2 otherwise)
+      <input id="pulloverSecondaryCarrier" type="text" spellcheck="false" placeholder="Auto (B / 2 / 3)">
+    </label>
+    <label>Secondary Yarn ID
+      <input id="pulloverSecondaryYarn" type="text" spellcheck="false" value="merino-contrast">
+    </label>
+    <span id="pulloverStripeOptions" class="row" hidden>
+      <label>Primary Stripe Courses
+        <input id="pulloverStripePrimary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+      <label>Secondary Stripe Courses
+        <input id="pulloverStripeSecondary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+    </span>
+    <span id="pulloverFairIsleOptions" class="row" hidden>
+      <label>Fair Isle Motif Rows (bottom-to-top; <code>.</code>=Feeder A, <code>#</code>=Feeder B)
+        <textarea id="pulloverFairIsleMotif" rows="3" cols="20" spellcheck="false">.#.#
+#.#.</textarea>
+      </label>
+      <label><input id="pulloverFairIsleTrapFloats" type="checkbox" checked> Auto-trap long floats (child/infant &le; 12 mm)</label>
+    </span>
   </div>
   <div id="pulloverOut" hidden>
     <h3>Four-Piece Pullover Archive</h3>
