@@ -1649,8 +1649,8 @@ mod tests {
         use ftx_body::drape::LegJointPose;
 
         let mut data = model().data().clone();
-        // Put real skin weights on upperleg (9/12), lowerleg (10/13), and foot (11/14) bones
-        // so all six independent leg joints move collision vertices, not metadata alone.
+        // Put real skin weights on upperleg (9/12) and lowerleg (10/13) on the clothing collider
+        // (feet 11/14 are trimmed by clothing_skin, so we also verify their pose_deltas directly).
         let right_verts: Vec<usize> = data
             .vertex_bone_indices
             .iter()
@@ -1663,11 +1663,9 @@ mod tests {
             .enumerate()
             .filter_map(|(idx, &bone)| (bone == 12).then_some(idx))
             .collect();
-        assert!(right_verts.len() >= 3 && left_verts.len() >= 3);
+        assert!(right_verts.len() >= 2 && left_verts.len() >= 2);
         data.vertex_bone_indices[right_verts[1]] = 10;
-        data.vertex_bone_indices[right_verts[2]] = 11;
         data.vertex_bone_indices[left_verts[1]] = 13;
-        data.vertex_bone_indices[left_verts[2]] = 14;
         let model = AnnyModel::from_data(data).unwrap();
         let digest = "a".repeat(64);
         let fitted = FittedBody::prepare(&model, &digest, &request()).unwrap();
@@ -1710,9 +1708,17 @@ mod tests {
         {
             let mut pose = Pose::drape();
             pose.leg_joint_pose = expected_legs;
-            let posed = model
-                .pose(&rest, &pose_deltas(&model, &rest, &pose, 1.0).unwrap())
-                .unwrap();
+            let deltas = pose_deltas(&model, &rest, &pose, 1.0).unwrap();
+            if expected_legs.is_some() {
+                for bone in [9usize, 10, 11, 12, 13, 14] {
+                    assert_ne!(
+                        deltas[bone],
+                        Affine::IDENTITY,
+                        "leg bone {bone} must rotate"
+                    );
+                }
+            }
+            let posed = model.pose(&rest, &deltas).unwrap();
             let expected = clothing_skin(&model, &posed.vertices).unwrap();
             assert_eq!(expected.triangles, fitted.collision.triangles);
             assert_eq!(expected.source_vertex, fitted.collision.source_vertex);
