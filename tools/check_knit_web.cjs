@@ -349,6 +349,14 @@ elMap.pulloverFrontNeckDepth.value = "0";
 elMap.pulloverBackNeckDepth.value = "0";
 elMap.pulloverBodyRib.value = "0";
 elMap.pulloverCuffRib.value = "0";
+elMap.pulloverRibKind.value = "rib_1x1";
+elMap.pulloverTexture.value = "stockinette";
+elMap.pulloverSecondaryCarrier.value = "";
+elMap.pulloverSecondaryYarn.value = "merino-contrast";
+elMap.pulloverStripePrimary.value = "2";
+elMap.pulloverStripeSecondary.value = "2";
+elMap.pulloverFairIsleMotif.value = ".#.#\n#.#.";
+elMap.pulloverFairIsleTrapFloats.checked = true;
 elMap.pulloverSeamTolerance.value = "6";
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
@@ -1592,6 +1600,8 @@ assert.equal(pulloverReq.payload.spec.front_neck_depth_mm, 36);
 assert.equal(pulloverReq.payload.spec.back_neck_depth_mm, 12);
 assert.equal(pulloverReq.payload.spec.cam_setting, 6.0);
 assert.equal(pulloverReq.payload.spec.yarn_id, "lot-7e-01");
+assert.equal("rib_kind" in pulloverReq.payload.spec, false, "default rib_1x1 must stay omitted from seamed pullover spec");
+assert.equal("body_texture" in pulloverReq.payload.spec, false, "default stockinette must stay omitted from seamed pullover spec");
 assert.equal(pulloverReq.payload.gauge.wales_per_100mm, 22.5);
 assert.equal(pulloverReq.payload.gauge.courses_per_100mm, 31.0);
 assert.equal(pulloverReq.payload.gauge.thickness_mm, 1.8);
@@ -1627,6 +1637,74 @@ workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: po
 assert.match(elMap.error.textContent, /unqualified pullover claim/);
 assert.equal(elMap.pulloverDownloads.children.length, 0);
 assert(!activeUrls.has(pulloverUrl));
+
+// Section 3 pullover rib_kind + body_texture colorwork toggles, smart carrier defaults, and fail-closed validation.
+elMap.pulloverBodyRib.value = "4";
+elMap.pulloverCuffRib.value = "4";
+elMap.pulloverRibKind.value = "rib_2x2";
+elMap.pulloverTexture.value = "seed";
+elMap.pulloverTexture.handlers.change();
+assert.equal(elMap.pulloverColorworkOptions.hidden, true);
+await elMap.runPullover.handlers.click();
+const seedPulloverReq = posted.at(-1);
+assert.equal(seedPulloverReq.payload.spec.rib_kind, "rib_2x2");
+assert.deepEqual(JSON.parse(JSON.stringify(seedPulloverReq.payload.spec.body_texture)), { kind: "seed" });
+
+// Open neckline reserves carrier "2" for the right shoulder, so blank secondary carrier defaults to "3".
+elMap.pulloverTexture.value = "stranded_fair_isle";
+elMap.pulloverTexture.handlers.change();
+assert.equal(elMap.pulloverColorworkOptions.hidden, false);
+assert.equal(elMap.pulloverStripeOptions.hidden, true);
+assert.equal(elMap.pulloverFairIsleOptions.hidden, false);
+elMap.pulloverSecondaryCarrier.value = "";
+elMap.pulloverSecondaryYarn.value = "merino-contrast";
+elMap.pulloverFairIsleMotif.value = "#.....#.\n.#.....#";
+elMap.pulloverFairIsleTrapFloats.checked = true;
+await elMap.runPullover.handlers.click();
+const fiOpenNeckPulloverReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(fiOpenNeckPulloverReq.payload.spec.body_texture)), {
+  kind: "stranded_fair_isle",
+  secondary_carrier: "3",
+  secondary_yarn_id: "merino-contrast",
+  motif_rows: ["#.....#.", ".#.....#"],
+  tile_wales: true,
+  tile_courses: true,
+  trap_long_floats: true,
+});
+
+// Closed neckline (0 / 0) defaults blank secondary carrier to "2" on multi-carrier machines.
+elMap.pulloverFrontNeckDepth.value = "0";
+elMap.pulloverBackNeckDepth.value = "0";
+elMap.pulloverTexture.value = "horizontal_stripes";
+elMap.pulloverTexture.handlers.change();
+assert.equal(elMap.pulloverStripeOptions.hidden, false);
+assert.equal(elMap.pulloverFairIsleOptions.hidden, true);
+await elMap.runPullover.handlers.click();
+assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1).payload.spec.body_texture)), {
+  kind: "horizontal_stripes",
+  secondary_carrier: "2",
+  secondary_yarn_id: "merino-contrast",
+  primary_courses: 2,
+  secondary_courses: 2,
+});
+
+// Malformed pullover Fair Isle motif and invalid rib_kind refuse before worker dispatch.
+elMap.pulloverTexture.value = "stranded_fair_isle";
+elMap.pulloverTexture.handlers.change();
+elMap.pulloverFairIsleMotif.value = "bad!\nrow";
+const beforeBadPulloverTex = posted.length;
+await elMap.runPullover.handlers.click();
+assert.equal(posted.length, beforeBadPulloverTex);
+assert.match(elMap.error.textContent, /Fair Isle motif rows/);
+elMap.pulloverFairIsleMotif.value = ".#.#\n#.#.";
+elMap.pulloverRibKind.value = "brioche";
+await elMap.runPullover.handlers.click();
+assert.equal(posted.length, beforeBadPulloverTex);
+assert.match(elMap.error.textContent, /Border Rib Kind/);
+elMap.pulloverRibKind.value = "rib_1x1";
+elMap.pulloverTexture.value = "stockinette";
+elMap.pulloverTexture.handlers.change();
+assert.equal(elMap.pulloverColorworkOptions.hidden, true);
 
 // The drape boundary preserves selected sources, actual geometry and cancellable local work.
 elMap.drapePattern.files = [localFile(rawPattern)];
