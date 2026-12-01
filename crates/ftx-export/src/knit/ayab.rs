@@ -2762,7 +2762,7 @@ mod tests {
         prof.requires_calibration_swatch = false;
         let zone = TextureZone {
             start_course: Some(2),
-            end_course: Some(4),
+            end_course: Some(5),
             start_wale: None,
             end_wale: None,
             preserve_selvedge_wales: 1,
@@ -2856,7 +2856,7 @@ mod tests {
             &["#.", ".#"],
             TextureZone {
                 start_course: Some(2),
-                end_course: Some(4),
+                end_course: Some(5),
                 start_wale: None,
                 end_wale: None,
                 preserve_selvedge_wales: 1,
