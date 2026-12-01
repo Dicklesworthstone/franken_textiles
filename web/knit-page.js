@@ -1772,7 +1772,13 @@ runPanelBtn.addEventListener("click", async () => {
         relaxed_after_wash: false,
       } };
     }
-    const texture = buildTextureSpec(panelTextureEls(), defaults);
+    const defaultPanelSecondary =
+      neckDepth > 0 && defaults.secondary_carrier_id === "2"
+        ? "3"
+        : defaults.secondary_carrier_id;
+    const texture = buildTextureSpec(panelTextureEls(), defaults, {
+      defaultSecondaryCarrier: defaultPanelSecondary,
+    });
     const payload = {
       machine,
       ...source,
