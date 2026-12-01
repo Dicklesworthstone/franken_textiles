@@ -410,6 +410,15 @@ pub fn draft_shaped_panel(
     gauge: &GaugeSpec,
     profile: &MachineProfile,
 ) -> Result<KnitDoc, Refusal> {
+    draft_panel_with_shaping(spec, gauge, profile, false)
+}
+
+fn draft_panel_with_shaping(
+    spec: &ParametricPanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    connected_increases: bool,
+) -> Result<KnitDoc, Refusal> {
     gauge.validate()?;
     profile.validate()?;
     if spec.name.trim().is_empty() || spec.yarn_id.trim().is_empty() {
@@ -633,10 +642,26 @@ pub fn draft_shaped_panel(
         if c <= spec.rib_hem_courses {
             hem_wales / 2
         } else if c < armhole_start {
-            let span = (armhole_start - spec.rib_hem_courses).max(1) as f64;
-            let t = f64::from(c - spec.rib_hem_courses) / span;
-            let w = f64::from(hem_wales) + t * f64::from(chest_wales - hem_wales);
-            (w * 0.5).round().max(2.0) as i32
+            let span = armhole_start - spec.rib_hem_courses;
+            let elapsed = c - spec.rib_hem_courses;
+            let growth = (chest_wales - hem_wales) / 2;
+            let ideal = |row| {
+                let t = f64::from(row) / f64::from(span);
+                let w = f64::from(hem_wales) + t * f64::from(chest_wales - hem_wales);
+                (w * 0.5).round() as i32
+            };
+            if connected_increases && growth > 0 && growth as u32 <= span / 2 {
+                // Preserve the taper, delaying an early increase by at most one course
+                // so the first split source is a plain course above the cast-on/rib.
+                ideal(elapsed).min(hem_wales / 2 + (elapsed / 2) as i32)
+            } else if connected_increases && growth > 0 && growth as u32 <= span {
+                // A steep taper needs some cast-ons. Group pairs of shaping courses
+                // so the inside new wale can split and additional wales can cast on.
+                // The edge moves by at most one wale from the rounded linear taper.
+                ideal(elapsed - elapsed % 2)
+            } else {
+                ideal(elapsed)
+            }
         } else {
             let span = (last_body_course - armhole_start).max(1) as f64;
             let t = (f64::from(c - armhole_start) / span).min(1.0);
@@ -899,14 +924,13 @@ pub fn draft_shaped_panel(
 ///
 /// An established edge loop is split in the preceding course: its new loop stays
 /// on the original wale and its retained parent moves to the new edge wale. The
-/// next course knits both separately. Existing course counts, gauge residuals and
-/// per-formed-loop yarn estimates are preserved; no extra cast-on substitutes for
-/// a connected increase. A split needs an empty opposing hook during compilation.
+/// next course knits both separately. Growth that cannot use an established edge
+/// uses a cast-on, counted separately in the document metadata. A split needs an
+/// empty opposing hook during compilation.
 ///
 /// # Errors
-/// The ordinary panel refusals apply. Refuses growth before an established plain
-/// course, across rib/decrease/cable/tuck stitches, or by more than one wale per
-/// edge in one course. The ordinary compiler still checks actual machine feasibility.
+/// The ordinary panel refusals apply. Requires a split-capable profile. The
+/// compiler checks the resulting graph against the actual machine constraints.
 pub fn draft_connected_panel(
     spec: &ParametricPanelSpec,
     gauge: &GaugeSpec,
@@ -936,52 +960,41 @@ pub fn draft_connected_neckline_panel(
             "connected panel increases require a second main bed with automated split/racking support (or hand-knit)",
         ));
     }
-    let mut doc = draft_short_row_neckline_panel(spec, gauge, profile, shoulder_short_row_pairs)?;
+    let panel = draft_panel_with_shaping(spec, gauge, profile, true)?;
+    let mut doc = shape_shoulders(panel, profile, shoulder_short_row_pairs)?;
     let locations: BTreeMap<_, _> = doc
         .stitches
         .iter()
         .enumerate()
         .map(|(index, node)| ((node.course, node.bed, node.wale), index))
         .collect();
-    let mut new_edges: Vec<_> = doc
+    let new_edges: Vec<_> = doc
         .stitches
         .iter()
         .enumerate()
         .filter(|(_, node)| node.course > 0 && node.kind == LoopKind::CastOn)
-        .map(|(index, node)| ((node.course, node.wale), index))
+        .map(|(index, _)| index)
         .collect();
-    new_edges.sort_unstable();
-    for &(_, index) in &new_edges {
+    let mut splits = 0;
+    // Visit later courses first: a newly connected wale cannot itself be the
+    // established edge for another increase on the very next course.
+    for &index in new_edges.iter().rev() {
         let edge = &doc.stitches[index];
-        let course = edge.course;
         let bed = edge.bed;
         let wale = edge.wale;
-        let previous = [wale.checked_sub(1), wale.checked_add(1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
-            .collect::<Vec<_>>();
-        let invalid = || {
-            Refusal::new(
-                RefusalCode::MachineStateInfeasible,
-                format!(
-                    "connected increase at course {course}, wale {wale} requires one adjacent established stockinette edge in the preceding course"
-                ),
-            )
-            .repair("lengthen the shaping interval so each edge grows by at most one wale per course, and leave a plain course after cast-on or rib")
+        let source_course = edge.course - 1;
+        let inward = if wale < 0 { wale + 1 } else { wale - 1 };
+        let Some(&source_index) = locations.get(&(source_course, bed, inward)) else {
+            continue;
         };
-        if previous.len() != 1 {
-            return Err(invalid());
-        }
-        let source_index = previous[0];
         let source = &doc.stitches[source_index];
-        if source.course <= spec.rib_hem_courses
+        if source_course <= spec.rib_hem_courses
             || !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
             || source.parents.len() != 1
-            || source.split_to.is_some()
         {
-            return Err(invalid());
+            continue;
         }
+        splits += 1;
         let retained = source.parents[0];
         doc.stitches[source_index].kind = LoopKind::Increase;
         doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
@@ -992,14 +1005,20 @@ pub fn draft_connected_neckline_panel(
         };
         doc.stitches[index].parents = vec![retained];
     }
-    doc.metadata.insert(
-        "increase_construction".to_string(),
-        "connected_split_increases".to_string(),
-    );
-    doc.metadata.insert(
-        "connected_split_count".to_string(),
-        new_edges.len().to_string(),
-    );
+    let cast_ons = new_edges.len() - splits;
+    let construction = if cast_ons == 0 {
+        "connected_split_increases"
+    } else if splits == 0 {
+        "cast_on_increases"
+    } else {
+        "connected_splits_and_cast_ons"
+    };
+    doc.metadata
+        .insert("increase_construction".into(), construction.into());
+    doc.metadata
+        .insert("connected_split_count".into(), splits.to_string());
+    doc.metadata
+        .insert("cast_on_increase_count".into(), cast_ons.to_string());
     doc.validate()?;
     Ok(doc)
 }
@@ -2346,7 +2365,15 @@ pub fn draft_short_row_neckline_panel(
     profile: &MachineProfile,
     shoulder_short_row_pairs: u32,
 ) -> Result<KnitDoc, Refusal> {
-    let original = draft_shaped_panel(spec, gauge, profile)?;
+    let panel = draft_shaped_panel(spec, gauge, profile)?;
+    shape_shoulders(panel, profile, shoulder_short_row_pairs)
+}
+
+fn shape_shoulders(
+    original: KnitDoc,
+    profile: &MachineProfile,
+    shoulder_short_row_pairs: u32,
+) -> Result<KnitDoc, Refusal> {
     if shoulder_short_row_pairs == 0 {
         return Ok(original);
     }

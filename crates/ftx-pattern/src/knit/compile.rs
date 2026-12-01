@@ -3208,9 +3208,43 @@ mod tests {
                 );
             }
         }
-        let mut too_fast = spec;
-        too_fast.length_mm = 16.0;
-        assert!(crate::knit::draft_connected_panel(&too_fast, &gauge, &profile).is_err());
+        let mut steep = spec.clone();
+        steep.length_mm = 24.0;
+        let mixed = crate::knit::draft_connected_panel(&steep, &gauge, &profile).unwrap();
+        assert_eq!(mixed.metadata["increase_construction"], "connected_splits_and_cast_ons");
+        assert_eq!(mixed.metadata["connected_split_count"], "4");
+        assert_eq!(mixed.metadata["cast_on_increase_count"], "4");
+        let bundle = compile_knit_doc(
+            &mixed, &profile, Some(&qualification), Some("synthetic-topology-material"), None,
+        )
+        .unwrap();
+        assert_eq!(
+            bundle.program.ops.iter().filter(|op| matches!(op, KnitoutOp::Split { .. })).count(),
+            4
+        );
+
+        // At the steepest all-connected taper the old rounded schedule tried
+        // to widen on the first course above the rib or cast-on.
+        for rib in [0, 6] {
+            let mut panel = spec.clone();
+            panel.hem_width_mm = 160.0;
+            panel.chest_width_mm = 440.0;
+            panel.rib_hem_courses = rib;
+            panel.length_mm = 4.0 * f64::from(rib + 71);
+            let doc = crate::knit::draft_connected_panel(&panel, &gauge, &profile).unwrap();
+            assert_eq!(doc.metadata["connected_split_count"], "70");
+            assert_eq!(doc.metadata["cast_on_increase_count"], "0");
+            assert_eq!(doc.metadata["chest_stitch_count"], "110");
+            let courses: Vec<_> = doc.stitches.iter()
+                .filter(|node| node.wale < 0 && node.kind == LoopKind::Increase)
+                .map(|node| node.course)
+                .collect();
+            assert_eq!(courses, (rib + 1..rib + 71).step_by(2).collect::<Vec<_>>());
+            compile_knit_doc(
+                &doc, &profile, Some(&qualification), Some("synthetic-topology-material"), None,
+            )
+            .unwrap();
+        }
     }
 
     #[test]

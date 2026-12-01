@@ -727,8 +727,9 @@ function renderPanel(res, panelContext) {
     : res.metadata?.neckline_construction === "center_loops_held_separate_shoulder_carriers"
       ? "a panel with held center neckline loops and separate shoulder carriers; manual finishing required"
       : "a straight-top panel";
-  const shaping = res.metadata?.increase_construction === "connected_split_increases"
-    ? ` · ${res.metadata.connected_split_count} connected split increases`
+  const shaping = res.metadata?.connected_split_count !== undefined
+    ? ` · ${res.metadata.connected_split_count} connected split increases` +
+      (Number(res.metadata.cast_on_increase_count) > 0 ? ` · ${res.metadata.cast_on_increase_count} cast-on increases` : "")
     : "";
   const swatch = res.metadata?.qualification_sha256
     ? ` · swatch lot ${res.metadata.yarn_lot_id} · machine program verified for this qualification`
