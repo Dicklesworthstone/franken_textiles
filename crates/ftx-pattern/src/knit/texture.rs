@@ -361,8 +361,14 @@ pub fn apply_stitch_texture(
         | StitchTexture::Rib1x1
         | StitchTexture::Rib2x2
         | StitchTexture::Basketweave { .. } => {
+            let mut preserved_shoulder_courses = false;
             for (&course, idxs) in &by_course_indices {
                 if course < z_start || course > z_end {
+                    continue;
+                }
+                if shoulder_start.is_some_and(|sh| course >= sh) {
+                    preserved_structural_stitches += idxs.len();
+                    preserved_shoulder_courses = true;
                     continue;
                 }
                 let (c_min_w, c_max_w) = course_wale_bounds(&out.stitches, idxs);
@@ -405,6 +411,11 @@ pub fn apply_stitch_texture(
                     }
                 }
             }
+            if preserved_shoulder_courses && let Some(sh) = shoulder_start {
+                notes.push(format!(
+                    "split-shoulder courses (>= {sh}) stayed on the front bed to preserve held-neckline shoulder scheduling."
+                ));
+            }
         }
         StitchTexture::WaffleTuck => {
             if profile.max_tuck_stack < 1 || profile.max_loops_per_hook < 2 {
@@ -430,6 +441,10 @@ pub fn apply_stitch_texture(
             let mut converted_tucks: Vec<(usize, u32, usize)> = Vec::new(); // (tuck_idx, parent_id, child_idx)
             for (&course, idxs) in &by_course_indices {
                 if course < z_start || course > z_end {
+                    continue;
+                }
+                if shoulder_start.is_some_and(|sh| course >= sh) {
+                    preserved_structural_stitches += idxs.len();
                     continue;
                 }
                 let c_rel = course - z_start;
@@ -481,6 +496,7 @@ pub fn apply_stitch_texture(
                     let child_idx = kids[0];
                     let child = &out.stitches[child_idx];
                     if child.course != course + 1
+                        || shoulder_start.is_some_and(|sh| child.course >= sh)
                         || child.bed != Bed::Front
                         || child.wale != st.wale
                         || child.kind != LoopKind::Knit
@@ -530,6 +546,10 @@ pub fn apply_stitch_texture(
                 if course < z_start || course > z_end {
                     continue;
                 }
+                if shoulder_start.is_some_and(|sh| course >= sh) {
+                    preserved_structural_stitches += idxs.len();
+                    continue;
+                }
                 let (c_min_w, c_max_w) = course_wale_bounds(&out.stitches, idxs);
                 // Always keep >= 1 knitted selvedge stitch on both edges so edges lock cleanly
                 // and infant short-row safety holds without spurious edge floats.
@@ -562,12 +582,15 @@ pub fn apply_stitch_texture(
                         preserved_structural_stitches += 1;
                         continue;
                     }
-                    // Require a front-bed non-bindoff child so slipped loops knit cleanly on the next row.
+                    // Require a front-bed non-bindoff child below shoulder split so slipped loops
+                    // knit cleanly on the next row.
                     let child_ok = children_of.get(&st.id).is_some_and(|kids| {
                         !kids.is_empty()
                             && kids.iter().all(|&ki| {
                                 let k = &out.stitches[ki];
-                                k.bed == Bed::Front && k.kind != LoopKind::BindOff
+                                k.bed == Bed::Front
+                                    && k.kind != LoopKind::BindOff
+                                    && shoulder_start.is_none_or(|sh| k.course < sh)
                             })
                     });
                     if !child_ok {
