@@ -1,0 +1,201 @@
+// The knitting page's shape studio: each preset is a handful of named handles (millimetres, y up from the hem) and
+// a function that draws the outline through them. Symmetric presets mirror every handle across x = 0, so the reader
+// drags one side and the other follows. The engine (knit_outline_json) knits whatever outline comes out; nothing here
+// decides what is knittable.
+
+import { edgePoints, type Piece } from "../alter/operations";
+
+export type Pt = [number, number];
+export interface Handle { key: string; label: string; at: Pt; min: Pt; max: Pt }
+export interface Preset {
+  id: string;
+  name: string;
+  says: string;
+  handles: Handle[];
+  outline: (h: Record<string, Pt>) => Pt[];
+  rib: number;
+}
+
+const N = 14;
+/** Height (mm) the hem rises straight before the sides turn: above an 8-course rib at the page's 30 courses per 100 mm. */
+const RIB_RISE = 30;
+/** Quadratic Bezier from a through control c to b, `n` points after a. */
+function quad(a: Pt, c: Pt, b: Pt, n = N): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 1; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    out.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]);
+  }
+  return out;
+}
+/** Half an ellipse from (x, y) down through (0, y - depth) to (-x, y). */
+function scoop(x: number, y: number, depth: number, n = 18): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 1; i < n; i++) {
+    const t = (i / n) * Math.PI;
+    out.push([x * Math.cos(t), y - depth * Math.sin(t)]);
+  }
+  return out;
+}
+/** The right half (from the hem's right corner up, ending on x = 0 or at the right neck point), mirrored. */
+function mirrored(right: Pt[], middle: Pt[] = []): Pt[] {
+  const left = right.slice().reverse().map(([x, y]) => [-x, y] as Pt);
+  return [...right, ...middle, ...left];
+}
+const handle = (key: string, label: string, at: Pt, min: Pt, max: Pt): Handle => ({ key, label, at, min, max });
+
+/** A set-in-sleeve front: hem, sides to the underarm, a curved armhole, a sloped shoulder, then the neckline. */
+function bodice(h: Record<string, Pt>, neck: (n: Pt, d: Pt) => Pt[]): Pt[] {
+  const [hem, arm, tip, nk, low] = [h.hem, h.arm, h.tip, h.neck, h.low];
+  // The hem rises straight for a rib's height (a rib is knitted straight) before the side turns.
+  const right: Pt[] = [hem, [hem[0], RIB_RISE], arm, ...quad(arm, [tip[0] + 4, arm[1] + (tip[1] - arm[1]) * 0.35], tip), nk];
+  return mirrored(right, neck(nk, low));
+}
+
+export const PRESETS: Preset[] = [
+  {
+    id: "scoop", name: "Sweater front", says: "Set-in armholes, sloped shoulders and a scoop neck: a child's sweater front.",
+    rib: 6,
+    handles: [
+      handle("hem", "Hem corner", [150, 0], [60, 0], [230, 0]),
+      handle("arm", "Underarm", [160, 210], [70, 90], [240, 300]),
+      handle("tip", "Shoulder tip", [125, 320], [60, 150], [210, 420]),
+      handle("neck", "Neck point", [55, 335], [25, 160], [120, 440]),
+      handle("low", "Neck depth", [0, 280], [0, 120], [0, 430]),
+    ],
+    outline: h => bodice(h, (nk, low) => scoop(nk[0], nk[1], nk[1] - low[1])),
+  },
+  {
+    id: "vneck", name: "V-neck", says: "The same front with the neckline cut straight down to a point.",
+    rib: 6,
+    handles: [
+      handle("hem", "Hem corner", [150, 0], [60, 0], [230, 0]),
+      handle("arm", "Underarm", [160, 210], [70, 90], [240, 300]),
+      handle("tip", "Shoulder tip", [125, 320], [60, 150], [210, 420]),
+      handle("neck", "Neck point", [55, 335], [25, 160], [120, 440]),
+      handle("low", "Point of the V", [0, 240], [0, 120], [0, 430]),
+    ],
+    outline: h => bodice(h, (nk, low) => [...quad(nk, [(nk[0] + low[0]) / 2, (nk[1] + low[1]) / 2], [0, low[1]], 8), ...quad([0, low[1]], [-(nk[0] + low[0]) / 2, (nk[1] + low[1]) / 2], [-nk[0], nk[1]], 8).slice(0, -1)]),
+  },
+  {
+    id: "aline", name: "A-line", says: "Wide at the hem, narrowing to the chest: the shape the old panel shaper could not knit the other way round.",
+    rib: 0,
+    handles: [
+      handle("hem", "Hem corner", [220, 0], [80, 0], [260, 0]),
+      handle("arm", "Underarm", [130, 260], [60, 120], [240, 330]),
+      handle("tip", "Shoulder tip", [105, 360], [50, 180], [200, 440]),
+      handle("neck", "Neck point", [50, 372], [25, 190], [110, 450]),
+      handle("low", "Neck depth", [0, 330], [0, 150], [0, 440]),
+    ],
+    outline: h => bodice(h, (nk, low) => scoop(nk[0], nk[1], nk[1] - low[1])),
+  },
+  {
+    id: "raglan", name: "Raglan front", says: "No shoulder seam: straight raglan lines run from the underarm to the neck.",
+    rib: 6,
+    handles: [
+      handle("hem", "Hem corner", [150, 0], [60, 0], [230, 0]),
+      handle("arm", "Underarm", [158, 200], [70, 90], [240, 300]),
+      handle("neck", "Neck point", [60, 330], [25, 160], [130, 440]),
+      handle("low", "Neck depth", [0, 290], [0, 120], [0, 430]),
+    ],
+    outline: h => mirrored([h.hem, [h.hem[0], RIB_RISE], h.arm, h.neck], scoop(h.neck[0], h.neck[1], h.neck[1] - h.low[1])),
+  },
+  {
+    id: "sleeve", name: "Sleeve", says: "Cuff, a widening underarm seam and a rounded cap to set into the armhole.",
+    rib: 8,
+    handles: [
+      handle("cuff", "Cuff", [70, 0], [35, 0], [130, 0]),
+      handle("arm", "Underarm", [125, 250], [60, 120], [200, 360]),
+      handle("cap", "Cap height", [0, 340], [0, 180], [0, 460]),
+    ],
+    outline: h => {
+      const { cuff, arm, cap } = h;
+      const right: Pt[] = [cuff, [cuff[0], RIB_RISE], arm, ...quad(arm, [arm[0] * 0.75, arm[1] + (cap[1] - arm[1]) * 0.9], [arm[0] * 0.28, cap[1] - 3])];
+      return mirrored(right);
+    },
+  },
+  {
+    id: "heart", name: "Heart", says: "Two lobes are two stretches of fabric: the engine knits them as two shoulders, each on its own yarn.",
+    rib: 0,
+    handles: [
+      handle("tip", "Point (cut one stitch wide)", [6, 0], [4, 0], [30, 0]),
+      handle("side", "Widest point", [150, 190], [80, 80], [220, 300]),
+      handle("top", "Lobe top", [80, 300], [40, 160], [170, 420]),
+      handle("cleft", "Cleft", [0, 245], [0, 120], [0, 400]),
+    ],
+    outline: h => {
+      const { tip, side, top, cleft } = h;
+      const right: Pt[] = [tip, ...quad(tip, [side[0] * 0.9, side[1] * 0.35], side),
+        ...quad(side, [side[0] * 1.02, top[1] - 10], top), ...quad(top, [Math.max(12, top[0] * 0.25), top[1] + 4], [3, cleft[1]], 10)];
+      return mirrored(right);
+    },
+  },
+  {
+    id: "crown", name: "Crown", says: "Three points are three stretches in one course. A flat panel has two yarns for its two shoulders, so the engine refuses it, and says why.",
+    rib: 0,
+    handles: [
+      handle("base", "Base corner", [150, 0], [80, 0], [220, 0]),
+      handle("band", "Band top", [150, 120], [80, 60], [220, 200]),
+      handle("point", "Side point", [140, 220], [70, 140], [220, 320]),
+      handle("mid", "Middle point", [0, 240], [0, 140], [0, 340]),
+    ],
+    outline: h => {
+      const { base, band, point, mid } = h;
+      const v = band[1] + 10;
+      const right: Pt[] = [base, band, point, [point[0] * 0.55, v], [16, mid[1]]];
+      return mirrored(right);
+    },
+  },
+];
+
+export const presetOf = (id: string) => PRESETS.find(p => p.id === id)!;
+export const startHandles = (p: Preset) => Object.fromEntries(p.handles.map(h => [h.key, h.at])) as Record<string, Pt>;
+
+/** A drafted sewing-pattern piece (spec 01, mm, y up) as the outline the knitting follows: its edges walked in
+ *  order and flattened (the altering page's own `edgePoints`); a piece cut on the fold is mirrored across its fold
+ *  edge into the whole piece. The knitting runs up the piece's y axis (its grain on these drafts). */
+export function pieceOutline(piece: Piece): Pt[] {
+  const edges = piece.edges;
+  const fold = piece.onFold ? edges.findIndex(e => e.id === piece.onFold) : -1;
+  const start = fold >= 0 ? (fold + 1) % edges.length : 0;
+  const count = fold >= 0 ? edges.length - 1 : edges.length;
+  const pts: Pt[] = [];
+  for (let k = 0; k < count; k++) {
+    const p = edgePoints(piece, edges[(start + k) % edges.length], 24) as Pt[];
+    pts.push(...(k === 0 ? p : p.slice(1)));
+  }
+  if (fold < 0) return pts.slice(0, -1);
+  const a = piece.vertices[edges[fold].from], b = piece.vertices[edges[fold].to];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]), d: Pt = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
+  const reflect = ([x, y]: Pt): Pt => {
+    const v: Pt = [x - a[0], y - a[1]], t = v[0] * d[0] + v[1] * d[1];
+    return [a[0] + 2 * t * d[0] - v[0], a[1] + 2 * t * d[1] - v[1]];
+  };
+  return [...pts, ...pts.slice(1, -1).map(reflect).reverse()];
+}
+
+/** Each stitch as [course, wale, class]: 0 plain, 1 rib (back bed), 2 decrease, 3 cast on (hem), 4 cast-on increase, 5 held at the neck, 6 bound off. */
+export type Stitch = [number, number, number];
+
+/** Compacts the engine's knit document into what the drawing needs. */
+export function compactStitches(patternJson: string): Stitch[] {
+  const doc = JSON.parse(patternJson) as { stitches: { id: number; course: number; wale: number; bed: string; kind: string }[]; metadata: Record<string, string> };
+  const held = new Set((doc.metadata.held_neck_stitch_ids ?? "").split(",").filter(Boolean).map(Number));
+  return doc.stitches.map(s => {
+    const k = held.has(s.id) ? 5 : s.kind === "bind_off" ? 6 : s.kind === "decrease" ? 2 : s.kind === "cast_on" ? (s.course === 0 ? 3 : 4)
+      : s.bed === "back" ? 1 : 0;
+    return [s.course, s.wale, k];
+  });
+}
+
+/** The knitting page's request for an outline (the same gauge, machine and yarn as the rest of the page). */
+export function outlineRequest(outline: Pt[], rib: number, name: string, gauge: object) {
+  return {
+    machine: "kniterate-7e",
+    gauge,
+    panel: {
+      name, wearer_age_class: "child3_to14", outline_mm: outline.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]),
+      rib_hem_courses: rib, cam_setting: 7.0, yarn_id: "merino-200tex", carrier_id: "1",
+    },
+  };
+}

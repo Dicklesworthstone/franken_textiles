@@ -205,3 +205,88 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
   .kn-pullover-controls{grid-template-columns:minmax(0,1fr)}
 }
 @media(prefers-reduced-motion:reduce){.kn-engine::before{animation:none!important}}
+
+/* 02 Shape studio: the reader's outline over the stitches the engine knits for it (SVG in millimetres, y up). */
+.ks-studio{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,360px);gap:clamp(16px,2vw,28px);align-items:start}
+.ks-stage{margin:0;padding:clamp(10px,1.4vw,18px);border-radius:10px;background:#f1ebdf;box-shadow:0 26px 50px -34px #2e281f80}
+.ks-drawing{display:block;width:100%;height:auto;max-height:min(72vh,720px);touch-action:none;user-select:none}
+.ks-studio[data-busy] .ks-drawing path:not(.ks-line){opacity:.6}
+.ks-st{fill:none;stroke:#b9ab90;stroke-width:.55;stroke-linecap:round;stroke-linejoin:round}
+.ks-st-rib{fill:none;stroke:#9c8f75;stroke-width:.55;stroke-linecap:round}
+.ks-st-dec{fill:none;stroke:#b4472f;stroke-width:.85;stroke-linecap:round;stroke-linejoin:round}
+.ks-st-inc{fill:none;stroke:#3f7a4a;stroke-width:.85;stroke-linecap:round;stroke-linejoin:round}
+.ks-st-held{fill:none;stroke:#c68a12;stroke-width:1.3;stroke-linecap:round}
+.ks-st-edge{fill:none;stroke:#4a443a;stroke-width:.8;stroke-linecap:round}
+.ks-line{fill:none;stroke:#1d272d;stroke-width:1.1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
+.ks-lag{fill:none;stroke:#d0331f;stroke-width:2.2;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.ks-worst circle{fill:none;stroke:#d0331f;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.ks-handle{cursor:grab;outline:none}
+.ks-handle:active{cursor:grabbing}
+.ks-hit{fill:transparent}
+.ks-dot{fill:#fffdf8;stroke:var(--rust);stroke-width:2.5;vector-effect:non-scaling-stroke;transition:r .15s}
+.ks-handle:hover .ks-dot,.ks-handle:focus-visible .ks-dot{fill:var(--rust)}
+.ks-handle:focus-visible .ks-hit{stroke:var(--rust);stroke-width:1.5;stroke-dasharray:3 2;vector-effect:non-scaling-stroke}
+.ks-mirror{fill:none;stroke:#b5aa94;stroke-width:1.2;stroke-dasharray:2 2;vector-effect:non-scaling-stroke}
+.ks-stage figcaption{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:12.5px;color:#58605b}
+.ks-key::before{content:"";display:inline-block;width:16px;height:0;margin-right:6px;vertical-align:middle;border-top:2px solid #b9ab90}
+.ks-key[data-k=line]::before{border-top:1.5px dashed #1d272d}
+.ks-key[data-k=dec]::before{border-top-color:#b4472f}
+.ks-key[data-k=inc]::before{border-top-color:#3f7a4a}
+.ks-key[data-k=held]::before{border-top:3px solid #c68a12}
+.ks-key[data-k=lag]::before{border-top:3px solid #d0331f}
+
+.ks-panel{display:grid;gap:12px}
+.ks-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ks-presets button{display:grid;justify-items:center;gap:4px;min-height:84px;padding:8px 4px 6px;border:1px solid #cfc8b8;border-radius:8px;
+  background:#fffdf8;color:var(--ink);font:600 12px/1.2 var(--sans);cursor:pointer;transition:border-color .15s,background .15s}
+.ks-presets button svg{width:44px;height:44px}
+.ks-presets button path{fill:#efe6d6;stroke:#6b6457;stroke-width:6;vector-effect:non-scaling-stroke}
+.ks-presets button svg path{stroke-width:1.4}
+.ks-presets button:hover{border-color:var(--ink)}
+.ks-presets button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:#f3efe3}
+.ks-presets button[aria-pressed=true] path{fill:#3a454b;stroke:#f3efe3}
+.ks-says{margin:0;font-size:14px;line-height:1.5;color:#3f4b50}
+.ks-verdict{padding:14px 16px;border-radius:8px;background:#edf2e6;border:1px solid #cbd8bd}
+.ks-verdict>b{display:block;font:400 23px/1.15 var(--serif);color:#2f5a2b}
+.ks-verdict dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:12px 0 0}
+.ks-verdict dt{font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#3f6b3a}
+.ks-verdict dd{margin:2px 0 0;font:400 20px/1.2 var(--serif);color:var(--ink)}
+.ks-verdict dd small{display:block;font:400 11.5px/1.35 var(--sans);color:#58605b}
+.ks-refused{padding:14px 16px;border-radius:8px;background:#f8ece6;border:1px solid #e1c3b6}
+.ks-refused>b{display:block;font:400 21px/1.2 var(--serif);color:#87402f}
+.ks-refused p{margin:8px 0 0;font-size:14px;line-height:1.5}
+.ks-refused small{display:block;margin-top:6px;font:500 11px/1.4 var(--mono);color:#6b4a3c}
+.ks-refused button{margin-top:10px;min-height:40px;padding:0 14px;border:1px solid #c98f78;border-radius:6px;background:#fff;font:600 13px var(--sans);cursor:pointer}
+.ks-machine{margin:0;padding-left:16px;position:relative;font-size:13px;line-height:1.5;color:#3f4b50;min-height:1.5em}
+.ks-machine::before{content:"";position:absolute;left:0;top:.45em;width:8px;height:8px;border-radius:50%;background:#bdb39f}
+.ks-machine[data-state=ready]::before{background:#5f8a4a}
+.ks-machine[data-state=loading]::before{background:var(--rust);animation:kn-pulse 1.1s ease-in-out infinite}
+.ks-note{margin:0;font-size:12.5px;line-height:1.5;color:#6b6457}
+.ks-engine{margin:0;font:500 12px/1.45 var(--mono);color:#58605b;padding-left:16px;position:relative}
+.ks-engine::before{content:"";position:absolute;left:0;top:.4em;width:8px;height:8px;border-radius:50%;background:#bdb39f}
+.ks-engine[data-state=ready]::before{background:#5f8a4a}
+.ks-engine[data-state=loading]::before{background:var(--rust);animation:kn-pulse 1.1s ease-in-out infinite}
+.ks-mono{font-family:var(--mono)}
+.ks-bolero-block{margin-top:clamp(28px,3vw,44px)}
+.ks-bolero-block h3{margin:0;font:400 clamp(22px,2vw,28px)/1.15 var(--serif)}
+.ks-bolero-block>p{max-width:48rem;margin:8px 0 14px;font-size:14.5px;line-height:1.55;color:#3f4b50}
+.ks-bolero{display:flex;flex-wrap:wrap;align-items:flex-end;gap:clamp(12px,2vw,28px);padding:clamp(12px,1.6vw,20px);border-radius:10px;background:#f1ebdf}
+.ks-bolero figure{margin:0;min-width:150px}
+.ks-bolero svg{display:block;width:100%;height:auto}
+.ks-bolero figcaption{display:grid;gap:2px;margin-top:8px;font-size:12.5px;line-height:1.45;color:#3f4b50}
+.ks-bolero figcaption b{font-size:14px;color:var(--ink)}
+.ks-piece-refused{color:#87402f}
+@media(max-width:960px){
+  .ks-studio{grid-template-columns:minmax(0,1fr)}
+  /* The drawing stays in view while the shapes and numbers below it are used. */
+  .ks-stage{position:sticky;top:calc(var(--head-h) + 6px);z-index:4;padding:8px}
+  .ks-drawing{max-height:42vh}
+  .ks-stage figcaption{display:none}
+}
+@media(max-width:560px){
+  .ks-presets button{min-height:76px}
+  .ks-presets button svg{width:36px;height:36px}
+  .ks-verdict dd{font-size:18px}
+}
+@media(pointer:coarse){.ks-dot{r:9px}.ks-hit{r:24px}}
+@media(prefers-reduced-motion:reduce){.ks-machine::before,.ks-engine::before{animation:none!important}}

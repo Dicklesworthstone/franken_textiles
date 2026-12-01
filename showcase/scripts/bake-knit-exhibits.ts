@@ -10,7 +10,9 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { compactPiece, countKinds, dyeView, motifPixels, seamViews, zipEntries } from "../components/knit/knitData";
-import { DEFAULT_PANEL, DEFAULT_PULLOVER, DEFAULT_SWATCH, DYE_DEFAULTS, panelRequest, pulloverRequest, swatchRequest, dyeRequest } from "../components/knit/requests";
+import { DEFAULT_PANEL, DEFAULT_PULLOVER, DEFAULT_SWATCH, DYE_DEFAULTS, PREVIEW_GAUGE, panelRequest, pulloverRequest, swatchRequest, dyeRequest } from "../components/knit/requests";
+import { compactStitches, outlineRequest, pieceOutline, presetOf, startHandles } from "../components/knit/shapes";
+import type { Piece } from "../components/alter/operations";
 
 const here = new URL("..", import.meta.url);
 const pkg = new URL("public/workbench/pkg/", here);
@@ -89,11 +91,39 @@ const refusals = {
   unwashed: refusal(call(ftx.knit_export_json, { machine: "kniterate-7e", pattern_json: panel.pattern_json })),
 };
 
+// 2. The shape studio's opening shape, knitted from its outline, and its run on the hand-knitting machine model.
+const opening = presetOf("scoop");
+const shapeRaw = must("shape", call(ftx.knit_outline_json, outlineRequest(opening.outline(startHandles(opening)), opening.rib, `shape_${opening.id}`, PREVIEW_GAUGE)));
+const shapeVm = must("shape on the machine model", call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: shapeRaw.pattern_json })).vm_report;
+const shapeResult = { fidelity: shapeRaw.fidelity, stitches: compactStitches(shapeRaw.pattern_json), count: shapeRaw.stitch_count };
+console.log(`shape ${opening.id}: ${shapeRaw.stitch_count} stitches, worst edge ${shapeRaw.fidelity.max_edge_error_mm.toFixed(2)} mm, overlap ${(shapeRaw.fidelity.area_overlap * 100).toFixed(1)}%, vm ${shapeVm.op_count} ops`);
+
+// 2b. The bolero the altering page drafts for the 92 cm reference child, each piece knitted from its outline.
+const { draft: draftBolero } = await import("../public/altering/steps.js");
+const bolero = draftBolero(ftx);
+const boleroPieces = bolero.pieces.map((p: Piece) => {
+  const outline = pieceOutline(p).map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]);
+  const env = call(ftx.knit_outline_json, outlineRequest(outline as [number, number][], 0, `bolero_${p.id}`, PREVIEW_GAUGE));
+  if (!env.ok) {
+    console.log(`bolero ${p.id}: refused: ${env.refusal.message}`);
+    return { id: p.id, name: p.name, outline, refusal: env.refusal };
+  }
+  const vm = call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: env.result.pattern_json });
+  const f = env.result.fidelity;
+  console.log(`bolero ${p.id}: ${env.result.stitch_count} stitches, worst ${f.max_edge_error_mm.toFixed(2)} mm, overlap ${(f.area_overlap * 100).toFixed(1)}%, held ${f.held_loops}/${f.held_courses}, vm ${vm.ok ? vm.result.vm_report.op_count : "refused: " + vm.refusal.message}`);
+  return { id: p.id, name: p.name, outline,
+    result: { fidelity: f, stitches: compactStitches(env.result.pattern_json), count: env.result.stitch_count },
+    vm: vm.ok ? { op_count: vm.result.vm_report.op_count, checks_passed: vm.result.vm_report.checks_passed } : null,
+    vmRefusal: vm.ok ? null : vm.refusal };
+});
+
 // One file per chapter, so each loads only when the reader reaches it.
 const engine = { stamp: ftx.wasm_interface_stamp(), wasm_sha256: createHash("sha256").update(wasmBytes).digest("hex") };
 const chapters = {
   panel: { request: DEFAULT_PANEL, piece, kinds: countKinds(piece), metadata: panel.metadata, stitches: panel.stitch_count, instructions: panel.instructions_text, refusals },
   program: { knitout: panelKnitout, vm: handExport.vm_report },
+  shape: { preset: opening.id, result: shapeResult, vm: { op_count: shapeVm.op_count, checks_passed: shapeVm.checks_passed },
+    bolero: { wearer: "the 92 cm reference child", pieces: boleroPieces } },
   swatches: { request: DEFAULT_SWATCH, machines: swatches },
   pullover: { request: DEFAULT_PULLOVER, pieces, seams, residuals: pullover.residuals_mm, seamCount: pullover.seam_count, assembly: pullover.assembly },
   dye: { request: DYE_DEFAULTS, results: dye },

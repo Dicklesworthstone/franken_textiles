@@ -1,0 +1,264 @@
+"use client";
+
+// Chapter 02 of the knitting page: draw a shape and see the engine knit exactly that shape. The reader picks a preset
+// and drags its handles; the outline goes to the engine's outline drafter (knit_outline_json), which knits it course
+// by course and reports, edge by edge, how far the knitting lands from the line; the result then runs through the
+// engine's hand-knitting machine model. The drawing shows every stitch where the engine put it, the reader's line
+// over it, and where the knitting lags the line. A refused shape keeps the reader's line on screen with the engine's
+// reason; no other shape is shown in its place.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createWorkerEngine, type EngineState } from "../site/workerEngine";
+import { PRESETS, compactStitches, presetOf, startHandles, outlineRequest, type Preset, type Pt, type Stitch } from "./shapes";
+import { PREVIEW_GAUGE } from "./requests";
+
+const studio = createWorkerEngine("/knitting/worker.js");
+const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
+
+export interface Row { course: number; y_mm: number; target_mm: [number, number][]; knitted_mm: [number, number][]; edge_error_mm: number }
+export interface Fidelity {
+  origin_x_mm: number; hem_y_mm: number; wale_pitch_mm: number; course_height_mm: number; formed_courses: number; max_wales: number;
+  max_narrow_per_course: number; max_widen_per_course: number; max_edge_error_mm: number; mean_edge_error_mm: number; worst_course: number;
+  height_residual_mm: number; area_overlap: number; tolerance_mm: number; decreases: number; cast_on_increases: number; held_loops: number;
+  held_courses: number; rows: Row[];
+}
+export interface ShapeResult { fidelity: Fidelity; stitches: Stitch[]; count: number }
+export interface Vm { op_count: number; checks_passed: string[] }
+export interface BoleroPiece { id: string; name: string; outline: Pt[]; result?: ShapeResult; vm?: Vm | null; refusal?: { code: string; message: string }; vmRefusal?: { code: string; message: string } | null }
+export interface ShapeBake { engine: { stamp: string }; preset: string; result: ShapeResult; vm: Vm | null; bolero?: { wearer: string; pieces: BoleroPiece[] } }
+
+/** The bolero the altering page drafts, each piece knitted from its outline: the sewing pattern's line over the
+ *  stitches, all at one scale. Precomputed by the same engine (scripts/bake-knit-exhibits.ts). */
+export function BoleroKnitted({ bolero }: { bolero: NonNullable<ShapeBake["bolero"]> }) {
+  const mm = (n: number) => `${fmt(n, n < 10 ? 1 : 0)} mm`;
+  return <div className="ks-bolero">
+    {bolero.pieces.map(p => {
+      const b = bounds(p.outline), pad = 8;
+      return <figure key={p.id} style={{ flex: `${Math.round(b.x1 - b.x0)} 1 0` }}>
+        <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.x1 - b.x0 + 2 * pad} ${b.y1 - b.y0 + 2 * pad}`} role="img"
+          aria-label={`The bolero's ${p.name.toLowerCase()} piece${p.result ? `, knitted in ${fmt(p.result.count)} stitches within ${mm(p.result.fidelity.max_edge_error_mm)} of its line` : ", refused by the engine"}`}>
+          <Fabric result={p.result ?? null} outline={p.outline} />
+        </svg>
+        <figcaption>
+          <b>{p.name[0] + p.name.slice(1).toLowerCase()}</b>
+          {p.result ? <span>{fmt(p.result.count)} stitches · within {mm(p.result.fidelity.max_edge_error_mm)} of the line · {fmt(p.result.fidelity.area_overlap * 100, 1)}% shared
+            {p.result.fidelity.held_loops > 0 && ` · neckline held ${p.result.fidelity.held_courses} courses`}
+            {p.vm ? ` · machine model: ${fmt(p.vm.op_count)} instructions, checks passed` : p.vmRefusal ? ` · machine model refuses: ${p.vmRefusal.message}` : ""}</span>
+            : <span className="ks-piece-refused">Refused: {p.refusal?.message}</span>}
+        </figcaption>
+      </figure>;
+    })}
+  </div>;
+}
+
+const CLASSES: [number, string, string][] = [
+  [0, "ks-st", "Stitch"], [1, "ks-st-rib", "Rib (back bed)"], [2, "ks-st-dec", "Decrease"], [3, "ks-st-edge", "Cast on · bind off"],
+  [4, "ks-st-inc", "Cast-on increase"], [5, "ks-st-held", "Held at the neck"], [6, "ks-st-edge", ""],
+];
+
+function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[] }) {
+  const f = result?.fidelity;
+  const paths = useMemo(() => {
+    if (!result || !f) return null;
+    const p = f.wale_pitch_mm, h = f.course_height_mm, w = p * 0.36, v = h * 0.42;
+    const by: string[] = CLASSES.map(() => "");
+    for (const [c, wale, k] of result.stitches) {
+      const x = f.origin_x_mm + (wale + 0.5) * p, y = -(f.hem_y_mm + Math.max(c - 0.5, 0) * h);
+      by[k] += k === 3 || k === 6 || k === 5 ? `M${(x - w).toFixed(2)} ${y.toFixed(2)}h${(2 * w).toFixed(2)}` : `M${(x - w).toFixed(2)} ${(y - v).toFixed(2)}L${x.toFixed(2)} ${(y + v).toFixed(2)}L${(x + w).toFixed(2)} ${(y - v).toFixed(2)}`;
+    }
+    // Where the knitted edge lags the reader's line by more than half a stitch: the gap, in red.
+    let lag = "";
+    for (const r of f.rows) {
+      if (r.edge_error_mm <= p / 2) continue;
+      const y = -(f.hem_y_mm + r.y_mm);
+      r.knitted_mm.forEach((k, i) => {
+        const t = r.target_mm[Math.min(i, r.target_mm.length - 1)];
+        if (!t) return;
+        if (Math.abs(k[0] - t[0]) > p / 2) lag += `M${t[0].toFixed(2)} ${y.toFixed(2)}H${k[0].toFixed(2)}`;
+        if (Math.abs(k[1] - t[1]) > p / 2) lag += `M${t[1].toFixed(2)} ${y.toFixed(2)}H${k[1].toFixed(2)}`;
+      });
+    }
+    return { by, lag };
+  }, [result, f]);
+  const line = outline.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(-y).toFixed(1)}`).join("") + "Z";
+  const worst = f?.rows[f.worst_course - 1];
+  return <>
+    {paths && CLASSES.map(([k, cls]) => paths.by[k] && <path key={k} className={cls} d={paths.by[k]} />)}
+    <path className="ks-line" d={line} />
+    {paths?.lag && <path className="ks-lag" d={paths.lag} />}
+    {f && worst && f.max_edge_error_mm > f.wale_pitch_mm / 2 && <g className="ks-worst">
+      <circle cx={(worst.knitted_mm[0][0] + worst.target_mm[0][0]) / 2} cy={-(f.hem_y_mm + worst.y_mm)} r={6} />
+    </g>}
+  </>;
+}
+
+function bounds(pts: Pt[]) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { x0, x1, y0, y1 };
+}
+
+function Thumb({ preset }: { preset: Preset }) {
+  const pts = preset.outline(startHandles(preset));
+  const b = bounds(pts), pad = 12;
+  const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(0)} ${(-y).toFixed(0)}`).join("") + "Z";
+  return <svg viewBox={`${b.x0 - pad} ${-b.y1 - pad} ${b.x1 - b.x0 + 2 * pad} ${b.y1 - b.y0 + 2 * pad}`} aria-hidden="true"><path d={d} /></svg>;
+}
+
+export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
+  const [presetId, setPresetId] = useState(baked.preset);
+  const preset = presetOf(presetId);
+  const [handles, setHandles] = useState<Record<string, Pt>>(() => startHandles(presetOf(baked.preset)));
+  const outline = useMemo(() => preset.outline(handles), [preset, handles]);
+  const [shown, setShown] = useState<{ result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string } | null>(
+    { result: baked.result, ms: null, live: false, handles: startHandles(presetOf(baked.preset)), preset: baked.preset });
+  const [refusal, setRefusal] = useState<{ code: string; message: string } | null>(null);
+  const [vm, setVm] = useState<Vm | null>(baked.vm);
+  const [vmBusy, setVmBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<EngineState>(studio.engineState());
+  const askShape = useMemo(() => studio.latest(), []);
+  const askMachine = useMemo(() => studio.latest(), []);
+  const touched = useRef(false);
+  const lastGood = useRef<{ preset: string; handles: Record<string, Pt> }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)) });
+  useEffect(() => studio.onEngineState(setState), []);
+
+  // Knit the outline on show (the opening preset's result is precomputed until the reader changes something).
+  useEffect(() => {
+    if (!touched.current) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      const reply = await askShape("outline", outlineRequest(outline, preset.rib, `shape_${preset.id}`, PREVIEW_GAUGE));
+      if (!reply || stale) return;
+      setBusy(false);
+      if (!reply.ok && reply.code === "engine_unavailable") return;
+      if (reply.ok) {
+        setRefusal(null);
+        const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count };
+        setShown({ result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json });
+        lastGood.current = { preset: preset.id, handles };
+      } else {
+        setShown(null);
+        setVm(null);
+        setVmBusy(false);
+        setRefusal({ code: reply.code, message: reply.message });
+      }
+    }, 90);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [outline, preset, handles, askShape]);
+
+  // The machine model runs once the shape has stayed still for a moment, so a drag is never queued behind it.
+  useEffect(() => {
+    if (!shown?.live || !shown.patternJson) return;
+    let stale = false;
+    setVm(null);
+    setVmBusy(true);
+    const timer = setTimeout(async () => {
+      const m = await askMachine("machine", { pattern_json: shown.patternJson });
+      if (!m || stale) return;
+      setVmBusy(false);
+      setVm(m.ok ? m.result.vm : null);
+      if (!m.ok && m.code !== "engine_unavailable") setRefusal({ code: m.code, message: `The machine model refuses it: ${m.message}` });
+    }, 700);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [shown, askMachine]);
+
+  const pick = (id: string) => { touched.current = true; setPresetId(id); setHandles(startHandles(presetOf(id))); };
+  const back = () => { touched.current = true; setPresetId(lastGood.current.preset); setHandles(lastGood.current.handles); };
+
+  // The drawing's frame: the outline and the knitting, whichever is larger, with room for the handles.
+  const svg = useRef<SVGSVGElement>(null);
+  const frame = useMemo(() => {
+    const b = bounds([...outline, ...PRESETS.find(p => p.id === presetId)!.handles.map(h => h.at)]);
+    const pad = 26;
+    return { x: b.x0 - pad, y: -b.y1 - pad, w: b.x1 - b.x0 + 2 * pad, h: b.y1 - b.y0 + 2 * pad };
+  }, [outline, presetId]);
+  const drag = useRef<string | null>(null);
+  const move = (key: string, to: Pt) => {
+    const hd = preset.handles.find(h => h.key === key)!;
+    const at: Pt = [Math.min(hd.max[0], Math.max(hd.min[0], to[0])), Math.min(hd.max[1], Math.max(hd.min[1], to[1]))];
+    touched.current = true;
+    setHandles(h => ({ ...h, [key]: [Math.round(at[0]), Math.round(at[1])] }));
+  };
+  const toModel = (e: React.PointerEvent): Pt | null => {
+    const m = svg.current?.getScreenCTM();
+    if (!m) return null;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return [Math.abs(p.x), -p.y];
+  };
+
+  const f = shown?.result.fidelity;
+  const result = shown && shown.preset === presetId ? shown.result : null;
+  const mm = (n: number) => `${fmt(n, n < 10 ? 1 : 0)} mm`;
+  return <div className="ks-studio" data-busy={busy || undefined} data-refused={!!refusal || undefined} data-preset={presetId}
+    data-outcome={refusal ? "refused" : result ? (shown?.live ? "knitted" : "precomputed") : "pending"}
+    data-worst={result ? result.fidelity.max_edge_error_mm.toFixed(3) : undefined}
+    data-overlap={result ? result.fidelity.area_overlap.toFixed(4) : undefined}
+    data-tolerance={result ? result.fidelity.tolerance_mm.toFixed(3) : undefined}
+    data-stitches={result ? result.count : undefined}>
+    <figure className="ks-stage">
+      <svg ref={svg} className="ks-drawing" viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} role="img"
+        aria-label={`${preset.name}: your outline${result ? `, knitted in ${fmt(result.count)} stitches, worst edge ${mm(result.fidelity.max_edge_error_mm)} from the line` : refusal ? ", refused by the engine" : ""}`}
+        onPointerMove={e => { if (drag.current) { const p = toModel(e); if (p) move(drag.current, p); } }}
+        onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
+        <Fabric result={result} outline={outline} />
+        {preset.handles.map(hd => {
+          const [x, y] = handles[hd.key];
+          return <g key={hd.key} className="ks-handle" tabIndex={0} role="slider" aria-roledescription="draggable point"
+            aria-label={hd.label} aria-valuetext={`${fmt(x)} mm out, ${fmt(y)} mm up`} aria-valuenow={y} aria-valuemin={hd.min[1]} aria-valuemax={hd.max[1]}
+            onPointerDown={e => { drag.current = hd.key; (e.currentTarget as Element).setPointerCapture?.(e.pointerId); e.preventDefault(); }}
+            onPointerMove={e => { if (drag.current === hd.key) { const p = toModel(e); if (p) move(hd.key, p); } }}
+            onPointerUp={() => { drag.current = null; }}
+            onKeyDown={e => {
+              const step = e.shiftKey ? 1 : 5;
+              const d: Record<string, Pt> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] };
+              if (d[e.key]) { e.preventDefault(); move(hd.key, [x + d[e.key][0], y + d[e.key][1]]); }
+            }}>
+            {x !== 0 && <circle className="ks-mirror" cx={-x} cy={-y} r={5} />}
+            <circle className="ks-hit" cx={x} cy={-y} r={16} />
+            <circle className="ks-dot" cx={x} cy={-y} r={6.5} />
+          </g>;
+        })}
+      </svg>
+      <figcaption>
+        <span className="ks-key" data-k="line">Your line</span>
+        <span className="ks-key" data-k="st">Stitch</span>
+        <span className="ks-key" data-k="dec">Decrease</span>
+        <span className="ks-key" data-k="inc">Cast-on increase</span>
+        <span className="ks-key" data-k="held">Held at the neck</span>
+        <span className="ks-key" data-k="lag">Knitting lags the line</span>
+      </figcaption>
+    </figure>
+    <div className="ks-panel">
+      <div className="ks-presets" role="group" aria-label="Shapes">
+        {PRESETS.map(p => <button key={p.id} type="button" aria-pressed={p.id === presetId} onClick={() => pick(p.id)}>
+          <Thumb preset={p} /><span>{p.name}</span></button>)}
+      </div>
+      <p className="ks-says">{preset.says} Drag the round handles, or focus one and use the arrow keys.</p>
+      {refusal ? <div className="ks-refused" role="alert">
+        <b>The engine will not knit this shape.</b>
+        <p>{refusal.message}</p>
+        <small className="ks-mono">{refusal.code}</small>
+        {shown === null && <button type="button" onClick={back}>Back to the last shape it knitted</button>}
+      </div> : result && f && <div className="ks-verdict" aria-live="polite">
+        <b>{f.max_edge_error_mm <= f.wale_pitch_mm / 2 ? "Knitted to your line" : `Within ${mm(f.max_edge_error_mm)} of your line`}</b>
+        <dl>
+          <div><dt>Worst edge</dt><dd>{mm(f.max_edge_error_mm)}<small>half a stitch is {mm(f.wale_pitch_mm / 2)}</small></dd></div>
+          <div><dt>Shape shared</dt><dd>{fmt(f.area_overlap * 100, 1)}%<small>of the drawn and knitted area</small></dd></div>
+          <div><dt>Stitches</dt><dd>{fmt(result.count)}<small>{f.formed_courses} courses, widest {f.max_wales}</small></dd></div>
+          <div><dt>Shaping</dt><dd>{fmt(f.decreases)} · {fmt(f.cast_on_increases)}<small>decreases · cast-on increases</small></dd></div>
+          {f.held_loops > 0 && <div><dt>Neckline</dt><dd>{f.held_loops} held<small>for {f.held_courses} courses, then two yarns</small></dd></div>}
+        </dl>
+      </div>}
+      <p className="ks-machine" data-state={vmBusy ? "loading" : vm ? "ready" : "idle"}>
+        {vmBusy ? "Running it on the hand-knitting machine model…"
+          : vm ? `The engine's hand-knitting machine model ran it: ${fmt(vm.op_count)} instructions, ${vm.checks_passed.length} checks passed.`
+          : refusal ? "Not run on the machine model: there is nothing to knit." : ""}
+      </p>
+      <p className="ks-note">The engine knits whole stitches, {fmt(f?.wale_pitch_mm ?? 4.5, 1)} mm wide and {fmt(f?.course_height_mm ?? 3.3, 1)} mm tall at
+        this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease) or out by {f?.max_widen_per_course ?? 2} (cast on); a line that
+        turns faster is followed a few courses late, the red marks show where, and past {mm(f?.tolerance_mm ?? 9.1)} the shape is refused rather than bent.</p>
+      <p className="ks-engine" data-state={state}>{state === "loading" ? "Loading the engine…" : shown?.live ? `Knitted in this tab in ${shown.ms !== null ? (shown.ms < 1000 ? `${fmt(shown.ms)} ms` : `${fmt(shown.ms / 1000, 1)} s`) : "…"} by the project’s engine.` : state === "failed" ? "The engine could not start in this browser; the drawing shows the precomputed shape." : "Made in advance by the same engine. Drag a handle to knit it again in this tab."}</p>
+    </div>
+  </div>;
+}
