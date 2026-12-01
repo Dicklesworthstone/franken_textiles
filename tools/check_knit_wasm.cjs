@@ -1123,7 +1123,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 
   // 20. KnitDrapeSettings solver-control parity, browser solver work budget, and fail-fast pre-model material/solver validation.
   const coupledKnitMaterialJson = fs.readFileSync(
-    path.join(repoRoot, 'tests/fixtures/materials/synthetic-coupled-knit.json'),
+    path.join(root, 'tests/fixtures/materials/synthetic-coupled-knit.json'),
     'utf8',
   );
   const overBudgetIluRefusal = await sendRefusal({
@@ -1229,6 +1229,69 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     model_bytes: new Uint8Array(),
   });
   assert.equal(mismatchedMatPreflightRefusal.code, 'verification_mismatch');
+
+  // 24. Textured panel previews (seed, waffle_tuck, linen_slip, stranded_fair_isle with float trapping)
+  //     and live multi-machine inspection of the textured result via web/knit-worker.js.
+  const texturedPanel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'hand-knit',
+      gauge: {
+        wales_per_100mm: 24.0,
+        courses_per_100mm: 32.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 200.0,
+        thickness_mm: 1.6,
+        relaxed_after_wash: true,
+      },
+      texture: {
+        kind: 'stranded_fair_isle',
+        secondary_carrier: '2',
+        secondary_yarn_id: 'merino-navy',
+        motif_rows: ['#.......#.......', '.#.......#......'],
+        tile_wales: true,
+        tile_courses: true,
+        trap_long_floats: true,
+      },
+      panel: {
+        name: 'wasm_fair_isle_panel',
+        wearer_age_class: 'infant_under3',
+        hem_width_mm: 100.0,
+        chest_width_mm: 100.0,
+        length_mm: 50.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 0.0,
+        neck_depth_mm: 0.0,
+        rib_hem_courses: 0,
+        cam_setting: 4.0,
+        yarn_id: 'merino-cream',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(texturedPanel.svg_checks_passed, true);
+  assert.equal(texturedPanel.texture_report.texture_name, 'stranded_fair_isle');
+  assert(texturedPanel.texture_report.trapped_float_cells > 0);
+  assert(texturedPanel.texture_report.max_float_mm <= 12.0);
+  assert(texturedPanel.chart_svg.includes('id="carrier-legend"'));
+  assert(texturedPanel.instructions_text.includes('## Pattern summary and yarn estimate'));
+  assert(texturedPanel.instructions_text.includes('## Condensed row-by-row guide'));
+  const texturedInspect = await sendOk({
+    type: 'inspect',
+    payload: {
+      pattern_json: texturedPanel.pattern_json,
+      options: {
+        skein_length_m: 100.0,
+        waste_factor_pct: 10.0,
+        machines: ['hand-knit', 'kniterate-7e'],
+      },
+    },
+  });
+  assert.equal(texturedInspect.report.yarn_bom.entries.length, 2);
+  assert.equal(texturedInspect.report.machine_compatibility.length, 2);
+  assert.equal(texturedInspect.report.machine_compatibility[0].hardware_compatible, true);
 
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +

@@ -14,10 +14,18 @@ into Section 4 (`knit_shape_json`); selecting a manual `#exportShell` file overr
 and Section 8 input edits, cancellation, worker failure, or `pagehide` withdraw downloads and any
 active handoff. Section 1 (`knit_swatch_json`) can hand its exact Rust `pattern_json` and
 `knitout_text` directly into Section 6 (`dye_optimize_json`, forwarding `knitout_text` + machine ID
-automatically in Regime III inline dancer-arm mode), and Section 2 (`knit_panel_preview_json`) can
-hand its exact `pattern_json` into Section 4 (`knit_export_json`), Section 5 (`knit_drape_json`),
-or Section 6 (`dye_optimize_json`), with automatic cascade withdrawal on upstream edits or manual
-file overrides. Section 4 (`knit_shape_json`, `knit_body_json`, and saved `knit_export_json`)
+automatically in Regime III inline dancer-arm mode), Section 2 (`knit_panel_preview_json`) accepts
+optional `texture` (`StitchTexture`) and `texture_zone` (`TextureZone`) overlays via
+`ftx_pattern::knit::apply_stitch_texture` (preserving drafted rib hems when `start_course` is
+omitted, returning `texture_report`, and refusing unsupported single-bed/carrier/short-row
+combinations before chart generation) and can hand its exact `pattern_json` into Section 4
+(`knit_export_json`), Section 5 (`knit_drape_json`), or Section 6 (`dye_optimize_json`), with
+automatic cascade withdrawal on upstream edits or manual file overrides. `knit::knit_inspect_json`
+(wasm32 `knit_inspect_json`, 4 MiB input budget, `ftx-knit-inspect/1`) inspects any saved
+`ftx-knit/1` document with optional raw `qualification_json` and `options` (`actual_gauge`,
+`skein_length_m`/`skein_weight_g`, `waste_factor_pct`, `machines`, `material_sha256`), emitting
+the shared native report and formatted text with `hardware_execution_authorized: false`,
+`physical_knitting_validated: false`, and `fit_claimed: false`. Section 4 (`knit_shape_json`, `knit_body_json`, and saved `knit_export_json`)
 exposes exact Rust `pattern_json` alongside its ZIP archive (bounding `knit_shape_json` uncompressed
 artifacts at 64 MiB before ZIP/base64 and refusing blank `material_sha256` across `knit_export_json`
 and `knit_pullover_json` as well as sibling endpoints) and can hand that exact pattern directly

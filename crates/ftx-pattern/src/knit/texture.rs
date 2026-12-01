@@ -611,6 +611,7 @@ pub fn apply_stitch_texture(
                 secondary_yarn_id,
                 profile,
                 shoulder_start,
+                z_start,
                 z_end,
             )?;
             let period = primary_courses.saturating_add(*secondary_courses);
@@ -635,7 +636,7 @@ pub fn apply_stitch_texture(
             }
             rebuild_yarn_runs(&mut out);
             if !out.passes.is_empty() {
-                out.passes = build_alternating_passes(&out)?;
+                validate_existing_single_carrier_passes(&out)?;
             }
         }
         StitchTexture::StrandedFairIsle {
@@ -653,6 +654,7 @@ pub fn apply_stitch_texture(
                 secondary_yarn_id,
                 profile,
                 shoulder_start,
+                z_start,
                 z_end,
             )?;
             let motif = parse_motif_grid(motif_rows)?;
@@ -681,8 +683,38 @@ pub fn apply_stitch_texture(
             let primary_carrier = primary_stitch.carrier_ids[0].clone();
             let primary_yarn_id = primary_stitch.yarn_id.clone();
 
+            // On flat panels, each two-color course advances the carriage by 2 passes (even) but
+            // each individual carrier by 1 pass (odd). Returning to single-carrier knitting after
+            // an odd number of two-color courses leaves the primary carrier on the opposite edge
+            // and drags a full-width yarn float across the bed. When the caller left end_course
+            // defaulted, end on an even two-color span (leaving 1 plain framing course) and report
+            // it; explicit odd zones refuse fail-closed in pass scheduling below.
+            let mut effective_z_end = z_end;
+            if zone.end_course.is_none() && z_end < last_course {
+                let eligible_courses: Vec<u32> = by_course_indices
+                    .iter()
+                    .filter(|&(&c, idxs)| {
+                        c >= z_start
+                            && c <= z_end
+                            && !idxs.iter().any(|&i| {
+                                matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff)
+                            })
+                            && (*tile_courses || ((c - z_start) as usize) < motif_h)
+                    })
+                    .map(|(&c, _)| c)
+                    .collect();
+                if eligible_courses.len() >= 3 && eligible_courses.len() % 2 == 1 {
+                    effective_z_end = eligible_courses[eligible_courses.len() - 2];
+                    notes.push(format!(
+                        "Default stranded zone adjusted end_course from {z_end} to {effective_z_end} ({} two-color courses) so primary carrier '{}' returns to the starting edge of subsequent single-carrier knitting without a cross-bed float.",
+                        eligible_courses.len() - 1,
+                        primary_carrier.as_str()
+                    ));
+                }
+            }
+
             for (&course, idxs) in &by_course_indices {
-                if course < z_start || course > z_end {
+                if course < z_start || course > effective_z_end {
                     continue;
                 }
                 // Check that all stitches on a Fair Isle course are front-bed
@@ -753,16 +785,31 @@ pub fn apply_stitch_texture(
                         }
                         let run_len = run_end - run_start;
                         if run_len > lim {
-                            // Insert staggered trap dots inside mutable interior positions
-                            let stagger = (course as usize) % 2;
-                            let step = lim + 1;
-                            let mut pos = run_start + (lim / 2).max(1) + stagger;
-                            while pos < run_end {
-                                if mutable_flags[pos] {
-                                    colors[pos] = !color;
-                                    trapped_float_cells += 1;
-                                }
-                                pos += step;
+                            // Greedily insert staggered trap dots on mutable interior positions so
+                            // every trappable sub-run stays <= lim, including lim == 1 and runs
+                            // ending against an immutable selvedge.
+                            let mut seg_start = run_start;
+                            let mut first_split = true;
+                            while run_end - seg_start > lim {
+                                let target = if first_split {
+                                    let stagger = (course as usize) % 2;
+                                    (seg_start + (lim / 2).max(1) + stagger).min(seg_start + lim)
+                                } else {
+                                    seg_start + lim
+                                };
+                                let chosen = (seg_start..=target)
+                                    .rev()
+                                    .find(|&p| mutable_flags[p])
+                                    .or_else(|| {
+                                        ((target + 1)..run_end).find(|&p| mutable_flags[p])
+                                    });
+                                let Some(pos) = chosen else {
+                                    break;
+                                };
+                                colors[pos] = !color;
+                                trapped_float_cells += 1;
+                                seg_start = pos + 1;
+                                first_split = false;
                             }
                         }
                         run_start = run_end;
@@ -786,7 +833,12 @@ pub fn apply_stitch_texture(
             }
 
             rebuild_yarn_runs(&mut out);
-            out.passes = build_alternating_passes(&out)?;
+            out.passes = if out.passes.is_empty() {
+                build_alternating_passes(&out)?
+            } else {
+                splice_stranded_passes(&out, z_start, effective_z_end)?
+            };
+            relink_bind_off_chains_for_passes(&mut out);
             measure_course_floats(
                 &out,
                 profile,
@@ -809,6 +861,12 @@ pub fn apply_stitch_texture(
         }
     }
 
+    if modified_stitches > 0 && out.metadata.remove("qualification_sha256").is_some() {
+        notes.push(
+            "Removed prior qualification_sha256 because stitch structure changed; re-qualify a washed swatch in the textured fabric before production machine export."
+                .to_string(),
+        );
+    }
     out.metadata
         .insert("stitch_texture".to_string(), texture.name().to_string());
     out.validate()?;
@@ -874,6 +932,7 @@ fn validate_secondary_carrier(
     secondary_yarn_id: &str,
     profile: &MachineProfile,
     shoulder_start: Option<u32>,
+    z_start: u32,
     z_end: u32,
 ) -> Result<(), Refusal> {
     CarrierId::new(secondary_carrier.as_str())?;
@@ -899,6 +958,31 @@ fn validate_secondary_carrier(
             secondary_carrier.as_str(),
             primary_carrier.as_str()
         )));
+    }
+    for st in &doc.stitches {
+        if st.carrier_ids.contains(secondary_carrier) {
+            if st.course >= z_start && st.course <= z_end {
+                return Err(infeasible(format!(
+                    "secondary carrier '{}' is already active inside colorwork zone at course {}",
+                    secondary_carrier.as_str(),
+                    st.course
+                ))
+                .repair(
+                    "choose an unused carrier from MachineProfile.carrier_ids or narrow the texture zone",
+                ));
+            }
+            if st.yarn_id != secondary_yarn_id {
+                return Err(infeasible(format!(
+                    "secondary carrier '{}' is already bound to yarn '{}' at course {}; one carrier cannot carry two yarns without an explicit yarn change",
+                    secondary_carrier.as_str(),
+                    st.yarn_id,
+                    st.course
+                ))
+                .repair(
+                    "choose an unused carrier from MachineProfile.carrier_ids or match the existing yarn_id",
+                ));
+            }
+        }
     }
     if let Some(sh_start) = shoulder_start
         && z_end >= sh_start
@@ -999,6 +1083,203 @@ fn rebuild_yarn_runs(doc: &mut KnitDoc) {
         .collect();
 }
 
+/// Verify that every pre-existing explicit pass retains a single uniform carrier set after
+/// course-level horizontal striping (preserving short-row and split-shoulder pass schedules).
+fn validate_existing_single_carrier_passes(doc: &KnitDoc) -> Result<(), Refusal> {
+    let nodes: BTreeMap<u32, &StitchNode> = doc.stitches.iter().map(|s| (s.id, s)).collect();
+    for (pass_idx, pass) in doc.passes.iter().enumerate() {
+        let Some(first) = pass.stitch_ids.first().and_then(|id| nodes.get(id)) else {
+            return Err(invalid(format!("knit pass {pass_idx} is empty or invalid")));
+        };
+        if pass
+            .stitch_ids
+            .iter()
+            .filter_map(|id| nodes.get(id))
+            .any(|node| node.carrier_ids != first.carrier_ids)
+        {
+            return Err(infeasible(format!(
+                "horizontal_stripes would split pre-existing multi-course pass {pass_idx} across two carriers"
+            ))
+            .repair("keep each explicit KnitPass within a single course before applying horizontal_stripes"));
+        }
+    }
+    Ok(())
+}
+
+/// Splice strictly-alternating 2-carrier passes inside `z_start..=z_end` while preserving every
+/// pre-existing pass (such as anchored short-row shoulder wedges) outside the colorwork zone.
+fn splice_stranded_passes(
+    doc: &KnitDoc,
+    z_start: u32,
+    z_end: u32,
+) -> Result<Vec<KnitPass>, Refusal> {
+    if let Some(turn) = doc
+        .short_row_turns
+        .iter()
+        .find(|t| t.course >= z_start && t.course <= z_end)
+    {
+        return Err(infeasible(format!(
+            "stranded_fair_isle zone ({z_start}..={z_end}) overlaps short-row turn at course {}",
+            turn.course
+        ))
+        .repair("narrow the colorwork zone so it ends before short-row courses"));
+    }
+    let nodes: BTreeMap<u32, &StitchNode> = doc.stitches.iter().map(|s| (s.id, s)).collect();
+    let mut passes = Vec::with_capacity(doc.passes.len());
+    let mut next_dir = doc.passes.first().map_or(CourseDir::Plus, |p| p.direction);
+    let mut carrier_next_dir: BTreeMap<Vec<CarrierId>, CourseDir> = BTreeMap::new();
+    let mut flipped_tail = false;
+
+    for (pass_idx, pass) in doc.passes.iter().enumerate() {
+        let pass_nodes: Vec<&StitchNode> = pass
+            .stitch_ids
+            .iter()
+            .map(|id| {
+                nodes.get(id).copied().ok_or_else(|| {
+                    invalid(format!(
+                        "knit pass {pass_idx} references missing stitch {id}"
+                    ))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        if pass_nodes.is_empty() {
+            return Err(invalid(format!("knit pass {pass_idx} is empty")));
+        }
+        let in_zone = pass_nodes
+            .iter()
+            .filter(|n| n.course >= z_start && n.course <= z_end)
+            .count();
+        if in_zone > 0 && in_zone < pass_nodes.len() {
+            return Err(infeasible(format!(
+                "knit pass {pass_idx} crosses the stranded_fair_isle zone boundary ({z_start}..={z_end})"
+            ))
+            .repair("align texture zone start_course/end_course with complete passes"));
+        }
+        if in_zone == 0 {
+            let course = pass_nodes[0].course;
+            let after_zone = course > z_end;
+            if after_zone && !flipped_tail && pass.direction != next_dir {
+                let has_tail_short_rows = doc.short_row_turns.iter().any(|t| t.course > z_end);
+                if has_tail_short_rows {
+                    return Err(infeasible(
+                        "stranded_fair_isle inserted an odd number of extra carrier passes before a short-row section, reversing carriage entry direction",
+                    )
+                    .repair(
+                        "adjust texture zone start_course/end_course so an even number of two-color courses precede the short-row section",
+                    ));
+                }
+                flipped_tail = true;
+            }
+            if after_zone && flipped_tail {
+                let mut rev_ids = pass.stitch_ids.clone();
+                rev_ids.reverse();
+                let dir = pass.direction.reversed();
+                if let Some(&expected_dir) = carrier_next_dir.get(&pass_nodes[0].carrier_ids)
+                    && expected_dir != dir
+                {
+                    return Err(infeasible(format!(
+                        "course {course}: carrier '{}' is parked on the opposite edge (expected {expected_dir:?}, scheduled {dir:?}), which would drag a full-width float across the bed",
+                        pass_nodes[0]
+                            .carrier_ids
+                            .iter()
+                            .map(CarrierId::as_str)
+                            .collect::<Vec<_>>()
+                            .join("+")
+                    ))
+                    .repair(
+                        "use an even number of two-color stranded courses so every carrier returns to its starting edge before single-carrier knitting resumes",
+                    ));
+                }
+                passes.push(KnitPass {
+                    direction: dir,
+                    stitch_ids: rev_ids,
+                });
+                carrier_next_dir.insert(pass_nodes[0].carrier_ids.clone(), dir.reversed());
+                next_dir = dir.reversed();
+            } else {
+                if after_zone
+                    && let Some(&expected_dir) = carrier_next_dir.get(&pass_nodes[0].carrier_ids)
+                    && expected_dir != pass.direction
+                {
+                    return Err(infeasible(format!(
+                        "course {course}: carrier '{}' is parked on the opposite edge (expected {expected_dir:?}, scheduled {:?}), which would drag a full-width float across the bed",
+                        pass_nodes[0]
+                            .carrier_ids
+                            .iter()
+                            .map(CarrierId::as_str)
+                            .collect::<Vec<_>>()
+                            .join("+"),
+                        pass.direction
+                    ))
+                    .repair(
+                        "use an even number of two-color stranded courses so every carrier returns to its starting edge before single-carrier knitting resumes",
+                    ));
+                }
+                passes.push(pass.clone());
+                carrier_next_dir
+                    .insert(pass_nodes[0].carrier_ids.clone(), pass.direction.reversed());
+                next_dir = pass.direction.reversed();
+            }
+            continue;
+        }
+
+        let course = pass_nodes[0].course;
+        let mut groups: BTreeMap<(Vec<CarrierId>, i64), Vec<&StitchNode>> = BTreeMap::new();
+        for &node in &pass_nodes {
+            let cam_key = (node.cam_stitch_setting.setting * 1000.0).round() as i64;
+            groups
+                .entry((node.carrier_ids.clone(), cam_key))
+                .or_default()
+                .push(node);
+        }
+        if groups.len() > 2 {
+            return Err(infeasible(format!(
+                "course {course} has {} distinct carrier/cam groups; stranded pass scheduler supports at most 2 per course",
+                groups.len()
+            )));
+        }
+        let mut group_vec: Vec<(Vec<CarrierId>, Vec<&StitchNode>)> = groups
+            .into_iter()
+            .map(|((carriers, _), list)| (carriers, list))
+            .collect();
+        if group_vec.len() == 2 {
+            let first_matches = carrier_next_dir.get(&group_vec[0].0) == Some(&next_dir);
+            let second_matches = carrier_next_dir.get(&group_vec[1].0) == Some(&next_dir);
+            if !first_matches && second_matches {
+                group_vec.swap(0, 1);
+            }
+        }
+        for (carriers, mut list) in group_vec {
+            if let Some(&expected_dir) = carrier_next_dir.get(&carriers)
+                && expected_dir != next_dir
+            {
+                return Err(infeasible(format!(
+                    "course {course}: carrier '{}' is parked on the opposite edge (expected {expected_dir:?}, scheduled {next_dir:?}), which would drag a full-width float across the bed",
+                    carriers
+                        .iter()
+                        .map(CarrierId::as_str)
+                        .collect::<Vec<_>>()
+                        .join("+")
+                ))
+                .repair(
+                    "use an even number of two-color stranded courses so every carrier returns to its starting edge before single-carrier knitting resumes",
+                ));
+            }
+            list.sort_by_key(|n| n.wale);
+            if next_dir == CourseDir::Minus {
+                list.reverse();
+            }
+            passes.push(KnitPass {
+                direction: next_dir,
+                stitch_ids: list.iter().map(|n| n.id).collect(),
+            });
+            carrier_next_dir.insert(carriers, next_dir.reversed());
+            next_dir = next_dir.reversed();
+        }
+    }
+    Ok(passes)
+}
+
 /// Build a strictly direction-alternating explicit `KnitPass` schedule covering every stitch
 /// in a flat panel (including 2-carrier stranded Fair Isle courses).
 fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
@@ -1043,6 +1324,21 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
         }
 
         for (carriers, mut list) in group_vec {
+            if let Some(&expected_dir) = carrier_next_dir.get(&carriers)
+                && expected_dir != next_dir
+            {
+                return Err(infeasible(format!(
+                    "course {course}: carrier '{}' is parked on the opposite edge (expected {expected_dir:?}, scheduled {next_dir:?}), which would drag a full-width float across the bed",
+                    carriers
+                        .iter()
+                        .map(CarrierId::as_str)
+                        .collect::<Vec<_>>()
+                        .join("+")
+                ))
+                .repair(
+                    "use an even number of two-color stranded courses so every carrier returns to its starting edge before single-carrier knitting resumes",
+                ));
+            }
             list.sort_by_key(|n| n.wale);
             if next_dir == CourseDir::Minus {
                 list.reverse();
@@ -1056,6 +1352,54 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
         }
     }
     Ok(passes)
+}
+
+/// Re-link same-course `LoopKind::BindOff` parent chains so every terminal bind-off pass
+/// consumes its own previous-course loop followed by the immediately preceding stitch in
+/// the scheduled pass order (which flips parity when an odd number of two-color courses
+/// precede bind-off).
+fn relink_bind_off_chains_for_passes(doc: &mut KnitDoc) {
+    let id_to_idx: BTreeMap<u32, usize> = doc
+        .stitches
+        .iter()
+        .enumerate()
+        .map(|(idx, st)| (st.id, idx))
+        .collect();
+    for pass in &doc.passes {
+        if pass.stitch_ids.is_empty() {
+            continue;
+        }
+        let all_bind_off = pass.stitch_ids.iter().all(|id| {
+            id_to_idx
+                .get(id)
+                .is_some_and(|&idx| doc.stitches[idx].kind == LoopKind::BindOff)
+        });
+        if !all_bind_off {
+            continue;
+        }
+        let pass_set: BTreeSet<u32> = pass.stitch_ids.iter().copied().collect();
+        for (pos, &sid) in pass.stitch_ids.iter().enumerate() {
+            let idx = id_to_idx[&sid];
+            let st = &mut doc.stitches[idx];
+            let mut prev_course_parents: Vec<ParentRef> = st
+                .parents
+                .iter()
+                .copied()
+                .filter(|p| !pass_set.contains(&p.stitch_id))
+                .collect();
+            prev_course_parents.sort_by_key(|p| p.stack_pos);
+            for (i, p) in prev_course_parents.iter_mut().enumerate() {
+                p.stack_pos = i as u8;
+            }
+            if pos > 0 {
+                prev_course_parents.push(ParentRef {
+                    stitch_id: pass.stitch_ids[pos - 1],
+                    stack_pos: prev_course_parents.len() as u8,
+                });
+            }
+            st.parents = prev_course_parents;
+        }
+    }
 }
 
 fn measure_course_floats(
@@ -1270,5 +1614,266 @@ mod tests {
         .unwrap();
         assert_eq!(striped.doc.yarn_runs.len(), 2);
         compile_knit_doc(&striped.doc, &hand, None, None, None).unwrap();
+    }
+
+    #[test]
+    fn float_trapping_enforces_limit_one_and_selvedge_adjacent_runs() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let base = base_flat_panel(WearerAgeClass::Adult, &profile);
+        let zone = TextureZone::default();
+
+        // 1) max_float_stitches = 1 with alternating course stagger must never leave a 2-stitch run.
+        let lim1 = apply_stitch_texture(
+            &base,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("2".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#.......".to_string(), "#.......".to_string()],
+                tile_wales: false,
+                tile_courses: true,
+                max_float_stitches: Some(1),
+                trap_long_floats: true,
+            },
+            &zone,
+            &profile,
+        )
+        .unwrap();
+        assert!(
+            lim1.report.max_float_stitches <= 1,
+            "lim=1 float trapper left a {}-stitch float",
+            lim1.report.max_float_stitches
+        );
+        assert!(lim1.report.float_warnings.is_empty());
+        compile_knit_doc(&lim1.doc, &profile, None, None, None).unwrap();
+
+        // 2) A 6-stitch run ending against the immutable right selvedge with lim=2 must slide left
+        //    onto the last mutable stitch instead of leaving a 3-stitch float.
+        let lim2 = apply_stitch_texture(
+            &base,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("2".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#..................".to_string()],
+                tile_wales: false,
+                tile_courses: true,
+                max_float_stitches: Some(2),
+                trap_long_floats: true,
+            },
+            &zone,
+            &profile,
+        )
+        .unwrap();
+        assert!(
+            lim2.report.max_float_stitches <= 2,
+            "lim=2 float trapper left a {}-stitch float near selvedge",
+            lim2.report.max_float_stitches
+        );
+        assert!(lim2.report.float_warnings.is_empty());
+        compile_knit_doc(&lim2.doc, &profile, None, None, None).unwrap();
+    }
+
+    #[test]
+    fn colorwork_rejects_carrier_yarn_conflict_and_preserves_short_row_passes() {
+        use crate::knit::draft::draft_short_row_neckline_panel;
+
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 24.0,
+            courses_per_100mm: 32.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let spec = ParametricPanelSpec {
+            name: "short_row_colorwork_panel".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            hem_width_mm: 220.0,
+            chest_width_mm: 220.0,
+            length_mm: 160.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 70.0,
+            neck_depth_mm: 35.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let mut doc = draft_short_row_neckline_panel(&spec, &gauge, &profile, 2).unwrap();
+        doc.metadata
+            .insert("qualification_sha256".to_string(), "a".repeat(64));
+        let shoulder_start: u32 = doc.metadata["shoulder_start_course"].parse().unwrap();
+        assert!(!doc.short_row_turns.is_empty());
+        assert!(!doc.passes.is_empty());
+
+        // Carrier "2" is already bound to "merino-200tex" on the right shoulder, so reusing "2"
+        // with a different contrast yarn must refuse fail-closed.
+        let conflict = apply_stitch_texture(
+            &doc,
+            &StitchTexture::HorizontalStripes {
+                secondary_carrier: CarrierId("2".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                primary_courses: 2,
+                secondary_courses: 2,
+            },
+            &TextureZone {
+                start_course: Some(1),
+                end_course: Some(shoulder_start - 1),
+                ..TextureZone::default()
+            },
+            &profile,
+        )
+        .unwrap_err();
+        assert_eq!(conflict.code, RefusalCode::MachineStateInfeasible);
+        assert!(conflict.message.contains("already bound to yarn"));
+
+        // Using unused carrier "3" for HorizontalStripes below shoulder_start preserves all
+        // short-row passes verbatim, clears stale qualification_sha256, and compiles cleanly.
+        let striped = apply_stitch_texture(
+            &doc,
+            &StitchTexture::HorizontalStripes {
+                secondary_carrier: CarrierId("3".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                primary_courses: 2,
+                secondary_courses: 2,
+            },
+            &TextureZone {
+                start_course: Some(1),
+                end_course: Some(shoulder_start - 1),
+                ..TextureZone::default()
+            },
+            &profile,
+        )
+        .unwrap();
+        assert_eq!(striped.doc.passes, doc.passes);
+        assert!(!striped.doc.metadata.contains_key("qualification_sha256"));
+        compile_knit_doc(&striped.doc, &profile, None, None, None).unwrap();
+
+        // Using unused carrier "3" for StrandedFairIsle over an EVEN number of body courses
+        // splices 2-carrier body passes while preserving all short-row shoulder turns/passes.
+        let even_end = if (shoulder_start - 1).is_multiple_of(2) {
+            shoulder_start - 1
+        } else {
+            shoulder_start - 2
+        };
+        let fair_isle = apply_stitch_texture(
+            &doc,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("3".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#.#.".to_string(), ".#.#".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: Some(2),
+                trap_long_floats: true,
+            },
+            &TextureZone {
+                start_course: Some(1),
+                end_course: Some(even_end),
+                ..TextureZone::default()
+            },
+            &profile,
+        )
+        .unwrap();
+        assert_eq!(fair_isle.doc.short_row_turns, doc.short_row_turns);
+        assert!(!fair_isle.doc.metadata.contains_key("qualification_sha256"));
+        compile_knit_doc(&fair_isle.doc, &profile, None, None, None).unwrap();
+
+        // An ODD number of two-color courses before the short-row section refuses cleanly instead
+        // of corrupting short-row entry direction.
+        let odd_end = even_end - 1;
+        let odd_err = apply_stitch_texture(
+            &doc,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("3".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#.#.".to_string(), ".#.#".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: Some(2),
+                trap_long_floats: true,
+            },
+            &TextureZone {
+                start_course: Some(1),
+                end_course: Some(odd_end),
+                ..TextureZone::default()
+            },
+            &profile,
+        )
+        .unwrap_err();
+        assert_eq!(odd_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(odd_err.message.contains("odd number"));
+    }
+
+    #[test]
+    fn odd_length_stranded_fair_isle_adjusts_default_zone_and_refuses_explicit_odd_zone() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 24.0,
+            courses_per_100mm: 32.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(1.6),
+            relaxed_after_wash: true,
+        };
+        let spec = ParametricPanelSpec {
+            name: "odd_course_fair_isle".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            hem_width_mm: 100.0,
+            chest_width_mm: 100.0,
+            length_mm: 50.0, // 16 total courses => 15 interior body courses (odd!)
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 4.0,
+            yarn_id: "merino-cream".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let doc = draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+        let fair_isle = StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("2".to_string()),
+            secondary_yarn_id: "merino-navy".to_string(),
+            motif_rows: vec![
+                "#.......#.......".to_string(),
+                ".#.......#......".to_string(),
+            ],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: true,
+        };
+        // Default zone transparently trims to an even 14-course span so carrier "1" returns
+        // cleanly to the bind-off starting edge with zero cross-bed float and passes infant VM.
+        let res =
+            apply_stitch_texture(&doc, &fair_isle, &TextureZone::default(), &profile).unwrap();
+        assert!(res.report.trapped_float_cells > 0);
+        assert!(res.report.max_float_mm <= 12.0);
+        assert!(
+            res.report
+                .notes
+                .iter()
+                .any(|n| n.contains("adjusted end_course"))
+        );
+        compile_knit_doc(&res.doc, &profile, None, None, None).unwrap();
+
+        // Explicit odd two-color zone refuses fail-closed rather than dragging a full-width float.
+        let err = apply_stitch_texture(
+            &doc,
+            &fair_isle,
+            &TextureZone {
+                start_course: Some(1),
+                end_course: Some(15),
+                ..TextureZone::default()
+            },
+            &profile,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("opposite edge"));
     }
 }
