@@ -279,9 +279,28 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
   color:var(--ink);font:600 13px var(--sans);cursor:pointer}
 .ks-download{background:var(--dark);border-color:var(--dark);color:#f3efe3;text-align:left;line-height:1.3;padding:8px 14px}
 .ks-clear:hover{border-color:var(--ink)}
+.ks-watch{justify-self:start;min-height:40px;padding:0 14px;border:1px solid var(--rust);border-radius:6px;background:#fffdf8;
+  color:var(--rust);font:600 13px var(--sans);cursor:pointer}
+.ks-watch:hover{background:#f6efe3}
+.ks-watch:focus-visible,.ks-clear:focus-visible,.ks-download:focus-visible{outline:2px solid #2a5d8a;outline-offset:2px}
+.kn-hero-name{font-weight:600}
 .ks-turned{margin:8px 0 0;font-size:13px;line-height:1.45;color:#3f4b50}
 .ks-measures{margin:0;padding:10px 12px 4px;border:1px solid #ddd6c8;border-radius:8px;background:#fffdf8}
 .ks-measures legend{padding:0 4px;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#87402f}
+.ks-tape{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:2px 0 10px}
+.ks-tape button{font:600 13px/1.2 var(--sans);padding:8px 12px;min-height:36px;border:1px solid #87402f;border-radius:6px;background:#87402f;color:#fff;cursor:pointer}
+.ks-tape button:hover{background:#6e3324}
+.ks-tape button:focus-visible{outline:2px solid #2a5d8a;outline-offset:2px}
+.ks-tape small{flex:1 1 220px;font-size:12px;line-height:1.4;color:#58605b}
+.ks-tape a{color:#87402f;text-decoration:underline;text-underline-offset:2px}
+.ks-from{margin:0 0 12px;padding:8px 10px;border-radius:6px;background:#f6efe3}
+.ks-from table{width:100%;border-collapse:collapse;font-size:12px}
+.ks-from caption{text-align:left;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#87402f;padding-bottom:4px}
+.ks-from th,.ks-from td{padding:3px 6px 3px 0;border-bottom:1px solid #e6dccb;text-align:left;font-weight:400;vertical-align:top}
+.ks-from td:last-child{font-family:var(--mono);white-space:nowrap;text-align:right}
+.ks-from td:nth-child(2){color:#58605b}
+.ks-from p{margin:8px 0 0;font-size:12px;line-height:1.45;color:#3f4b50}
+.ks-tape-error{margin:0 0 10px;font-size:12.5px;color:#8a2a1c}
 .ks-asked{width:100%;margin-top:12px;border-collapse:collapse;font-size:12.5px}
 .ks-asked caption{text-align:left;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#3f6b3a;padding-bottom:4px}
 .ks-asked th,.ks-asked td{padding:4px 6px 4px 0;border-bottom:1px solid #d7e2cc;text-align:left;font-weight:400}

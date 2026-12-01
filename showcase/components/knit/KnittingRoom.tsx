@@ -9,15 +9,17 @@ import KnitFabric, { CAM_COLOURS, drawFabric, fabricBox, innerWidth } from "./Kn
 import NeedleBed from "./NeedleBed";
 import OutlineStudio from "./OutlineStudio";
 import DyeYarn, { MotifSwatch } from "./DyeYarn";
-import { compactPiece, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
-import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, pulloverRequest, type DyeSettings, type PanelSettings, type PulloverSettings } from "./requests";
+import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
+import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, pulloverRequest, type DyeSettings, type PulloverSettings } from "./requests";
 import { latest, onEngineState, readArchive, engineFailure, engineState, type EngineState } from "./engine";
-import ShapeStudio, { BoleroKnitted, type ShapeBake } from "./ShapeStudio";
+import ShapeStudio, { BoleroKnitted, type ShapeBake, type StudioProgram, type StudioShape } from "./ShapeStudio";
 import "./knit.css";
 
 type Refusal = { code: string; message: string };
 interface Engine { stamp: string }
-interface PanelData { engine: Engine; request: PanelSettings; piece: KnitPiece; kinds: Record<string, number>; metadata: Record<string, string>; stitches: number; instructions: string; refusals: Record<string, Refusal> }
+/** The page's front panel: the shape studio's opening shape, knitted in advance (chapter 01's first view), and the
+ *  refusals chapter 04 quotes. */
+interface PanelData { engine: Engine; name: string; piece: KnitPiece; kinds: Record<string, number>; stitches: number; refusals: Record<string, Refusal> }
 interface ProgramData { knitout: string; vm: { op_count: number; total_transfers: number; max_loops_on_hook: number; max_abs_rack_quarter_pitches: number; checks_passed: string[]; estimated_courses: number } }
 /** One machine's swatch files, or (any machine but the Kniterate, which the bake requires) the engine's refusal. */
 interface SwatchMachine { refusal?: Refusal; knitout: string; kc: string | null; kcodeCheck: { passes: number; needleOps: number } | null; ayabPng: string | null; ayabChecklist: { operator_steps: { detail: string }[] } | null; chartSvg: string | null; instructions: string; checks: string[]; limitations: string[]; handoff: { operator_handoff_steps: string[] } | null; piece?: KnitPiece }
@@ -78,8 +80,9 @@ function EngineNote({ state, ms, live }: { state: EngineState; ms: number | null
 
 // ---- 1. The yarn's path ----------------------------------------------------------------------------------
 
-function YarnPath({ data }: { data: PanelData }) {
-  const piece = data.piece;
+/** Chapter 01 knits whatever the studio (chapter 02) has on show: a new shape remounts it (keyed by the page), and
+ *  it plays from the first stitch when it comes into view, or at once when the reader asks to watch (`replay`). */
+function YarnPath({ piece, name, replay }: { piece: KnitPiece; name: string; replay: number }) {
   const total = piece.kind.length;
   // The finished panel shows until most of the stage is in view; then the yarn knits it from the first stitch.
   const [ref, seen] = useInView<HTMLDivElement>(0.55);
@@ -91,6 +94,11 @@ function YarnPath({ data }: { data: PanelData }) {
     setUpto(0);
     setPlaying(true);
   }, [seen]);
+  useEffect(() => {
+    if (!replay) return;
+    setUpto(0);
+    setPlaying(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  }, [replay]);
   useEffect(() => {
     if (!playing) return;
     let raf = 0, last = performance.now();
@@ -107,14 +115,15 @@ function YarnPath({ data }: { data: PanelData }) {
   const at = Math.max(0, upto - 1);
   const pass = piece.passStart.findLastIndex(s => s <= at);
   const metres = piece.runMetres.reduce((a, b) => a + b, 0);
-  const k = data.kinds;
-  return <div className="kn-hero" ref={ref}>
+  const k = useMemo(() => countKinds(piece), [piece]);
+  const twoYarns = piece.runMetres.length > 1;
+  return <div className="kn-hero" ref={ref} data-shape={name} data-stitches={total}>
     <figure className="kn-hero-stage">
       <KnitFabric piece={piece} upto={upto} thread={upto < total} maxHeight={620}
-        label={`Front panel drawn from the engine's stitch graph: ${fmt(total)} stitches, ${upto < total ? `${fmt(upto)} formed so far` : "complete"}`} />
+        label={`${name}, drawn from the engine's stitch graph: ${fmt(total)} stitches, ${upto < total ? `${fmt(upto)} formed so far` : "complete"}`} />
       <figcaption className="kn-hero-cap">
-        <span>Stitch <b>{fmt(upto)}</b> of {fmt(total)} · course {piece.course[at] ?? 0} · pass {pass + 1} of {piece.passStart.length}
-          {piece.run[at] === 1 ? " · second yarn (right shoulder)" : ""}</span>
+        <span><b className="kn-hero-name">{name}</b> · stitch <b>{fmt(upto)}</b> of {fmt(total)} · course {piece.course[at] ?? 0} · pass {pass + 1} of {piece.passStart.length}
+          {piece.run[at] === 1 ? " · second yarn" : ""}</span>
         <span className="kn-hero-buttons">
           <button type="button" onClick={() => { if (upto >= total) setUpto(0); setPlaying(p => !p); }}>{playing ? "Pause" : upto >= total ? "Knit it again" : "Continue"}</button>
           <button type="button" disabled={upto >= total} onClick={() => { setPlaying(false); setUpto(total); }}>Show all</button>
@@ -133,9 +142,9 @@ function YarnPath({ data }: { data: PanelData }) {
       </dl>
       <p>Each mark is one stitch of the engine&rsquo;s stitch graph, drawn where it sits and by what it is: a knit
         stitch is a <i>V</i>, a rib stitch worked on the back bed a bump, a cast-on or bound-off loop a ring.
-        The red line is the yarn: it runs one course at a time, turning at the edge. The wearer&rsquo;s right
-        shoulder (on your left: this is the front, seen from outside) gets a second yarn, so the neckline can
-        stay open.</p>
+        The red line is the yarn: it runs one course at a time, turning at the edge.{twoYarns ? <> Where the
+        knitting divides (a neckline, the top of a heart), one side gets a second yarn, so the opening between them
+        stays open.</> : null} Change the shape in the studio below and the yarn knits that one here.</p>
     </aside>
   </div>;
 }
@@ -156,23 +165,23 @@ const CHECKS: Record<string, [string, string]> = {
   "7_material_cam_and_swatch_caps": ["Yarn and settings", "Stitch-size settings and yarn suit the machine; a calibration swatch stays within its caps."],
 };
 
-function MachineRoom({ program, swatches }: { program: ProgramData; swatches: SwatchData }) {
+function MachineRoom({ program, name, swatches }: { program: ProgramData; name: string; swatches: SwatchData }) {
   const [which, setWhich] = useState<"panel" | "swatch">("panel");
   const ops = useMemo(() => parseKnitout(which === "panel" ? program.knitout : swatches.machines["kniterate-7e"].knitout), [which, program, swatches]);
   const vm = program.vm;
   const rack = vm.max_abs_rack_quarter_pitches / 4;
-  return <div className="kn-machine">
+  return <div className="kn-machine" data-shape={name}>
     <div className="kn-seg kn-programs" role="group" aria-label="Program">
-      <button type="button" aria-pressed={which === "panel"} onClick={() => setWhich("panel")}>The front panel</button>
+      <button type="button" aria-pressed={which === "panel"} onClick={() => setWhich("panel")}>{name} (from the studio)</button>
       <button type="button" aria-pressed={which === "swatch"} onClick={() => setWhich("swatch")}>Calibration swatch (Kniterate)</button>
     </div>
-    <NeedleBed key={which} ops={ops} title={which === "panel" ? "Front panel program" : "Calibration swatch program"} />
+    <NeedleBed key={`${which}:${program.knitout.length}:${name}`} ops={ops} title={which === "panel" ? `${name}: program` : "Calibration swatch program"} />
     <div className="kn-checks">
       <h3>Checked before any machine sees it</h3>
-      {which === "panel" ? <p>The engine compiled this program from the panel&rsquo;s stitch graph and ran it on its own
-        model of a two-bed machine: {fmt(ops.length)} instructions, {fmt(vm.total_transfers)} loop transfers, at most
+      {which === "panel" ? <p>The engine compiled this program from the stitch graph of the shape on show in the studio
+        ({name}) and ran it on its own model of a two-bed machine: {fmt(ops.length)} instructions, {fmt(vm.total_transfers)} loop transfers, at most
         {" "}{vm.max_loops_on_hook} loops on one hook, the back bed racked by up to {rack.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {rack === 1 ? "needle" : "needles"}.
-        It passed all seven checks. A program that fails one is refused, not quietly repaired. (Until a washed swatch
+        It passed all {vm.checks_passed.length} checks. A program that fails one is refused, not quietly repaired. (Until a washed swatch
         exists, the engine writes a garment&rsquo;s program for checking and for hand-knitting only; see <a href="#kn-swatch">04</a>.)</p>
         : <p>The swatch program passed the same seven checks, within the swatch&rsquo;s caps, and its KCode for the
         Kniterate was read back against it: {swatches.machines["kniterate-7e"].kcodeCheck?.passes} carriage passes,
@@ -552,6 +561,19 @@ export default function KnittingRoom() {
   const pullover = useJson<PulloverData>("pullover");
   const dye = useJson<DyeData>("dye");
   const engine = useEngineState();
+  // The studio's shape on show, for chapter 01 (its stitches) and chapter 03 (its program); the baked opening
+  // shape until the reader changes it.
+  const [yarnPiece, setYarnPiece] = useState<{ key: string; name: string; piece: KnitPiece } | null>(null);
+  const [studioProgram, setStudioProgram] = useState<StudioProgram | null>(null);
+  const [replay, setReplay] = useState(0);
+  const yarnChapter = useRef<HTMLDivElement>(null);
+  const onKnit = useCallback((s: StudioShape) => {
+    setYarnPiece({ key: `${s.name}:${s.patternJson.length}:${s.patternJson.slice(-64)}`, name: s.name, piece: compactPiece(s.patternJson) });
+  }, []);
+  const watch = useCallback(() => {
+    yarnChapter.current?.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    setReplay(n => n + 1);
+  }, []);
 
   return <>
     <SiteHeader />
@@ -574,9 +596,13 @@ export default function KnittingRoom() {
 
         <section className="kn-chapter" aria-labelledby="kn-yarn">
           <div className="kn-chapter-head"><span>01</span><h2 id="kn-yarn">Every stitch, in the order the yarn makes it</h2>
-            <p>A child&rsquo;s sweater front, drafted by the engine: a ribbed hem, sides that widen to the chest,
-              armholes, and an open neckline whose shoulders are finished with short rows.</p></div>
-          <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath data={p} />} />
+            <p>The shape on show in the studio below, knitted by the engine: to begin with a child&rsquo;s sweater
+              front, with a ribbed hem, curved armholes, sloped shoulders and a scoop neck. Draw or pick another and
+              the yarn knits that one here.</p></div>
+          <div ref={yarnChapter}>
+            <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath key={yarnPiece ? yarnPiece.key : "baked"} piece={yarnPiece?.piece ?? p.piece}
+              name={yarnPiece?.name ?? p.name} replay={replay} />} />
+          </div>
         </section>
 
         <section className="kn-chapter" ref={outlineChapter} aria-labelledby="kn-shape">
@@ -586,7 +612,7 @@ export default function KnittingRoom() {
               together, where to split for a neckline. It measures how far whole stitches land from the drawing, at
               the preview gauge of 22 stitches and 30 courses per 100 mm, and runs the result on its model of a
               knitting machine.</p></div>
-          <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} />} />
+          <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} onKnit={onKnit} onProgram={setStudioProgram} onWatch={watch} />} />
           {shape && shape !== "failed" && shape.bolero && <div className="ks-bolero-block">
             <h3>The bolero from the altering page, knitted piece by piece</h3>
             <p>The engine drafts this bolero to sew for {shape.bolero.wearer}: back (cut on the fold, shown whole), front and
@@ -604,8 +630,10 @@ export default function KnittingRoom() {
           <div className="kn-chapter-head"><span>03</span><h2 id="kn-machine">The machine runs it in software first</h2>
             <p>A knitting machine has two beds of hooked needles facing each other. The program says, needle by
               needle, which loops to knit, which to move to the other bed and how far to slide the back bed. Here is
-              the panel&rsquo;s own program, played back on a drawing of the beds.</p></div>
-          <Loaded<[ProgramData, SwatchData]> data={[program, swatches]} show={(p, s) => <MachineRoom program={p} swatches={s} />} />
+              the program of the shape on show in the studio, played back on a drawing of the beds.</p></div>
+          <Loaded<[ProgramData, SwatchData, PanelData]> data={[program, swatches, panel]} show={(p, s, pn) =>
+            <MachineRoom program={studioProgram ? { knitout: studioProgram.knitout, vm: studioProgram.vm as ProgramData["vm"] } : p}
+              name={studioProgram?.name ?? pn.name} swatches={s} />} />
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-swatch">

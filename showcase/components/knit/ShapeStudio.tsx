@@ -8,10 +8,13 @@
 // reason; no other shape is shown in its place.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createWorkerEngine, type EngineState } from "../site/workerEngine";
-import { PRESETS, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, type Preset, type Pt, type Stitch } from "./shapes";
+import { CLASSIC_EASE_MM, PRESETS, applyMeasures, bodiceFromTape, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, type FromTape, type Preset, type Pt, type Stitch } from "./shapes";
 import { PREVIEW_GAUGE } from "./requests";
+import { readArchive } from "./engine";
 
 const studio = createWorkerEngine("/knitting/worker.js");
+/** What the rest of the page calls the shape: the preset's name, or the reader's own drawing. */
+const shapeName = (id: string) => id === "free" ? "Your drawing" : PRESETS.find(p => p.id === id)?.name ?? id;
 const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
 
 export interface Row { course: number; y_mm: number; target_mm: [number, number][]; knitted_mm: [number, number][]; edge_error_mm: number }
@@ -108,7 +111,14 @@ function Thumb({ preset }: { preset: Preset }) {
 const FREE: Preset = { id: "free", name: "Draw your own", says: "Draw any closed shape on the 10 cm grid with your finger or mouse, and let go: the engine knits it.",
   rib: 0, handles: [], outline: () => [] };
 
-export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
+/** What the studio tells the rest of the page about the shape on show, so chapter 01 knits it and chapter 03 plays
+ *  its program. `name` is what the page calls it. */
+export interface StudioShape { name: string; patternJson: string }
+export interface StudioProgram { name: string; knitout: string; vm: Vm }
+
+export default function ShapeStudio({ baked, onKnit, onProgram, onWatch }: {
+  baked: ShapeBake; onKnit?: (s: StudioShape) => void; onProgram?: (p: StudioProgram) => void; onWatch?: () => void;
+}) {
   const [presetId, setPresetId] = useState(baked.preset);
   const preset = presetId === FREE.id ? FREE : presetOf(presetId);
   const [handles, setHandles] = useState<Record<string, Pt>>(() => startHandles(presetOf(baked.preset)));
@@ -128,6 +138,9 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
   const askShape = useMemo(() => studio.latest(), []);
   const askMachine = useMemo(() => studio.latest(), []);
   const touched = useRef(false);
+  // The page's callbacks, read when an answer arrives (not effect dependencies: a new callback is not a new shape).
+  const onKnitRef = useRef(onKnit), onProgramRef = useRef(onProgram);
+  useEffect(() => { onKnitRef.current = onKnit; onProgramRef.current = onProgram; }, [onKnit, onProgram]);
   const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[] }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)) });
   useEffect(() => studio.onEngineState(setState), []);
 
@@ -150,6 +163,7 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
         setShown({ result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
           turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
         lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined };
+        onKnitRef.current?.({ name: shapeName(preset.id), patternJson: reply.result.pattern_json });
       } else {
         setShown(null);
         setVm(null);
@@ -174,6 +188,10 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
       setVm(m.ok ? m.result.vm : null);
       setArchive(m.ok ? m.result.archive_base64 ?? null : null);
       if (!m.ok && m.code !== "engine_unavailable") setRefusal({ code: m.code, message: `The machine model refuses it: ${m.message}` });
+      if (m.ok && m.result.archive_base64 && onProgramRef.current) {
+        const knitout = await readArchive(m.result.archive_base64, "program.k").catch(() => null);
+        if (knitout && !stale) onProgramRef.current({ name: shapeName(shown.preset), knitout, vm: m.result.vm });
+      }
     }, 700);
     return () => { stale = true; clearTimeout(timer); };
   }, [shown, askMachine]);
@@ -185,6 +203,25 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
     setRefusal(null);
     setArchive(null);
     if (id === FREE.id) { setFree(null); setStroke(null); } else setHandles(startHandles(presetOf(id)));
+  };
+  // The fitting page's child: its chart tape values, turned into this front's measurements (shapes.ts bodiceFromTape).
+  const [tape, setTape] = useState<{ values: FromTape[]; outside: string[]; head: number; handles: Record<string, Pt> } | null>(null);
+  const [tapeError, setTapeError] = useState<string | null>(null);
+  const fillFromChild = async () => {
+    setTapeError(null);
+    try {
+      const fit = await fetch("/exhibits/fit/fit.json").then(r => { if (!r.ok) throw Error(`HTTP ${r.status}`); return r.json(); }) as { chart: Record<string, { value_mm: number }> };
+      const t = Object.fromEntries(Object.entries(fit.chart).map(([k, v]) => [k, v.value_mm]));
+      const values = bodiceFromTape(t);
+      const { handles: h, outside } = applyMeasures(preset, values);
+      touched.current = true;
+      setRefusal(null);
+      setArchive(null);
+      setHandles(h);
+      setTape({ values, outside, head: t.head, handles: h });
+    } catch (e) {
+      setTapeError(`The fitting page's measurements did not load (${e instanceof Error ? e.message : String(e)}).`);
+    }
   };
   const back = () => {
     touched.current = true;
@@ -325,6 +362,24 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
       <p className="ks-says">{preset.says}{presetId === FREE.id ? "" : " Drag the round handles, or focus one and use the arrow keys."}</p>
       {preset.measures && <fieldset className="ks-measures">
         <legend>Or knit it to measurements</legend>
+        <div className="ks-tape">
+          <button type="button" onClick={fillFromChild}>Use the 92 cm child&rsquo;s measurements</button>
+          <small>The child on the <a href="/fitting/">fitting page</a>: chart values for a 92 cm toddler, not a measured child.</small>
+        </div>
+        {tape && tape.handles === handles && <div className="ks-from" data-from="chart-child">
+          <table>
+            <caption>From the tape to the front</caption>
+            <tbody>{tape.values.map(v => {
+              const m = preset.measures!.find(x => x.key === v.key)!;
+              return <tr key={v.key}><th scope="row">{m.label}</th><td>{v.how}</td><td>{tape.outside.includes(m.label) ? "outside the slider" : `${fmt(v.value)} mm`}</td></tr>;
+            })}</tbody>
+          </table>
+          <p>Ease: {CLASSIC_EASE_MM} mm on chest and hip, the middle of the 50&ndash;100 mm the Craft Yarn Council calls a classic
+            fit. The other additions are choices. The head is {fmt(tape.head)} mm round: the neck opening, front and back
+            together, has to stretch over it, which is why toddler pullovers often button at a shoulder. Whether it fits is
+            for a muslin or the child to say, not this page.</p>
+        </div>}
+        {tapeError && <p className="ks-tape-error" role="alert">{tapeError}</p>}
         {preset.measures.map(m => {
           const v = Math.round(m.get(handles));
           return <label key={m.key} className="kn-slider">
@@ -370,6 +425,8 @@ export default function ShapeStudio({ baked }: { baked: ShapeBake }) {
       </p>
       {archive && !refusal && <button type="button" className="ks-download" onClick={download}>
         Download it to knit: chart, row-by-row instructions and machine program (ZIP)</button>}
+      {onWatch && shown && !refusal && <button type="button" className="ks-watch" onClick={onWatch}>
+        Watch the yarn knit it, stitch by stitch <span aria-hidden="true">↑</span></button>}
       <p className="ks-note">The engine knits whole stitches, {fmt(f?.wale_pitch_mm ?? 4.5, 1)} mm wide and {fmt(f?.course_height_mm ?? 3.3, 1)} mm tall at
         this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease) or out by {f?.max_widen_per_course ?? 2} (cast on); a line that
         turns faster is followed a few courses early or late, keeping inside it, the red marks show where, and past {mm(f?.tolerance_mm ?? 9.1)} from

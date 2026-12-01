@@ -51,6 +51,44 @@ const BODICE_MEASURES: Measure[] = [
   { key: "drop", label: "Neck depth", min: 10, max: 220, get: h => h.neck[1] - h.low[1], set: (h, v) => ({ ...h, low: [0, h.neck[1] - v] }) },
 ];
 
+/** Ease added to the chest and hip girths: the middle of the 50–100 mm the Craft Yarn Council calls a classic fit. */
+export const CLASSIC_EASE_MM = 75;
+
+/** One front-panel measurement taken from body tape values, with how it was reached. */
+export interface FromTape { key: string; value: number; how: string }
+
+/** The sweater front's measurements from a body's tape values (mm, keyed as the fitting page's chart): half of each
+ *  girth plus ease, since a front is half the sweater's width. In the order they are applied to the handles (length
+ *  first: it moves everything above the hem). Every addition other than the ease is a stated choice, not a body
+ *  measurement. */
+export function bodiceFromTape(t: Record<string, number>): FromTape[] {
+  const r = (n: number) => Math.round(n), neckW = t.neck_base / Math.PI, girth = Math.max(t.chest, t.hip);
+  const widest = t.hip > t.chest ? "hip" : "chest";
+  return [
+    { key: "length", value: t.back_neck_to_waist + 100, how: `back neck to waist ${r(t.back_neck_to_waist)} + 100 below the waist` },
+    { key: "hem", value: (girth + CLASSIC_EASE_MM) / 2, how: `(${widest} ${r(girth)} + ${CLASSIC_EASE_MM} ease) / 2` },
+    { key: "chest", value: (t.chest + CLASSIC_EASE_MM) / 2, how: `(chest ${r(t.chest)} + ${CLASSIC_EASE_MM} ease) / 2` },
+    { key: "shoulders", value: neckW + 2 * t.shoulder_length, how: `neck base ${r(t.neck_base)} / π + 2 × shoulder ${r(t.shoulder_length)}` },
+    { key: "neck", value: neckW + 30, how: `neck base ${r(t.neck_base)} / π + 30` },
+    { key: "armhole", value: (t.upper_arm + 50) / 2, how: `(upper arm ${r(t.upper_arm)} + 50) / 2` },
+    { key: "drop", value: 45, how: "a choice, as the pullover below" },
+  ];
+}
+
+/** Apply measurements to a preset's opening handles, in order. A value outside a slider's range is not applied
+ *  (never pulled to the range's end) and is returned in `outside`. */
+export function applyMeasures(p: Preset, values: FromTape[]): { handles: Record<string, Pt>; outside: string[] } {
+  let h = startHandles(p);
+  const outside: string[] = [];
+  for (const v of values) {
+    const m = p.measures?.find(x => x.key === v.key);
+    if (!m) continue;
+    if (v.value < m.min || v.value > m.max) { outside.push(m.label); continue; }
+    h = m.set(h, v.value);
+  }
+  return { handles: h, outside };
+}
+
 /** A measurement read off a knitted result. Widths are the knitted stretches' outer span at the course whose middle is
  *  nearest the asked height; the length is the knitting's top; the neck depth runs from the course where the
  *  knitting divides into two shoulders up to that top; the neck width is the gap between the shoulders at the top. */

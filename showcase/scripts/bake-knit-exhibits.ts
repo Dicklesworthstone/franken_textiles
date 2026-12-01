@@ -28,15 +28,21 @@ const must = (label: string, env: Env) => {
 };
 const refusal = (env: Env) => (env.ok ? null : { code: env.refusal.code, message: env.refusal.message });
 
-// 1. The shaped front panel the page opens with.
-const panel = must("panel", call(ftx.knit_panel_preview_json, panelRequest(DEFAULT_PANEL)));
-const piece = compactPiece(panel.pattern_json);
+// 1. The front panel the page opens with: the shape studio's opening shape (the sweater front), knitted from its
+// outline. Chapter 01 knits it stitch by stitch, chapter 02 is the studio, chapter 03 plays its program; all three
+// follow the studio when the reader changes the shape.
+const opening = presetOf("scoop");
+const shapeRaw = must("shape", call(ftx.knit_outline_json, outlineRequest(opening.outline(startHandles(opening)), opening.rib, `shape_${opening.id}`, PREVIEW_GAUGE)));
+const piece = compactPiece(shapeRaw.pattern_json);
 
 // 2. Its Knitout program, as the engine's virtual V-bed verified it (hand-knit export needs no swatch).
-const handExport = must("panel export", call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: panel.pattern_json }));
+const handExport = must("panel export", call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: shapeRaw.pattern_json }));
 const files = new Map(zipEntries(Buffer.from(handExport.archive_base64, "base64")).map(e =>
   [e.name, e.method === 8 ? inflateRawSync(e.data) : Buffer.from(e.data)]));
 const panelKnitout = files.get("program.k")!.toString("utf8");
+const shapeVm = handExport.vm_report;
+const shapeResult = { fidelity: shapeRaw.fidelity, stitches: compactStitches(shapeRaw.pattern_json), count: shapeRaw.stitch_count };
+console.log(`shape ${opening.id}: ${shapeRaw.stitch_count} stitches, worst edge ${shapeRaw.fidelity.max_edge_error_mm.toFixed(2)} mm, overlap ${(shapeRaw.fidelity.area_overlap * 100).toFixed(1)}%, vm ${shapeVm.op_count} ops`);
 
 // 3. The same calibration swatch for every machine family the engine writes for.
 const machines = ["kniterate-7e", "generic-vbed-12e", "brother-kh930-ayab", "hand-knit", "shima-seiki-12e-handoff"];
@@ -88,15 +94,8 @@ for (const motif of ["stripes", "ombre", "checks", "heart"] as const) {
 const refusals = {
   drawstring: refusal(call(ftx.knit_panel_preview_json, panelRequest({ ...DEFAULT_PANEL, age: "infant_under3", drawstring: true }))),
   swatchWide: refusal(call(ftx.knit_swatch_json, swatchRequest({ ...DEFAULT_SWATCH, needles: 120 }))),
-  unwashed: refusal(call(ftx.knit_export_json, { machine: "kniterate-7e", pattern_json: panel.pattern_json })),
+  unwashed: refusal(call(ftx.knit_export_json, { machine: "kniterate-7e", pattern_json: shapeRaw.pattern_json })),
 };
-
-// 2. The shape studio's opening shape, knitted from its outline, and its run on the hand-knitting machine model.
-const opening = presetOf("scoop");
-const shapeRaw = must("shape", call(ftx.knit_outline_json, outlineRequest(opening.outline(startHandles(opening)), opening.rib, `shape_${opening.id}`, PREVIEW_GAUGE)));
-const shapeVm = must("shape on the machine model", call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: shapeRaw.pattern_json })).vm_report;
-const shapeResult = { fidelity: shapeRaw.fidelity, stitches: compactStitches(shapeRaw.pattern_json), count: shapeRaw.stitch_count };
-console.log(`shape ${opening.id}: ${shapeRaw.stitch_count} stitches, worst edge ${shapeRaw.fidelity.max_edge_error_mm.toFixed(2)} mm, overlap ${(shapeRaw.fidelity.area_overlap * 100).toFixed(1)}%, vm ${shapeVm.op_count} ops`);
 
 // 2b. The bolero the altering page drafts for the 92 cm reference child, each piece knitted from its outline.
 const { draft: draftBolero } = await import("../public/altering/steps.js");
@@ -120,7 +119,7 @@ const boleroPieces = bolero.pieces.map((p: Piece) => {
 // One file per chapter, so each loads only when the reader reaches it.
 const engine = { stamp: ftx.wasm_interface_stamp(), wasm_sha256: createHash("sha256").update(wasmBytes).digest("hex") };
 const chapters = {
-  panel: { request: DEFAULT_PANEL, piece, kinds: countKinds(piece), metadata: panel.metadata, stitches: panel.stitch_count, instructions: panel.instructions_text, refusals },
+  panel: { name: opening.name, piece, kinds: countKinds(piece), stitches: shapeRaw.stitch_count, refusals },
   program: { knitout: panelKnitout, vm: handExport.vm_report },
   shape: { preset: opening.id, result: shapeResult, vm: { op_count: shapeVm.op_count, checks_passed: shapeVm.checks_passed },
     bolero: { wearer: "the 92 cm reference child", pieces: boleroPieces } },
@@ -135,7 +134,7 @@ for (const [name, body] of Object.entries(chapters)) {
   writeFileSync(new URL(`${name}.json`, dir), text);
   console.log(`${name}.json ${(text.length / 1024).toFixed(0)} KB`);
 }
-console.log(`${engine.stamp} · panel ${panel.stitch_count} stitches · program ${handExport.vm_report.op_count} ops`);
+console.log(`${engine.stamp} · panel ${shapeRaw.stitch_count} stitches · program ${handExport.vm_report.op_count} ops`);
 console.log("seams", seams.map(s => `${s.a.piece}:${s.a.mm}/${s.b.piece}:${s.b.mm}`).join(" "));
 for (const [k, v] of Object.entries(dye)) console.log("dye", k, (v as any).refusal ? `refused: ${(v as any).refusal.message}` : `p95 ${(v as any).p95.toFixed(1)} flags ${(v as any).flags}`);
 for (const [k, v] of Object.entries(swatches)) console.log("swatch", k, (v as any).refusal ? `refused ${(v as any).refusal.message}` : `checks ${(v as any).checks.length} backend ${JSON.stringify((v as any).backendRefusal)?.slice(0, 160)}`);
