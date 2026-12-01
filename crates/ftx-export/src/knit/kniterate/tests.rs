@@ -816,15 +816,68 @@ fn same_rack_transfers_batch_into_single_kniterate_carriage_passes() {
     .unwrap();
     let exported = export_kniterate_kc(&bundle, &profile).unwrap();
     verify_kniterate_kc_roundtrip(&exported.kc_text, &bundle, &profile).unwrap();
+    let entries = schedule(&bundle.program, &profile).unwrap();
+    let readback = read_kniterate_kc(&exported.kc_text).unwrap();
     assert!(
-        exported.verification.readback.transfer_count >= 40,
+        readback.transfer_count >= 80,
         "garter panel must perform many bed transfers"
     );
-    // Batching same-rack monotone transfers keeps physical passes dramatically below transfer count.
+    let max_transfers_in_one_pass = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Pass(pass) if matches!(pass.kind, Kind::Transfer(_)) => Some(pass.front.len()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    // All 14 interior wales of each garter course batch into a single physical transfer pass.
+    assert_eq!(
+        max_transfers_in_one_pass, 14,
+        "expected all 14 interior garter wales to batch into one Kniterate transfer pass"
+    );
+    let multi_transfer_passes = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry,
+                Entry::Pass(pass) if matches!(pass.kind, Kind::Transfer(_)) && pass.front.len() == 14
+            )
+        })
+        .count();
     assert!(
-        exported.verification.readback.pass_count < exported.verification.readback.transfer_count,
-        "expected batched transfer passes ({}) < individual transfer ops ({})",
-        exported.verification.readback.pass_count,
-        exported.verification.readback.transfer_count
+        multi_transfer_passes >= 6,
+        "expected >= 6 batched 14-needle garter transfer passes, got {multi_transfer_passes}"
+    );
+    // Also check a bind-off-free garter panel where overall physical passes stay far below transfers.
+    let mut swatch = draft_calibration_swatch(&profile, "synthetic-yarn", 16, 8, &[5.0]).unwrap();
+    swatch.wearer_age_class = WearerAgeClass::Adult;
+    swatch.gauge = gauge;
+    let garter_swatch = apply_stitch_texture(
+        &swatch,
+        &StitchTexture::Garter,
+        &TextureZone {
+            preserve_selvedge_wales: 1,
+            ..TextureZone::default()
+        },
+        &profile,
+    )
+    .unwrap();
+    let swatch_bundle = compile_knit_doc(
+        &garter_swatch.doc,
+        &profile,
+        Some(&qual),
+        Some("synthetic-garter-material"),
+        None,
+    )
+    .unwrap();
+    let swatch_kc = export_kniterate_kc(&swatch_bundle, &profile).unwrap();
+    verify_kniterate_kc_roundtrip(&swatch_kc.kc_text, &swatch_bundle, &profile).unwrap();
+    let swatch_readback = read_kniterate_kc(&swatch_kc.kc_text).unwrap();
+    assert!(
+        swatch_readback.transfer_count >= 84
+            && swatch_readback.pass_count * 3 < swatch_readback.transfer_count,
+        "expected batched swatch passes ({}) < transfer_count ({}) / 3",
+        swatch_readback.pass_count,
+        swatch_readback.transfer_count
     );
 }
