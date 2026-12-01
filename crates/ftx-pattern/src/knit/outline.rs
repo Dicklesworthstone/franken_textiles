@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ftx_core::intersection::{EXACT_PREDICATE_MAX_COORD, segments_meet};
 use ftx_core::{Refusal, RefusalCode};
 use serde::{Deserialize, Serialize};
 
@@ -145,6 +146,9 @@ fn clean_outline(raw: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, Refusal> {
     for (i, p) in raw.iter().enumerate() {
         Refusal::finite(&format!("outline_mm[{i}].x"), p[0])?;
         Refusal::finite(&format!("outline_mm[{i}].y"), p[1])?;
+        if p.iter().any(|v| v.abs() > EXACT_PREDICATE_MAX_COORD) {
+            return Err(bad(format!("outline_mm[{i}] exceeds the geometry coordinate range")));
+        }
         if pts.last().is_none_or(|q| (q[0] - p[0]).abs() > 1e-9 || (q[1] - p[1]).abs() > 1e-9) {
             pts.push(*p);
         }
@@ -160,16 +164,9 @@ fn clean_outline(raw: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, Refusal> {
         return Err(bad("an outline needs at least three distinct points"));
     }
     let n = pts.len();
-    let area2: f64 = (0..n)
-        .map(|i| {
-            let (a, b) = (pts[i], pts[(i + 1) % n]);
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum();
-    if area2.abs() < 2.0 {
+    if polygon_area(&pts) < 1.0 {
         return Err(bad("the outline encloses less than 1 mm²"));
     }
-    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     for i in 0..n {
         let (a, b) = (pts[i], pts[(i + 1) % n]);
         for j in (i + 1)..n {
@@ -177,9 +174,7 @@ fn clean_outline(raw: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, Refusal> {
                 continue;
             }
             let (c, d) = (pts[j], pts[(j + 1) % n]);
-            let (d1, d2) = (cross(a, b, c), cross(a, b, d));
-            let (d3, d4) = (cross(c, d, a), cross(c, d, b));
-            if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+            if segments_meet(a, b, c, d) {
                 return Err(bad(format!(
                     "the outline crosses itself (edge {i} meets edge {j}); draw it without crossings"
                 )));
@@ -187,6 +182,39 @@ fn clean_outline(raw: &[[f64; 2]]) -> Result<Vec<[f64; 2]>, Refusal> {
         }
     }
     Ok(pts)
+}
+
+// Use a local origin: a translated garment has the same area even when its
+// coordinates are far from the origin of the drawing.
+fn polygon_area(points: &[[f64; 2]]) -> f64 {
+    let Some(&[x, y]) = points.first() else { return 0.0 };
+    let twice_area: f64 = points.windows(2).map(|edge| {
+        let [a, b] = [edge[0], edge[1]];
+        (a[0] - x) * (b[1] - y) - (a[1] - y) * (b[0] - x)
+    }).sum();
+    twice_area.abs() * 0.5
+}
+
+/// Clip a polygon to one axis-aligned half-plane (Sutherland–Hodgman).
+/// A clip may leave disconnected parts joined by oppositely traced boundary
+/// segments. Those segments cancel in the signed area sum.
+fn clip_at(input: &[[f64; 2]], output: &mut Vec<[f64; 2]>, axis: usize, bound: f64, keep_above: bool) {
+    output.clear();
+    let Some(mut previous) = input.last().copied() else { return };
+    let inside = |p: [f64; 2]| if keep_above { p[axis] >= bound } else { p[axis] <= bound };
+    for &point in input {
+        if inside(previous) != inside(point) {
+            let t = (bound - previous[axis]) / (point[axis] - previous[axis]);
+            let mut hit = point;
+            hit[axis] = bound;
+            hit[1 - axis] = previous[1 - axis] + t * (point[1 - axis] - previous[1 - axis]);
+            output.push(hit);
+        }
+        if inside(point) {
+            output.push(point);
+        }
+        previous = point;
+    }
 }
 
 /// Shortest distance from `p` to the outline's line (any of its segments), in mm.
@@ -344,7 +372,7 @@ pub fn draft_outline_panel(
             (c as f64 + 0.5) * course_h
         )));
     }
-    if formed < 3 || spec.rib_hem_courses + 2 > formed {
+    if formed < 3 || spec.rib_hem_courses > formed - 2 {
         return Err(bad(format!(
             "the knittable outline is {formed} courses tall, too few for a cast-on, {} rib courses and a bind-off",
             spec.rib_hem_courses
@@ -600,7 +628,10 @@ pub fn draft_outline_panel(
     // 4. The comparison with the outline.
     let mut rows = Vec::with_capacity(formed as usize);
     let (mut worst, mut worst_course, mut sum, mut edges) = (0.0f64, 1u32, 0.0f64, 0u32);
-    let (mut inter, mut union) = (0.0f64, 0.0f64);
+    let (mut inter, mut knitted_area) = (0.0f64, 0.0f64);
+    let mut clipped = Vec::with_capacity(pts.len());
+    let mut band = Vec::new();
+    let mut cell = Vec::new();
     for (i, t) in targets.iter().enumerate() {
         let c = i as u32 + 1;
         let knitted: Vec<[f64; 2]> =
@@ -629,14 +660,18 @@ pub fn draft_outline_panel(
             sum += e;
             edges += 1;
         }
-        let t_len: f64 = t.iter().map(|g| g[1] - g[0]).sum();
-        let k_len: f64 = knitted.iter().map(|g| g[1] - g[0]).sum();
-        let both: f64 = t
-            .iter()
-            .flat_map(|g| knitted.iter().map(move |k| (g[1].min(k[1]) - g[0].max(k[0])).max(0.0)))
-            .sum();
-        inter += both;
-        union += t_len + k_len - both;
+        // Integrate the whole course footprint. A midpoint slice misses sloped
+        // edges and cannot account for the portion of a course beyond the top.
+        let bottom = y_lo + f64::from(c - 1) * course_h;
+        let top = y_lo + f64::from(c) * course_h;
+        clip_at(&pts, &mut clipped, 1, bottom, true);
+        clip_at(&clipped, &mut band, 1, top, false);
+        for &[left, right] in &knitted {
+            clip_at(&band, &mut clipped, 0, left, true);
+            clip_at(&clipped, &mut cell, 0, right, false);
+            inter += polygon_area(&cell);
+            knitted_area += (right - left) * course_h;
+        }
         if err > worst {
             worst = err;
             worst_course = c;
@@ -663,6 +698,7 @@ pub fn draft_outline_panel(
     }
     let max_wales = spans.iter().flatten().map(|&(l, r)| (r - l + 1) as u32).max().unwrap_or(0);
     let held_courses = split_course.map_or(0, |s| formed + 1 - s);
+    let union = polygon_area(&pts) + knitted_area - inter;
     let fidelity = OutlineFidelity {
         origin_x_mm: x0,
         hem_y_mm: y_lo,
@@ -877,6 +913,49 @@ mod tests {
             Ok(dk) => assert!(dk.fidelity.held_courses > kn.max_roller_imbalance_courses),
             Err(r) => assert!(r.to_string().contains("from the outline"), "{r}"),
         }
+    }
+
+    #[test]
+    fn area_overlap_counts_unmatched_height_in_either_direction() {
+        let profile = MachineProfile::kniterate_7e();
+        let mut g = gauge(&profile);
+        g.wales_per_100mm = 10.0;
+        g.courses_per_100mm = 10.0;
+        // Both heights round to four courses. The true areas differ even
+        // though every sampled mid-course slice is identical.
+        for height in [38.0_f64, 42.0] {
+            let panel = spec(vec![[0.0, 0.0], [40.0, 0.0], [40.0, height], [0.0, height]], 0);
+            let draft = draft_outline_panel(&panel, &g, &profile).unwrap();
+            let expected = height.min(40.0) / height.max(40.0);
+            assert!((draft.fidelity.area_overlap - expected).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn clipping_a_neckline_band_counts_both_shoulders_in_either_winding() {
+        let mut neckline = vec![
+            [0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [40.0, 50.0],
+            [40.0, 10.0], [20.0, 10.0], [20.0, 50.0], [0.0, 50.0],
+        ];
+        for _ in 0..2 {
+            let mut bottom = Vec::new();
+            let mut band = Vec::new();
+            clip_at(&neckline, &mut bottom, 1, 25.0, true);
+            clip_at(&bottom, &mut band, 1, 35.0, false);
+            assert_eq!(polygon_area(&band), 300.0);
+            neckline.reverse();
+        }
+    }
+
+    #[test]
+    fn refuses_touching_and_retraced_outlines_and_oversized_rib() {
+        let rectangle = [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]];
+        for tip in [[20.0, 0.0], [0.0, 0.0]] {
+            let outline = [rectangle[0], rectangle[1], rectangle[2], tip, rectangle[3]];
+            assert!(clean_outline(&outline).is_err());
+        }
+        let profile = MachineProfile::kniterate_7e();
+        assert!(draft_outline_panel(&spec(rectangle.to_vec(), u32::MAX), &gauge(&profile), &profile).is_err());
     }
 
     #[test]
