@@ -154,6 +154,19 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Short-Row Pairs per Shoulder
       <input id="panelShoulderPairs" type="number" min="0" max="30" step="1" value="0">
     </label>
+    <label>Stitch Texture (body)
+      <select id="panelTexture">
+        <option value="stockinette">Stockinette (plain jersey)</option>
+        <option value="garter">Garter (alternating K/P rows, double bed)</option>
+        <option value="seed">Seed / Moss (1x1 checkerboard, double bed)</option>
+        <option value="double_moss">Double Moss (2-row moss, double bed)</option>
+        <option value="rib_1x1">1x1 Rib (double bed)</option>
+        <option value="rib_2x2">2x2 Rib (double bed)</option>
+        <option value="basketweave">Basketweave 3x3 (double bed)</option>
+        <option value="waffle_tuck">Waffle Tuck (thermal tuck, front bed)</option>
+        <option value="linen_slip">Linen Slip (woven slip-stitch, front bed)</option>
+      </select>
+    </label>
     <label>Swatch qualification (optional)
       <input id="panelQualification" type="file" accept=".json,application/json">
     </label>

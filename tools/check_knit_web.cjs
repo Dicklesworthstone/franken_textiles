@@ -302,6 +302,7 @@ elMap.panelRib.value = "6";
 elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
+elMap.panelTexture.value = "stockinette";
 elMap.pulloverMachine.value = "hand-knit";
 elMap.pulloverAgeClass.value = "child3_to14";
 elMap.pulloverChest.value = "560";
@@ -929,6 +930,7 @@ assert.equal(elMap.panelDownloads.children.length, 0);
 elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
+elMap.panelTexture.value = "stockinette";
 
 // Single-bed rib requests remain visible and refuse, rather than silently turning into jersey.
 const beforeUnsupportedRib = posted.length;
@@ -1008,9 +1010,32 @@ elMap.panelChest.value = "120";
 elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
+elMap.panelTexture.value = "stockinette";
 elMap.panelIncreases.value = "cast_on";
 elMap.runPanel.handlers.click();
 assert.equal("connected_increases" in posted.at(-1).payload, false);
+assert.equal("texture" in posted.at(-1).payload, false);
+
+// Stitch Texture Studio forwards selected body texture cleanly and invalidates stale preview on change.
+elMap.panelTexture.value = "seed";
+elMap.runPanel.handlers.click();
+const seedPanelReq = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(seedPanelReq.payload.texture)), { kind: "seed" });
+workerInstance.onmessage({ data: {
+  type: "result", kind: "panel", request: seedPanelReq.request, result: {
+    stitch_count: 30, pattern_json: '{"stitches":[]}', doc_sha256: "1234567890abcdef",
+    chart_svg: "<svg></svg>", instructions_text: "Seed stitch.", svg_checks_passed: true,
+    fit_claimed: false, metadata: { stitch_texture: "seed" },
+    texture_report: { texture_name: "seed", modified_stitches: 12 },
+  },
+} });
+assert.match(elMap.panelSummary.textContent, /texture seed \(12 stitches modified\)/);
+elMap.panelTexture.value = "basketweave";
+elMap.panelTexture.handlers.change();
+assert.equal(elMap.panelOut.hidden, true, "changing stitch texture must invalidate stale panel output");
+elMap.runPanel.handlers.click();
+assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1).payload.texture)), { kind: "basketweave", block_wales: 3, block_courses: 3 });
+elMap.panelTexture.value = "stockinette";
 
 // Saved documents and their sealed evidence cross the browser boundary as original text.
 const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615,"name":"écharpe"}\r\n';
@@ -2812,6 +2837,7 @@ elMap.panelRib.value = "0";
 elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
+elMap.panelTexture.value = "stockinette";
 elMap.panelIncreases.value = "cast_on";
 await elMap.runPanel.handlers.click();
 const s2PanelReq = posted.at(-1);

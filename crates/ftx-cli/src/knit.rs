@@ -48,13 +48,14 @@ use ftx_pattern::dye::{
     YarnDyeingQualification,
 };
 use ftx_pattern::knit::{
-    AutoKnitConfig, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps,
+    AutoKnitConfig, BranchedPulloverSpec, CableGroup, CalibrationSwatchCaps, CarrierId,
     DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions, KnitSafetyContext,
     KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec,
-    RaglanPulloverSpec, SeamedPulloverSpec, WearerAgeClass, apply_cable_crossings,
-    compile_knit_doc, draft_autoknit_from_shell, draft_branched_raglan_pullover,
-    draft_connected_neckline_panel, draft_seamed_pullover, draft_seamless_raglan_tube,
-    draft_short_row_neckline_panel, format_knit_inspection_text, inspect_knit_doc,
+    RaglanPulloverSpec, SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass,
+    apply_cable_crossings, apply_stitch_texture, compile_knit_doc, draft_autoknit_from_shell,
+    draft_branched_raglan_pullover, draft_connected_neckline_panel, draft_seamed_pullover,
+    draft_seamless_raglan_tube, draft_short_row_neckline_panel, format_knit_inspection_text,
+    inspect_knit_doc,
 };
 use ftx_pattern::{
     material_catalog::{
@@ -82,6 +83,9 @@ pub(super) const BOOLEAN_OPTIONS: &[&str] = &[
     "strict-knitout",
     "allow-negative-ease",
     "connected-increases",
+    "trap-floats",
+    "no-tile-wales",
+    "no-tile-courses",
 ];
 
 fn parse_machine(id: &str) -> Result<MachineProfile, Refusal> {
@@ -208,12 +212,13 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         Some("shape") => cmd_knit_shape(args),
         Some("verify") => cmd_knit_verify(args),
         Some("inspect") => cmd_knit_inspect(args),
+        Some("texture") => cmd_knit_texture(args),
         Some("export") => cmd_knit_export(args),
         Some("shell") => crate::knit_shell::cmd_knit_shell(args),
         Some("poincloux") => cmd_knit_poincloux(args),
         Some("import-rve") => cmd_knit_import_rve(args),
         _ => Err(bad_input(
-            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|inspect|export|shell|poincloux|import-rve`",
+            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|inspect|texture|export|shell|poincloux|import-rve`",
         )),
     }
 }
@@ -1546,6 +1551,231 @@ fn cmd_knit_inspect(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let text = format_knit_inspection_text(&report);
     let result = serde_json::to_value(report)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    Ok((result, 0, text))
+}
+
+fn opt_opt_u32(args: &Args, key: &str) -> Result<Option<u32>, Refusal> {
+    args.options
+        .get(key)
+        .map(|s| {
+            s.parse::<u32>().map_err(|_| {
+                bad_input(format!(
+                    "invalid --{key} '{s}' (expected non-negative integer)"
+                ))
+            })
+        })
+        .transpose()
+}
+
+fn opt_opt_i32(args: &Args, key: &str) -> Result<Option<i32>, Refusal> {
+    args.options
+        .get(key)
+        .map(|s| {
+            s.parse::<i32>()
+                .map_err(|_| bad_input(format!("invalid --{key} '{s}' (expected signed integer)")))
+        })
+        .transpose()
+}
+
+fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    no_extra_positional(
+        args,
+        3,
+        "ftx knit texture PATTERN.knit.json --texture KIND [--machine ID] [--out NEW_FILE.json] [--start-course N] [--end-course N] [--start-wale N] [--end-wale N] [--selvedge N] [--secondary-carrier ID --secondary-yarn ID] [--motif R1/R2/... | --motif-file FILE] [--trap-floats] [--json]",
+    )?;
+    let kind = required(args, "texture")?;
+    let allowed: &[&str] = match kind {
+        "stockinette" | "garter" | "seed" | "double_moss" | "rib_1x1" | "rib_2x2"
+        | "waffle_tuck" | "linen_slip" => &[
+            "texture",
+            "machine",
+            "out",
+            "start-course",
+            "end-course",
+            "start-wale",
+            "end-wale",
+            "selvedge",
+        ],
+        "basketweave" => &[
+            "texture",
+            "machine",
+            "out",
+            "start-course",
+            "end-course",
+            "start-wale",
+            "end-wale",
+            "selvedge",
+            "block-wales",
+            "block-courses",
+        ],
+        "horizontal_stripes" => &[
+            "texture",
+            "machine",
+            "out",
+            "start-course",
+            "end-course",
+            "start-wale",
+            "end-wale",
+            "selvedge",
+            "secondary-carrier",
+            "secondary-yarn",
+            "primary-courses",
+            "secondary-courses",
+        ],
+        "stranded_fair_isle" => &[
+            "texture",
+            "machine",
+            "out",
+            "start-course",
+            "end-course",
+            "start-wale",
+            "end-wale",
+            "selvedge",
+            "secondary-carrier",
+            "secondary-yarn",
+            "motif",
+            "motif-file",
+            "max-float",
+            "trap-floats",
+            "no-tile-wales",
+            "no-tile-courses",
+        ],
+        other => {
+            return Err(bad_input(format!(
+                "unknown --texture '{other}' (expected stockinette, garter, seed, double_moss, rib_1x1, rib_2x2, basketweave, waffle_tuck, linen_slip, horizontal_stripes, or stranded_fair_isle)"
+            )));
+        }
+    };
+    known_options(args, "knit texture", allowed)?;
+    let doc: KnitDoc = serde_json::from_str(&read_utf8(
+        Path::new(&args.positional[2]),
+        "knit pattern document",
+    )?)
+    .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let machine_id = args
+        .options
+        .get("machine")
+        .map(String::as_str)
+        .unwrap_or("hand-knit");
+    let profile = parse_machine(machine_id)?;
+    let req_secondary = || -> Result<(CarrierId, String), Refusal> {
+        let cid = CarrierId::new(required(args, "secondary-carrier")?)?;
+        let yid = required(args, "secondary-yarn")?.to_string();
+        Ok((cid, yid))
+    };
+    let texture = match kind {
+        "stockinette" => StitchTexture::Stockinette,
+        "garter" => StitchTexture::Garter,
+        "seed" => StitchTexture::Seed,
+        "double_moss" => StitchTexture::DoubleMoss,
+        "rib_1x1" => StitchTexture::Rib1x1,
+        "rib_2x2" => StitchTexture::Rib2x2,
+        "basketweave" => StitchTexture::Basketweave {
+            block_wales: opt_u32(args, "block-wales", 3)?,
+            block_courses: opt_u32(args, "block-courses", 3)?,
+        },
+        "waffle_tuck" => StitchTexture::WaffleTuck,
+        "linen_slip" => StitchTexture::LinenSlip,
+        "horizontal_stripes" => {
+            let (secondary_carrier, secondary_yarn_id) = req_secondary()?;
+            StitchTexture::HorizontalStripes {
+                secondary_carrier,
+                secondary_yarn_id,
+                primary_courses: opt_u32(args, "primary-courses", 2)?,
+                secondary_courses: opt_u32(args, "secondary-courses", 2)?,
+            }
+        }
+        "stranded_fair_isle" => {
+            let (secondary_carrier, secondary_yarn_id) = req_secondary()?;
+            let motif_rows: Vec<String> =
+                match (args.options.get("motif"), args.options.get("motif-file")) {
+                    (Some(inline), None) => inline.split('/').map(|row| row.to_string()).collect(),
+                    (None, Some(path)) => {
+                        let raw = read_utf8(Path::new(path), "Fair Isle motif file")?;
+                        if raw.trim_start().starts_with('[') {
+                            serde_json::from_str(&raw).map_err(|e| {
+                                Refusal::new(
+                                    RefusalCode::InvalidDocument,
+                                    format!("motif JSON: {e}"),
+                                )
+                            })?
+                        } else {
+                            raw.lines()
+                                .filter(|line| !line.is_empty())
+                                .map(ToOwned::to_owned)
+                                .collect()
+                        }
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(bad_input("supply either --motif or --motif-file, not both"));
+                    }
+                    (None, None) => {
+                        return Err(bad_input(
+                            "stranded_fair_isle requires --motif R1/R2/... or --motif-file FILE",
+                        ));
+                    }
+                };
+            StitchTexture::StrandedFairIsle {
+                secondary_carrier,
+                secondary_yarn_id,
+                motif_rows,
+                tile_wales: !args.options.contains_key("no-tile-wales"),
+                tile_courses: !args.options.contains_key("no-tile-courses"),
+                max_float_stitches: opt_opt_u32(args, "max-float")?,
+                trap_long_floats: args.options.contains_key("trap-floats"),
+            }
+        }
+        other => {
+            return Err(bad_input(format!(
+                "unknown --texture '{other}' (expected stockinette, garter, seed, double_moss, rib_1x1, rib_2x2, basketweave, waffle_tuck, linen_slip, horizontal_stripes, or stranded_fair_isle)"
+            )));
+        }
+    };
+
+    let zone = TextureZone {
+        start_course: opt_opt_u32(args, "start-course")?,
+        end_course: opt_opt_u32(args, "end-course")?,
+        start_wale: opt_opt_i32(args, "start-wale")?,
+        end_wale: opt_opt_i32(args, "end-wale")?,
+        preserve_selvedge_wales: opt_u32(args, "selvedge", 1)?,
+    };
+
+    let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+    let pattern_sha256 = overlaid.doc.canonical_sha256()?;
+    let out_path = if let Some(raw_out) = args.options.get("out") {
+        if raw_out.trim().is_empty() {
+            return Err(bad_input("`ftx knit texture` --out must not be empty"));
+        }
+        let path = PathBuf::from(raw_out);
+        let bytes = serde_json::to_vec_pretty(&overlaid.doc)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+        workspace::write_new(&path, &bytes)?;
+        Some(path.display().to_string())
+    } else {
+        None
+    };
+
+    let result = json!({
+        "pattern_sha256": pattern_sha256,
+        "machine": profile.id,
+        "stitch_count": overlaid.doc.stitches.len(),
+        "out": out_path,
+        "texture_report": overlaid.report,
+        "hardware_execution_authorized": false,
+        "physical_knitting_validated": false,
+        "fit_claimed": false,
+    });
+    let text = format!(
+        "Applied texture '{}' for {}: {} stitches modified, {} structural stitches preserved, max float {:.1} mm{}",
+        overlaid.report.texture_name,
+        profile.id,
+        overlaid.report.modified_stitches,
+        overlaid.report.preserved_structural_stitches,
+        overlaid.report.max_float_mm,
+        out_path
+            .as_deref()
+            .map_or_else(String::new, |p| format!(" -> {p}"))
+    );
     Ok((result, 0, text))
 }
 
@@ -6693,5 +6923,126 @@ mod tests {
             !out_dir.exists(),
             "incompatible knit solver options must refuse before reserving --out"
         );
+    }
+
+    #[test]
+    fn knit_texture_cli_overlays_seed_and_trapped_fair_isle_and_verifies() {
+        let root = fresh_dir("knit-texture-cli");
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 24.0,
+            courses_per_100mm: 32.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(1.6),
+            relaxed_after_wash: true,
+        };
+        let spec = ParametricPanelSpec {
+            name: "cli_texture_panel".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            hem_width_mm: 100.0,
+            chest_width_mm: 100.0,
+            length_mm: 50.0,
+            armhole_depth_mm: 0.0,
+            armhole_inset_total_mm: 0.0,
+            neck_width_mm: 0.0,
+            neck_depth_mm: 0.0,
+            rib_hem_courses: 0,
+            cam_setting: 4.0,
+            yarn_id: "merino-cream".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let base = ftx_pattern::knit::draft_shaped_panel(&spec, &gauge, &profile).unwrap();
+        let base_path = root.join("base.knit.json");
+        std::fs::write(&base_path, serde_json::to_vec_pretty(&base).unwrap()).unwrap();
+
+        // 1) Seed stitch overlay writes new validated KnitDoc JSON
+        let seed_out = root.join("seed.knit.json");
+        let args = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "seed",
+                "--machine",
+                "hand-knit",
+                "--out",
+                seed_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (val, code, text) = cmd_knit(&args).unwrap();
+        assert_eq!(code, 0);
+        assert!(val["texture_report"]["modified_stitches"].as_u64().unwrap() > 0);
+        assert!(text.contains("seed"));
+        assert!(seed_out.exists());
+
+        // 2) Stranded Fair Isle with --trap-floats produces an infant-safe multi-carrier panel
+        let fi_out = root.join("fair_isle.knit.json");
+        let fi_args = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "2",
+                "--secondary-yarn",
+                "merino-navy",
+                "--motif",
+                "#.......#......./.#.......#......",
+                "--trap-floats",
+                "--out",
+                fi_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (fi_val, fi_code, _) = cmd_knit(&fi_args).unwrap();
+        assert_eq!(fi_code, 0);
+        assert!(
+            fi_val["texture_report"]["trapped_float_cells"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        // Verify the emitted Fair Isle pattern passes `ftx knit verify` for InfantUnder3!
+        let verify_args = parse(
+            &[
+                "knit",
+                "verify",
+                fi_out.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (v_val, v_code, _) = cmd_knit(&verify_args).unwrap();
+        assert_eq!(v_code, 0);
+        assert_eq!(v_val["verified"], true);
+
+        // 3) Options belonging to a different texture must refuse rather than be silently ignored
+        let mismatched = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "seed",
+                "--trap-floats",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = cmd_knit(&mismatched).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("trap-floats"));
     }
 }

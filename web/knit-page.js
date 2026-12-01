@@ -733,8 +733,11 @@ function renderPanel(res, panelContext) {
   const swatch = res.metadata?.qualification_sha256
     ? ` · swatch lot ${res.metadata.yarn_lot_id} · machine program verified for this qualification`
     : "";
+  const texture = res.texture_report?.texture_name
+    ? ` · texture ${res.texture_report.texture_name} (${res.texture_report.modified_stitches} stitches modified)`
+    : "";
   document.getElementById("panelSummary").textContent =
-    `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
+    `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${texture}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
   document.getElementById("panelPre").textContent =
     JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
   if (res.pattern_json.trim()) {
@@ -1756,11 +1759,19 @@ runPanelBtn.addEventListener("click", async () => {
         relaxed_after_wash: false,
       } };
     }
+    const textureKind = document.getElementById("panelTexture").value || "stockinette";
+    let texture = null;
+    if (textureKind !== "stockinette") {
+      texture = textureKind === "basketweave"
+        ? { kind: "basketweave", block_wales: 3, block_courses: 3 }
+        : { kind: textureKind };
+    }
     const payload = {
       machine,
       ...source,
       shoulder_short_row_pairs: shoulderPairs,
       ...(connectedIncreases ? { connected_increases: true } : {}),
+      ...(texture ? { texture } : {}),
       panel: {
         name: "workbench_panel",
         wearer_age_class: document.getElementById("panelAgeClass").value,
@@ -1858,7 +1869,7 @@ usePanelForDyeBtn.addEventListener("click", () => {
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
   "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
-  "panelQualification", "panelMaterialSha256"]) {
+  "panelTexture", "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
   control.addEventListener("input", invalidatePanel);
   control.addEventListener("change", invalidatePanel);
