@@ -11,6 +11,7 @@
 //! - `ftx dye verify` — physical dye-rig Capstan/dwell/Tg/accumulator/fastness verifier + `.csv`/`.gcode`/cert
 
 mod body_draft;
+mod outline;
 mod shape;
 
 use std::path::{Path, PathBuf};
@@ -205,6 +206,7 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         Some("swatch") => cmd_knit_swatch(args),
         Some("draft") => cmd_knit_draft(args),
         Some("measured") => body_draft::cmd_knit_measured(args),
+        Some("outline") => outline::cmd_knit_outline(args),
         Some("pullover") => cmd_knit_pullover(args),
         Some("shape") if args.positional.len() > 2 || args.options.contains_key("config") => {
             shape::cmd_knit_shape(args)
@@ -218,7 +220,7 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         Some("poincloux") => cmd_knit_poincloux(args),
         Some("import-rve") => cmd_knit_import_rve(args),
         _ => Err(bad_input(
-            "expected `ftx knit swatch|draft|measured|pullover|shape|verify|inspect|texture|export|shell|poincloux|import-rve`",
+            "expected `ftx knit swatch|draft|measured|pullover|outline|shape|verify|inspect|texture|export|shell|poincloux|import-rve`",
         )),
     }
 }

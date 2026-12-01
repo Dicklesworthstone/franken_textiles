@@ -290,3 +290,21 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 }
 @media(pointer:coarse){.ks-dot{r:9px}.ks-hit{r:24px}}
 @media(prefers-reduced-motion:reduce){.ks-machine::before,.ks-engine::before{animation:none!important}}
+
+/* 02 Outline studio: handles, stitch overlay, and the measured-panel disclosure. */
+.kn-outline-stage{min-width:0;margin:0;padding:clamp(12px,2vw,24px);background:#f1ebdf;border-radius:10px}
+.kn-outline-stage svg{display:block;width:100%;max-height:540px}
+.kn-outline-stage figcaption,.kn-outline-help{font-size:13px;line-height:1.5;color:#485357;margin:10px 0 0}
+.kn-outline-help{margin:12px 0}
+.kn-outline-stitches{fill:none;stroke:#4a7068;stroke-width:.95;stroke-linecap:round;stroke-linejoin:round}
+.kn-picked-outline{stroke:#282e35;stroke-width:1.4;stroke-dasharray:4 2;fill:none}
+.kn-worst-course{stroke:#a23b25;stroke-width:1.75}
+.kn-outline-handle{touch-action:none;cursor:grab}
+.kn-outline-handle:active{cursor:grabbing}
+.kn-visible-handle{fill:#fffdf8;stroke:#343c40;stroke-width:1.1}
+.kn-outline-handle[data-selected] .kn-visible-handle{fill:#a23b25;stroke:#fffdf8}
+.kn-outline-metrics{margin:14px 0 0;font-size:13px}
+.kn-outline-metrics div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #e4ddd0;gap:8px}
+.kn-outline-metrics dd{margin:0;font-variant-numeric:tabular-nums;font-weight:600}
+.kn-measured-panel{margin-top:20px}
+.kn-measured-panel summary{cursor:pointer;text-decoration:underline;text-underline-offset:3px;margin-bottom:14px}

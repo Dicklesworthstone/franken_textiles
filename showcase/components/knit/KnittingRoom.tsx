@@ -5,11 +5,12 @@ import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
 import { repo, workbench } from "../site/links";
-import KnitFabric, { CAM_COLOURS, drawFabric, fabricBox, innerWidth } from "./KnitFabric";
+import KnitFabric, { CAM_COLOURS, drawFabric, fabricBox, innerWidth, type FabricLook } from "./KnitFabric";
 import NeedleBed from "./NeedleBed";
+import OutlineStudio from "./OutlineStudio";
 import DyeYarn, { MotifSwatch } from "./DyeYarn";
-import { compactPiece, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
-import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, pulloverRequest, type DyeSettings, type PanelSettings, type PulloverSettings } from "./requests";
+import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, seamKind, seamViews, type DyeView, type KnitPiece, type Motif, type SeamView } from "./knitData";
+import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, dyeRequest, panelRequest, pulloverRequest, type AgeClass, type DyeSettings, type PanelSettings, type PulloverSettings } from "./requests";
 import { latest, onEngineState, readArchive, engineFailure, engineState, type EngineState } from "./engine";
 import ShapeStudio, { BoleroKnitted, type ShapeBake } from "./ShapeStudio";
 import "./knit.css";
@@ -60,6 +61,23 @@ function useInView<T extends Element>(threshold = 0): [React.RefObject<T | null>
     return () => io.disconnect();
   }, [seen]);
   return [ref, seen];
+}
+
+function usePinnedHeight(limit: number) {
+  const [h, setH] = useState(limit);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 960px)");
+    let width = 0;
+    const update = () => {
+      if (window.innerWidth === width) return;
+      width = window.innerWidth;
+      setH(mq.matches ? Math.max(170, Math.round(window.innerHeight * 0.3)) : limit);
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [limit]);
+  return h;
 }
 
 function useEngineState() {
@@ -139,7 +157,114 @@ function YarnPath({ data }: { data: PanelData }) {
   </div>;
 }
 
-// ---- 2. Draw a shape: ShapeStudio.tsx ------------------------------------------------------------------------
+// ---- 2. Shape studio, outline studio, and a measured panel ----------------------------------------------
+
+const SLIDERS: [keyof PanelSettings, string, number, number, number][] = [
+  ["hem", "Width at the hem", 140, 420, 5],
+  ["chest", "Width at the chest", 140, 460, 5],
+  ["length", "Length", 160, 460, 5],
+  ["armhole", "Armhole depth", 60, 170, 5],
+  ["neckWidth", "Neck opening (0 for a straight top)", 0, 170, 5],
+  ["neckDrop", "Neck drop", 0, 90, 5],
+  ["rib", "Rib rows at the hem", 0, 14, 1],
+  ["shortRows", "Short-row pairs per shoulder", 0, 3, 1],
+];
+
+const RESIDUALS: [string, string, (p: PanelSettings) => number][] = [
+  ["hem_width_residual_mm", "Width at the hem", p => p.hem],
+  ["chest_width_residual_mm", "Width at the chest", p => p.chest],
+  ["length_residual_mm", "Length", p => p.length],
+  ["neck_width_residual_mm", "Neck opening", p => p.neckWidth],
+  ["neck_depth_residual_mm", "Neck drop", p => p.neckDrop],
+];
+
+function PanelShaper({ data, engine }: { data: PanelData; engine: EngineState }) {
+  const [settings, setSettings] = useState<PanelSettings>(data.request);
+  const [shown, setShown] = useState<{ piece: KnitPiece; meta: Record<string, string>; settings: PanelSettings; ms: number | null; live: boolean }>(
+    { piece: data.piece, meta: data.metadata, settings: data.request, ms: null, live: false });
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [look, setLook] = useState<FabricLook>("shaping");
+  const ask = useMemo(() => latest(), []);
+  const drawingHeight = usePinnedHeight(560);
+
+  useEffect(() => {
+    // The opening settings are the baked panel's: nothing to run until the reader changes one.
+    if (settings === data.request) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      setBusy(true);
+      const reply = await ask("panel", panelRequest(settings));
+      // A newer request, or settings changed since this one was sent: its own answer will follow.
+      if (!reply || stale) return;
+      setBusy(false);
+      // An engine that never started is shown by the engine note, not as a refusal of this panel.
+      if (!reply.ok && reply.code === "engine_unavailable") return;
+      if (reply.ok) {
+        setRefusal(null);
+        setShown({ piece: compactPiece(reply.result.pattern_json), meta: reply.result.metadata, settings, ms: reply.ms, live: true });
+      } else setRefusal({ code: reply.code, message: reply.message });
+    }, 220);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [settings, ask, data.request]);
+
+  const set = (key: keyof PanelSettings, value: number | boolean | string) => setSettings(s => ({ ...s, [key]: value }));
+  const kinds = countKinds(shown.piece);
+  return <div className="kn-shaper">
+    <div className="kn-shaper-stage" data-busy={busy || undefined} data-refused={!!refusal || undefined}>
+      <div className="kn-look" role="group" aria-label="Colour the stitches by">
+        <button type="button" aria-pressed={look === "shaping"} onClick={() => setLook("shaping")}>Shaping</button>
+        <button type="button" aria-pressed={look === "yarn"} onClick={() => setLook("yarn")}>Yarn</button>
+      </div>
+      <KnitFabric piece={shown.piece} look={look} maxHeight={drawingHeight} label={`Drafted front panel, ${fmt(shown.piece.kind.length)} stitches`} />
+      {look === "shaping" && <ul className="kn-legend">
+        <li data-k="inc">Increase ({kinds.increase + kinds.split})</li>
+        <li data-k="dec">Decrease ({kinds.decrease})</li>
+        <li data-k="tuck">Short-row anchor ({kinds.tuck})</li>
+        <li data-k="edge">Cast on · bind off</li>
+      </ul>}
+    </div>
+    <div className="kn-panel">
+      <h3>Your panel</h3>
+      <label className="kn-select">Wearer
+        <select value={settings.age} onChange={e => set("age", e.target.value as AgeClass)}>
+          <option value="infant_under3">Under 3 years</option>
+          <option value="child3_to14">Child, 3 to 14</option>
+          <option value="adult">Adult</option>
+        </select>
+      </label>
+      {SLIDERS.map(([key, label, min, max, stepBy]) => {
+        const off = (key === "neckDrop" || key === "shortRows") && settings.neckWidth === 0;
+        const unit = key === "rib" || key === "shortRows" ? "" : " mm";
+        return <label className="kn-slider" key={key} data-off={off || undefined}>
+          <span>{label}<b>{settings[key] as number}{unit}</b></span>
+          <input type="range" min={min} max={max} step={stepBy} value={settings[key] as number} disabled={off}
+            aria-label={label} aria-valuetext={`${settings[key]}${unit}`} onChange={e => set(key, Number(e.target.value))} />
+        </label>;
+      })}
+      <label className="kn-check"><input type="checkbox" checked={settings.drawstring} onChange={e => set("drawstring", e.target.checked)} />
+        Add a hood or neck drawstring</label>
+      {refusal && <p className="kn-refused" role="alert"><b>The engine refuses this panel.</b> {refusal.message}
+        <small>{refusal.code} · the drawing is the last panel it accepted</small></p>}
+      <EngineNote state={engine} ms={shown.ms} live={shown.live} />
+      <table className="kn-residuals">
+        <caption>Asked for, and what whole stitches give</caption>
+        <thead><tr><th>Measurement</th><th>Asked</th><th>Knitted</th></tr></thead>
+        <tbody>{RESIDUALS.map(([key, label, asked]) => {
+          const r = Number(shown.meta[key]);
+          if (!Number.isFinite(r) || asked(shown.settings) === 0) return null;
+          const a = asked(shown.settings);
+          // Signed as shown: a residual of −0.04 mm reads "±0.0", not "−0.0".
+          const tenths = Math.round(r * 10);
+          return <tr key={key}><td>{label}</td><td>{fmt(a)} mm</td><td>{fmt(a + r, 1)} mm <small>{tenths > 0 ? "+" : tenths < 0 ? "−" : "±"}{fmt(Math.abs(tenths) / 10, 1)}</small></td></tr>;
+        })}</tbody>
+      </table>
+      <p className="kn-fine">{shown.meta.chest_stitch_count} stitches across the chest, {shown.meta.formed_course_count} courses.
+        At the preview gauge of 22 stitches and 30 rows per 100 mm; the real draft uses the stitch and row counts of
+        your own washed swatch.</p>
+    </div>
+  </div>;
+}
 
 // ---- 3. The program on the machine -----------------------------------------------------------------------
 
@@ -532,7 +657,7 @@ function Dye({ data, engine }: { data: DyeData; engine: EngineState }) {
 
 const CHAPTERS: [string, string][] = [
   ["kn-yarn", "The yarn’s path, stitch by stitch"],
-  ["kn-shape", "Draw a shape, and it is knitted"],
+  ["kn-shape", "Draw a shape, or knit an outline"],
   ["kn-machine", "The machine, run in software"],
   ["kn-swatch", "A swatch for every machine"],
   ["kn-pullover", "A whole pullover, seams checked"],
@@ -541,6 +666,7 @@ const CHAPTERS: [string, string][] = [
 ];
 
 export default function KnittingRoom() {
+  const [outlineChapter, outlineVisible] = useInView<HTMLElement>();
   const panel = useJson<PanelData>("panel");
   const shape = useJson<ShapeBake>("shape");
   const program = useJson<ProgramData>("program");
@@ -575,12 +701,13 @@ export default function KnittingRoom() {
           <Loaded<[PanelData]> data={[panel]} show={p => <YarnPath data={p} />} />
         </section>
 
-        <section className="kn-chapter" aria-labelledby="kn-shape">
-          <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Draw a shape, and the engine knits that shape</h2>
-            <p>Pick a garment piece, or a heart, and drag its corners and curves. The engine knits your line course by
-              course: where to cast on, where to knit two or three together, where to split for a neckline. Then it
-              measures, edge by edge, how far the knitting lands from your line, and runs the result on its model of
-              a knitting machine.</p></div>
+        <section className="kn-chapter" ref={outlineChapter} aria-labelledby="kn-shape">
+          <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Draw a shape, or knit an outline</h2>
+            <p>Pick a garment piece, or a heart, and drag its corners and curves. Or choose an outline and move its
+              edges. The engine knits that line course by course: where to cast on, where to knit two or three
+              together, where to split for a neckline. It measures how far whole stitches land from the drawing, at
+              the preview gauge of 22 stitches and 30 courses per 100 mm, and runs the result on its model of a
+              knitting machine.</p></div>
           <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} />} />
           {shape && shape !== "failed" && shape.bolero && <div className="ks-bolero-block">
             <h3>The bolero from the altering page, knitted piece by piece</h3>
@@ -590,6 +717,10 @@ export default function KnittingRoom() {
               pieces&rsquo; shapes, not a knitted garment&rsquo;s pattern.</p>
             <BoleroKnitted bolero={shape.bolero} />
           </div>}
+          <OutlineStudio active={outlineVisible} />
+          <details className="kn-measured-panel"><summary>Draft a panel from measurements</summary>
+            <Loaded<[PanelData]> data={[panel]} show={p => <PanelShaper data={p} engine={engine} />} />
+          </details>
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-machine">

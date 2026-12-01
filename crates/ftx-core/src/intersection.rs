@@ -127,7 +127,12 @@ fn on_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> bool {
     (0..2).all(|k| a[k].min(b[k]) <= p[k] && p[k] <= a[k].max(b[k]))
 }
 
-fn segments_meet(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+/// Whether two closed planar segments share any point, including collinear overlap.
+///
+/// # Panics
+/// On non-finite coordinates or overflow in the exact orientation predicate.
+#[must_use]
+pub fn segments_meet(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let (s0, s1) = (orient2d(a, b, c), orient2d(a, b, d));
     let (s2, s3) = (orient2d(c, d, a), orient2d(c, d, b));
     (opposite(s0, s1) && opposite(s2, s3))

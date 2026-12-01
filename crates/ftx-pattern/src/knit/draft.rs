@@ -410,14 +410,14 @@ pub fn draft_shaped_panel(
     gauge: &GaugeSpec,
     profile: &MachineProfile,
 ) -> Result<KnitDoc, Refusal> {
-    draft_shaped_panel_with_mode(spec, gauge, profile, false)
+    draft_panel_with_shaping(spec, gauge, profile, false)
 }
 
-fn draft_shaped_panel_with_mode(
+fn draft_panel_with_shaping(
     spec: &ParametricPanelSpec,
     gauge: &GaugeSpec,
     profile: &MachineProfile,
-    schedule_connected_increases: bool,
+    connected_increases: bool,
 ) -> Result<KnitDoc, Refusal> {
     gauge.validate()?;
     profile.validate()?;
@@ -642,10 +642,26 @@ fn draft_shaped_panel_with_mode(
         if c <= spec.rib_hem_courses {
             hem_wales / 2
         } else if c < armhole_start {
-            let span = (armhole_start - spec.rib_hem_courses).max(1) as f64;
-            let t = f64::from(c - spec.rib_hem_courses) / span;
-            let w = f64::from(hem_wales) + t * f64::from(chest_wales - hem_wales);
-            (w * 0.5).round().max(2.0) as i32
+            let span = armhole_start - spec.rib_hem_courses;
+            let elapsed = c - spec.rib_hem_courses;
+            let growth = (chest_wales - hem_wales) / 2;
+            let ideal = |row| {
+                let t = f64::from(row) / f64::from(span);
+                let w = f64::from(hem_wales) + t * f64::from(chest_wales - hem_wales);
+                (w * 0.5).round() as i32
+            };
+            if connected_increases && growth > 0 && growth as u32 <= span / 2 {
+                // Preserve the taper, delaying an early increase by at most one course
+                // so the first split source is a plain course above the cast-on/rib.
+                ideal(elapsed).min(hem_wales / 2 + (elapsed / 2) as i32)
+            } else if connected_increases && growth > 0 && growth as u32 <= span {
+                // A steep taper needs some cast-ons. Group pairs of shaping courses
+                // so the inside new wale can split and additional wales can cast on.
+                // The edge moves by at most one wale from the rounded linear taper.
+                ideal(elapsed - elapsed % 2)
+            } else {
+                ideal(elapsed)
+            }
         } else {
             let span = (last_body_course - armhole_start).max(1) as f64;
             let t = (f64::from(c - armhole_start) / span).min(1.0);
@@ -659,7 +675,7 @@ fn draft_shaped_panel_with_mode(
     // 2 courses apart, strictly after an established stockinette course). Otherwise reschedule
     // the widening steps onto admissible courses when capacity permits.
     let mut rescheduled_increase_courses: Option<Vec<u32>> = None;
-    if schedule_connected_increases && chest_wales > hem_wales {
+    if connected_increases && chest_wales > hem_wales {
         let first_admissible = spec.rib_hem_courses.saturating_add(2);
         let mut linear_admissible = true;
         let mut prev_inc_course: Option<u32> = None;
@@ -979,17 +995,22 @@ fn draft_shaped_panel_with_mode(
 ///
 /// An established edge loop is split in the preceding course: its new loop stays
 /// on the original wale and its retained parent moves to the new edge wale. The
-/// next course knits both separately. When the default linear widening schedule
-/// would place an increase before an established plain course or on consecutive
-/// courses, increases are rescheduled onto admissible courses (at most one per
-/// side every second course after an established stockinette course). If the
-/// widening rate exceeds that capacity, the drafter falls back cleanly to cast-on
-/// edge increases and records `increase_construction = "cast_on_fallback"` with
-/// the reason rather than refusing for scheduling alone.
+/// next course knits both separately. When the linear widening schedule would
+/// place an increase before an established plain course, on consecutive courses,
+/// or by more than one wale, and every increase still fits on admissible courses
+/// (at most one per side every second course after an established stockinette
+/// course), those increases are rescheduled and the document records
+/// `connected_increase_schedule = "rescheduled_admissible_courses"`. Growth that
+/// cannot use an established edge uses a cast-on, counted separately. A panel
+/// whose widening exceeds that capacity keeps the splits that have a parent and
+/// cast-ons the rest (`connected_splits_and_cast_ons`). When no edge can be
+/// split, the construction is `cast_on_increases` and `increase_fallback_reason`
+/// records why. A split needs an empty opposing hook during compilation.
 ///
 /// # Errors
 /// Propagates ordinary panel and hardware refusals (single-bed or manual-carriage
-/// Brother AYAB profiles refuse connected split increases).
+/// Brother AYAB profiles refuse connected split increases). The compiler checks
+/// the resulting graph against the actual machine constraints.
 pub fn draft_connected_panel(
     spec: &ParametricPanelSpec,
     gauge: &GaugeSpec,
@@ -1021,103 +1042,74 @@ pub fn draft_connected_neckline_panel(
             "connected panel increases require a second main bed with automated split/racking support (or hand-knit)",
         ));
     }
-    let mut doc = draft_short_row_neckline_panel_with_mode(
-        spec,
-        gauge,
-        profile,
-        shoulder_short_row_pairs,
-        true,
-    )?;
+    let panel = draft_panel_with_shaping(spec, gauge, profile, true)?;
+    let mut doc = shape_shoulders(panel, profile, shoulder_short_row_pairs)?;
     let locations: BTreeMap<_, _> = doc
         .stitches
         .iter()
         .enumerate()
         .map(|(index, node)| ((node.course, node.bed, node.wale), index))
         .collect();
-    let mut new_edges: Vec<_> = doc
+    let new_edges: Vec<_> = doc
         .stitches
         .iter()
         .enumerate()
         .filter(|(_, node)| node.course > 0 && node.kind == LoopKind::CastOn)
-        .map(|(index, node)| ((node.course, node.wale), index))
+        .map(|(index, _)| index)
         .collect();
-    new_edges.sort_unstable();
-    let new_edge_indices: BTreeSet<usize> = new_edges.iter().map(|&(_, idx)| idx).collect();
-    let mut planned_splits: Vec<(usize, usize, Bed, i32)> = Vec::with_capacity(new_edges.len());
-    let mut claimed_sources: BTreeSet<usize> = BTreeSet::new();
-    let mut fallback_detail: Option<String> = None;
-
-    for &(_, index) in &new_edges {
+    let mut splits = 0;
+    // Visit later courses first: a newly connected wale cannot itself be the
+    // established edge for another increase on the very next course.
+    for &index in new_edges.iter().rev() {
         let edge = &doc.stitches[index];
-        let course = edge.course;
         let bed = edge.bed;
         let wale = edge.wale;
-        let previous = [wale.checked_sub(1), wale.checked_add(1)]
-            .into_iter()
-            .flatten()
-            .filter_map(|neighbor| locations.get(&(course - 1, bed, neighbor)).copied())
-            .collect::<Vec<_>>();
-        if previous.len() != 1 {
-            fallback_detail = Some(format!(
-                "course {course}, wale {wale} does not have a unique adjacent edge loop in the preceding course"
-            ));
-            break;
-        }
-        let source_index = previous[0];
+        let source_course = edge.course - 1;
+        let inward = if wale < 0 { wale + 1 } else { wale - 1 };
+        let Some(&source_index) = locations.get(&(source_course, bed, inward)) else {
+            continue;
+        };
         let source = &doc.stitches[source_index];
-        if source.course <= spec.rib_hem_courses
+        if source_course <= spec.rib_hem_courses
             || !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
             || source.parents.len() != 1
-            || source.split_to.is_some()
-            || new_edge_indices.contains(&source_index)
-            || !claimed_sources.insert(source_index)
         {
-            fallback_detail = Some(format!(
-                "course {course}, wale {wale} exceeds connected-split scheduling capacity (at most one per side every second course after an established stockinette edge)"
-            ));
-            break;
+            continue;
         }
-        planned_splits.push((source_index, index, bed, wale));
+        splits += 1;
+        let retained = source.parents[0];
+        doc.stitches[source_index].kind = LoopKind::Increase;
+        doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
+        doc.stitches[index].kind = if bed == Bed::Front {
+            LoopKind::Knit
+        } else {
+            LoopKind::Purl
+        };
+        doc.stitches[index].parents = vec![retained];
     }
-
-    if let Some(detail) = fallback_detail {
+    let cast_ons = new_edges.len() - splits;
+    let construction = if cast_ons == 0 {
+        "connected_split_increases"
+    } else if splits == 0 {
+        "cast_on_increases"
+    } else {
+        "connected_splits_and_cast_ons"
+    };
+    doc.metadata
+        .insert("increase_construction".into(), construction.into());
+    doc.metadata
+        .insert("connected_split_count".into(), splits.to_string());
+    doc.metadata
+        .insert("cast_on_increase_count".into(), cast_ons.to_string());
+    // A total miss still explains itself. Mixed panels keep origin's three
+    // construction names and do not pretend every edge was abandoned.
+    if splits == 0 && !new_edges.is_empty() {
         doc.metadata.remove("connected_increase_schedule");
-        doc.metadata.insert(
-            "increase_construction".to_string(),
-            "cast_on_fallback".to_string(),
-        );
-        doc.metadata
-            .insert("connected_split_count".to_string(), "0".to_string());
-        doc.metadata.insert(
-            "cast_on_increase_count".to_string(),
-            new_edges.len().to_string(),
-        );
         doc.metadata.insert(
             "increase_fallback_reason".to_string(),
             format!(
-                "{detail}; fell back to {} cast-on edge increases",
-                new_edges.len()
+                "no established stockinette edge could be split; fell back to {cast_ons} cast-on edge increases"
             ),
-        );
-    } else {
-        for (source_index, index, bed, wale) in planned_splits {
-            let retained = doc.stitches[source_index].parents[0];
-            doc.stitches[source_index].kind = LoopKind::Increase;
-            doc.stitches[source_index].split_to = Some(super::ir::SplitDestination { bed, wale });
-            doc.stitches[index].kind = if bed == Bed::Front {
-                LoopKind::Knit
-            } else {
-                LoopKind::Purl
-            };
-            doc.stitches[index].parents = vec![retained];
-        }
-        doc.metadata.insert(
-            "increase_construction".to_string(),
-            "connected_split_increases".to_string(),
-        );
-        doc.metadata.insert(
-            "connected_split_count".to_string(),
-            new_edges.len().to_string(),
         );
     }
     doc.validate()?;
@@ -2466,23 +2458,15 @@ pub fn draft_short_row_neckline_panel(
     profile: &MachineProfile,
     shoulder_short_row_pairs: u32,
 ) -> Result<KnitDoc, Refusal> {
-    draft_short_row_neckline_panel_with_mode(
-        spec,
-        gauge,
-        profile,
-        shoulder_short_row_pairs,
-        false,
-    )
+    let panel = draft_shaped_panel(spec, gauge, profile)?;
+    shape_shoulders(panel, profile, shoulder_short_row_pairs)
 }
 
-fn draft_short_row_neckline_panel_with_mode(
-    spec: &ParametricPanelSpec,
-    gauge: &GaugeSpec,
+fn shape_shoulders(
+    original: KnitDoc,
     profile: &MachineProfile,
     shoulder_short_row_pairs: u32,
-    schedule_connected_increases: bool,
 ) -> Result<KnitDoc, Refusal> {
-    let original = draft_shaped_panel_with_mode(spec, gauge, profile, schedule_connected_increases)?;
     if shoulder_short_row_pairs == 0 {
         return Ok(original);
     }
