@@ -149,6 +149,30 @@ export const PRESETS: Preset[] = [
 ];
 
 export const presetOf = (id: string) => PRESETS.find(p => p.id === id)!;
+
+/** Ramer-Douglas-Peucker: the fewest points within `eps` mm of a hand-drawn stroke. */
+export function simplify(pts: Pt[], eps: number): Pt[] {
+  if (pts.length < 3) return pts.slice();
+  const [a, b] = [pts[0], pts[pts.length - 1]];
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+  let far = 0, at = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.abs((pts[i][0] - a[0]) * dy - (pts[i][1] - a[1]) * dx) / len;
+    if (d > far) { far = d; at = i; }
+  }
+  if (far <= eps) return [a, b];
+  return [...simplify(pts.slice(0, at + 1), eps).slice(0, -1), ...simplify(pts.slice(at), eps)];
+}
+
+/** A finished hand-drawn stroke as an outline: simplified, without the closing repeat, hem at y = 0. */
+export function strokeOutline(stroke: Pt[]): Pt[] | null {
+  if (stroke.length < 6) return null;
+  const s = simplify(stroke, 1.5);
+  if (s.length > 3 && Math.hypot(s[0][0] - s[s.length - 1][0], s[0][1] - s[s.length - 1][1]) < 1e-6) s.pop();
+  if (s.length < 3) return null;
+  const y0 = Math.min(...s.map(p => p[1]));
+  return s.map(([x, y]) => [Math.round(x * 10) / 10, Math.round((y - y0) * 10) / 10] as Pt);
+}
 export const startHandles = (p: Preset) => Object.fromEntries(p.handles.map(h => [h.key, h.at])) as Record<string, Pt>;
 
 /** A drafted sewing-pattern piece (spec 01, mm, y up) as the outline the knitting follows: its edges walked in

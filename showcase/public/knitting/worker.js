@@ -31,9 +31,9 @@ self.onmessage = async ({ data: msg }) => {
       const r = envelope(ftx.knit_outline_json(JSON.stringify(msg.payload)));
       result = { pattern_json: r.pattern_json, fidelity: r.fidelity, metadata: r.metadata, stitch_count: r.stitch_count };
     } else if (msg.type === "machine") {
-      // Only the VM report is needed; the archive (charts, PDFs, programs) stays in the worker.
+      // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
       const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));
-      result = { vm: r.vm_report };
+      result = { vm: r.vm_report, archive_base64: r.archive_base64 };
     } else {
       throw new Error(`unknown request ${msg.type}`);
     }
