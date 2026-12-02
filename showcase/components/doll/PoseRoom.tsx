@@ -205,7 +205,7 @@ export default function PoseRoom() {
               arms down, so the arms and the trunk move one after the other, never both away from rest at once.</li>
             <li><b>Each cloth is a measured specimen.</b> Changing the cloth sews the jacket on again with that
               specimen&rsquo;s weight per square metre and bending stiffness; the pattern, the form and the solver
-              are the same. With the arms at rest that sew was run beforehand by this same solver on the same
+              are the same. With the arms down and the trunk straight that sew was run beforehand by this same solver on the same
               inputs, and the page picks the session up where it ended (it checks the solver&rsquo;s fingerprint and
               every input first, and sews here if anything differs); in any other pose it is sewn in this tab. Silk at 58 g/m² bends about seventy times more easily than the leather at 815 g/m², and
               the jacket shows it: the silk falls in and folds finely, the leather stands off the form in a few
