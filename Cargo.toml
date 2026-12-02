@@ -98,3 +98,15 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Size where speed does not matter: Cloudflare serves no asset over 25 MiB, and the staged serial engine reached
+# 26,269,470 bytes at a7e5df6b. Export, trace and measure run once per click, off the drape's inner loop (the solver,
+# body and pattern crates, whose material laws the cloth model calls, stay at 3). "s" here took the cargo artifact
+# from 27,563,014 to 26,207,324 bytes; `lto = "fat"` saved nothing (27,563,572). Results are unchanged: no level
+# reorders or contracts floating-point arithmetic.
+[profile.wasm-release.package.ftx-export]
+opt-level = "s"
+[profile.wasm-release.package.ftx-trace]
+opt-level = "s"
+[profile.wasm-release.package.ftx-measure]
+opt-level = "s"
