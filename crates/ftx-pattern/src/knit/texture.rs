@@ -18,7 +18,7 @@ use super::profile::MachineProfile;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextureZone {
-    /// Inclusive first source course (`None` = first non-CastOn course, typically course 1).
+    /// Inclusive first source course (`None` = first non-CastOn course, or the course after a divided hem joins).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_course: Option<u32>,
     /// Inclusive last source course (`None` = last non-BindOff course).
@@ -215,7 +215,8 @@ fn infeasible(msg: impl Into<String>) -> Refusal {
 ///
 /// # Errors
 /// Invalid document, invalid zone/motif parameters, circular/tubular source documents, missing
-/// back bed for purl/rib textures, or unavailable/duplicate secondary yarn carriers.
+/// back bed for purl/rib textures, unavailable/duplicate secondary yarn carriers, or a texture
+/// that overlaps a divided-hem join or requires explicit passes for that construction.
 pub fn apply_stitch_texture(
     doc: &KnitDoc,
     texture: &StitchTexture,
@@ -224,6 +225,30 @@ pub fn apply_stitch_texture(
 ) -> Result<TextureOverlayResult, Refusal> {
     doc.validate()?;
     profile.validate()?;
+    let hem_join = super::compile::divided_hem_join_course(doc)?;
+    if hem_join.is_some() && matches!(texture, StitchTexture::StrandedFairIsle { .. }) {
+        return Err(infeasible(
+            "stranded_fair_isle requires explicit carrier passes, which divided-hem joining does not yet support",
+        )
+        .repair("use a single-pass body texture or horizontal_stripes strictly after hem_join_course"));
+    }
+    if let (
+        Some(join),
+        StitchTexture::HorizontalStripes {
+            secondary_carrier, ..
+        },
+    ) = (hem_join, texture)
+        && doc
+            .stitches
+            .iter()
+            .any(|st| st.course <= join && st.carrier_ids.contains(secondary_carrier))
+    {
+        return Err(infeasible(format!(
+            "horizontal_stripes after a divided-hem join requires a fresh secondary carrier; '{}' belongs to the lower hems",
+            secondary_carrier.as_str()
+        ))
+        .repair("choose a carrier unused by either lower hem so the retired hem carrier stays retired"));
+    }
 
     if let StitchTexture::Basketweave {
         block_wales,
@@ -284,7 +309,8 @@ pub fn apply_stitch_texture(
     let first_course = *by_course_indices.first_key_value().expect("nonempty").0;
     let last_course = *by_course_indices.last_key_value().expect("nonempty").0;
 
-    // Default zone skips initial CastOn and terminal BindOff courses automatically.
+    // Keep the two independently carried hems and their joining course unchanged.
+    // Default zones also skip initial CastOn and terminal BindOff courses.
     let default_start = by_course_indices
         .iter()
         .find(|(_, idxs)| {
@@ -292,6 +318,14 @@ pub fn apply_stitch_texture(
                 .any(|&i| doc.stitches[i].kind != LoopKind::CastOn)
         })
         .map_or(first_course, |(&c, _)| c);
+    let default_start = if let Some(join) = hem_join {
+        default_start.max(
+            join.checked_add(1)
+                .ok_or_else(|| invalid("hem_join_course leaves no course for a body texture"))?,
+        )
+    } else {
+        default_start
+    };
     let default_end = by_course_indices
         .iter()
         .rev()
@@ -303,6 +337,14 @@ pub fn apply_stitch_texture(
 
     let z_start = zone.start_course.unwrap_or(default_start);
     let z_end = zone.end_course.unwrap_or(default_end);
+    if let Some(join) = hem_join
+        && z_start <= join
+    {
+        return Err(infeasible(format!(
+            "texture zone start_course ({z_start}) overlaps the divided hems or their join at course {join}"
+        ))
+        .repair("start the texture strictly after hem_join_course to preserve both hem carriers and the join"));
+    }
     if z_start > z_end {
         return Err(invalid(format!(
             "texture zone start_course ({z_start}) exceeds end_course ({z_end})"
@@ -347,6 +389,13 @@ pub fn apply_stitch_texture(
     let mut max_float_mm = 0.0_f64;
     let mut float_warnings = Vec::new();
     let mut notes = Vec::new();
+    if let Some(join) = hem_join
+        && zone.start_course.is_none()
+    {
+        notes.push(format!(
+            "Default texture zone starts at course {z_start}, preserving both lower hems and their join at course {join}."
+        ));
+    }
     let effective_pitch_mm = profile
         .needle_pitch_mm
         .max(doc.gauge.blocked_wale_pitch_mm());
@@ -1577,6 +1626,7 @@ mod tests {
     use crate::knit::compile::compile_knit_doc;
     use crate::knit::draft::{ParametricPanelSpec, draft_shaped_panel};
     use crate::knit::ir::GaugeSpec;
+    use crate::knit::outline::{OutlinePanelSpec, draft_outline_panel};
     use crate::knit::profile::WearerAgeClass;
 
     fn base_flat_panel(age: WearerAgeClass, profile: &MachineProfile) -> KnitDoc {
@@ -1605,6 +1655,147 @@ mod tests {
             has_hood_or_neck_drawstring: false,
         };
         draft_shaped_panel(&spec, &gauge, profile).unwrap()
+    }
+
+    fn divided_hem_panel(profile: &MachineProfile, crotch_height_mm: f64) -> KnitDoc {
+        let gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: None,
+            relaxed_after_wash: true,
+        };
+        let spec = OutlinePanelSpec {
+            name: "synthetic-divided-hem-texture".to_string(),
+            wearer_age_class: WearerAgeClass::InfantUnder3,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [40.0, crotch_height_mm],
+                [60.0, crotch_height_mm],
+                [60.0, 0.0],
+                [100.0, 0.0],
+                [100.0, 160.0],
+                [0.0, 160.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-main".to_string(),
+            carrier_id: profile.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        draft_outline_panel(&spec, &gauge, profile).unwrap().doc
+    }
+
+    #[test]
+    fn body_textures_preserve_both_hems_and_compile_after_either_join_parity() {
+        let profile = MachineProfile::hand_knit(4.0);
+        for crotch_height in [80.0, 90.0] {
+            let base = divided_hem_panel(&profile, crotch_height);
+            let join: u32 = base.metadata["hem_join_course"].parse().unwrap();
+            let prefix: Vec<_> = base
+                .stitches
+                .iter()
+                .filter(|st| st.course <= join)
+                .collect();
+            for texture in [
+                StitchTexture::Seed,
+                StitchTexture::WaffleTuck,
+                StitchTexture::LinenSlip,
+                StitchTexture::HorizontalStripes {
+                    secondary_carrier: CarrierId("6".to_string()),
+                    secondary_yarn_id: "synthetic-contrast".to_string(),
+                    primary_courses: 2,
+                    secondary_courses: 2,
+                },
+            ] {
+                let textured =
+                    apply_stitch_texture(&base, &texture, &TextureZone::default(), &profile)
+                        .unwrap_or_else(|err| panic!("join {join}, {}: {err}", texture.name()));
+                assert!(textured.report.modified_stitches > 0, "{}", texture.name());
+                assert!(textured.doc.passes.is_empty());
+                assert_eq!(
+                    textured
+                        .doc
+                        .stitches
+                        .iter()
+                        .filter(|st| st.course <= join)
+                        .collect::<Vec<_>>(),
+                    prefix,
+                    "{} must preserve both hems and their join",
+                    texture.name()
+                );
+                assert!(
+                    textured
+                        .report
+                        .notes
+                        .iter()
+                        .any(|note| note.contains("preserving both lower hems"))
+                );
+                let compiled = compile_knit_doc(&textured.doc, &profile, None, None, None)
+                    .unwrap_or_else(|err| panic!("join {join}, compile {}: {err}", texture.name()));
+                assert!(compiled.vm_report.max_float_mm <= profile.child_float_cap_mm);
+                compiled.cert.verify_integrity().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn divided_hem_textures_refuse_join_mutation_retired_carriers_and_explicit_passes() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let base = divided_hem_panel(&profile, 80.0);
+        let join: u32 = base.metadata["hem_join_course"].parse().unwrap();
+        let overlaps_join = TextureZone {
+            start_course: Some(join),
+            ..TextureZone::default()
+        };
+        let refusal = apply_stitch_texture(&base, &StitchTexture::Seed, &overlaps_join, &profile)
+            .unwrap_err();
+        assert!(
+            refusal
+                .message
+                .contains("overlaps the divided hems or their join")
+        );
+
+        for key in ["hem_left_carrier", "hem_right_carrier"] {
+            let texture = StitchTexture::HorizontalStripes {
+                secondary_carrier: CarrierId(base.metadata[key].clone()),
+                secondary_yarn_id: "synthetic-main".to_string(),
+                primary_courses: 2,
+                secondary_courses: 2,
+            };
+            let refusal = apply_stitch_texture(&base, &texture, &TextureZone::default(), &profile)
+                .unwrap_err();
+            assert!(refusal.message.contains("fresh secondary carrier"));
+        }
+
+        let fair_isle = StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("6".to_string()),
+            secondary_yarn_id: "synthetic-contrast".to_string(),
+            motif_rows: vec![".#".to_string(), "#.".to_string()],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: true,
+        };
+        let body = TextureZone {
+            start_course: Some(join + 1),
+            ..TextureZone::default()
+        };
+        let refusal = apply_stitch_texture(&base, &fair_isle, &body, &profile).unwrap_err();
+        assert!(refusal.message.contains("explicit carrier passes"));
+
+        let mut incomplete = base;
+        incomplete.metadata.remove("hem_right_carrier");
+        let refusal =
+            apply_stitch_texture(&incomplete, &StitchTexture::Seed, &body, &profile).unwrap_err();
+        assert!(
+            refusal
+                .message
+                .contains("both hem carriers must be declared together")
+        );
     }
 
     #[test]

@@ -671,6 +671,146 @@ struct ShoulderBranch {
     last_wale: Option<i32>,
 }
 
+/// Two separately carried lower stretches, followed by one front-bed joining course.
+/// Every prefix loop is accounted for in the next source course; the empty gap has no held loops.
+struct DividedHemSchedule {
+    join: u32,
+    carriers: [CarrierId; 2],
+    joining: CarrierId,
+}
+
+impl DividedHemSchedule {
+    fn read(doc: &KnitDoc) -> Result<Option<Self>, Refusal> {
+        let keys = ["hem_join_course", "hem_left_carrier", "hem_right_carrier"];
+        if !keys.iter().any(|key| doc.metadata.contains_key(*key)) {
+            return Ok(None);
+        }
+        let invalid = |detail: &str| {
+            Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!("divided hem: {detail}"),
+            )
+            .repair("supply two independently carried front-bed stretches from course 0, then one complete joining course consuming every preceding loop")
+        };
+        if keys.iter().any(|key| !doc.metadata.contains_key(*key)) {
+            return Err(invalid("join course and both hem carriers must be declared together"));
+        }
+        let join = doc.metadata["hem_join_course"]
+            .parse::<u32>()
+            .ok()
+            .filter(|course| *course > 0)
+            .ok_or_else(|| invalid("join course must be a positive source course"))?;
+        let carriers = [
+            CarrierId::new(doc.metadata["hem_left_carrier"].clone())?,
+            CarrierId::new(doc.metadata["hem_right_carrier"].clone())?,
+        ];
+        if carriers[0] == carriers[1] {
+            return Err(invalid("the lower stretches require different carriers"));
+        }
+        if !doc.passes.is_empty()
+            || !doc.short_row_turns.is_empty()
+            || !doc.cable_groups.is_empty()
+            || doc.metadata.contains_key("shoulder_start_course")
+            || doc.metadata.contains_key("upper_branch_carriers")
+        {
+            return Err(invalid("explicit passes, short rows, cables and a later upper split are not supported in the two-to-one hem construction"));
+        }
+        let source: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
+        if source.len() != doc.stitches.len() {
+            return Err(invalid("stitch identities must be unique"));
+        }
+        let mut courses: BTreeMap<u32, Vec<&StitchNode>> = BTreeMap::new();
+        for node in &doc.stitches {
+            courses.entry(node.course).or_default().push(node);
+        }
+        if courses.range(..=join).count() as u64 != u64::from(join) + 1 {
+            return Err(invalid("every source course from cast-on through the join must be present"));
+        }
+        // Ordinary flat courses run Plus on even courses. Keep the primary carrier at the outside
+        // edge that this direction needs: left for an even join, right for an odd join.
+        let joining = carriers[usize::from(!join.is_multiple_of(2))].clone();
+        let other = &carriers[usize::from(join.is_multiple_of(2))];
+        for (_, nodes) in courses.range((std::ops::Bound::Excluded(join), std::ops::Bound::Unbounded)) {
+            if nodes.iter().any(|node| node.carrier_ids.contains(other)) {
+                return Err(invalid("the second hem carrier must retire before the join and cannot be reused above it"));
+            }
+            let mut wales: Vec<_> = nodes.iter().map(|node| node.wale).collect();
+            wales.sort_unstable();
+            if wales.windows(2).any(|pair| i64::from(pair[1]) - i64::from(pair[0]) != 1) {
+                return Err(invalid("every course above the join must remain one contiguous flat stretch; later splits are unsupported"));
+            }
+        }
+        let mut previous_ids = BTreeSet::new();
+        let mut previous_wales = BTreeSet::new();
+        for (&course, nodes) in courses.range(..=join) {
+            let mut sections: [Vec<&StitchNode>; 2] = [Vec::new(), Vec::new()];
+            let mut consumed = BTreeSet::new();
+            for &node in nodes {
+                if node.bed != Bed::Front
+                    || node.split_to.is_some()
+                    || !matches!(node.kind, LoopKind::CastOn | LoopKind::Knit | LoopKind::Decrease)
+                    || node.carrier_ids.len() != 1
+                {
+                    return Err(invalid("lower stretches and the join require front-bed cast-on, knit or decrease stitches with one carrier"));
+                }
+                let Some(branch) = carriers.iter().position(|carrier| node.carrier_ids[0] == *carrier) else {
+                    return Err(invalid("every lower stitch must use its declared hem carrier"));
+                };
+                if course == join && node.carrier_ids[0] != joining {
+                    return Err(invalid("the joining course must use the carrier at its outside starting edge"));
+                }
+                if (node.kind == LoopKind::CastOn) != node.parents.is_empty()
+                    || (course == 0 && node.kind != LoopKind::CastOn)
+                    || (node.kind == LoopKind::CastOn && previous_wales.contains(&node.wale))
+                {
+                    return Err(invalid("cast-ons must begin on empty needles; every other lower stitch needs its live parents"));
+                }
+                for parent in &node.parents {
+                    let Some(old) = source.get(&parent.stitch_id) else {
+                        return Err(invalid("a lower stitch names a nonexistent parent loop"));
+                    };
+                    if old.course.checked_add(1) != Some(course)
+                        || !consumed.insert(parent.stitch_id)
+                        || (course < join && old.carrier_ids != node.carrier_ids)
+                    {
+                        return Err(invalid("each preceding loop must be consumed exactly once, within its own carrier stretch before the join"));
+                    }
+                }
+                sections[branch].push(node);
+            }
+            if consumed != previous_ids {
+                return Err(invalid("a lower course strands or invents a preceding loop"));
+            }
+            for section in &mut sections {
+                section.sort_by_key(|node| node.wale);
+                if section.windows(2).any(|pair| i64::from(pair[1].wale) - i64::from(pair[0].wale) != 1) {
+                    return Err(invalid("each carrier must work one contiguous stretch of needles"));
+                }
+            }
+            if course < join {
+                let (Some(left), Some(right)) = (sections[0].last(), sections[1].first()) else {
+                    return Err(invalid("both lower stretches must remain present until the join"));
+                };
+                if i64::from(left.wale) + 1 >= i64::from(right.wale) {
+                    return Err(invalid("the left and right stretches must remain separate and ordered before the join"));
+                }
+            }
+            previous_ids = nodes.iter().map(|node| node.id).collect();
+            previous_wales = nodes.iter().map(|node| node.wale).collect();
+        }
+        Ok(Some(Self { join, carriers, joining }))
+    }
+
+    fn initial_direction(&self, carrier: &CarrierId) -> CourseDir {
+        if *carrier == self.joining { CourseDir::Plus } else { CourseDir::Minus }
+    }
+}
+
+/// Texture application must preserve the checked lower stretches and their joining course.
+pub(super) fn divided_hem_join_course(doc: &KnitDoc) -> Result<Option<u32>, Refusal> {
+    Ok(DividedHemSchedule::read(doc)?.map(|schedule| schedule.join))
+}
+
 impl ShoulderBranch {
     fn contains(&self, wale: i32) -> bool {
         self.first_wale.is_none_or(|first| wale >= first)
@@ -1245,6 +1385,7 @@ pub fn compile_knit_doc(
         .last_key_value()
         .expect("validated nonempty document")
         .0;
+    let divided_hem = DividedHemSchedule::read(doc)?;
     let shoulders = ShoulderSchedule::read(doc)?;
     if let Some(schedule) = &shoulders
         && !schedule.finish_held_at_split
@@ -1317,7 +1458,18 @@ pub fn compile_knit_doc(
         let shoulder = shoulders
             .as_ref()
             .filter(|schedule| course_idx >= schedule.start);
+        let hem_prefix = divided_hem
+            .as_ref()
+            .filter(|schedule| course_idx < schedule.join);
         let mut directions = BTreeMap::new();
+        if let Some(schedule) = divided_hem.as_ref().filter(|schedule| course_idx == schedule.join)
+            && next_carrier_direction.get(&schedule.joining) != Some(&flat_dir)
+        {
+            return Err(topology_refusal(
+                nodes[0],
+                "the joining hem carrier must begin at its existing outside edge",
+            ));
+        }
         if let Some(schedule) = shoulder
             && course_idx == schedule.start
         {
@@ -1364,6 +1516,35 @@ pub fn compile_knit_doc(
             for &(direction, node) in schedule {
                 directions.insert(node.id, direction);
                 sorted.push(node);
+            }
+        } else if let Some(schedule) = hem_prefix {
+            let mut sections = Vec::with_capacity(2);
+            for carrier in &schedule.carriers {
+                let dir = next_carrier_direction
+                    .get(carrier)
+                    .copied()
+                    .unwrap_or_else(|| schedule.initial_direction(carrier));
+                let mut section: Vec<_> = nodes
+                    .iter()
+                    .copied()
+                    .filter(|node| node.carrier_ids.as_slice() == std::slice::from_ref(carrier))
+                    .collect();
+                section.sort_by_key(|node| node.wale);
+                if dir == CourseDir::Minus {
+                    section.reverse();
+                }
+                sections.push((dir, section));
+            }
+            sorted.clear();
+            let mut previous = last_pass_dir;
+            while !sections.is_empty() {
+                let next = sections.iter().position(|(dir, _)| previous != Some(*dir)).unwrap_or(0);
+                let (dir, section) = sections.remove(next);
+                for node in section {
+                    directions.insert(node.id, dir);
+                    sorted.push(node);
+                }
+                previous = Some(dir);
             }
         } else if let Some(schedule) = shoulder {
             if circular {
@@ -1668,6 +1849,13 @@ pub fn compile_knit_doc(
                     .iter()
                     .filter_map(|(&address, stack)| {
                         if address.bed != needle.bed {
+                            return None;
+                        }
+                        if hem_prefix.is_some()
+                            && !stack.iter().any(|id| source_nodes[id].carrier_ids == node.carrier_ids)
+                        {
+                            // The checked lower stretches are independent until the joining course.
+                            // A complete pass on one is not a short-row turn inside the other.
                             return None;
                         }
                         if let Some(schedule) = shoulder {
@@ -3996,6 +4184,205 @@ mod tests {
         );
         compiler.cross(back, from).unwrap();
         assert!(compiler.bridge_racks.is_empty());
+    }
+
+    fn divided_hem_doc(join: u32) -> KnitDoc {
+        let left = if join.is_multiple_of(2) { "1" } else { "2" };
+        let right = if join.is_multiple_of(2) { "2" } else { "1" };
+        let mut stitches = Vec::new();
+        let mut live = BTreeMap::new();
+        let mut next_id = 0;
+        for course in 0..=join {
+            let mut wales = if course < join {
+                vec![0, 1, 4, 5]
+            } else {
+                (0..6).collect()
+            };
+            if course == join && !course.is_multiple_of(2) {
+                wales.reverse();
+            }
+            let mut next_live = BTreeMap::new();
+            for wale in wales {
+                let parents: Vec<_> = live.get(&wale).copied().into_iter().collect();
+                let kind = if parents.is_empty() { LoopKind::CastOn } else { LoopKind::Knit };
+                let mut node = topology_node(next_id, course, wale, Bed::Front, kind, &parents);
+                node.carrier_ids = vec![CarrierId(if course == join { "1" } else if wale < 2 { left } else { right }.to_string())];
+                stitches.push(node);
+                next_live.insert(wale, next_id);
+                next_id += 1;
+            }
+            live = next_live;
+        }
+        let mut wales: Vec<_> = (0..6).collect();
+        if !(join + 1).is_multiple_of(2) {
+            wales.reverse();
+        }
+        let mut preceding = None;
+        for wale in wales {
+            let mut parents = vec![live[&wale]];
+            parents.extend(preceding);
+            stitches.push(topology_node(next_id, join + 1, wale, Bed::Front, LoopKind::BindOff, &parents));
+            preceding = Some(next_id);
+            next_id += 1;
+        }
+        let mut doc = topology_doc(stitches);
+        doc.wearer_age_class = WearerAgeClass::InfantUnder3;
+        doc.metadata.insert("hem_join_course".to_string(), join.to_string());
+        doc.metadata.insert("hem_left_carrier".to_string(), left.to_string());
+        doc.metadata.insert("hem_right_carrier".to_string(), right.to_string());
+        doc
+    }
+
+    #[test]
+    fn divided_hems_join_from_either_outside_edge_and_preserve_exact_loops() {
+        // Hand-authored lowering orders exercise both carrier directions independently of the compiler.
+        let cases: [(u32, &[u32]); 3] = [
+            (1, &[1, 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+            (2, &[0, 1, 3, 2, 6, 7, 5, 4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]),
+            (3, &[1, 0, 2, 3, 7, 6, 4, 5, 9, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]),
+        ];
+        for (join, order) in cases {
+            for inserting_hooks in [false, true] {
+                let mut profile = MachineProfile::hand_knit(4.0);
+                // Synthetic lifecycle capability, not a physically qualified machine.
+                profile.has_yarn_inserting_hooks = inserting_hooks;
+                let mut doc = divided_hem_doc(join);
+                assert_eq!(divided_hem_join_course(&doc).unwrap(), Some(join));
+                let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+                assert!(replay_parentage(&doc, &bundle.program, order).is_empty());
+                assert_eq!(bundle.vm_report.max_float_mm, 0.0);
+                assert!(!bundle.cert.hardware_execution_authorized);
+                let mut formed = 0;
+                let mut retired_at = None;
+                for op in &bundle.program.ops {
+                    match op {
+                        KnitoutOp::Knit { .. } | KnitoutOp::Tuck { .. } => formed += 1,
+                        KnitoutOp::Out { carriers } | KnitoutOp::OutHook { carriers }
+                            if carriers[0].as_str() == "2" => retired_at = Some(formed),
+                        _ => {}
+                    }
+                }
+                assert_eq!(retired_at, Some(join * 4), "retire the second yarn before joining its loops");
+                doc.stitches.reverse();
+                assert_eq!(bundle.program, compile_knit_doc(&doc, &profile, None, None, None).unwrap().program);
+            }
+        }
+    }
+
+    #[test]
+    fn divided_hem_decreases_consume_all_parents_before_and_during_join() {
+        use Bed::Front as F;
+        use LoopKind::{BindOff, CastOn, Decrease, Knit};
+        let mut nodes = vec![
+            topology_node(0, 0, 0, F, CastOn, &[]),
+            topology_node(1, 0, 1, F, CastOn, &[]),
+            topology_node(2, 0, 2, F, CastOn, &[]),
+            topology_node(3, 0, 6, F, CastOn, &[]),
+            topology_node(4, 0, 7, F, CastOn, &[]),
+            topology_node(5, 0, 8, F, CastOn, &[]),
+            topology_node(6, 1, 1, F, Decrease, &[1, 0]),
+            topology_node(7, 1, 2, F, Knit, &[2]),
+            topology_node(8, 1, 6, F, Knit, &[3]),
+            topology_node(9, 1, 7, F, Decrease, &[4, 5]),
+            topology_node(10, 2, 2, F, Decrease, &[7, 6]),
+            topology_node(11, 2, 3, F, CastOn, &[]),
+            topology_node(12, 2, 4, F, CastOn, &[]),
+            topology_node(13, 2, 5, F, CastOn, &[]),
+            topology_node(14, 2, 6, F, Decrease, &[8, 9]),
+            topology_node(15, 3, 6, F, BindOff, &[14]),
+            topology_node(16, 3, 5, F, BindOff, &[13, 15]),
+            topology_node(17, 3, 4, F, BindOff, &[12, 16]),
+            topology_node(18, 3, 3, F, BindOff, &[11, 17]),
+            topology_node(19, 3, 2, F, BindOff, &[10, 18]),
+        ];
+        for node in nodes.iter_mut().filter(|node| [3, 4, 5, 8, 9].contains(&node.id)) {
+            node.carrier_ids = vec![CarrierId("2".to_string())];
+        }
+        let mut doc = divided_hem_doc(2);
+        doc.stitches = nodes;
+        let profile = MachineProfile::hand_knit(4.0);
+        let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+        assert!(replay_parentage(&doc, &bundle.program, &[0, 1, 2, 5, 4, 3, 8, 9, 7, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]).is_empty());
+        assert_eq!(bundle.vm_report.max_float_mm, 0.0);
+    }
+
+    #[test]
+    fn divided_hems_compile_for_qualified_kniterate_without_authorizing_hardware() {
+        let profile = MachineProfile::kniterate_7e();
+        let qualification = topology_qualification(&profile);
+        for join in [2, 3] {
+            let mut doc = divided_hem_doc(join);
+            doc.gauge.needle_pitch_mm = profile.needle_pitch_mm;
+            for node in &mut doc.stitches {
+                node.cam_stitch_setting.machine_family = profile.id.clone();
+            }
+            let bundle = compile_knit_doc(
+                &doc,
+                &profile,
+                Some(&qualification),
+                Some("synthetic-topology-material"),
+                None,
+            ).unwrap();
+            assert_eq!(bundle.vm_report.max_float_mm, 0.0);
+            assert_eq!(crate::knit::parse_knitout(&bundle.program.to_knitout_text().unwrap()).unwrap(), bundle.program);
+            assert!(!bundle.cert.hardware_execution_authorized);
+            assert!(!bundle.cert.physical_knitting_validated);
+            bundle.cert.verify_integrity().unwrap();
+        }
+    }
+
+    #[test]
+    fn divided_hem_schedule_refuses_forged_loops_regions_and_carrier_reuse() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let assert_refused = |doc: KnitDoc| {
+            let err = compile_knit_doc(&doc, &profile, None, None, None).unwrap_err();
+            assert!(err.message.contains("divided hem"), "{err}");
+        };
+        for value in ["0", "4294967295", "not-a-course"] {
+            let mut doc = divided_hem_doc(2);
+            doc.metadata.insert("hem_join_course".to_string(), value.to_string());
+            assert_refused(doc);
+        }
+        let mut missing = divided_hem_doc(2);
+        missing.metadata.remove("hem_right_carrier");
+        assert_refused(missing);
+        let mut same_carrier = divided_hem_doc(2);
+        same_carrier.metadata.insert("hem_right_carrier".to_string(), "1".to_string());
+        assert_refused(same_carrier);
+        let mut cross_parent = divided_hem_doc(2);
+        cross_parent.stitches[4].parents[0].stitch_id = 2;
+        cross_parent.stitches[6].parents[0].stitch_id = 0;
+        assert_refused(cross_parent);
+        let mut duplicate_parent = divided_hem_doc(2);
+        duplicate_parent.stitches[5].parents[0].stitch_id = 0;
+        assert_refused(duplicate_parent);
+        let mut gap = divided_hem_doc(2);
+        gap.stitches[10].wale = 6;
+        assert_refused(gap);
+        let mut stranded = divided_hem_doc(2);
+        let mut extra = topology_node(100, 1, 6, Bed::Front, LoopKind::CastOn, &[]);
+        extra.carrier_ids = vec![CarrierId("2".to_string())];
+        stranded.stitches.push(extra);
+        assert_refused(stranded);
+        let mut wrong_join_carrier = divided_hem_doc(2);
+        for node in wrong_join_carrier.stitches.iter_mut().filter(|node| node.course == 2) {
+            node.carrier_ids = vec![CarrierId("2".to_string())];
+        }
+        assert_refused(wrong_join_carrier);
+        let mut reused = divided_hem_doc(2);
+        reused.stitches.last_mut().unwrap().carrier_ids = vec![CarrierId("2".to_string())];
+        assert_refused(reused);
+        let mut ended = divided_hem_doc(2);
+        ended.stitches[4].kind = LoopKind::BindOff;
+        assert_refused(ended);
+        let mut upper_split = divided_hem_doc(2);
+        upper_split.metadata.insert("shoulder_start_course".to_string(), "3".to_string());
+        assert_refused(upper_split);
+        let mut undeclared_split = divided_hem_doc(2);
+        for node in undeclared_split.stitches.iter_mut().filter(|node| node.course > 2 && node.wale >= 3) {
+            node.wale += 1;
+        }
+        assert_refused(undeclared_split);
     }
 
     fn neckline_doc() -> KnitDoc {
