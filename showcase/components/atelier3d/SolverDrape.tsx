@@ -42,6 +42,9 @@ export interface SolverDrapeProps {
   /** With `?capture=1` in the address, the window function that poses the camera for a film script. */
   captureHook?: "ftxHussarFrame" | "ftxDressFrameDrape" | "ftxMakingFrame";
   className?: string;
+  /** Open on the settled endpoint without playing the making, as for a visitor who prefers no motion (for a
+   *  stage that swaps one drape for another in place); Play still replays it. */
+  opensFinished?: boolean;
   /** Captions laid over the stage. */
   children?: ReactNode;
   onFailure?: () => void;
@@ -121,7 +124,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
   // starts on the finished garment and can play or scrub. (The opening frame itself is set when the drape loads.)
   useEffect(() => {
     if (!info || offered.current) return;
-    if (startsFinished()) { offered.current = true; return; }
+    if (startsFinished() || latest.current.opensFinished) { offered.current = true; return; }
     const watch = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting || offered.current) return;
       offered.current = true; began.current = performance.now(); play(true); watch.disconnect();
@@ -388,7 +391,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       }
       disposables.push({ dispose() { garment?.dispose(); } });
       // Draw the opening frame straight away, so the finished garment does not flash before the flat cut.
-      const opening = startsFinished() ? frameCount - 1 : 0;
+      const opening = startsFinished() || latest.current.opensFinished ? frameCount - 1 : 0;
       latest.current = { ...latest.current, frame: opening };
       followAgain = () => { steered = false; shownFrame = -1; change(); };
       apply.current = change; change(); setFrame(opening); setInfo(drape);

@@ -453,7 +453,8 @@ test("sundress ease uses the fitted Anny tapes and preserves the fixed cut", asy
     assert.notDeepEqual(await stage.screenshot(),before);
     assert.equal(await p.getByRole("link",{name:"Three native flat checks"}).getAttribute("href"),"/sundress/fit-comparison.json");
     // The solver's drape of the same pattern replays the packaged frames: the settled endpoint first, the flat cut at frame zero.
-    const sewn=p.locator(".sd-making canvas[data-ready]"),summary=await (await p.request.get(new URL("/exhibits/sundress/dress-summary.json",site).href)).json();
+    // The stage opens on the measured cotton shirting.
+    const sewn=p.locator(".sd-making canvas[data-ready]"),summary=await (await p.request.get(new URL("/exhibits/sundress/dress-shirting-summary.json",site).href)).json();
     await sewn.waitFor();
     // The band can shorten while each skirt stays held at the waist.
     assert.equal(summary.settled,true);
@@ -471,12 +472,12 @@ test("sundress ease uses the fitted Anny tapes and preserves the fixed cut", asy
     const sections=[];
     for(const [id,title] of [["light","Lightly eased waist"],["dress","Gathered waist"]]){
       await cutSelector.getByRole("button",{name:new RegExp(title)}).click();
-      const base=new URL("/exhibits/sundress/"+id,site).href;
+      const base=new URL("/exhibits/sundress/"+id+"-shirting",site).href;
       const native=await (await p.request.get(base+"-summary.json")).json();
       await sewn.waitFor(); await p.locator(".sd-making .mk-steps button").nth(3).click();
       await p.waitForFunction(frame=>document.querySelector(".sd-making canvas")?.dataset.frame===String(frame),
         Object.values(native.phases).reduce((a,b)=>a+b)-1);
-      assert.equal(await p.locator("#sewn h3").textContent(),title);
+      assert.equal(await p.locator("#sewn h3").textContent(),title+" · cotton shirting");
       const section=await (await p.request.get(base+"-section.json")).json();
       assert.equal(native.settled,true);
       assert.deepEqual(native.gating,[]);
@@ -495,6 +496,26 @@ test("sundress ease uses the fitted Anny tapes and preserves the fixed cut", asy
     assert.deepEqual(sections[0].body,sections[1].body);
     assert.ok(sections[0].frontGapMm<sections[1].frontGapMm);
     assert.notDeepEqual(sections[0].cloth,sections[1].cloth);
+    // In each cut every other cloth replays its own drape, drawn in its own look, and opens settled once a cloth has
+    // been picked; the first published drape of each cut stays as the solver default.
+    const materialIds={"Lined wool":"wool-lined",Silk:"silk","Cotton shirting":"shirting","Polyester satin":"satin",Linen:"linen",Denim:"denim","Heavy cotton twill":"drill",Leather:"leather"};
+    const cloths=p.getByRole("group",{name:"Cloth the dress was sewn in"});
+    for(const [id,title] of [["dress","Gathered waist"],["light","Lightly eased waist"]]){
+      await cutSelector.getByRole("button",{name:new RegExp(title)}).click();
+      for(const button of await cloths.getByRole("button").all()){
+        if(await button.isDisabled())continue;
+        const name=await button.textContent();
+        await button.click();
+        const stem=name==="Solver default"?id:id+"-"+materialIds[name];
+        const native=await (await p.request.get(new URL(`/exhibits/sundress/${stem}-summary.json`,site).href)).json();
+        assert.equal(native.settled,true); assert.deepEqual(native.gating,[]);
+        await p.waitForFunction(frame=>document.querySelector(".sd-making canvas[data-ready]")?.dataset.frame===String(frame),
+          Object.values(native.phases).reduce((a,b)=>a+b)-1);
+        assert.equal(await sewn.getAttribute("data-ready"),["Solver default","Cotton shirting"].includes(name)?"cotton":materialIds[name]);
+        assert.equal(await p.locator("#sewn h3").textContent(),title+" · "+(name==="Solver default"?"solver default cloth":name.toLowerCase()));
+        assert.ok((await p.locator(".sd-sewn-method").first().innerText()).includes((native.fabric.areal_kg_m2*1000).toLocaleString("en",{maximumSignificantDigits:4})+" g/m²"));
+      }
+    }
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),390);
   } finally {await p.close();}
 });
@@ -562,17 +583,19 @@ test("a sewist can compare two muslins privately and retrieve the instructions f
       assert.equal(await page.getByRole("link", {name:"Download full-scale pattern SVG"}).getAttribute("href"), svg);
       const drawing = await page.request.get(new URL(svg,site).href);
       assert.match(await drawing.text(), /fp:schema="fabric-pattern\/1"/);
-      const summary = await (await page.request.get(new URL(`/exhibits/sundress/${id}-summary.json`,site).href)).json();
+      // The replay is for the drape on the stage, which opens in the cotton shirting.
+      const stem = id + "-shirting";
+      const summary = await (await page.request.get(new URL(`/exhibits/sundress/${stem}-summary.json`,site).href)).json();
       const recipe = await replay.innerText();
       const revision = replay.getByRole("link", {name:"native solver at " + summary.solverRevision.slice(0,8)});
       assert.ok((await revision.getAttribute("href")).endsWith("/tree/"+summary.solverRevision));
       assert.ok((await page.locator("details").filter({has:page.getByText("What the solver did, and what is drawn",{exact:true})}).innerText())
         .includes(summary.finalResidualN.toLocaleString("en", {maximumSignificantDigits:3})+" N"));
-      assert.ok(recipe.includes(`ftx drape ${id}-pattern.json --measurements ${id}-measures.json --fit ${id}-fit.json ${summary.solverArguments.join(" ")} --out ${id}-drape`));
-      assert.ok(recipe.includes(`ftx viewer ${id}-drape --check-contact`) && recipe.includes(summary.sourcePc2Sha256));
+      assert.ok(recipe.includes(`ftx drape ${stem}-pattern.json --measurements ${stem}-measures.json --fit ${stem}-fit.json ${summary.solverArguments.join(" ")} --out ${stem}-drape`));
+      assert.ok(recipe.includes(`ftx viewer ${stem}-drape --check-contact`) && recipe.includes(summary.sourcePc2Sha256));
       for (const [label, suffix] of [["starting pattern","pattern"],["synthetic body measurements","measures"],["fit targets","fit"]]) {
         const href = await replay.getByRole("link", {name:label, exact:true}).getAttribute("href");
-        assert.equal(href, `/exhibits/sundress/${id}-${suffix}.json`);
+        assert.equal(href, `/exhibits/sundress/${stem}-${suffix}.json`);
         const download = await page.request.get(new URL(href,site).href);
         assert.equal(download.status(),200);
         assert.deepEqual(await download.body(), await readFile(new URL("../public"+href,import.meta.url)));
@@ -622,10 +645,10 @@ test("the skirt and trouser geometry must match the cut and pose selected in the
 test("a failed 3D package plays the selected cut's chapters and can retry the live replay", async () => {
   const page = await browser.newPage({...opts,reducedMotion:"reduce",viewport:{width:390,height:844}});
   try {
-    // Keep the recording ID and dimensions, but change a triangle in the eased cut.
-    const meta = JSON.parse(await readFile(new URL("../public/exhibits/sundress/light.json",import.meta.url),"utf8"));
+    // Keep the recording ID and dimensions, but change a triangle in the eased cut's drape on the stage (cotton shirting).
+    const meta = JSON.parse(await readFile(new URL("../public/exhibits/sundress/light-shirting.json",import.meta.url),"utf8"));
     [meta.triangles[0], meta.triangles[1]] = [meta.triangles[1], meta.triangles[0]];
-    await page.route("**/sundress/light.json*", route => route.fulfill({json:meta}));
+    await page.route("**/sundress/light-shirting.json*", route => route.fulfill({json:meta}));
     await page.goto(new URL("/wardrobe/sundress/?garment=eased#sewn",site).href);
     const dress = page.locator(".sd-sewn-board"), eased = dress.locator('[data-garment="eased"]');
     await eased.getByRole("button",{name:"Match the edges"}).click();
@@ -634,7 +657,7 @@ test("a failed 3D package plays the selected cut's chapters and can retry the li
     await page.waitForFunction(()=>document.querySelector(".sd-sewn-board video")?.currentTime>0.1);
     assert.match(await eased.locator("video").getAttribute("src"),/construction-eased\.mp4/);
     assert.equal(await dress.getByRole("button",{name:"Waist profile"}).count(),0);
-    await page.unroute("**/sundress/light.json*");
+    await page.unroute("**/sundress/light-shirting.json*");
     await dress.getByRole("button",{name:"Retry 3D"}).click();
     await dress.locator("canvas[data-ready]").waitFor();
     await page.route("**/hussar/dolman.gz*", route=>route.abort());
