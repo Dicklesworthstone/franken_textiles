@@ -187,6 +187,25 @@ mod tests {
             "tile_wales":true,"tile_courses":true,"trap_long_floats":trap})
     }
 
+    fn star_request(valley_radius: f64) -> serde_json::Value {
+        let outline: Vec<[f64; 2]> = (0..10)
+            .map(|i| {
+                let angle = std::f64::consts::FRAC_PI_2 + f64::from(i) * std::f64::consts::PI / 5.0;
+                let radius = if i % 2 == 0 { 110.0 } else { valley_radius };
+                // Match Shape Studio's millimetre request precision.
+                [
+                    (100.0 * radius * angle.cos()).round() / 100.0,
+                    (100.0 * radius * angle.sin()).round() / 100.0,
+                ]
+            })
+            .collect();
+        let mut input = request();
+        input["panel"]["name"] = json!("synthetic-five-point-star");
+        input["panel"]["rib_hem_courses"] = json!(0);
+        input["panel"]["outline_mm"] = json!(outline);
+        input
+    }
+
     #[test]
     fn outline_textures_preserve_gauge_geometry_fidelity_and_rib() {
         let mut input = request();
@@ -220,6 +239,124 @@ mod tests {
         }
         assert_eq!(textured["fit_claimed"], false);
         assert_eq!(textured["hardware_execution_authorized"], false);
+    }
+
+    #[test]
+    fn upright_star_joins_both_lower_points_and_textures_only_the_joined_body() {
+        for machine in ["kniterate-7e", "hand-knit"] {
+            let mut input = star_request(65.0);
+            input["machine"] = json!(machine);
+            if machine == "hand-knit" {
+                input["gauge"]["needle_pitch_mm"] = json!(4.0);
+            }
+            let original = draft(&input);
+            let plain: ftx_pattern::knit::KnitDoc =
+                serde_json::from_str(original["pattern_json"].as_str().unwrap()).unwrap();
+            let join: u32 = plain.metadata["hem_join_course"].parse().unwrap();
+            assert!(join > 0);
+            assert_ne!(
+                plain.metadata["hem_left_carrier"],
+                plain.metadata["hem_right_carrier"]
+            );
+            assert!(original["fidelity"]["area_overlap"].as_f64().unwrap() >= 0.95);
+            assert_eq!(original["fidelity"]["held_loops"], 0);
+            let profile = resolve_knit_machine("hand-knit").unwrap();
+            let plain_bundle =
+                ftx_pattern::knit::compile_knit_doc(&plain, &profile, None, None, None).unwrap();
+            assert!(plain_bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+            plain_bundle.cert.verify_integrity().unwrap();
+
+            for texture in [
+                json!({"kind":"seed"}),
+                json!({
+                    "kind":"horizontal_stripes", "secondary_carrier":"6",
+                    "secondary_yarn_id":"studio-contrast-yarn",
+                    "primary_courses":2, "secondary_courses":2
+                }),
+            ] {
+                input["texture"] = texture;
+                let textured = draft(&input);
+                let changed: ftx_pattern::knit::KnitDoc =
+                    serde_json::from_str(textured["pattern_json"].as_str().unwrap()).unwrap();
+                assert_eq!(textured["fidelity"], original["fidelity"]);
+                assert_ne!(textured["doc_sha256"], original["doc_sha256"]);
+                assert_eq!(textured["doc_sha256"], changed.canonical_sha256().unwrap());
+                if input["texture"]["kind"] == "horizontal_stripes" {
+                    assert!(
+                        changed.stitches.iter().any(|st| {
+                            st.kind == ftx_pattern::knit::LoopKind::Decrease
+                                && st.yarn_id == "studio-contrast-yarn"
+                                && st.carrier_ids.len() == 1
+                                && st.carrier_ids[0].as_str() == "6"
+                        }),
+                        "the shaped stripe must exercise decreases with the contrast carrier"
+                    );
+                }
+                assert!(
+                    textured["texture_report"]["modified_stitches"]
+                        .as_u64()
+                        .unwrap()
+                        > 0
+                );
+                assert_eq!(
+                    changed
+                        .stitches
+                        .iter()
+                        .filter(|st| st.course <= join)
+                        .collect::<Vec<_>>(),
+                    plain
+                        .stitches
+                        .iter()
+                        .filter(|st| st.course <= join)
+                        .collect::<Vec<_>>()
+                );
+                assert!(
+                    textured["texture_report"]["notes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|note| {
+                            note.as_str()
+                                .unwrap()
+                                .contains("preserving both lower hems")
+                        })
+                );
+                let compiled =
+                    ftx_pattern::knit::compile_knit_doc(&changed, &profile, None, None, None);
+                if input["texture"]["kind"] == "horizontal_stripes" {
+                    // A carrier parked for two rows cannot follow the star's changing width
+                    // without a long float. The graph remains reviewable, but export refuses.
+                    let refusal = compiled.unwrap_err();
+                    assert_eq!(refusal.code, RefusalCode::MaterialProcessHazard);
+                    assert!(refusal.message.contains("interior float"));
+                    assert!(refusal.message.contains("finger-snag cap"));
+                } else {
+                    let bundle = compiled.unwrap();
+                    assert!(bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+                    bundle.cert.verify_integrity().unwrap();
+                }
+                assert_eq!(textured["fit_claimed"], false);
+                assert_eq!(textured["hardware_execution_authorized"], false);
+            }
+
+            input["texture"] = fair_isle(true);
+            let refusal = knit_outline_json(&input.to_string()).unwrap_err();
+            assert!(refusal.message.contains("explicit carrier passes"));
+        }
+    }
+
+    #[test]
+    fn sharp_star_preserves_the_kniterate_geometry_refusal() {
+        let input = star_request(45.0);
+        let refusal = knit_outline_json(&input.to_string()).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::OutOfRange);
+        assert!(
+            refusal
+                .message
+                .contains("the knitted edge lands 10.6 mm from the outline")
+        );
+        assert!(refusal.message.contains("the tolerance is 9.1 mm"));
+        assert!(refusal.message.contains("at most 2 stitches in per course"));
     }
 
     #[test]

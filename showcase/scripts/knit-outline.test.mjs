@@ -25,7 +25,8 @@ for (const width of [1440, 390]) {
       const studio = page.locator(".kn-outline-studio");
       const picker = studio.getByLabel("Starting shape");
       const options = await picker.locator("option").allTextContents();
-      assert.equal(options.length, 7);
+      assert.equal(options.length, 8);
+      assert.ok(options.includes("Five-point star"));
       for (const [index, label] of options.entries()) {
         await picker.selectOption({ label });
         const graph = studio.locator(".kn-outline-stitches");
@@ -38,6 +39,10 @@ for (const width of [1440, 390]) {
         assert.ok(await number("Area overlap") >= 95);
         assert.ok(await studio.locator(".kn-worst-course line").count() > 0);
         if (label === "Three-prong crown") assert.ok(await number("Loops to finish by hand") > 0);
+        if (label === "Five-point star") {
+          assert.equal(await studio.locator(".kn-outline-handle").count(), 10);
+          assert.equal(await number("Loops to finish by hand"), 0);
+        }
         assert.ok(await studio.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         if (screenshots) await studio.screenshot({ path: join(screenshots, `outline-${index}-${width}.png`) });
       }

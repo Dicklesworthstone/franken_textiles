@@ -30,6 +30,20 @@ ftx knit outline panel.json --out round-01 --json
 
 Open `round-01/overlay.svg`. Each blue cell represents one stitch at the supplied gauge. The dashed polygon follows the input vertices, and the orange line marks the course with the largest reported edge error. Inspect `fidelity.json` for the target and knitted spans at each course and the count of loops held for hand finishing. The independent `ftx knit verify` and `ftx knit export` commands accept the saved `pattern.knit.json` stitch graph.
 
+## Two lower sections joining into one panel
+
+An outline may start with two separate lower sections and join into one continuous body. For example, replace `panel.outline_mm` with:
+
+```json
+[[-70,0],[-20,0],[-20,70],[20,70],[20,0],[90,0],[90,200],[-70,200]]
+```
+
+The drafter casts on both sections with separate carriers, then knits across their existing loops and casts on through the empty gap at the join. The second carrier retires before that joining course. The overlay and area comparison include both lower sections in their original positions. The saved graph records `hem_join_course`, `hem_left_carrier` and `hem_right_carrier`; the compiler checks these declarations against the actual stitches and parents.
+
+This construction requires two available carriers and `rib_hem_courses: 0`. It supports one join from two lower sections into a single body, with at least one course remaining before completion. Three lower sections, a later upper split, or a join on the bind-off course are refused. The portable outline API can apply single-pass body textures after the join; its default texture zone preserves both lower sections and the joining course. Horizontal stripes require a third carrier. Fair Isle with explicit carrier passes is not yet supported on divided hems.
+
+## Import an SVG path
+
 To use SVG path data, omit `panel.outline_mm` from the request and save the outline's `d` attribute value in a text file. For the same panel, use `m10,-20 h40 l10,-48 H0 z`. SVG y increases downward and one path unit must correspond to one millimetre. Apply document transforms before extracting the path. The reader accepts one closed subpath made with M, L, H, V, C, S, Q, T and Z, including relative commands and repeated coordinate groups. Cubic and quadratic Béziers support curved necklines and armholes directly; smooth S and T commands reflect the preceding matching control as specified by [SVG 2 path data](https://www.w3.org/TR/SVG2/paths.html#PathData).
 
 ```sh

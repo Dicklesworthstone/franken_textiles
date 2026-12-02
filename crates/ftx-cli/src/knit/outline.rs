@@ -304,12 +304,24 @@ fn path_number(input: &mut &str, comma_allowed: bool) -> Result<f64, Refusal> {
 fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
     let (pitch, h) = (f.wale_pitch_mm, f.course_height_mm);
     let pad = pitch.max(h);
-    let x_lo = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min) - pad;
+    let knitted_x = f
+        .rows
+        .iter()
+        .flat_map(|row| row.knitted_mm.iter().flatten())
+        .copied();
+    let x_lo = points
+        .iter()
+        .map(|p| p[0])
+        .chain(knitted_x.clone())
+        .fold(f64::INFINITY, f64::min)
+        - pad;
     let x_hi = points
         .iter()
         .map(|p| p[0])
+        .chain(knitted_x)
         .fold(f64::NEG_INFINITY, f64::max)
         + pad;
+    let y_bottom = points.iter().map(|p| p[1]).fold(f.hem_y_mm, f64::min) - pad;
     let y_top = points
         .iter()
         .map(|p| p[1])
@@ -317,7 +329,7 @@ fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
         .max(f.hem_y_mm + f64::from(f.formed_courses) * h)
         + pad;
     let width = x_hi - x_lo;
-    let height = y_top - f.hem_y_mm + pad;
+    let height = y_top - y_bottom;
     let line = pitch.min(h) * 0.18;
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x_lo} {} {width} {height}">
@@ -359,6 +371,63 @@ fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_includes_the_original_tip_below_a_skipped_hem() {
+        let request: Request = serde_json::from_value(json!({
+            "machine": "hand-knit",
+            "gauge": {
+                "wales_per_100mm": 10,
+                "courses_per_100mm": 10,
+                "needle_pitch_mm": 4,
+                "yarn_tex": 200,
+                "relaxed_after_wash": false,
+            },
+            "panel": {
+                "name": "synthetic-pointed-hem",
+                "wearer_age_class": "adult",
+                "yarn_id": "synthetic-yarn",
+                "carrier_id": "1",
+                "rib_hem_courses": 0,
+                "cam_setting": 7,
+                "outline_mm": [[0, 0], [20, 100], [20, 140], [-20, 140], [-20, 100]],
+            },
+        }))
+        .unwrap();
+        let draft = draft_outline_panel(
+            &request.panel,
+            &request.gauge,
+            &parse_machine(&request.machine).unwrap(),
+        )
+        .unwrap();
+        let f = &draft.fidelity;
+        assert!(f.hem_y_mm > f.wale_pitch_mm);
+        let svg = overlay_svg(&request.panel.outline_mm, f);
+        let view_box: Vec<f64> = svg
+            .split("viewBox=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        let contains = |x: f64, y: f64| {
+            assert!(x > view_box[0] && x < view_box[0] + view_box[2]);
+            assert!(-y > view_box[1] && -y < view_box[1] + view_box[3]);
+        };
+        for &[x, y] in &request.panel.outline_mm {
+            contains(x, y);
+        }
+        for row in &f.rows {
+            let y = f.hem_y_mm + row.y_mm;
+            for &[left, right] in &row.knitted_mm {
+                contains(left, y - f.course_height_mm / 2.0);
+                contains(right, y + f.course_height_mm / 2.0);
+            }
+        }
+    }
 
     #[test]
     fn cubic_and_quadratic_commands_follow_relative_and_smooth_semantics() {

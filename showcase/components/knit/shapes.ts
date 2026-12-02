@@ -283,6 +283,14 @@ export function setInSeams(d: SetInPullover, pieces: Record<"front" | "back" | "
   ];
 }
 
+/** An upright five-point star about the origin, with alternating tip and valley radii in millimetres. */
+export function fivePointStar(radius: number, valleyRadius: number): Pt[] {
+  return Array.from({ length: 10 }, (_, i): Pt => {
+    const angle = Math.PI / 2 + i * Math.PI / 5, r = i % 2 === 0 ? radius : valleyRadius;
+    return [r * Math.cos(angle), r * Math.sin(angle)];
+  });
+}
+
 export const PRESETS: Preset[] = [
   {
     id: "scoop", name: "Sweater front", says: "Set-in armholes, sloped shoulders and a scoop neck: a child's sweater front.",
@@ -359,6 +367,15 @@ export const PRESETS: Preset[] = [
         ...quad(side, [side[0] * 1.02, top[1] - 10], top), ...quad(top, [Math.max(12, top[0] * 0.25), top[1] + 4], [3, cleft[1]], 10)];
       return mirrored(right);
     },
+  },
+  {
+    id: "star", name: "Five-point star", says: "The two lower points start on separate yarns, then join into one piece above the lower valley.",
+    rib: 0,
+    handles: [
+      handle("radius", "Tip radius", [0, 110], [0, 100], [0, 160]),
+      handle("valley", "Valley radius", [0, -65], [0, -75], [0, -45]),
+    ],
+    outline: h => fivePointStar(h.radius[1], -h.valley[1]),
   },
   {
     id: "crown", name: "Crown", says: "Three points branch from one band. Each point uses its own yarn; finish the loops in the gaps by hand before knitting the points.",
