@@ -9,8 +9,8 @@
 //! course ends (the yarn is already there: no float), and at the edge where it starts only as many as keep the yarn's
 //! float to the outermost new needle within the child float cap; not at all on the bind-off course, whose stitches
 //! each take only their own loop and the chain's. A neckline holds the
-//! loops at its base and then only widens, by decreases at its inner edges; both shoulders reach the top course, and
-//! the last course binds off everything live. No other loop is left on a needle.
+//! loops at its base and then only widens, by decreases at its inner edges. Each branch binds off on its own last
+//! course, so a thumb may finish below the main panel. No other loop is left on a needle.
 //!
 //! An edge that turns faster than that lags the outline. The comparison says where and by how much: course by
 //! course at the blocked gauge, each knitted edge against the outline's edge at the course's mid-height, the
@@ -263,7 +263,7 @@ fn stretches_at(pts: &[[f64; 2]], y: f64) -> Vec<[f64; 2]> {
 ///
 /// # Errors
 /// [`RefusalCode::OutOfRange`] for an outline that crosses itself, has more than two stretches in a course, joins
-/// two stretches back into one or ends one shoulder below the other, narrows its neckline upwards, changes width
+/// two stretches back into one, divides more than once, narrows its neckline upwards, changes width
 /// within the rib, is narrower than one stitch at its hem or between wider parts, or is knitted further from the
 /// outline than the tolerance; [`RefusalCode::MachineStateInfeasible`] for a missing carrier or bed or too many
 /// needles; [`RefusalCode::BudgetExceeded`] for too many points or courses; [`RefusalCode::NonFinite`].
@@ -408,23 +408,76 @@ pub fn draft_outline_panel(
         )));
     }
 
+    // Keep the left/right identity after a split even when one branch has already ended. A remaining stretch
+    // must stay on its own side of the held gap; merging across that gap would consume held loops without a join.
+    let mut branches = vec![vec![0usize]];
+    let mut split_course = None;
+    let mut held_gap = None;
+    for i in 1..wanted.len() {
+        let course = i as u32 + 1;
+        let ids = match (wanted[i - 1].len(), wanted[i].len()) {
+            (1, 2) => {
+                if course <= spec.rib_hem_courses + 1 {
+                    return Err(bad("the outline divides into two shoulders within the rib"));
+                }
+                if split_course.is_some() {
+                    return Err(bad("the outline divides into two stretches more than once; a flat panel divides once"));
+                }
+                split_course = Some(course);
+                held_gap = Some((wanted[i][0].1 + 1, wanted[i][1].0 - 1));
+                vec![0, 1]
+            }
+            (2, 1) => {
+                let (left, right) = held_gap.expect("two stretches have a held gap");
+                let (l, r) = wanted[i][0];
+                if r < left {
+                    vec![0]
+                } else if l > right {
+                    vec![1]
+                } else {
+                    return Err(bad("the outline joins two stretches across held loops; a closed opening needs a separate join"));
+                }
+            }
+            (1, 1) | (2, 2) => branches[i - 1].clone(),
+            _ => unreachable!("nonempty outline rows have at most two stretches"),
+        };
+        branches.push(ids);
+    }
+    let mut branch_last_row = [0usize; 2];
+    for (i, ids) in branches.iter().enumerate() {
+        for &id in ids {
+            branch_last_row[id] = i;
+        }
+    }
+    let manual_brother_ayab =
+        profile.backend_kind == MachineBackendKind::BrotherAyab && !profile.automated_carriage_control;
+    if manual_brother_ayab && split_course.is_some() && branch_last_row.iter().any(|&i| i + 1 < wanted.len()) {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "a branch ending below the top needs an independently scheduled bind-off; the AYAB manual carriage path does not support it",
+        ).repair("use the hand-knitting profile or a machine with automatic bind-off support"));
+    }
+
     // 2. The stretches knitted. Where the outline narrows faster than an edge can follow, the knitting narrows
     // early (a backward pass from the top, whose bind-off course cannot move), so it stays inside the line; where it
     // widens faster, the knitting widens late (the forward pass below). Either way the edge stays inside the line.
-    let narrow_into = |i: usize| -> i32 { if i + 1 == wanted.len() { 0 } else { max_stack - 1 } };
+    let narrow_into = |i: usize, branch: usize| -> i32 { if i == branch_last_row[branch] { 0 } else { max_stack - 1 } };
     let mut desired = wanted.clone();
     for i in (0..desired.len().saturating_sub(1)).rev() {
-        let (next, step) = (desired[i + 1].clone(), narrow_into(i + 1));
+        let next = desired[i + 1].clone();
         let cur = &mut desired[i];
-        let (outer_l, outer_r) = (next[0].0, next[next.len() - 1].1);
-        if cur.len() == next.len() {
+        if split_course == Some(i as u32 + 2) {
+            cur[0].0 = cur[0].0.max(next[0].0 - narrow_into(i + 1, 0));
+            cur[0].1 = cur[0].1.min(next[1].1 + narrow_into(i + 1, 1));
+        } else {
             for (k, s) in cur.iter_mut().enumerate() {
-                s.0 = s.0.max(next[k].0 - step);
-                s.1 = s.1.min(next[k].1 + step);
+                let id = branches[i][k];
+                if let Some(n) = branches[i + 1].iter().position(|&b| b == id) {
+                    let step = narrow_into(i + 1, id);
+                    s.0 = s.0.max(next[n].0 - step);
+                    s.1 = s.1.min(next[n].1 + step);
+                }
             }
-        } else if cur.len() == 1 {
-            cur[0].0 = cur[0].0.max(outer_l - step);
-            cur[0].1 = cur[0].1.min(outer_r + step);
         }
         for s in cur.iter_mut() {
             if s.0 > s.1 {
@@ -434,18 +487,13 @@ pub fn draft_outline_panel(
         }
     }
     let mut spans: Vec<Vec<(i32, i32)>> = Vec::with_capacity(wanted.len());
-    let mut split_course: Option<u32> = None;
     let start_limit = cast_on_at_course_start(profile, pitch);
     spans.push(desired[0].clone());
     for i in 1..wanted.len() {
         let course = i as u32 + 1;
-        // A bind-off stitch takes exactly its own loop and the chain's (compile.rs), so the last course neither
-        // decreases nor casts on: its edges stay where the course below left them.
-        let last = i + 1 == wanted.len();
-        let narrow = if last { 0 } else { max_stack - 1 };
         // Cast-ons at the edge a stretch's course starts from float; at the edge it ends at, they do not.
-        let widen = |starts_here: bool| -> i32 {
-            if last {
+        let widen = |branch: usize, starts_here: bool| -> i32 {
+            if i == branch_last_row[branch] {
                 0
             } else if starts_here {
                 start_limit
@@ -453,7 +501,7 @@ pub fn draft_outline_panel(
                 MAX_CAST_ON_AT_COURSE_END
             }
         };
-        let follow = |target: i32, prev: i32, inward_is_up: bool, widen: i32| -> i32 {
+        let follow = |target: i32, prev: i32, inward_is_up: bool, widen: i32, narrow: i32| -> i32 {
             if inward_is_up {
                 target.clamp(prev - widen, prev + narrow)
             } else {
@@ -463,10 +511,10 @@ pub fn draft_outline_panel(
         // Whether stretch `k` of this course starts at its left edge, as the stitch order below runs it (and the
         // compiler's alternating flat direction, course 0 left to right): one stretch runs left to right on even
         // courses; two begin at their outer edges on the dividing course and then alternate.
-        let starts_left = |k: usize, two: bool| -> bool {
-            if two {
-                let since = course - split_course.unwrap_or(course);
-                if k == 0 {
+        let starts_left = |branch: usize| -> bool {
+            if let Some(split) = split_course.filter(|&s| course >= s) {
+                let since = course - split;
+                if branch == 0 {
                     since.is_multiple_of(2)
                 } else {
                     !since.is_multiple_of(2)
@@ -477,20 +525,23 @@ pub fn draft_outline_panel(
         };
         let prev = spans[i - 1].clone();
         let want = &desired[i];
-        let mut row: Vec<(i32, i32)> = match (prev.len(), want.len()) {
-            (1, 1) | (2, 2) => prev
+        let row: Vec<(i32, i32)> = match (prev.len(), want.len()) {
+            (1, 1) | (2, 2) | (2, 1) => want
                 .iter()
-                .zip(want)
                 .enumerate()
-                .map(|(k, (&(pl, pr), &(tl, tr)))| {
-                    let left_start = starts_left(k, prev.len() == 2);
+                .map(|(k, &(tl, tr))| {
+                    let id = branches[i][k];
+                    let p = branches[i - 1].iter().position(|&b| b == id).expect("continued branch");
+                    let (pl, pr) = prev[p];
+                    let narrow = narrow_into(i, id);
+                    let left_start = starts_left(id);
                     let (mut l, mut r) = (
-                        follow(tl, pl, true, widen(left_start)),
-                        follow(tr, pr, false, widen(!left_start)),
+                        follow(tl, pl, true, widen(id, left_start), narrow),
+                        follow(tr, pr, false, widen(id, !left_start), narrow),
                     );
-                    if prev.len() == 2 {
+                    if split_course.is_some_and(|s| course > s) {
                         // A neckline only widens upwards: its inner edges never move back over the held loops.
-                        if k == 0 {
+                        if id == 0 {
                             r = r.min(pr);
                         } else {
                             l = l.max(pl);
@@ -513,32 +564,21 @@ pub fn draft_outline_panel(
                 })
                 .collect(),
             (1, 2) => {
-                if course <= spec.rib_hem_courses + 1 {
-                    return Err(bad("the outline divides into two shoulders within the rib"));
-                }
-                if split_course.is_some() {
-                    return Err(bad("the outline divides into two stretches more than once; a flat panel divides once, at the neckline"));
-                }
-                split_course = Some(course);
                 let (pl, pr) = prev[0];
                 // Both stretches start at their outer edges on the dividing course.
                 vec![
-                    (follow(want[0].0, pl, true, widen(true)), want[0].1),
-                    (want[1].0, follow(want[1].1, pr, false, widen(true))),
+                    (follow(want[0].0, pl, true, widen(0, true), narrow_into(i, 0)), want[0].1),
+                    (want[1].0, follow(want[1].1, pr, false, widen(1, true), narrow_into(i, 1))),
                 ]
             }
-            _ => {
-                return Err(bad(format!(
-                    "at {:.1} mm above the hem the outline goes from two stretches to one: one shoulder ends below the other, or the two join round a hole; draw both shoulders to the same height and knit a closed opening as a separate finish",
-                    (i as f64 + 0.5) * course_h
-                )));
-            }
+            _ => unreachable!("validated branch continuation"),
         };
         if row.len() == 2 && row[0].1 + 1 >= row[1].0 {
             return Err(bad("the neckline closes to less than one stitch above its base"));
         }
         if row.iter().any(|&(l, r)| r < l) {
-            row.retain(|&(l, r)| r >= l);
+            return Err(bad(format!("course {course} cannot keep each branch at least one stitch wide within its shaping limits"))
+                .repair("draw a wider branch or use a finer gauge"));
         }
         spans.push(row);
     }
@@ -578,8 +618,6 @@ pub fn draft_outline_panel(
     };
 
     // 3. The stitch graph, course by course.
-    let manual_brother_ayab =
-        profile.backend_kind == MachineBackendKind::BrotherAyab && !profile.automated_carriage_control;
     let est_loop_mm = 2.6 * pitch;
     let mut stitches: Vec<StitchNode> = Vec::new();
     let mut live: BTreeMap<i32, u32> = BTreeMap::new();
@@ -611,18 +649,19 @@ pub fn draft_outline_panel(
         let course_spans = &spans[i];
         let prev_spans = &spans[i.saturating_sub(1)];
         let is_rib = c <= spec.rib_hem_courses;
-        let is_last = c == formed;
-        let two = course_spans.len() == 2;
+        let branched = split_course.is_some_and(|s| c >= s);
         // The loops each knitted stitch takes in: its own, then (at a narrowing edge) the loops beyond it.
         let mut takes: BTreeMap<i32, Vec<u32>> = BTreeMap::new();
         if split_course == Some(c) {
             held.extend(live.range(course_spans[0].1 + 1..course_spans[1].0).map(|(_, id)| *id));
         }
         for (k, &(l, r)) in course_spans.iter().enumerate() {
+            let id = branches[i][k];
             // This stretch's previous edges (two stretches: the left one's right edge was the neckline's base).
-            let (pl, pr) = if two && split_course != Some(c) {
-                prev_spans[k]
-            } else if two {
+            let (pl, pr) = if branched && split_course != Some(c) {
+                let p = branches[i.saturating_sub(1)].iter().position(|&b| b == id).expect("continued branch");
+                prev_spans[p]
+            } else if branched {
                 if k == 0 { (prev_spans[0].0, r) } else { (l, prev_spans[0].1) }
             } else {
                 prev_spans[0]
@@ -630,7 +669,7 @@ pub fn draft_outline_panel(
             if l > pl {
                 takes.entry(l).or_default().extend(live.range(pl..l).rev().map(|(_, id)| *id));
             }
-            if r < pr && !(two && split_course == Some(c) && k == 0) {
+            if r < pr && !(branched && split_course == Some(c) && k == 0) {
                 takes.entry(r).or_default().extend(live.range(r + 1..=pr).map(|(_, id)| *id));
             }
         }
@@ -638,9 +677,9 @@ pub fn draft_outline_panel(
         for (k, &(l, r)) in course_spans.iter().enumerate() {
             let mut wales: Vec<i32> = (l..=r).collect();
             // One stretch alternates by course; two begin at their outer edges and then alternate.
-            let reverse = if two {
+            let reverse = if branched {
                 let since = c - split_course.unwrap_or(c);
-                if k == 1 { since.is_multiple_of(2) } else { !since.is_multiple_of(2) }
+                if branches[i][k] == 1 { since.is_multiple_of(2) } else { !since.is_multiple_of(2) }
             } else {
                 !c.is_multiple_of(2)
             };
@@ -652,7 +691,9 @@ pub fn draft_outline_panel(
         let mut next_live: BTreeMap<i32, u32> = BTreeMap::new();
         let mut bind_chains: BTreeMap<String, u32> = BTreeMap::new();
         for &(w, k) in &order {
-            let carrier = if two { if k == 0 { &left_carrier } else { &right_carrier } } else { &spec.carrier_id };
+            let id = branches[i][k];
+            let is_last = i == branch_last_row[id];
+            let carrier = if branched { if id == 0 { &left_carrier } else { &right_carrier } } else { &spec.carrier_id };
             let bed = if is_rib && w.rem_euclid(2) == 1 { Bed::Back } else { Bed::Front };
             let mut ids: Vec<u32> = live.get(&w).copied().into_iter().collect();
             if let Some(extra) = takes.get(&w) {
@@ -683,7 +724,11 @@ pub fn draft_outline_panel(
             }
             let parents = ids.iter().enumerate().map(|(p, id)| ParentRef { stitch_id: *id, stack_pos: p as u8 }).collect();
             stitches.push(node(next_id, c, w, bed, kind, parents, carrier));
-            next_live.insert(w, next_id);
+            // The compiler secures and drops the chain's terminal loop before a later source course. It must not
+            // reappear as an ordinary live parent of the branch that keeps knitting.
+            if !is_last {
+                next_live.insert(w, next_id);
+            }
             next_id += 1;
         }
         // Every loop of the previous course is continued, taken into a decrease, or held at the neckline's base.
@@ -721,10 +766,12 @@ pub fn draft_outline_panel(
         // high reads as the few millimetres it is, not as a long horizontal miss along the sloping line.
         let y = hem_y + (f64::from(c) - 0.5) * course_h;
         let mut ends: Vec<[f64; 2]> = knitted.iter().flat_map(|k| [[k[0], y], [k[1], y]]).collect();
-        if c == 1 || c == formed {
-            // The hem's and the top's corners.
-            let yy = if c == 1 { hem_y } else { hem_y + f64::from(formed) * course_h };
-            ends.extend(knitted.iter().flat_map(|k| [[k[0], yy], [k[1], yy]]));
+        for (k, span) in knitted.iter().enumerate() {
+            if c == 1 || i == branch_last_row[branches[i][k]] {
+                // Check each branch's top, including a thumb that binds off before the main panel.
+                let yy = if c == 1 { hem_y } else { hem_y + f64::from(c) * course_h };
+                ends.extend([[span[0], yy], [span[1], yy]]);
+            }
         }
         for p in ends {
             let e = distance_to_outline(&pts, p);
@@ -836,6 +883,10 @@ pub fn draft_outline_panel(
         metadata.insert("held_neck_stitch_ids".to_string(), ids.clone());
         metadata.insert("neckline_construction".to_string(), "center_loops_held_separate_shoulder_carriers".to_string());
         metadata.insert("completion".to_string(), "manual_neckline_finishing".to_string());
+        if branch_last_row.iter().any(|&i| i + 1 < wanted.len()) {
+            metadata.insert("left_branch_bind_off_course".to_string(), (branch_last_row[0] + 1).to_string());
+            metadata.insert("right_branch_bind_off_course".to_string(), (branch_last_row[1] + 1).to_string());
+        }
         metadata.insert(
             "manual_finishing".to_string(),
             format!(
@@ -927,6 +978,12 @@ mod tests {
             }
         }
         let last = d.doc.stitches.iter().map(|s| s.course).max().unwrap();
+        let mut terminal_bind_offs = BTreeMap::new();
+        for stitch in &d.doc.stitches {
+            if stitch.kind == LoopKind::BindOff {
+                terminal_bind_offs.insert(&stitch.carrier_ids[0], stitch.id);
+            }
+        }
         let held: BTreeSet<u32> = d
             .doc
             .metadata
@@ -934,8 +991,55 @@ mod tests {
             .map(|v| v.split(',').map(|x| x.parse().unwrap()).collect())
             .unwrap_or_default();
         for s in &d.doc.stitches {
-            assert!(s.course == last || seen.contains(&s.id) || held.contains(&s.id), "stitch {} (course {}) is stranded", s.id, s.course);
+            assert!(s.course == last || seen.contains(&s.id) || held.contains(&s.id)
+                || terminal_bind_offs.get(&s.carrier_ids[0]) == Some(&s.id), "stitch {} (course {}) is stranded", s.id, s.course);
         }
+    }
+
+    #[test]
+    fn unequal_branches_bind_off_independently_on_both_sides_and_course_parities() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let mut g = gauge(&profile);
+        g.wales_per_100mm = 10.0;
+        g.courses_per_100mm = 10.0;
+        for gap_y in [70.0, 80.0, 140.0] {
+            for mirror in [1.0, -1.0] {
+                let outline = vec![
+                    [-60.0, 0.0], [60.0, 0.0], [60.0, 150.0], [20.0, 150.0],
+                    [20.0, gap_y], [-20.0, gap_y], [-20.0, 250.0], [-60.0, 250.0],
+                ].into_iter().map(|[x, y]| [mirror * x, y]).collect();
+                let d = draft_outline_panel(&spec(outline, 0), &g, &profile).unwrap();
+                consumed_exactly_once_or_held(&d);
+                assert!(d.fidelity.max_edge_error_mm < 1e-12);
+                assert!((d.fidelity.area_overlap - 1.0).abs() < 1e-12);
+                assert_eq!(d.fidelity.rows[14].knitted_mm.len(), 2);
+                assert_eq!(d.fidelity.rows[15].knitted_mm.len(), 1);
+                let short_side = if mirror > 0.0 { "right" } else { "left" };
+                let carrier = &d.doc.metadata[&format!("{short_side}_shoulder_carrier")];
+                let branch: Vec<_> = d.doc.stitches.iter().filter(|s| s.carrier_ids[0].as_str() == carrier).collect();
+                assert_eq!(branch.iter().map(|s| s.course).max(), Some(15));
+                assert!(branch.iter().filter(|s| s.course == 15).all(|s| s.kind == LoopKind::BindOff));
+                let run = d.doc.yarn_runs.iter().find(|r| r.carrier_id.as_str() == carrier).unwrap();
+                assert_eq!(run.end_course, 15);
+                let compiled = crate::knit::compile_knit_doc(&d.doc, &profile, None, None, None).unwrap();
+                assert_eq!(compiled.vm_report.max_float_mm, 0.0);
+                compiled.cert.verify_integrity().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn early_branch_finishing_is_not_assigned_to_an_unsupported_manual_carriage() {
+        let profile = MachineProfile::brother_kh930_ayab();
+        let outline = vec![
+            [-60.0, 0.0], [60.0, 0.0], [60.0, 150.0], [20.0, 150.0],
+            [20.0, 70.0], [-20.0, 70.0], [-20.0, 250.0], [-60.0, 250.0],
+        ];
+        let mut panel = spec(outline, 0);
+        panel.carrier_id = profile.carrier_ids[0].clone();
+        let refusal = draft_outline_panel(&panel, &gauge(&profile), &profile).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::MachineStateInfeasible);
+        assert!(refusal.to_string().contains("independently scheduled bind-off"), "{refusal}");
     }
 
     #[test]
@@ -1078,8 +1182,8 @@ mod tests {
         }
         // Measured 2026-12-01 (before pointed hems were trimmed the heart knitted only on its side). With cast-ons of up
         // to 12 stitches where a course ends (no float) the fir tree's tiers knit upright, and the blob and the star at
-        // some turn; the mitten's thumb (a side ending below the top) is still refused at every turn.
-        for must in ["circle", "ellipse", "house", "cat head", "heart", "fir tree"] {
+        // some turn. Independent branch bind-offs also knit the mitten's shorter thumb.
+        for must in ["circle", "ellipse", "house", "cat head", "heart", "fir tree", "mitten"] {
             assert!(knitted_upright.contains(&must), "{must} should knit upright; knitted: {knitted_upright:?}");
         }
         for must in ["wobbly circle", "blob", "five-point star", "fish"] {
