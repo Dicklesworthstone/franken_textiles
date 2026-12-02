@@ -14,6 +14,7 @@ import { readArchive } from "./engine";
 import ShapeShare, { type SharedShape } from "./ShapeShare";
 import LocalSilhouette from "./LocalSilhouette";
 import { DEFAULT_STUDIO_YARN, StudioYarnControls, StudioYarnEstimate, studioYarnError, type StudioGauge, type StudioYarnOptions, type StudioInspection } from "./StudioYarn";
+import { DEFAULT_STUDIO_TEXTURE, StudioTextureControls, studioTextureRequest, type StudioTextureState, type StudioTextureReport } from "./StudioTexture";
 
 /** The shape-studio worker (public/knitting/worker.js); chapter 05's set-in pullover knits its pieces with it too. */
 export const studio = createWorkerEngine("/knitting/worker.js");
@@ -28,7 +29,7 @@ export interface Fidelity {
   height_residual_mm: number; area_overlap: number; tolerance_mm: number; decreases: number; cast_on_increases: number; held_loops: number;
   held_courses: number; rows: Row[];
 }
-export interface ShapeResult { fidelity: Fidelity; stitches: Stitch[]; count: number }
+export interface ShapeResult { fidelity: Fidelity; stitches: Stitch[]; count: number; texture?: StudioTextureReport | null }
 export interface Vm { op_count: number; checks_passed: string[] }
 export interface BoleroPiece { id: string; name: string; outline: Pt[]; result?: ShapeResult; vm?: Vm | null; refusal?: { code: string; message: string }; vmRefusal?: { code: string; message: string } | null }
 export interface ShapeBake { engine: { stamp: string }; preset: string; result: ShapeResult; vm: Vm | null; bolero?: { wearer: string; pieces: BoleroPiece[] } }
@@ -60,6 +61,7 @@ export function BoleroKnitted({ bolero }: { bolero: NonNullable<ShapeBake["boler
 const CLASSES: [number, string, string][] = [
   [0, "ks-st", "Stitch"], [1, "ks-st-rib", "Rib (back bed)"], [2, "ks-st-dec", "Decrease"], [3, "ks-st-edge", "Cast on · bind off"],
   [4, "ks-st-inc", "Cast-on increase"], [5, "ks-st-held", "Held at the neck"], [6, "ks-st-edge", ""],
+  [7, "ks-st-contrast", "Contrast yarn"],
 ];
 
 function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[] }) {
@@ -68,9 +70,9 @@ function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[]
     if (!result || !f) return null;
     const p = f.wale_pitch_mm, h = f.course_height_mm, w = p * 0.36, v = h * 0.42;
     const by: string[] = CLASSES.map(() => "");
-    for (const [c, wale, k] of result.stitches) {
+    for (const [c, wale, k, contrast] of result.stitches) {
       const x = f.origin_x_mm + (wale + 0.5) * p, y = -(f.hem_y_mm + Math.max(c - 0.5, 0) * h);
-      by[k] += k === 3 || k === 6 || k === 5 ? `M${(x - w).toFixed(2)} ${y.toFixed(2)}h${(2 * w).toFixed(2)}` : `M${(x - w).toFixed(2)} ${(y - v).toFixed(2)}L${x.toFixed(2)} ${(y + v).toFixed(2)}L${(x + w).toFixed(2)} ${(y - v).toFixed(2)}`;
+      by[contrast ? 7 : k] += k === 3 || k === 6 || k === 5 ? `M${(x - w).toFixed(2)} ${y.toFixed(2)}h${(2 * w).toFixed(2)}` : `M${(x - w).toFixed(2)} ${(y - v).toFixed(2)}L${x.toFixed(2)} ${(y + v).toFixed(2)}L${(x + w).toFixed(2)} ${(y - v).toFixed(2)}`;
     }
     // Where the knitted edge lags the reader's line by more than half a stitch: the gap, in red.
     let lag = "";
@@ -92,6 +94,15 @@ function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[]
     {paths && CLASSES.map(([k, cls]) => paths.by[k] && <path key={k} className={cls} d={paths.by[k]} />)}
     <path className="ks-line" d={line} />
     {paths?.lag && <path className="ks-lag" d={paths.lag} />}
+    {f && [...new Set(result?.texture?.float_warnings.map(w => w.course) ?? [])].map(course => {
+      const row = f.rows.find(r => r.course === course);
+      if (!row) return null;
+      const y = -(f.hem_y_mm + row.y_mm);
+      return <g key={course} className="ks-float-warning" aria-label={`Float warning at course ${course}`}>
+        <title>{result?.texture?.float_warnings.filter(w => w.course === course).map(w => `${w.span_mm.toFixed(1)} mm float on yarn ${w.carrier_id}`).join("; ")}</title>
+        {row.knitted_mm.map(([a, b], i) => <line key={i} x1={a} x2={b} y1={y} y2={y} />)}
+      </g>;
+    })}
     {f && worst && f.max_edge_error_mm > f.wale_pitch_mm / 2 && <g className="ks-worst">
       <circle cx={(worst.knitted_mm[0][0] + worst.target_mm[0][0]) / 2} cy={-(f.hem_y_mm + worst.y_mm)} r={6} />
     </g>}
@@ -136,11 +147,12 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const cancelImageTrace = () => { traceGenerationRef.current++; setTraceGeneration(traceGenerationRef.current); drag.current = null; setStroke(null); };
   const [gauge, setGauge] = useState<StudioGauge>({ ...PREVIEW_GAUGE });
   const [yarn, setYarn] = useState<StudioYarnOptions>({ ...DEFAULT_STUDIO_YARN });
+  const [texture, setTexture] = useState<StudioTextureState>({ ...DEFAULT_STUDIO_TEXTURE });
   const inputError = studioYarnError(gauge, yarn);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
   // Every stage belongs to the complete source, including edits within the same preset. A previous result is
   // unusable as soon as the input changes, before either debounce or an in-flight worker request finishes.
-  const source = JSON.stringify([presetId, outline, preset.rib, gauge, yarn]);
+  const source = JSON.stringify([presetId, outline, preset.rib, gauge, yarn, texture]);
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [shown, setShown] = useState<{ source: string; result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string;
@@ -167,7 +179,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   // The page's callbacks, read when an answer arrives (not effect dependencies: a new callback is not a new shape).
   const onKnitRef = useRef(onKnit), onProgramRef = useRef(onProgram), onInvalidateRef = useRef(onInvalidate);
   useEffect(() => { onKnitRef.current = onKnit; onProgramRef.current = onProgram; onInvalidateRef.current = onInvalidate; }, [onKnit, onProgram, onInvalidate]);
-  const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[]; gauge: StudioGauge; yarn: StudioYarnOptions }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)), gauge, yarn });
+  const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[]; gauge: StudioGauge; yarn: StudioYarnOptions; texture: StudioTextureState }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)), gauge, yarn, texture });
   useEffect(() => studio.onEngineState(setState), []);
 
   // Knit the outline on show (the opening preset's result is precomputed until the reader changes something).
@@ -177,7 +189,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     let stale = false;
     setShapePending(source);
     const timer = setTimeout(async () => {
-      const request = outlineRequest(outline, preset.rib, `shape_${preset.id}`, gauge, "studio-yarn");
+      const overlay = studioTextureRequest(texture);
+      const request = { ...outlineRequest(outline, preset.rib, `shape_${preset.id}`, gauge, "studio-yarn"), ...(overlay ? { texture: overlay } : {}) };
       // A hand-drawn shape may be knitted turned (the worker tries each quarter-turn); a preset is knitted as drawn.
       const reply = await askShape("outline", presetId === FREE.id ? { auto: true, request } : request);
       if (!reply || stale || sourceRef.current !== source) return;
@@ -185,10 +198,10 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       setSeq(n => n + 1);
       if (reply.ok) {
         setFailed(null);
-        const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count };
+        const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count, texture: reply.result.texture_report };
         setShown({ source, result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
           turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
-        lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined, gauge, yarn };
+        lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined, gauge, yarn, texture };
         onKnitRef.current?.({ name: shapeName(preset.id), patternJson: reply.result.pattern_json });
       } else {
         setShown(null);
@@ -198,7 +211,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       }
     }, 90);
     return () => { stale = true; clearTimeout(timer); };
-  }, [outline, preset, handles, askShape, presetId, source, gauge, yarn, inputError]);
+  }, [outline, preset, handles, askShape, presetId, source, gauge, yarn, texture, inputError]);
 
   // The machine model runs once the shape has stayed still for a moment, so a drag is never queued behind it.
   useEffect(() => {
@@ -255,6 +268,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     setPresetId(saved.preset);
     setGauge(saved.gauge);
     setYarn(saved.yarn);
+    setTexture(saved.texture ?? { ...DEFAULT_STUDIO_TEXTURE });
     setFree(saved.outline ?? null);
     if (saved.handles) setHandles(saved.handles);
   };
@@ -285,6 +299,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     setPresetId(lastGood.current.preset);
     setGauge(lastGood.current.gauge);
     setYarn(lastGood.current.yarn);
+    setTexture(lastGood.current.texture);
     if (lastGood.current.preset === FREE.id) setFree(lastGood.current.free ?? null); else setHandles(lastGood.current.handles);
   };
 
@@ -427,6 +442,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         <span className="ks-key" data-k="dec">Decrease</span>
         <span className="ks-key" data-k="inc">Cast-on increase</span>
         <span className="ks-key" data-k="held">Held at the neck</span>
+        {result?.texture?.texture_name === "stranded_fair_isle" && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
+        {!!result?.texture?.float_warnings.length && <span className="ks-key" data-k="float">Float warning</span>}
         <span className="ks-key" data-k="lag">Knitting lags the line</span>
       </figcaption>
     </figure>
@@ -456,8 +473,9 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         }} />}
       <StudioYarnControls gauge={gauge} yarn={yarn} onChange={(g, y) => { touched.current = true; setGauge(g); setYarn(y); }}
         onKnit={() => { touched.current = true; setGauge(g => ({ ...g })); }} />
+      <StudioTextureControls value={texture} onChange={next => { touched.current = true; setTexture(next); }} />
       <ShapeShare identity={source} disabled={!!inputError || outline.length < 3}
-        state={{ v: 1, preset: presetId, ...(presetId === FREE.id ? { outline } : { handles }), gauge, yarn }}
+        state={{ v: 1, preset: presetId, ...(presetId === FREE.id ? { outline } : { handles }), gauge, yarn, texture }}
         onRestore={restoreShape} onInvalid={() => pick(FREE.id)} />
       {preset.measures && <fieldset className="ks-measures">
         <legend>Or knit it to measurements</legend>
@@ -519,6 +537,14 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           })}</tbody>
         </table>}
       </div>}
+      {result?.texture && <section className="ks-verdict ks-texture-report" aria-label="Texture and float report">
+        <b>{result.texture.texture_name.replaceAll("_", " ")}</b>
+        <p>{fmt(result.texture.modified_stitches)} stitches changed. Longest float: {fmt(result.texture.max_float_mm, 1)} mm.
+          {result.texture.trapped_float_cells > 0 && ` The engine changed ${fmt(result.texture.trapped_float_cells)} motif cells to trap floats.`}</p>
+        {!!result.texture.float_warnings.length && <p role="status">{result.texture.float_warnings.length} float warnings; marked courses need review before export.</p>}
+        {result.texture.notes.map((note, i) => <p key={i}>{note}</p>)}
+        <p>The stitch map uses your stated gauge. Swatch the chosen texture to check its dimensions.</p>
+      </section>}
       <p className="ks-machine" data-state={vmBusy ? "loading" : vm ? "ready" : "idle"}>
         {vmBusy ? "Running it on the hand-knitting machine model…"
           : vm ? `The engine's hand-knitting machine model ran it: ${fmt(vm.op_count)} instructions, ${vm.checks_passed.length} checks passed.`

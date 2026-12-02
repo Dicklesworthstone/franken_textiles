@@ -121,3 +121,18 @@ test("validation copies geometry and rejects unknown nested fields", () => {
   assert.throws(() => encodeShapeSession(extraGauge, presets), /unsupported field/);
   assert.throws(() => encodeShapeSession(extraYarn, presets), /unsupported field/);
 });
+
+
+test("painted motifs round-trip independently and malformed texture state never silently changes", () => {
+  const source = { ...panel(), texture: { kind: "stranded_fair_isle",
+    motif_rows: Array.from({ length: 8 }, (_, i) => i % 2 ? "#.#.#.#." : ".#.#.#.#"), trap_long_floats: true } };
+  const copy = decodeShapeSession(encodeShapeSession(source, presets), presets);
+  assert.deepEqual(copy, source);
+  copy.texture.motif_rows[0] = "........";
+  assert.equal(source.texture.motif_rows[0], ".#.#.#.#");
+  for (const texture of [null, { ...source.texture, kind: "magic" }, { ...source.texture, motif_rows: ["#"] },
+    { ...source.texture, motif_rows: Array(8).fill("abcdefgh") }, { ...source.texture, motif_rows: new Array(8) },
+    { ...source.texture, trap_long_floats: "true" }, { ...source.texture, cached_pattern: {} }]) {
+    assert.throws(() => encodeShapeSession({ ...source, texture }, presets), /Shared shape:/);
+  }
+});

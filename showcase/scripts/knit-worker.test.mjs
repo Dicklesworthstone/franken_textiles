@@ -6,11 +6,11 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../public/knitting/worker.js", import.meta.url), "utf8")
   .replace('import init, * as ftx from "/workbench/pkg/ftx_wasm.js";', "");
 const envelope = result => JSON.stringify({ ok: true, result });
-function worker(inspect) {
+function worker(inspect, outline) {
   const messages = [], calls = [];
   const ftx = {
     wasm_interface_stamp: () => "test-stamp",
-    knit_outline_json: () => envelope({ pattern_json: "original bytes", fidelity: {}, metadata: {}, stitch_count: 1 }),
+    knit_outline_json: outline ?? (() => envelope({ pattern_json: "original bytes", fidelity: {}, metadata: {}, stitch_count: 1 })),
     knit_export_json: () => envelope({ vm_report: { op_count: 8 }, archive_base64: "archive" }),
   };
   if (inspect) ftx.knit_inspect_json = request => { calls.push(JSON.parse(request)); return inspect(request); };
@@ -48,4 +48,19 @@ test("inspection preserves a structured engine refusal", async () => {
   assert.equal(reply.type, "refusal");
   assert.equal(reply.code, "OutOfRange");
   assert.equal(reply.message, "invalid allowance");
+});
+
+test("outline worker retains the exact painted document and native float report", async () => {
+  const texture = { kind: "stranded_fair_isle", motif_rows: [".#", "#."] };
+  const report = { texture_name: "stranded_fair_isle", max_float_mm: 22, float_warnings: [{ course: 4, span_mm: 22 }] };
+  let request;
+  const w = worker(undefined, raw => {
+    request = JSON.parse(raw);
+    return envelope({ pattern_json: ' {"painted":1.0000000000001} ', fidelity: {}, metadata: {}, stitch_count: 16, texture_report: report });
+  });
+  const payload = { panel: { outline_mm: [[0, 0], [30, 0], [0, 30]] }, texture };
+  const reply = await w.run("outline", payload);
+  assert.deepEqual(request, payload);
+  assert.deepEqual(reply.result.texture_report, report);
+  assert.equal(reply.result.pattern_json, ' {"painted":1.0000000000001} ');
 });

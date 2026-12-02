@@ -38,7 +38,7 @@ self.onmessage = async ({ data: msg }) => {
         const outline = turn(request.panel.outline_mm, q);
         try {
           const r = envelope(ftx.knit_outline_json(JSON.stringify({ ...request, panel: { ...request.panel, outline_mm: outline } })));
-          result = { pattern_json: r.pattern_json, fidelity: r.fidelity, metadata: r.metadata, stitch_count: r.stitch_count,
+          result = { pattern_json: r.pattern_json, fidelity: r.fidelity, metadata: r.metadata, stitch_count: r.stitch_count, texture_report: r.texture_report ?? null,
             turn: q, outline, upright_refusal: q ? first?.message ?? null : null };
           break;
         } catch (error) {

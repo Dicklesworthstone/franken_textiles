@@ -70,7 +70,7 @@ export default function ShapeShare({ state, identity, disabled, onRestore, onInv
   const current = shared?.identity === identity ? shared : null;
   return <section className="ks-share" aria-label="Share this shape">
     <button type="button" onClick={copy} disabled={disabled}>Copy shape link</button>
-    <small>The link saves this outline, gauge and yarn label. It contains no image and no cached engine result.</small>
+    <small>The link saves this outline, gauge, yarn label and painted texture. It contains no image and no cached engine result.</small>
     {current && <div>
       <label>Shape link<input aria-label="Shape link" readOnly value={current.url} onFocus={e => e.currentTarget.select()} /></label>
       <p role="status">{current.copied ? "Shape link copied." : "Select and copy the link above."}</p>

@@ -445,16 +445,17 @@ export function pieceOutline(piece: Piece): Pt[] {
 }
 
 /** Each stitch as [course, wale, class]: 0 plain, 1 rib (back bed), 2 decrease, 3 cast on (hem), 4 cast-on increase, 5 held at the neck, 6 bound off. */
-export type Stitch = [number, number, number];
+export type Stitch = [number, number, number, number?];
 
 /** Compacts the engine's knit document into what the drawing needs. */
 export function compactStitches(patternJson: string): Stitch[] {
-  const doc = JSON.parse(patternJson) as { stitches: { id: number; course: number; wale: number; bed: string; kind: string }[]; metadata: Record<string, string> };
+  const doc = JSON.parse(patternJson) as { stitches: { id: number; course: number; wale: number; bed: string; kind: string; yarn_id?: string }[]; metadata: Record<string, string> };
   const held = new Set((doc.metadata.held_neck_stitch_ids ?? "").split(",").filter(Boolean).map(Number));
+  const primaryYarn = doc.stitches[0]?.yarn_id;
   return doc.stitches.map(s => {
     const k = held.has(s.id) ? 5 : s.kind === "bind_off" ? 6 : s.kind === "decrease" ? 2 : s.kind === "cast_on" ? (s.course === 0 ? 3 : 4)
       : s.bed === "back" ? 1 : 0;
-    return [s.course, s.wale, k];
+    return s.yarn_id && s.yarn_id !== primaryYarn ? [s.course, s.wale, k, 1] : [s.course, s.wale, k];
   });
 }
 

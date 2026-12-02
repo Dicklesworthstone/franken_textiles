@@ -5,7 +5,10 @@
 /** @typedef {{wales_per_100mm:number, courses_per_100mm:number, needle_pitch_mm:number, yarn_tex:number, relaxed_after_wash:boolean}} ShapeGauge */
 /** @typedef {{skein_length_m?:number, skein_weight_g?:number, waste_factor_pct?:number}} ShapeYarn */
 /** @typedef {{id:string, handles:{key:string, min:ShapePoint, max:ShapePoint}[]}} ShapePreset */
-/** @typedef {{v:1, preset:string, handles?:Record<string, ShapePoint>, outline?:ShapePoint[], gauge:ShapeGauge, yarn:ShapeYarn}} ShapeSession */
+/** @typedef {{kind:string, motif_rows:string[], trap_long_floats:boolean}} ShapeTexture */
+/** @typedef {{v:1, preset:string, handles?:Record<string, ShapePoint>, outline?:ShapePoint[], gauge:ShapeGauge, yarn:ShapeYarn, texture?:ShapeTexture}} ShapeSession */
+
+export const SHAPE_TEXTURE_KINDS = ["stockinette", "garter", "seed", "double_moss", "rib_1x1", "rib_2x2", "basketweave", "stranded_fair_isle"];
 
 export const SHAPE_SESSION_PREFIX = "#kn-shape=";
 export const MAX_SHAPE_SESSION_LENGTH = 24000;
@@ -73,7 +76,7 @@ export function validateShapeSession(value, presets) {
   if (input.v !== 1) invalid("unsupported version; this page understands version 1.");
   if (typeof input.preset !== "string") invalid("preset must be a name.");
   const free = input.preset === "free";
-  fields(input, ["v", "preset", free ? "outline" : "handles", "gauge", "yarn"], [], "state");
+  fields(input, ["v", "preset", free ? "outline" : "handles", "gauge", "yarn"], ["texture"], "state");
 
   const rawGauge = object(input.gauge, "gauge");
   fields(rawGauge, ["wales_per_100mm", "courses_per_100mm", "needle_pitch_mm", "yarn_tex", "relaxed_after_wash"], [], "gauge");
@@ -110,6 +113,19 @@ export function validateShapeSession(value, presets) {
 
   /** @type {ShapeSession} */
   const state = { v: 1, preset: input.preset, gauge: /** @type {ShapeGauge} */ (gauge), yarn };
+  if (Object.hasOwn(input, "texture")) {
+    const texture = object(input.texture, "texture");
+    fields(texture, ["kind", "motif_rows", "trap_long_floats"], [], "texture");
+    if (typeof texture.kind !== "string" || !SHAPE_TEXTURE_KINDS.includes(texture.kind)) {
+      invalid("texture kind is not supported by this studio.");
+    }
+    if (!Array.isArray(texture.motif_rows) || texture.motif_rows.length !== 8 ||
+        Array.from(texture.motif_rows).some(row => typeof row !== "string" || !/^[.#]{8}$/.test(row))) {
+      invalid("painted motif must contain eight rows of eight '.' or '#' cells.");
+    }
+    if (typeof texture.trap_long_floats !== "boolean") invalid("float trapping must be true or false.");
+    state.texture = { kind: texture.kind, motif_rows: [...texture.motif_rows], trap_long_floats: texture.trap_long_floats };
+  }
   if (free) {
     const raw = input.outline;
     if (!Array.isArray(raw) || raw.length < 3 || raw.length > MAX_OUTLINE_POINTS) {

@@ -225,6 +225,10 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ks-st-inc{fill:none;stroke:#3f7a4a;stroke-width:.85;stroke-linecap:round;stroke-linejoin:round}
 .ks-st-held{fill:none;stroke:#c68a12;stroke-width:1.3;stroke-linecap:round}
 .ks-st-edge{fill:none;stroke:#4a443a;stroke-width:.8;stroke-linecap:round}
+.ks-st-contrast{fill:none;stroke:#246678;stroke-width:.85;stroke-linecap:round;stroke-linejoin:round}
+.ks-float-warning line{stroke:#bd523d;stroke-width:1.2;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
+.ks-key[data-k="contrast"]::before{background:#246678}
+.ks-key[data-k="float"]::before{background:#bd523d}
 .ks-line{fill:none;stroke:#1d272d;stroke-width:1.1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .ks-lag{fill:none;stroke:#d0331f;stroke-width:2.2;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .ks-worst circle{fill:none;stroke:#d0331f;stroke-width:1.5;vector-effect:non-scaling-stroke}
@@ -296,6 +300,14 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ks-measures{margin:0;padding:10px 12px 4px;border:1px solid #ddd6c8;border-radius:8px;background:#fffdf8}
 .ks-measures legend{padding:0 4px;font:500 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#87402f}
 .ks-yarn-controls p,.ks-yarn-estimate p,.ks-image p{font-size:12.5px;line-height:1.5;color:#485357}
+.ks-texture-controls p,.ks-texture-report p{font-size:12.5px;line-height:1.5;color:#485357}
+.ks-texture-controls>label:first-of-type{display:grid;gap:5px;font-size:13px}
+.ks-texture-controls select{width:100%;padding:8px;border:1px solid #bdb6a6;border-radius:5px;background:#fffdf8;color:#303c3f}
+.ks-motif-grid{display:grid;grid-template-columns:repeat(8,1fr);max-width:248px;gap:3px;margin:10px 0;touch-action:none}
+.ks-motif-grid button{aspect-ratio:1;border:1px solid #988b73;border-radius:3px;background:#d1c0a0;cursor:crosshair;min-height:25px}
+.ks-motif-grid button[aria-pressed="true"]{background:#246678;border-color:#194b59}
+.ks-motif-grid button:focus-visible{outline:3px solid #b4472f;outline-offset:2px}
+.ks-motif-reset{padding:6px 10px;margin:0 0 9px;border:1px solid #988b73;border-radius:5px;background:#fffdf8;font:600 12px var(--sans);cursor:pointer}
 .ks-number-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .ks-number-grid label,.ks-image label{display:grid;gap:4px;min-width:0;font-size:12px}
 .ks-number-grid input,.ks-image input,.ks-image select{box-sizing:border-box;min-width:0;width:100%;min-height:36px;padding:6px;border:1px solid #b8b1a5;border-radius:4px;background:#fffdf8;color:var(--ink);font:inherit}

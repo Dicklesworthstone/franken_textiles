@@ -318,3 +318,103 @@ test("a shared drawing cancels an active handle drag before the next pointer mov
   await s.tick(90);
   assert.deepEqual(s.next("outline").payload.request.panel.outline_mm, saved.outline);
 });
+
+
+const textureReport = {
+  texture_name: "stranded_fair_isle", modified_stitches: 20, preserved_structural_stitches: 8,
+  trapped_float_cells: 0, max_float_mm: 22.7,
+  float_warnings: [{ course: 1, carrier_id: "6", span_stitches: 5, span_mm: 22.7, exceeds_child_cap: true }],
+  notes: ["Split shoulder yarns are retained."],
+};
+const chooseTexture = async (s, kind) => act(async () =>
+  s.view.root.findByProps({ "aria-label": "Shape stitch texture" }).props.onChange({ target: { value: kind } }));
+const paintCell = async s => act(async () =>
+  s.view.root.findByProps({ "aria-label": "Motif row 1, stitch 1" }).props.onClick({ detail: 0 }));
+
+test("painting invalidates stale knitting and forwards the exact changed motif without changing the outline", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "stranded_fair_isle");
+  s.noOldResult();
+  await s.tick(90);
+  const old = s.next("outline");
+  assert.equal(old.payload.texture.kind, "stranded_fair_isle");
+  assert.equal(old.payload.texture.motif_rows[0][0], ".");
+  await paintCell(s); await s.tick(90);
+  const latest = s.next("outline");
+  assert.equal(latest.payload.texture.motif_rows[0][0], "#");
+  assert.deepEqual(latest.payload.panel, old.payload.panel);
+  assert.deepEqual(latest.payload.gauge, old.payload.gauge);
+  await s.answer(old, s.shapeReply());
+  s.noOldResult();
+  const reply = s.shapeReply();
+  reply.result.texture_report = textureReport;
+  reply.result.pattern_json = JSON.stringify({ stitches: [
+    { id: 0, course: 0, wale: 0, bed: "front", kind: "cast_on", yarn_id: "studio-yarn" },
+    { id: 1, course: 1, wale: 0, bed: "front", kind: "knit", yarn_id: "studio-contrast-yarn" },
+  ], metadata: {} });
+  await s.answer(latest, reply);
+  assert.equal(s.published.length, 1);
+  assert.equal(s.published[0].patternJson, reply.result.pattern_json);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-st-contrast" }).length, 1);
+  assert.equal(s.view.root.findAllByProps({ "aria-label": "Float warning at course 1" }).length, 1);
+  await s.tick(700);
+  const machine = s.next("machine"), inspect = s.next("inspect");
+  assert.equal(machine.payload.pattern_json, reply.result.pattern_json);
+  assert.equal(inspect.payload.pattern_json, reply.result.pattern_json);
+  await paintCell(s);
+  await s.answer(machine, { ok: true, ms: 1, result: { vm: baked.vm, archive_base64: "old-painted-archive" } });
+  await s.answer(inspect, { ok: true, ms: 1, result: { report: inspectionReport } });
+  s.noOldResult();
+  assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-texture-report" }).length, 0);
+});
+
+test("painting several cells in one React batch retains every point of the stroke", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "stranded_fair_isle");
+  const cell = label => s.view.root.findByProps({ "aria-label": label });
+  await act(async () => {
+    cell("Motif row 1, stitch 1").props.onPointerDown({ button: 0 });
+    cell("Motif row 1, stitch 3").props.onPointerEnter({ buttons: 1 });
+    s.view.root.findByProps({ "aria-label": "Paint repeating motif" }).props.onPointerUp();
+  });
+  assert.equal(cell("Motif row 1, stitch 1").props["aria-pressed"], true);
+  assert.equal(cell("Motif row 1, stitch 3").props["aria-pressed"], true);
+  s.noOldResult();
+  await s.tick(90);
+  assert.equal(s.next("outline").payload.texture.motif_rows[0], "###..#..");
+});
+
+test("canonical float refusal leaves the diagnostic motif visible and never exposes an export", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "stranded_fair_isle"); await s.tick(90);
+  const reply = s.shapeReply(); reply.result.texture_report = textureReport;
+  await s.answer(s.next("outline"), reply); await s.tick(700);
+  await s.answer(s.next("machine"), { ok: false, code: "ChildSafety", message: "interior float 22.7 mm exceeds 12.0 mm finger-snag cap", ms: 1 });
+  assert.equal(s.stage().props["data-outcome"], "refused");
+  assert.equal(s.view.root.findAllByProps({ className: "ks-download" }).length, 0);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-watch" }).length, 0);
+  assert.equal(s.view.root.findAllByProps({ "aria-label": "Float warning at course 1" }).length, 1);
+  assert.match(JSON.stringify(s.view.toJSON()), /22.7 mm exceeds 12.0 mm/);
+  await act(async () => s.view.root.findByProps({ "aria-label": "Trap long motif floats" }).props.onChange({ target: { checked: true } }));
+  s.noOldResult(); await s.tick(90);
+  assert.equal(s.next("outline").payload.texture.trap_long_floats, true);
+});
+
+test("shape links and last-good restoration retain the authored texture and painted cells", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "stranded_fair_isle"); await paintCell(s); await s.tick(90);
+  const original = s.next("outline");
+  await s.answer(original, s.shapeReply());
+  await act(async () => { await s.view.root.findAllByType("button").find(n => n.children.includes("Copy shape link")).props.onClick(); });
+  const hash = new URL(s.copied[0]).hash;
+  const saved = decodeShapeSession(hash, s.presets);
+  assert.equal(saved.texture.kind, "stranded_fair_isle");
+  assert.equal(saved.texture.motif_rows[0][0], "#");
+  await chooseTexture(s, "seed"); await s.hash(hash); await s.tick(90);
+  const restored = s.next("outline");
+  assert.deepEqual(restored.payload.texture, original.payload.texture);
+  assert.equal(s.view.root.findByProps({ "aria-label": "Motif row 1, stitch 1" }).props["aria-pressed"], true);
+  await s.answer(restored, { ok: false, code: "refused", message: "check failed", ms: 1 });
+  await act(async () => s.view.root.findAllByType("button").find(n => n.children.includes("Back to the last shape it knitted")).props.onClick());
+  assert.equal(s.view.root.findByProps({ "aria-label": "Shape stitch texture" }).props.value, "stranded_fair_isle");
+});
