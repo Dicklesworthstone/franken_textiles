@@ -1052,6 +1052,46 @@ impl WebDrapeSession {
         .map_err(|e| JsError::new(&e))
     }
 
+    /// As `posed`, put straight into `state` (from `checkpoint`) instead of sewing: the session a
+    /// checkpointed one with this body, pattern, settings and pose continues exactly as. The summary has
+    /// null `frames`, the replay is empty and the report is `{"resumed": true}`.
+    ///
+    /// # Errors
+    /// As `posed` before the sewing; a malformed state, or one that does not fit this scene or that the
+    /// scene does not admit.
+    pub fn resume(
+        body_header: &str,
+        body_data: &[u8],
+        pattern: &str,
+        settings_json: &str,
+        left_deg: f64,
+        right_deg: f64,
+        state: &[f64],
+    ) -> Result<WebDrapeSession, JsError> {
+        let pattern: serde_json::Value =
+            serde_json::from_str(pattern).map_err(|e| JsError::new(&format!("pattern: {e}")))?;
+        let settings = serde_json::from_str(settings_json)
+            .map_err(|e| JsError::new(&format!("session settings: {e}")))?;
+        let body = crate::session::PosableBody::parse(body_header, body_data)
+            .map_err(|e| JsError::new(&e))?;
+        let state = crate::session::state_from_flat(state).map_err(|e| JsError::new(&e))?;
+        crate::session::Session::resume_posed(body, &pattern, settings, left_deg, right_deg, &state)
+            .map(|inner| WebDrapeSession { inner })
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// The cloth's state for `resume`, taken in the pose the garment was sewn in. It also drops the
+    /// factor the next step would have reused, so this session and a resumed one continue alike.
+    ///
+    /// # Errors
+    /// The session has moved away from that pose.
+    pub fn checkpoint(&mut self) -> Result<Vec<f64>, JsError> {
+        self.inner
+            .checkpoint()
+            .map(|state| crate::session::state_to_flat(&state))
+            .map_err(|e| JsError::new(&e))
+    }
+
     /// Counts, pieces, the opening drape's phases and its report (`ftx-drape-session/1`) as JSON text.
     #[must_use]
     pub fn summary(&self) -> String {

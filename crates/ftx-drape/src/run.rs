@@ -535,10 +535,8 @@ pub fn drape_observed(
     let arm_deg = effective_arm_deg(body)?;
     let scope = simulation_scope(pattern)?;
     let material = crate::material::resolve(pattern, opts)?;
-    let opts = &material.options;
-    let fabric = material.fabric;
     // an elastic casing is simulated at its cut length and drawn up by its elastic
-    let elastics = elastic_casings(pattern, opts.elastic_ea)?;
+    let elastics = elastic_casings(pattern, material.options.elastic_ea)?;
     let simulated;
     let pattern = if elastics.is_empty() {
         pattern
@@ -546,6 +544,225 @@ pub fn drape_observed(
         simulated = casings_at_cut_length(pattern, &elastics);
         &simulated
     };
+    let (scene, display_contact) =
+        start_scene(pattern, body, &material, &elastics, &mut progress, refused)?;
+    drape_from_start(
+        pattern,
+        fit_spec,
+        body,
+        material,
+        &elastics,
+        scope,
+        arm_deg,
+        scene,
+        display_contact,
+        progress,
+        refused,
+    )
+}
+
+/// A draped scene's dynamic state at one instant: what [`resume`] needs, beside the inputs that built the
+/// scene, to continue it. Positions and velocities are the welded solver's (m, m/s; z up).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrapeState {
+    /// Welded cloth positions (m).
+    pub x: Vec<Vec3>,
+    /// Welded cloth velocities (m/s).
+    pub v: Vec<Vec3>,
+    /// Generalized-alpha accelerations (m/s²) once initialized, else `None`.
+    pub a: Option<Vec<Vec3>>,
+    /// The gravity the next step applies (m/s²).
+    pub gravity: Vec3,
+    /// Lagged-friction rounds per step.
+    pub friction_rounds: usize,
+    /// What a run changes in the contact, when the scene has contact.
+    pub contact: Option<ContactState>,
+}
+
+/// The contact quantities a run changes: the cloth offset ramped up so far and the barrier stiffnesses
+/// an adaptive barrier has reached.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContactState {
+    /// Cloth–body offset ξ (m).
+    pub thickness: f64,
+    /// Cloth–body barrier stiffness κ (N/m).
+    pub kappa: f64,
+    /// Cloth–cloth barrier stiffness κ (N/m), with cloth–cloth contact on.
+    pub self_kappa: Option<f64>,
+}
+
+impl DrapeState {
+    /// Captures `scene`'s state and drops the factor its next step would have reused, so that `scene`
+    /// and a scene [`resume`]d from the result continue identically.
+    pub fn checkpoint(scene: &mut Scene) -> Self {
+        scene.solver.forget_reused_factor();
+        let solver = &scene.solver;
+        Self {
+            x: solver.x.clone(),
+            v: solver.v.clone(),
+            a: solver.initialized_acceleration().map(<[Vec3]>::to_vec),
+            gravity: solver.gravity,
+            friction_rounds: solver.friction_rounds,
+            contact: solver.contact.as_ref().map(|c| ContactState {
+                thickness: c.params.thickness,
+                kappa: c.params.kappa,
+                self_kappa: c.self_contact_params().map(|p| p.kappa),
+            }),
+        }
+    }
+}
+
+/// Builds the scene [`drape`] starts from with these inputs and puts `state` in it: the same mesh, welds,
+/// start relaxation, contact set-up and solver settings, then the state's positions, velocities,
+/// accelerations, gravity, friction rounds, cloth offset and barrier stiffnesses. With the inputs of the
+/// run `state` was [checkpointed](DrapeState::checkpoint) from, and `body` posed as it was then, the
+/// scene continues that run step for step. No phase runs and nothing is reported: the state's history
+/// (and every claim about it) belongs to the run it came from.
+///
+/// # Errors
+/// Every refusal of building the start, as [`drape`]. A material with history (relaxation, plasticity,
+/// knit hysteresis), which positions and velocities cannot carry. A state that does not fit the scene: a
+/// count or a contact set-up that differs, a non-finite value, more friction rounds than the options
+/// allow, an offset outside (0, the scene's target] or a stiffness that is not positive. And a state the
+/// scene does not admit: cloth through the body or within its offset of it, or cloth–cloth contact that
+/// the self-contact audit refuses.
+pub fn resume(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    state: &DrapeState,
+) -> Result<Scene, Refusal> {
+    let invalid = |message: String| Refusal::new(RefusalCode::InvalidDocument, message);
+    effective_arm_deg(body)?;
+    let material = crate::material::resolve(pattern, opts)?;
+    let elastics = elastic_casings(pattern, material.options.elastic_ea)?;
+    let simulated;
+    let pattern = if elastics.is_empty() {
+        pattern
+    } else {
+        simulated = casings_at_cut_length(pattern, &elastics);
+        &simulated
+    };
+    let (mut scene, _) = start_scene(
+        pattern,
+        body,
+        &material,
+        &elastics,
+        &mut |_: &str| {},
+        &mut None,
+    )?;
+    if scene.solver.check_settling_history().is_err() {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "a drape whose material has history (relaxation, plasticity or knit hysteresis) cannot be \
+             resumed from positions and velocities; sew and drape it from the start",
+        ));
+    }
+    let n = scene.solver.x.len();
+    if state.x.len() != n || state.v.len() != n || state.a.as_ref().is_some_and(|a| a.len() != n) {
+        return Err(invalid(format!(
+            "the state has {} positions, {} velocities and {} accelerations; this scene has {n} welded \
+             vertices (a different pattern, mesh or body?)",
+            state.x.len(),
+            state.v.len(),
+            state.a.as_ref().map_or(0, Vec::len)
+        )));
+    }
+    let finite = |points: &[Vec3]| points.iter().all(|p| p.is_finite());
+    if !finite(&state.x)
+        || !finite(&state.v)
+        || !state.a.as_deref().is_none_or(finite)
+        || !state.gravity.is_finite()
+    {
+        return Err(Refusal::new(
+            RefusalCode::NonFinite,
+            "the state holds a non-finite position, velocity, acceleration or gravity",
+        ));
+    }
+    let most_rounds = material.options.lag_rounds.into_iter().max().unwrap_or(0);
+    if state.friction_rounds > most_rounds {
+        return Err(invalid(format!(
+            "the state asks for {} friction rounds a step; the options allow at most {most_rounds}",
+            state.friction_rounds
+        )));
+    }
+    match (scene.solver.contact.as_mut(), state.contact) {
+        (None, None) => {}
+        (Some(contact), Some(c)) => {
+            if contact.self_contact_params().is_some() != c.self_kappa.is_some() {
+                return Err(invalid(
+                    "the state and the scene differ in whether cloth–cloth contact is on".into(),
+                ));
+            }
+            if !(c.thickness.is_finite()
+                && c.thickness > 0.0
+                && c.thickness <= scene.target_thickness)
+            {
+                return Err(invalid(format!(
+                    "the state's cloth offset {} m is outside (0, {}] m",
+                    c.thickness, scene.target_thickness
+                )));
+            }
+            let stiff = |k: f64| k.is_finite() && k > 0.0;
+            if !stiff(c.kappa) || !c.self_kappa.is_none_or(stiff) {
+                return Err(invalid(
+                    "the state's barrier stiffnesses must be finite and positive".into(),
+                ));
+            }
+            contact.params.thickness = c.thickness;
+            contact.restore_kappas(c.kappa, c.self_kappa);
+        }
+        _ => {
+            return Err(invalid(
+                "the state and the scene differ in whether the cloth has contact".into(),
+            ));
+        }
+    }
+    let solver = &mut scene.solver;
+    solver.x.clone_from(&state.x);
+    solver.v.clone_from(&state.v);
+    match &state.a {
+        Some(a) => solver.set_acceleration(a.clone())?,
+        None => solver.reset_acceleration(),
+    }
+    solver.gravity = state.gravity;
+    solver.friction_rounds = state.friction_rounds;
+    if let Some(contact) = &solver.contact {
+        if contact.first_intersection(&solver.x).is_some() {
+            return Err(Refusal::new(
+                RefusalCode::IntersectingStart,
+                "the state's cloth crosses the body as this scene places it (a different pose or body?)",
+            ));
+        }
+        if let Some(gap) = contact
+            .min_gap(&solver.x, contact.params.dhat)
+            .filter(|&g| g <= 0.0)
+        {
+            return Err(Refusal::new(
+                RefusalCode::IntersectingStart,
+                format!("the state's cloth lies within its offset of the body (gap {gap} m)"),
+            ));
+        }
+        contact.audit_self_contact(&solver.x)?;
+    }
+    Ok(scene)
+}
+
+/// The welded, relaxed start every run begins from, with its solver set up from `material.options`: the
+/// meshed `pattern` placed and relaxed on `body`, cloth–cloth contact enabled when asked for, then the contact
+/// policies, tolerances, integrator, bending model and damping. [`drape_observed`] and [`resume`] both begin
+/// here, so a resumed run is the same solver set up the same way. `pattern` is the simulated one (elastic
+/// casings at their cut length); the replay contact is returned when cloth–cloth contact is on.
+fn start_scene(
+    pattern: &Pattern,
+    body: &DrapeBody,
+    material: &crate::material::MaterialInputs,
+    elastics: &[crate::scene::ElasticCasing],
+    progress: &mut impl FnMut(&str),
+    refused: &mut Option<RefusedRun>,
+) -> Result<(Scene, Option<crate::animation::ReplayContact>), Refusal> {
+    let opts = &material.options;
+    let fabric = material.fabric;
     let mesh = if opts.mesh.is_default() {
         build_garment(pattern, opts.spacing)?
     } else {
@@ -571,8 +788,8 @@ pub fn drape_observed(
         mesh,
         body.frames,
         body.collision,
-        &material,
-        &elastics,
+        material,
+        elastics,
         display_contact.as_mut(),
         scene_options,
     )?;
@@ -694,6 +911,27 @@ pub fn drape_observed(
              contact or displayed-surface admission)"
             ))
     ));
+    Ok((scene, display_contact))
+}
+
+/// [`drape_observed`] from the started scene on: the fold-up record, the sewing, draping and settling
+/// phases, and the report.
+#[allow(clippy::too_many_arguments)]
+fn drape_from_start(
+    pattern: &Pattern,
+    fit_spec: &Value,
+    body: &DrapeBody,
+    material: crate::material::MaterialInputs,
+    elastics: &[crate::scene::ElasticCasing],
+    scope: Value,
+    arm_deg: f64,
+    mut scene: Scene,
+    mut display_contact: Option<crate::animation::ReplayContact>,
+    mut progress: impl FnMut(&str),
+    refused: &mut Option<RefusedRun>,
+) -> Result<DrapeRun, Refusal> {
+    let opts = &material.options;
+    let fabric = material.fabric;
     let initial_positions = scene.positions();
     let first_sewn = FOLD_FRAMES + ZIP_FRAMES;
     if let Some(display) = &mut display_contact {

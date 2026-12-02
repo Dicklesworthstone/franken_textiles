@@ -1409,6 +1409,21 @@ impl Solver {
         &self.a
     }
 
+    /// The tracked accelerations once a step or [`Solver::set_acceleration`] has initialized them;
+    /// `None` while the next Generalized-alpha step would still compute consistent ones itself.
+    #[must_use]
+    pub fn initialized_acceleration(&self) -> Option<&[Vec3]> {
+        self.accel_initialized.then_some(self.a.as_slice())
+    }
+
+    /// Drops the factor the next step would otherwise reuse as its conjugate-gradient preconditioner.
+    /// Only that factor carries arithmetic from one step into the next (the symbolic analysis is a
+    /// function of the sparsity pattern, and the contact's near-pair list never changes a result), so
+    /// after this the solver continues exactly as one rebuilt and given the same state does.
+    pub(crate) fn forget_reused_factor(&mut self) {
+        self.precond = None;
+    }
+
     /// Explicitly set nodal accelerations (m/s²) and mark them initialized (bypassing automatic
     /// consistent-acceleration initialization on the next [`TimeIntegrator::GeneralizedAlpha`] step).
     ///

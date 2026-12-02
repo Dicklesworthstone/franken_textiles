@@ -16,9 +16,9 @@
 
 use std::collections::BTreeMap;
 
-use ftx_core::Vec3;
+use ftx_core::{Refusal, Vec3};
 use ftx_drape::motion::{MotionOptions, MotionReport, advance_body, advance_body_carried};
-use ftx_drape::run::{DrapeBody, DrapeOptions, drape};
+use ftx_drape::run::{ContactState, DrapeBody, DrapeOptions, DrapeState, drape, resume};
 use ftx_drape::scene::{PartFrames, Scene};
 use ftx_drape::stepping::SubdivisionOptions;
 use ftx_drape::{
@@ -750,6 +750,8 @@ pub struct Session {
     body: PosableBody,
     scene: Scene,
     arms: [f64; 2],
+    /// The arm angles the garment was sewn (or resumed) in.
+    sewn_arms: [f64; 2],
     /// Each pose channel's present value, in the body's channel order.
     extra: Vec<f64>,
     replay: Vec<f32>,
@@ -800,148 +802,14 @@ impl Session {
         right_deg: f64,
         mut progress: impl FnMut(&str),
     ) -> Result<Self, String> {
-        let SessionSettings {
-            spacing_mm,
-            sew_steps,
-            drape_steps,
-            max_settle_steps,
-            time_subdivision,
-            self_contact_mm,
-            newton_strategy,
-            integrator,
-            bending_model,
-            compression_model,
-            compression,
-            damping,
-            adaptive_barrier,
-            stick_slip,
-            self_stick_slip,
-            mesh,
-            construction,
-            start_self_repulsion,
-            motion_step_s,
-            motion_carry_mm,
-            motion_intermediate_tol_m_s,
-        } = settings;
-        if !self_contact_mm.is_finite() || self_contact_mm < 0.0 {
-            return Err("self-contact thickness must be finite and nonnegative".into());
-        }
-        if !motion_carry_mm.is_finite() || !(0.0..=100.0).contains(&motion_carry_mm) {
-            return Err("the motion carry radius must lie between 0 and 100 mm".into());
-        }
-        if !motion_step_s.is_finite() || !(1e-4..=0.1).contains(&motion_step_s) {
-            return Err("the motion step must lie between 0.0001 and 0.1 s".into());
-        }
-        if motion_intermediate_tol_m_s
-            .is_some_and(|tol| !(tol.is_finite() && tol > 0.0 && tol <= 0.1))
-        {
-            return Err(
-                "the intermediate move tolerance must lie above 0 and at most 0.1 m/s".into(),
-            );
-        }
-        if sew_steps
-            .saturating_add(drape_steps)
-            .saturating_add(max_settle_steps)
-            > MAX_OPENING_STEPS
-        {
-            return Err(format!(
-                "the opening drape exceeds the {MAX_OPENING_STEPS}-step browser work budget (sew + drape + settle)"
-            ));
-        }
-        let strategy_within_budget = match newton_strategy {
-            NewtonStrategy::ProjectedNewton => true,
-            NewtonStrategy::AdaptiveIlu {
-                pcg_iters,
-                max_shifts,
-            } => pcg_iters <= 256 && max_shifts <= 16,
-            NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
-        };
-        if !strategy_within_budget {
-            return Err("configured newton_strategy exceeds the browser solver work budget".into());
-        }
-        let defaults = DrapeOptions::default();
-        let mut options = DrapeOptions {
-            spacing: spacing_mm,
-            sew_steps,
-            drape_steps,
-            max_settle_steps,
-            time_subdivision: time_subdivision.then(SubdivisionOptions::default),
-            newton_strategy,
-            integrator,
-            bending_model,
-            compression_model,
-            compression,
-            damping,
-            adaptive_barrier,
-            stick_slip,
-            self_stick_slip,
-            mesh,
-            construction,
-            start_self_repulsion,
-            ..defaults
-        };
-        if self_contact_mm > 0.0 {
-            options.self_contact = Some(ftx_drape::contact::ContactParams {
-                thickness: self_contact_mm * 1e-3,
-                ..options.contact
-            });
-        }
-        options.validate().map_err(|refusal| refusal.to_string())?;
+        let (options, motion, carry_m) = session_options(settings)?;
         let pattern = Pattern::new(pattern.clone());
-        let base = body.base_arm_deg();
-        let collision = body.collision_at(left_deg, right_deg);
-        let display = body.display_at(left_deg, right_deg);
-        let run = {
-            let frames = body.frames_at(left_deg, right_deg)?;
-            drape(
-                &pattern,
-                fit_spec,
-                &DrapeBody {
-                    frames: &frames,
-                    collision: (&collision, &body.collision.triangles),
-                    display: (&display, &body.display.triangles),
-                    // Retain the legacy common angle for equal arms, and the exact pair when they differ.
-                    arm_deg: left_deg.max(right_deg),
-                    arm_pose: (left_deg != right_deg).then_some(ftx_body::drape::ArmPose {
-                        left_abduction_deg: left_deg,
-                        right_abduction_deg: right_deg,
-                    }),
-                },
-                &options,
-                &mut progress,
-            )
-            .map_err(|refusal| refusal.to_string())?
-        };
-        let mesh = &run.scene.mesh;
-        let pieces: Vec<Value> = mesh
-            .instances
-            .iter()
-            .zip(&mesh.inst_range)
-            .map(|(id, &(first, end))| json!({"id": id, "first": first, "end": end}))
-            .collect();
-        let seams: Vec<Value> = mesh
-            .seams
-            .iter()
-            .map(|seam| json!({"id": seam.id, "side_a": seam.side_a, "side_b": seam.side_b}))
-            .collect();
-        let (low, high) = body.arm_range();
-        let summary = json!({
-            "schema": "ftx-drape-session/1",
-            "cloth_vertices": mesh.verts2d.len(),
-            "cloth_triangles": mesh.faces.len(),
-            "solver_vertices": run.scene.solver.x.len(),
-            "pieces": pieces,
-            "seams": seams,
-            "frames": {"count": run.fold.frames.len(), "fold": run.fold.fold, "zip": run.fold.zip,
-                       "sew": run.fold.sew, "drape": run.fold.drape},
-            "base_arm_deg": base,
-            "arm_range_deg": [low, high],
-            "arm_angles_deg": body.arm_angles(),
-            "arms_deg": [left_deg, right_deg],
-            "channels": body.channels().iter().map(|c| json!({"name": c.name, "values": c.values, "base": c.base})).collect::<Vec<_>>(),
-            "report": run.report,
-        });
-        let extra = body.channel_bases();
+        let run = on_body(&body, left_deg, right_deg, |drape_body| {
+            drape(&pattern, fit_spec, drape_body, &options, &mut progress)
+        })?;
+        let frames = json!({"count": run.fold.frames.len(), "fold": run.fold.fold, "zip": run.fold.zip,
+                            "sew": run.fold.sew, "drape": run.fold.drape});
+        let summary = session_summary(&body, &run.scene, [left_deg, right_deg], frames, run.report);
         let replay = run
             .fold
             .frames
@@ -949,22 +817,341 @@ impl Session {
             .flat_map(|frame| flat(frame))
             .collect();
         Ok(Self {
+            extra: body.channel_bases(),
             body,
             scene: run.scene,
             arms: [left_deg, right_deg],
-            extra,
+            sewn_arms: [left_deg, right_deg],
             replay,
             summary,
-            motion: MotionOptions {
-                max_step_s: motion_step_s,
-                intermediate_tol: motion_intermediate_tol_m_s,
-                ..MotionOptions::default()
-            },
-            carry_m: (motion_carry_mm > 0.0).then_some(motion_carry_mm * 1e-3),
+            motion,
+            carry_m,
             last_move: Value::Null,
         })
     }
 
+    /// The session [`Session::start_posed`] would sew with these inputs, put straight into `state` instead
+    /// of sewing ([`ftx_drape::run::resume`]): the state a session [checkpointed](Session::checkpoint) in
+    /// the same pose with the same body, pattern and settings. Its summary has no fold-up frames (`frames`
+    /// is null), no replay and, in place of the drape's report, `{"resumed": true}`: the state's history and
+    /// its report belong to the session it came from.
+    ///
+    /// # Errors
+    /// As [`Session::start_posed`] before the sewing, and every refusal of the resume: a state that does not
+    /// fit this scene or that the scene does not admit.
+    pub fn resume_posed(
+        body: PosableBody,
+        pattern: &Value,
+        settings: SessionSettings,
+        left_deg: f64,
+        right_deg: f64,
+        state: &DrapeState,
+    ) -> Result<Self, String> {
+        let (options, motion, carry_m) = session_options(settings)?;
+        let pattern = Pattern::new(pattern.clone());
+        let scene = on_body(&body, left_deg, right_deg, |drape_body| {
+            resume(&pattern, drape_body, &options, state)
+        })?;
+        let summary = session_summary(
+            &body,
+            &scene,
+            [left_deg, right_deg],
+            Value::Null,
+            json!({"resumed": true}),
+        );
+        Ok(Self {
+            extra: body.channel_bases(),
+            body,
+            scene,
+            arms: [left_deg, right_deg],
+            sewn_arms: [left_deg, right_deg],
+            replay: Vec::new(),
+            summary,
+            motion,
+            carry_m,
+            last_move: Value::Null,
+        })
+    }
+
+    /// The cloth's state, from which [`Session::resume_posed`] continues exactly as this session will.
+    /// Taken only in the pose the session was sewn in (arms as sewn, every channel at its base), where a
+    /// resumed scene is built.
+    ///
+    /// # Errors
+    /// The session has moved away from that pose.
+    pub fn checkpoint(&mut self) -> Result<DrapeState, String> {
+        if self.arms != self.sewn_arms || self.extra != self.body.channel_bases() {
+            return Err(format!(
+                "a checkpoint is taken in the pose the garment was sewn in (arms {}° and {}°, every channel at its base)",
+                self.sewn_arms[0], self.sewn_arms[1]
+            ));
+        }
+        Ok(DrapeState::checkpoint(&mut self.scene))
+    }
+}
+
+/// The drape options, the move options and the carry radius (m) of `settings`, after the browser's checks.
+fn session_options(
+    settings: SessionSettings,
+) -> Result<(DrapeOptions, MotionOptions, Option<f64>), String> {
+    let SessionSettings {
+        spacing_mm,
+        sew_steps,
+        drape_steps,
+        max_settle_steps,
+        time_subdivision,
+        self_contact_mm,
+        newton_strategy,
+        integrator,
+        bending_model,
+        compression_model,
+        compression,
+        damping,
+        adaptive_barrier,
+        stick_slip,
+        self_stick_slip,
+        mesh,
+        construction,
+        start_self_repulsion,
+        motion_step_s,
+        motion_carry_mm,
+        motion_intermediate_tol_m_s,
+    } = settings;
+    if !self_contact_mm.is_finite() || self_contact_mm < 0.0 {
+        return Err("self-contact thickness must be finite and nonnegative".into());
+    }
+    if !motion_carry_mm.is_finite() || !(0.0..=100.0).contains(&motion_carry_mm) {
+        return Err("the motion carry radius must lie between 0 and 100 mm".into());
+    }
+    if !motion_step_s.is_finite() || !(1e-4..=0.1).contains(&motion_step_s) {
+        return Err("the motion step must lie between 0.0001 and 0.1 s".into());
+    }
+    if motion_intermediate_tol_m_s.is_some_and(|tol| !(tol.is_finite() && tol > 0.0 && tol <= 0.1))
+    {
+        return Err("the intermediate move tolerance must lie above 0 and at most 0.1 m/s".into());
+    }
+    if sew_steps
+        .saturating_add(drape_steps)
+        .saturating_add(max_settle_steps)
+        > MAX_OPENING_STEPS
+    {
+        return Err(format!(
+            "the opening drape exceeds the {MAX_OPENING_STEPS}-step browser work budget (sew + drape + settle)"
+        ));
+    }
+    let strategy_within_budget = match newton_strategy {
+        NewtonStrategy::ProjectedNewton => true,
+        NewtonStrategy::AdaptiveIlu {
+            pcg_iters,
+            max_shifts,
+        } => pcg_iters <= 256 && max_shifts <= 16,
+        NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+    };
+    if !strategy_within_budget {
+        return Err("configured newton_strategy exceeds the browser solver work budget".into());
+    }
+    let defaults = DrapeOptions::default();
+    let mut options = DrapeOptions {
+        spacing: spacing_mm,
+        sew_steps,
+        drape_steps,
+        max_settle_steps,
+        time_subdivision: time_subdivision.then(SubdivisionOptions::default),
+        newton_strategy,
+        integrator,
+        bending_model,
+        compression_model,
+        compression,
+        damping,
+        adaptive_barrier,
+        stick_slip,
+        self_stick_slip,
+        mesh,
+        construction,
+        start_self_repulsion,
+        ..defaults
+    };
+    if self_contact_mm > 0.0 {
+        options.self_contact = Some(ftx_drape::contact::ContactParams {
+            thickness: self_contact_mm * 1e-3,
+            ..options.contact
+        });
+    }
+    options.validate().map_err(|refusal| refusal.to_string())?;
+    Ok((
+        options,
+        MotionOptions {
+            max_step_s: motion_step_s,
+            intermediate_tol: motion_intermediate_tol_m_s,
+            ..MotionOptions::default()
+        },
+        (motion_carry_mm > 0.0).then_some(motion_carry_mm * 1e-3),
+    ))
+}
+
+/// `run` given `body` posed as a drape that starts with the arms at these sampled angles sees it.
+fn on_body<T>(
+    body: &PosableBody,
+    left_deg: f64,
+    right_deg: f64,
+    run: impl FnOnce(&DrapeBody) -> Result<T, Refusal>,
+) -> Result<T, String> {
+    let collision = body.collision_at(left_deg, right_deg);
+    let display = body.display_at(left_deg, right_deg);
+    let frames = body.frames_at(left_deg, right_deg)?;
+    run(&DrapeBody {
+        frames: &frames,
+        collision: (&collision, &body.collision.triangles),
+        display: (&display, &body.display.triangles),
+        // Retain the legacy common angle for equal arms, and the exact pair when they differ.
+        arm_deg: left_deg.max(right_deg),
+        arm_pose: (left_deg != right_deg).then_some(ftx_body::drape::ArmPose {
+            left_abduction_deg: left_deg,
+            right_abduction_deg: right_deg,
+        }),
+    })
+    .map_err(|refusal| refusal.to_string())
+}
+
+/// A session's summary (`ftx-drape-session/1`): counts, the pieces' vertex ranges, each seam's two vertex
+/// runs, the body's arm samples and channels, the opening's `frames` and its `report`.
+fn session_summary(
+    body: &PosableBody,
+    scene: &Scene,
+    arms: [f64; 2],
+    frames: Value,
+    report: Value,
+) -> Value {
+    let mesh = &scene.mesh;
+    let pieces: Vec<Value> = mesh
+        .instances
+        .iter()
+        .zip(&mesh.inst_range)
+        .map(|(id, &(first, end))| json!({"id": id, "first": first, "end": end}))
+        .collect();
+    let seams: Vec<Value> = mesh
+        .seams
+        .iter()
+        .map(|seam| json!({"id": seam.id, "side_a": seam.side_a, "side_b": seam.side_b}))
+        .collect();
+    let (low, high) = body.arm_range();
+    json!({
+        "schema": "ftx-drape-session/1",
+        "cloth_vertices": mesh.verts2d.len(),
+        "cloth_triangles": mesh.faces.len(),
+        "solver_vertices": scene.solver.x.len(),
+        "pieces": pieces,
+        "seams": seams,
+        "frames": frames,
+        "base_arm_deg": body.base_arm_deg(),
+        "arm_range_deg": [low, high],
+        "arm_angles_deg": body.arm_angles(),
+        "arms_deg": arms,
+        "channels": body.channels().iter().map(|c| json!({"name": c.name, "values": c.values, "base": c.base})).collect::<Vec<_>>(),
+        "report": report,
+    })
+}
+
+/// How many numbers lead a state's flat form ([`state_to_flat`]).
+const STATE_HEAD: usize = 11;
+
+/// `state` as one array of numbers for the page: `[n, has_a, has_contact, has_self, gx, gy, gz,
+/// friction_rounds, thickness, kappa, self_kappa]` (flags 0 or 1, absent contact values 0), then the `n`
+/// positions, the `n` velocities and, with `has_a`, the `n` accelerations, each as xyz. Every value is
+/// the solver's own double, so the round trip through [`state_from_flat`] is exact.
+#[must_use]
+pub fn state_to_flat(state: &DrapeState) -> Vec<f64> {
+    let contact = state.contact;
+    let self_kappa = contact.and_then(|c| c.self_kappa);
+    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+    let mut flat = vec![
+        state.x.len() as f64,
+        flag(state.a.is_some()),
+        flag(contact.is_some()),
+        flag(self_kappa.is_some()),
+        state.gravity.x,
+        state.gravity.y,
+        state.gravity.z,
+        state.friction_rounds as f64,
+        contact.map_or(0.0, |c| c.thickness),
+        contact.map_or(0.0, |c| c.kappa),
+        self_kappa.unwrap_or(0.0),
+    ];
+    for points in [Some(&state.x), Some(&state.v), state.a.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        flat.extend(points.iter().flat_map(|p| [p.x, p.y, p.z]));
+    }
+    flat
+}
+
+/// The state [`state_to_flat`] wrote. Whether it fits a scene is [`Session::resume_posed`]'s check.
+///
+/// # Errors
+/// A count, flag or length other than [`state_to_flat`] writes.
+pub fn state_from_flat(flat: &[f64]) -> Result<DrapeState, String> {
+    let head = flat
+        .get(..STATE_HEAD)
+        .ok_or("a cloth state begins with 11 numbers")?;
+    let whole = |value: f64, what: &str| {
+        if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= f64::from(u32::MAX)
+        {
+            Ok(value as usize)
+        } else {
+            Err(format!(
+                "a cloth state's {what} must be a whole number, not {value}"
+            ))
+        }
+    };
+    let flag = |value: f64, what: &str| match value {
+        0.0 => Ok(false),
+        1.0 => Ok(true),
+        _ => Err(format!(
+            "a cloth state's {what} flag is 0 or 1, not {value}"
+        )),
+    };
+    let n = whole(head[0], "vertex count")?;
+    let has_a = flag(head[1], "acceleration")?;
+    let has_contact = flag(head[2], "contact")?;
+    let has_self = flag(head[3], "cloth–cloth contact")?;
+    if has_self && !has_contact {
+        return Err("a cloth state with cloth–cloth contact has contact".into());
+    }
+    let blocks = if has_a { 3 } else { 2 };
+    let expected = n
+        .checked_mul(3 * blocks)
+        .and_then(|values| values.checked_add(STATE_HEAD))
+        .ok_or("a cloth state's vertex count overflows")?;
+    if flat.len() != expected {
+        return Err(format!(
+            "a cloth state of {n} vertices has {expected} numbers, not {}",
+            flat.len()
+        ));
+    }
+    let block = |k: usize| -> Vec<Vec3> {
+        flat[STATE_HEAD + 3 * n * k..STATE_HEAD + 3 * n * (k + 1)]
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[x, y, z]| Vec3::new(x, y, z))
+            .collect()
+    };
+    Ok(DrapeState {
+        x: block(0),
+        v: block(1),
+        a: has_a.then(|| block(2)),
+        gravity: Vec3::new(head[4], head[5], head[6]),
+        friction_rounds: whole(head[7], "friction round count")?,
+        contact: has_contact.then(|| ContactState {
+            thickness: head[8],
+            kappa: head[9],
+            self_kappa: has_self.then_some(head[10]),
+        }),
+    })
+}
+
+impl Session {
     /// Counts, the pieces' vertex ranges, each seam's two vertex runs, the opening drape's phases and its
     /// report (`ftx-drape-session/1`).
     #[must_use]
@@ -1902,6 +2089,74 @@ mod tests {
             .iter()
             .all(|p| (f64::from(p[0]) - 0.015).hypot(f64::from(p[1])) > inradius);
         assert!(outside);
+    }
+
+    #[test]
+    fn a_session_resumed_from_a_checkpoint_continues_it_bit_for_bit() {
+        // `session` sews, then switches gravity off: the state carries that too.
+        let mut sewn = session(0.015);
+        let state = sewn.checkpoint().unwrap();
+        let flat = state_to_flat(&state);
+        assert_eq!(state_from_flat(&flat).unwrap(), state);
+        let resume_with = |state: &DrapeState| {
+            let (header, data) = baked(0.015);
+            let body = PosableBody::parse(&header, &data).unwrap();
+            let pattern: Value = serde_json::from_str(PATTERN).unwrap();
+            let settings = SessionSettings {
+                sew_steps: 24,
+                drape_steps: 0,
+                ..SessionSettings::default()
+            };
+            Session::resume_posed(body, &pattern, settings, 35.0, 35.0, state)
+        };
+        let mut resumed = resume_with(&state).unwrap();
+        assert_eq!(resumed.cloth(), sewn.cloth());
+        assert!(resumed.replay().is_empty());
+        assert_eq!(resumed.summary()["frames"], Value::Null);
+        assert_eq!(resumed.summary()["report"], json!({"resumed": true}));
+        for key in ["pieces", "seams", "cloth_vertices", "arms_deg", "channels"] {
+            assert_eq!(resumed.summary()[key], sewn.summary()[key], "{key}");
+        }
+        // The same move from the same state: the same substeps, Newton iterations and doubles.
+        let moved = sewn.advance(45.0, 35.0, 0.25).unwrap();
+        assert_eq!(resumed.advance(45.0, 35.0, 0.25).unwrap(), moved);
+        assert_eq!(resumed.last_move(), sewn.last_move());
+        assert_eq!(resumed.scene.solver.x, sewn.scene.solver.x);
+        assert_eq!(resumed.scene.solver.v, sewn.scene.solver.v);
+        // A checkpoint is taken only in the pose the garment was sewn in.
+        assert!(sewn.checkpoint().is_err());
+
+        // States that do not fit the scene, or that it does not admit, are refused.
+        let refusal = |state: &DrapeState| resume_with(state).err().unwrap_or_default();
+        let mut short = state.clone();
+        short.x.pop();
+        assert!(refusal(&short).contains("welded"), "{}", refusal(&short));
+        let mut nan = state.clone();
+        nan.v[0].x = f64::NAN;
+        assert!(refusal(&nan).contains("non-finite"), "{}", refusal(&nan));
+        let mut through = state.clone();
+        // The band (radius 40 mm) shifted 30 mm sideways passes through the 30 mm cylinder.
+        for p in &mut through.x {
+            p.x += 0.03;
+        }
+        assert!(refusal(&through).contains("body"), "{}", refusal(&through));
+        let mut rounds = state.clone();
+        rounds.friction_rounds = 1000;
+        assert!(
+            refusal(&rounds).contains("friction"),
+            "{}",
+            refusal(&rounds)
+        );
+        let mut offset = state;
+        let contact = offset.contact.as_mut().expect("the band has contact");
+        contact.thickness = 1.0;
+        assert!(refusal(&offset).contains("offset"), "{}", refusal(&offset));
+        // A malformed flat state is refused before any scene is built.
+        assert!(state_from_flat(&flat[..flat.len() - 1]).is_err());
+        let mut flags = flat.clone();
+        flags[1] = 2.0;
+        assert!(state_from_flat(&flags).is_err());
+        assert!(state_from_flat(&flat[..5]).is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! collides with, the surface the page shows, and each arm sampled at a list of angles.
 //!
 //!   bake-posable-body MODEL.ftxbody MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM]
+//!       [channels=NAME:V,V,.../NAME:V,...]   (NAME: bend, twist, side, sit; see below)
 //!
 //! The body is fitted and posed by the same functions as `ftx drape` (tape fit, nappy occupancy, linear
 //! blend skinning, the wrist-trimmed clothing skin). `upper:MM` (for a garment that ends above the hip,
@@ -16,7 +17,8 @@
 //! measurements.
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Pose, TorsoPose,
+    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Legs, Pose,
+    SkinningMode, TorsoPose,
     Wearer, clothing_skin_with_hands, fit_tape, nappy_occupancy, pose_deltas_with_torso, skin_mesh,
     tape_targets, trimmed_skin,
 };
@@ -266,13 +268,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     };
     let upper = cut_mm.is_some();
-    if !(6..=8).contains(&args.len()) {
+    if !(6..=9).contains(&args.len()) {
         return Err(
-            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,...]".into(),
+            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,.../sit:V,...] [skinning=lbs|dqs]".into(),
         );
     }
-    // Trunk channels (degrees, each must include 0): `bend` forward (flexion), `twist` to the wearer's left,
-    // `side` to the wearer's left (ftx_body::TorsoPose).
+    // `skinning=dqs` poses every sample with dual-quaternion skinning (ftx_body::SkinningMode), which loses less
+    // volume at deep hip bends; the default is Anny's own linear blend skinning.
+    let skinning = match args.get(8).map(String::as_str) {
+        None | Some("skinning=lbs") => SkinningMode::LinearBlend,
+        Some("skinning=dqs") => SkinningMode::DualQuaternion,
+        Some(other) => return Err(format!("the ninth argument is skinning=lbs or skinning=dqs, not {other}").into()),
+    };
+    // Pose channels (degrees, each must include 0): trunk `bend` forward (flexion), `twist` to the wearer's left,
+    // `side` to the wearer's left (ftx_body::TorsoPose); and `sit`, 0 to 90, which flexes both hips forward and
+    // bends both knees by that angle (ftx_body's seated legs at the fraction sit/90), on a whole form only.
+    // No seat is modelled: the form sits on nothing.
     let channels: Vec<(String, Vec<f64>)> = match args.get(7) {
         None => Vec::new(),
         Some(spec) => spec
@@ -281,13 +292,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             .split('/')
             .map(|part| -> Result<(String, Vec<f64>), Box<dyn Error>> {
                 let (name, values) = part.split_once(':').ok_or("a channel is NAME:V,V,...")?;
-                if !["bend", "twist", "side"].contains(&name) {
-                    return Err(format!("unknown channel {name}: bend, twist or side").into());
+                if !["bend", "twist", "side", "sit"].contains(&name) {
+                    return Err(format!("unknown channel {name}: bend, twist, side or sit").into());
                 }
                 let mut values: Vec<f64> = values
                     .split(',')
                     .map(str::parse)
                     .collect::<Result<_, _>>()?;
+                if name == "sit" {
+                    if upper {
+                        return Err("the sit channel needs the legs: use the whole form".into());
+                    }
+                    if let Some(v) = values.iter().find(|v| !(0.0..=90.0).contains(*v)) {
+                        return Err(format!("sit {v} is outside 0 to 90 degrees").into());
+                    }
+                }
                 values.push(0.0);
                 values.sort_by(f64::total_cmp);
                 values.dedup();
@@ -295,19 +314,30 @@ fn main() -> Result<(), Box<dyn Error>> {
             })
             .collect::<Result<_, _>>()?,
     };
-    let torso_of = |name: &str, value: f64| match name {
-        "bend" => TorsoPose {
-            flexion_deg: value,
-            ..TorsoPose::default()
-        },
-        "twist" => TorsoPose {
-            twist_deg: value,
-            ..TorsoPose::default()
-        },
-        _ => TorsoPose {
-            lateral_deg: value,
-            ..TorsoPose::default()
-        },
+    // A channel value as (trunk pose, sit degrees).
+    let pose_of = |name: &str, value: f64| match name {
+        "bend" => (
+            TorsoPose {
+                flexion_deg: value,
+                ..TorsoPose::default()
+            },
+            0.0,
+        ),
+        "twist" => (
+            TorsoPose {
+                twist_deg: value,
+                ..TorsoPose::default()
+            },
+            0.0,
+        ),
+        "side" => (
+            TorsoPose {
+                lateral_deg: value,
+                ..TorsoPose::default()
+            },
+            0.0,
+        ),
+        _ => (TorsoPose::default(), value),
     };
     // Legs end at the top of the thigh: everything skinned to either upper leg and below is removed.
     let legs: &[&str] = if upper {
@@ -339,17 +369,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     let occupancy = nappy_occupancy(&model, &fit.params, &measurements)?;
     let params = occupancy.as_ref().map_or(&fit.params, |o| &o.params);
     let rest = model.rest(params)?;
-    let posed_at_pose = |left: f64, right: f64, torso: &TorsoPose| -> Result<_, Box<dyn Error>> {
+    let posed_at_pose = |left: f64,
+                         right: f64,
+                         torso: &TorsoPose,
+                         sit_deg: f64|
+     -> Result<_, Box<dyn Error>> {
         let mut pose = Pose::drape();
         pose.arm_abduction_deg = Some(base);
         pose.arm_pose = Some(ArmPose {
             left_abduction_deg: left,
             right_abduction_deg: right,
         });
+        // Standing legs add no rotation, so sit 0 is exactly the base pose.
+        if sit_deg != 0.0 {
+            pose.legs = Legs::Seated;
+            pose.leg_fraction = sit_deg / 90.0;
+        }
         pose.validate()?;
-        let posed = model.pose(
+        let posed = model.pose_with_skinning(
             &rest,
             &pose_deltas_with_torso(&model, &rest, &pose, 1.0, torso)?,
+            skinning,
         )?;
         let (collision, display) = if upper {
             let mut roots = vec!["wrist.R", "wrist.L"];
@@ -371,7 +411,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         Ok((posed, collision, display))
     };
-    let posed_at = |left: f64, right: f64| posed_at_pose(left, right, &TorsoPose::default());
+    let posed_at = |left: f64, right: f64| posed_at_pose(left, right, &TorsoPose::default(), 0.0);
 
     let (posed, collision_skin, display_skin) = posed_at(base, base)?;
     let frames = BodyFrames::new(&model, &posed)?;
@@ -493,7 +533,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Each arm on its own, the other at the base angle. Under linear blend skinning a vertex's position is
     // linear in its bones' transforms and each arm's bones turn with that arm only, so the body at any
-    // pair of sampled angles is the base plus the two arms' own displacements.
+    // pair of sampled angles is the base plus the two arms' own displacements. Under dual-quaternion
+    // skinning that holds for every vertex weighted to bones of one arm only (not checked here).
     let mut admitted = Vec::new();
     let mut refused = Vec::new();
     let mut samples = Vec::new();
@@ -579,9 +620,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                     refused_values.push(v);
                     continue;
                 }
-                let (_, c, d) = posed_at_pose(base, base, &torso_of(name, v))?;
+                let (torso, sit) = pose_of(name, v);
+                let (_, c, d) = posed_at_pose(base, base, &torso, sit)?;
                 let (c, d) = surfaces(&c, &d);
-                if crossings(&c)?.is_some() {
+                if let Some(where_) = crossings(&c)? {
+                    eprintln!("channel {name} at {v}: the collision surface crosses itself, {where_}");
                     refused_values.push(v);
                     stopped = true;
                 } else {
@@ -637,7 +680,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "hands": "wrist",
         "form": if upper { "upper" } else { "whole" },
         "trunk_cut_above_floor_mm": cut_mm,
-        "skinning": "lbs",
+        "skinning": skinning,
         "floor_mm": frames.floor_z,
         "radius_h0_mm": RADIUS_RANGE_MM.0,
         "frames": part_frames,

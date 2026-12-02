@@ -39,6 +39,8 @@ export type PoseStatus = {
   precomputed?: boolean;
   /** How long the last sew took in this tab (s). */
   sewSeconds?: number;
+  /** The last sew was the precomputed one, resumed from its checkpoint in `sewSeconds` (same engine and inputs). */
+  resumed?: boolean;
   /** When the running sew began (performance.now()). */
   sewingSince?: number;
   clothVertices?: number;
@@ -50,7 +52,8 @@ export type PoseCommand = { kind: "arms"; left: number; right: number } | { kind
   | { kind: "pose"; left: number; right: number; extra: number[] };
 
 type Sewn = {
-  left: number; right: number; seconds: number;
+  // `resumed`: from the precomputed sew's checkpoint, with no fold-up frames of its own (the opening has them).
+  left: number; right: number; seconds: number; resumed?: boolean;
   summary: {
     cloth_vertices: number; frames: { fold: number; zip: number; sew: number; drape: number };
     pieces: { id: string; first: number; end: number }[];
@@ -248,7 +251,7 @@ export default function PoseScene({ onStatus, command }: {
     const canvas = renderer.domElement;
     canvas.style.cssText = "width:100%;height:100%;display:block";
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "A child's form wearing a bolero. Drag an arm up or down to pose it; when you let go, a small move carries the jacket along with the arm and a larger one sews it on again in that pose. Drag elsewhere to turn the view, right-drag to move it, scroll or pinch to zoom.");
+    canvas.setAttribute("aria-label", "A child's form wearing a bolero. Drag an arm up or down to pose it; when you let go, the solver walks the form and the jacket to that pose live, in short checked steps, and lets the cloth settle. Drag elsewhere to turn the view, right-drag to move it, scroll or pinch to zoom.");
     surface.appendChild(canvas);
     prepareRenderer(renderer);
     renderer.setClearColor(0, 0);
@@ -439,7 +442,11 @@ export default function PoseScene({ onStatus, command }: {
       const key = `${pose[0]}-${pose[1]}${own ? "" : `@${fabric.id}`}`;
       worker.postMessage({ type: "sew", body: BODY, pattern: PATTERN, fit: FIT, settings: SETTINGS, left: pose[0], right: pose[1],
         recorded: own ? `${SEWN}/${pose[0]}-${pose[1]}.json` : undefined, previousRefusal: refusals.get(key),
-        fabric: own ? undefined : fabric.fabric });
+        fabric: own ? undefined : fabric.fabric,
+        // The opening's checkpoint in this cloth: the worker resumes that very sew when its engine and inputs match,
+        // else sews.
+        state: form && pose[0] === form.baseDeg && pose[1] === form.baseDeg
+          ? `${OPENING}-${pose[0]}-${pose[1]}${own ? "" : `@${fabric.id}`}` : undefined });
       status.fabric = fabric.id;
       // After the first sew the garment exists: a precomputed final cloth for this pose can go on at once (only
       // in the pattern's own fabric: no other is precomputed).
@@ -568,17 +575,19 @@ export default function PoseScene({ onStatus, command }: {
       return garment;
     }
 
-    function dress(next: Sewn) {
-      const n = next.summary.cloth_vertices;
+    function dress(arrived: Sewn) {
+      const n = arrived.summary.cloth_vertices;
       // The precomputed opening on show is this very sew when the pose and every cloth coordinate agree: its
       // replay (running or done) stands, and this tab's sew only unlocks posing. Otherwise it is replaced.
       const shown = opening;
       opening = null;
       const stood = standIn;
       standIn = null;
-      const samePose = !!shown && same([shown.left, shown.right], [next.left, next.right]);
+      const samePose = !!shown && same([shown.left, shown.right], [arrived.left, arrived.right]);
       const equal = (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.prototype.every.call(a, (v: number, i: number) => v === b[i]);
-      const openingMatched = samePose && equal(shown!.cloth, next.cloth) && equal(shown!.triangles, next.triangles);
+      const openingMatched = samePose && equal(shown!.cloth, arrived.cloth) && equal(shown!.triangles, arrived.triangles);
+      // A sew resumed from the opening's checkpoint brings no fold-up of its own: the opening's is this very sew's.
+      const next = openingMatched && arrived.frames.length === 0 ? { ...arrived, frames: shown!.frames } : arrived;
       if (samePose && !openingMatched) {
         console.warn("The posing room's precomputed opening differs from this engine's sew: run scripts/bake-pose-opening.mjs.");
       }
@@ -595,8 +604,8 @@ export default function PoseScene({ onStatus, command }: {
       sewn = next;
       clothNow = next.cloth;
       Object.assign(status, {
-        sewn: [next.left, next.right], sewSeconds: next.seconds, clothVertices: n, sewingSince: undefined,
-        flags: next.summary.report?.gating ?? [], precomputed: undefined,
+        sewn: [next.left, next.right], sewSeconds: next.seconds, resumed: !!next.resumed, clothVertices: n,
+        sewingSince: undefined, flags: next.summary.report?.gating ?? [], precomputed: undefined,
       });
       if (refusalNote !== null && status.message === refusalNote) status.message = undefined;
       refusalNote = null;
@@ -606,7 +615,7 @@ export default function PoseScene({ onStatus, command }: {
       if (matched) {
         if (!replay) worn.update(toThree(next.cloth));
         status.phase = replay ? "replay" : "ready";
-      } else if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      } else if (next.frames.length > 0 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         replay = { began: -1 };
         status.phase = "replay";
       } else {

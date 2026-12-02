@@ -72,7 +72,7 @@ export default function PoseRoom() {
             pulling, and the solver walks the real one there in short checked steps, the jacket swinging, creasing
             and settling with it. Every step you see is
             the solver&rsquo;s, drawn as soon as it is solved, in slow motion: each second of the cloth&rsquo;s time takes
-            tens of seconds to compute here. Change the cloth and the jacket is sewn on again in it: silk, cotton
+            tens of seconds to compute here. Change the cloth and the jacket is sewn on in it instead: silk, cotton
             shirting, satin, linen, denim, heavy twill or leather, each a measured specimen from a published study.</p>
         </header>
 
@@ -160,8 +160,10 @@ export default function PoseRoom() {
               <div><dt>Last sewn</dt><dd>{status.precomputed
                 ? `${status.clothVertices?.toLocaleString("en-GB")} cloth points, precomputed by this solver` +
                   (status.phase === "sewing" ? "; this tab is sewing its own before you can pose" : "")
-                : status.sewSeconds === undefined ? "…" :
-                `${status.clothVertices?.toLocaleString("en-GB")} cloth points, sewn and hung in ${status.sewSeconds.toFixed(1)} s in this tab`}</dd></div>
+                : status.sewSeconds === undefined ? "…" : status.resumed
+                ? `${status.clothVertices?.toLocaleString("en-GB")} cloth points: the precomputed sew, picked up in this tab in ${status.sewSeconds.toFixed(1)} s ` +
+                  "(the same solver and inputs; it continues exactly as if sewn here)"
+                : `${status.clothVertices?.toLocaleString("en-GB")} cloth points, sewn and hung in ${status.sewSeconds.toFixed(1)} s in this tab`}</dd></div>
               {status.live && status.live.steps > 0 && <div><dt>Live</dt><dd>
                 {`${status.live.clothSeconds.toFixed(2)} s of cloth time in ${status.live.steps} steps, ${status.live.wallSeconds.toFixed(1)} s to solve here ` +
                   `(slow motion, ${(status.live.wallSeconds / status.live.clothSeconds).toFixed(0)}× real time); ` +
@@ -193,8 +195,9 @@ export default function PoseRoom() {
               long as that step took, so the jacket moves continuously at the solver&rsquo;s pace. At the pose the steps
               go on with the arms still, the cloth swinging and settling, until no point moves faster than 4 mm a
               second (or after 2 s of cloth time). Every step but the last stops at a looser solver tolerance. In
-              our tests (headless Chrome on an 8-core Linux machine busy with other work) a step took 2 to 8 s, so
-              the motion ran 50 to 160 times slower than life; a fresh sew took 20 to 50 s.</li>
+              our tests (headless Chrome on an 8-core Linux machine busy with other work) a step took 2 to 10 s, so
+              the motion ran 50 to 200 times slower than life (slowest when both arms went up); a fresh sew took 20 to
+              50 s.</li>
             <li><b>The trunk bends, turns and leans.</b> The form&rsquo;s spine (five bones from the pelvis to the
               neck) takes a forward bend mostly low in the back, a turn mostly high and a side bend evenly: a
               modelling posture, not a measured range of motion. Each is baked every 11° to 15° and the form moves
@@ -202,7 +205,9 @@ export default function PoseRoom() {
               arms down, so the arms and the trunk move one after the other, never both away from rest at once.</li>
             <li><b>Each cloth is a measured specimen.</b> Changing the cloth sews the jacket on again with that
               specimen&rsquo;s weight per square metre and bending stiffness; the pattern, the form and the solver
-              are the same. Silk at 58 g/m² bends about seventy times more easily than the leather at 815 g/m², and
+              are the same. With the arms at rest that sew was run beforehand by this same solver on the same
+              inputs, and the page picks the session up where it ended (it checks the solver&rsquo;s fingerprint and
+              every input first, and sews here if anything differs); in any other pose it is sewn in this tab. Silk at 58 g/m² bends about seventy times more easily than the leather at 815 g/m², and
               the jacket shows it: the silk falls in and folds finely, the leather stands off the form in a few
               heavy creases. The sources are listed below.</li>
             <li><b>It runs on your device.</b> The solver is compiled to WebAssembly and works in background

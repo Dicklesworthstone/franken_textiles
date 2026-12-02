@@ -4,13 +4,15 @@
 // the worker keeps that session, so the page can walk the form (arms, trunk) under the sewn jacket with the
 // solver's checked moving-body step instead of sewing it on again.
 //
-//   page -> worker   { type: "sew", body, pattern, fit, settings, left, right, fabric? }   (URL stems, settings, degrees;
-//                       `fabric` replaces the pattern's fabric values: {name, areal_g_m2, bending_Nm, tensile_N_m})
+//   page -> worker   { type: "sew", body, pattern, fit, settings, left, right, fabric?, state? }   (URL stems, settings,
+//                       degrees; `fabric` replaces the pattern's fabric values: {name, areal_g_m2, bending_Nm, tensile_N_m};
+//                       `state` is a precomputed sew's stem to resume from instead of sewing, see resumeFrom)
 //                    { type: "live", left, right, extra? }   (live: walk the arms, and the trunk's pose channels in the
 //                       summary's order, toward this pose, posting every step)
 //                    { type: "stop" }   (live: stop after the step being solved; the session stays where it is)
 //   worker -> page   { type: "progress", line }
-//                    { type: "sewn", left, right, seconds, summary, cloth, triangles, flat, frames }
+//                    { type: "sewn", left, right, seconds, resumed, summary, cloth, triangles, flat, frames }
+//                       (resumed: from the state; `frames` is then empty and the summary the recorded sew's)
 //                    { type: "failed", left, right, message }
 //                    { type: "state", left, right, extra, cloth, wall, clothTime, speed, substeps, settling }   (one step)
 //                    { type: "rest", left, right, extra, quiet, speed }   (the cloth is quiet at the target, or settling hit its cap)
@@ -70,7 +72,7 @@ function recordedRefusal(record, sources, settings, left, right) {
 // The last sewn session, kept for moves. A recorded fresh-sew refusal never applies to a move from it.
 let session = null;
 
-async function sew({ body, pattern, fit, settings, left, right, recorded, previousRefusal, fabric }) {
+async function sew({ body, pattern, fit, settings, left, right, recorded, previousRefusal, fabric, state }) {
   live = null;
   postMessage({ type: "progress", line: "loading the solver" });
   // Optional recorded evidence may arrive alongside the engine, but must never delay live sewing.
@@ -92,25 +94,30 @@ async function sew({ body, pattern, fit, settings, left, right, recorded, previo
   }
   const threads = solverThreads();
   postMessage({ type: "progress", line: threads > 1 ? `solver ready on ${threads} threads` : "solver ready" });
-  postMessage({ type: "progress", line: `placing the pieces round the arms at ${left}° and ${right}°` });
   const began = performance.now();
-  let sewn;
-  try {
-    sewn = wasm.WebDrapeSession.posed(header, data, patternText, fitText, settingsText, left, right);
-  } catch (error) {
-    const message = String(error?.message ?? error);
-    const refusal = { schema: "ftx-pose-sewn/1", wasm_interface_stamp: wasm.wasm_interface_stamp(),
-      settings: settings ?? {}, left, right, source_sha256: sources, refused: message };
-    // Cache deterministic numerical nonconvergence only. Download failures, worker crashes, traps
-    // and other transient failures must still be retried, and a missing fingerprint disables reuse.
-    postMessage({ type: "failed", left, right, message,
-      refusal: recordedRefusal(refusal, sources, settingsText, left, right) ? refusal : undefined });
-    return;
+  // Another cloth's state is that cloth's own sew: the pattern's hash (fabric values included) must agree too.
+  const resumed = state ? await resumeFrom(wasm, state, sources, { header, data, patternText, settingsText, left, right }) : null;
+  let sewn = resumed?.session;
+  if (!sewn) {
+    postMessage({ type: "progress", line: `placing the pieces round the arms at ${left}° and ${right}°` });
+    try {
+      sewn = wasm.WebDrapeSession.posed(header, data, patternText, fitText, settingsText, left, right);
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const refusal = { schema: "ftx-pose-sewn/1", wasm_interface_stamp: wasm.wasm_interface_stamp(),
+        settings: settings ?? {}, left, right, source_sha256: sources, refused: message };
+      // Cache deterministic numerical nonconvergence only. Download failures, worker crashes, traps
+      // and other transient failures must still be retried, and a missing fingerprint disables reuse.
+      postMessage({ type: "failed", left, right, message,
+        refusal: recordedRefusal(refusal, sources, settingsText, left, right) ? refusal : undefined });
+      return;
+    }
   }
   const seconds = (performance.now() - began) / 1000;
-  const summary = JSON.parse(sewn.summary());
+  // A resumed session's own summary has no fold-up and no report: those are the checkpointed sew's, recorded with it.
+  const summary = resumed ? { ...resumed.summary, resumed: true } : JSON.parse(sewn.summary());
   const cloth = sewn.cloth(), triangles = sewn.cloth_triangles(), flat = sewn.cloth_pattern_mm();
-  // The whole fold-up, from the flat pieces on the board to the hung jacket.
+  // The whole fold-up, from the flat pieces on the board to the hung jacket (empty when resumed: the page has it).
   const frames = sewn.replay();
   session?.free();
   session = sewn;
@@ -120,8 +127,33 @@ async function sew({ body, pattern, fit, settings, left, right, recorded, previo
   atExtra = channels.map(c => c.base);
   baseArm = summary.base_arm_deg ?? 35;
   lastCloth = cloth.slice();
-  postMessage({ type: "sewn", left, right, seconds, summary, cloth, triangles, flat, frames },
+  postMessage({ type: "sewn", left, right, seconds, resumed: !!resumed, summary, cloth, triangles, flat, frames },
     [cloth.buffer, triangles.buffer, flat.buffer, frames.buffer]);
+}
+
+// The session a precomputed sew was checkpointed in (scripts/bake-pose-opening.mjs: `<state>.json` records the
+// checkpoint, `<state>.state.bin.gz` holds it), when this engine and every argument the sew would take are the ones it
+// was made with: WebDrapeSession.resume rebuilds the same scene and puts the cloth's state in it, and the session then
+// continues exactly as the one that sewed. Anything else (an older engine, another input, a missing or altered file,
+// a state the engine refuses) returns null and the garment is sewn as before.
+async function resumeFrom(wasm, state, sources, { header, data, patternText, settingsText, left, right }) {
+  if (!sources || typeof wasm.WebDrapeSession.resume !== "function") return null;
+  try {
+    const record = await text(state + ".json").then(JSON.parse);
+    const check = record?.checkpoint;
+    const { wasm: engine, ...inputs } = sources;
+    if (!check || record.left !== left || record.right !== right || !check.engine_sha256?.includes(engine)
+      || Object.entries(inputs).some(([name, hash]) => check.source_sha256?.[name] !== hash)) return null;
+    const bytes = await gunzipped(state + ".state.bin.gz");
+    if (bytes.byteLength !== check.count * 8 || await fingerprintBytes(bytes) !== check.sha256) return null;
+    postMessage({ type: "progress", line: "resuming the precomputed sew (the same engine and inputs)" });
+    const session = wasm.WebDrapeSession.resume(header, data, patternText, settingsText, left, right,
+      new Float64Array(bytes.buffer, bytes.byteOffset, check.count));
+    return { session, summary: record.summary };
+  } catch (error) {
+    postMessage({ type: "progress", line: `the precomputed sew could not be resumed (${String(error?.message ?? error).slice(0, 200)}); sewing it here` });
+    return null;
+  }
 }
 
 // ---- Live mode -----------------------------------------------------------------------------------------------
