@@ -664,16 +664,28 @@ impl LoopCompiler<'_> {
     }
 }
 
-/// A bounded flat neckline: the center stays on hold while two independently carried
-/// shoulders are worked. These identities are checked against the actual live hooks;
+struct ShoulderBranch {
+    carrier: CarrierId,
+    initial: CourseDir,
+    first_wale: Option<i32>,
+    last_wale: Option<i32>,
+}
+
+impl ShoulderBranch {
+    fn contains(&self, wale: i32) -> bool {
+        self.first_wale.is_none_or(|first| wale >= first)
+            && self.last_wale.is_none_or(|last| wale <= last)
+    }
+}
+
+/// A bounded flat neckline or upper fork. Gap identities are checked against the actual live hooks;
 /// metadata alone never exempts an arbitrary stranded loop from the final graph check.
 struct ShoulderSchedule {
     start: u32,
     held: BTreeSet<u32>,
-    left_carrier: CarrierId,
-    right_carrier: CarrierId,
-    left_wale: i32,
-    right_wale: i32,
+    gaps: Vec<(i32, i32)>,
+    branches: Vec<ShoulderBranch>,
+    finish_held_at_split: bool,
 }
 
 impl ShoulderSchedule {
@@ -684,8 +696,8 @@ impl ShoulderSchedule {
         let invalid = || {
             Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "neckline schedule must identify two separate shoulder carriers and every held center loop",
-        ).repair("redraft the neckline with separate carriers and explicit held-neck stitch identities")
+            "neckline schedule must identify separate branch carriers and every held gap loop",
+        ).repair("redraft the neckline with separate carriers and explicit held-gap stitch identities")
         };
         let start = start.parse::<u32>().map_err(|_| invalid())?;
         let previous_course = doc
@@ -704,20 +716,36 @@ impl ShoulderSchedule {
                 .ok_or_else(invalid)
                 .and_then(|value| CarrierId::new(value.clone()))
         };
-        let left_carrier = carrier("left_shoulder_carrier")?;
-        let right_carrier = carrier("right_shoulder_carrier")?;
-        if left_carrier == right_carrier {
+        let extended = doc.metadata.get("upper_branch_carriers");
+        let carriers = if let Some(ids) = extended {
+            let carriers: Vec<_> = ids.split(',').map(CarrierId::new).collect::<Result<_, _>>()?;
+            if carriers.len() < 3 {
+                return Err(invalid());
+            }
+            carriers
+        } else {
+            vec![carrier("left_shoulder_carrier")?, carrier("right_shoulder_carrier")?]
+        };
+        if carriers.iter().collect::<BTreeSet<_>>().len() != carriers.len() {
             return Err(invalid());
         }
-        for (carrier, direction) in [(&left_carrier, "plus"), (&right_carrier, "minus")] {
-            if doc
+        let mut directions = Vec::with_capacity(carriers.len());
+        for (index, carrier) in carriers.iter().enumerate() {
+            let direction = match doc
                 .metadata
                 .get(&format!("shoulder_initial_direction_{}", carrier.as_str()))
                 .map(String::as_str)
-                != Some(direction)
+            {
+                Some("plus") => CourseDir::Plus,
+                Some("minus") => CourseDir::Minus,
+                _ => return Err(invalid()),
+            };
+            if extended.is_none()
+                && direction != if index == 0 { CourseDir::Plus } else { CourseDir::Minus }
             {
                 return Err(invalid());
             }
+            directions.push(direction);
         }
         let mut held = BTreeSet::new();
         let mut wales = BTreeSet::new();
@@ -740,24 +768,44 @@ impl ShoulderSchedule {
             found += 1;
             wales.insert(node.wale);
         }
-        if found != held.len() {
+        if found != held.len() || found != wales.len() {
             return Err(invalid());
         }
-        let left_wale = *wales.first().ok_or_else(invalid)?;
-        let right_wale = *wales.last().ok_or_else(invalid)?;
-        if i64::from(right_wale) - i64::from(left_wale) + 1 != wales.len() as i64 {
+        let mut gaps: Vec<(i32, i32)> = Vec::new();
+        for wale in wales {
+            if let Some((_, last)) = gaps.last_mut()
+                && i64::from(wale) == i64::from(*last) + 1
+            {
+                *last = wale;
+            } else {
+                gaps.push((wale, wale));
+            }
+        }
+        if gaps.len() + 1 != carriers.len() {
+            return Err(invalid());
+        }
+        let mut branches = Vec::with_capacity(carriers.len());
+        for (index, (carrier, initial)) in carriers.into_iter().zip(directions).enumerate() {
+            let first_wale = if index > 0 {
+                Some(gaps[index - 1].1.checked_add(1).ok_or_else(invalid)?)
+            } else {
+                None
+            };
+            let last_wale = gaps.get(index).map(|gap| gap.0.checked_sub(1).ok_or_else(invalid)).transpose()?;
+            branches.push(ShoulderBranch { carrier, initial, first_wale, last_wale });
+        }
+        let finish_held_at_split = match doc.metadata.get("held_gap_finishing").map(String::as_str) {
+            None => false,
+            Some("manual_before_branches") => true,
+            _ => return Err(invalid()),
+        };
+        if extended.is_some() && !finish_held_at_split {
             return Err(invalid());
         }
         for node in doc.stitches.iter().filter(|node| node.course >= start) {
-            let carrier = if node.wale < left_wale {
-                &left_carrier
-            } else if node.wale > right_wale {
-                &right_carrier
-            } else {
-                return Err(invalid());
-            };
+            let branch = branches.iter().find(|branch| branch.contains(node.wale)).ok_or_else(invalid)?;
             if node.bed != Bed::Front
-                || node.carrier_ids.as_slice() != std::slice::from_ref(carrier)
+                || node.carrier_ids.as_slice() != std::slice::from_ref(&branch.carrier)
                 || node
                     .parents
                     .iter()
@@ -769,12 +817,33 @@ impl ShoulderSchedule {
         Ok(Some(Self {
             start,
             held,
-            left_carrier,
-            right_carrier,
-            left_wale,
-            right_wale,
+            gaps,
+            branches,
+            finish_held_at_split,
         }))
     }
+}
+
+/// Retain the same checked branch identities when a body texture rebuilds explicit passes for the whole panel.
+pub(super) fn manual_upper_branch_directions(
+    doc: &KnitDoc,
+) -> Result<Option<(u32, BTreeMap<CarrierId, CourseDir>)>, Refusal> {
+    if !doc.metadata.contains_key("upper_branch_carriers") {
+        return Ok(None);
+    }
+    let schedule = ShoulderSchedule::read(doc)?.ok_or_else(|| {
+        Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "upper branch carriers require an explicit dividing course",
+        )
+    })?;
+    if !schedule.finish_held_at_split {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "independent upper-branch passes require manual gap finishing before the branches begin",
+        ));
+    }
+    Ok(Some((schedule.start, schedule.branches.into_iter().map(|branch| (branch.carrier, branch.initial)).collect())))
 }
 
 fn validate_qualified_gauge(
@@ -1177,7 +1246,9 @@ pub fn compile_knit_doc(
         .expect("validated nonempty document")
         .0;
     let shoulders = ShoulderSchedule::read(doc)?;
-    if let Some(schedule) = &shoulders {
+    if let Some(schedule) = &shoulders
+        && !schedule.finish_held_at_split
+    {
         let held_courses = last_course.saturating_sub(schedule.start).saturating_add(1);
         if held_courses > profile.max_roller_imbalance_courses {
             return Err(Refusal::new(
@@ -1248,16 +1319,16 @@ pub fn compile_knit_doc(
             .filter(|schedule| course_idx >= schedule.start);
         let mut directions = BTreeMap::new();
         if let Some(schedule) = shoulder
-            && explicit.is_some()
             && course_idx == schedule.start
         {
             let held: BTreeSet<_> = compiler
                 .live
                 .iter()
                 .filter(|(needle, _)| {
-                    needle.bed == Bed::Front
-                        && needle.index >= map_needle(Bed::Front, schedule.left_wale).index
-                        && needle.index <= map_needle(Bed::Front, schedule.right_wale).index
+                    needle.bed == Bed::Front && schedule.gaps.iter().any(|&(first, last)| {
+                        needle.index >= map_needle(Bed::Front, first).index
+                            && needle.index <= map_needle(Bed::Front, last).index
+                    })
                 })
                 .flat_map(|(_, stack)| stack.iter().copied())
                 .collect();
@@ -1266,6 +1337,26 @@ pub fn compile_knit_doc(
                     nodes[0],
                     "declared held neckline identities do not match the live center hooks",
                 ));
+            }
+            if schedule.finish_held_at_split {
+                let needles: Vec<_> = compiler.live.iter()
+                    .filter(|(_, stack)| !stack.is_empty() && stack.iter().all(|id| schedule.held.contains(id)))
+                    .map(|(needle, _)| *needle)
+                    .collect();
+                compiler.reset_rack();
+                compiler.ops.push(KnitoutOp::Pause {
+                    note: Some(format!(
+                        "Manually secure and bind off all {} gap loops (stitch IDs {:?}) before working the separate branches; only then continue to release their hooks.",
+                        schedule.held.len(), schedule.held
+                    )),
+                });
+                for needle in needles {
+                    if profile.backend_kind == super::profile::MachineBackendKind::KniterateKc {
+                        compiler.ops.push(KnitoutOp::AddRollerAdvance { units: -100 });
+                    }
+                    compiler.ops.push(KnitoutOp::Drop { needle });
+                    compiler.live.remove(&needle);
+                }
             }
         }
         if let Some(schedule) = explicit {
@@ -1281,29 +1372,9 @@ pub fn compile_knit_doc(
                     "held-center shoulders require a flat front-bed panel",
                 ));
             }
-            if course_idx == schedule.start {
-                let held: BTreeSet<_> = compiler
-                    .live
-                    .iter()
-                    .filter(|(needle, _)| {
-                        needle.bed == Bed::Front
-                            && needle.index >= map_needle(Bed::Front, schedule.left_wale).index
-                            && needle.index <= map_needle(Bed::Front, schedule.right_wale).index
-                    })
-                    .flat_map(|(_, stack)| stack.iter().copied())
-                    .collect();
-                if held != schedule.held {
-                    return Err(topology_refusal(
-                        nodes[0],
-                        "declared held neckline identities do not match the live center hooks",
-                    ));
-                }
-            }
             let mut sections = Vec::new();
-            for (carrier, initial) in [
-                (&schedule.left_carrier, CourseDir::Plus),
-                (&schedule.right_carrier, CourseDir::Minus),
-            ] {
+            for branch in &schedule.branches {
+                let (carrier, initial) = (&branch.carrier, branch.initial);
                 let dir = next_carrier_direction
                     .get(carrier)
                     .copied()
@@ -1339,16 +1410,18 @@ pub fn compile_knit_doc(
                 }
                 sections.push((dir, section));
             }
-            // Return with the last-used carrier first, then work the other shoulder.
-            // Keeping two directional passes per shoulder course avoids understating held
-            // loop age by merging disconnected same-direction sections in the VM.
-            sections.sort_by_key(|(dir, _)| last_pass_dir.is_some_and(|last| last == *dir));
+            // Alternate branch directions wherever possible. For the legacy two shoulders this retains the
+            // previous pass order, so the VM still counts both passes when aging their held center loops.
             sorted.clear();
-            for (dir, section) in sections {
+            let mut previous = last_pass_dir;
+            while !sections.is_empty() {
+                let next = sections.iter().position(|(dir, _)| previous != Some(*dir)).unwrap_or(0);
+                let (dir, section) = sections.remove(next);
                 for node in section {
                     directions.insert(node.id, dir);
                     sorted.push(node);
                 }
+                previous = Some(dir);
             }
         } else if circular {
             sorted.sort_by(|a, b| {
@@ -1598,14 +1671,10 @@ pub fn compile_knit_doc(
                             return None;
                         }
                         if let Some(schedule) = shoulder {
-                            if node.wale < schedule.left_wale
-                                && address.index >= map_needle(Bed::Front, schedule.left_wale).index
-                            {
-                                return None;
-                            }
-                            if node.wale > schedule.right_wale
-                                && address.index
-                                    <= map_needle(Bed::Front, schedule.right_wale).index
+                            let branch = schedule.branches.iter().find(|branch| branch.contains(node.wale))
+                                .expect("validated branch node");
+                            if branch.first_wale.is_some_and(|first| address.index < map_needle(Bed::Front, first).index)
+                                || branch.last_wale.is_some_and(|last| address.index > map_needle(Bed::Front, last).index)
                             {
                                 return None;
                             }
@@ -1642,18 +1711,14 @@ pub fn compile_knit_doc(
             let schedule = shoulder.expect("early bind-off requires a shoulder schedule");
             for carrier in &bind_off_carriers {
                 let terminal = shoulder_bind_chains[carrier];
-                let left = carrier == &schedule.left_carrier;
+                let branch = schedule.branches.iter().find(|branch| &branch.carrier == carrier)
+                    .expect("validated branch carrier");
                 let remaining: Vec<_> = compiler
                     .live
                     .iter()
                     .filter(|(_, stack)| {
                         stack.iter().any(|id| {
-                            let wale = source_nodes[id].wale;
-                            if left {
-                                wale < schedule.left_wale
-                            } else {
-                                wale > schedule.right_wale
-                            }
+                            branch.contains(source_nodes[id].wale)
                         })
                     })
                     .collect();
@@ -1834,8 +1899,12 @@ pub fn compile_knit_doc(
             "Live loops remain on the machine; the final operator pause requires manual bind-off before fabric removal.".to_string(),
         );
     }
-    if shoulders.is_some() {
-        limitations.push("The center neckline loops remain on hold while separately carried shoulders are knitted and chain-bound off. Finish the held neckline manually; no physical-fit claim is made.".to_string());
+    if let Some(schedule) = &shoulders {
+        limitations.push(if schedule.finish_held_at_split {
+            "The gap loops require manual securing and bind-off at the explicit pause before the separate branches are knitted. This operator-assisted construction is not an automatic gap bind-off or a physical-fit claim.".to_string()
+        } else {
+            "The center neckline loops remain on hold while separately carried shoulders are knitted and chain-bound off. Finish the held neckline manually; no physical-fit claim is made.".to_string()
+        });
     }
     if profile.backend_kind.is_opaque_proprietary() {
         limitations.push(

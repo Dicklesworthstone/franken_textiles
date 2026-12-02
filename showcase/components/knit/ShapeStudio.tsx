@@ -29,7 +29,7 @@ export interface Fidelity {
   height_residual_mm: number; area_overlap: number; tolerance_mm: number; decreases: number; cast_on_increases: number; held_loops: number;
   held_courses: number; rows: Row[];
 }
-export interface ShapeResult { fidelity: Fidelity; stitches: Stitch[]; count: number; texture?: StudioTextureReport | null }
+export interface ShapeResult { fidelity: Fidelity; stitches: Stitch[]; count: number; texture?: StudioTextureReport | null; manualFinishing?: string }
 export interface Vm { op_count: number; checks_passed: string[] }
 export interface BoleroPiece { id: string; name: string; outline: Pt[]; result?: ShapeResult; vm?: Vm | null; refusal?: { code: string; message: string }; vmRefusal?: { code: string; message: string } | null }
 export interface ShapeBake { engine: { stamp: string }; preset: string; result: ShapeResult; vm: Vm | null; bolero?: { wearer: string; pieces: BoleroPiece[] } }
@@ -49,7 +49,7 @@ export function BoleroKnitted({ bolero }: { bolero: NonNullable<ShapeBake["boler
         <figcaption>
           <b>{p.name[0] + p.name.slice(1).toLowerCase()}</b>
           {p.result ? <span>{fmt(p.result.count)} stitches · within {mm(p.result.fidelity.max_edge_error_mm)} of the line · {fmt(p.result.fidelity.area_overlap * 100, 1)}% shared
-            {p.result.fidelity.held_loops > 0 && ` · neckline held ${p.result.fidelity.held_courses} courses`}
+            {p.result.fidelity.held_loops > 0 && ` · ${fmt(p.result.fidelity.held_loops)} loops to finish by hand${p.result.fidelity.held_courses > 0 ? `, held for ${p.result.fidelity.held_courses} courses` : ", before knitting upper sections"}`}
             {p.vm ? ` · machine model: ${fmt(p.vm.op_count)} instructions, checks passed` : p.vmRefusal ? ` · machine model refuses: ${p.vmRefusal.message}` : ""}</span>
             : <span className="ks-piece-refused">Refused: {p.refusal?.message}</span>}
         </figcaption>
@@ -60,7 +60,7 @@ export function BoleroKnitted({ bolero }: { bolero: NonNullable<ShapeBake["boler
 
 const CLASSES: [number, string, string][] = [
   [0, "ks-st", "Stitch"], [1, "ks-st-rib", "Rib (back bed)"], [2, "ks-st-dec", "Decrease"], [3, "ks-st-edge", "Cast on · bind off"],
-  [4, "ks-st-inc", "Cast-on increase"], [5, "ks-st-held", "Held at the neck"], [6, "ks-st-edge", ""],
+  [4, "ks-st-inc", "Cast-on increase"], [5, "ks-st-held", "Loops to finish by hand"], [6, "ks-st-edge", ""],
   [7, "ks-st-contrast", "Contrast yarn"],
 ];
 
@@ -198,7 +198,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       setSeq(n => n + 1);
       if (reply.ok) {
         setFailed(null);
-        const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count, texture: reply.result.texture_report };
+        const result = { fidelity: reply.result.fidelity, stitches: compactStitches(reply.result.pattern_json), count: reply.result.stitch_count,
+          texture: reply.result.texture_report, manualFinishing: reply.result.metadata?.manual_finishing };
         setShown({ source, result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
           turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
         lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined, gauge, yarn, texture };
@@ -441,7 +442,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         <span className="ks-key" data-k="st">Stitch</span>
         <span className="ks-key" data-k="dec">Decrease</span>
         <span className="ks-key" data-k="inc">Cast-on increase</span>
-        <span className="ks-key" data-k="held">Held at the neck</span>
+        <span className="ks-key" data-k="held">Loops to finish by hand</span>
         {result?.texture?.texture_name === "stranded_fair_isle" && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
         {!!result?.texture?.float_warnings.length && <span className="ks-key" data-k="float">Float warning</span>}
         <span className="ks-key" data-k="lag">Knitting lags the line</span>
@@ -523,8 +524,11 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           <div><dt>Shape shared</dt><dd>{fmt(f.area_overlap * 100, 1)}%<small>of the drawn and knitted area</small></dd></div>
           <div><dt>Stitches</dt><dd>{fmt(result.count)}<small>{f.formed_courses} courses, widest {f.max_wales}</small></dd></div>
           <div><dt>Shaping</dt><dd>{fmt(f.decreases)} · {fmt(f.cast_on_increases)}<small>decreases · cast-on increases</small></dd></div>
-          {f.held_loops > 0 && <div><dt>Neckline</dt><dd>{f.held_loops} held<small>for {f.held_courses} courses, then two yarns</small></dd></div>}
+          {f.held_loops > 0 && <div><dt>Loops to finish by hand</dt><dd>{f.held_loops}<small>{f.held_courses > 0
+            ? `held for ${f.held_courses} courses; upper sections use separate yarns`
+            : "finish gap loops before knitting the separate upper sections"}</small></dd></div>}
         </dl>
+        {result.manualFinishing && <p className="ks-finishing">{result.manualFinishing}</p>}
         {preset.measures && current?.handles && <table className="ks-asked">
           <caption>Asked, and knitted in whole stitches and courses</caption>
           <thead><tr><th scope="col">Measurement</th><th scope="col">Asked</th><th scope="col">Knitted</th></tr></thead>

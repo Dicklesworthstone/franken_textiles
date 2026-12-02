@@ -77,10 +77,16 @@ pub fn knit_outline_json(request_json: &str) -> Result<String, Refusal> {
                 && !motif_rows.is_empty()
             {
                 let count = u32::try_from(motif_rows.len()).map_err(|_| {
-                    Refusal::new(RefusalCode::BudgetExceeded, "motif course count exceeds u32")
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course count exceeds u32",
+                    )
                 })?;
                 let finite_end = first.checked_add(count - 1).ok_or_else(|| {
-                    Refusal::new(RefusalCode::BudgetExceeded, "motif course range exceeds u32")
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course range exceeds u32",
+                    )
                 })?;
                 last = last.min(finite_end);
             }
@@ -259,7 +265,16 @@ mod tests {
     #[test]
     fn outline_colourwork_keeps_the_separate_neckline_shoulders_plain() {
         let mut input = request();
-        input["panel"]["outline_mm"] = json!([[-50,0],[50,0],[50,100],[15,100],[15,60],[-15,60],[-15,100],[-50,100]]);
+        input["panel"]["outline_mm"] = json!([
+            [-50, 0],
+            [50, 0],
+            [50, 100],
+            [15, 100],
+            [15, 60],
+            [-15, 60],
+            [-15, 100],
+            [-50, 100]
+        ]);
         let original = draft(&input);
         input["texture"] = fair_isle(true);
         let textured = draft(&input);
@@ -296,7 +311,16 @@ mod tests {
     #[test]
     fn default_neckline_zones_keep_stripe_and_finite_motif_carriers_on_the_correct_edge() {
         let mut input = request();
-        input["panel"]["outline_mm"] = json!([[-50,0],[50,0],[50,100],[15,100],[15,58],[-15,58],[-15,100],[-50,100]]);
+        input["panel"]["outline_mm"] = json!([
+            [-50, 0],
+            [50, 0],
+            [50, 100],
+            [15, 100],
+            [15, 58],
+            [-15, 58],
+            [-15, 100],
+            [-50, 100]
+        ]);
         input["texture"] = json!({
             "kind":"horizontal_stripes", "secondary_carrier":"6",
             "secondary_yarn_id":"studio-contrast-yarn", "primary_courses":2, "secondary_courses":2
@@ -338,12 +362,17 @@ mod tests {
     #[test]
     fn drafts_a_trapezoid_and_refuses_a_crossing_outline() {
         let gauge = json!({"wales_per_100mm":22.0,"courses_per_100mm":30.0,"needle_pitch_mm":25.4/7.0,"yarn_tex":200.0,"relaxed_after_wash":false});
-        let panel = |outline: serde_json::Value| json!({"machine":"kniterate-7e","gauge":gauge,"panel":{
+        let panel = |outline: serde_json::Value| {
+            json!({"machine":"kniterate-7e","gauge":gauge,"panel":{
             "name":"t","wearer_age_class":"child3_to14","outline_mm":outline,"rib_hem_courses":0,"cam_setting":7.0,
-            "yarn_id":"merino-200tex","carrier_id":"1"}}).to_string();
-        let ok = knit_outline_json(&panel(json!([[-80,0],[80,0],[200,300],[-200,300]]))).unwrap();
+            "yarn_id":"merino-200tex","carrier_id":"1"}}).to_string()
+        };
+        let ok =
+            knit_outline_json(&panel(json!([[-80, 0], [80, 0], [200, 300], [-200, 300]]))).unwrap();
         let v: serde_json::Value = serde_json::from_str(&ok).unwrap();
         assert!(v["fidelity"]["max_edge_error_mm"].as_f64().unwrap() < 2.5);
-        assert!(knit_outline_json(&panel(json!([[0,0],[100,100],[100,0],[0,100]]))).is_err());
+        assert!(
+            knit_outline_json(&panel(json!([[0, 0], [100, 100], [100, 0], [0, 100]]))).is_err()
+        );
     }
 }

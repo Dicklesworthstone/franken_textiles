@@ -29,22 +29,15 @@ for (const width of [1440, 390]) {
       for (const [index, label] of options.entries()) {
         await picker.selectOption({ label });
         const graph = studio.locator(".kn-outline-stitches");
-        if (label === "Three-prong crown") {
-          await studio.getByText("Outline refused.", { exact: true }).waitFor();
-          assert.match(await studio.getByRole("status").innerText(), /three|3 separate stretches/i);
-          assert.equal(await graph.count(), 0, "a refused outline must clear the last stitch graph");
-          assert.equal(await studio.locator(".kn-outline-metrics").count(), 0);
-          assert.equal(await studio.locator("polygon.kn-picked-outline").count(), 1);
-        } else {
-          const checked = studio.getByText(/Hand-knit VM checked [\d,]+ operations/);
-          await checked.waitFor();
-          assert.ok(Number((await checked.innerText()).match(/[\d,]+/)[0].replaceAll(",", "")) > 0);
-          assert.ok((await graph.getAttribute("d")).length > 100);
-          const number = async label => Number.parseFloat(await studio.locator("dt", { hasText: label }).locator("+ dd").innerText());
-          assert.ok(await number("Worst edge error") <= await number("Edge tolerance"));
-          assert.ok(await number("Area overlap") >= 95);
-          assert.ok(await studio.locator(".kn-worst-course line").count() > 0);
-        }
+        const checked = studio.getByText(/Hand-knit VM checked [\d,]+ operations/);
+        await checked.waitFor();
+        assert.ok(Number((await checked.innerText()).match(/[\d,]+/)[0].replaceAll(",", "")) > 0);
+        assert.ok((await graph.getAttribute("d")).length > 100);
+        const number = async label => Number.parseFloat(await studio.locator("dt", { hasText: label }).locator("+ dd").innerText());
+        assert.ok(await number("Worst edge error") <= await number("Edge tolerance"));
+        assert.ok(await number("Area overlap") >= 95);
+        assert.ok(await studio.locator(".kn-worst-course line").count() > 0);
+        if (label === "Three-prong crown") assert.ok(await number("Loops to finish by hand") > 0);
         assert.ok(await studio.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
         if (screenshots) await studio.screenshot({ path: join(screenshots, `outline-${index}-${width}.png`) });
       }
@@ -56,6 +49,13 @@ for (const width of [1440, 390]) {
       assert.equal(Number(await coordinate.inputValue()), Number(before) - 1);
       assert.notEqual(await studio.locator("polygon").getAttribute("points"), original);
       await studio.getByText(/Hand-knit VM checked/).waitFor();
+      // Cross the A-line's side edges by moving its bottom-right point past the bottom-left point.
+      await coordinate.press("Home");
+      await studio.getByText("Outline refused.", { exact: true }).waitFor();
+      assert.match(await studio.getByRole("status").innerText(), /cross|intersect/i);
+      assert.equal(await studio.locator(".kn-outline-stitches").count(), 0, "a refused outline must clear the last stitch graph");
+      assert.equal(await studio.locator(".kn-outline-metrics").count(), 0);
+      assert.equal(await studio.locator("polygon.kn-picked-outline").count(), 1);
       await studio.getByRole("button", { name: "Reset shape" }).click();
       assert.equal(await studio.locator("polygon").getAttribute("points"), original);
       const handle = studio.locator(".kn-visible-handle").first();

@@ -361,7 +361,7 @@ export const PRESETS: Preset[] = [
     },
   },
   {
-    id: "crown", name: "Crown", says: "Three points are three stretches in one course. A flat panel has two yarns for its two shoulders, so the engine refuses it, and says why.",
+    id: "crown", name: "Crown", says: "Three points branch from one band. Each point uses its own yarn; finish the loops in the gaps by hand before knitting the points.",
     rib: 0,
     handles: [
       handle("base", "Base corner", [150, 0], [80, 0], [220, 0]),
@@ -444,7 +444,7 @@ export function pieceOutline(piece: Piece): Pt[] {
   return [...pts, ...pts.slice(1, -1).map(reflect).reverse()];
 }
 
-/** Each stitch as [course, wale, class]: 0 plain, 1 rib (back bed), 2 decrease, 3 cast on (hem), 4 cast-on increase, 5 held at the neck, 6 bound off. */
+/** Each stitch as [course, wale, class]: 0 plain, 1 rib (back bed), 2 decrease, 3 cast on (hem), 4 cast-on increase, 5 loops to finish by hand, 6 bound off. */
 export type Stitch = [number, number, number, number?];
 
 /** Compacts the engine's knit document into what the drawing needs. */

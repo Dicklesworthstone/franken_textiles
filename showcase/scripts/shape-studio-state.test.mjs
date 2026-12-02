@@ -418,3 +418,21 @@ test("shape links and last-good restoration retain the authored texture and pain
   await act(async () => s.view.root.findAllByType("button").find(n => n.children.includes("Back to the last shape it knitted")).props.onClick());
   assert.equal(s.view.root.findByProps({ "aria-label": "Shape stitch texture" }).props.value, "stranded_fair_isle");
 });
+
+test("upper branches disclose the canonical gap-finishing instruction without claiming a held neckline", async t => {
+  const s = await mount(t);
+  await act(async () => s.view.root.findAllByType("button").find(button =>
+    button.findAllByType("span").some(span => span.children.includes("Crown"))).props.onClick());
+  await s.tick(90);
+  const reply = s.shapeReply();
+  reply.result.fidelity = { ...reply.result.fidelity, held_loops: 6, held_courses: 0 };
+  const instruction = "Pause before the upper branches and bind off gap loops [4,5,6,7,8,9] by hand.";
+  reply.result.metadata = { manual_finishing: instruction };
+  await s.answer(s.next("outline"), reply);
+  assert.equal(s.view.root.findByProps({ className: "ks-finishing" }).children.join(""), instruction);
+  const rendered = JSON.stringify(s.view.toJSON());
+  assert.match(rendered, /finish gap loops before knitting the separate upper sections/);
+  assert.doesNotMatch(rendered, /then two yarns|held for 0 courses/);
+  await s.number("Stitches per 10 cm", 24);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-finishing" }).length, 0);
+});
