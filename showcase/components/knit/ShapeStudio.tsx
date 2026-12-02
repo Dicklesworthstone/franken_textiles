@@ -14,7 +14,7 @@ import { readArchive } from "./engine";
 import ShapeShare, { type SharedShape } from "./ShapeShare";
 import LocalSilhouette from "./LocalSilhouette";
 import { DEFAULT_STUDIO_YARN, StudioYarnControls, StudioYarnEstimate, studioYarnError, type StudioGauge, type StudioYarnOptions, type StudioInspection } from "./StudioYarn";
-import { DEFAULT_STUDIO_TEXTURE, StudioTextureControls, studioTextureRequest, type StudioTextureState, type StudioTextureReport } from "./StudioTexture";
+import { DEFAULT_STUDIO_TEXTURE, StudioTextureControls, studioTextureError, studioTextureRequest, studioTextureZone, type StudioTextureState, type StudioTextureReport } from "./StudioTexture";
 
 /** The shape-studio worker (public/knitting/worker.js); chapter 05's set-in pullover knits its pieces with it too. */
 export const studio = createWorkerEngine("/knitting/worker.js");
@@ -148,7 +148,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const [gauge, setGauge] = useState<StudioGauge>({ ...PREVIEW_GAUGE });
   const [yarn, setYarn] = useState<StudioYarnOptions>({ ...DEFAULT_STUDIO_YARN });
   const [texture, setTexture] = useState<StudioTextureState>({ ...DEFAULT_STUDIO_TEXTURE });
-  const inputError = studioYarnError(gauge, yarn);
+  const inputError = studioYarnError(gauge, yarn) ?? studioTextureError(texture);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
   // Every stage belongs to the complete source, including edits within the same preset. A previous result is
   // unusable as soon as the input changes, before either debounce or an in-flight worker request finishes.
@@ -190,7 +190,9 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     setShapePending(source);
     const timer = setTimeout(async () => {
       const overlay = studioTextureRequest(texture);
-      const request = { ...outlineRequest(outline, preset.rib, `shape_${preset.id}`, gauge, "studio-yarn"), ...(overlay ? { texture: overlay } : {}) };
+      const zone = studioTextureZone(texture);
+      const request = { ...outlineRequest(outline, preset.rib, `shape_${preset.id}`, gauge, "studio-yarn"),
+        ...(overlay ? { texture: overlay } : {}), ...(zone ? { texture_zone: zone } : {}) };
       // A hand-drawn shape may be knitted turned (the worker tries each quarter-turn); a preset is knitted as drawn.
       const reply = await askShape("outline", presetId === FREE.id ? { auto: true, request } : request);
       if (!reply || stale || sourceRef.current !== source) return;
@@ -443,7 +445,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         <span className="ks-key" data-k="dec">Decrease</span>
         <span className="ks-key" data-k="inc">Cast-on increase</span>
         <span className="ks-key" data-k="held">Loops to finish by hand</span>
-        {result?.texture?.texture_name === "stranded_fair_isle" && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
+        {["stranded_fair_isle", "horizontal_stripes"].includes(result?.texture?.texture_name ?? "") && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
         {!!result?.texture?.float_warnings.length && <span className="ks-key" data-k="float">Float warning</span>}
         <span className="ks-key" data-k="lag">Knitting lags the line</span>
       </figcaption>

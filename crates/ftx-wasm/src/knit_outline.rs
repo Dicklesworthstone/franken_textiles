@@ -360,6 +360,62 @@ mod tests {
     }
 
     #[test]
+    fn bounded_star_stripes_preserve_unselected_courses_and_compile() {
+        for machine in ["kniterate-7e", "hand-knit"] {
+            let mut input = star_request(65.0);
+            input["machine"] = json!(machine);
+            if machine == "hand-knit" {
+                input["gauge"]["needle_pitch_mm"] = json!(4.0);
+            }
+            let original = draft(&input);
+            let plain: ftx_pattern::knit::KnitDoc =
+                serde_json::from_str(original["pattern_json"].as_str().unwrap()).unwrap();
+            assert_eq!(plain.metadata["hem_join_course"], "8");
+            input["texture"] = json!({
+                "kind":"horizontal_stripes", "secondary_carrier":"6",
+                "secondary_yarn_id":"studio-contrast-yarn",
+                "primary_courses":2, "secondary_courses":2
+            });
+            input["texture_zone"] = json!({"start_course":9,"end_course":32});
+            let textured = draft(&input);
+            let changed: ftx_pattern::knit::KnitDoc =
+                serde_json::from_str(textured["pattern_json"].as_str().unwrap()).unwrap();
+            assert_eq!(textured["fidelity"], original["fidelity"]);
+            assert_eq!(textured["doc_sha256"], changed.canonical_sha256().unwrap());
+            assert_ne!(textured["doc_sha256"], original["doc_sha256"]);
+            assert_eq!(changed.stitches.len(), plain.stitches.len());
+            for key in ["hem_join_course", "hem_left_carrier", "hem_right_carrier"] {
+                assert_eq!(changed.metadata[key], plain.metadata[key]);
+            }
+            for (before, after) in plain.stitches.iter().zip(&changed.stitches) {
+                assert_eq!(before.id, after.id);
+                if !(9..=32).contains(&before.course) {
+                    assert_eq!(
+                        before, after,
+                        "course {} outside the chosen stripe zone",
+                        before.course
+                    );
+                }
+            }
+            // This portion widens into the arms; its structural edge stitches are cast-ons.
+            assert!(changed.stitches.iter().any(|st| {
+                (9..=32).contains(&st.course)
+                    && st.kind == ftx_pattern::knit::LoopKind::CastOn
+                    && st.yarn_id == "studio-contrast-yarn"
+                    && st.carrier_ids.len() == 1
+                    && st.carrier_ids[0].as_str() == "6"
+            }));
+            let profile = resolve_knit_machine("hand-knit").unwrap();
+            let bundle =
+                ftx_pattern::knit::compile_knit_doc(&changed, &profile, None, None, None).unwrap();
+            assert!(bundle.vm_report.max_float_mm <= profile.child_float_cap_mm);
+            bundle.cert.verify_integrity().unwrap();
+            assert_eq!(textured["fit_claimed"], false);
+            assert_eq!(textured["hardware_execution_authorized"], false);
+        }
+    }
+
+    #[test]
     fn outline_colourwork_uses_real_carriers_and_canonical_float_export_gate() {
         let mut input = request();
         input["texture"] = fair_isle(false);

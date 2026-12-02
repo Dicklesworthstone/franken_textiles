@@ -42,6 +42,27 @@ The drafter casts on both sections with separate carriers, then knits across the
 
 This construction requires two available carriers and `rib_hem_courses: 0`. It supports one join from two lower sections into a single body, with at least one course remaining before completion. Three lower sections, a later upper split, or a join on the bind-off course are refused. The portable outline API can apply single-pass body textures after the join; its default texture zone preserves both lower sections and the joining course. Horizontal stripes require a third carrier. Fair Isle with explicit carrier passes is not yet supported on divided hems.
 
+## Limit texture to part of a shape
+
+Shape Studio's **First textured course** and **Last textured course** controls are optional, inclusive limits. Leaving either blank uses the engine's default for that limit. Shared shape links retain the selected range. The portable `knit_outline_json` API accepts the same range as `texture_zone` alongside `texture`; the `ftx knit outline` CLI request above does not apply textures.
+
+For the studio's 110 mm tip / 65 mm valley star at 22 stitches and 30 courses per 100 mm, the following API fields produce two-row stripes on courses 9–32:
+
+```json
+{
+  "texture": {
+    "kind": "horizontal_stripes",
+    "secondary_carrier": "6",
+    "secondary_yarn_id": "contrast-yarn",
+    "primary_courses": 2,
+    "secondary_courses": 2
+  },
+  "texture_zone": { "start_course": 9, "end_course": 32 }
+}
+```
+
+These fields are added to the complete portable outline request. Both lower points and their course-8 join remain unchanged. This bounded range passes the hand-knitting VM for graphs drafted with either supported studio profile; whole-body stripes on the same star exceed the 12 mm child float limit when an inactive yarn returns to the narrowing arms. The machine check retains that refusal. Changing the outline, gauge or range requires a fresh check.
+
 ## Import an SVG path
 
 To use SVG path data, omit `panel.outline_mm` from the request and save the outline's `d` attribute value in a text file. For the same panel, use `m10,-20 h40 l10,-48 H0 z`. SVG y increases downward and one path unit must correspond to one millimetre. Apply document transforms before extracting the path. The reader accepts one closed subpath made with M, L, H, V, C, S, Q, T and Z, including relative commands and repeated coordinate groups. Cubic and quadratic Béziers support curved necklines and armholes directly; smooth S and T commands reflect the preceding matching control as specified by [SVG 2 path data](https://www.w3.org/TR/SVG2/paths.html#PathData).

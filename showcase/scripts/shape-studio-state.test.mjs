@@ -384,6 +384,71 @@ test("painting several cells in one React batch retains every point of the strok
   assert.equal(s.next("outline").payload.texture.motif_rows[0], "###..#..");
 });
 
+test("star stripes send a fresh contrast carrier and publish only the canonical returned yarns", async t => {
+  const s = await mount(t);
+  await act(async () => s.view.root.findAllByType("button").find(button =>
+    button.findAllByType("span").some(span => span.children.includes("Five-point star"))).props.onClick());
+  await chooseTexture(s, "horizontal_stripes");
+  await s.number("First textured course", 9); await s.number("Last textured course", 32); await s.tick(90);
+  const request = s.next("outline");
+  assert.equal(request.payload.panel.outline_mm.length, 10);
+  assert.equal(request.payload.panel.rib_hem_courses, 0);
+  assert.deepEqual(request.payload.texture, {
+    kind: "horizontal_stripes", secondary_carrier: "6", secondary_yarn_id: "studio-contrast-yarn",
+    primary_courses: 2, secondary_courses: 2,
+  });
+  assert.deepEqual(request.payload.texture_zone, { start_course: 9, end_course: 32 });
+  s.noOldResult();
+  const reply = s.shapeReply();
+  reply.result.texture_report = { ...textureReport, texture_name: "horizontal_stripes", float_warnings: [],
+    notes: ["Default texture zone starts at course 9, preserving both lower hems and their join at course 8."] };
+  reply.result.pattern_json = JSON.stringify({ stitches: [
+    { id: 0, course: 0, wale: 0, bed: "front", kind: "cast_on", yarn_id: "studio-yarn" },
+    { id: 1, course: 10, wale: 0, bed: "front", kind: "knit", yarn_id: "studio-contrast-yarn" },
+  ], metadata: { hem_join_course: "8" } });
+  await s.answer(request, reply);
+  assert.equal(s.published[0].patternJson, reply.result.pattern_json);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-st-contrast" }).length, 1);
+  assert.equal(s.view.root.findByProps({ "data-k": "contrast" }).children.join(""), "Contrast yarn");
+  assert.match(JSON.stringify(s.view.toJSON()), /preserving both lower hems/);
+  await act(async () => { await s.view.root.findAllByType("button").find(n => n.children.includes("Copy shape link")).props.onClick(); });
+  const shared = decodeShapeSession(new URL(s.copied[0]).hash, s.presets);
+  assert.equal(shared.texture.kind, "horizontal_stripes");
+  assert.equal(shared.texture.start_course, 9);
+  assert.equal(shared.texture.end_course, 32);
+  await chooseTexture(s, "seed"); await s.hash(new URL(s.copied[0]).hash); await s.tick(90);
+  assert.deepEqual(s.next("outline").payload.texture_zone, request.payload.texture_zone);
+});
+
+test("invalid texture ranges remove stale results and clearing a bound restores engine defaults", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "seed");
+  for (const invalid of [-1, 1.5, NaN, 4294967296]) {
+    await s.number("First textured course", invalid); await s.tick(90);
+    s.noOldResult();
+    assert.equal(s.pending.length, 0);
+    assert.match(JSON.stringify(s.view.toJSON()), /First textured course must be a whole number/);
+  }
+  await s.number("First textured course", 9); await s.number("Last textured course", 8); await s.tick(90);
+  assert.equal(s.pending.length, 0);
+  assert.match(JSON.stringify(s.view.toJSON()), /cannot be after the last textured course/);
+  await s.number("Last textured course", 32); await s.tick(90);
+  const bounded = s.next("outline");
+  assert.deepEqual(bounded.payload.texture_zone, { start_course: 9, end_course: 32 });
+  await s.answer(bounded, s.shapeReply());
+  await act(async () => {
+    for (const label of ["First textured course", "Last textured course"]) {
+      s.view.root.findByProps({ "aria-label": label }).props.onChange({ target: { value: "", valueAsNumber: NaN } });
+    }
+  });
+  s.noOldResult(); await s.tick(90);
+  assert.equal(s.next("outline").payload.texture_zone, undefined);
+  await act(async () => { await s.view.root.findAllByType("button").find(n => n.children.includes("Copy shape link")).props.onClick(); });
+  const restored = decodeShapeSession(new URL(s.copied[0]).hash, s.presets);
+  assert.equal(Object.hasOwn(restored.texture, "start_course"), false);
+  assert.equal(Object.hasOwn(restored.texture, "end_course"), false);
+});
+
 test("canonical float refusal leaves the diagnostic motif visible and never exposes an export", async t => {
   const s = await mount(t);
   await chooseTexture(s, "stranded_fair_isle"); await s.tick(90);

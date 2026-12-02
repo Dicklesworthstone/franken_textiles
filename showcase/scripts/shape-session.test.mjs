@@ -136,3 +136,70 @@ test("painted motifs round-trip independently and malformed texture state never 
     assert.throws(() => encodeShapeSession({ ...source, texture }, presets), /Shared shape:/);
   }
 });
+
+test("two-row stripe selection survives sharing without discarding a saved motif", () => {
+  const source = { ...drawing(), texture: { kind: "horizontal_stripes",
+    motif_rows: Array(8).fill(".#.#.#.#"), trap_long_floats: true } };
+  const copy = decodeShapeSession(encodeShapeSession(source, presets), presets);
+  assert.deepEqual(copy, source);
+  copy.texture.motif_rows[0] = "........";
+  assert.equal(source.texture.motif_rows[0], ".#.#.#.#");
+});
+
+test("texture course ranges round-trip exactly and copy independently without inserting defaults", () => {
+  for (const range of [{}, { start_course: 1 }, { end_course: 4294967295 },
+    { start_course: 11, end_course: 25 }, { start_course: 1, end_course: 1 },
+    { start_course: 4294967295, end_course: 4294967295 }]) {
+    const source = { ...drawing(), texture: { kind: "horizontal_stripes",
+      motif_rows: Array(8).fill(".#.#.#.#"), trap_long_floats: true, ...range } };
+    const hash = encodeShapeSession(source, presets);
+    const reopened = decodeShapeSession(hash, presets);
+    assert.deepEqual(reopened, source);
+    assert.equal(encodeShapeSession(reopened, presets), hash);
+    for (const key of ["start_course", "end_course"]) {
+      assert.equal(Object.hasOwn(reopened.texture, key), Object.hasOwn(range, key));
+    }
+    const copy = validateShapeSession(source, presets);
+    assert.notEqual(copy.texture, source.texture);
+    copy.texture.start_course = 2;
+    copy.texture.end_course = 3;
+    copy.texture.motif_rows[0] = "........";
+    assert.equal(source.texture.start_course, range.start_course);
+    assert.equal(source.texture.end_course, range.end_course);
+    assert.equal(source.texture.motif_rows[0], ".#.#.#.#");
+  }
+});
+
+test("legacy texture links retain their exact payload when no course range was authored", () => {
+  // This is the pre-range encoder's canonical field order, retained as an independent legacy payload.
+  const legacy = { v: 1, preset: "panel", gauge: { ...gauge }, yarn: { ...yarn },
+    texture: { kind: "seed", motif_rows: Array(8).fill("........"), trap_long_floats: false },
+    handles: { hem: [125, 0], neck: [55, 310] } };
+  const hash = uncheckedHash(legacy);
+  const reopened = decodeShapeSession(hash, presets);
+  assert.deepEqual(reopened, legacy);
+  assert.equal(encodeShapeSession(reopened, presets), hash);
+  assert.equal(Object.hasOwn(reopened.texture, "start_course"), false);
+  assert.equal(Object.hasOwn(reopened.texture, "end_course"), false);
+});
+
+test("invalid texture course bounds and reversed ranges refuse without coercion or clamping", () => {
+  const texture = { kind: "horizontal_stripes", motif_rows: Array(8).fill("........"), trap_long_floats: true };
+  for (const key of ["start_course", "end_course"]) {
+    for (const value of [0, -0, -1, 1.5, 4294967296, Infinity, -Infinity, NaN, "12", null, undefined, {}, []]) {
+      const source = { ...panel(), texture: { ...texture, [key]: value } };
+      assert.throws(() => encodeShapeSession(source, presets), /finite integer from 1 to 4294967295/);
+      if (value !== undefined) {
+        // JSON encodes non-finite numbers as null, which must also remain invalid when opening a link.
+        assert.throws(() => decodeShapeSession(uncheckedHash(source), presets), /finite integer from 1 to 4294967295/);
+      }
+      assert.equal(source.texture[key], value);
+    }
+  }
+  const reversed = { ...panel(), texture: { ...texture, start_course: 25, end_course: 24 } };
+  assert.throws(() => encodeShapeSession(reversed, presets), /start course must not exceed/);
+  assert.throws(() => decodeShapeSession(uncheckedHash(reversed), presets), /start course must not exceed/);
+  const unknown = { ...panel(), texture: { ...texture, course_start: 12 } };
+  assert.throws(() => encodeShapeSession(unknown, presets), /unsupported field course_start/);
+  assert.throws(() => decodeShapeSession(uncheckedHash(unknown), presets), /unsupported field course_start/);
+});

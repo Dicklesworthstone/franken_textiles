@@ -5,15 +5,16 @@
 /** @typedef {{wales_per_100mm:number, courses_per_100mm:number, needle_pitch_mm:number, yarn_tex:number, relaxed_after_wash:boolean}} ShapeGauge */
 /** @typedef {{skein_length_m?:number, skein_weight_g?:number, waste_factor_pct?:number}} ShapeYarn */
 /** @typedef {{id:string, handles:{key:string, min:ShapePoint, max:ShapePoint}[]}} ShapePreset */
-/** @typedef {{kind:string, motif_rows:string[], trap_long_floats:boolean}} ShapeTexture */
+/** @typedef {{kind:string, motif_rows:string[], trap_long_floats:boolean, start_course?:number, end_course?:number}} ShapeTexture */
 /** @typedef {{v:1, preset:string, handles?:Record<string, ShapePoint>, outline?:ShapePoint[], gauge:ShapeGauge, yarn:ShapeYarn, texture?:ShapeTexture}} ShapeSession */
 
-export const SHAPE_TEXTURE_KINDS = ["stockinette", "garter", "seed", "double_moss", "rib_1x1", "rib_2x2", "basketweave", "stranded_fair_isle"];
+export const SHAPE_TEXTURE_KINDS = ["stockinette", "garter", "seed", "double_moss", "rib_1x1", "rib_2x2", "basketweave", "horizontal_stripes", "stranded_fair_isle"];
 
 export const SHAPE_SESSION_PREFIX = "#kn-shape=";
 export const MAX_SHAPE_SESSION_LENGTH = 24000;
 const MAX_OUTLINE_POINTS = 2000;
 const MAX_COORDINATE_MM = 10000;
+const MAX_TEXTURE_COURSE = 4294967295;
 
 /** @param {string} message @returns {never} */
 function invalid(message) {
@@ -48,6 +49,15 @@ function fields(value, required, optional, name) {
 function positive(value, name) {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     invalid(`${name} must be a finite positive number.`);
+  }
+  return value;
+}
+
+/** @param {unknown} value @param {string} name @returns {number} */
+function textureCourse(value, name) {
+  if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) ||
+      value < 1 || value > MAX_TEXTURE_COURSE) {
+    invalid(`${name} must be a finite integer from 1 to ${MAX_TEXTURE_COURSE}.`);
   }
   return value;
 }
@@ -115,7 +125,7 @@ export function validateShapeSession(value, presets) {
   const state = { v: 1, preset: input.preset, gauge: /** @type {ShapeGauge} */ (gauge), yarn };
   if (Object.hasOwn(input, "texture")) {
     const texture = object(input.texture, "texture");
-    fields(texture, ["kind", "motif_rows", "trap_long_floats"], [], "texture");
+    fields(texture, ["kind", "motif_rows", "trap_long_floats"], ["start_course", "end_course"], "texture");
     if (typeof texture.kind !== "string" || !SHAPE_TEXTURE_KINDS.includes(texture.kind)) {
       invalid("texture kind is not supported by this studio.");
     }
@@ -125,6 +135,17 @@ export function validateShapeSession(value, presets) {
     }
     if (typeof texture.trap_long_floats !== "boolean") invalid("float trapping must be true or false.");
     state.texture = { kind: texture.kind, motif_rows: [...texture.motif_rows], trap_long_floats: texture.trap_long_floats };
+    // Missing bounds retain the engine's defaults; present bounds are authored inputs, never inferred or clamped.
+    if (Object.hasOwn(texture, "start_course")) {
+      state.texture.start_course = textureCourse(texture.start_course, "texture start course");
+    }
+    if (Object.hasOwn(texture, "end_course")) {
+      state.texture.end_course = textureCourse(texture.end_course, "texture end course");
+    }
+    if (state.texture.start_course !== undefined && state.texture.end_course !== undefined &&
+        state.texture.start_course > state.texture.end_course) {
+      invalid("texture start course must not exceed its end course.");
+    }
   }
   if (free) {
     const raw = input.outline;
