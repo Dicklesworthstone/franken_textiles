@@ -5,7 +5,10 @@ use std::path::Path;
 
 use ftx_core::intersection::EXACT_PREDICATE_MAX_COORD;
 use ftx_core::{Refusal, RefusalCode};
-use ftx_pattern::knit::{GaugeSpec, OutlineFidelity, OutlinePanelSpec, draft_outline_panel};
+use ftx_pattern::knit::{
+    GaugeSpec, OutlineFidelity, OutlinePanelSpec, StitchTexture, TextureZone,
+    draft_outline_panel_with_texture,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,6 +23,10 @@ struct Request {
     machine: String,
     gauge: GaugeSpec,
     panel: OutlinePanelSpec,
+    #[serde(default)]
+    texture: Option<StitchTexture>,
+    #[serde(default)]
+    texture_zone: Option<TextureZone>,
 }
 
 const SVG_FLATNESS_MM: f64 = 0.1;
@@ -57,12 +64,28 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
         serde_json::from_slice(&input).map_err(decode)?
     };
     let profile = parse_machine(&request.machine)?;
-    let draft = draft_outline_panel(&request.panel, &request.gauge, &profile)?;
+    let draft = draft_outline_panel_with_texture(
+        &request.panel,
+        &request.gauge,
+        &profile,
+        request.texture.as_ref(),
+        request.texture_zone.as_ref(),
+    )?;
     let report = &draft.fidelity;
     let pattern = serde_json::to_vec(&draft.doc).map_err(decode)?;
     let fidelity = serde_json::to_vec_pretty(report).map_err(decode)?;
+    let texture_report = draft
+        .texture_report
+        .as_ref()
+        .map(serde_json::to_vec_pretty)
+        .transpose()
+        .map_err(decode)?;
     let overlay = overlay_svg(&request.panel.outline_mm, report);
-    let result = json!({
+    let mut files = vec!["pattern.knit.json", "fidelity.json", "overlay.svg"];
+    if texture_report.is_some() {
+        files.push("texture_report.json");
+    }
+    let mut result = json!({
         "doc_sha256": draft.doc.canonical_sha256()?,
         "stitch_count": draft.doc.stitches.len(),
         "machine": profile.id,
@@ -71,14 +94,20 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
         "area_overlap": report.area_overlap,
         "svg_flattening_max_error_mm": args.options.contains_key("svg-path").then_some(SVG_FLATNESS_MM),
         "out_dir": out,
-        "files": ["pattern.knit.json", "fidelity.json", "overlay.svg"],
+        "files": files,
         "fit_claimed": false,
         "hardware_execution_authorized": false,
     });
+    if let Some(report) = &draft.texture_report {
+        result["texture_report"] = serde_json::to_value(report).map_err(decode)?;
+    }
     reserve_output(out, "knit outline")?;
     write_file(out, "pattern.knit.json", &pattern)?;
     write_file(out, "overlay.svg", overlay.as_bytes())?;
     write_file(out, "fidelity.json", &fidelity)?;
+    if let Some(report) = texture_report {
+        write_file(out, "texture_report.json", &report)?;
+    }
     let summary = format!(
         "Drafted {} courses. Worst edge error {:.3} mm at course {}. Wrote {}",
         report.formed_courses,
@@ -371,6 +400,7 @@ fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ftx_pattern::knit::draft_outline_panel;
 
     #[test]
     fn overlay_includes_the_original_tip_below_a_skipped_hem() {

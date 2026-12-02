@@ -1,10 +1,9 @@
-//! Outline-driven flat knitting in the browser: the same `draft_outline_panel` the native code uses, returned with
+//! Outline-driven flat knitting in the browser: the same textured outline drafter the native code uses, returned with
 //! its comparison against the outline. Machine checks stay with `knit_export_json` (the compiler and VM).
 
 use ftx_core::{Refusal, RefusalCode};
 use ftx_pattern::knit::{
-    GaugeSpec, OutlinePanelSpec, StitchTexture, TextureZone, apply_stitch_texture,
-    draft_outline_panel,
+    GaugeSpec, OutlinePanelSpec, StitchTexture, TextureZone, draft_outline_panel_with_texture,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -46,97 +45,21 @@ pub fn knit_outline_json(request_json: &str) -> Result<String, Refusal> {
     let req: KnitOutlineRequest = serde_json::from_str(request_json)
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let profile = resolve_knit_machine(&req.machine)?;
-    let draft = draft_outline_panel(&req.panel, &req.gauge, &profile)?;
-    let mut doc = draft.doc;
-    let mut texture_report = None;
-    if let Some(texture) = req.texture {
-        let mut zone = req.texture_zone.unwrap_or_default();
-        if zone.start_course.is_none() && req.panel.rib_hem_courses > 0 {
-            zone.start_course = Some(req.panel.rib_hem_courses.saturating_add(1));
-        }
-        // The outline's separate shoulder yarns must not be replaced by a float across the neck.
-        // As in the measured-panel consumer, a default colourwork zone ends before that split.
-        let mut scope_note = None;
-        if zone.end_course.is_none()
-            && matches!(
-                texture,
-                StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
-            )
-            && let Some(split) = doc
-                .metadata
-                .get("shoulder_start_course")
-                .and_then(|s| s.parse::<u32>().ok())
-        {
-            let first = zone.start_course.unwrap_or(1);
-            let mut last = split.saturating_sub(1);
-            if let StitchTexture::StrandedFairIsle {
-                motif_rows,
-                tile_courses: false,
-                ..
-            } = &texture
-                && !motif_rows.is_empty()
-            {
-                let count = u32::try_from(motif_rows.len()).map_err(|_| {
-                    Refusal::new(
-                        RefusalCode::BudgetExceeded,
-                        "motif course count exceeds u32",
-                    )
-                })?;
-                let finite_end = first.checked_add(count - 1).ok_or_else(|| {
-                    Refusal::new(
-                        RefusalCode::BudgetExceeded,
-                        "motif course range exceeds u32",
-                    )
-                })?;
-                last = last.min(finite_end);
-            }
-            if last >= first {
-                match &texture {
-                    StitchTexture::StrandedFairIsle { .. } if (last - first + 1) % 2 == 1 => {
-                        last = last.saturating_sub(1);
-                    }
-                    StitchTexture::HorizontalStripes {
-                        primary_courses,
-                        secondary_courses,
-                        ..
-                    } if *primary_courses > 0
-                        && *secondary_courses > 0
-                        && *primary_courses % 2 == 0
-                        && *secondary_courses % 2 == 0 =>
-                    {
-                        let period = primary_courses.saturating_add(*secondary_courses);
-                        let phase = (last - first) % period;
-                        if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
-                            last = last.saturating_sub(1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            zone.end_course = Some(last);
-            scope_note = Some(format!(
-                "Outline colourwork covers courses {first}..={last}; split shoulders beginning at course {split} retain their separate original yarns."
-            ));
-        }
-        let mut overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
-        if let Some(note) = scope_note {
-            overlaid.report.notes.push(note);
-        }
-        doc = overlaid.doc;
-        texture_report = Some(overlaid.report);
-    } else if req.texture_zone.is_some() {
-        return Err(Refusal::new(
-            RefusalCode::InvalidDocument,
-            "texture_zone requires a texture",
-        ));
-    }
+    let draft = draft_outline_panel_with_texture(
+        &req.panel,
+        &req.gauge,
+        &profile,
+        req.texture.as_ref(),
+        req.texture_zone.as_ref(),
+    )?;
+    let doc = draft.doc;
     let output = serde_json::to_string(&json!({
         "doc_sha256": doc.canonical_sha256()?,
         "pattern_json": serde_json::to_string(&doc)
             .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?,
         "stitch_count": doc.stitches.len(),
         "metadata": doc.metadata,
-        "texture_report": texture_report,
+        "texture_report": draft.texture_report,
         "fidelity": draft.fidelity,
         "fit_claimed": false,
         "hardware_execution_authorized": false,

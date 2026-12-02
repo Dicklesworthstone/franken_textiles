@@ -1,5 +1,14 @@
 # ftx-cli contract
 
+**Outline texture replay.** `ftx knit outline` accepts optional `texture` and
+`texture_zone` fields, including when geometry comes from `--svg-path`. The shared
+pattern authority returns the same transformed graph, canonical hash and diagnostics
+as `knit_outline_json`; textured drafts additionally write `texture_report.json` and
+include it in the command response. Geometry fidelity remains at the supplied gauge.
+Invalid overlay requests refuse before publication, while reviewable float warnings
+remain subject to independent `knit verify` and `knit export` admission. Plain drafts
+retain their original three-file output.
+
 **Brother AYAB operator schedule.** Calibration swatches and saved-pattern exports
 include `ayab_instructions.txt` and `ayab_schedule.csv` beside the source-reference PNG
 and JSON checklist. The exporter consumes the complete verified compilation so

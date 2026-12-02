@@ -173,3 +173,237 @@ fn curved_bodice_drafts_a_neckline_and_reviewable_overlay() {
     assert_eq!(verified["result"]["strict_knitout"], true);
     assert_eq!(verified["result"]["hardware_execution_authorized"], false);
 }
+
+#[test]
+fn native_textures_replay_portable_graphs_reports_and_machine_checks() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "ftx-outline-texture-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("request.json");
+    let base = json!({
+        "machine":"hand-knit",
+        "gauge":{"wales_per_100mm":22,"courses_per_100mm":30,"needle_pitch_mm":4,
+                 "yarn_tex":200,"relaxed_after_wash":false},
+        "panel":{"name":"synthetic-painted-panel","wearer_age_class":"child3_to14",
+                 "yarn_id":"synthetic-yarn","carrier_id":"1","rib_hem_courses":2,
+                 "cam_setting":7,"outline_mm":[[-50,20],[50,20],[50,100],[-50,100]]}
+    });
+    let motif = json!({"kind":"stranded_fair_isle","secondary_carrier":"6",
+        "secondary_yarn_id":"synthetic-contrast","motif_rows":["#.......","#......."],
+        "tile_wales":true,"tile_courses":true,"trap_long_floats":true});
+    let mut cases = vec![("plain", base.clone())];
+    for (name, texture) in [
+        ("seed", json!({"kind":"seed"})),
+        (
+            "stripes",
+            json!({"kind":"horizontal_stripes","secondary_carrier":"6",
+            "secondary_yarn_id":"synthetic-contrast","primary_courses":2,"secondary_courses":2}),
+        ),
+        ("fair-isle", motif.clone()),
+    ] {
+        let mut request = base.clone();
+        request["texture"] = texture;
+        if name == "stripes" {
+            request["texture_zone"] = json!({"start_course":3,"end_course":10});
+        }
+        cases.push((name, request));
+    }
+    let mut shoulders = base.clone();
+    shoulders["panel"]["outline_mm"] = json!([
+        [-50, 0],
+        [50, 0],
+        [50, 100],
+        [15, 100],
+        [15, 60],
+        [-15, 60],
+        [-15, 100],
+        [-50, 100]
+    ]);
+    shoulders["texture"] = motif;
+    cases.push(("shoulders", shoulders));
+
+    for (name, request) in cases {
+        let portable: Value = serde_json::from_str(
+            &ftx_wasm::knit_outline::knit_outline_json(&request.to_string()).unwrap(),
+        )
+        .unwrap();
+        fs::write(&input, serde_json::to_vec(&request).unwrap()).unwrap();
+        let out = root.join(name);
+        let run = Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .args(["knit", "outline"])
+            .arg(&input)
+            .arg("--out")
+            .arg(&out)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+        let native: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(
+            native["result"]["doc_sha256"], portable["doc_sha256"],
+            "{name}"
+        );
+        assert_eq!(
+            native["result"]["texture_report"], portable["texture_report"],
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("pattern.knit.json")).unwrap(),
+            portable["pattern_json"].as_str().unwrap(),
+            "{name}"
+        );
+        let fidelity: Value =
+            serde_json::from_slice(&fs::read(out.join("fidelity.json")).unwrap()).unwrap();
+        assert_eq!(fidelity, portable["fidelity"], "{name}");
+        if name == "plain" {
+            assert!(!out.join("texture_report.json").exists());
+            assert_eq!(native["result"]["files"].as_array().unwrap().len(), 3);
+        } else {
+            let report: Value =
+                serde_json::from_slice(&fs::read(out.join("texture_report.json")).unwrap())
+                    .unwrap();
+            assert_eq!(report, portable["texture_report"], "{name}");
+            assert!(report["modified_stitches"].as_u64().unwrap() > 0);
+            assert_eq!(native["result"]["files"].as_array().unwrap().len(), 4);
+        }
+        let verified = Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .args(["knit", "verify"])
+            .arg(out.join("pattern.knit.json"))
+            .args(["--machine", "hand-knit", "--strict-knitout", "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            verified.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&verified.stdout)
+        );
+        let verified: Value = serde_json::from_slice(&verified.stdout).unwrap();
+        assert_eq!(verified["result"]["verified"], true);
+        assert_eq!(verified["result"]["hardware_execution_authorized"], false);
+
+        if name == "fair-isle" {
+            let mut svg_request = request;
+            svg_request["panel"]
+                .as_object_mut()
+                .unwrap()
+                .remove("outline_mm");
+            fs::write(&input, serde_json::to_vec(&svg_request).unwrap()).unwrap();
+            let path = root.join("rectangle.path");
+            fs::write(&path, "M-50 -20H50V-100H-50Z").unwrap();
+            let svg_out = root.join("textured-svg");
+            let run = Command::new(env!("CARGO_BIN_EXE_ftx"))
+                .args(["knit", "outline"])
+                .arg(&input)
+                .arg("--svg-path")
+                .arg(&path)
+                .arg("--out")
+                .arg(&svg_out)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "{}",
+                String::from_utf8_lossy(&run.stdout)
+            );
+            for name in [
+                "pattern.knit.json",
+                "fidelity.json",
+                "overlay.svg",
+                "texture_report.json",
+            ] {
+                assert_eq!(
+                    fs::read(out.join(name)).unwrap(),
+                    fs::read(svg_out.join(name)).unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invalid_texture_requests_never_publish_and_float_warnings_remain_export_gates() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "ftx-outline-refusal-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("request.json");
+    let mut request = json!({
+        "machine":"hand-knit",
+        "gauge":{"wales_per_100mm":22,"courses_per_100mm":30,"needle_pitch_mm":4,
+                 "yarn_tex":200,"relaxed_after_wash":false},
+        "panel":{"name":"synthetic-float-panel","wearer_age_class":"child3_to14",
+                 "yarn_id":"synthetic-yarn","carrier_id":"1","rib_hem_courses":2,
+                 "cam_setting":7,"outline_mm":[[-50,0],[50,0],[50,80],[-50,80]]},
+        "texture":{"kind":"stranded_fair_isle","secondary_carrier":"6",
+                   "secondary_yarn_id":"synthetic-contrast","motif_rows":["#.......","#......."],
+                   "tile_wales":true,"tile_courses":true,"trap_long_floats":false}
+    });
+    let invoke = |request: &Value, out: &Path| {
+        fs::write(&input, serde_json::to_vec(request).unwrap()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .args(["knit", "outline"])
+            .arg(&input)
+            .arg("--out")
+            .arg(out)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
+    let out = root.join("reviewable");
+    let run = invoke(&request, &out);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    let report: Value =
+        serde_json::from_slice(&fs::read(out.join("texture_report.json")).unwrap()).unwrap();
+    assert!(!report["float_warnings"].as_array().unwrap().is_empty());
+    let verified = Command::new(env!("CARGO_BIN_EXE_ftx"))
+        .args(["knit", "verify"])
+        .arg(out.join("pattern.knit.json"))
+        .args(["--machine", "hand-knit", "--strict-knitout", "--json"])
+        .output()
+        .unwrap();
+    assert!(!verified.status.success());
+    assert!(String::from_utf8_lossy(&verified.stdout).contains("float"));
+
+    let mut invalid = Vec::new();
+    let mut orphan = request.clone();
+    orphan.as_object_mut().unwrap().remove("texture");
+    orphan["texture_zone"] = json!({"start_course":3});
+    invalid.push(orphan);
+    let mut reverse = request.clone();
+    reverse["texture_zone"] = json!({"start_course":12,"end_course":3});
+    invalid.push(reverse);
+    let mut duplicate_carrier = request.clone();
+    duplicate_carrier["texture"]["secondary_carrier"] = json!("1");
+    invalid.push(duplicate_carrier);
+    request["texture"]["motif_rows"] = json!(["#..", "#"]);
+    invalid.push(request);
+    for (i, request) in invalid.into_iter().enumerate() {
+        let portable = ftx_wasm::knit_outline::knit_outline_json(&request.to_string()).unwrap_err();
+        let out = root.join(format!("refused-{i}"));
+        let native = invoke(&request, &out);
+        assert!(!native.status.success());
+        let response: Value = serde_json::from_slice(&native.stdout).unwrap();
+        assert_eq!(response["refusal"]["message"], portable.message);
+        assert!(!out.exists());
+    }
+}

@@ -44,7 +44,7 @@ This construction requires two available carriers and `rib_hem_courses: 0`. It s
 
 ## Limit texture to part of a shape
 
-Shape Studio's **First textured course** and **Last textured course** controls are optional, inclusive limits. Leaving either blank uses the engine's default for that limit. Shared shape links retain the selected range. The portable `knit_outline_json` API accepts the same range as `texture_zone` alongside `texture`; the `ftx knit outline` CLI request above does not apply textures.
+Shape Studio's **First textured course** and **Last textured course** controls are optional, inclusive limits. Leaving either blank uses the engine's default for that limit. Shared shape links retain the selected range. Both the portable `knit_outline_json` API and the `ftx knit outline` CLI accept the same range as `texture_zone` alongside `texture`. They share the exact drafting and texture transformation, including preserved rib hems, divided-hem joins and independently carried upper branches.
 
 For the studio's 110 mm tip / 65 mm valley star at 22 stitches and 30 courses per 100 mm, the following API fields produce two-row stripes on courses 9–32:
 
@@ -61,7 +61,11 @@ For the studio's 110 mm tip / 65 mm valley star at 22 stitches and 30 courses pe
 }
 ```
 
-These fields are added to the complete portable outline request. Both lower points and their course-8 join remain unchanged. This bounded range passes the hand-knitting VM for graphs drafted with either supported studio profile; whole-body stripes on the same star exceed the 12 mm child float limit when an inactive yarn returns to the narrowing arms. The machine check retains that refusal. Changing the outline, gauge or range requires a fresh check.
+Add these fields to the complete outline request. The CLI writes the transformed `pattern.knit.json` and an additional `texture_report.json`, containing modified stitch counts, retained structural stitches, float warnings and any default scope decisions. Its JSON response includes the same report and the transformed document's canonical hash. The geometry-only `overlay.svg` and `fidelity.json` continue to compare stitch placement at the supplied gauge; a chosen texture requires a new physical swatch to establish its actual dimensions.
+
+Both lower points and their course-8 join remain unchanged. This bounded range passes the hand-knitting VM for graphs drafted with either supported studio profile; whole-body stripes on the same star exceed the 12 mm child float limit when an inactive yarn returns to the narrowing arms. Drafting retains a reviewable graph and its float warnings; the independent `ftx knit verify` and `ftx knit export` checks retain that refusal. Changing the outline, gauge or range requires a fresh check. An invalid texture, incompatible zone or zone without a texture refuses before an output directory is created.
+
+Textures also work with `--svg-path`; supplying the same outline through vertices or SVG path data produces the same transformed graph and texture diagnostics.
 
 ## Import an SVG path
 

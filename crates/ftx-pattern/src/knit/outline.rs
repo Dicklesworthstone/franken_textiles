@@ -33,6 +33,7 @@ use super::ir::{
     StitchNode, YarnRun,
 };
 use super::profile::{MachineBackendKind, MachineProfile, WearerAgeClass};
+use super::texture::{StitchTexture, TextureOverlayReport, TextureZone, apply_stitch_texture};
 
 /// Largest number of outline vertices accepted (the self-intersection check is quadratic in it).
 const MAX_OUTLINE_POINTS: usize = 2_000;
@@ -146,6 +147,114 @@ pub struct OutlineDraft {
     pub doc: KnitDoc,
     /// How closely it follows the outline.
     pub fidelity: OutlineFidelity,
+    /// Optional canonical texture modifications and float diagnostics. Fidelity remains a
+    /// comparison at the supplied gauge, not a measured textured-swatch dimension.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_report: Option<TextureOverlayReport>,
+}
+
+/// Drafts an outline and optionally applies its source-preserving texture overlay.
+///
+/// Omitted zone bounds preserve the rib hem and, for colourwork, end before independently
+/// knitted upper branches. The shared overlay also preserves divided hems and their joining
+/// course. Explicit bounds are checked by the overlay without silently changing them.
+/// Machine execution and child float admission remain the compiler and VM's responsibility.
+///
+/// # Errors
+/// Outline or texture refusals, or a texture zone supplied without a texture.
+pub fn draft_outline_panel_with_texture(
+    spec: &OutlinePanelSpec,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    texture: Option<&StitchTexture>,
+    texture_zone: Option<&TextureZone>,
+) -> Result<OutlineDraft, Refusal> {
+    let mut draft = draft_outline_panel(spec, gauge, profile)?;
+    let Some(texture) = texture else {
+        if texture_zone.is_some() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "texture_zone requires a texture",
+            ));
+        }
+        return Ok(draft);
+    };
+    let mut zone = texture_zone.cloned().unwrap_or_default();
+    if zone.start_course.is_none() && spec.rib_hem_courses > 0 {
+        zone.start_course = Some(spec.rib_hem_courses.saturating_add(1));
+    }
+    // Independent upper branches keep their original yarns; a default colourwork zone
+    // cannot replace them with one float across the neck or a manually finished gap.
+    let mut scope_note = None;
+    if zone.end_course.is_none()
+        && matches!(
+            texture,
+            StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
+        )
+        && let Some(split) = draft
+            .doc
+            .metadata
+            .get("shoulder_start_course")
+            .and_then(|s| s.parse::<u32>().ok())
+    {
+        let first = zone.start_course.unwrap_or(1);
+        let mut last = split.saturating_sub(1);
+        if let StitchTexture::StrandedFairIsle {
+            motif_rows,
+            tile_courses: false,
+            ..
+        } = texture
+            && !motif_rows.is_empty()
+        {
+            let count = u32::try_from(motif_rows.len()).map_err(|_| {
+                Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "motif course count exceeds u32",
+                )
+            })?;
+            let finite_end = first.checked_add(count - 1).ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "motif course range exceeds u32",
+                )
+            })?;
+            last = last.min(finite_end);
+        }
+        if last >= first {
+            match texture {
+                StitchTexture::StrandedFairIsle { .. } if (last - first + 1) % 2 == 1 => {
+                    last = last.saturating_sub(1);
+                }
+                StitchTexture::HorizontalStripes {
+                    primary_courses,
+                    secondary_courses,
+                    ..
+                } if *primary_courses > 0
+                    && *secondary_courses > 0
+                    && *primary_courses % 2 == 0
+                    && *secondary_courses % 2 == 0 =>
+                {
+                    let period = primary_courses.saturating_add(*secondary_courses);
+                    let phase = (last - first) % period;
+                    if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
+                        last = last.saturating_sub(1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        zone.end_course = Some(last);
+        scope_note = Some(format!(
+            "Outline colourwork covers courses {first}..={last}; split shoulders beginning at course {split} retain their separate original yarns."
+        ));
+    }
+    let mut overlaid = apply_stitch_texture(&draft.doc, texture, &zone, profile)?;
+    if let Some(note) = scope_note {
+        overlaid.report.notes.push(note);
+    }
+    draft.doc = overlaid.doc;
+    draft.texture_report = Some(overlaid.report);
+    Ok(draft)
 }
 
 fn bad(msg: impl Into<String>) -> Refusal {
@@ -1006,7 +1115,11 @@ pub fn draft_outline_panel(
         metadata,
     };
     doc.validate()?;
-    Ok(OutlineDraft { doc, fidelity })
+    Ok(OutlineDraft {
+        doc,
+        fidelity,
+        texture_report: None,
+    })
 }
 
 #[cfg(test)]

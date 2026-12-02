@@ -1,5 +1,13 @@
 # ftx-pattern contract
 
+**Shared outline textures.** `knit::draft_outline_panel_with_texture` is the canonical
+outline-plus-overlay path for native and portable clients. Optional `StitchTexture` and
+`TextureZone` inputs preserve rib hems, divided-hem joins and independent upper branch
+carriers under the existing overlay admission rules. `OutlineDraft.texture_report` retains
+actual modifications and float warnings; omission preserves plain draft serialization.
+Fidelity remains stitch-grid geometry at the supplied gauge, not measured textured-swatch
+dimensions. Compilation and VM float checks remain independent of draft generation.
+
 **Exact-exponential Prony recursion and Fractional-Zener NNLS lowering**
 (`material_relaxation::exact_exp`). Adapted from FrankenSim `crates/fs-visco` (`source_root`
 `f6c2ec6714e374fa3253654042d5ce3aed56e19dffc166f7e212617b226751b3`; `#![forbid(unsafe_code)]`,

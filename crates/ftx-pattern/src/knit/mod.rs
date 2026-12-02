@@ -69,6 +69,10 @@ pub use ir::{
     ParentRef, ShortRowTurn, SplitDestination, StitchNode, YarnRun, format_quarter_pitches,
     parse_knitout,
 };
+pub use outline::{
+    OutlineDraft, OutlineFidelity, OutlinePanelSpec, OutlineRow, draft_outline_panel,
+    draft_outline_panel_with_texture,
+};
 pub use profile::{
     CalibrationSwatchCaps, MachineBackendKind, MachineProfile, MachineTimingKinematics,
     WearerAgeClass,
@@ -77,5 +81,4 @@ pub use receipts::{
     DRAPE_UNCERTAINTY_SCHEMA, DrapeUncertaintyReceipt, FourClaimsVerdict, KNIT_CERT_SCHEMA,
     KnitMachineCert, KnitSwatchQualification,
 };
-pub use outline::{OutlineDraft, OutlineFidelity, OutlinePanelSpec, OutlineRow, draft_outline_panel};
 pub use shaping::{BoundaryRing, EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
