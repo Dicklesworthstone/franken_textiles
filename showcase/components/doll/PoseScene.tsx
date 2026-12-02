@@ -18,11 +18,15 @@ import { DEFAULT_MATERIAL, MATERIALS, type DrapeMaterial } from "./materials";
 // sampled pose as its final cloth (SEWN). Each is kept only if this tab's own sew lands identical.
 
 export type PoseStatus = {
-  phase: "loading" | "sewing" | "moving" | "replay" | "live" | "ready" | "failed";
+  phase: "loading" | "sewing" | "replay" | "live" | "ready" | "failed";
   /** The fabric the jacket on show is sewn in (materials.ts id). */
   fabric?: string;
-  /** Live posing: the pose being walked to, and the solver's pace so far on this walk. */
-  live?: { target: [number, number]; steps: number; clothSeconds: number; wallSeconds: number; speedMs: number; settling: boolean; rested?: boolean; quiet?: boolean };
+  /** Live posing: the pose being walked to (arms, and the trunk's channels), and the solver's pace so far. */
+  live?: { target: [number, number]; targetExtra?: number[]; steps: number; clothSeconds: number; wallSeconds: number; speedMs: number; settling: boolean; rested?: boolean; quiet?: boolean };
+  /** The trunk's pose channels (bend, twist, side) the form and this tab's engine both have; absent otherwise. */
+  channels?: { name: string; values: number[]; base: number }[];
+  /** The channels' values on show, in `channels` order. */
+  extra?: number[];
   lines: string[];
   message?: string;
   /** The angles the form's arms were sampled at; a pose is sewn with each arm at one of them. */
@@ -35,9 +39,6 @@ export type PoseStatus = {
   precomputed?: boolean;
   /** How long the last sew took in this tab (s). */
   sewSeconds?: number;
-  /** How long the last move under the sewn jacket took in this tab (s), and its accepted substeps. */
-  moveSeconds?: number;
-  moveSubsteps?: number;
   /** When the running sew began (performance.now()). */
   sewingSince?: number;
   clothVertices?: number;
@@ -45,7 +46,8 @@ export type PoseStatus = {
   flags?: string[];
 };
 
-export type PoseCommand = { kind: "arms"; left: number; right: number } | { kind: "fabric"; id: string };
+export type PoseCommand = { kind: "arms"; left: number; right: number } | { kind: "fabric"; id: string }
+  | { kind: "pose"; left: number; right: number; extra: number[] };
 
 type Sewn = {
   left: number; right: number; seconds: number;
@@ -59,8 +61,12 @@ type Sewn = {
 };
 
 type Arm = { indices: Uint32Array; offsets: Float32Array[] };
+/** A pose channel of the baked form (a trunk bend, turn or side bend): its sampled values and displacements. */
+type Channel = Arm & { name: string; values: number[]; base: number };
 type Form = {
   base: Float32Array; triangles: Uint32Array; angles: number[]; arms: [Arm, Arm];
+  /** Pose channels beyond the arms, in the header's order (empty for a form baked without them). */
+  channels: Channel[];
   /** Native-order pose accumulation, reused before one final conversion to displayed f32 coordinates. */
   poseScratch: Float64Array;
   shoulders: [THREE.Vector3, THREE.Vector3]; floorMm: number; cutMm: number | null; baseDeg: number;
@@ -91,15 +97,8 @@ const FIT = "/exhibits/poses/fit-spec.json";
 const OPENING = "/exhibits/pose/opening";
 // Every sampled pose's final cloth, precomputed the same way by scripts/bake-pose-sewn.mjs: <SEWN>/<l>-<r>.json.
 const SEWN = "/exhibits/pose/sewn";
-// A change of pose up to 10° (the arm is sampled every 10-15°) moves the arm under the sewn jacket with the
-// solver's checked moving-body step; a larger one sews the jacket on again in the nearest sampled pose (timed in
-// Node on one thread, 2026-11-25: a 5° move at 20°/s 4.4-5.3 s; a 10° move 14.7 s; a fresh sew about 16 s).
-// Just past the limit a move is still the quicker. In Chrome (2026-11-25, one run each from 35°, load 1.5-3.3)
-// a 12° move took 9.4 s against 12.0 s for the sew at 35° on six threads (13.5 against 18.1 s on one); a 15°
-// move took 12.6 against 11.1 s (19.3 against 18.1 s). The limit stays at 10° until larger moves are timed
-// from more poses and against the sew they would replace.
-const MOVE_LIMIT_DEG = 10;
-const ARM_SPEED_DEG_S = 20;
+// Once this tab's sew has landed, every pose (arms, trunk) is walked to live by the worker's live mode in checked
+// 0.05 s steps; before that (and for another cloth) a pose is sewn in the nearest sampled pose.
 const same = (a?: [number, number] | null, b?: [number, number] | null) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
 
 /** Solver frame (z up, the wearer facing -y) to three.js (y up, the wearer facing +z). */
@@ -179,23 +178,31 @@ async function readForm(): Promise<Form> {
     return { indices, offsets: angles.map((_, s) => all.subarray(s * stride, (s + 1) * stride)) };
   };
   const shoulder = (part: string) => { const o = header.frames[part].origin; return new THREE.Vector3(o[0] / 1000, o[2] / 1000, -o[1] / 1000); };
+  const channels: Channel[] = (header.channels ?? []).map((c: { name: string; values: number[]; base: number }) => {
+    const indices = array(`channel_${c.name}_display_indices`) as Uint32Array, all = array(`channel_${c.name}_display_offsets`) as Float32Array;
+    const stride = indices.length * 3;
+    return { name: c.name, values: c.values, base: c.base, indices, offsets: c.values.map((_, s) => all.subarray(s * stride, (s + 1) * stride)) };
+  });
   return {
     base, poseScratch: new Float64Array(base.length), triangles: array("display_triangles") as Uint32Array, angles,
-    arms: [arm("left"), arm("right")], shoulders: [shoulder("arm_L"), shoulder("arm_R")],
+    arms: [arm("left"), arm("right")], shoulders: [shoulder("arm_L"), shoulder("arm_R")], channels,
     floorMm: header.floor_mm, cutMm: header.trunk_cut_above_floor_mm ?? null, baseDeg: header.base_arm_deg,
     neckMm: header.landmarks.torso.snp,
   };
 }
 
-/** The form's displayed surface with the arms at these angles, as the session interpolates its samples. */
-function posed(form: Form, left: number, right: number, out = new Float32Array(form.base.length)) {
+/** The form's displayed surface with the arms at these angles and each pose channel at its value (`extra`, the
+ *  form's channel order; a missing value is the channel's base), as the session interpolates its samples. */
+function posed(form: Form, left: number, right: number, extra: number[] = [], out = new Float32Array(form.base.length)) {
   const { angles, poseScratch } = form;
   poseScratch.set(form.base);
-  for (const [arm, angle] of [[form.arms[0], left], [form.arms[1], right]] as const) {
-    const a = THREE.MathUtils.clamp(angle, angles[0], angles[angles.length - 1]);
-    let upper = angles.findIndex(x => x >= a);
-    upper = Math.max(1, upper < 0 ? angles.length - 1 : upper);
-    const t = (a - angles[upper - 1]) / (angles[upper] - angles[upper - 1]);
+  const parts: [Arm, number, number[]][] = [[form.arms[0], left, angles], [form.arms[1], right, angles],
+    ...form.channels.map((c, k) => [c, extra[k] ?? c.base, c.values] as [Arm, number, number[]])];
+  for (const [arm, value, samples] of parts) {
+    const a = THREE.MathUtils.clamp(value, samples[0], samples[samples.length - 1]);
+    let upper = samples.findIndex(x => x >= a);
+    upper = Math.max(1, upper < 0 ? samples.length - 1 : upper);
+    const t = (a - samples[upper - 1]) / (samples[upper] - samples[upper - 1]);
     const from = arm.offsets[upper - 1], to = arm.offsets[upper];
     for (let k = 0; k < arm.indices.length; k++) {
       const v = arm.indices[k] * 3;
@@ -204,6 +211,15 @@ function posed(form: Form, left: number, right: number, out = new Float32Array(f
   }
   out.set(poseScratch);
   return out;
+}
+
+/** An orthonormal frame (as a rotation matrix's columns) from three points: along a→b, then toward c. */
+function neckBasis([a, b, c]: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) {
+  const e1 = b.clone().sub(a).normalize();
+  const t = c.clone().sub(a);
+  const e2 = t.sub(e1.clone().multiplyScalar(e1.dot(t))).normalize();
+  const e3 = new THREE.Vector3().crossVectors(e1, e2);
+  return new THREE.Matrix4().makeBasis(e1, e2, e3);
 }
 
 const nearest = (angles: number[], a: number) => angles.reduce((best, x) => Math.abs(x - a) < Math.abs(best - a) ? x : best, angles[0]);
@@ -289,11 +305,8 @@ export default function PoseScene({ onStatus, command }: {
     let refusalNote: string | null = null;
     let replay: { began: number } | null = null;
     let worker: Worker | null = null, sewing: [number, number] | null = null;
-    // A move under the sewn jacket: asked of the worker (`moving`), then played back (`carry`). `clothNow` is
-    // the jacket's present positions (solver frame), where a move starts from; null while no worker holds a
+    // The jacket's present positions (solver frame), where a live walk starts from; null while no worker holds a
     // sewn session (from the start of a sew until it is dressed).
-    let moving: { from: [number, number]; to: [number, number]; seconds: number } | null = null;
-    let carry: { from: [number, number]; to: [number, number]; seconds: number; samples: Float32Array; start: Float32Array; began: number } | null = null;
     let clothNow: Float32Array | null = null;
     let raf = 0;
     // The fabric the jacket is (being) sewn in. Precomputed sews exist only for the pattern's own fabric.
@@ -303,34 +316,52 @@ export default function PoseScene({ onStatus, command }: {
     // drawn between the cloth on show and the new one over about as long as that step took to solve (`tween`),
     // so the jacket moves continuously at the solver's own pace instead of jumping a step at a time.
     let target: [number, number] | null = null;
-    let tween: { from: Float32Array; to: Float32Array; fromPose: [number, number]; toPose: [number, number]; began: number; span: number } | null = null;
+    // The trunk channels' values on show and being walked to (empty where the form or engine has none).
+    let shownExtra: number[] = [], targetExtra: number[] | null = null;
+    let tween: { from: Float32Array; to: Float32Array; fromPose: [number, number]; toPose: [number, number]; fromExtra: number[]; toExtra: number[]; began: number; span: number } | null = null;
     let shownCloth: Float32Array | null = null;
     let lastTarget = 0;
-    let ghost: { geometry: THREE.BufferGeometry; mesh: THREE.Mesh } | null = null;
+    let ghost: { geometry: THREE.BufferGeometry; mesh: THREE.Mesh; arms: THREE.BufferAttribute; all: THREE.BufferAttribute } | null = null;
+    // The neck cap and the neck-ring vertices it follows (see readForm's handler).
+    let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
 
-    function setBody(left: number, right: number) {
+    function setBody(left: number, right: number, extra: number[] = shownExtra) {
       if (!form || !bodyGeometry) return;
       const attribute = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
-      toThree(posed(form, left, right), attribute.array as Float32Array);
+      toThree(posed(form, left, right, extra), attribute.array as Float32Array);
       attribute.needsUpdate = true;
       bodyGeometry.computeVertexNormals();
       bodyGeometry.computeBoundingSphere();
       status.shown = [left, right];
+      shownExtra = extra;
+      status.extra = extra;
+      if (capRig) {
+        const p = (v: number) => new THREE.Vector3(attribute.getX(v), attribute.getY(v), attribute.getZ(v));
+        const now = neckBasis(capRig.idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]);
+        const turn = new THREE.Matrix4().multiplyMatrices(now, capRig.restBasis.clone().transpose());
+        const centroid = capRig.ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / capRig.ring.length);
+        capRig.cap.position.copy(capRig.restPosition).sub(capRig.restCentroid).applyMatrix4(turn).add(centroid);
+        capRig.cap.quaternion.setFromRotationMatrix(turn);
+      }
       // The jacket on show belongs to one pose; in any other it would cut through the arms, a sew's replay
-      // included (an arm dragged during it). During a move or a live walk the jacket is the solver's own state at
-      // the form's shown pose, so it stays.
-      if (garment) garment.mesh.visible = same(status.shown, status.sewn ?? null) || !!carry || !!moving || !!tween || !!target;
+      // included (an arm dragged during it). During a live walk the jacket is the solver's own state at the form's
+      // shown pose, so it stays.
+      if (garment) garment.mesh.visible = same(status.shown, status.sewn ?? null) || !!tween || !!target;
       paint();
     }
 
     // The ghost: where the visitor is pulling the arms, drawn faintly until the solver has walked them there.
     function showGhost() {
       if (!form || !ghost) return;
-      const away = !!target && Math.max(Math.abs(target[0] - status.shown[0]), Math.abs(target[1] - status.shown[1])) > 0.75;
+      const extra = targetExtra ?? shownExtra;
+      const trunk = extra.some((v, k) => Math.abs(v - (shownExtra[k] ?? v)) > 0.75);
+      const away = !!target && (trunk || Math.max(Math.abs(target[0] - status.shown[0]), Math.abs(target[1] - status.shown[1])) > 0.75);
       ghost.mesh.visible = away;
       if (away) {
+        // A trunk move ghosts the whole upper body; an arm move only the arms.
+        ghost.geometry.setIndex(trunk ? ghost.all : ghost.arms);
         const attribute = ghost.geometry.getAttribute("position") as THREE.BufferAttribute;
-        toThree(posed(form, target![0], target![1]), attribute.array as Float32Array);
+        toThree(posed(form, target![0], target![1], extra), attribute.array as Float32Array);
         attribute.needsUpdate = true;
         ghost.geometry.computeVertexNormals();
       }
@@ -340,17 +371,21 @@ export default function PoseScene({ onStatus, command }: {
     // Live posing is possible once this tab's own sew has landed (the worker holds the session).
     const liveReady = () => !!worker && !!clothNow && !sewing;
 
-    function goLive(pose: [number, number]) {
+    function goLive(pose: [number, number], extra?: number[]) {
       if (!form || !worker) return;
       const angles = form.angles;
       const want: [number, number] = [THREE.MathUtils.clamp(pose[0], angles[0], angles[angles.length - 1]), THREE.MathUtils.clamp(pose[1], angles[0], angles[angles.length - 1])];
+      // The trunk's target: as asked, or where it is going or stands now; each clamped to its sampled range.
+      const live = status.channels ?? [];
+      const wantExtra = live.map((c, k) => THREE.MathUtils.clamp((extra ?? targetExtra ?? shownExtra)[k] ?? c.base, c.values[0], c.values[c.values.length - 1]));
       // A sew's fold-up still replaying ends on the sewn jacket the walk starts from.
       if (replay && garment && clothNow) { replay = null; garment.update(toThree(clothNow)); shownCloth = clothNow.slice(); }
       const fresh = !target;
       target = want;
-      worker.postMessage({ type: "live", left: want[0], right: want[1] });
-      if (fresh || !status.live) status.live = { target: want, steps: 0, clothSeconds: 0, wallSeconds: 0, speedMs: 0, settling: false };
-      else status.live = { ...status.live, target: want, rested: undefined };
+      targetExtra = wantExtra;
+      worker.postMessage({ type: "live", left: want[0], right: want[1], extra: wantExtra });
+      if (fresh || !status.live) status.live = { target: want, targetExtra: wantExtra, steps: 0, clothSeconds: 0, wallSeconds: 0, speedMs: 0, settling: false };
+      else status.live = { ...status.live, target: want, targetExtra: wantExtra, rested: undefined };
       Object.assign(status, { phase: "live", message: undefined });
       showGhost();
       publish();
@@ -359,10 +394,8 @@ export default function PoseScene({ onStatus, command }: {
     // `force`: sew again even in the pose already sewn or being sewn (another fabric).
     function sew(pose: [number, number], force = false) {
       if (!force && same(pose, sewing)) return;
-      if (!force && same(pose, status.sewn ?? null) && !sewing && !moving && clothNow) {
+      if (!force && same(pose, status.sewn ?? null) && !sewing && clothNow) {
         // The worker has already accepted this endpoint; finish any replay before reporting it ready.
-        if (carry) clothNow = carry.samples.slice(carry.samples.length - carry.start.length);
-        carry = null;
         replay = null;
         setBody(pose[0], pose[1]);
         if (garment) {
@@ -374,13 +407,13 @@ export default function PoseScene({ onStatus, command }: {
         return;
       }
       // A sew in progress is for a pose the visitor has left: drop it and start this one. The old worker takes
-      // the session a move would start from with it. The jacket stays on show only if it has settled in the pose
-      // shown; one caught in a move's playback or a sew's replay would hang over the new pose while it sews.
-      const settled = same(status.shown, status.sewn ?? null) && !carry && !replay && !tween;
-      moving = null;
-      carry = null;
+      // the session a walk would start from with it. The jacket stays on show only if it has settled in the pose
+      // shown (one caught in a walk or a sew's replay would hang over the new pose while it sews), and never when
+      // the cloth changes (`force`): the old cloth would stand in for the new one while it sews.
+      const settled = same(status.shown, status.sewn ?? null) && !replay && !tween && !force;
       clothNow = null;
       target = null;
+      targetExtra = null;
       tween = null;
       status.live = undefined;
       if (ghost) ghost.mesh.visible = false;
@@ -398,6 +431,8 @@ export default function PoseScene({ onStatus, command }: {
       // A precomputed jacket left behind for another pose is off the form: its pose and warnings go with it, so
       // the readout does not describe a jacket nobody can see (the last live sew's time stays, which is true).
       if (status.precomputed && !settled) Object.assign(status, { sewn: undefined, precomputed: undefined, flags: undefined });
+      // Another cloth: the warnings on show were the old cloth's.
+      if (force) status.flags = undefined;
       Object.assign(status, { phase: "sewing", sewingSince: performance.now(), lines: [], message: undefined });
       publish();
       const own = fabric.id === DEFAULT_MATERIAL.id;
@@ -415,43 +450,26 @@ export default function PoseScene({ onStatus, command }: {
       }
     }
 
-    // A nudge of at most MOVE_LIMIT_DEG from the sewn pose keeps the jacket on and moves the arm under it.
-    const canMove = (pose: [number, number]) => {
-      if (!worker || !sewn || !clothNow || sewing || moving || carry || !status.sewn) return false;
-      const change = Math.max(Math.abs(pose[0] - status.sewn[0]), Math.abs(pose[1] - status.sewn[1]));
-      return change >= 0.5 && change <= MOVE_LIMIT_DEG;
-    };
-
-    function moveTo(pose: [number, number]) {
-      const from: [number, number] = [...status.sewn!];
-      const degrees = Math.max(Math.abs(pose[0] - from[0]), Math.abs(pose[1] - from[1]));
-      const seconds = Math.max(0.1, degrees / ARM_SPEED_DEG_S);
-      moving = { from, to: pose, seconds };
-      // A sew still replaying ends now, on the sewn jacket the move starts from: left running, it would draw the
-      // sew's frames over a short move's playback and end on the jacket as sewn, not as moved.
-      if (replay && garment && clothNow) { replay = null; garment.update(toThree(clothNow)); }
-      // The jacket stays on, in its pose, while the solver works; the playback then moves both together.
-      setBody(from[0], from[1]);
-      if (garment) garment.mesh.visible = true;
-      Object.assign(status, { phase: "moving", sewingSince: performance.now(), message: undefined });
-      publish();
-      worker!.postMessage({ type: "move", left: pose[0], right: pose[1], seconds });
-    }
-
     command.current = (c) => {
       if (!form) return;
       if (c.kind === "fabric") {
         const next = MATERIALS.find(m => m.id === c.id);
         if (!next || next.id === fabric.id) return;
         fabric = next;
-        // Sew it on again in the sampled pose nearest the arms (a sew starts in a sampled pose).
+        // Sew it on again in the sampled pose nearest the arms, the trunk straight (a sew starts in a sampled pose).
         const pose: [number, number] = [nearest(form.angles, status.shown[0]), nearest(form.angles, status.shown[1])];
-        setBody(pose[0], pose[1]);
+        setBody(pose[0], pose[1], form.channels.map(ch => ch.base));
         sew(pose, true);
         return;
       }
-      // Once this tab's sew has landed, a pose is walked to live; before that it is sewn in the nearest sampled pose.
-      if (liveReady()) { goLive([c.left, c.right]); return; }
+      const straight = form.channels.map(ch => ch.base);
+      if (c.kind === "pose") {
+        if (liveReady()) goLive([c.left, c.right], c.extra);
+        return;
+      }
+      // Once this tab's sew has landed, a pose is walked to live (moving the arms stands the trunk straight
+      // first); before that it is sewn in the nearest sampled pose.
+      if (liveReady()) { goLive([c.left, c.right], straight); return; }
       const pose: [number, number] = [nearest(form.angles, c.left), nearest(form.angles, c.right)];
       setBody(pose[0], pose[1]);
       sew(pose);
@@ -467,8 +485,9 @@ export default function PoseScene({ onStatus, command }: {
         if (!target || !clothNow) return;
         // One live step: draw from the cloth on show to this one over about as long as the step took.
         const from = shownCloth ?? clothNow;
+        const toExtra: number[] = Array.isArray(reply.extra) ? reply.extra : shownExtra;
         tween = { from: from.slice(), to: reply.cloth as Float32Array, fromPose: [...status.shown], toPose: [reply.left, reply.right],
-          began: performance.now(), span: Math.max(120, Math.min(2500, reply.wall * 1000)) };
+          fromExtra: [...shownExtra], toExtra, began: performance.now(), span: Math.max(120, Math.min(2500, reply.wall * 1000)) };
         clothNow = reply.cloth as Float32Array;
         status.sewn = [reply.left, reply.right];
         const l = status.live!;
@@ -478,14 +497,16 @@ export default function PoseScene({ onStatus, command }: {
       } else if (reply.type === "rest") {
         if (!target) return;
         target = null;
+        targetExtra = null;
         if (status.live) status.live = { ...status.live, rested: true, quiet: reply.quiet, speedMs: reply.speed, settling: false };
         Object.assign(status, { phase: "ready", sewn: [reply.left, reply.right] });
         showGhost();
         publish();
       } else if (reply.type === "live-failed") {
         target = null;
+        targetExtra = null;
         showGhost();
-        Object.assign(status, { phase: "ready", message: `The solver refused the next step toward that pose, so the arms stopped where the jacket last settled: ${reply.message}` });
+        Object.assign(status, { phase: "ready", message: `The solver refused the next step toward that pose, so the form stopped where the jacket last settled: ${reply.message}` });
         publish();
       } else if (reply.type === "failed") {
         if (!same([reply.left, reply.right], sewing)) return;
@@ -518,30 +539,14 @@ export default function PoseScene({ onStatus, command }: {
         if (!same([reply.left, reply.right], sewing)) return;
         refusals.delete(`${reply.left}-${reply.right}${fabric.id === DEFAULT_MATERIAL.id ? "" : `@${fabric.id}`}`);
         sewing = null;
+        // A sew starts with the trunk straight; its channels are live only where the engine reports them too.
+        const engineChannels = (reply as Sewn & { summary: { channels?: { name: string }[] } }).summary.channels ?? [];
+        status.channels = form && engineChannels.length && form.channels.length === engineChannels.length
+          && form.channels.every((c, k) => c.name === engineChannels[k].name)
+          ? form.channels.map(c => ({ name: c.name, values: c.values, base: c.base })) : undefined;
+        shownExtra = form ? form.channels.map(c => c.base) : [];
         dress(reply as Sewn);
         shownCloth = (reply as Sewn).cloth.slice();
-      } else if (reply.type === "moved") {
-        if (!moving || !same([reply.left, reply.right], moving.to) || !clothNow) return;
-        carry = { ...moving, samples: reply.samples as Float32Array, start: clothNow, began: -1 };
-        moving = null;
-        const n = clothNow.length;
-        Object.assign(status, {
-          phase: "replay", sewn: [reply.left, reply.right], moveSeconds: reply.seconds,
-          moveSubsteps: carry.samples.length / (1 + n), sewingSince: undefined,
-        });
-        publish();
-      } else if (reply.type === "move-failed") {
-        if (!moving || !same([reply.left, reply.right], moving.to) || !form) return;
-        const to = moving.to;
-        moving = null;
-        // The session is where it was; sew the jacket on in the nearest sampled pose instead.
-        const pose: [number, number] = [nearest(form.angles, to[0]), nearest(form.angles, to[1])];
-        const resewing = !same(pose, status.sewn ?? null);
-        setBody(pose[0], pose[1]);
-        sew(pose);
-        status.message = `The solver could not carry the jacket to that pose (${reply.message}). ` +
-          (resewing ? "It is sewing the jacket on again in the nearest sampled pose." : "The arm is back in the pose the jacket was sewn in.");
-        publish();
       }
     }
 
@@ -615,7 +620,7 @@ export default function PoseScene({ onStatus, command }: {
     // The opening sew, precomputed with the staged engine and these settings, stands in while this tab sews the
     // same pose: the form is dressed and the fold-up plays at once, instead of a bare form until the sew lands.
     // It is used only while that very sew runs, nothing has landed and the arms have not moved. Nothing can be
-    // moved before this tab's sew lands (`clothNow` stays null, so `canMove` and `sew`'s no-op both refuse),
+    // walked live before this tab's sew lands (`clothNow` stays null, so `liveReady` and `sew`'s no-op refuse),
     // and `dress` keeps it only if every coordinate agrees.
     function dressOpening(next: Sewn) {
       if (sewn || !same(sewing, [next.left, next.right]) || !same(status.shown, [next.left, next.right])) return;
@@ -642,8 +647,11 @@ export default function PoseScene({ onStatus, command }: {
       standIn = next;
       replay = null;
       Object.assign(status, { sewn: [next.left, next.right], precomputed: true, flags: next.flags });
-      garment.update(toThree(next.cloth));
-      garment.mesh.visible = true;
+      // The garment an earlier sew made may wear another cloth's look (a switch back to the pattern's own cloth):
+      // make it again in this cloth's (same topology: the same pattern and mesh).
+      const worn = wear(sewn);
+      worn.update(toThree(next.cloth));
+      worn.mesh.visible = true;
       publish();
       paint();
     }
@@ -696,21 +704,23 @@ export default function PoseScene({ onStatus, command }: {
         for (let t = 0; t < kept.length; t += 3) if (armOf[kept[t]] || armOf[kept[t + 1]] || armOf[kept[t + 2]]) armTriangles.push(kept[t], kept[t + 1], kept[t + 2]);
         const ghostGeometry = new THREE.BufferGeometry();
         ghostGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(f.base.length), 3));
-        ghostGeometry.setIndex(armTriangles);
+        const ghostArms = new THREE.Uint32BufferAttribute(armTriangles, 1), ghostAll = new THREE.Uint32BufferAttribute(kept, 1);
+        ghostGeometry.setIndex(ghostArms);
         const ghostMaterial = new THREE.MeshBasicMaterial({ color: "#b5532f", transparent: true, opacity: 0.28, depthWrite: false });
         const ghostMesh = new THREE.Mesh(ghostGeometry, ghostMaterial);
         ghostMesh.visible = false;
         ghostMesh.renderOrder = 2;
         scene.add(ghostMesh);
         disposables.push(ghostGeometry, ghostMaterial);
-        ghost = { geometry: ghostGeometry, mesh: ghostMesh };
+        ghost = { geometry: ghostGeometry, mesh: ghostMesh, arms: ghostArms, all: ghostAll };
       }
       const positions = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
       const box = new THREE.Box3().setFromBufferAttribute(positions);
       box.max.y = Math.min(box.max.y, neckY);
       const neck = new THREE.Box3();
+      const ring: number[] = [];
       for (let v = 0; v < positions.count; v++) {
-        if (Math.abs(positions.getY(v) - neckY) < 0.006 && !armOf[v]) neck.expandByPoint(new THREE.Vector3().fromBufferAttribute(positions, v));
+        if (Math.abs(positions.getY(v) - neckY) < 0.006 && !armOf[v]) { neck.expandByPoint(new THREE.Vector3().fromBufferAttribute(positions, v)); ring.push(v); }
       }
       const walnut = new THREE.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5 });
       if (!neck.isEmpty()) {
@@ -721,6 +731,14 @@ export default function PoseScene({ onStatus, command }: {
         cap.castShadow = cap.receiveShadow = true;
         scene.add(cap);
         disposables.push(cap.geometry);
+        // The cap rides on the neck when the trunk bends, turns or leans: the ring's left-, right- and front-most
+        // points give the neck's frame, and the cap takes the rotation that carries the rest frame to the posed one.
+        const at = (v: number) => new THREE.Vector3().fromBufferAttribute(positions, v);
+        const pick = (score: (p: THREE.Vector3) => number) => ring.reduce((best, v) => (score(at(v)) > score(at(best)) ? v : best), ring[0]);
+        const idx: [number, number, number] = [pick(p => -p.x), pick(p => p.x), pick(p => p.z)];
+        const centroid = ring.reduce((s, v) => s.add(at(v)), new THREE.Vector3()).multiplyScalar(1 / ring.length);
+        capRig = { cap, ring, idx, restBasis: neckBasis(idx.map(at) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]),
+          restCentroid: centroid, restPosition: cap.position.clone() };
       }
       disposables.push(walnut);
       const cutY = f.cutMm === null ? box.min.y : floorY + f.cutMm / 1000;
@@ -791,8 +809,7 @@ export default function PoseScene({ onStatus, command }: {
       return THREE.MathUtils.radToDeg(Math.atan2(outward, down));
     };
     const down = (event: PointerEvent) => {
-      // While the solver carries the jacket (or it is being played back) the arms wait; the view still turns.
-      if (event.button !== 0 || !event.isPrimary || !form || moving || carry) return;
+      if (event.button !== 0 || !event.isPrimary || !form) return;
       const arm = armAt(event);
       if (!arm) return;
       dragging = arm;
@@ -820,8 +837,8 @@ export default function PoseScene({ onStatus, command }: {
         const pose: [number, number] = [...(target ?? status.shown)];
         pose[side] = angle;
         const now = performance.now();
-        if (now - lastTarget > 60) { lastTarget = now; goLive(pose); }
-        else { target = pose; showGhost(); }
+        if (now - lastTarget > 60) { lastTarget = now; goLive(pose, form.channels.map(ch => ch.base)); }
+        else { target = pose; targetExtra = form.channels.map(ch => ch.base); showGhost(); }
         event.preventDefault();
         return;
       }
@@ -839,18 +856,12 @@ export default function PoseScene({ onStatus, command }: {
       canvas.style.cursor = "pointer";
       // Live: the last pull is the target; the solver keeps walking there and lets the jacket settle.
       if (liveReady()) {
-        if (target) goLive(target);
+        if (target) goLive(target, form.channels.map(ch => ch.base));
         return;
       }
-      // A small nudge moves the arm under the jacket to exactly where it was let go; anything larger sews
-      // the jacket on again in the nearest sampled pose.
+      // Before this tab's sew lands: let go (within half a degree) where the jacket already is, as a click does,
+      // and the arm goes back under it; anywhere else the jacket is sewn on again in the nearest sampled pose.
       const released: [number, number] = [status.shown[0], status.shown[1]];
-      if (canMove(released)) {
-        moveTo(released);
-        return;
-      }
-      // Let go (within half a degree) where the jacket already is, as a click does: the arm goes back under
-      // it. After a move the jacket can sit between sampled poses, where the nearest one would sew it again.
       const at = status.sewn;
       if (at && !sewing && Math.max(Math.abs(released[0] - at[0]), Math.abs(released[1] - at[1])) < 0.5) {
         setBody(at[0], at[1]);
@@ -886,7 +897,8 @@ export default function PoseScene({ onStatus, command }: {
         if (!shownCloth || shownCloth.length !== n) shownCloth = new Float32Array(n);
         for (let j = 0; j < n; j++) shownCloth[j] = tween.from[j] * (1 - f) + tween.to[j] * f;
         garment.update(toThree(shownCloth, new Float32Array(n)));
-        setBody(tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f, tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f);
+        setBody(tween.fromPose[0] + (tween.toPose[0] - tween.fromPose[0]) * f, tween.fromPose[1] + (tween.toPose[1] - tween.fromPose[1]) * f,
+          tween.toExtra.map((v, k) => (tween!.fromExtra[k] ?? v) + (v - (tween!.fromExtra[k] ?? v)) * f));
         if (f >= 1) { tween = null; if (target) showGhost(); else if (ghost) { ghost.mesh.visible = false; } }
         dirty = true;
       }
@@ -908,33 +920,6 @@ export default function PoseScene({ onStatus, command }: {
         if (seconds >= keys[keys.length - 1][0]) {
           replay = null;
           garment.update(toThree(sewn.cloth));
-          if (status.phase === "replay") { status.phase = "ready"; publish(); }
-        }
-      }
-      // A move under the jacket: the solver's accepted substeps, shown four times slower than the cloth's
-      // own time (at least a second), with the form between its two poses at the same moment.
-      if (garment && carry) {
-        if (carry.began < 0) carry.began = now;
-        const n = carry.start.length, stride = 1 + n, count = carry.samples.length / stride;
-        const t = Math.min(1, (now - carry.began) / 1000 / Math.max(1, carry.seconds * 4)) * carry.seconds;
-        let k = 0;
-        while (k < count - 1 && carry.samples[k * stride] < t) k++;
-        const t1 = carry.samples[k * stride], t0 = k > 0 ? carry.samples[(k - 1) * stride] : 0;
-        const f = t1 > t0 ? Math.min(1, Math.max(0, (t - t0) / (t1 - t0))) : 1;
-        if (blend.length !== n) blend = new Float32Array(n);
-        for (let j = 0; j < n; j++) {
-          const before = k > 0 ? carry.samples[(k - 1) * stride + 1 + j] : carry.start[j];
-          blend[j] = before * (1 - f) + carry.samples[k * stride + 1 + j] * f;
-        }
-        garment.update(toThree(blend, new Float32Array(n)));
-        const u = t / carry.seconds;
-        setBody(carry.from[0] + (carry.to[0] - carry.from[0]) * u, carry.from[1] + (carry.to[1] - carry.from[1]) * u);
-        dirty = true;
-        if (t >= carry.seconds) {
-          clothNow = carry.samples.slice((count - 1) * stride + 1, count * stride);
-          garment.update(toThree(clothNow));
-          setBody(carry.to[0], carry.to[1]);
-          carry = null;
           if (status.phase === "replay") { status.phase = "ready"; publish(); }
         }
       }

@@ -19,13 +19,19 @@ const presets: [string, number, number][] = [
   ["Arms down", 35, 35], ["Arms out", 90, 90], ["Arms up", 135, 135], ["One arm up", 135, 35],
 ];
 
+// Trunk poses (the form's pose channels, degrees): bend forward, turn and lean to the wearer's left (negative: right).
+const TRUNK_PRESETS: [string, Record<string, number>][] = [
+  ["Stand straight", {}], ["Bow", { bend: 45 }], ["Turn left", { twist: 22 }], ["Turn right", { twist: -22 }],
+  ["Lean left", { side: 25 }], ["Lean back", { bend: -15 }],
+];
+const TRUNK_LABELS: Record<string, string> = { bend: "Bend forward", twist: "Turn (left +)", side: "Lean sideways (left +)" };
+
 function phaseLine(status: PoseStatus, elapsed: number) {
   switch (status.phase) {
     case "loading": return "Loading the form";
     case "sewing": return status.precomputed
       ? `Shown from a precomputed sew; this tab is sewing its own so you can pose it · ${elapsed.toFixed(0)} s`
       : `Sewing the jacket on in this pose · ${elapsed.toFixed(0)} s`;
-    case "moving": return `Moving the arm under the jacket · ${elapsed.toFixed(0)} s`;
     case "replay": return "Replaying what the solver did";
     case "live": return status.live?.settling
       ? "Live: the arms are there; the solver is letting the jacket swing and settle, step by step"
@@ -41,7 +47,7 @@ export default function PoseRoom() {
   const command = useRef<((c: PoseCommand) => void) | null>(null);
   const onStatus = useCallback((next: PoseStatus) => setStatus(next), []);
   useEffect(() => {
-    if ((status.phase !== "sewing" && status.phase !== "moving") || status.sewingSince === undefined) return;
+    if (status.phase !== "sewing" || status.sewingSince === undefined) return;
     const since = status.sewingSince;
     // Start from this run's own time at once, not the last run's until the first tick.
     const tick = () => setElapsed((performance.now() - since) / 1000);
@@ -60,10 +66,11 @@ export default function PoseRoom() {
       <div className="wrap">
         <header className="pose-heading">
           <p className="pose-kicker">Live in your browser</p>
-          <h1>Pull an arm. <em>Watch the jacket move, in any cloth.</em></h1>
+          <h1>Pull an arm, bow, turn. <em>Watch the jacket move, in any cloth.</em></h1>
           <p className="pose-lead">The project&rsquo;s own cloth solver, running in this tab, sews the bolero onto the form.
-            Then grab an arm and pull, or pick a pose: a faint arm shows where you are pulling, and the solver walks
-            the real arm there in short checked steps, the jacket swinging and settling with it. Every step you see is
+            Then grab an arm and pull, or make the form bow, turn or lean: a faint figure shows where you are
+            pulling, and the solver walks the real one there in short checked steps, the jacket swinging, creasing
+            and settling with it. Every step you see is
             the solver&rsquo;s, drawn as soon as it is solved, in slow motion: each second of the cloth&rsquo;s time takes
             tens of seconds to compute here. Change the cloth and the jacket is sewn on again in it: silk, cotton
             shirting, satin, linen, denim, heavy twill or leather, each a measured specimen from a published study.</p>
@@ -105,6 +112,36 @@ export default function PoseRoom() {
             <p className="pose-note">Angles are measured from the arm hanging straight down, {angles[0] ?? 35}° to
               {" "}{angles[angles.length - 1] ?? 135}°. Once the jacket is sewn, every pose is walked to live.</p>
 
+            {status.channels && <>
+              <h2 className="pose-h2">Trunk</h2>
+              <div className="pose-presets" role="group" aria-label="Trunk poses">
+                {TRUNK_PRESETS.map(([label, values]) => {
+                  const extra = status.channels!.map(c => values[c.name] ?? c.base);
+                  const at = status.live?.targetExtra ?? status.extra ?? [];
+                  return <button key={label} type="button" disabled={!ready}
+                    aria-pressed={extra.every((v, k) => Math.round(at[k] ?? NaN) === v) && Math.round(status.shown[0]) === 35 && Math.round(status.shown[1]) === 35}
+                    onClick={() => command.current?.({ kind: "pose", left: 35, right: 35, extra })}>{label}</button>;
+                })}
+              </div>
+              {status.channels.map((c, k) => {
+                const at = (status.live?.targetExtra ?? status.extra ?? [])[k] ?? c.base;
+                const name = TRUNK_LABELS[c.name] ?? c.name;
+                return <label className="pose-slider" key={c.name}>
+                  <span>{name}<b>{Math.round(at)}°</b></span>
+                  <input type="range" min={c.values[0]} max={c.values[c.values.length - 1]} step={1} disabled={!ready} value={Math.round(at)}
+                    aria-label={name} aria-valuetext={`${Math.round(at)} degrees`}
+                    onChange={e => {
+                      const from = status.live?.targetExtra ?? status.extra ?? status.channels!.map(ch => ch.base);
+                      const extra = from.map((v, j) => (j === k ? Number(e.target.value) : v));
+                      command.current?.({ kind: "pose", left: 35, right: 35, extra });
+                    }} />
+                </label>;
+              })}
+              <p className="pose-note">The trunk bends, turns and leans with the arms down: moving an arm stands the form
+                up straight first, and a trunk pose first lowers the arms. A turn past {status.channels.find(c => c.name === "twist")?.values.at(-1) ?? 22}°
+                would carry the hanging forearms into the hips, which the solver refuses.</p>
+            </>}
+
             <h2 className="pose-h2">Cloth</h2>
             <div className="pose-materials" role="group" aria-label="Cloth">
               {MATERIALS.map(m => <button key={m.id} type="button" disabled={!ready || status.phase === "sewing"}
@@ -125,8 +162,6 @@ export default function PoseRoom() {
                   (status.phase === "sewing" ? "; this tab is sewing its own before you can pose" : "")
                 : status.sewSeconds === undefined ? "…" :
                 `${status.clothVertices?.toLocaleString("en-GB")} cloth points, sewn and hung in ${status.sewSeconds.toFixed(1)} s in this tab`}</dd></div>
-              {status.moveSeconds !== undefined && <div><dt>Last move</dt><dd>
-                {`${status.moveSubsteps} checked steps, solved in ${status.moveSeconds.toFixed(1)} s in this tab`}</dd></div>}
               {status.live && status.live.steps > 0 && <div><dt>Live</dt><dd>
                 {`${status.live.clothSeconds.toFixed(2)} s of cloth time in ${status.live.steps} steps, ${status.live.wallSeconds.toFixed(1)} s to solve here ` +
                   `(slow motion, ${(status.live.wallSeconds / status.live.clothSeconds).toFixed(0)}× real time); ` +
@@ -158,8 +193,13 @@ export default function PoseRoom() {
               long as that step took, so the jacket moves continuously at the solver&rsquo;s pace. At the pose the steps
               go on with the arms still, the cloth swinging and settling, until no point moves faster than 4 mm a
               second (or after 2 s of cloth time). Every step but the last stops at a looser solver tolerance. In
-              our tests (headless Chrome on an 8-core Linux machine busy with other work) a step took 2 to 5 s, so
-              the motion ran 50 to 100 times slower than life; a fresh sew took 20 to 50 s.</li>
+              our tests (headless Chrome on an 8-core Linux machine busy with other work) a step took 2 to 8 s, so
+              the motion ran 50 to 160 times slower than life; a fresh sew took 20 to 50 s.</li>
+            <li><b>The trunk bends, turns and leans.</b> The form&rsquo;s spine (five bones from the pelvis to the
+              neck) takes a forward bend mostly low in the back, a turn mostly high and a side bend evenly: a
+              modelling posture, not a measured range of motion. Each is baked every 11° to 15° and the form moves
+              smoothly between those samples, exactly as the solver sees it. The trunk poses are baked with the
+              arms down, so the arms and the trunk move one after the other, never both away from rest at once.</li>
             <li><b>Each cloth is a measured specimen.</b> Changing the cloth sews the jacket on again with that
               specimen&rsquo;s weight per square metre and bending stiffness; the pattern, the form and the solver
               are the same. Silk at 58 g/m² bends about seventy times more easily than the leather at 815 g/m², and

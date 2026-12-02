@@ -1,28 +1,26 @@
 // The posing room's solver, off the main thread: it sews and drapes the bolero onto the baked form with
 // the arms in the pose the page asks for, using the production cloth solver compiled to WebAssembly. The
 // page poses the form itself (it reads the same baked body); this worker only does the cloth. After a sew
-// the worker keeps that session, so the page can move the arms under the sewn jacket with the solver's
-// checked moving-body step instead of sewing it on again.
+// the worker keeps that session, so the page can walk the form (arms, trunk) under the sewn jacket with the
+// solver's checked moving-body step instead of sewing it on again.
 //
 //   page -> worker   { type: "sew", body, pattern, fit, settings, left, right, fabric? }   (URL stems, settings, degrees;
 //                       `fabric` replaces the pattern's fabric values: {name, areal_g_m2, bending_Nm, tensile_N_m})
-//                    { type: "move", left, right, seconds }   (from the session's present pose, over `seconds`)
-//                    { type: "live", left, right }   (live: walk the arms toward this pose, posting every step)
+//                    { type: "live", left, right, extra? }   (live: walk the arms, and the trunk's pose channels in the
+//                       summary's order, toward this pose, posting every step)
 //                    { type: "stop" }   (live: stop after the step being solved; the session stays where it is)
 //   worker -> page   { type: "progress", line }
 //                    { type: "sewn", left, right, seconds, summary, cloth, triangles, flat, frames }
 //                    { type: "failed", left, right, message }
-//                    { type: "moved", left, right, seconds, samples }   (samples: [t, xyz...] per accepted substep)
-//                    { type: "move-failed", left, right, message }   (the session is unchanged)
-//                    { type: "state", left, right, cloth, wall, clothTime, speed, substeps, settling }   (live: one step)
-//                    { type: "rest", left, right }   (live: the cloth is quiet at the target, or settling hit its cap)
-//                    { type: "live-failed", left, right, message }   (live: the step was refused; the session is unchanged)
+//                    { type: "state", left, right, extra, cloth, wall, clothTime, speed, substeps, settling }   (one step)
+//                    { type: "rest", left, right, extra, quiet, speed }   (the cloth is quiet at the target, or settling hit its cap)
+//                    { type: "live-failed", left, right, extra, message }   (the step was refused; the session is unchanged)
 //
 // Live mode. Each step asks the solver for LIVE_STEP_S of cloth time with the arms moved at most LIVE_SPEED_DEG_S x
-// LIVE_STEP_S toward the target (session.advance: the same checked moving-body step as a move), and posts the
-// cloth as soon as that step is accepted. A new target replaces the old one between steps. At the target the
-// steps continue with the arms still (the cloth swings and settles) until no cloth point moved faster than
-// QUIET_M_S over the step, or SETTLE_CAP steps passed.
+// LIVE_STEP_S (or one trunk channel at most TRUNK_SPEED_DEG_S x LIVE_STEP_S) toward the target (session.advance /
+// advance_pose: the checked moving-body step), and posts the cloth as soon as that step is accepted. A new target
+// replaces the old one between steps. At the target the steps continue with the form still (the cloth swings and
+// settles) until no cloth point moved faster than QUIET_M_S over the step, or SETTLE_CAP steps passed.
 //
 // A page that wants another pose while a sew is running terminates this worker and starts a new one.
 // Positions are xyz in metres in the solver's frame (z up, the wearer facing -y).
@@ -117,52 +115,64 @@ async function sew({ body, pattern, fit, settings, left, right, recorded, previo
   session?.free();
   session = sewn;
   at = [left, right];
+  // Pose channels (a trunk bend, turn, side bend) only where both the engine and the form have them.
+  channels = Array.isArray(summary.channels) && typeof sewn.advance_pose === "function" ? summary.channels : [];
+  atExtra = channels.map(c => c.base);
+  baseArm = summary.base_arm_deg ?? 35;
   lastCloth = cloth.slice();
   postMessage({ type: "sewn", left, right, seconds, summary, cloth, triangles, flat, frames },
     [cloth.buffer, triangles.buffer, flat.buffer, frames.buffer]);
 }
 
-function move({ left, right, seconds }) {
-  if (!session) {
-    postMessage({ type: "move-failed", left, right, message: "nothing is sewn yet" });
-    return;
-  }
-  const began = performance.now();
-  try {
-    const samples = session.advance(left, right, seconds);
-    at = [left, right];
-    lastCloth = samples.slice(samples.length - lastCloth.length);
-    postMessage({ type: "moved", left, right, seconds: (performance.now() - began) / 1000, samples }, [samples.buffer]);
-  } catch (error) {
-    postMessage({ type: "move-failed", left, right, message: String(error?.message ?? error) });
-  }
-}
-
 // ---- Live mode -----------------------------------------------------------------------------------------------
 // 50°/s is an arm raised at an everyday pace. Measured 2026-12-01 in Node (one thread, lined wool, 35° -> 80° then
-// settling): 1.5°, 3° and 5° a step took 84, 69 and 72 s in all; 2.5° keeps the updates frequent.
-const LIVE_STEP_S = 0.05, LIVE_SPEED_DEG_S = 50, QUIET_M_S = 0.004, SETTLE_CAP = 40;
-// The session's present pose and cloth (solver frame), the target being walked to, and whether the loop runs.
-let at = [35, 35], lastCloth = new Float32Array(0), live = null, looping = false;
-const toward = (from, to) => from + Math.max(-LIVE_SPEED_DEG_S * LIVE_STEP_S, Math.min(LIVE_SPEED_DEG_S * LIVE_STEP_S, to - from));
+// settling): 1.5°, 3° and 5° a step took 84, 69 and 72 s in all; 2.5° keeps the updates frequent. The trunk
+// (a bend, turn or side bend: the session's pose channels) moves at 40°/s.
+const LIVE_STEP_S = 0.05, LIVE_SPEED_DEG_S = 50, TRUNK_SPEED_DEG_S = 40, QUIET_M_S = 0.004, SETTLE_CAP = 40;
+// The session's present pose (arms, then each pose channel) and cloth (solver frame), the target being walked to,
+// and whether the loop runs. `channels` are the session summary's (empty with an engine or form without them).
+let at = [35, 35], atExtra = [], channels = [], baseArm = 35, lastCloth = new Float32Array(0), live = null, looping = false;
+// One step from `from` toward `to`, landing exactly on `to` when within a step (from + (to - from) need not equal `to`
+// in floating point, and a pose that never arrives never settles).
+const toward = (from, to, speed = LIVE_SPEED_DEG_S) =>
+  Math.abs(to - from) <= speed * LIVE_STEP_S ? to : from + Math.sign(to - from) * speed * LIVE_STEP_S;
 const yieldToMessages = () => new Promise(resolve => setTimeout(resolve, 0));
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+// The next step toward the target. A channel was baked with the arms at the base angle, so the trunk and the arms
+// are never both away from rest: arms that must move first wait for the trunk to come back straight, and a trunk
+// pose is reached with the arms at the base angle (the target's arms are put there).
+function nextPose(target, targetExtra) {
+  const rest = channels.map(c => c.base);
+  const trunkAway = (extra) => extra.some((v, k) => v !== rest[k]);
+  const arms = trunkAway(targetExtra) ? [baseArm, baseArm] : target;
+  const wantExtra = arms[0] !== at[0] || arms[1] !== at[1] ? rest : targetExtra;
+  // One trunk channel at a time, those coming back to rest first: two at once (unbending while turning) sweeps
+  // so much of the body in one step that the solver's swept self-contact pair budget refused it (2026-12-01).
+  const moving = atExtra.map((v, k) => v !== wantExtra[k]);
+  const k = moving.findIndex((m, j) => m && wantExtra[j] === rest[j]) >= 0
+    ? moving.findIndex((m, j) => m && wantExtra[j] === rest[j]) : moving.indexOf(true);
+  if (k >= 0) return { arms: at, extra: atExtra.map((v, j) => (j === k ? toward(v, wantExtra[j], TRUNK_SPEED_DEG_S) : v)) };
+  return { arms: [toward(at[0], arms[0]), toward(at[1], arms[1])], extra: atExtra };
+}
 
 async function liveLoop() {
   if (looping) return;
   looping = true;
   let settled = 0, clothTime = 0;
   while (session && live) {
-    const target = live.target;
-    const next = [toward(at[0], target[0]), toward(at[1], target[1])];
-    const still = next[0] === at[0] && next[1] === at[1];
+    const step = nextPose(live.target, live.extra);
+    const next = step.arms, nextExtra = step.extra;
+    const still = next[0] === at[0] && next[1] === at[1] && sameList(nextExtra, atExtra);
     settled = still ? settled + 1 : 0;
     const began = performance.now();
     let samples;
     try {
-      samples = session.advance(next[0], next[1], LIVE_STEP_S);
+      samples = channels.length ? session.advance_pose(next[0], next[1], Float64Array.from(nextExtra), LIVE_STEP_S)
+        : session.advance(next[0], next[1], LIVE_STEP_S);
     } catch (error) {
       live = null;
-      postMessage({ type: "live-failed", left: next[0], right: next[1], message: String(error?.message ?? error) });
+      postMessage({ type: "live-failed", left: next[0], right: next[1], extra: nextExtra, message: String(error?.message ?? error) });
       break;
     }
     const wall = (performance.now() - began) / 1000;
@@ -175,12 +185,13 @@ async function liveLoop() {
     }
     const speed = fastest / LIVE_STEP_S;
     at = next;
+    atExtra = nextExtra;
     lastCloth = cloth.slice();
     clothTime += LIVE_STEP_S;
-    postMessage({ type: "state", left: at[0], right: at[1], cloth, wall, clothTime, speed, substeps, settling: still }, [cloth.buffer]);
+    postMessage({ type: "state", left: at[0], right: at[1], extra: atExtra, cloth, wall, clothTime, speed, substeps, settling: still }, [cloth.buffer]);
     if (still && (speed < QUIET_M_S || settled >= SETTLE_CAP)) {
       live = null;
-      postMessage({ type: "rest", left: at[0], right: at[1], quiet: speed < QUIET_M_S, speed, clothTime });
+      postMessage({ type: "rest", left: at[0], right: at[1], extra: atExtra, quiet: speed < QUIET_M_S, speed, clothTime });
       break;
     }
     await yieldToMessages();
@@ -191,14 +202,13 @@ async function liveLoop() {
 self.onmessage = ({ data }) => {
   if (data.type === "sew") {
     sew(data).catch(error => postMessage({ type: "failed", left: data.left, right: data.right, message: String(error?.message ?? error) }));
-  } else if (data.type === "move") {
-    move(data);
   } else if (data.type === "live") {
     if (!session) {
       postMessage({ type: "live-failed", left: data.left, right: data.right, message: "nothing is sewn yet" });
       return;
     }
-    live = { target: [data.left, data.right] };
+    const extra = Array.isArray(data.extra) && data.extra.length === channels.length ? data.extra.map(Number) : atExtra;
+    live = { target: [data.left, data.right], extra };
     liveLoop();
   } else if (data.type === "stop") {
     live = null;

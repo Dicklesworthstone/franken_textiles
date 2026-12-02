@@ -978,12 +978,12 @@ pub fn torso_rotations(
         );
         let v = Vec3::new(q[1], q[2], q[3]);
         let s = v.norm();
-        let b = bone(model, label)?;
+        // No rotation on this bone: nothing to look up (a neutral torso works on a model without a spine).
         if s == 0.0 {
             continue;
         }
         out.push(JointRotation {
-            bone: b,
+            bone: bone(model, label)?,
             axis: v * (1.0 / s),
             angle: 2.0 * det::atan2(s, q[0]),
         });
@@ -3318,6 +3318,26 @@ mod tests {
                 RefusalCode::OutOfRange
             );
         }
+        // A model without spine bones: a neutral torso still changes nothing; a bend is refused for the missing bone.
+        let (plain_model, plain_rest) = thumb_fixture();
+        assert_eq!(
+            format!("{:?}", pose_deltas(&plain_model, &plain_rest, &pose, 1.0)),
+            format!(
+                "{:?}",
+                pose_deltas_with_torso(
+                    &plain_model,
+                    &plain_rest,
+                    &pose,
+                    1.0,
+                    &TorsoPose::default()
+                )
+            )
+        );
+        let bend = TorsoPose {
+            flexion_deg: 10.0,
+            ..TorsoPose::default()
+        };
+        assert!(torso_rotations(&plain_model, &bend).is_err());
         let parsed: TorsoPose = serde_json::from_str(r#"{"flexion_deg": 30}"#).unwrap();
         assert_eq!(
             parsed,
