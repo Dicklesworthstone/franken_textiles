@@ -67,6 +67,20 @@ impl LoopCompiler<'_> {
         self.set_rack(0);
     }
 
+    fn finish_bind_off(&mut self, needle: Needle) {
+        self.ops.push(KnitoutOp::Pause {
+            note: Some(format!(
+                "Secure the final bind-off loop on {} with the yarn tail before continuing.",
+                needle.knitout_token()
+            )),
+        });
+        if self.profile.backend_kind == super::profile::MachineBackendKind::KniterateKc {
+            self.ops.push(KnitoutOp::AddRollerAdvance { units: -100 });
+        }
+        self.ops.push(KnitoutOp::Drop { needle });
+        self.live.remove(&needle);
+    }
+
     fn is_back_side(bed: Bed) -> bool {
         matches!(bed, Bed::Back | Bed::BackSlider)
     }
@@ -1191,6 +1205,7 @@ pub fn compile_knit_doc(
     let mut last_infant_pass: BTreeMap<Vec<CarrierId>, InfantPass<'_>> = BTreeMap::new();
     let mut last_formed_id: BTreeMap<Needle, u32> = BTreeMap::new();
     let mut retained_final_slip_parents: BTreeSet<u32> = BTreeSet::new();
+    let mut finished_shoulder_carriers = BTreeSet::new();
     for (&course_idx, nodes) in &by_course {
         // Each source course pays its own 100-unit Kniterate roller advance; intra-pass
         // suppression must never leak across course boundaries when consecutive courses share
@@ -1304,8 +1319,12 @@ pub fn compile_knit_doc(
                     .copied()
                     .filter(|node| node.carrier_ids.as_slice() == std::slice::from_ref(carrier))
                     .collect();
+                if section.is_empty() && finished_shoulder_carriers.contains(carrier) {
+                    continue;
+                }
                 section.sort_by_key(|node| node.wale);
                 if section.is_empty()
+                    || finished_shoulder_carriers.contains(carrier)
                     || section
                         .windows(2)
                         .any(|pair| i64::from(pair[1].wale) - i64::from(pair[0].wale) != 1)
@@ -1349,16 +1368,28 @@ pub fn compile_knit_doc(
         }
 
         let binding_off = sorted.iter().any(|node| node.kind == LoopKind::BindOff);
+        let bind_off_carriers: BTreeSet<_> = sorted
+            .iter()
+            .filter(|node| node.kind == LoopKind::BindOff)
+            .flat_map(|node| node.carrier_ids.iter().cloned())
+            .collect();
         if binding_off
             && (by_course.last_key_value().map(|(course, _)| *course) != Some(course_idx)
                 || sorted.iter().any(|node| node.kind != LoopKind::BindOff))
+            && (shoulder.is_none()
+                || bind_off_carriers.iter().any(|carrier| {
+                    last_carrier_course.get(carrier) != Some(&course_idx)
+                        || sorted.iter().any(|node| {
+                            node.carrier_ids.contains(carrier) && node.kind != LoopKind::BindOff
+                        })
+                }))
         {
             return Err(Refusal::new(
                 RefusalCode::MachineStateInfeasible,
-                "bind-off must form one complete final course",
+                "bind-off must form one complete final course or finish every stitch of a terminal shoulder carrier",
             )
             .repair(
-                "finish shaping before the final chain or supply a separate manual completion",
+                "finish shaping before the chain and do not reuse a shoulder carrier after binding it off",
             ));
         }
 
@@ -1367,13 +1398,20 @@ pub fn compile_knit_doc(
                 compiler.cable(cable, nodes, &map_needle)?;
             }
         }
-        if !binding_off {
+        if binding_off {
+            let knitting: Vec<_> = sorted
+                .iter()
+                .copied()
+                .filter(|node| node.kind != LoopKind::BindOff)
+                .collect();
+            compiler.prepare_course(&knitting, &map_needle)?;
+        } else {
             compiler.prepare_course(&sorted, &map_needle)?;
         }
 
         let mut shoulder_bind_chains = BTreeMap::new();
         for (position, node) in sorted.iter().copied().enumerate() {
-            if binding_off {
+            if node.kind == LoopKind::BindOff {
                 let mut parents = node.parents.clone();
                 parents.sort_by_key(|parent| parent.stack_pos);
                 let preceding = if shoulder.is_some() || explicit.is_some() {
@@ -1500,7 +1538,7 @@ pub fn compile_knit_doc(
                                     || *cam != cam_int
                                     || *broken
                                     || gathered_ops
-                                    || binding_off)
+                                    || node.kind == LoopKind::BindOff)
                         },
                     )
                 {
@@ -1600,6 +1638,44 @@ pub fn compile_knit_doc(
             last_pass_dir = Some(dir);
         }
 
+        if course_idx != last_course && binding_off {
+            let schedule = shoulder.expect("early bind-off requires a shoulder schedule");
+            for carrier in &bind_off_carriers {
+                let terminal = shoulder_bind_chains[carrier];
+                let left = carrier == &schedule.left_carrier;
+                let remaining: Vec<_> = compiler
+                    .live
+                    .iter()
+                    .filter(|(_, stack)| {
+                        stack.iter().any(|id| {
+                            let wale = source_nodes[id].wale;
+                            if left {
+                                wale < schedule.left_wale
+                            } else {
+                                wale > schedule.right_wale
+                            }
+                        })
+                    })
+                    .collect();
+                let [(needle, stack)] = remaining.as_slice() else {
+                    return Err(topology_refusal(
+                        nodes[0],
+                        "early shoulder bind-off strands unconsumed branch loops",
+                    ));
+                };
+                if stack.as_slice() != [terminal] {
+                    return Err(topology_refusal(
+                        nodes[0],
+                        "early shoulder bind-off must leave only its final chain loop",
+                    ));
+                }
+                let needle = **needle;
+                compiler.reset_rack();
+                compiler.finish_bind_off(needle);
+                finished_shoulder_carriers.insert(carrier.clone());
+            }
+        }
+
         let ready_hooks: Vec<_> = hooked_since
             .iter()
             .filter(|(_, start)| **start < course_idx)
@@ -1684,19 +1760,7 @@ pub fn compile_knit_doc(
         .map(|(needle, _)| *needle)
         .collect();
     for needle in finished {
-        compiler.ops.push(KnitoutOp::Pause {
-            note: Some(format!(
-                "Secure the final bind-off loop on {} with the yarn tail before continuing.",
-                needle.knitout_token()
-            )),
-        });
-        if profile.backend_kind == super::profile::MachineBackendKind::KniterateKc {
-            compiler
-                .ops
-                .push(KnitoutOp::AddRollerAdvance { units: -100 });
-        }
-        compiler.ops.push(KnitoutOp::Drop { needle });
-        compiler.live.remove(&needle);
+        compiler.finish_bind_off(needle);
     }
     let requires_manual_bind_off = !compiler.live.is_empty();
     if requires_manual_bind_off {
@@ -3964,6 +4028,127 @@ mod tests {
             compile_knit_doc(&doc, &profile, None, None, None)
                 .unwrap()
                 .program
+        );
+    }
+
+    fn unequal_shoulders_doc() -> KnitDoc {
+        let mut doc = neckline_doc();
+        for node in &mut doc.stitches {
+            if [18, 19].contains(&node.id) {
+                node.kind = LoopKind::Knit;
+                node.parents.truncate(1);
+            }
+        }
+        for mut node in [
+            topology_node(20, 4, 5, Bed::Front, LoopKind::BindOff, &[19]),
+            topology_node(21, 4, 4, Bed::Front, LoopKind::BindOff, &[18, 20]),
+        ] {
+            node.carrier_ids = vec![CarrierId("2".to_string())];
+            doc.stitches.push(node);
+        }
+        doc
+    }
+
+    #[test]
+    fn one_shoulder_binds_off_before_the_other_and_retires_only_after_securing() {
+        for hooked in [false, true] {
+            let mut profile = MachineProfile::hand_knit(4.0);
+            profile.has_yarn_inserting_hooks = hooked;
+            let mut doc = unequal_shoulders_doc();
+            let bundle = compile_knit_doc(&doc, &profile, None, None, None).unwrap();
+            let held = replay_parentage(
+                &doc,
+                &bundle.program,
+                &[
+                    0, 1, 2, 3, 4, 5, 11, 10, 9, 8, 7, 6, 12, 13, 14, 15, 18, 19, 16, 17, 20, 21,
+                ],
+            );
+            assert_eq!(
+                held.values().flatten().copied().collect::<BTreeSet<_>>(),
+                BTreeSet::from([8, 9])
+            );
+            let ops = &bundle.program.ops;
+            let first_drop = ops
+                .iter()
+                .position(|op| matches!(op, KnitoutOp::Drop { .. }))
+                .unwrap();
+            assert!(
+                matches!(&ops[first_drop - 1], KnitoutOp::Pause { note: Some(note) }
+                if note.contains("Secure the final bind-off loop"))
+            );
+            let retired = ops
+                .iter()
+                .position(|op| {
+                    matches!(op,
+                    KnitoutOp::Out { carriers } | KnitoutOp::OutHook { carriers }
+                        if carriers[0].as_str() == "1")
+                })
+                .unwrap();
+            assert!(first_drop < retired);
+            assert_eq!(
+                ops[retired + 1..]
+                    .iter()
+                    .filter(|op| matches!(op, KnitoutOp::Knit { carriers, .. }
+                        if carriers[0].as_str() == "2"))
+                    .count(),
+                2,
+                "the other shoulder continues after the short branch is secured and retired"
+            );
+            assert_eq!(bundle.vm_report.max_float_mm, 0.0);
+            assert!(!bundle.cert.hardware_execution_authorized);
+            assert!(!bundle.cert.physical_knitting_validated);
+            doc.stitches.reverse();
+            assert_eq!(
+                bundle.program,
+                compile_knit_doc(&doc, &profile, None, None, None)
+                    .unwrap()
+                    .program
+            );
+        }
+    }
+
+    #[test]
+    fn early_shoulder_bind_off_refuses_stranded_loops_mixed_stitches_and_reuse() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let mut stranded = unequal_shoulders_doc();
+        stranded.stitches.retain(|node| node.id != 17);
+        assert!(
+            compile_knit_doc(&stranded, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("strands")
+        );
+        let mut mixed = unequal_shoulders_doc();
+        let node = mixed
+            .stitches
+            .iter_mut()
+            .find(|node| node.id == 17)
+            .unwrap();
+        node.kind = LoopKind::Knit;
+        node.parents.truncate(1);
+        assert!(
+            compile_knit_doc(&mixed, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("terminal shoulder carrier")
+        );
+        let mut reused = unequal_shoulders_doc();
+        reused
+            .stitches
+            .push(topology_node(22, 4, 0, Bed::Front, LoopKind::CastOn, &[]));
+        assert!(
+            compile_knit_doc(&reused, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("terminal shoulder carrier")
+        );
+        let mut missing = unequal_shoulders_doc();
+        missing.stitches.retain(|node| ![16, 17].contains(&node.id));
+        assert!(
+            compile_knit_doc(&missing, &profile, None, None, None)
+                .unwrap_err()
+                .message
+                .contains("each shoulder needs one contiguous pass")
         );
     }
 
