@@ -1441,6 +1441,10 @@ fn splice_stranded_passes(
 /// A validated manual-gap upper-branch tail retains each independent carrier's own alternating direction.
 fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
     let upper_branches = super::compile::manual_upper_branch_directions(doc)?;
+    let shoulder_start = doc
+        .metadata
+        .get("shoulder_start_course")
+        .and_then(|raw| raw.parse::<u32>().ok());
     let mut by_course: BTreeMap<u32, Vec<&StitchNode>> = BTreeMap::new();
     for st in &doc.stitches {
         by_course.entry(st.course).or_default().push(st);
@@ -1528,6 +1532,13 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
             if !first_matches && second_matches {
                 group_vec.swap(0, 1);
             }
+        } else if group_vec.len() == 1
+            && shoulder_start.is_some_and(|sh| course >= sh)
+            && let Some(&expected_dir) = carrier_next_dir.get(&group_vec[0].0)
+        {
+            // When one split shoulder ends earlier than the other, the surviving shoulder's
+            // carrier continues from its own parked edge without an opposite-edge float.
+            next_dir = expected_dir;
         }
 
         for (carriers, mut list) in group_vec {

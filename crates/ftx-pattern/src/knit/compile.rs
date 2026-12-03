@@ -2021,6 +2021,57 @@ pub fn compile_knit_doc(
                 compiler.finish_bind_off(needle);
                 finished_shoulder_carriers.insert(carrier.clone());
             }
+        } else if course_idx != last_course
+            && profile.backend_kind == super::profile::MachineBackendKind::BrotherAyab
+            && !profile.automated_carriage_control
+            && let Some(schedule) = shoulder
+            && schedule.finish_held_at_split
+        {
+            for branch in &schedule.branches {
+                if finished_shoulder_carriers.contains(&branch.carrier)
+                    || last_carrier_course.get(&branch.carrier) != Some(&course_idx)
+                {
+                    continue;
+                }
+                let mut branch_needles: Vec<Needle> = compiler
+                    .live
+                    .iter()
+                    .filter(|(_, stack)| {
+                        stack.iter().any(|id| branch.contains(source_nodes[id].wale))
+                    })
+                    .map(|(needle, _)| *needle)
+                    .collect();
+                branch_needles.sort_by_key(|needle| (needle.bed, needle.index));
+                if branch_needles.is_empty() {
+                    continue;
+                }
+                for needle in &branch_needles {
+                    let stack = &compiler.live[needle];
+                    if stack.len() != 1 || source_nodes[&stack[0]].course != course_idx {
+                        return Err(topology_refusal(
+                            nodes[0],
+                            "early manual shoulder bind-off strands unconsumed loops from an earlier course",
+                        ));
+                    }
+                }
+                compiler.reset_rack();
+                let hook_list = branch_needles
+                    .iter()
+                    .map(|needle| needle.knitout_token())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                compiler.ops.push(KnitoutOp::Pause {
+                    note: Some(format!(
+                        "Manually secure and bind off early-finished shoulder on hooks [{hook_list}] (carrier {}) before releasing them to A-position.",
+                        branch.carrier.as_str()
+                    )),
+                });
+                for needle in branch_needles {
+                    compiler.ops.push(KnitoutOp::Drop { needle });
+                    compiler.live.remove(&needle);
+                }
+                finished_shoulder_carriers.insert(branch.carrier.clone());
+            }
         }
 
         let ready_hooks: Vec<_> = hooked_since

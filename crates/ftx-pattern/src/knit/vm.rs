@@ -791,6 +791,7 @@ pub fn verify_knitout_program(
                 to,
                 carriers: cs,
             } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "split", step)?;
                 if ctx.wearer_age_class == WearerAgeClass::CalibrationSwatchOnly
                     && !CalibrationSwatchCaps::ALLOW_TRANSFERS
                 {
@@ -812,6 +813,7 @@ pub fn verify_knitout_program(
                     )
                     .repair("insert an explicit operator `pause ; hand-transfer ...` before any transfer/split on Brother AYAB"));
                 }
+                ayab_transfer_acknowledged = false;
                 check_bed_and_bounds(*from, false, step)?;
                 check_bed_and_bounds(*to, true, step)?;
                 validate_bed_transfer_alignment(*from, *to, rack_quarter_pitches, step)?;
@@ -2430,5 +2432,31 @@ mod tests {
             "{}",
             err.message
         );
+
+        // 5. Paused Rack(4) followed by Split without returning to Rack(0) refuses on KH-930.
+        let racked_split = base_prog(
+            &kh930,
+            vec![
+                KnitoutOp::In {
+                    carriers: carrier.clone(),
+                },
+                knit_a(CourseDir::Plus, 10),
+                KnitoutOp::Pause {
+                    note: Some("hand-transfer".to_string()),
+                },
+                KnitoutOp::Rack { quarter_pitches: 4 },
+                KnitoutOp::Split {
+                    dir: CourseDir::Minus,
+                    from: Needle::new(Bed::Front, 10),
+                    to: Needle::new(Bed::Back, 9),
+                    carriers: carrier.clone(),
+                },
+                KnitoutOp::Rack { quarter_pitches: 0 },
+                KnitoutOp::Out { carriers: carrier },
+            ],
+        );
+        let err = verify_knitout_program(&racked_split, &kh930, &ctx_930).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("non-zero rack"), "{}", err.message);
     }
 }

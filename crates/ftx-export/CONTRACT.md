@@ -1488,7 +1488,8 @@ re-verifies strict child/infant float caps (`<= 12 mm`). Shaped single-bed panel
 `manual_edge_cast_on` (outer-edge widening cast-ons), `manual_edge_decrease` (paused single-bed
 hand-tool front-to-front transfers with verified rack-0 return and empty back-bed bridge), and
 declared `manual_before_branches` 2-shoulder split schedules (`remove_secured_gap_loop` for bound-off
-neckline gaps, `engage_shoulder_hold` with `NL+H` carriage mode and exact held-needle lists, and
+neckline gaps, `remove_secured_shoulder_loop` for early-finished asymmetric shoulder bind-offs,
+`engage_shoulder_hold` with `NL+H` carriage mode and exact held-needle lists, and
 paused 2-feeder manual yarn changes when Feeder B transitions from body contrast yarn to main-yarn
 shoulder knitting).
 Tuck/slip selection, arbitrary short-row held-needle passes, ribber/circular work, unpaused
