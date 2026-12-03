@@ -986,9 +986,7 @@ fn divided_hem_join(
                     if (course == 0 && node.kind != LoopKind::CastOn)
                         || (node.kind == LoopKind::CastOn && prev_wales.contains(&node.wale))
                     {
-                        return Err(refuse(
-                            "lower cast-on loops must start on empty needles",
-                        ));
+                        return Err(refuse("lower cast-on loops must start on empty needles"));
                     }
                     for parent in &node.parents {
                         let parent_node = source_nodes[id_to_vertex[&parent.stitch_id]];
@@ -1035,7 +1033,9 @@ fn divided_hem_join(
                     ));
                 }
                 if node.kind == LoopKind::CastOn && prev_wales.contains(&node.wale) {
-                    return Err(refuse("joining cast-on loops must occupy empty gap needles"));
+                    return Err(refuse(
+                        "joining cast-on loops must occupy empty gap needles",
+                    ));
                 }
                 if !node.parents.is_empty() {
                     let all_left = node

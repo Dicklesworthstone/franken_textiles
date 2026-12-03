@@ -1,5 +1,5 @@
 // Precomputes genuine `ftx-drape::knit::drape_knit_doc` solver drapes on the pinned Anny 0.6.1 92 cm
-// public-prior child using the staged ftx-wasm engine (`knit_outline_json`, `knit_body_json`, `knit_drape_json`).
+// public-prior child using the staged ftx-wasm engine (`knit_outline_json`, `knit_drape_json`).
 // Every frame written is an accepted solver state; nothing is hand-authored or smoothed.
 //
 //   bun scripts/bake-knit-drape.ts            (from showcase/)
@@ -10,7 +10,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { applyMeasures, bodiceFromTape, outlineRequest, presetOf } from "../components/knit/shapes";
 
 const here = new URL("..", import.meta.url);
 const root = new URL("..", here);
@@ -32,14 +31,10 @@ const must = (label: string, env: Env) => {
 
 const measurementsJson = readFileSync(new URL("public/exhibits/poses/chest-520.json", here), "utf8");
 const materialJson = readFileSync(new URL("tests/fixtures/materials/synthetic-coupled-knit.json", root), "utf8");
-const fitData = JSON.parse(readFileSync(new URL("public/exhibits/fit/fit.json", here), "utf8")) as {
-  chart: Record<string, { value_mm: number }>;
-};
-const tape = Object.fromEntries(Object.entries(fitData.chart).map(([k, v]) => [k, v.value_mm]));
 
-// Chunky worsted gauge (12 wales × 16 courses per 100 mm) keeps the stitch-centre continuum mesh
-// crisp (~1,000–1,400 stitches) so coupled knit draping settles cleanly in seconds while preserving
-// every authored stitch loop.
+// Chunky worsted gauge (12 wales × 16 courses per 100 mm) keeps every authored loop as its own
+// continuum vertex (~1,100–1,400 stitches) while allowing full coupled-knit contact solves in under
+// a minute per piece.
 const DRAPE_GAUGE = {
   wales_per_100mm: 12,
   courses_per_100mm: 16,
@@ -49,49 +44,87 @@ const DRAPE_GAUGE = {
   relaxed_after_wash: true,
 };
 
-// 1. Child's sweater front panel (same Shape Studio scoop preset sized from the 92 cm child's tape).
-const scoop = presetOf("scoop");
-const scoopHandles = applyMeasures(scoop, bodiceFromTape(tape)).handles;
-const scoopOutline = scoop.outline(scoopHandles);
-const scoopReq = outlineRequest(scoopOutline, 4, "child_92cm_sweater_front", DRAPE_GAUGE, "merino-chunky");
-scoopReq.machine = "hand-knit";
-scoopReq.panel.wearer_age_class = "infant_under3";
-const panelDraft = must("sweater-front outline", call(ftx.knit_outline_json, JSON.stringify(scoopReq)));
+function mirrored(right: [number, number][]): [number, number][] {
+  return [...right, ...right.slice().reverse().filter(([x]) => x !== 0).map(([x, y]): [number, number] => [-x, y])];
+}
+
+// 1. Child's 92 cm scoop-neck sweater front panel (4-course rib hem, curved armholes, scoop neck).
+const scoopOutline = mirrored([
+  [130, 0],
+  [130, 28],
+  [135, 190],
+  [112, 215],
+  [105, 295],
+  [50, 295],
+  [42, 265],
+  [22, 250],
+  [0, 246],
+]);
+const panelDraft = must(
+  "sweater-front outline",
+  call(
+    ftx.knit_outline_json,
+    JSON.stringify({
+      machine: "hand-knit",
+      gauge: DRAPE_GAUGE,
+      panel: {
+        name: "child_92cm_sweater_front",
+        wearer_age_class: "infant_under3",
+        outline_mm: scoopOutline,
+        rib_hem_courses: 4,
+        cam_setting: 7.0,
+        yarn_id: "merino-chunky",
+        carrier_id: "1",
+      },
+    }),
+  ),
+);
 console.log(
   `drafted sweater-front: ${panelDraft.stitch_count} stitches, overlap ${(panelDraft.fidelity.area_overlap * 100).toFixed(1)}%`,
 );
 
-// 2. Body-sized ribbed beanie for the 92 cm child's 480 mm head (closed half-gauge tube, free gravity drape).
-const beanieInput = {
-  garment: "beanie",
-  machine: "hand-knit",
-  gauge: DRAPE_GAUGE,
-  use_priors: true,
-  design: {
-    name: "child_92cm_beanie",
-    wearer_age_class: "infant_under3",
-    head_ease_mm: 12.0,
-    body_height_mm: 92.0,
-    crown_depth_mm: 84.0,
-    brim_rib_courses: 4,
-    rib_kind: "rib_1x1",
-    cam_setting: 7.0,
-    yarn_id: "merino-chunky",
-    carrier_id: "1",
-  },
-};
-const beanieDraft = must(
-  "child-beanie body draft",
+// 2. Two-colour horizontally striped heart panel (open upper cleft + contrast yarn colourwork).
+const heartOutline = mirrored([
+  [26, 0],
+  [92, 68],
+  [126, 114],
+  [132, 146],
+  [124, 174],
+  [98, 196],
+  [74, 202],
+  [48, 194],
+  [24, 172],
+  [0, 146],
+]);
+const heartDraft = must(
+  "striped-heart outline",
   call(
-    ftx.knit_body_json,
+    ftx.knit_outline_json,
     JSON.stringify({
-      input_json: JSON.stringify(beanieInput),
-      measurements_json: measurementsJson,
+      machine: "hand-knit",
+      gauge: DRAPE_GAUGE,
+      panel: {
+        name: "child_92cm_striped_heart",
+        wearer_age_class: "infant_under3",
+        outline_mm: heartOutline,
+        rib_hem_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: "merino-chunky",
+        carrier_id: "1",
+      },
+      texture: {
+        kind: "horizontal_stripes",
+        primary_courses: 4,
+        secondary_courses: 4,
+        secondary_carrier: "3",
+        secondary_yarn_id: "indigo-contrast",
+      },
     }),
-    new Uint8Array(0),
   ),
 );
-console.log(`drafted child-beanie: ${beanieDraft.stitch_count ?? JSON.parse(beanieDraft.pattern_json).stitches.length} stitches`);
+console.log(
+  `drafted striped-heart: ${heartDraft.stitch_count} stitches, overlap ${(heartDraft.fidelity.area_overlap * 100).toFixed(1)}%`,
+);
 
 function classifyVertices(patternJson: string, stitchIds: number[]) {
   const doc = JSON.parse(patternJson) as {
@@ -130,22 +163,31 @@ function classifyVertices(patternJson: string, stitchIds: number[]) {
 const QUANTUM_MM = 0.05;
 const ARM_DEG = 35.0;
 
+// Coupled knit hysteresis requires explicit time steps (`max_settle_steps: 0`): 4 zero-gravity
+// preparation steps + 36 gravity steps (1.5 s physical time) with body contact and self-contact.
+const SOLVER_SETTINGS = {
+  sew_steps: 4,
+  drape_steps: 36,
+  max_settle_steps: 0,
+  step_s: 1 / 24,
+  newton_tolerance_m_s: 1e-3,
+  self_contact: true,
+};
+
 const specs = [
   {
     id: "sweater-front",
     label: "Sweater front panel",
     summary:
-      "Shape Studio’s scoop-neck sweater front sized to the 92 cm child (12×16 chunky gauge, 4-course rib hem), supported at its two top shoulder corners and draped with coupled knit stretch, curl and body contact.",
+      "Scoop-neck child’s sweater front (12×16 chunky gauge, 4-course rib hem, 520 mm chest wearer), supported at its two top shoulder corners and draped with coupled knit stretch, curl, hysteresis and body contact.",
     patternJson: panelDraft.pattern_json as string,
-    settings: { sew_steps: 4, drape_steps: 24, max_settle_steps: 16, step_s: 1 / 24, newton_tolerance_m_s: 1e-3, self_contact: true },
   },
   {
-    id: "child-beanie",
-    label: "Ribbed tubular beanie",
+    id: "striped-heart",
+    label: "Striped heart panel",
     summary:
-      "Body-sized circular 1×1 ribbed beanie drafted for the 92 cm child’s 480 mm head, initialized above the crown with all loops free under gravity and head contact (honest open crown ring, no sewn cap invented).",
-    patternJson: beanieDraft.pattern_json as string,
-    settings: { sew_steps: 4, drape_steps: 24, max_settle_steps: 16, step_s: 1 / 24, newton_tolerance_m_s: 1e-3, self_contact: true },
+      "Shape Studio’s heart with two-colour horizontal stripes and an open upper cleft (12×16 chunky gauge), supported at its two upper lobes and draped against the 92 cm child’s torso.",
+    patternJson: heartDraft.pattern_json as string,
   },
 ];
 
@@ -153,7 +195,6 @@ let sharedBody: { vertices_m: [number, number, number][]; triangles: [number, nu
 const chunks: Uint8Array[] = [];
 let cursor = 0;
 const append = (view: ArrayBufferView) => {
-  // Align to 4 bytes so TypedArray views over the unpacked ArrayBuffer never fault.
   const pad = (4 - (cursor % 4)) % 4;
   if (pad) {
     chunks.push(new Uint8Array(pad));
@@ -182,7 +223,7 @@ for (const spec of specs) {
         measurements_json: measurementsJson,
         use_priors: true,
         arm_abduction_deg: ARM_DEG,
-        settings: spec.settings,
+        settings: SOLVER_SETTINGS,
       }),
       modelBytes,
     ),
@@ -193,7 +234,8 @@ for (const spec of specs) {
   console.log(
     `draped ${spec.id} in ${wallSeconds}s: ${report.surface.vertices} verts, ${report.surface.triangles} tris, ` +
       `${report.sew_steps_run}+${report.drape_steps_run} steps, settled=${report.settled}, ` +
-      `max_v=${(report.max_speed_m_s * 1000).toFixed(2)}mm/s, flags=${JSON.stringify(report.flags)}`,
+      `max_v=${(report.max_speed_m_s * 1000).toFixed(2)}mm/s, unconverged=${report.unconverged_steps}, ` +
+      `flags=${JSON.stringify(report.flags)}`,
   );
 
   if (!sharedBody) {
@@ -263,7 +305,7 @@ for (const spec of specs) {
     max_speed_m_s: report.max_speed_m_s,
     settled: report.settled,
     gating: report.flags,
-    material_id: report.material.record.id,
+    material_id: String(report.material.record.authored?.id ?? report.material.record.id),
     material_evidence: report.material.evidence,
     material_scope: "synthetic-coupled-knit estimated constitutive fixture",
     native_wall_seconds: wallSeconds,

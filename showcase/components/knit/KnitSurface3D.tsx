@@ -95,22 +95,31 @@ export interface ChildKnitDrapeManifest {
 
 const fmt = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
 
-// Vertex colours matching Shape Studio's stitch legend (KnitFabric / ShapeStudio).
-const STITCH_RGB: Record<number, [number, number, number]> = {
-  0: [0.85, 0.77, 0.66], // knit (front bed wool)
-  1: [0.71, 0.61, 0.49], // purl / back-bed rib
-  2: [0.64, 0.36, 0.25], // decrease
-  3: [0.29, 0.46, 0.38], // hem cast-on
-  4: [0.34, 0.54, 0.44], // cast-on increase / gap join
-  5: [0.78, 0.53, 0.16], // held gap loop
-  6: [0.31, 0.38, 0.42], // bind-off
+// Vertex colours matching Shape Studio's stitch legend (sRGB hex converted to Three.js linear space).
+const STITCH_HEX: Record<number, string> = {
+  0: "#c8b295", // knit (warm oatmeal front-bed wool)
+  1: "#9f8465", // purl / back-bed rib (darker rib shadow)
+  2: "#a85239", // decrease (terracotta)
+  3: "#48745f", // hem cast-on (sage)
+  4: "#52896e", // cast-on increase / gap join
+  5: "#c47d24", // held gap loop (ochre)
+  6: "#475c68", // bind-off (slate)
 };
-const CONTRAST_RGB: [number, number, number] = [0.14, 0.40, 0.47]; // indigo contrast yarn
+const CONTRAST_HEX = "#235c73"; // deep indigo contrast yarn
 
 function stitchVertexColors(kinds: ArrayLike<number>, contrast: ArrayLike<number>, count: number): Float32Array {
+  const palette: Record<number, [number, number, number]> = {};
+  const tmp = new T.Color();
+  for (const [k, hex] of Object.entries(STITCH_HEX)) {
+    tmp.set(hex);
+    palette[Number(k)] = [tmp.r, tmp.g, tmp.b];
+  }
+  tmp.set(CONTRAST_HEX);
+  const contrastRgb: [number, number, number] = [tmp.r, tmp.g, tmp.b];
+  const fallback = palette[0];
   const colors = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    const rgb = contrast[i] ? CONTRAST_RGB : (STITCH_RGB[kinds[i]] ?? STITCH_RGB[0]);
+    const rgb = contrast[i] ? contrastRgb : (palette[kinds[i]] ?? fallback);
     colors[i * 3] = rgb[0];
     colors[i * 3 + 1] = rgb[1];
     colors[i * 3 + 2] = rgb[2];
@@ -380,15 +389,24 @@ export function KnitPiece3D({
     if (!live) return;
     let stale = false;
     setBusyKey(live.key);
-    askSurface("surface", { pattern_json: live.patternJson }).then(reply => {
-      if (!reply || stale) return;
-      setBusyKey(null);
-      if (reply.ok) {
-        setLiveState({ key: live.key, surface: reply.result as KnitSurfaceData, ms: reply.ms });
-      } else {
-        setLiveState({ key: live.key, refusal: { code: reply.code, message: reply.message } });
-      }
-    });
+    askSurface("surface", { pattern_json: live.patternJson })
+      .then(reply => {
+        if (!reply || stale) return;
+        setBusyKey(null);
+        if (reply.ok) {
+          setLiveState({ key: live.key, surface: reply.result as KnitSurfaceData, ms: reply.ms });
+        } else {
+          setLiveState({ key: live.key, refusal: { code: reply.code, message: reply.message } });
+        }
+      })
+      .catch(err => {
+        if (stale) return;
+        setBusyKey(null);
+        setLiveState({
+          key: live.key,
+          refusal: { code: "worker_error", message: err instanceof Error ? err.message : String(err) },
+        });
+      });
     return () => {
       stale = true;
     };
@@ -398,7 +416,7 @@ export function KnitPiece3D({
   const surface = live ? activeLive?.surface ?? null : edited ? null : baked;
   const refusal = live ? activeLive?.refusal ?? null : null;
   const pending = (live && busyKey === live.key) || (edited && !live);
-  const name = live?.name ?? surface?.pattern_name ?? "Sweater front";
+  const name = live?.name ?? "Sweater front";
 
   return (
     <div
@@ -551,6 +569,7 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
     if (!container) return;
     setWebglFailed(false);
     setBinaryError(null);
+    setLoadMs(null);
     const abort = new AbortController();
     const { signal } = abort;
     let renderer: T.WebGLRenderer;
@@ -869,7 +888,7 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
           <div>
             <dt>Timing</dt>
             <dd>
-              solved natively in {fmt(active.native_wall_seconds, 1)} s
+              solved off-page in {fmt(active.native_wall_seconds, 1)} s
               {loadMs !== null ? ` · browser upload ${fmt(loadMs, 1)} ms` : ""}
             </dd>
           </div>
@@ -880,8 +899,8 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
         </dl>
         <p className="kn-3d-note">
           Every frame is an accepted state from <code>ftx-drape::knit::drape_knit_doc</code> on the pinned Anny 0.6.1
-          public-prior 92 cm child ({manifest.arm_abduction_deg}° arms, {active.material_scope}). Precomputed natively
-          because coupled knit contact solves take seconds to minutes; replayed here at full mesh resolution. This is a
+          public-prior 92 cm child ({manifest.arm_abduction_deg}° arms, {active.material_scope}). Precomputed off-page
+          because coupled knit contact solves take tens of seconds; replayed here at full mesh resolution. This is a
           numerical cloth drape, not a physical fit claim.
         </p>
       </aside>

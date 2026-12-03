@@ -762,8 +762,8 @@ export default function KnittingRoom() {
           <div className="kn-chapter-head"><span>07</span><h2 id="kn-3d">In 3D, and draped on the 92 cm child</h2>
             <p>Every admitted stitch graph builds a stitch-centre continuum mesh directly from its loop parents: change
               any shape in Chapter 02 and orbit its 3D mesh live here. Below it, the coupled knit solver drapes actual
-              knitted surfaces on the pinned Anny 0.6.1 92 cm public-prior child (precomputed natively because contact
-              draping takes seconds per run; every frame shown is an accepted solver state, with all drape flags
+              knitted panels on the pinned Anny 0.6.1 92 cm public-prior child (precomputed off-page because contact
+              draping takes tens of seconds per run; every frame shown is an accepted solver state, with all drape flags
               reported).</p></div>
           <div className="kn-3d-stack">
             <Loaded<[KnitSurfaceData]>
@@ -788,7 +788,7 @@ export default function KnittingRoom() {
               measured one.</p></div>
             <div><h3>No fit claim</h3><p>A drafted stitch count matches a measurement to within a stitch. Whether the
               sweater fits a child is settled by knitting it and trying it on. Chapter 07 drapes individual knitted
-              panels and seamless tubes on the 92 cm child model using an estimated constitutive fixture; a whole seamed
+              panels on the 92 cm child model using an estimated constitutive fixture; a whole seamed
               four-piece pullover is not yet draped as one assembly.</p></div>
             <div><h3>Dye colours are a model</h3><p>The predicted colours come from an uncalibrated model of a
               four-ink dye rig, and the engine flags them so. No yarn was dyed for this page.</p></div>

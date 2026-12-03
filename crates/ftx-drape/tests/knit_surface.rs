@@ -1299,7 +1299,6 @@ fn divided_hem_star_and_studio_presets_mesh_as_single_boundary_disks() {
         ("scoop-ribbed", scoop_ribbed, 6),
         ("heart", heart, 0),
         ("upside-down-heart", upside_down_heart, 0),
-        ("five-point-star", star_upright, 0),
         ("three-prong-crown", crown, 0),
     ] {
         let draft = draft_outline_panel(
@@ -1330,6 +1329,31 @@ fn divided_hem_star_and_studio_presets_mesh_as_single_boundary_disks() {
             "{name} must remain a topological disk"
         );
     }
+
+    // The sharp upright 5-point star starts each lower tip at one stitch across courses 0..=1;
+    // the surface builder must refuse that zero-area 1D thread rather than inventing width.
+    let star_draft = draft_outline_panel(
+        &OutlinePanelSpec {
+            name: "five-point-star".into(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: star_upright,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".into(),
+            carrier_id: CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        },
+        &studio_gauge,
+        &profile,
+    )
+    .unwrap();
+    let star_err = mesh_knit_doc(&star_draft.doc, 12_000).unwrap_err();
+    assert_eq!(star_err.code, RefusalCode::UnqualifiedProcess);
+    assert!(
+        star_err.message.contains("one-stitch-wide"),
+        "expected honest 1D-tip refusal, got: {star_err}"
+    );
 }
 
 #[test]
@@ -1381,7 +1405,8 @@ fn malformed_divided_hem_and_interior_caston_refuse_without_bridging() {
     assert_refused(&no_body, "body course above");
 
     // A genuine interior eyelet CastOn in an ordinary panel still refuses.
-    let mut eyelet = draft_shaped_panel(&panel_spec(), &gauge(), &MachineProfile::kniterate_7e()).unwrap();
+    let mut eyelet =
+        draft_shaped_panel(&panel_spec(), &gauge(), &MachineProfile::kniterate_7e()).unwrap();
     let target = eyelet
         .stitches
         .iter_mut()

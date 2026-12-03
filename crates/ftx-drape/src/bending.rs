@@ -916,7 +916,14 @@ mod tests {
         }
 
         // A pure 2-column strip with no third column anywhere must still refuse.
-        let strip_tris = [[0, 1, 4], [0, 4, 3], [3, 4, 7], [3, 7, 6], [6, 7, 9], [6, 9, 8]];
+        let strip_tris = [
+            [0, 1, 4],
+            [0, 4, 3],
+            [3, 4, 7],
+            [3, 7, 6],
+            [6, 7, 9],
+            [6, 9, 8],
+        ];
         let strip_rest: Vec<[Vec2; 3]> = strip_tris.iter().map(|t| t.map(|v| pts[v])).collect();
         assert!(
             build_intrinsic(

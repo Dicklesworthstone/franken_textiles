@@ -1011,9 +1011,18 @@ mod tests {
         assert_eq!(parsed["boundary_loop_count"], 1);
         assert_eq!(parsed["pattern_sha256"], doc.canonical_sha256().unwrap());
         assert!(parsed["area_m2"].as_f64().unwrap() > 0.0);
-        assert_eq!(parsed["positions_m"].as_array().unwrap().len(), doc.stitches.len());
-        assert_eq!(parsed["kinds"].as_array().unwrap().len(), doc.stitches.len());
-        assert_eq!(parsed["contrast"].as_array().unwrap().len(), doc.stitches.len());
+        assert_eq!(
+            parsed["positions_m"].as_array().unwrap().len(),
+            doc.stitches.len()
+        );
+        assert_eq!(
+            parsed["kinds"].as_array().unwrap().len(),
+            doc.stitches.len()
+        );
+        assert_eq!(
+            parsed["contrast"].as_array().unwrap().len(),
+            doc.stitches.len()
+        );
         assert_eq!(parsed["hardware_execution_authorized"], false);
         assert_eq!(parsed["physical_knitting_validated"], false);
         assert_eq!(parsed["fit_claimed"], false);

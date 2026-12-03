@@ -1,0 +1,118 @@
+{
+  "schema": "ftx-knit-child-drape/1",
+  "wearer": "92 cm reference child",
+  "model_sha256": "8f0bb151ba19975437147d239b7ff237642a7fa63659a6fac49fa23c299a0915",
+  "arm_abduction_deg": 35,
+  "body_vertices": 13348,
+  "body_triangles": 26692,
+  "arrays": {
+    "body_vertices_f32": {
+      "offset": 0,
+      "count": 40044
+    },
+    "body_triangles_u32": {
+      "offset": 160176,
+      "count": 80076
+    }
+  },
+  "cases": [
+    {
+      "id": "sweater-front",
+      "label": "Sweater front panel",
+      "summary": "Scoop-neck child’s sweater front (12×16 chunky gauge, 4-course rib hem, 520 mm chest wearer), supported at its two top shoulder corners and draped with coupled knit stretch, curl, hysteresis and body contact.",
+      "pattern_name": "child_92cm_sweater_front",
+      "pattern_sha256": "9ba3fa9e2091403609f7b3145395b59cdad1d8db85c75e91c38a788f2cfbedd0",
+      "receipt_sha256": "dbf35e9b41458598789cacad94dccfbf81a129ab79ab1947de24309d63cf5168",
+      "topology": "panel",
+      "placement": "torso",
+      "vertices": 1380,
+      "triangles": 2602,
+      "boundary_loops": 1,
+      "sew_steps_run": 4,
+      "drape_steps_run": 36,
+      "steps_run": 40,
+      "quiet_gravity_steps": 0,
+      "newton_iterations": 192,
+      "unconverged_steps": 0,
+      "max_speed_m_s": 0.018368256629895083,
+      "settled": false,
+      "gating": [
+        "knit_hysteresis_drift"
+      ],
+      "material_id": "synthetic-coupled-knit",
+      "material_evidence": "estimate",
+      "material_scope": "synthetic-coupled-knit estimated constitutive fixture",
+      "native_wall_seconds": 59.62,
+      "frame_count": 41,
+      "quantum_mm": 0.05,
+      "arrays": {
+        "garment_triangles": {
+          "offset": 480480,
+          "count": 7806
+        },
+        "garment_kinds": {
+          "offset": 511704,
+          "count": 1380
+        },
+        "garment_contrast": {
+          "offset": 513084,
+          "count": 1380
+        },
+        "garment_frames_i16": {
+          "offset": 514464,
+          "count": 169740
+        }
+      }
+    },
+    {
+      "id": "striped-heart",
+      "label": "Striped heart panel",
+      "summary": "Shape Studio’s heart with two-colour horizontal stripes and an open upper cleft (12×16 chunky gauge), supported at its two upper lobes and draped against the 92 cm child’s torso.",
+      "pattern_name": "child_92cm_striped_heart",
+      "pattern_sha256": "77f6a9ff95329918b2a0c6e0655c16553073f1d7cc7b240c4819d53d532d028e",
+      "receipt_sha256": "999b8f4bf02eda6cd48798fa2e81ece5fde6ecda1f1e9c2a7cc6c6485e1cb9b8",
+      "topology": "panel",
+      "placement": "torso",
+      "vertices": 690,
+      "triangles": 1284,
+      "boundary_loops": 1,
+      "sew_steps_run": 4,
+      "drape_steps_run": 36,
+      "steps_run": 40,
+      "quiet_gravity_steps": 3,
+      "newton_iterations": 190,
+      "unconverged_steps": 0,
+      "max_speed_m_s": 0,
+      "settled": true,
+      "gating": [],
+      "material_id": "synthetic-coupled-knit",
+      "material_evidence": "estimate",
+      "material_scope": "synthetic-coupled-knit estimated constitutive fixture",
+      "native_wall_seconds": 31.55,
+      "frame_count": 41,
+      "quantum_mm": 0.05,
+      "arrays": {
+        "garment_triangles": {
+          "offset": 853944,
+          "count": 3852
+        },
+        "garment_kinds": {
+          "offset": 869352,
+          "count": 690
+        },
+        "garment_contrast": {
+          "offset": 870044,
+          "count": 690
+        },
+        "garment_frames_i16": {
+          "offset": 870736,
+          "count": 84870
+        }
+      }
+    }
+  ],
+  "scope": "Genuine ftx-drape::knit::drape_knit_doc solver runs on the pinned Anny 0.6.1 92 cm public-prior child with synthetic-coupled-knit (Evidence::Estimate). Precomputed off-page and replayed from accepted frames; not a measured yarn or physical fit claim.",
+  "fit_claimed": false,
+  "hardware_execution_authorized": false,
+  "physical_knitting_validated": false
+}
