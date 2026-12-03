@@ -10,6 +10,7 @@ import dressLeather from "../../public/exhibits/sundress/sit/dress-leather.json"
 import lightSilk from "../../public/exhibits/sundress/sit/light-silk.json";
 import lightLinen from "../../public/exhibits/sundress/sit/light-linen.json";
 import lightShirting from "../../public/exhibits/sundress/sit/light-shirting.json";
+import lightDenim from "../../public/exhibits/sundress/sit/light-denim.json";
 
 const Stage = dynamic(() => import("./SitStage"), { ssr: false });
 
@@ -18,7 +19,7 @@ const Stage = dynamic(() => import("./SitStage"), { ssr: false });
 const recordings: Record<string, SitRecording> = {
   "dress-shirting": dressShirting as SitRecording, "dress-leather": dressLeather as SitRecording,
   "light-silk": lightSilk as SitRecording, "light-shirting": lightShirting as SitRecording,
-  "light-linen": lightLinen as SitRecording,
+  "light-linen": lightLinen as SitRecording, "light-denim": lightDenim as SitRecording,
 };
 /** The cloths a cut was recorded in, lightest first (the materials list's order). */
 const clothsOf = (cut: DressCut) => MATERIALS.map(m => m.id).filter(id => `${cut}-${id}` in recordings);
