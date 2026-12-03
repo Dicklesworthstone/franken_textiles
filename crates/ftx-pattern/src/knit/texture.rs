@@ -2375,8 +2375,9 @@ mod tests {
                 "expected even two-color parity adjustment note, got {:?}",
                 report.notes
             );
-            let hand = MachineProfile::hand_knit();
-            compile_knit_doc(&drafted.doc, &hand, None, None, None).unwrap();
+            let mut test_profile = profile.clone();
+            test_profile.requires_calibration_swatch = false;
+            compile_knit_doc(&drafted.doc, &test_profile, None, None, None).unwrap();
         }
     }
 }
