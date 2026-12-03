@@ -237,8 +237,8 @@ for (const input of sourceControls) input.addEventListener("change", () => {
   // Source or trace-setting changes require a new trace, not an edit of the old sheet. A typed box reports its
   // change on blur. Starting a trace disables, and so blurs, the focused box while that trace reads its value; and
   // after a trace, settings equal to the shown sheet's change nothing. (Source controls are disabled while busy, so
-  // the user cannot change them then.)
-  if (input !== $("image") && input !== $("mask") && (busy || (hasSheet && sameTraceOptions()))) return;
+  // the user cannot change them during a trace; a pending draft load still yields to an actual source-setting change.)
+  if (input !== $("image") && input !== $("mask") && ((busy && !draftLoading) || (hasSheet && sameTraceOptions()))) return;
   runExhibitOnReady = applyExhibitEdits = false;
   if (input === $("image")) {
     useExhibitSheet = false;

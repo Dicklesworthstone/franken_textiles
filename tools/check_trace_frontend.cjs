@@ -200,7 +200,7 @@ test('tracing edit draft reads are atomic, bounded and discard late completions'
     const q=await pageModule();q.select();await q.trace();let finish;
     const read=new Promise((resolve,fail)=>{finish=()=>reject?fail(Error('late read')):resolve(new TextEncoder().encode(JSON.stringify({...draft,names:'{"old":true}'})).buffer);});
     q.e.draftFile.files=[{size:200,arrayBuffer:()=>read}];const old=q.e.draftFile.handlers.change();
-    if(change==='source'){q.e.channel.handlers.change();q.current().emit({type:'ready'});await q.trace();}
+    if(change==='source'){const beforeWorkers=q.workers.length;q.e.channel.value='dark';q.e.channel.handlers.change();assert.equal(q.workers.length,beforeWorkers+1);q.current().emit({type:'ready'});await q.trace();}
     if(change==='cancel'){q.e.cancel.onclick();q.current().emit({type:'ready'});await q.trace();}
     if(change==='edit'){q.e.names.value='{"new":true}';q.e.names.handlers.input();}
     if(change==='replacement'){q.e.draftFile.files=[input(JSON.stringify({...draft,names:'{"new":true}'}))];await q.e.draftFile.handlers.change();}
