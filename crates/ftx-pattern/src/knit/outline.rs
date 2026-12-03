@@ -621,10 +621,14 @@ pub fn draft_outline_panel(
     };
     let manual_brother_ayab =
         profile.backend_kind == MachineBackendKind::BrotherAyab && !profile.automated_carriage_control;
-    if manual_brother_ayab && split_course.is_some() && branch_last_row.iter().any(|&i| i + 1 < wanted.len()) {
+    if manual_brother_ayab
+        && split_course.is_some()
+        && branch_count > 2
+        && branch_last_row.iter().any(|&i| i + 1 < wanted.len())
+    {
         return Err(Refusal::new(
             RefusalCode::MachineStateInfeasible,
-            "a branch ending below the top needs an independently scheduled bind-off; the AYAB manual carriage path does not support it",
+            "a branch ending below the top needs an independently scheduled bind-off; the AYAB manual carriage path supports at most two asymmetric upper branches",
         ).repair("use the hand-knitting profile or a machine with automatic bind-off support"));
     }
 
@@ -1498,7 +1502,9 @@ mod tests {
     }
 
     #[test]
-    fn early_branch_finishing_is_not_assigned_to_an_unsupported_manual_carriage() {
+    fn early_branch_finishing_supports_two_manual_ayab_shoulders_and_refuses_three() {
+        use crate::knit::ir::KnitoutOp;
+
         let profile = MachineProfile::brother_kh930_ayab();
         let outline = vec![
             [-60.0, 0.0], [60.0, 0.0], [60.0, 150.0], [20.0, 150.0],
@@ -1506,7 +1512,25 @@ mod tests {
         ];
         let mut panel = spec(outline, 0);
         panel.carrier_id = profile.carrier_ids[0].clone();
-        let refusal = draft_outline_panel(&panel, &gauge(&profile), &profile).unwrap_err();
+        let drafted = draft_outline_panel(&panel, &gauge(&profile), &profile).unwrap();
+        let compiled = crate::knit::compile_knit_doc(&drafted.doc, &profile, None, None, None).unwrap();
+        assert!(
+            compiled.program.ops.iter().any(|op| matches!(
+                op,
+                KnitoutOp::Pause { note: Some(note) } if note.contains("early-finished shoulder")
+            )),
+            "2-branch asymmetric manual AYAB must emit explicit early-finished shoulder bind-off pause"
+        );
+        compiled.cert.verify_integrity().unwrap();
+
+        let mut three_carrier_ayab = profile.clone();
+        three_carrier_ayab.carrier_ids.push(CarrierId("C".to_string()));
+        let mut g3 = gauge(&three_carrier_ayab);
+        g3.wales_per_100mm = 10.0;
+        g3.courses_per_100mm = 10.0;
+        let mut p3 = spec(upper_branches(&[160.0, 240.0, 200.0], 80.0), 0);
+        p3.carrier_id = three_carrier_ayab.carrier_ids[0].clone();
+        let refusal = draft_outline_panel(&p3, &g3, &three_carrier_ayab).unwrap_err();
         assert_eq!(refusal.code, RefusalCode::MachineStateInfeasible);
         assert!(refusal.to_string().contains("independently scheduled bind-off"), "{refusal}");
     }
