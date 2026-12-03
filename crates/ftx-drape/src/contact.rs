@@ -1097,6 +1097,10 @@ fn pair_energy(st: &Stencil, kind: Closest, p: &ContactParams) -> PairEnergy {
 /// How much further than a query's padding a reusable candidate list reaches (m). Only speed depends
 /// on it: a longer reach lists more pairs and is rebuilt less often.
 const NEAR_SKIN_M: f64 = 0.004;
+
+/// The longest vertex displacement one line-search CCD bound sweeps (m): see [`Contact::step_bound`].
+/// 0.1 m in a 1/24 s step is 2.4 m/s within a single Newton trial; ordinary steps stay below it.
+pub(crate) const MAX_CCD_SWEEP_M: f64 = 0.1;
 /// Room left in the reach test for rounding (m), many orders above it at garment scale.
 const NEAR_MARGIN_M: f64 = 1e-9;
 
@@ -2523,8 +2527,32 @@ impl Contact {
     }
 
     /// The largest fraction α ∈ [0, 1] of the step `p` that keeps every pair's gap positive (additive
-    /// CCD: no gap closes below a tenth of its current value).
+    /// CCD: no gap closes below a tenth of its current value) and moves no vertex farther than
+    /// [`MAX_CCD_SWEEP_M`]. A step whose longest displacement is within that length is bounded as a
+    /// whole. A longer one is bounded on its first [`MAX_CCD_SWEEP_M`] and the answer scaled back, so
+    /// it is at most `MAX_CCD_SWEEP_M / longest` and never more than the whole step's bound. Without
+    /// the cap a step metres long (a gradient fallback's direction is a force, not a displacement)
+    /// swept every primitive's box across the garment, making every cloth pair a candidate: tens of
+    /// millions on a 3,000-vertex dress, which exhausted wasm32's memory.
     pub(crate) fn step_bound(&self, x: &[Vec3], p: &[Vec3]) -> f64 {
+        let mut longest = 0.0_f64;
+        for d in p {
+            let length = d.norm();
+            if !length.is_finite() {
+                return 0.0;
+            }
+            longest = longest.max(length);
+        }
+        if longest > MAX_CCD_SWEEP_M {
+            let scale = MAX_CCD_SWEEP_M / longest;
+            let within: Vec<Vec3> = p.iter().map(|&d| d * scale).collect();
+            return scale * self.whole_step_bound(x, &within);
+        }
+        self.whole_step_bound(x, p)
+    }
+
+    /// [`Contact::step_bound`] over the whole of `p`, however long.
+    fn whole_step_bound(&self, x: &[Vec3], p: &[Vec3]) -> f64 {
         let thickness = self.self_params.map_or(self.params.thickness, |s| {
             self.params.thickness.max(s.thickness)
         });
@@ -4019,10 +4047,41 @@ mod tests {
         assert!(t > 0.0 && t < (0.01 - params().thickness) / 0.04, "{t}");
         let trial: Vec<_> = x.iter().zip(&p).map(|(x, p)| *x + *p * t).collect();
         c.audit_self_contact(&trial).unwrap();
+        // A rigid translation closes no gap: the whole of a short one is admitted, and a long one
+        // only as far as the sweep cap.
         assert_eq!(
-            c.step_bound(&x, &vec![Vec3::new(1.0, 2.0, 3.0); x.len()]),
+            c.step_bound(&x, &vec![Vec3::new(0.01, 0.02, 0.03); x.len()]),
             1.0
         );
+        let long = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(
+            c.step_bound(&x, &vec![long; x.len()]),
+            MAX_CCD_SWEEP_M / long.norm()
+        );
+    }
+
+    #[test]
+    fn a_long_step_stops_where_a_short_one_along_it_does() {
+        // Two layers 10 mm apart closing along z. A 50 mm step (within the sweep cap, bounded whole)
+        // and the same direction a kilometre long (a gradient fallback's size, bounded on its first
+        // 0.1 m) both stop the layers short of contact, at the same distance travelled.
+        let x = layers(0.01);
+        let c = self_layers(&x).with_self_contact(&x, params()).unwrap();
+        let closing = |length: f64| -> Vec<Vec3> {
+            (0..6)
+                .map(|i| Vec3::new(0.0, 0.0, if i < 3 { length } else { -length }))
+                .collect()
+        };
+        let short = c.step_bound(&x, &closing(0.05));
+        assert!(short > 0.0 && short < 1.0, "{short}");
+        let long = c.step_bound(&x, &closing(1000.0));
+        assert!(long > 0.0 && long < MAX_CCD_SWEEP_M / 1000.0, "{long}");
+        let (near, far) = (short * 0.05, long * 1000.0);
+        assert!(near < 0.005 && (near - far).abs() <= 1e-12 * near.max(1.0), "{near} vs {far}");
+        let end: Vec<_> = x.iter().zip(closing(1000.0)).map(|(p, d)| *p + d * long).collect();
+        c.audit_self_contact(&end).unwrap();
+        // A non-finite step admits nothing.
+        assert_eq!(c.step_bound(&x, &vec![Vec3::new(f64::NAN, 0.0, 0.0); 6]), 0.0);
     }
 
     #[test]
