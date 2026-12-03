@@ -199,9 +199,10 @@ fn describe(view: &str, hit: &Value) -> String {
 
 /// A plain `ftx drape --out DIR`, which has no round.json (`fab round` keeps one as `rounds/NNN/sim`): a
 /// completed run's stills beside its `sim_report.json` (drawn by `ftx render DIR`), or a refused run's
-/// under `DIR/refused/` with the refused pose's source-edge map. The pattern is `--pattern`, else
-/// `../pattern.json` (a `fab round` round), else the absolute path the report names. The result names the
-/// file it read: the mesh is tied to it by panel and edge ids, so an edit made since the run can show.
+/// under `DIR/refused/` (a refused start: `DIR/refused/start/`) with that pose's source-edge map. The
+/// pattern is `--pattern`, else `../pattern.json` (a `fab round` round), else the absolute path the
+/// report names. The result names the file it read: the mesh is tied to it by panel and edge ids, so an
+/// edit made since the run can show.
 fn drape(
     args: &Args,
     dir: &Path,
@@ -216,20 +217,20 @@ fn drape(
     } else {
         None
     };
-    let diagnostic_map = if report.is_some() {
+    // A refused step keeps its last accepted pose in refused/; a refused start keeps the start it could
+    // not admit in refused/start/ (beside refused/wrap/, which has no map).
+    let start_dir = refused_dir.join("start");
+    let refused_scene = if report.is_some() {
         None
     } else if crate::round::regular(&refused_dir.join("mesh_map.json"), false)? {
-        let (map, _) = fold::document(&refused_dir.join("mesh_map.json"))?;
-        let pose = &map["refused_pose"];
-        if pose["phase"].as_str().is_none() || pose["accepted_steps"].as_u64().is_none() {
-            return Err(bad_input(
-                "the source-edge map does not identify a refused pose",
-            ));
-        }
-        Some(map)
+        Some(refused_dir.as_path())
+    } else if crate::round::regular(&refused_dir, true)?
+        && crate::round::regular(&start_dir.join("mesh_map.json"), false)?
+    {
+        Some(start_dir.as_path())
     } else if crate::round::regular(&refused_dir, true)? {
         return Err(bad_input(
-            "this refused drape kept no source-edge map (a refused start); look at its stills under refused/",
+            "this refused drape kept no source-edge map; look at its stills under refused/",
         ));
     } else {
         return Err(bad_input(format!(
@@ -237,11 +238,25 @@ fn drape(
             dir.display()
         )));
     };
-    let scene = if report.is_some() {
-        dir
-    } else {
-        refused_dir.as_path()
+    let start = refused_scene == Some(start_dir.as_path());
+    let diagnostic_map = match refused_scene {
+        Some(folder) => {
+            let (map, _) = fold::document(&folder.join("mesh_map.json"))?;
+            let pose = &map["refused_pose"];
+            if pose["phase"].as_str().is_none()
+                || pose["accepted_steps"].as_u64().is_none()
+                || start != (pose["phase"] == "placement")
+                || (start && pose["accepted_steps"] != 0)
+            {
+                return Err(bad_input(
+                    "the source-edge map does not identify a refused pose",
+                ));
+            }
+            Some(map)
+        }
+        None => None,
     };
+    let scene = refused_scene.unwrap_or(dir);
     let standard = scene.join(format!("still_{view}.png"));
     let legible = scene.join(format!("still_{view}_legible.png"));
     let path = if crate::round::regular(&standard, false)? {
@@ -299,7 +314,12 @@ fn drape(
         }
         (None, Some(map)) => {
             result["refused_pose"] = map["refused_pose"].clone();
-            Ok((result, 0, format!("Refused pose · {text}")))
+            let label = if start {
+                "Refused start"
+            } else {
+                "Refused pose"
+            };
+            Ok((result, 0, format!("{label} · {text}")))
         }
         (None, None) => Err(bad_input("no completed or refused drape to inspect")),
     }

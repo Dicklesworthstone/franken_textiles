@@ -635,6 +635,41 @@ mod tests {
             "{text}"
         );
         assert!(pick(&refused_run, "side", "48,36", &[]).is_err());
+        // A refused start: the start it could not admit under refused/start/, beside refused/wrap/.
+        let start_run = rd.join("start-run");
+        let start = start_run.join("refused/start");
+        std::fs::create_dir_all(&start).unwrap();
+        std::fs::create_dir_all(start_run.join("refused/wrap")).unwrap();
+        for name in ["body.obj", "garment.obj", "still_front.png"] {
+            std::fs::copy(drape.join(name), start.join(name)).unwrap();
+        }
+        let start_pose = json!({"phase":"placement","accepted_steps":0,"width":96,"height":72});
+        let start_map = |pose: &Value| {
+            super::super::write_json(
+                &start.join("mesh_map.json"),
+                &json!({"vertices":4,"inst_range":{"panel.L":[0,4]},"edges":edges,"refused_pose":pose}),
+            )
+            .unwrap();
+        };
+        start_map(&json!({"phase":"drape","accepted_steps":3,"width":96,"height":72}));
+        assert!(
+            pick(&start_run, "front", "48,58", &[])
+                .unwrap_err()
+                .message
+                .contains("does not identify a refused pose")
+        );
+        start_map(&start_pose);
+        let (hit, _, text) = pick(&start_run, "front", "48,58", &[]).unwrap();
+        assert_eq!(hit["refused_pose"], start_pose);
+        assert_eq!(hit["hit"]["nearest_edge"]["source_edge"], "hem");
+        assert_eq!(
+            hit["image"],
+            start.join("still_front.png").display().to_string()
+        );
+        assert!(
+            text.starts_with("Refused start · front on panel.L"),
+            "{text}"
+        );
         // Neither layout, and --pattern on a saved round (which carries its own), are refused.
         let empty = rd.join("empty");
         std::fs::create_dir(&empty).unwrap();
