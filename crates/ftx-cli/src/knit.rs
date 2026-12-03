@@ -22,7 +22,6 @@ use ftx_body::knit_shell::{
     validate_ease_profile,
 };
 use ftx_body::{BodyFrames, clothing_skin_with_hands, skin_mesh};
-use ftx_core::det;
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::{EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
@@ -36,8 +35,8 @@ use ftx_drape::dye::{
     stretch_and_pore_from_drape_receipt,
 };
 use ftx_drape::knit::{
-    KnitDrapeOptions, KnitSurfaceTopology, PoinclouxParams, audit_solver_knit_patch,
-    drape_knit_doc, mesh_knit_doc, poincloux_uniaxial_curve,
+    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
+    poincloux_uniaxial_curve,
 };
 use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
 use ftx_export::knit::{
@@ -1609,30 +1608,8 @@ fn cmd_knit_surface(args: &Args) -> Result<(Value, i32, String), Refusal> {
     )?)
     .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
     let surface = mesh_knit_doc(&doc, max_vertices)?;
-    let area_m2: f64 = surface
-        .tri_rest_m
-        .iter()
-        .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
-        .sum();
-    let is_tube = surface.topology == KnitSurfaceTopology::Tube;
-    let center_wale = 0.5 * (f64::from(surface.wale_range[0]) + f64::from(surface.wale_range[1]));
-    let shaped_tube = is_tube
-        && surface.vertices.first().is_some_and(|first| {
-            surface.vertices.iter().any(|v| {
-                v.course_stitches != first.course_stitches
-                    || (v.course_position == 0 && v.logical_wale != first.logical_wale)
-            })
-        });
-    let orientation = if surface.course_growth_upward {
-        1.0
-    } else {
-        -1.0
-    };
-    let max_distance = surface
-        .vertices
-        .iter()
-        .map(|v| v.course_distance_m)
-        .fold(0.0_f64, f64::max);
+    let area_m2 = surface.intrinsic_area_m2();
+    let positions_m = surface.rest_positions_m();
 
     let mut obj = String::new();
     let _ = writeln!(obj, "# FrankenTextiles source-bound 3D stitch-centre mesh");
@@ -1643,27 +1620,7 @@ fn cmd_knit_surface(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "# units: metres (z up, wearer facing -y); rest-gauge geometry only, no draping or fit claimed"
     );
     let _ = writeln!(obj, "# boundary_loops: {}", surface.boundary_loops.len());
-    for v in &surface.vertices {
-        let [x, y, z] = if is_tube {
-            let count = v.course_stitches as f64;
-            let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
-            let p = if shaped_tube {
-                v.course_position as f64 + 0.5
-            } else {
-                v.course_position as f64
-            };
-            let theta = orientation * std::f64::consts::TAU * p / count;
-            let (s, c) = det::sin_cos(theta);
-            let z = if surface.course_growth_upward {
-                v.course_distance_m
-            } else {
-                max_distance - v.course_distance_m
-            };
-            [radius * s, -radius * c, z]
-        } else {
-            let x = (f64::from(v.logical_wale) - center_wale) * surface.wale_pitch_m;
-            [x, 0.0, v.course_distance_m]
-        };
+    for [x, y, z] in &positions_m {
         let _ = writeln!(obj, "v {x:.6} {y:.6} {z:.6}");
     }
     for tri in &surface.triangles {
@@ -7783,5 +7740,50 @@ mod tests {
         let budget_err = cmd_knit(&small_args).unwrap_err();
         assert_eq!(budget_err.code, RefusalCode::BudgetExceeded);
         assert!(!small_out.exists());
+
+        // Also verify a tubular garment (--style tube) produces 2 open boundary loops and 3D OBJ depth.
+        let tube_draft_dir = root.join("draft_tube");
+        let tube_draft_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "tube",
+                "--age-class",
+                "child",
+                "--machine",
+                "hand-knit",
+                "--out",
+                tube_draft_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        cmd_knit(&tube_draft_args).unwrap();
+        let tube_out_dir = root.join("tube_surface_out");
+        let tube_args = parse(
+            &[
+                "knit",
+                "surface",
+                tube_draft_dir.join("pattern.knit.json").to_str().unwrap(),
+                "--out",
+                tube_out_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (tube_val, tube_code, tube_text) = cmd_knit(&tube_args).unwrap();
+        assert_eq!(tube_code, 0);
+        assert_eq!(tube_val["topology"], "tube");
+        assert_eq!(tube_val["boundary_loop_count"], 2);
+        assert!(tube_text.contains("2 open boundary loops"));
+        let tube_obj = std::fs::read_to_string(tube_out_dir.join("surface.obj")).unwrap();
+        let has_nonzero_y = tube_obj.lines().filter(|l| l.starts_with("v ")).any(|l| {
+            l.split_whitespace()
+                .nth(2)
+                .and_then(|y| y.parse::<f64>().ok())
+                .is_some_and(|y| y.abs() > 1e-3)
+        });
+        assert!(has_nonzero_y, "tube OBJ must have 3D radial depth in y");
     }
 }

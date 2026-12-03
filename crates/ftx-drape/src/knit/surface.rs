@@ -102,6 +102,67 @@ pub struct KnitSurfaceMesh {
     pub course_height_m: f64,
 }
 
+impl KnitSurfaceMesh {
+    /// Deterministic rest-gauge 3D stitch-centre coordinates in metres (z up, wearer facing `-y`).
+    ///
+    /// Panels lie flat in the `y = 0` plane centered horizontally on `wale_range`; tubes wrap
+    /// each course into a regular polygon of chord length `wale_pitch_m` with outward-pointing
+    /// triangle normals. Rest geometry only: no body placement, cloth draping, or fit claim.
+    #[must_use]
+    pub fn rest_positions_m(&self) -> Vec<[f64; 3]> {
+        let is_tube = self.topology == KnitSurfaceTopology::Tube;
+        let center_wale = 0.5 * (f64::from(self.wale_range[0]) + f64::from(self.wale_range[1]));
+        let shaped_tube = is_tube
+            && self.vertices.first().is_some_and(|first| {
+                self.vertices.iter().any(|v| {
+                    v.course_stitches != first.course_stitches
+                        || (v.course_position == 0 && v.logical_wale != first.logical_wale)
+                })
+            });
+        let orientation = if self.course_growth_upward { 1.0 } else { -1.0 };
+        let max_distance = self
+            .vertices
+            .iter()
+            .map(|v| v.course_distance_m)
+            .fold(0.0_f64, f64::max);
+
+        let mut positions = Vec::with_capacity(self.vertices.len());
+        for v in &self.vertices {
+            let z = if self.course_growth_upward {
+                v.course_distance_m
+            } else {
+                max_distance - v.course_distance_m
+            };
+            let pos = if is_tube {
+                let count = v.course_stitches as f64;
+                let radius = self.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
+                let p = if shaped_tube {
+                    v.course_position as f64 + 0.5
+                } else {
+                    v.course_position as f64
+                };
+                let theta = orientation * std::f64::consts::TAU * p / count;
+                let (s, c) = det::sin_cos(theta);
+                [radius * s, -radius * c, z]
+            } else {
+                let x = orientation * (f64::from(v.logical_wale) - center_wale) * self.wale_pitch_m;
+                [x, 0.0, z]
+            };
+            positions.push(pos);
+        }
+        positions
+    }
+
+    /// Total intrinsic rest fabric area in square metres across all continuum triangles.
+    #[must_use]
+    pub fn intrinsic_area_m2(&self) -> f64 {
+        self.tri_rest_m
+            .iter()
+            .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
+            .sum()
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Course {
     vertices: Vec<usize>,

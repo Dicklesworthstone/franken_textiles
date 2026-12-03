@@ -1416,3 +1416,68 @@ fn malformed_divided_hem_and_interior_caston_refuse_without_bridging() {
     target.parents.clear();
     assert_refused(&eyelet, "interior cast-on");
 }
+
+#[test]
+fn knit_surface_rest_positions_and_area_keep_outward_normals_for_panels_and_tubes() {
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+    // Flat panel: every triangle lies in y = 0 with outward normal pointing toward -y.
+    let panel_doc =
+        draft_shaped_panel(&panel_spec(), &gauge(), &MachineProfile::kniterate_7e()).unwrap();
+    let panel = mesh_knit_doc(&panel_doc, 5_000).unwrap();
+    let panel_pos = panel.rest_positions_m();
+    assert_eq!(panel_pos.len(), panel.vertices.len());
+    assert!(panel.intrinsic_area_m2() > 0.0);
+    for tri in &panel.triangles {
+        let p0 = panel_pos[tri[0]];
+        let p1 = panel_pos[tri[1]];
+        let p2 = panel_pos[tri[2]];
+        let n = cross(sub(p1, p0), sub(p2, p0));
+        assert!(n[1] < 0.0, "panel triangle normal must face -y, got {n:?}");
+    }
+
+    // A downward-grown flat panel rotates in-plane and preserves the same -y outward normal.
+    let mut top_down_panel = panel;
+    top_down_panel.course_growth_upward = false;
+    let top_down_pos = top_down_panel.rest_positions_m();
+    for tri in &top_down_panel.triangles {
+        let p0 = top_down_pos[tri[0]];
+        let p1 = top_down_pos[tri[1]];
+        let p2 = top_down_pos[tri[2]];
+        let n = cross(sub(p1, p0), sub(p2, p0));
+        assert!(
+            n[1] < 0.0,
+            "top-down panel triangle normal must still face -y, got {n:?}"
+        );
+    }
+
+    // Shaped top-down torso tube: every triangle normal points radially outward from the z axis.
+    let tube_doc =
+        draft_seamless_raglan_tube(&tube_spec(false), &gauge(), &MachineProfile::kniterate_7e())
+            .unwrap();
+    let tube = mesh_knit_doc(&tube_doc, 10_000).unwrap();
+    assert_eq!(tube.topology, KnitSurfaceTopology::Tube);
+    let tube_pos = tube.rest_positions_m();
+    assert_eq!(tube_pos.len(), tube.vertices.len());
+    assert!(tube.intrinsic_area_m2() > 0.0);
+    for tri in &tube.triangles {
+        let p0 = tube_pos[tri[0]];
+        let p1 = tube_pos[tri[1]];
+        let p2 = tube_pos[tri[2]];
+        let n = cross(sub(p1, p0), sub(p2, p0));
+        let cx = (p0[0] + p1[0] + p2[0]) / 3.0;
+        let cy = (p0[1] + p1[1] + p2[1]) / 3.0;
+        let radial_dot = n[0] * cx + n[1] * cy;
+        assert!(
+            radial_dot > 0.0,
+            "tube triangle normal must face radially outward, got dot={radial_dot} n={n:?}"
+        );
+    }
+}

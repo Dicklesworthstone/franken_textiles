@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
-use ftx_core::{Refusal, RefusalCode, Vec3, det, receipt::sha256_hex};
+use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{
     KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceTopology, audit_solver_knit_patch,
@@ -600,27 +600,9 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
         .first()
         .map(|v| by_id[&v.stitch_id].yarn_id.as_str());
     let course_min = surface.course_range[0];
-    let center_wale = 0.5 * (f64::from(surface.wale_range[0]) + f64::from(surface.wale_range[1]));
-    let is_tube = surface.topology == KnitSurfaceTopology::Tube;
-    let shaped_tube = is_tube
-        && surface.vertices.first().is_some_and(|first| {
-            surface.vertices.iter().any(|v| {
-                v.course_stitches != first.course_stitches
-                    || (v.course_position == 0 && v.logical_wale != first.logical_wale)
-            })
-        });
-    let orientation = if surface.course_growth_upward {
-        1.0
-    } else {
-        -1.0
-    };
-    let max_distance = surface
-        .vertices
-        .iter()
-        .map(|v| v.course_distance_m)
-        .fold(0.0_f64, f64::max);
+    let positions_m = surface.rest_positions_m();
+    let area_m2 = surface.intrinsic_area_m2();
 
-    let mut positions_m = Vec::with_capacity(surface.vertices.len());
     let mut stitch_ids = Vec::with_capacity(surface.vertices.len());
     let mut courses = Vec::with_capacity(surface.vertices.len());
     let mut wales = Vec::with_capacity(surface.vertices.len());
@@ -628,27 +610,6 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
     let mut contrast = Vec::with_capacity(surface.vertices.len());
 
     for v in &surface.vertices {
-        let pos = if is_tube {
-            let count = v.course_stitches as f64;
-            let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
-            let p = if shaped_tube {
-                v.course_position as f64 + 0.5
-            } else {
-                v.course_position as f64
-            };
-            let theta = orientation * std::f64::consts::TAU * p / count;
-            let (s, c) = det::sin_cos(theta);
-            let z = if surface.course_growth_upward {
-                v.course_distance_m
-            } else {
-                max_distance - v.course_distance_m
-            };
-            [radius * s, -radius * c, z]
-        } else {
-            let x = (f64::from(v.logical_wale) - center_wale) * surface.wale_pitch_m;
-            [x, 0.0, v.course_distance_m]
-        };
-        positions_m.push(pos);
         stitch_ids.push(v.stitch_id);
         courses.push(v.course);
         wales.push(v.wale);
@@ -682,11 +643,6 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
         ));
     }
 
-    let area_m2: f64 = surface
-        .tri_rest_m
-        .iter()
-        .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
-        .sum();
     let response = SurfaceResponse {
         schema: "ftx-knit-surface/1",
         pattern_name: doc.name,
