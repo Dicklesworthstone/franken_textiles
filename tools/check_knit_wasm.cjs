@@ -188,7 +188,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   const inspectPayload = {
     pattern_json: inspectSource,
     options: {
-      machines: ['kniterate-7e', 'hand-knit'],
+      machines: ['kniterate-7e', 'hand-knit', 'brother-kh930-ayab'],
       skein_length_m: 100,
       waste_factor_pct: 10,
       actual_gauge: {
@@ -207,11 +207,17 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(inspection.report.pattern_sha256, kniterateSwatch.pattern_sha256);
   assert.equal(inspectPayload.pattern_json, inspectSource);
   assert.equal(kniterateSwatch.pattern_json, inspectSource);
-  assert.equal(inspection.report.machine_compatibility.length, 2);
+  assert.equal(inspection.report.machine_compatibility.length, 3);
   assert.equal(inspection.report.machine_compatibility[0].hardware_compatible, true);
   assert.equal(inspection.report.machine_compatibility[0].estimated_time.software_estimate_only, true);
-  assert.equal(inspection.report.machine_compatibility[1].hardware_compatible, false);
+  assert.equal(inspection.report.machine_compatibility[1].hardware_compatible, true);
   assert.equal(inspection.report.machine_compatibility[1].estimated_time, undefined);
+  assert(
+    inspection.report.machine_compatibility[1].advisories.some((a) => a.includes('hand knitting: knit and wash a swatch')),
+    'hand-knit row must state the stitch/row gauge to swatch to',
+  );
+  assert.equal(inspection.report.machine_compatibility[2].hardware_compatible, false);
+  assert.equal(inspection.report.machine_compatibility[2].estimated_time, undefined);
   assert(Math.abs(inspection.report.gauge_drift.width_delta_pct + 20) < 1e-9);
   assert(Math.abs(inspection.report.gauge_drift.height_delta_pct - 25) < 1e-9);
   assert.equal(inspection.report.yarn_bom.total_weight_g, undefined, 'Unknown yarn tex must not produce a mass estimate');

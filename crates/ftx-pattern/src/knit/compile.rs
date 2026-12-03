@@ -1693,15 +1693,14 @@ pub fn compile_knit_doc(
             }
         }
         for (carrier, next_yarn) in &course_carrier_yarn {
-            if active_carriers.contains(carrier)
-                && let Some(prev_yarn) = active_carrier_yarn.get(carrier).cloned()
+            if let Some(prev_yarn) = active_carrier_yarn.get(carrier).cloned()
                 && prev_yarn != *next_yarn
             {
                 if profile.automated_carriage_control {
                     return Err(Refusal::new(
                         RefusalCode::MachineStateInfeasible,
                         format!(
-                            "course {course_idx}: automated machine '{}' cannot swap yarn on active carrier '{}' from '{}' to '{}' without an explicit yarn-change unit",
+                            "course {course_idx}: automated machine '{}' cannot swap yarn on carrier '{}' from '{}' to '{}' without an explicit yarn-change unit",
                             profile.id,
                             carrier.as_str(),
                             prev_yarn,
@@ -1711,10 +1710,22 @@ pub fn compile_knit_doc(
                     .repair("assign an unused carrier to the second yarn"));
                 }
                 compiler.reset_rack();
-                compiler.ops.push(KnitoutOp::Out {
-                    carriers: vec![carrier.clone()],
-                });
-                active_carriers.remove(carrier);
+                if active_carriers.remove(carrier) {
+                    if hooked_since.remove(carrier).is_some() {
+                        compiler.ops.push(KnitoutOp::ReleaseHook {
+                            carriers: vec![carrier.clone()],
+                        });
+                    }
+                    compiler.ops.push(if profile.has_yarn_inserting_hooks {
+                        KnitoutOp::OutHook {
+                            carriers: vec![carrier.clone()],
+                        }
+                    } else {
+                        KnitoutOp::Out {
+                            carriers: vec![carrier.clone()],
+                        }
+                    });
+                }
                 active_carrier_yarn.remove(carrier);
                 next_carrier_direction.remove(carrier);
                 compiler.ops.push(KnitoutOp::Pause {
@@ -5535,6 +5546,33 @@ mod tests {
             mix_err.message.contains("mixes yarns"),
             "{}",
             mix_err.message
+        );
+
+        // A non-automated profile with yarn-inserting hooks releases the hook before swapping yarn.
+        let mut hooked_manual = kh930.clone();
+        hooked_manual.id = "test-hooked-manual".to_string();
+        hooked_manual.has_yarn_inserting_hooks = true;
+        hooked_manual.requires_calibration_swatch = false;
+        if let Some(st) = doc.stitches.iter_mut().find(|s| s.course == 1 && s.wale == 0) {
+            st.yarn_id = "contrast-yarn".to_string();
+        }
+        for st in &mut doc.stitches {
+            st.cam_stitch_setting.machine_family = hooked_manual.id.clone();
+        }
+        let hooked_ok = compile_knit_doc(&doc, &hooked_manual, None, None, None).unwrap();
+        assert!(
+            hooked_ok
+                .program
+                .ops
+                .iter()
+                .any(|op| matches!(op, KnitoutOp::ReleaseHook { .. }))
+        );
+        assert!(
+            hooked_ok
+                .program
+                .ops
+                .iter()
+                .any(|op| matches!(op, KnitoutOp::OutHook { .. }))
         );
     }
 }

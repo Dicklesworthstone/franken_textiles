@@ -1696,6 +1696,11 @@ fn manual_schedule(
                                 format!("f{n} ({})", brother_needle(n, profile.needle_count))
                             })
                             .collect();
+                        let (cast_on_carrier, cast_on_feeder) = if pass.feeder == "A+B" {
+                            (primary_carrier, "A")
+                        } else {
+                            (pass.carrier_id.as_str(), pass.feeder.as_str())
+                        };
                         add_stop(
                             &mut stops,
                             completed,
@@ -1703,7 +1708,7 @@ fn manual_schedule(
                             None,
                             "manual_edge_cast_on",
                             format!(
-                                "Bring empty widening edge needle(s) {} into B-position and manually e-wrap with Feeder A before knitting pass {}.",
+                                "Bring empty widening edge needle(s) {} into B-position and manually e-wrap with source carrier {cast_on_carrier} (Feeder {cast_on_feeder}) before knitting pass {}.",
                                 edge_needles.join(", "),
                                 pass.pass_index
                             ),
@@ -1741,7 +1746,7 @@ fn manual_schedule(
                         )
                     } else {
                         format!(
-                            "{} on f{}..f{} in {} direction using source carrier {} / yarn {} in feeder A, dial {:.1}. Hold occupied needles {:?}; return the listed working range from hold before knitting, and keep other unused needles out of work.",
+                            "{} on f{}..f{} in {} direction using source carrier {} / yarn {} in feeder {}, dial {:.1}. Hold occupied needles {:?}; return the listed working range from hold before knitting, and keep other unused needles out of work.",
                             if pass.manual_cast_on {
                                 "Manually establish the initial loops"
                             } else {
@@ -1752,6 +1757,7 @@ fn manual_schedule(
                             pass.direction.knitout_symbol(),
                             pass.carrier_id,
                             pass.yarn_id,
+                            pass.feeder,
                             f64::from(pass.cam_setting_tenths) / 10.0,
                             pass.held_needles
                         )
@@ -3859,5 +3865,105 @@ mod tests {
             serde_json::from_slice(&plain_export.files["ayab_session_checklist.json"]).unwrap();
         assert!(!plain_checklist.automated_needle_selection);
         assert!(!plain_checklist.automated_carriage_control);
+    }
+
+    #[test]
+    fn split_shoulder_widening_on_feeder_b_names_feeder_b_in_manual_edge_cast_on() {
+        use crate::knit::export_knit_document;
+        use ftx_pattern::knit::{
+            CarrierId, GaugeSpec, KnitSwatchQualification, OutlinePanelSpec,
+            draft_outline_panel_with_texture,
+        };
+        use ftx_pattern::materials::{Evidence, Source};
+
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mat_sha = "c".repeat(64);
+        let qual = KnitSwatchQualification {
+            id: "test-kh930-feeder-b-widen".to_string(),
+            material_sha256: mat_sha.clone(),
+            machine_sha256: kh930.canonical_sha256().unwrap(),
+            yarn_lot_id: "studio-yarn".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 6.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: Some(0.0),
+            yarn_intake_drift_eps: Some(0.0),
+            yarn_intake_drift_sigma_eta: Some(0.01),
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "test:synthetic-feeder-b-widen".to_string(),
+                accessed_on: "2026-12-03".to_string(),
+                note: "Synthetic software test fixture; no physical swatch or fit claim."
+                    .to_string(),
+            },
+            method: "synthetic software test fixture".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+        let gauge = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: kh930.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        // Y-shaped split top: both left and right upper branches widen outward above y = 32 mm.
+        let y_outline = vec![
+            [-50.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 32.0],
+            [70.0, 80.0],
+            [20.0, 80.0],
+            [20.0, 32.0],
+            [-20.0, 32.0],
+            [-20.0, 80.0],
+            [-70.0, 80.0],
+            [-50.0, 32.0],
+        ];
+        let spec = OutlinePanelSpec {
+            name: "y_split_widen".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            outline_mm: y_outline,
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "studio-yarn".to_string(),
+            carrier_id: CarrierId("A".to_string()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let drafted = draft_outline_panel_with_texture(&spec, &gauge, &kh930, None, None).unwrap();
+        let exported = export_knit_document(
+            &drafted.doc,
+            &kh930,
+            Some(&qual),
+            Some(&mat_sha),
+            None,
+            "2026-12-03T01:00",
+        )
+        .unwrap();
+        let checklist: AyabSessionChecklist =
+            serde_json::from_slice(&exported.files["ayab_session_checklist.json"]).unwrap();
+        let cast_on_steps: Vec<&str> = checklist
+            .operator_steps
+            .iter()
+            .filter(|s| s.action == "manual_edge_cast_on")
+            .map(|s| s.detail.as_str())
+            .collect();
+        assert!(
+            cast_on_steps
+                .iter()
+                .any(|d| d.contains("source carrier B (Feeder B)")),
+            "Feeder B split-shoulder widening must instruct e-wrapping with Feeder B: {cast_on_steps:?}"
+        );
+        assert!(
+            cast_on_steps
+                .iter()
+                .any(|d| d.contains("source carrier A (Feeder A)")),
+            "Feeder A split-shoulder widening must instruct e-wrapping with Feeder A: {cast_on_steps:?}"
+        );
     }
 }

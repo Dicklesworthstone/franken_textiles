@@ -1073,6 +1073,7 @@ pub fn draft_connected_neckline_panel(
         if source_course <= spec.rib_hem_courses
             || !matches!(source.kind, LoopKind::Knit | LoopKind::Purl)
             || source.parents.len() != 1
+            || source.split_to.is_some()
         {
             continue;
         }
