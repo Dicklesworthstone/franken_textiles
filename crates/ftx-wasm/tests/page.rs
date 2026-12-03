@@ -741,9 +741,37 @@ fn the_page_round_takes_the_command_line_export_options() {
         (json!({"unfold": 1}), "true or false"),
         (json!([1]), "must be an object"),
         (json!({"sa": -1}), "seam allowance"),
+        (json!({"mitre_limit": 0}), "mitre_limit"),
         (json!({"projector_width": 0}), "projector"),
+        (json!({"layout_width": -10}), "layout_width"),
     ] {
         let err = ftx_wasm::page::run(&with(bad.clone()).to_string(), TODAY, CREATED).unwrap_err();
         assert!(err.contains(says), "{bad} -> {err}");
     }
+    // Out-of-range export options also refuse up front when validation skips exports (e.g. UNSCALED).
+    let unscaled = json!({
+        "body": {"mode": "chart", "stature_cm": 92},
+        "pattern": {
+            "schema": "fabric-pattern/1",
+            "style": "UNSCALED",
+            "units": "mm",
+            "meta": {"scale_status": "UNSCALED"},
+            "pieces": [{
+                "id": "p1",
+                "name": "P1",
+                "cut": {"qty": 1},
+                "vertices": {"a": [0, 0], "b": [100, 0], "c": [100, 100], "d": [0, 100]},
+                "edges": [
+                    {"id": "e1", "from": "a", "to": "b"},
+                    {"id": "e2", "from": "b", "to": "c"},
+                    {"id": "e3", "from": "c", "to": "d"},
+                    {"id": "e4", "from": "d", "to": "a"}
+                ]
+            }],
+            "seams": []
+        },
+        "export": {"sa": -1}
+    });
+    let err = ftx_wasm::page::run(&unscaled.to_string(), TODAY, CREATED).unwrap_err();
+    assert!(err.contains("seam allowance"), "{err}");
 }

@@ -400,8 +400,8 @@ fn doc(v: &PyJson) -> Vec<u8> {
 
 /// The request's optional `export` object: the command line's export flags (`ftx export --unfold --sa MM ...`)
 /// under the same names with underscores. An absent object or field keeps the command line's default, so a
-/// request without it exports exactly as before; `Ctx::new` refuses values out of range (a negative seam
-/// allowance, a projector width of zero), as it does for the flags.
+/// request without it exports exactly as before; out-of-range values (a negative seam allowance, a nonpositive
+/// mitre limit or width) are refused up front as `Ctx::new` refuses them, even when validation skips exports.
 fn export_options(req: &PyJson, created: String) -> Result<ExportOptions, String> {
     let mut opts = ExportOptions {
         created: Some(created),
@@ -441,6 +441,30 @@ fn export_options(req: &PyJson, created: String) -> Result<ExportOptions, String
                 ));
             }
         }
+    }
+    if let Some(sa) = opts.sa
+        && sa < 0.0
+    {
+        return Err(format!(
+            "seam allowance override must be finite and >= 0 mm, got {sa}"
+        ));
+    }
+    if opts.mitre_limit <= 0.0 {
+        return Err(format!(
+            "mitre_limit must be finite and > 0, got {}",
+            opts.mitre_limit
+        ));
+    }
+    if opts.projector_width <= 0.0 {
+        return Err(format!(
+            "projector_width must be finite and > 0 mm, got {}",
+            opts.projector_width
+        ));
+    }
+    if let Some(w) = opts.layout_width
+        && w <= 0.0
+    {
+        return Err(format!("layout_width must be finite and > 0 mm, got {w}"));
     }
     Ok(opts)
 }

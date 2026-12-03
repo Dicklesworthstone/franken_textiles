@@ -28048,3 +28048,48 @@ test('elastic_hold_steps routes end-to-end across both workers, both workbenches
     }
   }
 });
+
+test('Pattern Workbench export options invalidate stale round downloads while preserving body association', async () => {
+  const p = draftingPage();
+  await p.body();
+  p.e.bodyFitFile.files = [new Blob(['{"status":"ACCEPTED"}'])];
+  await p.e.bodyFitFile.handlers.change();
+  p.e.bodyFitConsent.checked = true;
+  await p.e.bodyFitConsent.handlers.change();
+  await p.e.go.handlers.click();
+  p.result();
+  assert.equal(p.e.results.classList.contains('hidden'), false);
+  assert.ok(p.live.size > 0);
+
+  // Changing seam allowance withdraws stale exports/downloads but keeps explicit body association.
+  p.e.exSa.value = '25';
+  await p.dispatch('exSa', 'input');
+  assert.equal(p.e.results.classList.contains('hidden'), true);
+  assert.equal(p.live.size, 0);
+  assert.equal(p.e.bodyFitConsent.checked, true);
+
+  // Toggling unfold and re-running sends both export options in the round request.
+  p.e.exUnfold.checked = true;
+  await p.dispatch('exUnfold', 'change');
+  await p.e.go.handlers.click();
+  const req = p.last('run').req;
+  assert.deepEqual(req.export, { unfold: true, sa: 25 });
+  p.result();
+  assert.equal(p.e.results.classList.contains('hidden'), false);
+
+  // Every other export option control also withdraws stale round downloads on change.
+  for (const [id, mutate] of [
+    ['exProjector', el => { el.value = '1200'; }],
+    ['exLayout', el => { el.value = '900'; }],
+    ['exKeepBlank', el => { el.checked = true; }],
+    ['exRotate', el => { el.checked = true; }],
+    ['exMirror', el => { el.checked = true; }],
+  ]) {
+    mutate(p.e[id]);
+    await p.dispatch(id, 'change');
+    assert.equal(p.e.results.classList.contains('hidden'), true, `${id} must hide stale results`);
+    assert.equal(p.live.size, 0, `${id} must revoke stale download URLs`);
+    await p.e.go.handlers.click();
+    p.result();
+  }
+});
