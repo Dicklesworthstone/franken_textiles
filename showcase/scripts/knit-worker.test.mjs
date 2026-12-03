@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../public/knitting/worker.js", import.meta.url), "utf8")
   .replace('import init, * as ftx from "/workbench/pkg/ftx_wasm.js";', "");
 const envelope = result => JSON.stringify({ ok: true, result });
-function worker(inspect, outline, exported) {
+function worker(inspect, outline, exported, surface) {
   const messages = [], calls = [];
   const ftx = {
     wasm_interface_stamp: () => "test-stamp",
@@ -14,6 +14,7 @@ function worker(inspect, outline, exported) {
     knit_export_json: request => { calls.push(JSON.parse(request)); return exported ? exported(request) : envelope({ vm_report: { op_count: 8 }, archive_base64: "archive" }); },
   };
   if (inspect) ftx.knit_inspect_json = request => { calls.push(JSON.parse(request)); return inspect(request); };
+  if (surface) ftx.knit_surface_json = request => { calls.push(JSON.parse(request)); return surface(request); };
   const context = { init: async () => {}, ftx, self: {}, postMessage: message => messages.push(message) };
   vm.runInNewContext(source, context);
   const run = async (type, payload) => {
@@ -87,4 +88,26 @@ test("production refusal does not retry another machine or manufacture qualifica
   const legacy = worker();
   await legacy.run("machine", { pattern_json: "source" });
   assert.equal(legacy.calls[0].machine, "hand-knit");
+});
+
+test("surface worker forwards original stitch document bytes and preserves refusals", async () => {
+  const mesh = { schema: "ftx-knit-surface/1", topology: "panel", vertex_count: 4, triangle_count: 2, boundary_loop_count: 1, area_m2: 0.001 };
+  const w = worker(undefined, undefined, undefined, () => envelope(mesh));
+  const payload = { pattern_json: ' {"unchanged": 1.0000000000001} ' };
+  const reply = await w.run("surface", payload);
+  assert.deepEqual(w.calls, [payload]);
+  assert.deepEqual(reply, { type: "result", request: 7, result: mesh });
+
+  const refused = worker(undefined, undefined, undefined, () => JSON.stringify({
+    ok: false, refusal: { code: "UnqualifiedProcess", message: "anchored short rows require their own cells" },
+  }));
+  const err = await refused.run("surface", payload);
+  assert.equal(err.type, "refusal");
+  assert.equal(err.code, "UnqualifiedProcess");
+  assert.match(err.message, /short rows/);
+
+  const legacy = worker();
+  const missing = await legacy.run("surface", payload);
+  assert.equal(missing.type, "refusal");
+  assert.match(missing.message, /3D knit surface/);
 });

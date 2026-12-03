@@ -1,11 +1,13 @@
 //! Local KnitDoc draping on the selected Anny body, with the shared source-bound solver.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
-use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
+use ftx_core::{Refusal, RefusalCode, Vec3, det, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{
-    KnitDrapeOptions, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
-    validate_knit_drape_inputs,
+    KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceTopology, audit_solver_knit_patch,
+    drape_knit_doc, mesh_knit_doc, validate_knit_drape_inputs,
 };
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::stepping::SubdivisionOptions;
@@ -13,7 +15,7 @@ use ftx_drape::study::fitted::{BodyRequest, FittedBody};
 use ftx_drape::{
     AdaptiveBarrierPolicy, BendingModel, DampingOptions, NewtonStrategy, TimeIntegrator,
 };
-use ftx_pattern::knit::KnitDoc;
+use ftx_pattern::knit::{Bed, KnitDoc, LoopKind};
 use ftx_pattern::material_catalog::Selection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -515,6 +517,221 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     Ok(output)
 }
 
+/// Request for source-bound stitch-centre 3D continuum surface extraction without a body model.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KnitSurfaceRequest {
+    /// Original `ftx-knit/1` document JSON.
+    pub pattern_json: String,
+    /// Optional explicit vertex budget; refuses if zero or above `MAX_VERTICES` (never clamps).
+    #[serde(default)]
+    pub max_vertices: Option<usize>,
+}
+
+#[derive(Serialize)]
+struct SurfaceResponse {
+    schema: &'static str,
+    pattern_name: String,
+    pattern_sha256: String,
+    topology: KnitSurfaceTopology,
+    placement: KnitSurfacePlacement,
+    course_growth_upward: bool,
+    course_range: [u32; 2],
+    wale_range: [i32; 2],
+    wale_pitch_m: f64,
+    course_height_m: f64,
+    vertex_count: usize,
+    triangle_count: usize,
+    boundary_loop_count: usize,
+    area_m2: f64,
+    positions_m: Vec<[f64; 3]>,
+    triangles: Vec<[usize; 3]>,
+    boundary_loops: Vec<Vec<usize>>,
+    stitch_ids: Vec<u32>,
+    courses: Vec<u32>,
+    wales: Vec<i32>,
+    kinds: Vec<u8>,
+    contrast: Vec<u8>,
+    scope: &'static str,
+    hardware_execution_authorized: bool,
+    physical_knitting_validated: bool,
+    fit_claimed: bool,
+}
+
+/// Build the source-bound stitch-centre continuum mesh for any admitted `ftx-knit/1` document
+/// using `ftx_drape::knit::mesh_knit_doc`, returning exact rest-state 3D coordinates, manifold
+/// triangles, oriented boundary loops and per-vertex source stitch classification.
+///
+/// # Errors
+/// Budgets, malformed JSON, invalid stitch documents or unsupported stitch topologies.
+pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
+    if request_json.len() > MAX_REQUEST_BYTES {
+        return Err(budget("knit surface request exceeds 32 MiB"));
+    }
+    let request: KnitSurfaceRequest = parse(request_json, "knit surface request")?;
+    if request.pattern_json.len() > MAX_DOCUMENT_BYTES {
+        return Err(budget("knit surface pattern exceeds 16 MiB"));
+    }
+    let limit = match request.max_vertices {
+        Some(0) => return Err(invalid("max_vertices must be positive")),
+        Some(n) if n > MAX_VERTICES => {
+            return Err(budget(format!(
+                "knit surface vertex budget {n} exceeds the browser ceiling of {MAX_VERTICES}"
+            )));
+        }
+        Some(n) => n,
+        None => MAX_VERTICES,
+    };
+    let doc: KnitDoc = parse(&request.pattern_json, "knit pattern")?;
+    let surface = mesh_knit_doc(&doc, limit)?;
+    let by_id: BTreeMap<u32, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
+    let held: BTreeSet<u32> = doc
+        .metadata
+        .get("held_neck_stitch_ids")
+        .map(|raw| {
+            raw.split(',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| s.parse::<u32>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let primary_yarn = surface
+        .vertices
+        .first()
+        .map(|v| by_id[&v.stitch_id].yarn_id.as_str());
+    let course_min = surface.course_range[0];
+    let center_wale = 0.5 * (f64::from(surface.wale_range[0]) + f64::from(surface.wale_range[1]));
+    let is_tube = surface.topology == KnitSurfaceTopology::Tube;
+    let shaped_tube = is_tube
+        && surface.vertices.first().is_some_and(|first| {
+            surface.vertices.iter().any(|v| {
+                v.course_stitches != first.course_stitches
+                    || (v.course_position == 0 && v.logical_wale != first.logical_wale)
+            })
+        });
+    let orientation = if surface.course_growth_upward {
+        1.0
+    } else {
+        -1.0
+    };
+    let max_distance = surface
+        .vertices
+        .iter()
+        .map(|v| v.course_distance_m)
+        .fold(0.0_f64, f64::max);
+
+    let mut positions_m = Vec::with_capacity(surface.vertices.len());
+    let mut stitch_ids = Vec::with_capacity(surface.vertices.len());
+    let mut courses = Vec::with_capacity(surface.vertices.len());
+    let mut wales = Vec::with_capacity(surface.vertices.len());
+    let mut kinds = Vec::with_capacity(surface.vertices.len());
+    let mut contrast = Vec::with_capacity(surface.vertices.len());
+
+    for v in &surface.vertices {
+        let pos = if is_tube {
+            let count = v.course_stitches as f64;
+            let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
+            let p = if shaped_tube {
+                v.course_position as f64 + 0.5
+            } else {
+                v.course_position as f64
+            };
+            let theta = orientation * std::f64::consts::TAU * p / count;
+            let (s, c) = det::sin_cos(theta);
+            let z = if surface.course_growth_upward {
+                v.course_distance_m
+            } else {
+                max_distance - v.course_distance_m
+            };
+            [radius * s, -radius * c, z]
+        } else {
+            let x = (f64::from(v.logical_wale) - center_wale) * surface.wale_pitch_m;
+            [x, 0.0, v.course_distance_m]
+        };
+        positions_m.push(pos);
+        stitch_ids.push(v.stitch_id);
+        courses.push(v.course);
+        wales.push(v.wale);
+        let node = by_id[&v.stitch_id];
+        let kind_code = if held.contains(&node.id) {
+            5
+        } else {
+            match node.kind {
+                LoopKind::BindOff => 6,
+                LoopKind::Decrease => 2,
+                LoopKind::CastOn => {
+                    if node.course == course_min {
+                        3
+                    } else {
+                        4
+                    }
+                }
+                LoopKind::Increase | LoopKind::Split => 4,
+                _ => {
+                    if node.bed == Bed::Back {
+                        1
+                    } else {
+                        0
+                    }
+                }
+            }
+        };
+        kinds.push(kind_code);
+        contrast.push(u8::from(
+            primary_yarn.is_some_and(|primary| node.yarn_id != primary),
+        ));
+    }
+
+    let area_m2: f64 = surface
+        .tri_rest_m
+        .iter()
+        .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
+        .sum();
+    let response = SurfaceResponse {
+        schema: "ftx-knit-surface/1",
+        pattern_name: doc.name,
+        pattern_sha256: surface.pattern_sha256,
+        topology: surface.topology,
+        placement: surface.placement,
+        course_growth_upward: surface.course_growth_upward,
+        course_range: surface.course_range,
+        wale_range: surface.wale_range,
+        wale_pitch_m: surface.wale_pitch_m,
+        course_height_m: surface.course_height_m,
+        vertex_count: surface.vertices.len(),
+        triangle_count: surface.triangles.len(),
+        boundary_loop_count: surface.boundary_loops.len(),
+        area_m2,
+        positions_m,
+        triangles: surface.triangles,
+        boundary_loops: surface.boundary_loops,
+        stitch_ids,
+        courses,
+        wales,
+        kinds,
+        contrast,
+        scope: "Source-bound stitch-centre continuum mesh from ftx-drape::knit::mesh_knit_doc; blocked-gauge rest geometry only, without cloth draping, swatch qualification, or fit claims.",
+        hardware_execution_authorized: false,
+        physical_knitting_validated: false,
+        fit_claimed: false,
+    };
+    let output = serde_json::to_string(&response).map_err(|error| invalid(error.to_string()))?;
+    if output.len() > MAX_RESPONSE_BYTES {
+        return Err(budget("knit surface response exceeds 96 MiB"));
+    }
+    Ok(output)
+}
+
+/// Browser binding for [`knit_surface_json`], preserving structured refusals.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_surface_json)]
+pub fn web_knit_surface_json(request_json: &str) -> String {
+    match knit_surface_json(request_json) {
+        Ok(result) => format!(r#"{{"ok":true,"result":{result}}}"#),
+        Err(refusal) => json!({"ok":false,"refusal":refusal}).to_string(),
+    }
+}
+
 /// Browser binding preserving the full structured refusal and ranked repairs.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_drape_json)]
@@ -755,5 +972,122 @@ mod tests {
                 .code,
             RefusalCode::VerificationMismatch
         );
+    }
+
+    #[test]
+    fn knit_surface_json_builds_panel_and_tube_meshes_and_refuses_bad_budgets() {
+        let profile = ftx_pattern::knit::MachineProfile::kniterate_7e();
+        let gauge = ftx_pattern::knit::GaugeSpec {
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let panel = ftx_pattern::knit::ParametricPanelSpec {
+            name: "wasm_surface_panel".into(),
+            wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
+            hem_width_mm: 32.0,
+            chest_width_mm: 40.0,
+            length_mm: 48.0,
+            armhole_depth_mm: 16.0,
+            armhole_inset_total_mm: 8.0,
+            neck_width_mm: 8.0,
+            neck_depth_mm: 16.0,
+            rib_hem_courses: 2,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".into(),
+            carrier_id: ftx_pattern::knit::CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let doc = ftx_pattern::knit::draft_shaped_panel(&panel, &gauge, &profile).unwrap();
+        let doc_json = serde_json::to_string(&doc).unwrap();
+        let raw = knit_surface_json(&json!({ "pattern_json": doc_json }).to_string()).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["schema"], "ftx-knit-surface/1");
+        assert_eq!(parsed["topology"], "panel");
+        assert_eq!(parsed["vertex_count"], doc.stitches.len());
+        assert_eq!(parsed["boundary_loop_count"], 1);
+        assert_eq!(parsed["pattern_sha256"], doc.canonical_sha256().unwrap());
+        assert!(parsed["area_m2"].as_f64().unwrap() > 0.0);
+        assert_eq!(parsed["positions_m"].as_array().unwrap().len(), doc.stitches.len());
+        assert_eq!(parsed["kinds"].as_array().unwrap().len(), doc.stitches.len());
+        assert_eq!(parsed["contrast"].as_array().unwrap().len(), doc.stitches.len());
+        assert_eq!(parsed["hardware_execution_authorized"], false);
+        assert_eq!(parsed["physical_knitting_validated"], false);
+        assert_eq!(parsed["fit_claimed"], false);
+        // Back-bed rib stitches and held neck loops are classified cleanly.
+        let kinds: Vec<u64> = parsed["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert!(kinds.contains(&1), "expected rib back-bed stitch kind=1");
+        assert!(kinds.contains(&5), "expected held neck stitch kind=5");
+        assert!(kinds.contains(&6), "expected bind-off stitch kind=6");
+
+        // Refuses zero budget, over-ceiling budget, and undersized budget without silent clamping.
+        assert_eq!(
+            knit_surface_json(&json!({ "pattern_json": doc_json, "max_vertices": 0 }).to_string())
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(
+            knit_surface_json(
+                &json!({ "pattern_json": doc_json, "max_vertices": MAX_VERTICES + 1 }).to_string()
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::BudgetExceeded
+        );
+        assert_eq!(
+            knit_surface_json(
+                &json!({ "pattern_json": doc_json, "max_vertices": doc.stitches.len() - 1 })
+                    .to_string()
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::BudgetExceeded
+        );
+
+        // Tubular garment surface exposes two boundary rings and cylindrical 3D coordinates.
+        let tube = ftx_pattern::knit::draft_seamless_raglan_tube(
+            &ftx_pattern::knit::RaglanPulloverSpec {
+                name: "wasm_surface_tube".into(),
+                wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
+                neck_girth_mm: 64.0,
+                chest_girth_mm: 80.0,
+                yoke_depth_mm: 24.0,
+                body_length_below_arm_mm: 24.0,
+                collar_rib_courses: 2,
+                hem_rib_courses: 2,
+                rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".into(),
+                carrier_id: ftx_pattern::knit::CarrierId("1".into()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &gauge,
+            &profile,
+        )
+        .unwrap();
+        let tube_raw = knit_surface_json(
+            &json!({ "pattern_json": serde_json::to_string(&tube).unwrap() }).to_string(),
+        )
+        .unwrap();
+        let tube_parsed: Value = serde_json::from_str(&tube_raw).unwrap();
+        assert_eq!(tube_parsed["topology"], "tube");
+        assert_eq!(tube_parsed["boundary_loop_count"], 2);
+        let max_abs_y = tube_parsed["positions_m"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p[1].as_f64().unwrap().abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_abs_y > 0.005, "tube surface must wrap in 3D");
     }
 }

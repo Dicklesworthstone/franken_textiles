@@ -70,6 +70,10 @@ self.onmessage = async ({ data: msg }) => {
       // Keep inspection optional for an older staged bundle; its absence cannot invalidate a usable outline/export.
       if (typeof ftx.knit_inspect_json !== "function") throw new Error("The staged engine does not include yarn inspection. Update the browser engine to show these estimates.");
       result = envelope(ftx.knit_inspect_json(JSON.stringify(msg.payload)));
+    } else if (msg.type === "surface") {
+      // Stitch-centre 3D continuum mesh from ftx-drape::knit::mesh_knit_doc; optional on older staged bundles.
+      if (typeof ftx.knit_surface_json !== "function") throw new Error("The staged engine does not include 3D knit surface meshing. Update the browser engine to inspect live 3D stitch surfaces.");
+      result = envelope(ftx.knit_surface_json(JSON.stringify(msg.payload)));
     } else {
       throw new Error(`unknown request ${msg.type}`);
     }

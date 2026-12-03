@@ -13,6 +13,7 @@ import { compactPiece, countKinds, dyeView, motifPixels, MOTIFS, parseKnitout, s
 import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, PREVIEW_GAUGE, dyeRequest, pulloverRequest, type DyeSettings, type PulloverSettings } from "./requests";
 import { latest, onEngineState, readArchive, engineFailure, engineState, type EngineState } from "./engine";
 import ShapeStudio, { BoleroKnitted, studio, type ShapeBake, type StudioProgram, type StudioShape } from "./ShapeStudio";
+import { KnitChildDrape3D, KnitPiece3D, type ChildKnitDrapeManifest, type KnitSurfaceData } from "./KnitSurface3D";
 import { SET_IN, knitSetIn, type PieceFit } from "./shapes";
 import "./knit.css";
 
@@ -625,6 +626,7 @@ const CHAPTERS: [string, string][] = [
   ["kn-swatch", "A swatch for every machine"],
   ["kn-pullover", "A whole pullover, seams checked"],
   ["kn-dye", "Dye a yarn into a picture"],
+  ["kn-3d", "In 3D, and draped on the 92 cm child"],
   ["kn-claims", "What is, and is not, claimed"],
 ];
 
@@ -636,21 +638,27 @@ export default function KnittingRoom() {
   const swatches = useJson<SwatchData>("swatches");
   const pullover = useJson<PulloverData>("pullover");
   const dye = useJson<DyeData>("dye");
+  const surfaceBaked = useJson<KnitSurfaceData>("surface");
+  const childDrape = useJson<ChildKnitDrapeManifest>("drape-child");
   const engine = useEngineState();
-  // The studio's shape on show, for chapter 01 (its stitches) and chapter 03 (its program); the baked opening
-  // shape until the reader changes it.
+  // The studio's shape on show, for chapter 01 (its stitches), chapter 03 (its program), and chapter 07 (its 3D
+  // stitch-centre surface); the baked opening shape until the reader changes it.
   const [yarnPiece, setYarnPiece] = useState<{ key: string; name: string; piece: KnitPiece } | null>(null);
+  const [studioShape, setStudioShape] = useState<(StudioShape & { key: string }) | null>(null);
   const [studioProgram, setStudioProgram] = useState<StudioProgram | null>(null);
   const [studioEdited, setStudioEdited] = useState(false);
   const pieceRevision = useRef(0);
   const [replay, setReplay] = useState(0);
   const yarnChapter = useRef<HTMLDivElement>(null);
   const onKnit = useCallback((s: StudioShape) => {
-    setYarnPiece({ key: String(++pieceRevision.current), name: s.name, piece: compactPiece(s.patternJson) });
+    const key = String(++pieceRevision.current);
+    setYarnPiece({ key, name: s.name, piece: compactPiece(s.patternJson) });
+    setStudioShape({ key, name: s.name, patternJson: s.patternJson });
   }, []);
   const invalidateStudio = useCallback(() => {
     setStudioEdited(true);
     setYarnPiece(null);
+    setStudioShape(null);
     setStudioProgram(null);
   }, []);
   const watch = useCallback(() => {
@@ -750,8 +758,27 @@ export default function KnittingRoom() {
           <p className="kn-more"><a href="/experiments/dye-regimes/">Compare the dyeing methods in the dyeing lab →</a></p>
         </section>
 
+        <section className="kn-chapter" aria-labelledby="kn-3d">
+          <div className="kn-chapter-head"><span>07</span><h2 id="kn-3d">In 3D, and draped on the 92 cm child</h2>
+            <p>Every admitted stitch graph builds a stitch-centre continuum mesh directly from its loop parents: change
+              any shape in Chapter 02 and orbit its 3D mesh live here. Below it, the coupled knit solver drapes actual
+              knitted surfaces on the pinned Anny 0.6.1 92 cm public-prior child (precomputed natively because contact
+              draping takes seconds per run; every frame shown is an accepted solver state, with all drape flags
+              reported).</p></div>
+          <div className="kn-3d-stack">
+            <Loaded<[KnitSurfaceData]>
+              data={[surfaceBaked]}
+              show={s => <KnitPiece3D baked={s} live={studioShape} edited={studioEdited} />}
+            />
+            <Loaded<[ChildKnitDrapeManifest]>
+              data={[childDrape]}
+              show={m => <KnitChildDrape3D manifest={m} />}
+            />
+          </div>
+        </section>
+
         <section className="kn-chapter kn-claims" aria-labelledby="kn-claims">
-          <div className="kn-chapter-head"><span>07</span><h2 id="kn-claims">What this does, and what it does not claim</h2></div>
+          <div className="kn-chapter-head"><span>08</span><h2 id="kn-claims">What this does, and what it does not claim</h2></div>
           <div className="kn-claims-grid">
             <div><h3>Checked in software</h3><p>Every program is replayed on a model of the machine and passes the
               seven checks above, and the Kniterate&rsquo;s KCode is read back against it. That is a check of the
@@ -760,8 +787,9 @@ export default function KnittingRoom() {
               washed swatch of your yarn comes first; the panel and pullover above use the preview gauge, not a
               measured one.</p></div>
             <div><h3>No fit claim</h3><p>A drafted stitch count matches a measurement to within a stitch. Whether the
-              sweater fits a child is settled by knitting it and trying it on. The engine does not yet drape a
-              whole pullover on a body.</p></div>
+              sweater fits a child is settled by knitting it and trying it on. Chapter 07 drapes individual knitted
+              panels and seamless tubes on the 92 cm child model using an estimated constitutive fixture; a whole seamed
+              four-piece pullover is not yet draped as one assembly.</p></div>
             <div><h3>Dye colours are a model</h3><p>The predicted colours come from an uncalibrated model of a
               four-ink dye rig, and the engine flags them so. No yarn was dyed for this page.</p></div>
           </div>
