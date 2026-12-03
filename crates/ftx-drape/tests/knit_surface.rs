@@ -1197,15 +1197,17 @@ fn divided_hem_surfaces_keep_crotch_open_and_exact_source_area() {
                     );
                 }
             }
-            // Exact loop-centre area: two lower legs (widths 40 mm and 60 mm up to join_height)
-            // plus upper body (width 150 mm from join_height to 200 mm).
+            // Exact loop-centre area: two lower legs (widths 40 mm and 60 mm up to the joining
+            // course) plus upper body (width 150 mm above the joining course).
             let area: f64 = surface
                 .tri_rest_m
                 .iter()
                 .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
                 .sum();
-            let expected =
-                ((40.0 + 60.0) * join_height + 150.0 * (200.0 - join_height)) * 1e-6;
+            let join_y = f64::from(join) * surface.course_height_m;
+            let top_y = f64::from(surface.course_range[1] - surface.course_range[0])
+                * surface.course_height_m;
+            let expected = (0.040 + 0.060) * join_y + 0.150 * (top_y - join_y);
             assert!((area - expected).abs() < 1e-14, "{area} != {expected}");
             let mut reordered = doc.clone();
             reordered.stitches.reverse();
@@ -1271,6 +1273,19 @@ fn divided_hem_star_and_studio_presets_mesh_as_single_boundary_disks() {
         [25.0, 202.0],
         [0.0, 197.0],
     ]);
+    let scoop_ribbed = mirrored(&[
+        [120.0, 0.0],
+        [120.0, 28.0],
+        [124.0, 145.0],
+        [108.0, 152.0],
+        [98.0, 172.0],
+        [94.0, 195.0],
+        [94.0, 250.0],
+        [45.0, 250.0],
+        [40.0, 220.0],
+        [25.0, 202.0],
+        [0.0, 197.0],
+    ]);
     let crown = mirrored(&[
         [125.0, 0.0],
         [125.0, 145.0],
@@ -1280,7 +1295,8 @@ fn divided_hem_star_and_studio_presets_mesh_as_single_boundary_disks() {
         [0.0, 220.0],
     ]);
     for (name, outline_mm, rib_hem_courses) in [
-        ("scoop-front", scoop_front, 6u32),
+        ("scoop-front", scoop_front, 0u32),
+        ("scoop-ribbed", scoop_ribbed, 6),
         ("heart", heart, 0),
         ("upside-down-heart", upside_down_heart, 0),
         ("five-point-star", star_upright, 0),
