@@ -14,6 +14,7 @@ mod body_draft;
 mod outline;
 mod shape;
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use ftx_body::knit_shell::{
@@ -21,6 +22,7 @@ use ftx_body::knit_shell::{
     validate_ease_profile,
 };
 use ftx_body::{BodyFrames, clothing_skin_with_hands, skin_mesh};
+use ftx_core::det;
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::{EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
@@ -34,8 +36,8 @@ use ftx_drape::dye::{
     stretch_and_pore_from_drape_receipt,
 };
 use ftx_drape::knit::{
-    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
-    poincloux_uniaxial_curve,
+    KnitDrapeOptions, KnitSurfaceTopology, PoinclouxParams, audit_solver_knit_patch,
+    drape_knit_doc, mesh_knit_doc, poincloux_uniaxial_curve,
 };
 use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
 use ftx_export::knit::{
@@ -213,6 +215,7 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
         Some("shape") => cmd_knit_shape(args),
         Some("verify") => cmd_knit_verify(args),
+        Some("surface") => cmd_knit_surface(args),
         Some("inspect") => cmd_knit_inspect(args),
         Some("texture") => cmd_knit_texture(args),
         Some("export") => cmd_knit_export(args),
@@ -220,7 +223,7 @@ pub(super) fn cmd_knit(args: &Args) -> Result<(Value, i32, String), Refusal> {
         Some("poincloux") => cmd_knit_poincloux(args),
         Some("import-rve") => cmd_knit_import_rve(args),
         _ => Err(bad_input(
-            "expected `ftx knit swatch|draft|measured|pullover|outline|shape|verify|inspect|texture|export|shell|poincloux|import-rve`",
+            "expected `ftx knit swatch|draft|measured|pullover|outline|shape|verify|surface|inspect|texture|export|shell|poincloux|import-rve`",
         )),
     }
 }
@@ -1572,6 +1575,151 @@ fn read_optional_knit_json<T: serde::de::DeserializeOwned>(
                 .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))
         })
         .transpose()
+}
+
+fn cmd_knit_surface(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    known_options(args, "knit surface", &["out", "max-vertices"])?;
+    no_extra_positional(
+        args,
+        3,
+        "ftx knit surface PATTERN.knit.json [--out NEW_DIR] [--max-vertices N] [--json]",
+    )?;
+    let out_dir = args.options.get("out").map(PathBuf::from);
+    if let Some(out) = &out_dir {
+        preflight_new_output(out, "knit surface")?;
+    }
+    const DEFAULT_MAX_SURFACE_VERTICES: usize = 50_000;
+    let max_vertices = match args.options.get("max-vertices") {
+        Some(raw) => {
+            let n = raw.parse::<usize>().map_err(|_| {
+                bad_input(format!(
+                    "invalid --max-vertices '{raw}' (expected positive integer)"
+                ))
+            })?;
+            if n == 0 {
+                return Err(bad_input("--max-vertices must be positive"));
+            }
+            n
+        }
+        None => DEFAULT_MAX_SURFACE_VERTICES,
+    };
+    let doc: KnitDoc = serde_json::from_str(&read_utf8(
+        Path::new(&args.positional[2]),
+        "knit pattern document",
+    )?)
+    .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+    let surface = mesh_knit_doc(&doc, max_vertices)?;
+    let area_m2: f64 = surface
+        .tri_rest_m
+        .iter()
+        .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
+        .sum();
+    let is_tube = surface.topology == KnitSurfaceTopology::Tube;
+    let center_wale = 0.5 * (f64::from(surface.wale_range[0]) + f64::from(surface.wale_range[1]));
+    let shaped_tube = is_tube
+        && surface.vertices.first().is_some_and(|first| {
+            surface.vertices.iter().any(|v| {
+                v.course_stitches != first.course_stitches
+                    || (v.course_position == 0 && v.logical_wale != first.logical_wale)
+            })
+        });
+    let orientation = if surface.course_growth_upward {
+        1.0
+    } else {
+        -1.0
+    };
+    let max_distance = surface
+        .vertices
+        .iter()
+        .map(|v| v.course_distance_m)
+        .fold(0.0_f64, f64::max);
+
+    let mut obj = String::new();
+    let _ = writeln!(obj, "# FrankenTextiles source-bound 3D stitch-centre mesh");
+    let _ = writeln!(obj, "# pattern: {}", doc.name.replace(['\r', '\n'], " "));
+    let _ = writeln!(obj, "# pattern_sha256: {}", surface.pattern_sha256);
+    let _ = writeln!(
+        obj,
+        "# units: metres (z up, wearer facing -y); rest-gauge geometry only, no draping or fit claimed"
+    );
+    let _ = writeln!(obj, "# boundary_loops: {}", surface.boundary_loops.len());
+    for v in &surface.vertices {
+        let [x, y, z] = if is_tube {
+            let count = v.course_stitches as f64;
+            let radius = surface.wale_pitch_m / (2.0 * det::sin(std::f64::consts::PI / count));
+            let p = if shaped_tube {
+                v.course_position as f64 + 0.5
+            } else {
+                v.course_position as f64
+            };
+            let theta = orientation * std::f64::consts::TAU * p / count;
+            let (s, c) = det::sin_cos(theta);
+            let z = if surface.course_growth_upward {
+                v.course_distance_m
+            } else {
+                max_distance - v.course_distance_m
+            };
+            [radius * s, -radius * c, z]
+        } else {
+            let x = (f64::from(v.logical_wale) - center_wale) * surface.wale_pitch_m;
+            [x, 0.0, v.course_distance_m]
+        };
+        let _ = writeln!(obj, "v {x:.6} {y:.6} {z:.6}");
+    }
+    for tri in &surface.triangles {
+        let _ = writeln!(obj, "f {} {} {}", tri[0] + 1, tri[1] + 1, tri[2] + 1);
+    }
+
+    let mut result = json!({
+        "schema": "ftx-knit-surface/1",
+        "pattern_name": doc.name,
+        "pattern_sha256": surface.pattern_sha256,
+        "topology": surface.topology,
+        "placement": surface.placement,
+        "course_growth_upward": surface.course_growth_upward,
+        "course_range": surface.course_range,
+        "wale_range": surface.wale_range,
+        "wale_pitch_m": surface.wale_pitch_m,
+        "course_height_m": surface.course_height_m,
+        "vertex_count": surface.vertices.len(),
+        "triangle_count": surface.triangles.len(),
+        "boundary_loop_count": surface.boundary_loops.len(),
+        "area_m2": area_m2,
+        "scope": "Source-bound stitch-centre continuum mesh from ftx-drape::knit::mesh_knit_doc; blocked-gauge rest geometry only, without cloth draping, swatch qualification, or fit claims.",
+        "hardware_execution_authorized": false,
+        "physical_knitting_validated": false,
+        "fit_claimed": false,
+    });
+    let mut summary = format!(
+        "{}: {} stitch vertices, {} triangles, {} open boundary {}, {:.1} cm² intrinsic area ({:.2} x {:.2} mm gauge cell).",
+        doc.name,
+        surface.vertices.len(),
+        surface.triangles.len(),
+        surface.boundary_loops.len(),
+        if surface.boundary_loops.len() == 1 {
+            "loop"
+        } else {
+            "loops"
+        },
+        area_m2 * 1e4,
+        surface.wale_pitch_m * 1000.0,
+        surface.course_height_m * 1000.0,
+    );
+    if let Some(out) = &out_dir {
+        let surface_bytes = serde_json::to_vec_pretty(&surface)
+            .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
+        let obj_bytes = obj.as_bytes();
+        reserve_output(out, "knit surface")?;
+        write_file(out, "knit_surface.json", &surface_bytes)?;
+        write_file(out, "surface.obj", obj_bytes)?;
+        result["out_dir"] = json!(out);
+        result["files"] = json!([
+            {"name": "knit_surface.json", "bytes": surface_bytes.len(), "sha256": sha256_hex(&surface_bytes)},
+            {"name": "surface.obj", "bytes": obj_bytes.len(), "sha256": sha256_hex(obj_bytes)},
+        ]);
+        let _ = write!(summary, " Wrote {}.", out.display());
+    }
+    Ok((result, 0, summary))
 }
 
 fn cmd_knit_inspect(args: &Args) -> Result<(Value, i32, String), Refusal> {
@@ -7547,5 +7695,93 @@ mod tests {
         let sr_err = cmd_knit(&sr_args).unwrap_err();
         assert_eq!(sr_err.code, RefusalCode::InvalidDocument);
         assert!(sr_err.message.contains("--back-neck-short-rows"));
+    }
+
+    #[test]
+    fn knit_surface_cli_writes_mesh_and_obj_and_refuses_budget_or_existing_dir() {
+        let root = fresh_dir("knit-surface-cli");
+        let draft_dir = root.join("draft_panel");
+        let draft_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "child",
+                "--machine",
+                "hand-knit",
+                "--neck-mm",
+                "100",
+                "--neck-depth-mm",
+                "40",
+                "--out",
+                draft_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        cmd_knit(&draft_args).unwrap();
+        let pattern_path = draft_dir.join("pattern.knit.json");
+
+        // Read-only summary without --out works and preserves no-claim boundaries.
+        let ro_args =
+            parse(&["knit", "surface", pattern_path.to_str().unwrap()].map(String::from)).unwrap();
+        let (ro_val, ro_code, ro_text) = cmd_knit(&ro_args).unwrap();
+        assert_eq!(ro_code, 0);
+        assert_eq!(ro_val["schema"], "ftx-knit-surface/1");
+        assert_eq!(ro_val["topology"], "panel");
+        assert_eq!(ro_val["boundary_loop_count"], 1);
+        assert_eq!(ro_val["fit_claimed"], false);
+        assert_eq!(ro_val["hardware_execution_authorized"], false);
+        assert!(ro_val["vertex_count"].as_u64().unwrap() > 100);
+        assert!(ro_val["area_m2"].as_f64().unwrap() > 0.0);
+        assert!(ro_text.contains("open boundary loop"));
+        assert!(ro_val.get("out_dir").is_none());
+
+        // With --out NEW_DIR writes canonical knit_surface.json and Wavefront surface.obj.
+        let out_dir = root.join("surface_out");
+        let out_args = parse(
+            &[
+                "knit",
+                "surface",
+                pattern_path.to_str().unwrap(),
+                "--out",
+                out_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (out_val, out_code, _) = cmd_knit(&out_args).unwrap();
+        assert_eq!(out_code, 0);
+        assert!(out_dir.join("knit_surface.json").is_file());
+        let obj = std::fs::read_to_string(out_dir.join("surface.obj")).unwrap();
+        let v_count = obj.lines().filter(|l| l.starts_with("v ")).count();
+        let f_count = obj.lines().filter(|l| l.starts_with("f ")).count();
+        assert_eq!(v_count as u64, out_val["vertex_count"].as_u64().unwrap());
+        assert_eq!(f_count as u64, out_val["triangle_count"].as_u64().unwrap());
+
+        // Refuses existing output directory without overwriting it.
+        let dup_err = cmd_knit(&out_args).unwrap_err();
+        assert_eq!(dup_err.code, RefusalCode::InvalidDocument);
+
+        // Refuses explicit --max-vertices below vertex count without creating --out.
+        let small_out = root.join("surface_refused");
+        let small_args = parse(
+            &[
+                "knit",
+                "surface",
+                pattern_path.to_str().unwrap(),
+                "--max-vertices",
+                "10",
+                "--out",
+                small_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let budget_err = cmd_knit(&small_args).unwrap_err();
+        assert_eq!(budget_err.code, RefusalCode::BudgetExceeded);
+        assert!(!small_out.exists());
     }
 }
