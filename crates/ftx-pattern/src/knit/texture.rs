@@ -792,7 +792,7 @@ pub fn apply_stitch_texture(
             // end on an even two-color span (leaving the final framing course(s) plain) and report
             // it; explicit odd zones refuse fail-closed in pass scheduling below.
             let mut effective_z_end = z_end;
-            if zone.end_course.is_none() && z_end < last_course {
+            if zone.end_course.is_none() {
                 let sel = i64::from(zone.preserve_selvedge_wales);
                 let two_color_courses: Vec<u32> = by_course_indices
                     .iter()
@@ -846,7 +846,11 @@ pub fn apply_stitch_texture(
                     })
                     .map(|(&c, _)| c)
                     .collect();
-                if two_color_courses.len() >= 3 && two_color_courses.len() % 2 == 1 {
+                if two_color_courses.len() >= 3
+                    && two_color_courses.len() % 2 == 1
+                    && (z_end < last_course
+                        || two_color_courses.last().copied().unwrap_or(last_course) < last_course)
+                {
                     effective_z_end = two_color_courses[two_color_courses.len() - 2];
                     notes.push(format!(
                         "Default stranded zone adjusted end_course from {z_end} to {effective_z_end} ({} two-color courses) so primary carrier '{}' returns to the starting edge of subsequent single-carrier knitting without a cross-bed float.",
