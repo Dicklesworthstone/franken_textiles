@@ -19,6 +19,21 @@ guesses, grain arrows and internal marks. It keeps the source crop and the
 piece-to-image affine transforms; mirrored annotations are not mirrored twice.
 Its header preserves the scale status and labels the image **not for cutting**.
 
+When the overlay shows a ruler, a text block or a watermark traced as a piece, or an outline broken where a
+line was faint, fix the mask instead of the thresholds. Paint the stray marks black and the gaps white in
+`mask.png`, then trace again into a fresh directory:
+
+```sh
+ftx trace sheet.png --mask traced/mask.png --out traced-2 --json
+```
+
+Give the same `--crop` as the first run; a mask of another size is refused. A pixel whose channels average
+128 or more is cloth. `--mask` replaces the step that turns the image into a mask, so `--channel`,
+`--threshold`, `--invert`, `--no-invert`, `--bg` and `--close` are refused with it. The piece options
+(`--min-area-frac`, `--stroke`, `--open`, corner, smoothing, `--erase`, `--no-dashes`) still apply. The draft
+records the mask (`meta.trace.channel` is `"mask"` and `meta.trace.threshold` names the file). An unedited
+mask traces to the same pieces as the run that wrote it.
+
 The label images are deliberately unannotated: source pixels inside each
 stroke-centre polygon are preserved, while the outside is washed toward white.
 Each crop has a 4% margin, clipped to the image, and is enlarged when needed to a

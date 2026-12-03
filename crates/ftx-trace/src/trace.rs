@@ -1552,14 +1552,20 @@ fn validate_trace_options(opts: &TraceOptions) -> Result<(), String> {
     Ok(())
 }
 
-/// `trace_image`: the draft, diagnostics, mask and piece polygons of a pattern sheet. `source` is the
-/// image's resolved path when it came from a file (`meta.source.image`, and the draft's name).
-///
-/// # Errors
-/// An unknown channel or threshold, an empty crop, a degenerate piece, or a traced draft that
-/// fails the structure checks.
-#[allow(clippy::too_many_lines)]
-pub fn trace_image(full: &Bgr, source: Option<&str>, opts: &TraceOptions) -> Result<Trace, String> {
+/// What a trace starts from: the crop of the sheet (erased pixels painted with the background), its
+/// top-left corner in the sheet, the background (BGR) and the erased crop pixels.
+struct Cropped {
+    x0: i64,
+    y0: i64,
+    img: Bgr,
+    bg: [f64; 3],
+    erased: Vec<bool>,
+    any_erased: bool,
+}
+
+/// The crop, background and erase rectangles of `opts` applied to `full`, as [`trace_image`] and
+/// [`trace_edited_mask`] both begin.
+fn crop_and_erase(full: &Bgr, opts: &TraceOptions) -> Result<Cropped, String> {
     validate_trace_options(opts)?;
     if full.w.checked_mul(full.h).and_then(|n| n.checked_mul(3)) != Some(full.data.len()) {
         return Err("the image raster buffer size does not match w * h * 3".into());
@@ -1592,7 +1598,7 @@ pub fn trace_image(full: &Bgr, source: Option<&str>, opts: &TraceOptions) -> Res
         let names: Vec<String> = CHANNELS.iter().map(|c| py::repr_str(c)).collect();
         return Err(format!("channel must be one of ({})", names.join(", ")));
     }
-    let mut bg = match opts.bg_rgb {
+    let bg = match opts.bg_rgb {
         Some(rgb) => [rgb[2], rgb[1], rgb[0]],
         None => estimate_background(&img)?,
     };
@@ -1616,6 +1622,33 @@ pub fn trace_image(full: &Bgr, source: Option<&str>, opts: &TraceOptions) -> Res
     if any_erased {
         paint(&mut img, &erased, bg); // UI overlays / watermarks: paint with the background
     }
+    Ok(Cropped {
+        x0,
+        y0,
+        img,
+        bg,
+        erased,
+        any_erased,
+    })
+}
+
+/// `trace_image`: the draft, diagnostics, mask and piece polygons of a pattern sheet. `source` is the
+/// image's resolved path when it came from a file (`meta.source.image`, and the draft's name).
+///
+/// # Errors
+/// An unknown channel or threshold, an empty crop, a degenerate piece, or a traced draft that
+/// fails the structure checks.
+pub fn trace_image(full: &Bgr, source: Option<&str>, opts: &TraceOptions) -> Result<Trace, String> {
+    let Cropped {
+        x0,
+        y0,
+        mut img,
+        mut bg,
+        erased,
+        any_erased,
+    } = crop_and_erase(full, opts)?;
+    let (wf, hf) = (usize_i64(full.w), usize_i64(full.h));
+    let (w, h) = (img.w, img.h);
     let mut diag = PyJson::dict(vec![("retries", PyJson::List(Vec::new()))]);
     let mut attempt_out = None;
     for attempt in 0..2 {
@@ -1723,6 +1756,78 @@ pub fn trace_mask(mask: Gray, src: &MaskSource<'_>, opts: &TraceOptions) -> Resu
         erased: &erased,
     };
     build_draft(mask, entries, diag, &ctx, opts)
+}
+
+/// Trace a sheet again from an edited mask (a trace's `mask.png` with stray marks painted out or gaps
+/// closed): `full` gives the crop, erase rectangles and background exactly as [`trace_image`] makes them,
+/// then `edited` replaces the channel stage. `edited` must be the crop's size; a pixel whose three channels
+/// average 128 or more is cloth, any other is background. An unedited `mask.png` traces to the same pieces.
+/// The draft records the mask, not a threshold: `meta.trace` has `channel: "mask"`, `close_px: 0` (the mask
+/// is used as painted) and `threshold: {"method": "mask", "mask": mask_name}`.
+///
+/// # Errors
+/// A mask that is not the crop's size, and everything [`trace_image`] refuses outside its channel stage.
+pub fn trace_edited_mask(
+    full: &Bgr,
+    source: Option<&str>,
+    edited: &Bgr,
+    mask_name: &str,
+    opts: &TraceOptions,
+) -> Result<Trace, String> {
+    let crop = crop_and_erase(full, opts)?;
+    let (w, h) = (crop.img.w, crop.img.h);
+    if edited
+        .w
+        .checked_mul(edited.h)
+        .and_then(|n| n.checked_mul(3))
+        != Some(edited.data.len())
+    {
+        return Err("the mask raster buffer size does not match w * h * 3".into());
+    }
+    if (edited.w, edited.h) != (w, h) {
+        return Err(format!(
+            "the mask is {}x{} px but the crop it stands for is {w}x{h} px: edit the mask.png that trace wrote \
+             for this image and crop",
+            edited.w, edited.h
+        ));
+    }
+    let mask = Gray {
+        w,
+        h,
+        data: edited
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[b, g, r]| {
+                let sum = u32::from(b) + u32::from(g) + u32::from(r);
+                if sum >= 3 * 128 { 255 } else { 0 }
+            })
+            .collect(),
+    };
+    let src = MaskSource {
+        source,
+        image_size: (full.w, full.h),
+        origin: (
+            usize::try_from(crop.x0).unwrap_or(0),
+            usize::try_from(crop.y0).unwrap_or(0),
+        ),
+        erased: crop.erased,
+        retries: Vec::new(),
+        threshold: PyJson::dict(vec![
+            ("method", PyJson::str("mask")),
+            ("mask", PyJson::str(mask_name)),
+        ]),
+        bg_rgb: [2, 1, 0].map(|i| crop.bg[i].trunc() as i64),
+    };
+    let mut traced = trace_mask(mask, &src, opts)?;
+    let mut meta = traced.pattern.get("meta").cloned().unwrap_or(PyJson::Null);
+    let mut record = meta.get("trace").cloned().unwrap_or(PyJson::Null);
+    record.set("channel", PyJson::str("mask"));
+    record.set("close_px", int(0));
+    meta.set("trace", record);
+    traced.pattern.set("meta", meta);
+    Ok(traced)
 }
 
 /// The pieces of a mask: its contours, plus (with `dashes`) the ones that exist only once dashed runs are
@@ -2152,5 +2257,66 @@ mod tests {
             bg_rgb: [255, 255, 255],
         };
         assert!(trace_mask(Gray::filled(4, 4, 0), &mask_src, &TraceOptions::default()).is_err());
+    }
+
+    #[test]
+    fn an_edited_mask_retraces_the_sheet_without_what_was_painted_out() {
+        // A white sheet with two solid dark pieces side by side.
+        let (w, h) = (240_usize, 160_usize);
+        let mut data = vec![255_u8; w * h * 3];
+        for (xa, ya, xb, yb) in [(20, 30, 100, 130), (140, 40, 220, 120)] {
+            for y in ya..yb {
+                for x in xa..xb {
+                    data[3 * (y * w + x)..3 * (y * w + x) + 3].copy_from_slice(&[40, 40, 40]);
+                }
+            }
+        }
+        let sheet = Bgr { w, h, data };
+        let opts = TraceOptions::default();
+        let pieces = |t: &Trace| t.pattern.get("pieces").unwrap().to_value();
+        let as_bgr = |m: &Gray| Bgr {
+            w: m.w,
+            h: m.h,
+            data: m.data.iter().flat_map(|&v| [v, v, v]).collect(),
+        };
+        let first = trace_image(&sheet, Some("sheet.png"), &opts).unwrap();
+        assert_eq!(pieces(&first).as_array().unwrap().len(), 2);
+
+        // The unedited mask traces to the same pieces, and the draft says it came from the mask.
+        let again = trace_edited_mask(
+            &sheet,
+            Some("sheet.png"),
+            &as_bgr(&first.mask),
+            "mask.png",
+            &opts,
+        )
+        .unwrap();
+        assert_eq!(pieces(&again), pieces(&first));
+        assert_eq!(again.polys, first.polys);
+        let record = again.pattern.get("meta").unwrap().to_value()["trace"].clone();
+        assert_eq!(record["channel"], "mask");
+        assert_eq!(record["close_px"], 0);
+        assert_eq!(record["threshold"]["method"], "mask");
+        assert_eq!(record["threshold"]["mask"], "mask.png");
+
+        // Painting the right-hand piece out of the mask leaves the left-hand one exactly as it was.
+        let mut edited = as_bgr(&first.mask);
+        for y in 0..h {
+            for x in 120..w {
+                edited.data[3 * (y * w + x)..3 * (y * w + x) + 3].copy_from_slice(&[0, 0, 0]);
+            }
+        }
+        let cut = trace_edited_mask(&sheet, Some("sheet.png"), &edited, "mask.png", &opts).unwrap();
+        assert_eq!(pieces(&cut).as_array().unwrap().len(), 1);
+        assert_eq!(pieces(&cut)[0], pieces(&first)[0]);
+
+        // A mask of another size than the crop is refused.
+        let crop = TraceOptions {
+            crop: Some([10.0, 10.0, 200.0, 140.0]),
+            ..TraceOptions::default()
+        };
+        let err =
+            trace_edited_mask(&sheet, None, &as_bgr(&first.mask), "mask.png", &crop).unwrap_err();
+        assert!(err.contains("240x160") && err.contains("200x140"), "{err}");
     }
 }

@@ -30,4 +30,4 @@ pub use ordered::OValue;
 pub use py_order::{alter_py, annotate_py, fit_scale_py};
 pub use refs::{measure_ref, piece_instance, resolve_side, twin};
 pub use scale::fit_scale;
-pub use trace::{Trace, TraceOptions, trace_image};
+pub use trace::{Trace, TraceOptions, trace_edited_mask, trace_image};

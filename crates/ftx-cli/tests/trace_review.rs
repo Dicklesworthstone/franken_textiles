@@ -316,3 +316,103 @@ fn trace_commands_refuse_extra_positionals_nonfinite_numbers_and_premature_px_ou
         "--px-out must not be written when publish refuses"
     );
 }
+
+#[test]
+fn trace_again_from_an_edited_mask() {
+    let dir = scratch();
+    let first = trace(&dir);
+    assert_eq!(first["result"]["pieces"].as_array().unwrap().len(), 2);
+    // The mask as written traces to the same draft pieces.
+    run(
+        &dir,
+        &[
+            "trace",
+            "sheet.png",
+            "--mask",
+            "trace/mask.png",
+            "--out",
+            "same",
+        ],
+        0,
+    );
+    let (before, same) = (
+        read(dir.join("trace/draft.pattern.json")),
+        read(dir.join("same/draft.pattern.json")),
+    );
+    assert_eq!(same["pieces"], before["pieces"]);
+    assert_eq!(same["meta"]["trace"]["channel"], "mask");
+    assert_eq!(same["meta"]["trace"]["threshold"]["method"], "mask");
+    // Paint the right-hand piece out of the mask: only the left-hand one is traced, unchanged.
+    let mut mask = load_png(&std::fs::read(dir.join("trace/mask.png")).unwrap()).unwrap();
+    for y in 0..mask.h {
+        for x in 90..mask.w {
+            let i = 3 * (y * mask.w + x);
+            mask.data[i..i + 3].copy_from_slice(&[0, 0, 0]);
+        }
+    }
+    let painted = Gray {
+        w: mask.w,
+        h: mask.h,
+        data: mask.data.as_chunks::<3>().0.iter().map(|p| p[0]).collect(),
+    };
+    std::fs::write(dir.join("edited.png"), encode_png_gray(&painted)).unwrap();
+    let edited = run(
+        &dir,
+        &[
+            "trace",
+            "sheet.png",
+            "--mask",
+            "edited.png",
+            "--out",
+            "edited",
+        ],
+        0,
+    );
+    assert_eq!(edited["result"]["pieces"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        read(dir.join("edited/draft.pattern.json"))["pieces"][0],
+        before["pieces"][0]
+    );
+    // A flag that only steers the image-to-mask step is refused, and so is a mask of the wrong size.
+    let r = run(
+        &dir,
+        &[
+            "trace",
+            "sheet.png",
+            "--mask",
+            "edited.png",
+            "--channel",
+            "dark",
+            "--out",
+            "bad",
+        ],
+        3,
+    );
+    assert!(
+        r["refusal"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--channel")
+    );
+    let r = run(
+        &dir,
+        &[
+            "trace",
+            "sheet.png",
+            "--mask",
+            "edited.png",
+            "--crop",
+            "0,0,100,100",
+            "--out",
+            "bad",
+        ],
+        3,
+    );
+    assert!(
+        r["refusal"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("100x100")
+    );
+    assert!(!dir.join("bad").exists());
+}

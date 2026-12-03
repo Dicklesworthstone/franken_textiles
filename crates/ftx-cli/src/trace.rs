@@ -358,13 +358,16 @@ fn number<T: std::str::FromStr>(args: &Args, key: &str) -> Result<Option<T>, Ref
 
 /// `ftx trace IMAGE --out DIR [--crop X,Y,W,H] [--channel C] [--threshold otsu] [--bg R,G,B] [--stroke PX]
 /// [--close PX] [--open PX] [--corner-deg D] [--soft-deg D] [--simplify-frac F] [--smooth SIGMA]
-/// [--min-area-frac F] [--erase X,Y,W,H ...] [--invert | --no-invert] [--no-dashes]`: a pattern sheet (PNG, JPEG or WebP)
-/// traced into an UNSCALED draft, the reference's `vectorize.py trace`. Writes `DIR/draft.pattern.json`
-/// (the reference's text) and `DIR/mask.png`, and reports each piece as the reference does; exits 3 when no
-/// piece was found. Review images use the native stroke renderer, not OpenCV's text pixels.
+/// [--min-area-frac F] [--erase X,Y,W,H ...] [--invert | --no-invert] [--no-dashes] [--mask EDITED.png]`: a
+/// pattern sheet (PNG, JPEG or WebP) traced into an UNSCALED draft, the reference's `vectorize.py trace`.
+/// Writes `DIR/draft.pattern.json` (the reference's text) and `DIR/mask.png`, and reports each piece as the
+/// reference does; exits 3 when no piece was found. Review images use the native stroke renderer, not
+/// OpenCV's text pixels. `--mask` traces again from an earlier run's `mask.png` after it was edited (stray
+/// marks painted black, gaps in an outline painted white), with the same image and `--crop`; it replaces the
+/// channel stage, so the flags that only steer that stage are refused with it.
 pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     use ftx_trace::raster::image::{encode_png_gray, load_image};
-    use ftx_trace::{TraceOptions, trace_image};
+    use ftx_trace::{TraceOptions, trace_edited_mask, trace_image};
     known_options(
         args,
         "trace",
@@ -387,8 +390,22 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "erase",
             "no-dashes",
             "px-out",
+            "mask",
         ],
     )?;
+    let edited_mask = args.options.get("mask");
+    if edited_mask.is_some() {
+        for flag in ["channel", "invert", "no-invert", "threshold", "bg", "close"] {
+            if args.options.contains_key(flag) {
+                return Err(bad_input(format!(
+                    "--{flag} steers how the image becomes a mask; with --mask the edited mask is used as painted"
+                ))
+                .repair(format!(
+                    "drop --{flag}, or trace without --mask to make a new mask from the image"
+                )));
+            }
+        }
+    }
     let image = input(args, "trace", "an image")?;
     let out = Path::new(required(args, "out")?);
     // A previous labels directory could contain extra pieces from another run.
@@ -448,7 +465,18 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let img = load_image(&bytes).map_err(|e| bad_input(format!("{image}: {e}")))?;
     let source = std::fs::canonicalize(image)
         .map_or_else(|_| image.to_string(), |p| p.display().to_string());
-    let traced = trace_image(&img, Some(&source), &opts).map_err(bad_input)?;
+    let traced = match edited_mask {
+        None => trace_image(&img, Some(&source), &opts),
+        Some(path) => {
+            let bytes =
+                crate::read_regular_bounded(Path::new(path), 64 * 1024 * 1024, "edited mask")?;
+            let edited = load_image(&bytes).map_err(|e| bad_input(format!("{path}: {e}")))?;
+            let name = std::fs::canonicalize(path)
+                .map_or_else(|_| path.clone(), |p| p.display().to_string());
+            trace_edited_mask(&img, Some(&source), &edited, &name, &opts)
+        }
+    }
+    .map_err(bad_input)?;
     let draft = out.join("draft.pattern.json");
     let mask = out.join("mask.png");
     let data = traced.pattern.to_value();
