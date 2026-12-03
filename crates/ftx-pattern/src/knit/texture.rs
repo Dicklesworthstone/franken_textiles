@@ -786,28 +786,71 @@ pub fn apply_stitch_texture(
             // On flat panels, each two-color course advances the carriage by 2 passes (even) but
             // each individual carrier by 1 pass (odd). Returning to single-carrier knitting after
             // an odd number of two-color courses leaves the primary carrier on the opposite edge
-            // and drags a full-width yarn float across the bed. When the caller left end_course
-            // defaulted, end on an even two-color span (leaving 1 plain framing course) and report
+            // and drags a full-width yarn float across the bed. Count only courses that actually
+            // produce both primary and secondary stitches (a narrow tapered cap course or all-main
+            // motif row only runs one carrier pass). When the caller left end_course defaulted,
+            // end on an even two-color span (leaving the final framing course(s) plain) and report
             // it; explicit odd zones refuse fail-closed in pass scheduling below.
             let mut effective_z_end = z_end;
             if zone.end_course.is_none() && z_end < last_course {
-                let eligible_courses: Vec<u32> = by_course_indices
+                let sel = i64::from(zone.preserve_selvedge_wales);
+                let two_color_courses: Vec<u32> = by_course_indices
                     .iter()
                     .filter(|&(&c, idxs)| {
-                        c >= z_start
-                            && c <= z_end
-                            && !idxs.iter().all(|&i| {
+                        if c < z_start
+                            || c > z_end
+                            || idxs.iter().all(|&i| {
                                 matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff)
                             })
-                            && (*tile_courses || ((c - z_start) as usize) < motif_h)
+                        {
+                            return false;
+                        }
+                        let c_rel = (c - z_start) as usize;
+                        let mr = if *tile_courses {
+                            c_rel % motif_h
+                        } else if c_rel < motif_h {
+                            c_rel
+                        } else {
+                            return false;
+                        };
+                        let (c_min_w, c_max_w) = course_wale_bounds(&out.stitches, idxs);
+                        let mut has_primary = false;
+                        let mut has_secondary = false;
+                        for &idx in idxs {
+                            let st = &out.stitches[idx];
+                            let in_win = in_wale_window(st.wale, zone, c_min_w, c_max_w, sel)
+                                && !matches!(st.kind, LoopKind::CastOn | LoopKind::BindOff);
+                            let is_secondary = if in_win {
+                                let w_off = i64::from(st.wale) - i64::from(wale_origin);
+                                let col_idx = if *tile_wales {
+                                    Some(w_off.rem_euclid(motif_w as i64) as usize)
+                                } else if w_off >= 0 && (w_off as usize) < motif_w {
+                                    Some(w_off as usize)
+                                } else {
+                                    None
+                                };
+                                col_idx.is_some_and(|mc| motif[mr][mc])
+                            } else {
+                                false
+                            };
+                            if is_secondary {
+                                has_secondary = true;
+                            } else {
+                                has_primary = true;
+                            }
+                            if has_primary && has_secondary {
+                                return true;
+                            }
+                        }
+                        false
                     })
                     .map(|(&c, _)| c)
                     .collect();
-                if eligible_courses.len() >= 3 && eligible_courses.len() % 2 == 1 {
-                    effective_z_end = eligible_courses[eligible_courses.len() - 2];
+                if two_color_courses.len() >= 3 && two_color_courses.len() % 2 == 1 {
+                    effective_z_end = two_color_courses[two_color_courses.len() - 2];
                     notes.push(format!(
                         "Default stranded zone adjusted end_course from {z_end} to {effective_z_end} ({} two-color courses) so primary carrier '{}' returns to the starting edge of subsequent single-carrier knitting without a cross-bed float.",
-                        eligible_courses.len() - 1,
+                        two_color_courses.len() - 1,
                         primary_carrier.as_str()
                     ));
                 }
@@ -2265,5 +2308,75 @@ mod tests {
             serde_json::from_str::<StitchTexture>(r#"{"kind":"rib2x2"}"#).unwrap(),
             StitchTexture::Rib2x2
         );
+    }
+
+    #[test]
+    fn default_stranded_zone_counts_actual_two_color_courses_on_tapered_sleeve_cap() {
+        use super::super::outline::{OutlinePanelSpec, draft_outline_panel_with_texture};
+        let right = [
+            [52.0, 0.0],
+            [95.0, 169.0],
+            [91.0, 187.0],
+            [72.0, 201.0],
+            [53.0, 221.0],
+            [33.0, 239.0],
+            [15.0, 250.0],
+        ];
+        let mut outline = right.to_vec();
+        for &[x, y] in right.iter().rev() {
+            outline.push([-x, y]);
+        }
+        for (profile, primary, secondary) in [
+            (MachineProfile::kniterate_7e(), "1", "6"),
+            (MachineProfile::brother_kh930_ayab(), "A", "B"),
+        ] {
+            let gauge = GaugeSpec {
+                wales_per_100mm: 22.0,
+                courses_per_100mm: 30.0,
+                needle_pitch_mm: profile.needle_pitch_mm,
+                yarn_tex: Some(200.0),
+                thickness_mm: Some(2.0),
+                relaxed_after_wash: false,
+            };
+            let spec = OutlinePanelSpec {
+                name: "sleeve_with_cap".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: outline.clone(),
+                rib_hem_courses: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: CarrierId(primary.to_string()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            };
+            let fair_isle = StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId(secondary.to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#.......".to_string(), "#.......".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            };
+            // On the narrow top cap course (course 74), none of the 6 interior wales hit column 0
+            // mod 8, so only courses 1..=73 (73 = odd) are two-color. The default zone must count
+            // actual two-color courses and trim to 72 so both carriers return cleanly before
+            // single-carrier courses 73..=75.
+            let drafted =
+                draft_outline_panel_with_texture(&spec, &gauge, &profile, Some(&fair_isle), None)
+                    .unwrap();
+            let report = drafted.texture_report.as_ref().unwrap();
+            assert!(report.modified_stitches > 0);
+            assert!(
+                report
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("adjusted end_course")),
+                "expected even two-color parity adjustment note, got {:?}",
+                report.notes
+            );
+            let hand = MachineProfile::hand_knit();
+            compile_knit_doc(&drafted.doc, &hand, None, None, None).unwrap();
+        }
     }
 }
