@@ -332,6 +332,7 @@ elMap.panelHem.value = "250";
 elMap.panelChest.value = "280";
 elMap.panelLength.value = "310";
 elMap.panelRib.value = "6";
+elMap.panelRibKind.value = "rib_1x1";
 elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
@@ -1142,6 +1143,39 @@ elMap.panelRib.value = prevPanelRib;
 elMap.panelTexture.value = "stockinette";
 elMap.panelTexture.handlers.change();
 assert.equal(elMap.panelColorworkOptions.hidden, true);
+
+// Border Rib Kind forwards non-default rib_kind on Section 2 panels, invalidates stale previews,
+// omits default rib_1x1, and refuses invalid tokens or zero rib hem courses fail-closed.
+assert.equal("rib_kind" in posted.at(-1).payload, false, "default rib_1x1 must be omitted from panel payload");
+elMap.panelRib.value = "6";
+elMap.panelRibKind.value = "rib_2x2";
+elMap.runPanel.handlers.click();
+const rib2x2PanelReq = posted.at(-1);
+assert.equal(rib2x2PanelReq.payload.rib_kind, "rib_2x2");
+workerInstance.onmessage({ data: {
+  type: "result", kind: "panel", request: rib2x2PanelReq.request, result: {
+    stitch_count: 42, pattern_json: '{"stitches":[]}', doc_sha256: "fedcba9876543210",
+    chart_svg: "<svg></svg>", instructions_text: "2x2 rib hem.", svg_checks_passed: true,
+    fit_claimed: false, metadata: { pathway: "measured_fully_fashioned_panel", rib_kind: "rib_2x2" },
+  },
+} });
+assert.match(elMap.panelSummary.textContent, /rib rib_2x2/);
+elMap.panelRibKind.value = "seed";
+elMap.panelRibKind.handlers.change();
+assert.equal(elMap.panelOut.hidden, true, "changing border rib kind must invalidate stale panel output");
+elMap.panelRib.value = "0";
+const beforeZeroRibKind = posted.length;
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeZeroRibKind, "non-default rib_kind with 0 rib courses must refuse before dispatch");
+assert.match(elMap.error.textContent, /Border Rib Kind requires Rib Hem Courses > 0/);
+elMap.panelRib.value = "6";
+elMap.panelRibKind.value = "brioche";
+const beforeBadPanelRibKind = posted.length;
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeBadPanelRibKind, "unknown panel rib_kind must refuse before dispatch");
+assert.match(elMap.error.textContent, /Border Rib Kind must be rib_1x1, rib_2x2, garter, or seed/);
+elMap.panelRibKind.value = "rib_1x1";
+elMap.panelRib.value = prevPanelRib;
 
 // Saved documents and their sealed evidence cross the browser boundary as original text.
 const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615,"name":"écharpe"}\r\n';

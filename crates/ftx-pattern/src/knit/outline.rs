@@ -183,6 +183,11 @@ pub fn draft_outline_panel_with_texture(
     if zone.start_course.is_none() && spec.rib_hem_courses > 0 {
         zone.start_course = Some(spec.rib_hem_courses.saturating_add(1));
     }
+    let hem_join = draft
+        .doc
+        .metadata
+        .get("hem_join_course")
+        .and_then(|s| s.parse::<u32>().ok());
     // Independent upper branches keep their original yarns; a default colourwork zone
     // cannot replace them with one float across the neck or a manually finished gap.
     let mut scope_note = None;
@@ -197,7 +202,9 @@ pub fn draft_outline_panel_with_texture(
             .get("shoulder_start_course")
             .and_then(|s| s.parse::<u32>().ok())
     {
-        let first = zone.start_course.unwrap_or(1);
+        let first = zone
+            .start_course
+            .unwrap_or_else(|| hem_join.map_or(1, |j| j.saturating_add(1)));
         let mut last = split.saturating_sub(1);
         if let StitchTexture::StrandedFairIsle {
             motif_rows,
@@ -242,6 +249,16 @@ pub fn draft_outline_panel_with_texture(
                 }
                 _ => {}
             }
+        }
+        if last < first {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "no unsplit body courses starting at course {first} remain before split shoulders at course {split} for default '{}' colourwork",
+                    texture.name()
+                ),
+            )
+            .repair("deepen the unsplit body between the hem/join and split shoulders, lower rib_hem_courses, or supply an explicit texture_zone"));
         }
         zone.end_course = Some(last);
         scope_note = Some(format!(
@@ -369,7 +386,7 @@ fn stretches_at(pts: &[[f64; 2]], y: f64) -> Vec<[f64; 2]> {
         }
     }
     xs.sort_by(f64::total_cmp);
-    xs.chunks_exact(2).map(|p| [p[0], p[1]]).collect()
+    xs.as_chunks::<2>().0.to_vec()
 }
 
 /// Drafts a flat panel from its outline; see the module documentation.
@@ -1719,5 +1736,96 @@ mod tests {
         assert_eq!(cast_on_at_course_start(&prof, gauge(&prof).blocked_wale_pitch_mm()), 3);
         let coarse = MachineProfile { child_float_cap_mm: 4.0, ..prof.clone() };
         assert_eq!(cast_on_at_course_start(&coarse, 4.5), 1, "a float cap under one stitch still allows one cast-on: no float");
+    }
+
+    #[test]
+    fn split_shoulder_colourwork_trims_to_even_courses_and_refuses_zero_unsplit_room() {
+        let prof = MachineProfile::kniterate_7e();
+        let g = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: prof.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        // Split starts at y=20 mm -> course 6 (5 unsplit courses 1..=5).
+        let shallow_neck = vec![
+            [-50.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 80.0],
+            [15.0, 80.0],
+            [15.0, 20.0],
+            [-15.0, 20.0],
+            [-15.0, 80.0],
+            [-50.0, 80.0],
+        ];
+        let fi = StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("6".to_string()),
+            secondary_yarn_id: "merino-contrast".to_string(),
+            motif_rows: vec!["#.".to_string(), ".#".to_string()],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: true,
+        };
+        // 1 unsplit course (course 5) cannot complete a 2-course Fair Isle return pass.
+        let err = draft_outline_panel_with_texture(
+            &spec(shallow_neck.clone(), 4),
+            &g,
+            &prof,
+            Some(&fi),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("no unsplit body courses"), "{err}");
+
+        // Explicit start_course at the neckline split (course 6) with omitted end_course refuses cleanly.
+        let stripes = StitchTexture::HorizontalStripes {
+            secondary_carrier: CarrierId("6".to_string()),
+            secondary_yarn_id: "merino-contrast".to_string(),
+            primary_courses: 2,
+            secondary_courses: 2,
+        };
+        let split_start_zone = TextureZone {
+            start_course: Some(6),
+            ..TextureZone::default()
+        };
+        let err_stripes = draft_outline_panel_with_texture(
+            &spec(shallow_neck.clone(), 4),
+            &g,
+            &prof,
+            Some(&stripes),
+            Some(&split_start_zone),
+        )
+        .unwrap_err();
+        assert_eq!(err_stripes.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            err_stripes.message.contains("no unsplit body courses"),
+            "{err_stripes}"
+        );
+
+        // 3 unsplit courses (3..=5) trims Fair Isle to even courses 3..=4 and reports it truthfully.
+        let ok = draft_outline_panel_with_texture(&spec(shallow_neck, 2), &g, &prof, Some(&fi), None)
+            .unwrap();
+        let report = ok.texture_report.as_ref().unwrap();
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("courses 3..=4")),
+            "expected trimmed Fair Isle scope note courses 3..=4, got {:?}",
+            report.notes
+        );
+        let last_contrast = ok
+            .doc
+            .stitches
+            .iter()
+            .filter(|st| st.yarn_id == "merino-contrast")
+            .map(|st| st.course)
+            .max()
+            .unwrap();
+        assert_eq!(last_contrast, 4);
     }
 }

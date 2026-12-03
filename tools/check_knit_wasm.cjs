@@ -1731,6 +1731,212 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   const trousersDoc = JSON.parse(trousersZip.get('pattern.knit.json').toString('utf8'));
   assert.equal(trousersDoc.metadata.rib_kind, 'garter');
 
+  // 29. Section 2 panel rib_kind + open-neck Fair Isle, Section 3 Brother KH-930 Fair Isle pullover,
+  //     and Section 7 inspection of unbranched vs divided-hem outline panels.
+  const openNeckRib2x2FairIsle = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'hand-knit',
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+      rib_kind: 'rib_2x2',
+      texture: {
+        kind: 'stranded_fair_isle',
+        secondary_carrier: '3',
+        secondary_yarn_id: 'merino-contrast',
+        motif_rows: ['#.#.', '.#.#'],
+        tile_wales: true,
+        tile_courses: true,
+        trap_long_floats: true,
+      },
+      panel: {
+        name: 'wasm_open_neck_rib2x2_fi',
+        wearer_age_class: 'child3_to14',
+        hem_width_mm: 160.0,
+        chest_width_mm: 160.0,
+        length_mm: 120.0,
+        armhole_depth_mm: 0.0,
+        armhole_inset_total_mm: 0.0,
+        neck_width_mm: 40.0,
+        neck_depth_mm: 24.0,
+        rib_hem_courses: 4,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(openNeckRib2x2FairIsle.metadata.rib_kind, 'rib_2x2');
+  assert.equal(openNeckRib2x2FairIsle.metadata.stitch_texture, 'stranded_fair_isle');
+  await sendOk({
+    type: 'export',
+    payload: {
+      machine: 'hand-knit',
+      pattern_json: openNeckRib2x2FairIsle.pattern_json,
+    },
+  });
+
+  const brotherPulloverQual = {
+    ...kh930QualObj,
+    id: 'wasm-kh930-pullover-qual',
+    yarn_lot_id: 'merino-180tex',
+    wales_per_100mm: 100.0 / 4.5,
+    courses_per_100mm: 100.0 / 3.6,
+    thickness_mm: 2.0,
+    cam_stitch_setting: 6.0,
+  };
+  const brotherPullover = await sendOk({
+    type: 'pullover',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      qualification_json: JSON.stringify(brotherPulloverQual),
+      material_sha256: kh930MatSha,
+      spec: {
+        name: 'wasm_brother_ayab_fi_pullover',
+        wearer_age_class: 'child3_to14',
+        chest_girth_mm: 216,
+        hem_girth_mm: 216,
+        body_length_mm: 108,
+        armhole_depth_mm: 36,
+        sleeve_length_mm: 57.6,
+        cuff_girth_mm: 72,
+        neck_width_mm: 36,
+        front_neck_depth_mm: 0,
+        back_neck_depth_mm: 0,
+        body_rib_courses: 0,
+        cuff_rib_courses: 0,
+        body_texture: {
+          kind: 'stranded_fair_isle',
+          secondary_carrier: 'B',
+          secondary_yarn_id: 'merino-contrast',
+          motif_rows: ['#.#.', '.#.#'],
+          tile_wales: true,
+          tile_courses: true,
+          trap_long_floats: true,
+        },
+        cam_setting: 6.0,
+        yarn_id: 'merino-180tex',
+        carrier_id: 'A',
+        max_seam_length_mismatch_mm: 8.0,
+        has_hood_or_neck_drawstring: false,
+      },
+      gauge: {
+        wales_per_100mm: 100.0 / 4.5,
+        courses_per_100mm: 100.0 / 3.6,
+        needle_pitch_mm: 4.5,
+        yarn_tex: 180.0,
+        thickness_mm: 2.0,
+        relaxed_after_wash: true,
+      },
+    },
+  });
+  const brotherZip = unpackZip(brotherPullover.archive_base64, 'brother-fi-pullover', brotherPullover.files);
+  for (const role of ['front', 'back', 'left_sleeve', 'right_sleeve']) {
+    const pieceEntry = [...brotherZip.keys()].find((k) => k.endsWith(`${role}/pattern.knit.json`));
+    assert(pieceEntry, `Brother pullover ZIP must contain ${role}/pattern.knit.json`);
+    const pieceDoc = JSON.parse(brotherZip.get(pieceEntry).toString('utf8'));
+    assert.equal(pieceDoc.metadata.bind_off_mode, 'manual_flatbed_bind_off');
+    assert.equal(pieceDoc.metadata.stitch_texture, 'stranded_fair_isle');
+  }
+  assert(
+    [...brotherZip.keys()].some((k) => k.endsWith('.png')),
+    'Brother Fair Isle pullover ZIP must emit 1-bit AYAB needle-selection PNGs'
+  );
+
+  // Inspect unbranched outline (supported dimensions + gauge drift) vs divided-hem outline (unsupported).
+  const flatOutline = await sendOk({
+    type: 'outline',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 25.4 / 7.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: true,
+      },
+      panel: {
+        name: 'wasm_flat_outline',
+        wearer_age_class: 'child3_to14',
+        outline_mm: [[-40, 0], [40, 0], [50, 60], [-50, 60]],
+        rib_hem_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+      },
+    },
+  });
+  const flatInspect = await sendOk({
+    type: 'inspect',
+    payload: {
+      pattern_json: flatOutline.pattern_json,
+      options: {
+        machines: ['kniterate-7e'],
+        actual_gauge: {
+          wales_per_100mm: 18.0,
+          courses_per_100mm: 24.0,
+          needle_pitch_mm: 25.4 / 7.0,
+          yarn_tex: 200.0,
+          relaxed_after_wash: true,
+        },
+      },
+    },
+  });
+  assert.equal(flatInspect.report.dimensions.finished_dimensions_supported, true);
+  assert.equal(flatInspect.report.dimensions.course_count, flatOutline.fidelity.formed_courses);
+  assert(
+    flatInspect.report.gauge_drift && Number.isFinite(flatInspect.report.gauge_drift.width_delta_mm),
+    'unbranched outline inspection must report numeric gauge drift'
+  );
+
+  const dividedOutline = await sendOk({
+    type: 'outline',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 25.4 / 7.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: true,
+      },
+      panel: {
+        name: 'wasm_divided_outline',
+        wearer_age_class: 'child3_to14',
+        outline_mm: [[-50, 0], [-15, 0], [-15, 40], [15, 40], [15, 0], [50, 0], [50, 100], [-50, 100]],
+        rib_hem_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+      },
+    },
+  });
+  const dividedInspect = await sendOk({
+    type: 'inspect',
+    payload: {
+      pattern_json: dividedOutline.pattern_json,
+      options: {
+        machines: ['kniterate-7e'],
+        actual_gauge: {
+          wales_per_100mm: 18.0,
+          courses_per_100mm: 24.0,
+          needle_pitch_mm: 25.4 / 7.0,
+          yarn_tex: 200.0,
+          relaxed_after_wash: true,
+        },
+      },
+    },
+  });
+  assert.equal(dividedInspect.report.dimensions.finished_dimensions_supported, false);
+  assert.equal(dividedInspect.report.gauge_drift, undefined);
+
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +
     `wasm=${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MiB raw / ${(wasmGzipBytes / (1024 * 1024)).toFixed(2)} MiB gzip, ` +

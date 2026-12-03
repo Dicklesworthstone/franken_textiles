@@ -523,6 +523,7 @@ pub fn inspect_knit_doc(
     let mut formed_course_stitches = BTreeMap::new();
 
     let mut is_tubular = false;
+    let mut has_noncontiguous_formed_course = false;
     let mut min_course_stitches = usize::MAX;
     let mut max_course_stitches = 0usize;
     let mut min_half_width_sts = usize::MAX;
@@ -556,6 +557,12 @@ pub fn inspect_knit_doc(
                 .filter(|node| node.kind != LoopKind::BindOff)
                 .map(|node| (node.bed, node.wale))
                 .collect();
+            let formed_wales: BTreeSet<i32> = occupied.iter().map(|&(_, wale)| wale).collect();
+            if let (Some(&first_w), Some(&last_w)) = (formed_wales.first(), formed_wales.last())
+                && i64::from(last_w) - i64::from(first_w) + 1 != formed_wales.len() as i64
+            {
+                has_noncontiguous_formed_course = true;
+            }
             let formed_count = occupied.len();
             min_course_stitches = min_course_stitches.min(formed_count);
             max_course_stitches = max_course_stitches.max(formed_count);
@@ -598,6 +605,15 @@ pub fn inspect_knit_doc(
         min_half_width_sts = 0;
     }
     let pathway = doc.metadata.get("pathway").map(String::as_str);
+    let outline_unbranched = pathway == Some("outline_fully_fashioned_panel")
+        && !has_noncontiguous_formed_course
+        && !doc.metadata.contains_key("hem_join_course")
+        && !doc.metadata.contains_key("shoulder_start_course")
+        && !doc.metadata.contains_key("upper_branch_carriers")
+        && !doc.metadata.contains_key("left_branch_bind_off_course")
+        && !doc.metadata.contains_key("right_branch_bind_off_course")
+        && !doc.metadata.contains_key("held_gap_finishing")
+        && !doc.metadata.contains_key("held_neck_stitch_ids");
     let known_surface = matches!(
         pathway,
         Some(
@@ -606,11 +622,12 @@ pub fn inspect_knit_doc(
                 | "body_sized_tubular_beanie"
                 | "autoknit_annular_intrinsic_harmonic"
         )
-    ) || doc
-        .metadata
-        .get("calibration_swatch_only")
-        .map(String::as_str)
-        == Some("true");
+    ) || outline_unbranched
+        || doc
+            .metadata
+            .get("calibration_swatch_only")
+            .map(String::as_str)
+            == Some("true");
     let finished_dimensions_supported =
         course_count > 0 && known_surface && doc.short_row_turns.is_empty();
     let dimension_note = if finished_dimensions_supported {
@@ -1176,13 +1193,19 @@ fn evaluate_machine_compatibility(
         && !dimensions.is_tubular
         && !uses_back
     {
+        let hem_join = doc
+            .metadata
+            .get("hem_join_course")
+            .and_then(|raw| raw.parse::<u32>().ok());
         let shoulder_start = doc
             .metadata
             .get("shoulder_start_course")
             .and_then(|raw| raw.parse::<u32>().ok());
         let mut course_state: BTreeMap<u32, (BTreeSet<&str>, BTreeSet<i32>)> = BTreeMap::new();
         for stitch in &doc.stitches {
-            if stitch.kind == LoopKind::Slip || shoulder_start.is_some_and(|sh| stitch.course >= sh)
+            if stitch.kind == LoopKind::Slip
+                || hem_join.is_some_and(|join| stitch.course <= join)
+                || shoulder_start.is_some_and(|sh| stitch.course >= sh)
             {
                 continue;
             }
@@ -2010,5 +2033,196 @@ mod tests {
             "split-shoulder open neck must not trigger Fair Isle advisory: {:?}",
             neck_report.machine_compatibility[0].advisories
         );
+    }
+
+    #[test]
+    fn inspection_supports_unbranched_outline_dimensions_and_refuses_branched_outlines() {
+        use super::super::outline::{OutlinePanelSpec, draft_outline_panel};
+
+        // 1. Unbranched trapezoid on kniterate-7e: finished_dimensions_supported = true + gauge_drift.
+        let kniterate = MachineProfile::kniterate_7e();
+        let g = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: kniterate.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let flat_outline = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "outline_trapezoid".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: vec![[-40.0, 0.0], [40.0, 0.0], [50.0, 60.0], [-50.0, 60.0]],
+                rib_hem_courses: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &g,
+            &kniterate,
+        )
+        .unwrap();
+        let actual_gauge = GaugeSpec {
+            wales_per_100mm: 18.0,
+            courses_per_100mm: 24.0,
+            ..g.clone()
+        };
+        let flat_report = inspect_knit_doc(
+            &flat_outline.doc,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id.clone()],
+                actual_gauge: Some(actual_gauge.clone()),
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(flat_report.dimensions.finished_dimensions_supported);
+        assert_eq!(
+            flat_report.dimensions.course_count,
+            flat_outline.fidelity.formed_courses
+        );
+        assert!(
+            (flat_report.dimensions.height_mm
+                - f64::from(flat_outline.fidelity.formed_courses)
+                    * flat_outline.fidelity.course_height_mm)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            (flat_report.dimensions.width_max_mm
+                - f64::from(flat_outline.fidelity.max_wales) * flat_outline.fidelity.wale_pitch_mm)
+                .abs()
+                < 1e-9
+        );
+        assert!(
+            flat_report.gauge_drift.is_some(),
+            "unbranched outline panel must produce gauge drift"
+        );
+
+        // 2. Unbranched outline on manual Brother AYAB: cast-on adds zero height, height matches fidelity.
+        let ayab = MachineProfile::brother_kh930_ayab();
+        let ayab_g = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: ayab.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let ayab_outline = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "outline_ayab_rect".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 48.0], [0.0, 48.0]],
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-180tex".to_string(),
+                carrier_id: CarrierId("A".to_string()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &ayab_g,
+            &ayab,
+        )
+        .unwrap();
+        let ayab_report = inspect_knit_doc(
+            &ayab_outline.doc,
+            &KnitInspectOptions {
+                machines: vec![ayab.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(ayab_report.dimensions.finished_dimensions_supported);
+        assert_eq!(
+            ayab_report.dimensions.course_count,
+            ayab_outline.fidelity.formed_courses
+        );
+        assert!(
+            (ayab_report.dimensions.height_mm
+                - f64::from(ayab_outline.fidelity.formed_courses)
+                    * ayab_outline.fidelity.course_height_mm)
+                .abs()
+                < 1e-9
+        );
+
+        // 3. Split-shoulder / branched outline must stay honestly unsupported (no whole-garment drift).
+        let split_outline = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "outline_u_neck".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: vec![
+                    [-50.0, 0.0],
+                    [50.0, 0.0],
+                    [50.0, 100.0],
+                    [15.0, 100.0],
+                    [15.0, 60.0],
+                    [-15.0, 60.0],
+                    [-15.0, 100.0],
+                    [-50.0, 100.0],
+                ],
+                rib_hem_courses: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &g,
+            &kniterate,
+        )
+        .unwrap();
+        let split_report = inspect_knit_doc(
+            &split_outline.doc,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id.clone()],
+                actual_gauge: Some(actual_gauge.clone()),
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(!split_report.dimensions.finished_dimensions_supported);
+        assert!(split_report.gauge_drift.is_none());
+
+        // 4. Divided-hem outline must also stay honestly unsupported.
+        let divided_outline = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "outline_divided_hem".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: vec![
+                    [-50.0, 0.0],
+                    [-15.0, 0.0],
+                    [-15.0, 40.0],
+                    [15.0, 40.0],
+                    [15.0, 0.0],
+                    [50.0, 0.0],
+                    [50.0, 100.0],
+                    [-50.0, 100.0],
+                ],
+                rib_hem_courses: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".to_string(),
+                carrier_id: CarrierId("1".to_string()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &g,
+            &kniterate,
+        )
+        .unwrap();
+        let divided_report = inspect_knit_doc(
+            &divided_outline.doc,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id],
+                actual_gauge: Some(actual_gauge),
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(!divided_report.dimensions.finished_dimensions_supported);
+        assert!(divided_report.gauge_drift.is_none());
     }
 }

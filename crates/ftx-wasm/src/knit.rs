@@ -523,10 +523,31 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
         {
             let z0 = zone.start_course.unwrap_or(1);
             let mut z1 = sh_start.saturating_sub(1);
-            if z1 > z0 {
+            if let StitchTexture::StrandedFairIsle {
+                motif_rows,
+                tile_courses: false,
+                ..
+            } = &texture
+                && !motif_rows.is_empty()
+            {
+                let count = u32::try_from(motif_rows.len()).map_err(|_| {
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course count exceeds u32",
+                    )
+                })?;
+                let finite_end = z0.checked_add(count - 1).ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course range exceeds u32",
+                    )
+                })?;
+                z1 = z1.min(finite_end);
+            }
+            if z1 >= z0 {
                 match &texture {
                     StitchTexture::StrandedFairIsle { .. } if (z1 - z0 + 1) % 2 == 1 => {
-                        z1 -= 1;
+                        z1 = z1.saturating_sub(1);
                     }
                     StitchTexture::HorizontalStripes {
                         primary_courses,
@@ -540,11 +561,21 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
                         let period = primary_courses.saturating_add(*secondary_courses);
                         let phase = (z1 - z0) % period;
                         if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
-                            z1 -= 1;
+                            z1 = z1.saturating_sub(1);
                         }
                     }
                     _ => {}
                 }
+            }
+            if z1 < z0 {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "no unsplit body courses starting at course {z0} remain before split shoulders at course {sh_start} for default '{}' colourwork",
+                        texture.name()
+                    ),
+                )
+                .repair("lower rib_hem_courses or neck_depth_mm, or supply an explicit texture_zone"));
             }
             zone.end_course = Some(z1);
         }

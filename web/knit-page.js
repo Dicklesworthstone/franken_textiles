@@ -746,11 +746,14 @@ function renderPanel(res, panelContext) {
     floatParts.push(`${textureReport.float_warnings.length} float warning(s)`);
   }
   const floatDetail = floatParts.length ? `, ${floatParts.join(", ")}` : "";
+  const ribKindSummary = res.metadata?.rib_kind
+    ? ` · rib ${res.metadata.rib_kind}`
+    : "";
   const texture = textureReport?.texture_name
     ? ` · texture ${textureReport.texture_name} (${textureReport.modified_stitches} stitches modified${floatDetail})`
     : "";
   document.getElementById("panelSummary").textContent =
-    `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${texture}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
+    `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${ribKindSummary}${texture}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
   document.getElementById("panelPre").textContent =
     JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
   if (res.pattern_json.trim()) {
@@ -1712,6 +1715,7 @@ runPanelBtn.addEventListener("click", async () => {
   let chest;
   let length;
   let rib;
+  let panelRibKind;
   let neckWidth;
   let neckDepth;
   let shoulderPairs;
@@ -1723,6 +1727,13 @@ runPanelBtn.addEventListener("click", async () => {
       throw new Error("Panel widths and length must be positive numbers.");
     }
     rib = parseIntRange("panelRib", "Rib Hem Courses", 0, 200);
+    panelRibKind = document.getElementById("panelRibKind").value || "rib_1x1";
+    if (!["rib_1x1", "rib_2x2", "garter", "seed"].includes(panelRibKind)) {
+      throw new Error("Border Rib Kind must be rib_1x1, rib_2x2, garter, or seed.");
+    }
+    if (rib === 0 && panelRibKind !== "rib_1x1") {
+      throw new Error("Border Rib Kind requires Rib Hem Courses > 0 (or reset Border Rib Kind to 1x1 Rib).");
+    }
     neckWidth = parseFiniteInput("panelNeckWidth", "Neck Opening Width (mm)");
     neckDepth = parseFiniteInput("panelNeckDepth", "Neck Drop (mm)");
     shoulderPairs = parseIntRange("panelShoulderPairs", "Short-Row Pairs per Shoulder", 0, 30);
@@ -1785,6 +1796,7 @@ runPanelBtn.addEventListener("click", async () => {
       ...source,
       shoulder_short_row_pairs: shoulderPairs,
       ...(connectedIncreases ? { connected_increases: true } : {}),
+      ...(panelRibKind !== "rib_1x1" ? { rib_kind: panelRibKind } : {}),
       ...(texture ? { texture } : {}),
       panel: {
         name: "workbench_panel",
@@ -1981,7 +1993,7 @@ updateTextureUi(panelTextureEls());
 updateTextureUi(pulloverTextureEls());
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
-  "panelRib", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
+  "panelRib", "panelRibKind", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
   "panelTexture", "panelSecondaryCarrier", "panelSecondaryYarn", "panelStripePrimary",
   "panelStripeSecondary", "panelFairIsleMotif", "panelFairIsleTrapFloats",
   "panelQualification", "panelMaterialSha256"]) {
