@@ -228,8 +228,17 @@ $("loadTraceExample").onclick = () => {
   $("traceReferencePdf").hidden = false;
   startWorker();
 };
+// Pressing Trace keeps focus in the box being typed in. Its blur would fire `change` mid-press and withdraw the
+// review, so the page collapsed under the pointer, the press ended off the button and the click was lost. The click
+// reads the typed value itself (the box's change is then ignored, below).
+$("trace").addEventListener("mousedown", (event) => event.preventDefault());
+const sameTraceOptions = () => { try { return imageOptions() === traceOptions; } catch { return false; } };
 for (const input of sourceControls) input.addEventListener("change", () => {
-  // Source or trace-setting changes require a new trace, not an edit of the old sheet.
+  // Source or trace-setting changes require a new trace, not an edit of the old sheet. A typed box reports its
+  // change on blur. Starting a trace disables, and so blurs, the focused box while that trace reads its value; and
+  // after a trace, settings equal to the shown sheet's change nothing. (Source controls are disabled while busy, so
+  // the user cannot change them then.)
+  if (input !== $("image") && input !== $("mask") && (busy || (hasSheet && sameTraceOptions()))) return;
   runExhibitOnReady = applyExhibitEdits = false;
   if (input === $("image")) {
     useExhibitSheet = false;
@@ -237,7 +246,16 @@ for (const input of sourceControls) input.addEventListener("change", () => {
     $("traceReferencePdf").hidden = true;
   }
   $("names").value = "{}"; $("targets").value = "[]"; $("labels").value = "[]";
-  startWorker();
+  // An idle, loaded worker is kept: its next trace frees and replaces the sheet, and Trace stays usable instead of
+  // waiting for the engine to load again after every edited setting.
+  if (!ready || busy) { startWorker(); return; }
+  hasSheet = false;
+  sheetSource = traceOptions = restoredEdits = null; draftLoading = false;
+  pending = null;
+  clearResults();
+  $("error").hidden = true;
+  $("status").textContent = "Ready. Trace the sheet with the current source and settings.";
+  controls();
 });
 for (const id of editFields) $(id).addEventListener("input", () => {
   if(restoredEdits) delete restoredEdits[id];

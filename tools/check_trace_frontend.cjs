@@ -235,11 +235,33 @@ test('cancelling a pending file read prevents transfer or late-result publicatio
 test('source changes reset edits and failed replacement cannot reuse a sheet', async () => {
   const p = await pageModule(); p.select(); await p.e.trace.onclick();
   p.current().emit(p.result(p.current().messages.at(-1).request));
-  p.e.names.value = '{"previous":"edits"}'; p.e.channel.handlers.change();
+  p.e.names.value = '{"previous":"edits"}'; p.e.channel.value = 'dark'; p.e.channel.handlers.change();
   assert.equal(p.e.names.value, '{}'); assert.equal(p.e.apply.disabled, true); assert.equal(p.live.size, 0);
   p.current().emit({ type: 'ready' }); await p.e.trace.onclick();
   p.current().emit({ type: 'error', request: p.current().messages.at(-1).request, message: 'bad PNG' });
   assert.equal(p.e.apply.disabled, true); assert.equal(p.e.error.textContent, 'bad PNG');
+});
+test('a typed setting is traced by the Trace press itself and its later blur keeps that review', async () => {
+  const p = await pageModule(); p.select(); await p.trace();
+  // Pressing Trace does not move focus, so the typed box's change does not withdraw the review mid-press.
+  let prevented = false; p.e.trace.handlers.mousedown({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  const worker = p.current(), count = p.workers.length;
+  p.e.crop.value = '0,0,1,1'; await p.e.trace.onclick();
+  p.e.crop.handlers.change();   // starting the trace disables, and so blurs, the focused box
+  assert.equal(worker.dead, false); assert.equal(p.workers.length, count);
+  worker.emit(p.result(worker.messages.at(-1).request));
+  assert.deepEqual(JSON.parse(worker.messages.at(-1).options).crop, [0, 0, 1, 1]);
+  const kept = p.live.size; assert.ok(kept > 0);
+  p.e.crop.handlers.change();   // the box blurs after the trace that used its value
+  assert.equal(p.live.size, kept); assert.equal(p.e.apply.disabled, false); assert.equal(p.e.results.hidden, false);
+  // A real change withdraws the review but keeps the loaded worker, so Trace stays usable at once.
+  p.e.crop.value = '0,0,2,2'; p.e.crop.handlers.change();
+  assert.equal(p.workers.length, count); assert.equal(worker.dead, false);
+  assert.equal(p.e.trace.disabled, false); assert.equal(p.e.apply.disabled, true);
+  assert.equal(p.e.results.hidden, true); assert.equal(p.live.size, 0);
+  await p.e.trace.onclick();
+  assert.deepEqual(JSON.parse(worker.messages.at(-1).options).crop, [0, 0, 2, 2]);
 });
 test('load errors and image read limits do not hang the page or publish files', async () => {
   const p = await pageModule(); p.select();
