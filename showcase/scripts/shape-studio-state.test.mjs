@@ -48,7 +48,7 @@ async function mount(t, options = {}) {
     }).outputText;
     const localRequire = id => {
       if (id === "../site/workerEngine") return { createWorkerEngine: () => engine };
-      if (id === "./engine") return { readArchive: async () => ";!knitout-2\n" };
+      if (id === "./engine") return { readArchive: options.readArchive ?? (async () => ";!knitout-2\n") };
       if (!id.startsWith(".")) return require(id);
       const path = resolve(dirname(file), id);
       if (path.endsWith(".mjs")) return require(path);
@@ -90,6 +90,7 @@ async function mount(t, options = {}) {
   const noOldResult = () => {
     assert.equal(stage().props["data-stitches"], undefined);
     assert.equal(view.root.findAllByProps({ className: "ks-download" }).length, 0);
+    assert.equal(view.root.findAllByProps({ className: "ks-pattern-download" }).length, 0);
     assert.equal(view.root.findAllByProps({ className: "ks-watch" }).length, 0);
     assert.equal(view.root.findByProps({ className: "ks-machine" }).props["data-state"], "idle");
   };
@@ -199,6 +200,7 @@ const inspectionReport = {
   yarn_bom: { total_yarn_m: 123.4, total_with_waste_m: 135.74, total_weight_g: 27.148, total_skeins: 2,
     waste_factor_pct: 10, entries: [{ carrier_id: "1", yarn_id: "studio-yarn", estimate_basis: "yarn_runs" }] },
   machine_compatibility: [{ machine_id: "hand-knit-4.0mm", backend_kind: "hand_knit_chart", machine_name: "Hand knitting",
+    hardware_compatible: false, bed_utilization_pct: 12.5,
     blockers: ["Needle pitch differs from source."], advisories: ["Carriage kinematics do not estimate human hand-knitting time."] }],
 };
 
@@ -211,7 +213,8 @@ test("inspection uses the accepted document and yarn label, and shows canonical 
   const inspect = s.next("inspect");
   assert.equal(inspect.payload.pattern_json, reply.result.pattern_json);
   assert.deepEqual(inspect.payload.options, {
-    skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10, machines: ["hand-knit"],
+    skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10,
+    machines: ["hand-knit", "kniterate-7e", "brother-kh930-ayab", "brother-kh270-ayab", "generic-vbed-12e", "generic-slider-12e"],
   });
   await s.answer(inspect, { ok: true, ms: 1, result: { report: inspectionReport } });
   const estimate = s.view.root.findByProps({ className: "ks-verdict ks-yarn-estimate" });
@@ -455,9 +458,11 @@ test("canonical float refusal leaves the diagnostic motif visible and never expo
   const reply = s.shapeReply(); reply.result.texture_report = textureReport;
   await s.answer(s.next("outline"), reply); await s.tick(700);
   await s.answer(s.next("machine"), { ok: false, code: "ChildSafety", message: "interior float 22.7 mm exceeds 12.0 mm finger-snag cap", ms: 1 });
-  assert.equal(s.stage().props["data-outcome"], "refused");
+  assert.equal(s.stage().props["data-outcome"], "knitted");
+  assert.equal(s.stage().props["data-export-outcome"], "refused");
   assert.equal(s.view.root.findAllByProps({ className: "ks-download" }).length, 0);
-  assert.equal(s.view.root.findAllByProps({ className: "ks-watch" }).length, 0);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-watch" }).length, 1);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-pattern-download" }).length, 1);
   assert.equal(s.view.root.findAllByProps({ "aria-label": "Float warning at course 1" }).length, 1);
   assert.match(JSON.stringify(s.view.toJSON()), /22.7 mm exceeds 12.0 mm/);
   await act(async () => s.view.root.findByProps({ "aria-label": "Trap long motif floats" }).props.onChange({ target: { checked: true } }));
@@ -500,4 +505,85 @@ test("upper branches disclose the canonical gap-finishing instruction without cl
   assert.doesNotMatch(rendered, /then two yarns|held for 0 courses/);
   await s.number("Stitches per 10 cm", 24);
   assert.equal(s.view.root.findAllByProps({ className: "ks-finishing" }).length, 0);
+});
+
+const selectMachine = async (s, value) => act(async () => {
+  s.view.root.findByProps({ "aria-label": "Export target" }).props.onChange({ target: { value } });
+});
+
+test("machine selection checks the exact graph and retains the shape through production refusal", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90);
+  const shape = s.shapeReply(); shape.result.pattern_json = ` ${shape.result.pattern_json} `;
+  await s.answer(s.next("outline"), shape); await s.tick(700);
+  const old = s.next("machine");
+  assert.equal(old.payload.machine, "hand-knit");
+  await selectMachine(s, "kniterate-7e"); await s.tick(700);
+  const target = s.next("machine");
+  assert.deepEqual(target.payload, { machine: "kniterate-7e", pattern_json: shape.result.pattern_json });
+  assert.equal(s.pending.filter(job => job.type === "outline").length, 0);
+  assert.equal(s.published.at(-1).patternJson, shape.result.pattern_json);
+  await s.answer(old, { ok: true, ms: 1, result: { vm: baked.vm, archive_base64: "old-target" } });
+  assert.equal(s.view.root.findAllByProps({ className: "ks-download" }).length, 0);
+  assert.equal(s.programs.length, 0);
+  await s.answer(target, { ok: false, ms: 1, code: "UnqualifiedProcess", message: "Washed swatch qualification required." });
+  assert.equal(s.stage().props["data-outcome"], "knitted");
+  assert.equal(s.stage().props["data-export-outcome"], "refused");
+  assert.equal(s.view.root.findAllByProps({ className: "ks-watch" }).length, 1);
+  assert.equal(s.view.root.findAllByProps({ className: "ks-pattern-download" }).length, 1);
+  assert.match(JSON.stringify(s.view.toJSON()), /Washed swatch qualification required/);
+  await selectMachine(s, "hand-knit"); await s.tick(700);
+  await s.answer(s.next("machine"), { ok: true, ms: 1, result: { vm: baked.vm, archive_base64: "hand-archive" } });
+  assert.equal(s.stage().props["data-export-outcome"], "ready");
+  assert.equal(s.programs.length, 1);
+});
+
+test("machine comparison preserves native blockers, availability and scheduled time", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90); await s.answer(s.next("outline"), s.shapeReply()); await s.tick(700);
+  const report = { ...inspectionReport, machine_compatibility: [...inspectionReport.machine_compatibility,
+    { machine_id: "kniterate-7e", machine_name: "Kniterate", backend_kind: "kniterate", hardware_compatible: true,
+      bed_utilization_pct: 31.25, blockers: [], advisories: ["Operator signoff is required."],
+      estimated_time: { software_estimate_only: true, total_min: 7.75 } },
+    { machine_id: "brother-kh930-ayab", machine_name: "Brother", backend_kind: "brother_ayab", hardware_compatible: false,
+      bed_utilization_pct: 62.5, blockers: ["Source needs a second bed."], advisories: [] },
+  ] };
+  await s.answer(s.next("inspect"), { ok: true, ms: 1, result: { report } });
+  const panel = s.view.root.findByProps({ className: "ks-verdict ks-machine-comparison" });
+  assert.equal(panel.props["data-pattern"], report.pattern_sha256);
+  assert.equal(panel.findAllByType("details").length, 3);
+  const rendered = JSON.stringify(s.view.toJSON());
+  assert.ok(panel.findAllByType("p").some(p => p.children.join("").includes("Bed use: 31.3%")));
+  assert.match(rendered, /7.8 minutes/);
+  assert.match(rendered, /Source needs a second bed/);
+  assert.match(rendered, /Software checks passed/);
+  assert.match(rendered, /do not authorize hardware execution/);
+  await s.edit();
+  assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-machine-comparison" }).length, 0);
+});
+
+test("partial backend export is a review archive with its refusal and no published program", async t => {
+  const s = await mount(t);
+  await s.edit(); await s.tick(90); await s.answer(s.next("outline"), s.shapeReply()); await s.tick(700);
+  await selectMachine(s, "brother-kh930-ayab"); await s.tick(700);
+  s.next("machine");
+  await s.answer(s.next("machine"), { ok: true, ms: 1, result: { vm: baked.vm, archive_base64: "review",
+    backend_export_refusal: { code: "UnsupportedOperation", message: "AYAB cannot encode this transfer." } } });
+  assert.equal(s.stage().props["data-export-outcome"], "review-only");
+  assert.match(s.view.root.findByProps({ className: "ks-download" }).children.join(""), /review archive/);
+  assert.match(JSON.stringify(s.view.toJSON()), /AYAB cannot encode this transfer/);
+  assert.equal(s.programs.length, 0);
+});
+
+test("target change withdraws a completed archive and ignores its delayed program extraction", async t => {
+  let finishArchive;
+  const s = await mount(t, { readArchive: () => new Promise(resolve => { finishArchive = resolve; }) });
+  await s.edit(); await s.tick(90); await s.answer(s.next("outline"), s.shapeReply()); await s.tick(700);
+  await s.answer(s.next("machine"), { ok: true, ms: 1, result: { vm: baked.vm, archive_base64: "archive" } });
+  assert.equal(s.view.root.findAllByProps({ className: "ks-download" }).length, 1);
+  await selectMachine(s, "generic-vbed-12e");
+  assert.equal(s.view.root.findAllByProps({ className: "ks-download" }).length, 0);
+  await act(async () => finishArchive(";!knitout-2\n"));
+  assert.equal(s.programs.length, 0);
+  assert.equal(s.stage().props["data-outcome"], "knitted");
 });

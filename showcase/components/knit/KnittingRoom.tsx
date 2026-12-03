@@ -715,7 +715,7 @@ export default function KnittingRoom() {
             <p>A knitting machine has two beds of hooked needles facing each other. The program says, needle by
               needle, which loops to knit, which to move to the other bed and how far to slide the back bed. Here is
               the program of the shape on show in the studio, played back on a drawing of the beds.</p></div>
-          {studioEdited && !studioProgram ? <p role="status">Waiting for the current shape&rsquo;s machine check.</p>
+          {studioEdited && !studioProgram ? <p role="status">The current shape has no accepted machine program yet. Check the selected target&rsquo;s result in Shape Studio.</p>
             : <Loaded<[ProgramData, SwatchData, PanelData]> data={[program, swatches, panel]} show={(p, s, pn) =>
             <MachineRoom program={studioProgram ? { knitout: studioProgram.knitout, vm: studioProgram.vm as ProgramData["vm"] } : p}
               name={studioProgram?.name ?? pn.name} swatches={s} />} />}

@@ -1,5 +1,5 @@
 // The knitting page's shape-studio worker: the staged ftx-wasm (/workbench/pkg), asked to knit the reader's outline
-// (knit_outline_json) and then to run the result through the hand-knitting machine model (knit_export_json, whose
+// (knit_outline_json) and then to run the result through the selected machine model (knit_export_json, whose
 // VM report the page shows). Nothing leaves the browser. Protocol: {type, request, payload} -> ready | loadError |
 // result | refusal | error (components/site/workerEngine.ts).
 import init, * as ftx from "/workbench/pkg/ftx_wasm.js";
@@ -63,8 +63,9 @@ self.onmessage = async ({ data: msg }) => {
       }
     } else if (msg.type === "machine") {
       // The VM report for the page, and the export itself (chart, instructions, machine program) to download.
-      const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: "hand-knit", pattern_json: msg.payload.pattern_json })));
-      result = { vm: r.vm_report, archive_base64: r.archive_base64 };
+      const r = envelope(ftx.knit_export_json(JSON.stringify({ machine: msg.payload.machine ?? "hand-knit", pattern_json: msg.payload.pattern_json })));
+      result = { vm: r.vm_report, archive_base64: r.archive_base64, machine: r.machine,
+        pattern_sha256: r.pattern_sha256, backend_export_refusal: r.backend_export_refusal ?? null, files: r.files };
     } else if (msg.type === "inspect") {
       // Keep inspection optional for an older staged bundle; its absence cannot invalidate a usable outline/export.
       if (typeof ftx.knit_inspect_json !== "function") throw new Error("The staged engine does not include yarn inspection. Update the browser engine to show these estimates.");

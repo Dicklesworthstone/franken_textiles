@@ -5,6 +5,15 @@ import { PREVIEW_GAUGE } from "./requests";
 export type StudioGauge = typeof PREVIEW_GAUGE;
 export interface StudioYarnOptions { skein_length_m: number; skein_weight_g: number; waste_factor_pct: number }
 export const DEFAULT_STUDIO_YARN: StudioYarnOptions = { skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10 };
+export const STUDIO_MACHINES = [
+  { id: "hand-knit", name: "Hand knitting" },
+  { id: "kniterate-7e", name: "Kniterate 7E" },
+  { id: "brother-kh930-ayab", name: "Brother KH930 (AYAB)" },
+  { id: "brother-kh270-ayab", name: "Brother KH270 (AYAB)" },
+  { id: "generic-vbed-12e", name: "Generic V-bed 12E" },
+  { id: "generic-slider-12e", name: "Generic slider-bed 12E" },
+] as const;
+export type StudioMachine = typeof STUDIO_MACHINES[number]["id"];
 
 /** Local input checks only; drafting and every estimate remain the Rust engine's responsibility. */
 export function studioYarnError(gauge: StudioGauge, yarn: StudioYarnOptions): string | null {
@@ -53,9 +62,31 @@ export interface StudioInspection {
   };
   machine_compatibility: {
     machine_id: string; machine_name: string; backend_kind: string; blockers: string[]; advisories: string[];
+    hardware_compatible: boolean; bed_utilization_pct: number;
     estimated_time?: { software_estimate_only: boolean; total_min: number };
   }[];
 }
+
+/** All rows describe the same unmodified document; passing these checks is not permission to run hardware. */
+export function StudioMachineComparison({ report }: { report: StudioInspection }) {
+  return <section className="ks-verdict ks-machine-comparison" aria-label="This shape across machines" data-pattern={report.pattern_sha256}>
+    <b>The same shape across machines</b>
+    <p>Each target checks this exact stitch graph and its existing evidence. Your gauge, yarn and stitches stay as drawn.</p>
+    {report.machine_compatibility.map(row => <details key={row.machine_id} data-machine={row.machine_id}
+      data-compatible={row.hardware_compatible}>
+      <summary><span>{row.machine_name}</span><strong>{row.hardware_compatible ? "Software checks passed" : "Blocked"}</strong></summary>
+      <p>Bed use: {fmtMachine(row.bed_utilization_pct)}%. {row.estimated_time
+        ? `Scheduled machine time: ${fmtMachine(row.estimated_time.total_min)} minutes (software estimate).`
+        : row.backend_kind === "hand_knit_chart" ? "Hand knitting time is unavailable; it depends on the knitter."
+          : "Scheduled machine time is unavailable because this source did not complete target compilation."}</p>
+      {!!row.blockers.length && <ul aria-label={`${row.machine_name} blockers`}>{row.blockers.map((reason, i) => <li key={i}>{reason}</li>)}</ul>}
+      {row.advisories.map((note, i) => <p key={i}>{note}</p>)}
+    </details>)}
+    <p>Software checks do not authorize hardware execution or establish physical knitting or wearer fit.
+      Production targets require their measured swatch and material evidence in the <a href="/workbench/knit.html">knitting workbench</a>.</p>
+  </section>;
+}
+const fmtMachine = (n: number) => n.toLocaleString("en-GB", { maximumFractionDigits: 1 });
 
 /** Displays the canonical inspection receipt without recomputing yarn, weight, skeins or timing in JavaScript. */
 export function StudioYarnEstimate({ report }: { report: StudioInspection }) {

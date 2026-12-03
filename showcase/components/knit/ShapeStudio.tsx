@@ -3,7 +3,7 @@
 // Chapter 02 of the knitting page: draw a shape and see the engine knit exactly that shape. The reader picks a preset
 // and drags its handles; the outline goes to the engine's outline drafter (knit_outline_json), which knits it course
 // by course and reports, edge by edge, how far the knitting lands from the line; the result then runs through the
-// engine's hand-knitting machine model. The drawing shows every stitch where the engine put it, the reader's line
+// engine's selected machine model. The drawing shows every stitch where the engine put it, the reader's line
 // over it, and where the knitting lags the line. A refused shape keeps the reader's line on screen with the engine's
 // reason; no other shape is shown in its place.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -13,7 +13,7 @@ import { PREVIEW_GAUGE } from "./requests";
 import { readArchive } from "./engine";
 import ShapeShare, { type SharedShape } from "./ShapeShare";
 import LocalSilhouette from "./LocalSilhouette";
-import { DEFAULT_STUDIO_YARN, StudioYarnControls, StudioYarnEstimate, studioYarnError, type StudioGauge, type StudioYarnOptions, type StudioInspection } from "./StudioYarn";
+import { DEFAULT_STUDIO_YARN, STUDIO_MACHINES, StudioYarnControls, StudioYarnEstimate, StudioMachineComparison, studioYarnError, type StudioGauge, type StudioYarnOptions, type StudioInspection, type StudioMachine } from "./StudioYarn";
 import { DEFAULT_STUDIO_TEXTURE, StudioTextureControls, studioTextureError, studioTextureRequest, studioTextureZone, type StudioTextureState, type StudioTextureReport } from "./StudioTexture";
 
 /** The shape-studio worker (public/knitting/worker.js); chapter 05's set-in pullover knits its pieces with it too. */
@@ -148,6 +148,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const [gauge, setGauge] = useState<StudioGauge>({ ...PREVIEW_GAUGE });
   const [yarn, setYarn] = useState<StudioYarnOptions>({ ...DEFAULT_STUDIO_YARN });
   const [texture, setTexture] = useState<StudioTextureState>({ ...DEFAULT_STUDIO_TEXTURE });
+  const [machine, setMachine] = useState<StudioMachine>("hand-knit");
   const inputError = studioYarnError(gauge, yarn) ?? studioTextureError(texture);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
   // Every stage belongs to the complete source, including edits within the same preset. A previous result is
@@ -155,20 +156,29 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const source = JSON.stringify([presetId, outline, preset.rib, gauge, yarn, texture]);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  // Export ownership includes the target without making target changes redraft the source graph.
+  const machineSource = JSON.stringify([source, machine]);
+  const machineSourceRef = useRef(machineSource);
+  machineSourceRef.current = machineSource;
   const [shown, setShown] = useState<{ source: string; result: ShapeResult; ms: number | null; live: boolean; handles: Record<string, Pt>; preset: string; patternJson?: string;
     turn?: number; knitOutline?: Pt[]; uprightRefusal?: string | null } | null>(
     { source, result: baked.result, ms: null, live: false, handles: startHandles(presetOf(baked.preset)), preset: baked.preset });
   const [failed, setFailed] = useState<{ source: string; code: string; message: string } | null>(null);
-  const [checked, setChecked] = useState<{ source: string; vm: Vm | null; archive: string | null } | null>({ source, vm: baked.vm, archive: null });
+  const [checked, setChecked] = useState<{ source: string; vm: Vm | null; archive: string | null;
+    backendRefusal?: { code: string; message: string } | null } | null>({ source: machineSource, vm: baked.vm, archive: null });
+  const [exportFailure, setExportFailure] = useState<{ source: string; code: string; message: string } | null>(null);
   const [machinePending, setMachinePending] = useState<string | null>(null);
   const [shapePending, setShapePending] = useState<string | null>(null);
   const [inspection, setInspection] = useState<{ source: string; report?: StudioInspection; error?: string } | null>(null);
   const [inspectionPending, setInspectionPending] = useState<string | null>(null);
   const current = !inputError && shown?.source === source && outline.length >= 3 ? shown : null;
   const refusal = inputError ? { code: "InvalidGauge", message: inputError } : failed?.source === source ? failed : null;
-  const vm = current && checked?.source === source ? checked.vm : null;
-  const archive = current && checked?.source === source ? checked.archive : null;
-  const vmBusy = !!current && machinePending === source;
+  const vm = current && checked?.source === machineSource ? checked.vm : null;
+  const archive = current && checked?.source === machineSource ? checked.archive : null;
+  const backendRefusal = current && checked?.source === machineSource ? checked.backendRefusal : null;
+  const exportRefusal = current && exportFailure?.source === machineSource ? exportFailure : null;
+  const vmBusy = !!current && machinePending === machineSource;
+  const machineName = STUDIO_MACHINES.find(row => row.id === machine)!.name;
   const busy = shapePending === source;
   const [seq, setSeq] = useState(0);
   const [state, setState] = useState<EngineState>(studio.engineState());
@@ -221,33 +231,49 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     if (!current?.live || !current.patternJson) return;
     let stale = false;
     setChecked(null);
-    setMachinePending(source);
+    setExportFailure(null);
+    setMachinePending(machineSource);
     const timer = setTimeout(async () => {
-      const m = await askMachine("machine", { pattern_json: current.patternJson });
-      if (!m || stale || sourceRef.current !== source) return;
+      const m = await askMachine("machine", { machine, pattern_json: current.patternJson });
+      if (!m || stale || machineSourceRef.current !== machineSource) return;
       setMachinePending(null);
-      setChecked(m.ok ? { source, vm: m.result.vm, archive: m.result.archive_base64 ?? null } : null);
-      if (!m.ok) setFailed({ source, code: m.code, message: `The machine model could not check it: ${m.message}` });
-      if (m.ok && m.result.archive_base64 && onProgramRef.current) {
+      setChecked(m.ok ? { source: machineSource, vm: m.result.vm, archive: m.result.archive_base64 ?? null,
+        backendRefusal: m.result.backend_export_refusal ?? null } : null);
+      if (!m.ok) setExportFailure({ source: machineSource, code: m.code, message: m.message });
+      if (m.ok && !m.result.backend_export_refusal && m.result.archive_base64 && onProgramRef.current) {
         const knitout = await readArchive(m.result.archive_base64, "program.k").catch(() => null);
-        if (knitout && !stale && sourceRef.current === source) onProgramRef.current?.({ name: shapeName(current.preset), knitout, vm: m.result.vm });
+        if (knitout && !stale && machineSourceRef.current === machineSource) onProgramRef.current?.({ name: shapeName(current.preset), knitout, vm: m.result.vm });
       }
     }, 700);
     return () => { stale = true; clearTimeout(timer); };
-  }, [current, source, askMachine]);
+  }, [current, machineSource, machine, askMachine]);
 
   useEffect(() => {
     if (!current?.live || !current.patternJson) return;
     let stale = false;
     setInspectionPending(source);
     const timer = setTimeout(async () => {
-      const reply = await askInspection("inspect", { pattern_json: current.patternJson, options: { ...yarn, machines: ["hand-knit"] } });
+      const reply = await askInspection("inspect", { pattern_json: current.patternJson, options: { ...yarn, machines: STUDIO_MACHINES.map(row => row.id) } });
       if (!reply || stale || sourceRef.current !== source) return;
       setInspectionPending(null);
       setInspection(reply.ok ? { source, report: reply.result.report } : { source, error: reply.message });
     }, 700);
     return () => { stale = true; clearTimeout(timer); };
   }, [current, source, yarn, askInspection]);
+
+  const selectMachine = (next: StudioMachine) => {
+    if (next === machine) return;
+    setMachine(next);
+    setChecked(null);
+    setExportFailure(null);
+    onInvalidateRef.current?.();
+    if (current?.live && current.patternJson) {
+      onKnitRef.current?.({ name: shapeName(current.preset), patternJson: current.patternJson });
+    } else if (current) {
+      touched.current = true;
+      setGauge(g => ({ ...g }));
+    }
+  };
 
   const pick = (id: string) => {
     cancelImageTrace();
@@ -351,10 +377,17 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     if (!archive) return;
     const bytes = Uint8Array.from(atob(archive), c => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
-    const a = Object.assign(document.createElement("a"), { href: url, download: `knitted-${presetId}-hand-knitting.zip` });
+    const a = Object.assign(document.createElement("a"), { href: url, download: `knitted-${presetId}-${machine}.zip` });
     document.body.append(a);
     a.click();
     a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const downloadPattern = () => {
+    if (!current?.live || !current.patternJson) return;
+    const url = URL.createObjectURL(new Blob([current.patternJson], { type: "application/json" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `knitted-${presetId}.json` });
+    document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
   const move = (key: string, to: Pt) => {
@@ -379,6 +412,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const mm = (n: number) => `${fmt(n, n < 10 ? 1 : 0)} mm`;
   return <div className="ks-studio" data-busy={busy || undefined} data-refused={!!refusal || undefined} data-preset={presetId}
     data-outcome={refusal ? "refused" : result ? (current?.live ? "knitted" : "precomputed") : "pending"}
+    data-export-outcome={exportRefusal ? "refused" : backendRefusal ? "review-only" : archive ? "ready" : vmBusy ? "pending" : "idle"}
     data-worst={result ? result.fidelity.max_edge_error_mm.toFixed(3) : undefined}
     data-overlap={result ? result.fidelity.area_overlap.toFixed(4) : undefined}
     data-tolerance={result ? result.fidelity.tolerance_mm.toFixed(3) : undefined}
@@ -551,16 +585,31 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         {result.texture.notes.map((note, i) => <p key={i}>{note}</p>)}
         <p>The stitch map uses your stated gauge. Swatch the chosen texture to check its dimensions.</p>
       </section>}
+      <label className="ks-machine-target">Export target
+        <select aria-label="Export target" value={machine} onChange={e => selectMachine(e.target.value as StudioMachine)}>
+          {STUDIO_MACHINES.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select>
+      </label>
       <p className="ks-machine" data-state={vmBusy ? "loading" : vm ? "ready" : "idle"}>
-        {vmBusy ? "Running it on the hand-knitting machine model…"
-          : vm ? `The engine's hand-knitting machine model ran it: ${fmt(vm.op_count)} instructions, ${vm.checks_passed.length} checks passed.`
+        {vmBusy ? `Checking the unchanged shape for ${machineName}…`
+          : vm ? `The ${machineName} software model ran it: ${fmt(vm.op_count)} instructions, ${vm.checks_passed.length} checks passed.`
           : refusal ? "Not run on the machine model: there is nothing to knit." : ""}
       </p>
-      {current && inspection?.source === source && inspection.report && <StudioYarnEstimate report={inspection.report} />}
+      {(exportRefusal || backendRefusal) && <div className="ks-refused ks-export-refused" role="alert">
+        <b>{machineName}: {exportRefusal ? "export refused" : "backend output unavailable"}</b>
+        <p>{(exportRefusal ?? backendRefusal)!.message}</p>
+        <small className="ks-mono">{(exportRefusal ?? backendRefusal)!.code}</small>
+        <p>Your knitted shape remains available. Production qualification can be supplied in the <a href="/workbench/knit.html">knitting workbench</a>.</p>
+      </div>}
+      {current && inspection?.source === source && inspection.report && <>
+        <StudioYarnEstimate report={inspection.report} /><StudioMachineComparison report={inspection.report} />
+      </>}
       {current && inspection?.source === source && inspection.error && <p className="ks-tape-error" role="status">Yarn inspection unavailable: {inspection.error}</p>}
       {current && inspectionPending === source && <p className="ks-note" role="status">Inspecting yarn requirements and machine compatibility…</p>}
       {archive && !refusal && <button type="button" className="ks-download" onClick={download}>
-        Download it to knit: chart, row-by-row instructions and machine program (ZIP)</button>}
+        {backendRefusal ? `Download ${machineName} review archive (ZIP)` : `Download ${machineName} chart, instructions and program (ZIP)`}</button>}
+      {current?.live && current.patternJson && <button type="button" className="ks-pattern-download" onClick={downloadPattern}>
+        Download stitch graph (JSON)</button>}
       {onWatch && current && !refusal && <button type="button" className="ks-watch" onClick={onWatch}>
         Watch the yarn knit it, stitch by stitch <span aria-hidden="true">↑</span></button>}
       {!inputError && <p className="ks-note">The engine knits whole stitches, {fmt(f?.wale_pitch_mm ?? 100 / gauge.wales_per_100mm, 1)} mm wide and {fmt(f?.course_height_mm ?? 100 / gauge.courses_per_100mm, 1)} mm tall at

@@ -8,9 +8,10 @@ use ftx_drape::knit::{
 };
 use ftx_pattern::knit::{
     Bed, BranchedPulloverSpec, CarrierId, GaugeSpec, KnitDoc, LoopKind, MachineProfile,
-    ParametricPanelSpec, ParentRef, RaglanPulloverSpec, SplitDestination, WearerAgeClass,
-    draft_branched_raglan_pullover, draft_connected_panel, draft_seamless_raglan_tube,
-    draft_shaped_panel, draft_short_row_neckline_panel,
+    OutlinePanelSpec, ParametricPanelSpec, ParentRef, RaglanPulloverSpec, SplitDestination,
+    WearerAgeClass, compile_knit_doc, draft_branched_raglan_pullover, draft_connected_panel,
+    draft_outline_panel, draft_seamless_raglan_tube, draft_shaped_panel,
+    draft_short_row_neckline_panel,
 };
 
 fn gauge() -> GaugeSpec {
@@ -156,6 +157,235 @@ fn ribbed_shaped_panel_preserves_neck_opening_decreases_and_exact_parent_edges()
             triangle.map(|vertex| surface.vertices[vertex].stitch_id)
         );
     }
+}
+
+fn outlined_upper_branches(heights: &[f64], base: f64, mirror: f64) -> KnitDoc {
+    let width = heights.len() as f64 * 60.0 - 20.0;
+    let mut outline = vec![[0.0, 0.0], [width, 0.0]];
+    for (branch, &top) in heights.iter().enumerate().rev() {
+        let left = branch as f64 * 60.0;
+        outline.extend([[left + 40.0, top], [left, top]]);
+        if branch > 0 {
+            outline.extend([[left, base], [left - 20.0, base]]);
+        }
+    }
+    let profile = MachineProfile::hand_knit(4.0);
+    let draft = draft_outline_panel(
+        &OutlinePanelSpec {
+            name: "synthetic-mitten-or-crown".into(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: outline.into_iter().map(|[x, y]| [mirror * x, y]).collect(),
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "synthetic-surface-fixture".into(),
+            carrier_id: CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: Some(0.01),
+        },
+        &GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: 4.0,
+            ..gauge()
+        },
+        &profile,
+    )
+    .unwrap();
+    assert!((draft.fidelity.area_overlap - 1.0).abs() < 1e-12);
+    compile_knit_doc(&draft.doc, &profile, None, None, None).unwrap();
+    draft.doc
+}
+
+#[test]
+fn mitten_and_crown_surfaces_retain_independent_branch_tops_and_source_area() {
+    for heights in [
+        vec![100.0, 50.0],
+        vec![50.0, 100.0],
+        vec![50.0, 100.0, 70.0],
+        vec![50.0, 80.0, 100.0, 60.0, 70.0],
+    ] {
+        // The last choice also binds a short branch on its very first split course.
+        for base in [20.0, 30.0, 40.0] {
+            for mirror in [1.0, -1.0] {
+                let doc = outlined_upper_branches(&heights, base, mirror);
+                let surface = mesh_knit_doc(&doc, 2_000).unwrap();
+                assert_eq!(surface.vertices.len(), doc.stitches.len());
+                assert_eq!(surface.topology, KnitSurfaceTopology::Panel);
+                assert_eq!(surface.boundary_loops.len(), 1);
+                assert_eq!(surface.pattern_sha256, doc.canonical_sha256().unwrap());
+                let by_id: BTreeMap<_, _> = surface
+                    .vertices
+                    .iter()
+                    .enumerate()
+                    .map(|(vertex, node)| (node.stitch_id, vertex))
+                    .collect();
+                let edges = surface_edges(&surface);
+                for node in &doc.stitches {
+                    for parent in &node.parents {
+                        let a = by_id[&node.id];
+                        let b = by_id[&parent.stitch_id];
+                        assert!(edges.contains(&(a.min(b), a.max(b))));
+                    }
+                }
+                let boundary: BTreeSet<_> = surface.boundary_loops[0]
+                    .iter()
+                    .map(|&vertex| surface.vertices[vertex].stitch_id)
+                    .collect();
+                assert!(
+                    doc.stitches
+                        .iter()
+                        .filter(|node| node.kind == LoopKind::BindOff)
+                        .all(|node| boundary.contains(&node.id))
+                );
+                let split: u32 = doc.metadata["shoulder_start_course"].parse().unwrap();
+                let mut spans: BTreeMap<_, (i32, i32)> = BTreeMap::new();
+                for node in doc.stitches.iter().filter(|node| node.course == split) {
+                    spans
+                        .entry(&node.carrier_ids[0])
+                        .and_modify(|span| {
+                            span.0 = span.0.min(node.wale);
+                            span.1 = span.1.max(node.wale);
+                        })
+                        .or_insert((node.wale, node.wale));
+                }
+                for triangle in &surface.triangles {
+                    let nodes = triangle.map(|vertex| &surface.vertices[vertex]);
+                    if nodes.iter().all(|node| node.course >= split - 1) {
+                        assert!(
+                            spans.values().any(|&(first, last)| nodes
+                                .iter()
+                                .all(|node| (first..=last).contains(&node.wale))),
+                            "a face bridges the finished gap: {nodes:?}"
+                        );
+                    }
+                }
+                let area: f64 = surface
+                    .tri_rest_m
+                    .iter()
+                    .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
+                    .sum();
+                // Source loop centres span one pitch less than the authored outline. The broad
+                // base is followed by separate 30 mm-wide strips ending at each actual bind-off.
+                let expected = ((heights.len() as f64 * 60.0 - 30.0) * base
+                    + heights.iter().map(|top| 30.0 * (top - base)).sum::<f64>())
+                    * 1e-6;
+                assert!((area - expected).abs() < 1e-14, "{area} != {expected}");
+                assert_eq!(
+                    surface.vertices.len() + surface.triangles.len(),
+                    edges.len() + 1
+                );
+                let mut reordered = doc.clone();
+                reordered.stitches.reverse();
+                let replay = mesh_knit_doc(&reordered, 2_000).unwrap();
+                assert_eq!(replay.vertices, surface.vertices);
+                assert_eq!(replay.triangles, surface.triangles);
+                assert_eq!(replay.tri_rest_m, surface.tri_rest_m);
+                assert_eq!(replay.boundary_loops, surface.boundary_loops);
+            }
+        }
+    }
+}
+
+#[test]
+fn unfinished_or_reused_upper_branches_are_not_exempted_as_terminal_boundaries() {
+    let doc = outlined_upper_branches(&[100.0, 50.0], 20.0, 1.0);
+    let terminal = 5;
+    let branch: Vec<_> = doc
+        .stitches
+        .iter()
+        .filter(|node| node.course == terminal && node.kind == LoopKind::BindOff)
+        .collect();
+    assert!(branch.len() > 2);
+    let root = branch.iter().find(|node| node.parents.len() == 1).unwrap();
+    let successor = branch
+        .iter()
+        .find(|node| {
+            node.parents
+                .iter()
+                .any(|parent| parent.stitch_id == root.id)
+        })
+        .unwrap();
+    let assert_refused = |candidate: &KnitDoc, message: &str| {
+        candidate.validate().unwrap();
+        let refusal = mesh_knit_doc(candidate, 2_000).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::UnqualifiedProcess);
+        assert!(refusal.message.contains(message), "{refusal}");
+    };
+    let mut broken = doc.clone();
+    broken
+        .stitches
+        .iter_mut()
+        .find(|node| node.id == successor.id)
+        .unwrap()
+        .parents
+        .retain(|parent| parent.stack_pos == 0);
+    assert_refused(&broken, "complete terminal bind-off chain");
+
+    let mut partial = doc.clone();
+    partial
+        .stitches
+        .iter_mut()
+        .find(|node| node.id == root.id)
+        .unwrap()
+        .kind = LoopKind::Knit;
+    assert_refused(&partial, "complete terminal bind-off chain");
+
+    let mut dropped = doc.clone();
+    for node in dropped
+        .stitches
+        .iter_mut()
+        .filter(|node| node.course == terminal && node.kind == LoopKind::BindOff)
+    {
+        node.kind = LoopKind::Knit;
+        node.parents.retain(|parent| parent.stack_pos == 0);
+    }
+    assert_refused(&dropped, "drops or holds");
+
+    let mut returning_carrier = doc.clone();
+    returning_carrier
+        .stitches
+        .iter_mut()
+        .find(|node| node.course == terminal + 1)
+        .unwrap()
+        .carrier_ids = root.carrier_ids.clone();
+    assert_refused(&returning_carrier, "complete terminal bind-off chain");
+
+    let mut shared_carrier = doc.clone();
+    shared_carrier
+        .stitches
+        .iter_mut()
+        .find(|node| node.course == terminal && node.kind == LoopKind::Knit)
+        .unwrap()
+        .carrier_ids = root.carrier_ids.clone();
+    assert_refused(&shared_carrier, "complete terminal bind-off chain");
+
+    let mut reused = doc.clone();
+    reused
+        .stitches
+        .iter_mut()
+        .find(|node| node.course == terminal + 1)
+        .unwrap()
+        .parents[0]
+        .stitch_id = root.id;
+    assert_refused(&reused, "immediately preceding fabric loop");
+
+    let mut wrong_parent = doc.clone();
+    wrong_parent
+        .stitches
+        .iter_mut()
+        .find(|node| node.id == successor.id)
+        .unwrap()
+        .parents[0]
+        .stitch_id = root.parents[0].stitch_id;
+    assert_refused(&wrong_parent, "complete terminal bind-off chain");
+
+    // Declaring a broken chain held cannot turn it into a finished branch.
+    broken
+        .metadata
+        .get_mut("held_neck_stitch_ids")
+        .unwrap()
+        .push_str(&format!(",{}", successor.id));
+    assert_refused(&broken, "complete terminal bind-off chain");
 }
 
 #[test]
