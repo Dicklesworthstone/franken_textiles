@@ -282,6 +282,28 @@ fn usage_for(argv: &[String]) -> String {
     USAGE.to_string()
 }
 
+/// A did-you-mean for a line the parser refused because of `--name`, when the usage shown for that line
+/// does not list `--name`: a misspelt switch (`--no-prior`) is read as an option missing its value, so the
+/// parser fails before the command can say which names it takes.
+fn misspelt_in(argv: &[String], error: &str, usage: &str) -> Option<String> {
+    let mut listed: Vec<&str> = usage
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter_map(|w| w.strip_prefix("--"))
+        .filter(|w| !w.is_empty())
+        .collect();
+    listed.sort_unstable();
+    listed.dedup();
+    let name = argv
+        .iter()
+        .filter_map(|a| a.strip_prefix("--"))
+        .map(|a| a.split_once('=').map_or(a, |(name, _)| name))
+        .find(|name| {
+            !name.is_empty() && !listed.contains(name) && error.starts_with(&format!("--{name} "))
+        })?;
+    let near = nearest_options(name, &listed);
+    (!near.is_empty()).then(|| format!("did you mean --{}?", near.join(" or --")))
+}
+
 /// Parsed command line: the positional arguments and the `--flag value` (or `--flag=value`) options.
 struct Args {
     positional: Vec<String>,
@@ -2339,12 +2361,17 @@ fn main() -> ExitCode {
     let args = match parse(&argv) {
         Ok(a) => a,
         Err(e) => {
+            let usage = usage_for(&argv);
+            let mut refusal = bad_input(e.clone());
+            if let Some(hint) = misspelt_in(&argv, &e, &usage) {
+                refusal = refusal.repair(hint);
+            }
             return emit(
                 argv.iter()
                     .find(|a| a.as_str() != "--json")
                     .map_or("ftx", String::as_str),
                 argv.iter().any(|a| a == "--json"),
-                Err(bad_input(e).repair(usage_for(&argv))),
+                Err(refusal.repair(usage)),
             );
         }
     };
@@ -2489,6 +2516,34 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    /// A misspelt switch at the end of a line fails in the parser ("needs a value"), before the command
+    /// can name its options: the refusal then takes its did-you-mean from the usage it shows.
+    #[test]
+    fn a_misspelt_switch_the_parser_refuses_still_gets_the_nearest_spelling() {
+        let line = argv(&["measure", "fuse", "m.json", "--no-prior"]);
+        let error = parse(&line).unwrap_err();
+        assert_eq!(error, "--no-prior needs a value");
+        let usage = usage_for(&line);
+        assert_eq!(
+            misspelt_in(&line, &error, &usage).as_deref(),
+            Some("did you mean --no-priors?")
+        );
+        // Followed by another option, and in the `=` form, the same.
+        let before = argv(&["measure", "fuse", "m.json", "--no-prior", "--out", "f.json"]);
+        let error = parse(&before).unwrap_err();
+        assert_eq!(
+            misspelt_in(&before, &error, &usage_for(&before)).as_deref(),
+            Some("did you mean --no-priors?")
+        );
+        // A listed option that is only missing its value, and a name nothing is near, get no guess.
+        let listed = argv(&["measure", "fuse", "m.json", "--out"]);
+        let error = parse(&listed).unwrap_err();
+        assert_eq!(misspelt_in(&listed, &error, &usage_for(&listed)), None);
+        let far = argv(&["measure", "fuse", "m.json", "--colour"]);
+        let error = parse(&far).unwrap_err();
+        assert_eq!(misspelt_in(&far, &error, &usage_for(&far)), None);
     }
 
     #[test]
