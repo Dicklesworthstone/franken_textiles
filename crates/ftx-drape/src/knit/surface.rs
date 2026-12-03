@@ -6,9 +6,10 @@
 //! rectangle. Rib bed changes do not change a loop's logical side of a declared tube.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use ftx_core::{Refusal, RefusalCode, Vec2, det};
-use ftx_pattern::knit::{Bed, KnitDoc, LoopKind, StitchNode};
+use ftx_pattern::knit::{Bed, CarrierId, KnitDoc, LoopKind, StitchNode};
 use serde::{Deserialize, Serialize};
 
 /// Topology admitted by the stitch-centre surface builder.
@@ -116,6 +117,13 @@ struct EdgeSplitCell {
     retained_child: usize,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct DividedHemJoin {
+    join_course: u32,
+    left_last_parent: usize,
+    right_first_parent: usize,
+}
+
 fn unsupported(message: impl Into<String>) -> Refusal {
     Refusal::new(RefusalCode::UnqualifiedProcess, message)
 }
@@ -123,10 +131,10 @@ fn unsupported(message: impl Into<String>) -> Refusal {
 /// Builds an intrinsic continuum mesh from admitted parent-loop topology.
 ///
 /// This bounded surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off panels,
-/// same-bed outward edge split increases, independently bound-off upper branches, and explicitly
-/// declared torso, sleeve and beanie tubes. Split
+/// same-bed outward edge split increases, independently bound-off upper branches, two-to-one
+/// divided-hem panel joins, and explicitly declared torso, sleeve and beanie tubes. Split
 /// cells retain both original loop identities and require both descendants in the next course. It refuses
-/// branched joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
+/// branched tube joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
 /// live-loop ownership, and unknown circular layouts. A caller's vertex budget is a refusal bound,
 /// never a silent decimation request.
 ///
@@ -412,6 +420,14 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
         edge_split_cells(&source_nodes, &vertices, &courses, &id_to_vertex, topology)?;
     let finished_branches =
         terminal_panel_branches(&source_nodes, &vertices, &courses, &id_to_vertex, topology)?;
+    let divided_hem = divided_hem_join(
+        doc,
+        &source_nodes,
+        &vertices,
+        &courses,
+        &id_to_vertex,
+        topology,
+    )?;
     let retained_anchors: BTreeMap<_, _> = split_cells
         .iter()
         .map(|cell| (cell.retained_child, cell.split))
@@ -507,6 +523,15 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             ));
         }
         let previous: &Course = &courses[&previous_number];
+        let prev_wales: BTreeSet<i32> = if topology == KnitSurfaceTopology::Panel {
+            previous
+                .vertices
+                .iter()
+                .map(|&v| vertices[v].logical_wale)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
         let mut consumed = BTreeMap::new();
         for &vertex in &contour.vertices {
             for &parent in &parents[vertex] {
@@ -523,13 +548,18 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                     consumed.insert(parent, vertex);
                 }
             }
-            if parents[vertex].is_empty()
-                && vertices[vertex].logical_wale >= previous.first_wale
-                && vertices[vertex].logical_wale <= previous.last_wale
-            {
-                return Err(unsupported(
-                    "interior cast-on loops need an explicit eyelet/increase surface cell",
-                ));
+            if parents[vertex].is_empty() {
+                let blocked = if topology == KnitSurfaceTopology::Tube {
+                    vertices[vertex].logical_wale >= previous.first_wale
+                        && vertices[vertex].logical_wale <= previous.last_wale
+                } else {
+                    prev_wales.contains(&vertices[vertex].logical_wale)
+                };
+                if blocked {
+                    return Err(unsupported(
+                        "interior cast-on loops need an explicit eyelet/increase surface cell",
+                    ));
+                }
             }
             for pair in parents[vertex].windows(2) {
                 triangles.push([pair[0], vertex, pair[1]]);
@@ -549,24 +579,20 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
             ));
         }
         if topology == KnitSurfaceTopology::Tube {
-            connect_arc(&contour.vertices, true, &parents, &vertices, &mut triangles)?;
+            connect_arc(
+                &contour.vertices,
+                true,
+                None,
+                &parents,
+                &vertices,
+                &mut triangles,
+            )?;
         } else {
-            let mut start = 0;
-            for end in 1..=contour.vertices.len() {
-                let end_of_arc = end == contour.vertices.len()
-                    || i64::from(vertices[contour.vertices[end]].logical_wale)
-                        - i64::from(vertices[contour.vertices[end - 1]].logical_wale)
-                        != 1;
-                if end_of_arc {
-                    connect_arc(
-                        &contour.vertices[start..end],
-                        false,
-                        &parents,
-                        &vertices,
-                        &mut triangles,
-                    )?;
-                    start = end;
-                }
+            let hem_gap = divided_hem
+                .filter(|hem| hem.join_course == course)
+                .map(|hem| (hem.left_last_parent, hem.right_first_parent));
+            for arc in panel_arcs(&contour.vertices, &vertices) {
+                connect_arc(arc, false, hem_gap, &parents, &vertices, &mut triangles)?;
             }
         }
         last_course = Some(course);
@@ -840,9 +866,231 @@ fn edge_split_cells(
     Ok(cells)
 }
 
+fn panel_arcs<'a>(contour: &'a [usize], vertices: &[KnitSurfaceVertex]) -> Vec<&'a [usize]> {
+    let mut arcs = Vec::new();
+    let mut start = 0;
+    for end in 1..=contour.len() {
+        let end_of_arc = end == contour.len()
+            || i64::from(vertices[contour[end]].logical_wale)
+                - i64::from(vertices[contour[end - 1]].logical_wale)
+                != 1;
+        if end_of_arc {
+            arcs.push(&contour[start..end]);
+            start = end;
+        }
+    }
+    arcs
+}
+
+/// Validates a two-to-one divided-hem panel construction (two independently carried front-bed
+/// lower stretches joined across an empty gap by one joining course, with the second carrier
+/// retired and at least one body course above the join). The surface keeps the gap open below the
+/// joining course rather than bridging it with synthetic triangles.
+fn divided_hem_join(
+    doc: &KnitDoc,
+    source_nodes: &[&StitchNode],
+    vertices: &[KnitSurfaceVertex],
+    courses: &BTreeMap<u32, Course>,
+    id_to_vertex: &BTreeMap<u32, usize>,
+    topology: KnitSurfaceTopology,
+) -> Result<Option<DividedHemJoin>, Refusal> {
+    let keys = ["hem_join_course", "hem_left_carrier", "hem_right_carrier"];
+    if !keys.iter().any(|key| doc.metadata.contains_key(*key)) {
+        return Ok(None);
+    }
+    let refuse = |detail: &str| unsupported(format!("divided hem surface: {detail}"));
+    if topology != KnitSurfaceTopology::Panel {
+        return Err(refuse("divided hems apply only to open panels"));
+    }
+    if keys.iter().any(|key| !doc.metadata.contains_key(*key)) {
+        return Err(refuse(
+            "join course and both hem carriers must be declared together",
+        ));
+    }
+    let join_course = doc.metadata["hem_join_course"]
+        .parse::<u32>()
+        .ok()
+        .filter(|&course| course > 0)
+        .ok_or_else(|| refuse("join course must be a positive source course"))?;
+    let left_carrier = CarrierId::new(doc.metadata["hem_left_carrier"].clone())?;
+    let right_carrier = CarrierId::new(doc.metadata["hem_right_carrier"].clone())?;
+    if left_carrier == right_carrier {
+        return Err(refuse("the lower stretches require different carriers"));
+    }
+    if !doc.passes.is_empty()
+        || doc.metadata.contains_key("shoulder_start_course")
+        || doc.metadata.contains_key("upper_branch_carriers")
+        || doc.metadata.contains_key("held_neck_stitch_ids")
+    {
+        return Err(refuse(
+            "explicit passes and upper splits are not supported in a divided-hem surface",
+        ));
+    }
+    let (&first_course, _) = courses.first_key_value().unwrap();
+    let (&last_course, _) = courses.last_key_value().unwrap();
+    if first_course != 0
+        || courses.range(..=join_course).count() as u64 != u64::from(join_course) + 1
+    {
+        return Err(refuse(
+            "every source course from cast-on through the join must be present",
+        ));
+    }
+    if join_course >= last_course {
+        return Err(refuse(
+            "a divided-hem join requires at least one body course above the joining course",
+        ));
+    }
+    let (joining, retiring) = if join_course.is_multiple_of(2) {
+        (&left_carrier, &right_carrier)
+    } else {
+        (&right_carrier, &left_carrier)
+    };
+    let mut prev_wales = BTreeSet::new();
+    let mut prev_left = BTreeSet::new();
+    let mut prev_right = BTreeSet::new();
+    let mut left_last_parent = 0;
+    let mut right_first_parent = 0;
+    for (&course, contour) in courses.range(..=join_course) {
+        let arcs = panel_arcs(&contour.vertices, vertices);
+        if course < join_course {
+            if arcs.len() != 2 {
+                return Err(refuse(
+                    "every course below the join must have two separate lower stretches",
+                ));
+            }
+            let left_arc = arcs[0];
+            let right_arc = arcs[1];
+            if i64::from(vertices[*left_arc.last().unwrap()].logical_wale) + 1
+                >= i64::from(vertices[right_arc[0]].logical_wale)
+            {
+                return Err(refuse(
+                    "the left and right lower stretches must remain separated before the join",
+                ));
+            }
+            for (arc, carrier) in [(left_arc, &left_carrier), (right_arc, &right_carrier)] {
+                for &vertex in arc {
+                    let node = source_nodes[vertex];
+                    if node.bed != Bed::Front
+                        || node.split_to.is_some()
+                        || !matches!(
+                            node.kind,
+                            LoopKind::CastOn | LoopKind::Knit | LoopKind::Decrease
+                        )
+                        || node.carrier_ids.len() != 1
+                        || node.carrier_ids[0] != *carrier
+                    {
+                        return Err(refuse(
+                            "lower stretches require front-bed cast-on, knit or decrease stitches on their declared carrier",
+                        ));
+                    }
+                    if (course == 0 && node.kind != LoopKind::CastOn)
+                        || (node.kind == LoopKind::CastOn && prev_wales.contains(&node.wale))
+                    {
+                        return Err(refuse(
+                            "lower cast-on loops must start on empty needles",
+                        ));
+                    }
+                    for parent in &node.parents {
+                        let parent_node = source_nodes[id_to_vertex[&parent.stitch_id]];
+                        if parent_node.course.checked_add(1) != Some(course)
+                            || parent_node.carrier_ids != node.carrier_ids
+                        {
+                            return Err(refuse(
+                                "lower loops must consume parents within their own carrier stretch",
+                            ));
+                        }
+                    }
+                }
+            }
+            prev_wales = contour
+                .vertices
+                .iter()
+                .map(|&v| source_nodes[v].wale)
+                .collect();
+            prev_left = left_arc.iter().copied().collect();
+            prev_right = right_arc.iter().copied().collect();
+            left_last_parent = *left_arc.last().unwrap();
+            right_first_parent = right_arc[0];
+        } else {
+            if arcs.len() != 1 {
+                return Err(refuse(
+                    "the joining course must form one contiguous stretch",
+                ));
+            }
+            let mut seen_left = false;
+            let mut seen_right = false;
+            for &vertex in arcs[0] {
+                let node = source_nodes[vertex];
+                if node.bed != Bed::Front
+                    || node.split_to.is_some()
+                    || !matches!(
+                        node.kind,
+                        LoopKind::CastOn | LoopKind::Knit | LoopKind::Decrease
+                    )
+                    || node.carrier_ids.len() != 1
+                    || node.carrier_ids[0] != *joining
+                {
+                    return Err(refuse(
+                        "the joining course must use the outside joining carrier with front-bed cast-on, knit or decrease stitches",
+                    ));
+                }
+                if node.kind == LoopKind::CastOn && prev_wales.contains(&node.wale) {
+                    return Err(refuse("joining cast-on loops must occupy empty gap needles"));
+                }
+                if !node.parents.is_empty() {
+                    let all_left = node
+                        .parents
+                        .iter()
+                        .all(|p| prev_left.contains(&id_to_vertex[&p.stitch_id]));
+                    let all_right = node
+                        .parents
+                        .iter()
+                        .all(|p| prev_right.contains(&id_to_vertex[&p.stitch_id]));
+                    if all_left && !seen_right {
+                        seen_left = true;
+                    } else if all_right && seen_left {
+                        seen_right = true;
+                    } else {
+                        return Err(refuse(
+                            "the joining course must consume the left lower stretch before the right lower stretch",
+                        ));
+                    }
+                }
+            }
+            if !(seen_left && seen_right) {
+                return Err(refuse(
+                    "the joining course must consume both lower stretches",
+                ));
+            }
+        }
+    }
+    for (_, contour) in courses.range((Bound::Excluded(join_course), Bound::Unbounded)) {
+        if panel_arcs(&contour.vertices, vertices).len() != 1 {
+            return Err(refuse(
+                "every course above the join must remain one contiguous flat stretch",
+            ));
+        }
+        if contour
+            .vertices
+            .iter()
+            .any(|&v| source_nodes[v].carrier_ids.contains(retiring))
+        {
+            return Err(refuse(
+                "the retired hem carrier cannot be reused above the join",
+            ));
+        }
+    }
+    Ok(Some(DividedHemJoin {
+        join_course,
+        left_last_parent,
+        right_first_parent,
+    }))
+}
+
 fn connect_arc(
     current: &[usize],
     closed: bool,
+    hem_gap: Option<(usize, usize)>,
     parents: &[Vec<usize>],
     vertices: &[KnitSurfaceVertex],
     triangles: &mut Vec<[usize; 3]>,
@@ -863,6 +1111,16 @@ fn connect_arc(
     let join = |left: usize, right: usize, triangles: &mut Vec<[usize; 3]>| {
         let a = *parents[current[left]].last().unwrap();
         let b = parents[current[right % current.len()]][0];
+        if !closed && hem_gap == Some((a, b)) {
+            // Keep the open crotch gap between the two lower stretches free below the joining
+            // course; any gap cast-on loops join the continuum through the course above.
+            return Ok(());
+        }
+        if !closed && right > left + 1 {
+            return Err(unsupported(
+                "interior cast-on loops need an explicit eyelet/increase surface cell",
+            ));
+        }
         if a == b {
             // Parent sharing has already been restricted to the two exact descendants of
             // one declared edge split. Their wedge has one anchor, not a degenerate quad.

@@ -1096,3 +1096,282 @@ fn beanie_retains_actual_open_crown_and_branched_trousers_still_refuse() {
     assert_eq!(trousers_err.code, RefusalCode::UnqualifiedProcess);
     assert!(trousers_err.message.contains("branch-aware"));
 }
+
+fn outlined_divided_hem(join_height: f64, mirror: f64) -> KnitDoc {
+    let outline = vec![
+        [-70.0, 0.0],
+        [-20.0, 0.0],
+        [-20.0, join_height],
+        [20.0, join_height],
+        [20.0, 0.0],
+        [90.0, 0.0],
+        [90.0, 200.0],
+        [-70.0, 200.0],
+    ];
+    let profile = MachineProfile::hand_knit(4.0);
+    let draft = draft_outline_panel(
+        &OutlinePanelSpec {
+            name: "synthetic-divided-hem".into(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: outline.into_iter().map(|[x, y]| [mirror * x, y]).collect(),
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "synthetic-surface-fixture".into(),
+            carrier_id: CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: Some(0.01),
+        },
+        &GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: 4.0,
+            ..gauge()
+        },
+        &profile,
+    )
+    .unwrap();
+    assert!((draft.fidelity.area_overlap - 1.0).abs() < 1e-12);
+    compile_knit_doc(&draft.doc, &profile, None, None, None).unwrap();
+    draft.doc
+}
+
+#[test]
+fn divided_hem_surfaces_keep_crotch_open_and_exact_source_area() {
+    for join_height in [70.0, 80.0] {
+        for mirror in [1.0, -1.0] {
+            let doc = outlined_divided_hem(join_height, mirror);
+            let join: u32 = doc.metadata["hem_join_course"].parse().unwrap();
+            let surface = mesh_knit_doc(&doc, 2_000).unwrap();
+            assert_eq!(surface.topology, KnitSurfaceTopology::Panel);
+            assert_eq!(surface.vertices.len(), doc.stitches.len());
+            assert_eq!(surface.boundary_loops.len(), 1);
+            assert_eq!(surface.pattern_sha256, doc.canonical_sha256().unwrap());
+            let edges = surface_edges(&surface);
+            assert_eq!(
+                surface.vertices.len() + surface.triangles.len(),
+                edges.len() + 1,
+                "divided-hem panel must remain a topological disk"
+            );
+            let by_id: BTreeMap<_, _> = surface
+                .vertices
+                .iter()
+                .enumerate()
+                .map(|(v, node)| (node.stitch_id, v))
+                .collect();
+            for node in &doc.stitches {
+                for parent in &node.parents {
+                    let a = by_id[&node.id];
+                    let b = by_id[&parent.stitch_id];
+                    assert!(edges.contains(&(a.min(b), a.max(b))));
+                }
+            }
+            // No triangle may bridge the open crotch gap below the joining course.
+            let gap_wales: BTreeSet<i32> = doc
+                .stitches
+                .iter()
+                .filter(|n| n.course == join && n.kind == LoopKind::CastOn)
+                .map(|n| n.wale)
+                .collect();
+            assert!(!gap_wales.is_empty());
+            let boundary_ids: BTreeSet<u32> = surface.boundary_loops[0]
+                .iter()
+                .map(|&v| surface.vertices[v].stitch_id)
+                .collect();
+            for node in doc
+                .stitches
+                .iter()
+                .filter(|n| n.course == join && n.kind == LoopKind::CastOn)
+            {
+                assert!(
+                    boundary_ids.contains(&node.id),
+                    "gap cast-on stitch {} must lie on the open crotch boundary",
+                    node.id
+                );
+            }
+            for tri in &surface.triangles {
+                let nodes = tri.map(|v| &surface.vertices[v]);
+                if nodes.iter().any(|n| n.course < join) {
+                    assert!(
+                        nodes.iter().all(|n| !gap_wales.contains(&n.wale)),
+                        "triangle bridged the open divided-hem crotch: {nodes:?}"
+                    );
+                }
+            }
+            // Exact loop-centre area: two lower legs (widths 40 mm and 60 mm up to join_height)
+            // plus upper body (width 150 mm from join_height to 200 mm).
+            let area: f64 = surface
+                .tri_rest_m
+                .iter()
+                .map(|chart| (chart[1] - chart[0]).cross(chart[2] - chart[0]) * 0.5)
+                .sum();
+            let expected =
+                ((40.0 + 60.0) * join_height + 150.0 * (200.0 - join_height)) * 1e-6;
+            assert!((area - expected).abs() < 1e-14, "{area} != {expected}");
+            let mut reordered = doc.clone();
+            reordered.stitches.reverse();
+            let replay = mesh_knit_doc(&reordered, 2_000).unwrap();
+            assert_eq!(replay.vertices, surface.vertices);
+            assert_eq!(replay.triangles, surface.triangles);
+            assert_eq!(replay.tri_rest_m, surface.tri_rest_m);
+            assert_eq!(replay.boundary_loops, surface.boundary_loops);
+        }
+    }
+}
+
+#[test]
+fn divided_hem_star_and_studio_presets_mesh_as_single_boundary_disks() {
+    let profile = MachineProfile::hand_knit(4.0);
+    let studio_gauge = GaugeSpec {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: 4.0,
+        ..gauge()
+    };
+    let mirrored = |right: &[[f64; 2]]| -> Vec<[f64; 2]> {
+        let mut pts = right.to_vec();
+        for &[x, y] in right.iter().rev() {
+            if x != 0.0 {
+                pts.push([-x, y]);
+            }
+        }
+        pts
+    };
+    let star: Vec<[f64; 2]> = (0..10)
+        .map(|i| {
+            let angle = std::f64::consts::FRAC_PI_2 + i as f64 * std::f64::consts::PI / 5.0;
+            let r = if i % 2 == 0 { 110.0 } else { 65.0 };
+            let (s, c) = ftx_core::det::sin_cos(angle);
+            [r * c, r * s]
+        })
+        .collect();
+    let star_hem = star.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    let star_upright: Vec<[f64; 2]> = star.iter().map(|&[x, y]| [x, y - star_hem]).collect();
+    let heart = mirrored(&[
+        [7.0, 0.0],
+        [85.0, 72.0],
+        [125.0, 116.0],
+        [131.0, 146.0],
+        [123.0, 172.0],
+        [98.0, 194.0],
+        [76.0, 200.0],
+        [52.0, 194.0],
+        [26.0, 174.0],
+        [0.0, 148.0],
+    ]);
+    let upside_down_heart: Vec<[f64; 2]> = heart.iter().map(|&[x, y]| [-x, 200.0 - y]).collect();
+    let scoop_front = mirrored(&[
+        [115.0, 0.0],
+        [124.0, 145.0],
+        [108.0, 152.0],
+        [98.0, 172.0],
+        [94.0, 195.0],
+        [94.0, 250.0],
+        [45.0, 250.0],
+        [40.0, 220.0],
+        [25.0, 202.0],
+        [0.0, 197.0],
+    ]);
+    let crown = mirrored(&[
+        [125.0, 0.0],
+        [125.0, 145.0],
+        [109.0, 200.0],
+        [70.0, 110.0],
+        [16.0, 203.0],
+        [0.0, 220.0],
+    ]);
+    for (name, outline_mm, rib_hem_courses) in [
+        ("scoop-front", scoop_front, 6u32),
+        ("heart", heart, 0),
+        ("upside-down-heart", upside_down_heart, 0),
+        ("five-point-star", star_upright, 0),
+        ("three-prong-crown", crown, 0),
+    ] {
+        let draft = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: name.into(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm,
+                rib_hem_courses,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".into(),
+                carrier_id: CarrierId("1".into()),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &studio_gauge,
+            &profile,
+        )
+        .unwrap_or_else(|e| panic!("preset {name} draft failed: {e}"));
+        let surface = mesh_knit_doc(&draft.doc, 12_000)
+            .unwrap_or_else(|e| panic!("preset {name} surface failed: {e}"));
+        assert_eq!(surface.topology, KnitSurfaceTopology::Panel, "{name}");
+        assert_eq!(surface.vertices.len(), draft.doc.stitches.len(), "{name}");
+        assert_eq!(surface.boundary_loops.len(), 1, "{name}");
+        let edges = surface_edges(&surface);
+        assert_eq!(
+            surface.vertices.len() + surface.triangles.len(),
+            edges.len() + 1,
+            "{name} must remain a topological disk"
+        );
+    }
+}
+
+#[test]
+fn malformed_divided_hem_and_interior_caston_refuse_without_bridging() {
+    let doc = outlined_divided_hem(70.0, 1.0);
+    let join: u32 = doc.metadata["hem_join_course"].parse().unwrap();
+    let assert_refused = |candidate: &KnitDoc, expected: &str| {
+        candidate.validate().unwrap();
+        let refusal = mesh_knit_doc(candidate, 2_000).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::UnqualifiedProcess);
+        assert!(refusal.message.contains(expected), "{refusal}");
+    };
+
+    let mut undeclared = doc.clone();
+    undeclared.metadata.remove("hem_join_course");
+    undeclared.metadata.remove("hem_left_carrier");
+    undeclared.metadata.remove("hem_right_carrier");
+    assert_refused(&undeclared, "interior cast-on");
+
+    let mut partial = doc.clone();
+    partial.metadata.remove("hem_right_carrier");
+    assert_refused(&partial, "declared together");
+
+    let mut wrong_join_carrier = doc.clone();
+    let retiring = if join.is_multiple_of(2) {
+        doc.metadata["hem_right_carrier"].clone()
+    } else {
+        doc.metadata["hem_left_carrier"].clone()
+    };
+    wrong_join_carrier
+        .stitches
+        .iter_mut()
+        .find(|n| n.course == join)
+        .unwrap()
+        .carrier_ids = vec![CarrierId(retiring.clone())];
+    assert_refused(&wrong_join_carrier, "outside joining carrier");
+
+    let mut reused_retired = doc.clone();
+    reused_retired
+        .stitches
+        .iter_mut()
+        .find(|n| n.course == join + 1)
+        .unwrap()
+        .carrier_ids = vec![CarrierId(retiring)];
+    assert_refused(&reused_retired, "retired hem carrier");
+
+    let mut no_body = doc.clone();
+    no_body.stitches.retain(|n| n.course <= join);
+    assert_refused(&no_body, "body course above");
+
+    // A genuine interior eyelet CastOn in an ordinary panel still refuses.
+    let mut eyelet = draft_shaped_panel(&panel_spec(), &gauge(), &MachineProfile::kniterate_7e()).unwrap();
+    let target = eyelet
+        .stitches
+        .iter_mut()
+        .find(|n| n.course == 2 && n.wale == 0)
+        .unwrap();
+    target.kind = LoopKind::CastOn;
+    target.parents.clear();
+    assert_refused(&eyelet, "interior cast-on");
+}
