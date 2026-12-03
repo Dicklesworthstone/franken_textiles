@@ -266,53 +266,42 @@ impl DampingOptions {
         Ok(())
     }
 
-    /// Instantaneous SE(3)-invariant Rayleigh internal resistive forces `F_rayleigh(x0, v0)`
-    /// (`+∂Ψ_rate/∂v` contribution to `M a0 + ∇Ψ(x0) + F_drag(x0, v0) + F_rayleigh(x0, v0) = M g`)
-    /// for consistent initial acceleration in [`crate::integrator::TimeIntegrator::GeneralizedAlpha`].
+    /// Whether either stiffness-proportional Rayleigh internal damping constant is active.
+    #[must_use]
+    pub(crate) fn has_rayleigh(&self) -> bool {
+        self.rayleigh_membrane_s > 0.0 || self.rayleigh_bending_s > 0.0
+    }
+
+    /// Visits each element's exact Gauss–Newton Rayleigh damping matrix `C_e = β J_eᵀ K_e J_e`
+    /// evaluated at `x0` in deterministic element order (membranes, active scalar hinges,
+    /// source-panel patches).
     ///
-    /// Because `ψ_rate(x) = ½ (β/h) Δq(x)ᵀ K Δq(x)` has `Δq(x0) = 0`, its exact Hessian at `x0` is
-    /// purely Gauss–Newton `h ∇²ψ_rate(x0) = β J(x0)ᵀ K J(x0)`, so `H(x0) v0 = β J(x0)ᵀ K q̇(x0, v0)`
-    /// matches the continuum Kelvin–Voigt resistive force across membranes, scalar hinges, and
-    /// source-panel patches while remaining identically zero on rigid velocities and resting starts.
-    pub(crate) fn initial_rayleigh_resistance(
+    /// At `x0`, the displacement increment `Δq(x0) = 0`, so every visited block is symmetric
+    /// positive semidefinite and vanishes identically on rigid translations and rotations.
+    pub(crate) fn visit_initial_rayleigh_blocks(
         &self,
         model: &ClothModel,
         x0: &[Vec3],
-        v0: &[Vec3],
-    ) -> Result<Vec<Vec3>, Refusal> {
-        let mut f = vec![Vec3::ZERO; x0.len()];
-        if (self.rayleigh_membrane_s <= 0.0 && self.rayleigh_bending_s <= 0.0)
-            || v0.iter().all(|v| *v == Vec3::ZERO)
-        {
-            return Ok(f);
+        mut visit: impl FnMut(&[usize], &[f64]),
+    ) -> Result<(), Refusal> {
+        self.validate()?;
+        if !self.has_rayleigh() {
+            return Ok(());
         }
-        let mul_add = |out: &mut [Vec3], verts: &[usize], hess: &[f64]| {
-            let n = 3 * verts.len();
-            for a in 0..verts.len() {
-                let va = verts[a];
-                for ka in 0..3 {
-                    let row = (3 * a + ka) * n;
-                    let mut sum = 0.0;
-                    for b in 0..verts.len() {
-                        let vb = verts[b];
-                        sum += hess[row + 3 * b] * v0[vb].x
-                            + hess[row + 3 * b + 1] * v0[vb].y
-                            + hess[row + 3 * b + 2] * v0[vb].z;
-                    }
-                    match ka {
-                        0 => out[va].x += sum,
-                        1 => out[va].y += sum,
-                        _ => out[va].z += sum,
-                    }
-                }
-            }
-        };
         if self.rayleigh_membrane_s > 0.0 {
             for (i, e) in model.membranes.iter().enumerate() {
                 let e0 = e.strain(x0);
                 let q = model.material(i).q;
                 let local = e.strain_rate_local(x0, e0, &q, self.rayleigh_membrane_s);
-                mul_add(&mut f, &e.v, &local.hess);
+                if local.hess.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        format!(
+                            "initial Rayleigh membrane damping matrix on triangle {i} is non-finite"
+                        ),
+                    ));
+                }
+                visit(&e.v, &local.hess);
             }
         }
         if self.rayleigh_bending_s > 0.0 {
@@ -332,14 +321,68 @@ impl DampingOptions {
                 }
                 let coeff = self.rayleigh_bending_s * b * hinge.dihedral_weight();
                 let local = hinge.dihedral_quadratic_local(x0, theta0, coeff);
-                mul_add(&mut f, &hinge.v, &local.hess);
+                if local.hess.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        format!(
+                            "initial Rayleigh bending damping matrix on hinge {i} is non-finite"
+                        ),
+                    ));
+                }
+                visit(&hinge.v, &local.hess);
             }
-            for patch in model.panel_bending_patches() {
+            for (i, patch) in model.panel_bending_patches().iter().enumerate() {
                 let state0 = patch.rate_state(x0)?;
                 let local = patch.rate_local(x0, state0, self.rayleigh_bending_s);
-                mul_add(&mut f, &patch.v, &local.hess);
+                if local.hess.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        format!("initial Rayleigh panel damping matrix on patch {i} is non-finite"),
+                    ));
+                }
+                visit(&patch.v, &local.hess);
             }
         }
+        Ok(())
+    }
+
+    /// Instantaneous SE(3)-invariant Rayleigh internal resistive forces `F_rayleigh(x0, v0)`
+    /// (`+∂Ψ_rate/∂v` contribution to `M a0 + ∇Ψ(x0) + F_drag(x0, v0) + F_rayleigh(x0, v0) = M g`)
+    /// for consistent initial acceleration in [`crate::integrator::TimeIntegrator::GeneralizedAlpha`].
+    ///
+    /// Because `ψ_rate(x) = ½ (β/h) Δq(x)ᵀ K Δq(x)` has `Δq(x0) = 0`, its exact Hessian at `x0` is
+    /// purely Gauss–Newton `h ∇²ψ_rate(x0) = β J(x0)ᵀ K J(x0)`, so `H(x0) v0 = β J(x0)ᵀ K q̇(x0, v0)`
+    /// matches the continuum Kelvin–Voigt resistive force across membranes, scalar hinges, and
+    /// source-panel patches while remaining identically zero on rigid velocities and resting starts.
+    pub(crate) fn initial_rayleigh_resistance(
+        &self,
+        model: &ClothModel,
+        x0: &[Vec3],
+        v0: &[Vec3],
+    ) -> Result<Vec<Vec3>, Refusal> {
+        let mut f = vec![Vec3::ZERO; x0.len()];
+        if !self.has_rayleigh() || v0.iter().all(|v| *v == Vec3::ZERO) {
+            return Ok(f);
+        }
+        self.visit_initial_rayleigh_blocks(model, x0, |verts, hess| {
+            let n = 3 * verts.len();
+            for (a, &va) in verts.iter().enumerate() {
+                for ka in 0..3 {
+                    let row = (3 * a + ka) * n;
+                    let mut sum = 0.0;
+                    for (b, &vb) in verts.iter().enumerate() {
+                        sum += hess[row + 3 * b] * v0[vb].x
+                            + hess[row + 3 * b + 1] * v0[vb].y
+                            + hess[row + 3 * b + 2] * v0[vb].z;
+                    }
+                    match ka {
+                        0 => f[va].x += sum,
+                        1 => f[va].y += sum,
+                        _ => f[va].z += sum,
+                    }
+                }
+            }
+        })?;
         if f.iter().any(|v| !v.is_finite()) {
             return Err(Refusal::new(
                 RefusalCode::NonFinite,

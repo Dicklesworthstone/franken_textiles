@@ -663,9 +663,10 @@ fn kat_rayleigh_damping_preserves_rigid_translation_and_damps_generalized_alpha_
         Vec3::new(0.01, -0.02 * c30, 0.02 * s30),
     ];
     let fixed_h = [[true; 3], [true; 3], [true; 3], [false; 3]];
-    let run_osc = |rayleigh_b: f64| -> f64 {
+    let run_osc = |rayleigh_b: f64| -> (f64, f64) {
         let mut m = ClothModel::new(rest_h.clone(), &tris_h, cotton(), 5e-5, 0.15).unwrap();
         m.bending_model = BendingModel::DiscreteShells;
+        let e0 = m.elastic_energy(&x_pert);
         let mut s = Solver::new(m, x_pert.clone(), &fixed_h, Vec3::ZERO);
         s.integrator = TimeIntegrator::GeneralizedAlpha { rho_inf: 0.95 };
         s.damping = DampingOptions {
@@ -674,19 +675,26 @@ fn kat_rayleigh_damping_preserves_rigid_translation_and_damps_generalized_alpha_
             rayleigh_bending_s: rayleigh_b,
         };
         s.tol = 1e-9;
-        for _ in 0..80 {
-            s.step(1.0 / 240.0).unwrap();
+        // Hinge bending frequency is ω_b ≈ 194 rad/s (period ≈ 32.5 ms); h = 1/480 s resolves ~15.6
+        // steps per cycle over the same 1/3 s window so the undamped finite-rotation hinge stays on
+        // its physical energy shell instead of triggering high-frequency nonlinear membrane pumping.
+        for _ in 0..160 {
+            s.step(1.0 / 480.0).unwrap();
         }
-        // Kinetic + elastic energy remaining after 80 steps.
+        // Kinetic + elastic energy remaining after 1/3 s.
         let ke: f64 =
             s.v.iter()
                 .zip(&s.model.mass)
                 .map(|(v, &mass)| 0.5 * mass * v.norm2())
                 .sum();
-        ke + s.model.elastic_energy(&s.x)
+        (e0, ke + s.model.elastic_energy(&s.x))
     };
-    let e_undamped = run_osc(0.0);
-    let e_damped = run_osc(5e-3);
+    let (e0, e_undamped) = run_osc(0.0);
+    let (_, e_damped) = run_osc(5e-3);
+    assert!(
+        (0.8 * e0..=1.2 * e0).contains(&e_undamped),
+        "undamped Generalized-α hinge must ring near initial energy: end={e_undamped:.3e} vs start={e0:.3e}"
+    );
     assert!(
         e_damped < 0.05 * e_undamped,
         "Rayleigh damping should dissipate Generalized-α ringing: damped={e_damped:.3e} vs undamped={e_undamped:.3e}"

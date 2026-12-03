@@ -3805,33 +3805,34 @@ impl Solver {
                     }
                 }
             }
-            let f_rayleigh = self
-                .damping
-                .initial_rayleigh_resistance(&self.model, &x0, &v0)?;
-            for (vi, fr) in f_rayleigh.iter().enumerate() {
-                for k in 0..3 {
-                    if let Some(f) = self.free[3 * vi + k] {
-                        g0[f] += fr[k];
-                    }
-                }
-            }
-            let mut init = vec![Vec3::ZERO; x0.len()];
-            for (i, &m) in self.model.mass.iter().enumerate() {
-                if m > 0.0 {
-                    let mut acc = Vec3::ZERO;
-                    for k in 0..3 {
-                        if let Some(f) = self.free[3 * i + k] {
-                            let val = -g0[f] / m;
-                            match k {
-                                0 => acc.x = val,
-                                1 => acc.y = val,
-                                _ => acc.z = val,
+            let init = if self.damping.has_rayleigh() {
+                // Backward-Euler Rayleigh damping adds C_R (x_{n+1} - x_0) / h, whose parabolic
+                // stiffness h C_R / M can exceed 10^3 on stiff membranes. Solving the step-consistent
+                // SPD system (M + h C_R) a_0 = M g - ∇Ψ(x_0) - F_drag(x_0, v_0) - C_R v_0 preserves
+                // the exact continuum limit a_0 -> M^{-1}(f_0 - C_R v_0) as h -> 0, vanishes on
+                // rigid motion, and keeps a_0 and the Newmark predictor unconditionally bounded when
+                // h C_R >> M instead of injecting an explicit parabolic overshoot.
+                self.solve_initial_rayleigh_acceleration(&x0, &v0, &g0, h)?
+            } else {
+                let mut init = vec![Vec3::ZERO; x0.len()];
+                for (i, &m) in self.model.mass.iter().enumerate() {
+                    if m > 0.0 {
+                        let mut acc = Vec3::ZERO;
+                        for k in 0..3 {
+                            if let Some(f) = self.free[3 * i + k] {
+                                let val = -g0[f] / m;
+                                match k {
+                                    0 => acc.x = val,
+                                    1 => acc.y = val,
+                                    _ => acc.z = val,
+                                }
                             }
                         }
+                        init[i] = acc;
                     }
-                    init[i] = acc;
                 }
-            }
+                init
+            };
             if init.iter().any(|a| !a.is_finite()) {
                 return Err(Refusal::new(
                     RefusalCode::NonFinite,
@@ -3996,6 +3997,168 @@ impl Solver {
         self.a = new_a;
         self.accel_initialized = true;
         Ok(rep)
+    }
+
+    /// Solves the step-consistent SPD system `(M + h C_R) a_0 = -(g_0 + C_R v_0)` on active free
+    /// DOFs (`mass > 0`) for a cold [`TimeIntegrator::GeneralizedAlpha`] start with Rayleigh damping.
+    fn solve_initial_rayleigh_acceleration(
+        &self,
+        x0: &[Vec3],
+        v0: &[Vec3],
+        g0: &[f64],
+        h: f64,
+    ) -> Result<Vec<Vec3>, Refusal> {
+        if !(h.is_finite()
+            && h > 0.0
+            && (h * self.damping.rayleigh_membrane_s).is_finite()
+            && (h * self.damping.rayleigh_bending_s).is_finite())
+        {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("time step {h} s overflows initial Rayleigh damping scaling"),
+            ));
+        }
+        if v0.iter().any(|v| !v.is_finite()) {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "initial velocity is non-finite",
+            ));
+        }
+        if self.nfree == 0 {
+            self.damping
+                .visit_initial_rayleigh_blocks(&self.model, x0, |_, _| {})?;
+            return Ok(vec![Vec3::ZERO; x0.len()]);
+        }
+        let mut active_dof = vec![false; self.nfree];
+        for (i, &m) in self.model.mass.iter().enumerate() {
+            if m > 0.0 {
+                for k in 0..3 {
+                    if let Some(f) = self.free[3 * i + k] {
+                        active_dof[f] = true;
+                    }
+                }
+            }
+        }
+        let has_vel = v0.iter().any(|v| *v != Vec3::ZERO);
+        let mut rhs: Vec<f64> = g0
+            .iter()
+            .enumerate()
+            .map(|(f, &g)| if active_dof[f] { -g } else { 0.0 })
+            .collect();
+        let assemble = |project: bool, rhs_out: Option<&mut [f64]>| -> Result<Csr, Refusal> {
+            let mut coo = Coo::new(self.nfree, self.nfree);
+            let mut rhs_opt = rhs_out;
+            self.damping
+                .visit_initial_rayleigh_blocks(&self.model, x0, |verts, hess| {
+                    let n = 3 * verts.len();
+                    let mut scratch = Vec::new();
+                    let block = if project {
+                        scratch.extend_from_slice(hess);
+                        project_psd_translation_free(&mut scratch, verts.len());
+                        scratch.as_slice()
+                    } else {
+                        hess
+                    };
+                    if let Some(r) = rhs_opt.as_deref_mut()
+                        && has_vel
+                    {
+                        for (a, &va) in verts.iter().enumerate() {
+                            for ka in 0..3 {
+                                let Some(fa) = self.free[3 * va + ka] else {
+                                    continue;
+                                };
+                                if !active_dof[fa] {
+                                    continue;
+                                }
+                                let row = (3 * a + ka) * n;
+                                let mut sum = 0.0;
+                                for (b, &vb) in verts.iter().enumerate() {
+                                    sum += hess[row + 3 * b] * v0[vb].x
+                                        + hess[row + 3 * b + 1] * v0[vb].y
+                                        + hess[row + 3 * b + 2] * v0[vb].z;
+                                }
+                                r[fa] -= sum;
+                            }
+                        }
+                    }
+                    for a in 0..n {
+                        let Some(fa) = self.free[3 * verts[a / 3] + a % 3] else {
+                            continue;
+                        };
+                        if !active_dof[fa] {
+                            continue;
+                        }
+                        for b in 0..n {
+                            let Some(fb) = self.free[3 * verts[b / 3] + b % 3] else {
+                                continue;
+                            };
+                            if !active_dof[fb] {
+                                continue;
+                            }
+                            let sym_val = 0.5 * (block[a * n + b] + block[b * n + a]);
+                            coo.push(fa, fb, h * sym_val);
+                        }
+                    }
+                })?;
+            for (i, &m) in self.model.mass.iter().enumerate() {
+                for k in 0..3 {
+                    let Some(f) = self.free[3 * i + k] else {
+                        continue;
+                    };
+                    coo.push(f, f, if m > 0.0 { m } else { 1.0 });
+                }
+            }
+            Ok(coo.assemble())
+        };
+        let a_mat = assemble(false, Some(&mut rhs))?;
+        if rhs.iter().any(|v| !v.is_finite()) {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "consistent initial Rayleigh acceleration right-hand side is non-finite",
+            ));
+        }
+        let solve_spd = |mat: &Csr| -> Result<Option<Vec<f64>>, Refusal> {
+            let sym = SymbolicLdlt::analyze_with_permutation(mat, amd_order(mat)).map_err(|e| {
+                Refusal::new(
+                    RefusalCode::NotConverged,
+                    format!("initial Rayleigh acceleration symbolic analysis failed: {e}"),
+                )
+            })?;
+            Ok(match sym.factor(mat, &LdltOptions::default()) {
+                Ok(f) if f.inertia().negative == 0 => Some(f.solve(&rhs)),
+                _ => None,
+            })
+        };
+        let sol = match solve_spd(&a_mat)? {
+            Some(sol) => sol,
+            None => {
+                let projected = assemble(true, None)?;
+                solve_spd(&projected)?.ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::NotConverged,
+                        "initial Rayleigh acceleration system is not positive definite",
+                    )
+                })?
+            }
+        };
+        let mut init = vec![Vec3::ZERO; x0.len()];
+        for (i, &m) in self.model.mass.iter().enumerate() {
+            if m > 0.0 {
+                let mut acc = Vec3::ZERO;
+                for k in 0..3 {
+                    if let Some(f) = self.free[3 * i + k] {
+                        let val = sol[f];
+                        match k {
+                            0 => acc.x = val,
+                            1 => acc.y = val,
+                            _ => acc.z = val,
+                        }
+                    }
+                }
+                init[i] = acc;
+            }
+        }
+        Ok(init)
     }
 
     /// Steps until the largest speed stays below `v_tol` (m/s) for `quiet` consecutive steps, growing
@@ -6263,6 +6426,81 @@ mod strategy_and_integrator_tests {
         assert!(
             err_fine < 0.2 * err_coarse,
             "consistent Generalized-alpha a1 must refine cleanly with h: err_fine={err_fine:.3e}, err_coarse={err_coarse:.3e}"
+        );
+    }
+
+    #[test]
+    fn generalized_alpha_stiff_rayleigh_cold_start_stays_bounded_and_preserves_rigid_fall() {
+        // Stiff parabolic regime (h * beta_m * K / m >> 1): explicit a0 = -C_R v0 / m shoots
+        // the Generalized-alpha predictor backwards by O(h * C_R / M), whereas the step-consistent
+        // solve (M + h C_R) a0 = f0 - C_R v0 keeps the cold start bounded while still vanishing on
+        // rigid free fall.
+        let rest = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(0.006, 0.0),
+            Vec2::new(0.003, 0.006),
+        ];
+        let x0: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let model = ClothModel::new(
+            rest,
+            &[[0, 1, 2]],
+            Membrane::orthotropic(1200.0, 600.0, 0.25, 100.0, 1.0),
+            0.0,
+            0.18,
+        )
+        .unwrap();
+        let damping = DampingOptions {
+            air_drag: None,
+            rayleigh_membrane_s: 0.001,
+            rayleigh_bending_s: 0.0,
+        };
+        let mut stiff = Solver::new(
+            model.clone(),
+            x0.clone(),
+            &[[true; 3], [true; 3], [false; 3]],
+            Vec3::new(0.0, 0.0, -9.81),
+        );
+        stiff.integrator = TimeIntegrator::GeneralizedAlpha { rho_inf: 0.5 };
+        stiff.damping = damping;
+        stiff.v[2] = Vec3::new(0.0, 80.0, 0.0);
+        let rep = stiff.step(0.01).unwrap();
+        assert!(rep.converged);
+        assert!(
+            rep.energy_start < 1.0,
+            "cold-start stiff Rayleigh energy must stay bounded (not O(1e3..1e6) J): {}",
+            rep.energy_start
+        );
+        assert!(
+            (stiff.x[2] - x0[2]).norm() < 5e-3,
+            "stiff overdamped start must not overshoot: dx={:?}",
+            stiff.x[2] - x0[2]
+        );
+        assert!(
+            stiff.v[2].norm() <= 80.0,
+            "damped step must not amplify speed: v={:?}",
+            stiff.v[2]
+        );
+
+        // Rigid ballistic fall with the same Rayleigh damping must match exact -½ g t² to 1e-12.
+        let mut free_fall = Solver::new(
+            model,
+            x0.clone(),
+            &[[false; 3]; 3],
+            Vec3::new(0.0, 0.0, -9.81),
+        );
+        free_fall.integrator = TimeIntegrator::GeneralizedAlpha { rho_inf: 0.5 };
+        free_fall.damping = damping;
+        free_fall.tol = 1e-12;
+        free_fall.step(0.01).unwrap();
+        assert!(
+            (free_fall.x[0].z - (-0.5 * 9.81 * 1e-4)).abs() < 1e-12,
+            "rigid fall z={}",
+            free_fall.x[0].z
+        );
+        assert!(
+            (free_fall.a[0].z - (-9.81)).abs() < 1e-11,
+            "rigid fall a={:?}",
+            free_fall.a[0]
         );
     }
 
