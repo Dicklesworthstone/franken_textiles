@@ -1614,6 +1614,16 @@ retained identities, source-order invariance and unsupported cases are in `tests
 selected-material solver. These are continuum software checks, not independent yarn mechanics,
 empirical material qualification, physical knitting or wearer-fit evidence.
 
+Upper panel branches may finish at different source courses. Each early bind-off must complete an
+entire contiguous arc with one retiring carrier, one same-wale previous-course fabric parent per
+loop, and a complete endpoint-to-endpoint chain. Shared or returning carriers, missing chain links,
+dropped live loops and reuse of a bound-off loop refuse. All terminal source vertices remain on the
+actual free boundary while the other branches continue; no gap fill, cap, extra support or gauge
+resizing is introduced. `tests/knit_surface.rs` contains mirrored mitten and three/five-prong crown
+regressions, including a branch ending on its first split course, exact source edges and area,
+source-order invariance and malformed ownership. `tests/knit_doc_drape.rs` contains the small
+source-outline integration through material mass, body placement and requested gravity intervals.
+
 AutoKnit sleeves require an exact same-side wrist-cuff/armhole boundary pair and matching
 proximal/distal growth. The surface records `left_sleeve` or `right_sleeve` placement; draping
 uses the selected body's actual `arm_L`/`arm_R` frame and wrist landmark, preserving the source

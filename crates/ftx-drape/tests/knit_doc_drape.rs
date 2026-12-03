@@ -9,8 +9,9 @@ use ftx_drape::run::{DrapeBody, DrapeOptions};
 use ftx_drape::scene::PartFrames;
 use ftx_drape::{ClothModel, Membrane, PartFrame, Solver};
 use ftx_pattern::knit::{
-    AutoKnitConfig, CarrierId, GaugeSpec, KnitDoc, MachineProfile, ParametricPanelSpec,
-    WearerAgeClass, draft_autoknit_from_shell, draft_connected_panel, draft_shaped_panel,
+    AutoKnitConfig, CarrierId, GaugeSpec, KnitDoc, LoopKind, MachineProfile, OutlinePanelSpec,
+    ParametricPanelSpec, WearerAgeClass, draft_autoknit_from_shell, draft_connected_panel,
+    draft_outline_panel, draft_shaped_panel,
 };
 use ftx_pattern::material_catalog::ResolvedMaterial;
 use ftx_pattern::materials::Evidence;
@@ -1181,6 +1182,95 @@ fn connected_edge_increases_reach_source_bound_drape_with_selected_mass() {
         .sum();
     let mass: f64 = result.solver.model.mass.iter().sum();
     assert!((mass - 0.2 * area).abs() < 1e-14);
+}
+
+#[test]
+fn independently_finished_thumb_reaches_drape_without_extra_support_or_fabric() {
+    let profile = MachineProfile::hand_knit(4.0);
+    let doc = draft_outline_panel(
+        &OutlinePanelSpec {
+            name: "synthetic-small-mitten-panel".into(),
+            wearer_age_class: WearerAgeClass::Adult,
+            outline_mm: vec![
+                [-20.0, 0.0],
+                [20.0, 0.0],
+                [20.0, 24.0],
+                [5.0, 24.0],
+                [5.0, 12.0],
+                [-5.0, 12.0],
+                [-5.0, 40.0],
+                [-20.0, 40.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "synthetic-yarn".into(),
+            carrier_id: CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: Some(0.01),
+        },
+        &gauge(&profile),
+        &profile,
+    )
+    .unwrap()
+    .doc;
+    let (vertices, triangles) = cylinder(0.08, 0.55);
+    let frames = TestFrames(Some(500.0));
+    let body = body(&frames, &vertices, &triangles);
+    let mut options = preparation(flat_material(false));
+    options.drape_opts.drape_steps = 2;
+    let result = drape_knit_doc(&doc, &body, &options).unwrap();
+    assert_eq!(result.surface.vertices.len(), doc.stitches.len());
+    assert_eq!(
+        result.surface.pattern_sha256,
+        doc.canonical_sha256().unwrap()
+    );
+    assert_eq!(result.surface.boundary_loops.len(), 1);
+    assert_eq!(result.triangles, result.surface.triangles);
+    assert_eq!((result.sew_steps_run, result.drape_steps_run), (6, 2));
+    assert_eq!(result.unconverged_steps, 0);
+    assert_eq!(result.frames.len(), 9);
+    let supports = result.material_report["placement"]["support_stitch_ids"]
+        .as_array()
+        .unwrap();
+    assert_eq!(supports.len(), 2);
+    for (vertex, initial) in result.surface.vertices.iter().zip(&result.frames[0]) {
+        let node = doc
+            .stitches
+            .iter()
+            .find(|node| node.id == vertex.stitch_id)
+            .unwrap();
+        assert_eq!((vertex.course, vertex.wale), (node.course, node.wale));
+        assert!((initial.z - (0.5 + (f64::from(node.course) - 10.0) * 0.004)).abs() < 1e-14);
+        if supports.contains(&json!(node.id)) {
+            assert_eq!(
+                node.course, 10,
+                "only the highest source course is supported"
+            );
+        }
+        if node.kind == LoopKind::BindOff && node.course == 6 {
+            assert!(
+                !supports.contains(&json!(node.id)),
+                "the thumb top must remain free"
+            );
+        }
+    }
+    let area: f64 = result
+        .solver
+        .model
+        .membranes
+        .iter()
+        .map(|element| element.area)
+        .sum();
+    // Loop-centre widths: 35 mm at the base, 10 mm per branch. The thumb stops at
+    // 24 mm; the main panel continues to 40 mm. No rectangle fills their gap.
+    let expected = 0.035 * 0.012 + 0.010 * (0.024 - 0.012) + 0.010 * (0.040 - 0.012);
+    assert!((area - expected).abs() < 1e-14);
+    let mass: f64 = result.solver.model.mass.iter().sum();
+    assert!((mass - 0.2 * expected).abs() < 1e-14);
+    assert_eq!(
+        result.material_report["placement"]["dimensions_resized"],
+        false
+    );
 }
 
 #[test]

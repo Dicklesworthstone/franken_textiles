@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnitSurfaceTopology {
-    /// A connected open panel, including a held-centre neckline and separate shoulders.
+    /// A connected open panel, including held gaps and branches that bind off independently.
     Panel,
     /// A declared, connected torso, sleeve or beanie tube with two uncapped boundary rings.
     Tube,
@@ -123,7 +123,8 @@ fn unsupported(message: impl Into<String>) -> Refusal {
 /// Builds an intrinsic continuum mesh from admitted parent-loop topology.
 ///
 /// This bounded surface pathway admits ordinary cast-on/knit/purl/decrease/bind-off panels,
-/// same-bed outward edge split increases, and explicitly declared torso, sleeve and beanie tubes. Split
+/// same-bed outward edge split increases, independently bound-off upper branches, and explicitly
+/// declared torso, sleeve and beanie tubes. Split
 /// cells retain both original loop identities and require both descendants in the next course. It refuses
 /// branched joins, cable crossings, tuck/short-row schedules, undeclared parent reuse, omitted
 /// live-loop ownership, and unknown circular layouts. A caller's vertex budget is a refusal bound,
@@ -409,6 +410,8 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
     }
     let split_cells =
         edge_split_cells(&source_nodes, &vertices, &courses, &id_to_vertex, topology)?;
+    let finished_branches =
+        terminal_panel_branches(&source_nodes, &vertices, &courses, &id_to_vertex, topology)?;
     let retained_anchors: BTreeMap<_, _> = split_cells
         .iter()
         .map(|cell| (cell.retained_child, cell.split))
@@ -536,11 +539,11 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
                 triangles.push([original_parent, split, vertex]);
             }
         }
-        if previous
-            .vertices
-            .iter()
-            .any(|vertex| !consumed.contains_key(vertex) && !held.contains(vertex))
-        {
+        if previous.vertices.iter().any(|vertex| {
+            !consumed.contains_key(vertex)
+                && !held.contains(vertex)
+                && !finished_branches.contains(vertex)
+        }) {
             return Err(unsupported(
                 "the source drops or holds a previous-course loop without an admitted boundary declaration",
             ));
@@ -611,6 +614,123 @@ pub fn mesh_knit_doc(doc: &KnitDoc, max_vertices: usize) -> Result<KnitSurfaceMe
         wale_pitch_m,
         course_height_m,
     })
+}
+
+/// A disappearing upper branch is a completed chain, not an exemption for arbitrary dropped loops.
+/// Its whole contiguous course belongs to one retiring carrier; every loop takes its own previous
+/// fabric loop and (except at one end) the adjacent chain predecessor. The surface retains those
+/// source vertices as its free upper boundary, without inventing a cap or a stitch above them.
+fn terminal_panel_branches(
+    source_nodes: &[&StitchNode],
+    vertices: &[KnitSurfaceVertex],
+    courses: &BTreeMap<u32, Course>,
+    id_to_vertex: &BTreeMap<u32, usize>,
+    topology: KnitSurfaceTopology,
+) -> Result<BTreeSet<usize>, Refusal> {
+    let mut finished = BTreeSet::new();
+    if topology != KnitSurfaceTopology::Panel {
+        return Ok(finished);
+    }
+    let last_course = *courses.last_key_value().unwrap().0;
+    if !source_nodes
+        .iter()
+        .any(|node| node.course < last_course && node.kind == LoopKind::BindOff)
+    {
+        return Ok(finished);
+    }
+    let mut last_carrier_course = BTreeMap::new();
+    let mut carrier_course_counts = BTreeMap::new();
+    for node in source_nodes {
+        for carrier in &node.carrier_ids {
+            last_carrier_course.insert(carrier, node.course);
+            *carrier_course_counts
+                .entry((carrier, node.course))
+                .or_insert(0usize) += 1;
+        }
+    }
+    for (&course, contour) in courses.range(..last_course) {
+        let mut start = 0;
+        for end in 1..=contour.vertices.len() {
+            if end < contour.vertices.len()
+                && i64::from(vertices[contour.vertices[end - 1]].logical_wale) + 1
+                    == i64::from(vertices[contour.vertices[end]].logical_wale)
+            {
+                continue;
+            }
+            let arc = &contour.vertices[start..end];
+            start = end;
+            if !arc
+                .iter()
+                .any(|&vertex| source_nodes[vertex].kind == LoopKind::BindOff)
+            {
+                continue;
+            }
+            let refuse = || {
+                unsupported(format!(
+                    "course {course} must finish an entire independently carried branch with one complete terminal bind-off chain"
+                ))
+            };
+            let first = source_nodes[arc[0]];
+            if arc.len() < 2 || first.carrier_ids.len() != 1 {
+                return Err(refuse());
+            }
+            let carrier = &first.carrier_ids[0];
+            if last_carrier_course[carrier] != course
+                || carrier_course_counts[&(carrier, course)] != arc.len()
+                || arc.iter().any(|&vertex| {
+                    let node = source_nodes[vertex];
+                    node.kind != LoopKind::BindOff || node.carrier_ids != first.carrier_ids
+                })
+            {
+                return Err(refuse());
+            }
+            let chain_start =
+                arc.iter()
+                    .position(|&vertex| {
+                        source_nodes[vertex].parents.iter().all(|parent| {
+                            source_nodes[id_to_vertex[&parent.stitch_id]].course < course
+                        })
+                    })
+                    .ok_or_else(refuse)?;
+            if chain_start != 0 && chain_start + 1 != arc.len() {
+                return Err(refuse());
+            }
+            for (position, &vertex) in arc.iter().enumerate() {
+                let node = source_nodes[vertex];
+                let predecessor = if position == chain_start {
+                    None
+                } else if chain_start == 0 {
+                    Some(arc[position - 1])
+                } else {
+                    Some(arc[position + 1])
+                };
+                if node.parents.len() != 1 + usize::from(predecessor.is_some()) {
+                    return Err(refuse());
+                }
+                let fabric = node
+                    .parents
+                    .iter()
+                    .find(|parent| parent.stack_pos == 0)
+                    .ok_or_else(refuse)?;
+                let fabric = source_nodes[id_to_vertex[&fabric.stitch_id]];
+                if fabric.course.checked_add(1) != Some(course)
+                    || fabric.wale != node.wale
+                    || fabric.kind == LoopKind::BindOff
+                {
+                    return Err(refuse());
+                }
+                if let Some(predecessor) = predecessor
+                    && !node.parents.iter().any(|parent| {
+                        parent.stack_pos == 1 && parent.stitch_id == source_nodes[predecessor].id
+                    })
+                {
+                    return Err(refuse());
+                }
+            }
+            finished.extend(arc.iter().copied());
+        }
+    }
+    Ok(finished)
 }
 
 fn edge_split_cells(
