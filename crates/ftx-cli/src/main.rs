@@ -305,6 +305,7 @@ fn misspelt_in(argv: &[String], error: &str, usage: &str) -> Option<String> {
 }
 
 /// Parsed command line: the positional arguments and the `--flag value` (or `--flag=value`) options.
+#[derive(Debug)]
 struct Args {
     positional: Vec<String>,
     /// `--flag value` options; a repeated `--target` (scale-fit) or `--erase` (trace) keeps every value,
