@@ -26,8 +26,9 @@ use ftx_pattern::knit::{
     CarrierId, DrapeUncertaintyReceipt, GaugeSpec, KnitDoc, KnitInspectOptions,
     KnitSwatchQualification, MachineBackendKind, MachineProfile, ParametricPanelSpec, RibKind,
     SeamedPulloverSpec, StitchTexture, TextureZone, WearerAgeClass, apply_stitch_texture,
-    compile_knit_doc, draft_connected_neckline_panel, draft_seamed_pullover,
-    draft_short_row_neckline_panel, format_knit_inspection_text, inspect_knit_doc,
+    compile_knit_doc, default_colorwork_end_before_split, draft_connected_neckline_panel,
+    draft_seamed_pullover, draft_short_row_neckline_panel, format_knit_inspection_text,
+    inspect_knit_doc,
 };
 use ftx_trace::raster::load_target_raster_with_limit;
 use serde::{Deserialize, Serialize};
@@ -510,74 +511,23 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
             // Preserve the drafted bottom rib hem by default when applying a body texture.
             zone.start_course = Some(panel.rib_hem_courses.saturating_add(1));
         }
-        let is_colorwork = matches!(
-            texture,
-            StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
-        );
         if zone.end_course.is_none()
-            && is_colorwork
             && let Some(sh_start) = doc
                 .metadata
                 .get("shoulder_start_course")
                 .and_then(|s| s.parse::<u32>().ok())
         {
             let z0 = zone.start_course.unwrap_or(1);
-            let mut z1 = sh_start.saturating_sub(1);
-            if let StitchTexture::StrandedFairIsle {
-                motif_rows,
-                tile_courses: false,
-                ..
-            } = &texture
-                && !motif_rows.is_empty()
-            {
-                let count = u32::try_from(motif_rows.len()).map_err(|_| {
-                    Refusal::new(
-                        RefusalCode::BudgetExceeded,
-                        "motif course count exceeds u32",
-                    )
-                })?;
-                let finite_end = z0.checked_add(count - 1).ok_or_else(|| {
-                    Refusal::new(
-                        RefusalCode::BudgetExceeded,
-                        "motif course range exceeds u32",
-                    )
-                })?;
-                z1 = z1.min(finite_end);
+            if let Some(z1) = default_colorwork_end_before_split(
+                &doc,
+                &texture,
+                &zone,
+                z0,
+                sh_start,
+                "lower rib_hem_courses or neck_depth_mm, or supply an explicit texture_zone",
+            )? {
+                zone.end_course = Some(z1);
             }
-            if z1 >= z0 {
-                match &texture {
-                    StitchTexture::StrandedFairIsle { .. } if (z1 - z0 + 1) % 2 == 1 => {
-                        z1 = z1.saturating_sub(1);
-                    }
-                    StitchTexture::HorizontalStripes {
-                        primary_courses,
-                        secondary_courses,
-                        ..
-                    } if *primary_courses > 0
-                        && *secondary_courses > 0
-                        && *primary_courses % 2 == 0
-                        && *secondary_courses % 2 == 0 =>
-                    {
-                        let period = primary_courses.saturating_add(*secondary_courses);
-                        let phase = (z1 - z0) % period;
-                        if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
-                            z1 = z1.saturating_sub(1);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if z1 < z0 {
-                return Err(Refusal::new(
-                    RefusalCode::MachineStateInfeasible,
-                    format!(
-                        "no unsplit body courses starting at course {z0} remain before split shoulders at course {sh_start} for default '{}' colourwork",
-                        texture.name()
-                    ),
-                )
-                .repair("lower rib_hem_courses or neck_depth_mm, or supply an explicit texture_zone"));
-            }
-            zone.end_course = Some(z1);
         }
         let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
         doc = overlaid.doc;
@@ -3846,6 +3796,63 @@ mod tests {
         for role in ["front", "back", "left_sleeve", "right_sleeve"] {
             assert!(file_names.contains(&format!("{role}/pattern_ayab.png").as_str()));
             assert!(file_names.contains(&format!("{role}/ayab_session_checklist.json").as_str()));
+        }
+    }
+
+    #[test]
+    fn panel_preview_fair_isle_with_plain_rows_before_split_compiles_cleanly() {
+        let profile = resolve_knit_machine("hand-knit").unwrap();
+        for neck_depth in [32.0, 36.0, 40.0, 44.0] {
+            let req = json!({
+                "machine": "hand-knit",
+                "created": "2026-12-03T15:30",
+                "gauge": {
+                    "wales_per_100mm": 25.0,
+                    "courses_per_100mm": 25.0,
+                    "needle_pitch_mm": profile.needle_pitch_mm,
+                    "yarn_tex": 200.0,
+                    "thickness_mm": 2.0,
+                    "relaxed_after_wash": true
+                },
+                "panel": {
+                    "name": "nordic-front",
+                    "wearer_age_class": "child3_to14",
+                    "hem_width_mm": 200.0,
+                    "chest_width_mm": 200.0,
+                    "length_mm": 160.0,
+                    "armhole_depth_mm": 60.0,
+                    "armhole_inset_total_mm": 20.0,
+                    "neck_width_mm": 80.0,
+                    "neck_depth_mm": neck_depth,
+                    "rib_hem_courses": 0,
+                    "cam_setting": 7.0,
+                    "yarn_id": "merino-main",
+                    "carrier_id": "1",
+                    "has_hood_or_neck_drawstring": false
+                },
+                "texture": {
+                    "kind": "stranded_fair_isle",
+                    "secondary_carrier": "6",
+                    "secondary_yarn_id": "merino-contrast",
+                    "motif_rows": ["........", ".#.#.#.#", "#.#.#.#.", "........"],
+                    "tile_wales": true,
+                    "tile_courses": true,
+                    "trap_long_floats": true
+                }
+            })
+            .to_string();
+            let out: Value = serde_json::from_str(&knit_panel_preview_json(&req).unwrap()).unwrap();
+            let doc: KnitDoc = serde_json::from_str(out["pattern_json"].as_str().unwrap()).unwrap();
+            let split: u32 = doc.metadata["shoulder_start_course"].parse().unwrap();
+            let two_color: std::collections::BTreeSet<u32> = doc
+                .stitches
+                .iter()
+                .filter(|st| st.course < split && st.yarn_id == "merino-contrast")
+                .map(|st| st.course)
+                .collect();
+            assert!(two_color.len() >= 2 && two_color.len().is_multiple_of(2));
+            compile_knit_doc(&doc, &profile, None, None, None)
+                .unwrap_or_else(|e| panic!("neck_depth={neck_depth} compile failed: {e}"));
         }
     }
 }

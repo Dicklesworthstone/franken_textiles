@@ -2052,6 +2052,7 @@ pub fn compile_knit_doc(
             && !profile.automated_carriage_control
             && let Some(schedule) = shoulder
             && schedule.finish_held_at_split
+            && course_idx >= schedule.start
         {
             for branch in &schedule.branches {
                 if finished_shoulder_carriers.contains(&branch.carrier)

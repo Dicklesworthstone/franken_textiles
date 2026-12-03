@@ -694,8 +694,8 @@ pub fn apply_stitch_texture(
             let mut effective_z_end = z_end;
             if zone.end_course.is_none()
                 && z_end < last_course
-                && *primary_courses % 2 == 0
-                && *secondary_courses % 2 == 0
+                && primary_courses.is_multiple_of(2)
+                && secondary_courses.is_multiple_of(2)
                 && z_end > z_start
             {
                 let phase = (z_end - z_start) % period;
@@ -793,59 +793,17 @@ pub fn apply_stitch_texture(
             // it; explicit odd zones refuse fail-closed in pass scheduling below.
             let mut effective_z_end = z_end;
             if zone.end_course.is_none() {
-                let sel = i64::from(zone.preserve_selvedge_wales);
-                let two_color_courses: Vec<u32> = by_course_indices
-                    .iter()
-                    .filter(|&(&c, idxs)| {
-                        if c < z_start
-                            || c > z_end
-                            || idxs.iter().all(|&i| {
-                                matches!(out.stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff)
-                            })
-                        {
-                            return false;
-                        }
-                        let c_rel = (c - z_start) as usize;
-                        let mr = if *tile_courses {
-                            c_rel % motif_h
-                        } else if c_rel < motif_h {
-                            c_rel
-                        } else {
-                            return false;
-                        };
-                        let (c_min_w, c_max_w) = course_wale_bounds(&out.stitches, idxs);
-                        let mut has_primary = false;
-                        let mut has_secondary = false;
-                        for &idx in idxs {
-                            let st = &out.stitches[idx];
-                            let in_win = in_wale_window(st.wale, zone, c_min_w, c_max_w, sel)
-                                && !matches!(st.kind, LoopKind::CastOn | LoopKind::BindOff);
-                            let is_secondary = if in_win {
-                                let w_off = i64::from(st.wale) - i64::from(wale_origin);
-                                let col_idx = if *tile_wales {
-                                    Some(w_off.rem_euclid(motif_w as i64) as usize)
-                                } else if w_off >= 0 && (w_off as usize) < motif_w {
-                                    Some(w_off as usize)
-                                } else {
-                                    None
-                                };
-                                col_idx.is_some_and(|mc| motif[mr][mc])
-                            } else {
-                                false
-                            };
-                            if is_secondary {
-                                has_secondary = true;
-                            } else {
-                                has_primary = true;
-                            }
-                            if has_primary && has_secondary {
-                                return true;
-                            }
-                        }
-                        false
-                    })
-                    .map(|(&c, _)| c)
-                    .collect();
+                let two_color_courses = stranded_two_color_courses_from_index(
+                    &out.stitches,
+                    &by_course_indices,
+                    &motif,
+                    *tile_wales,
+                    *tile_courses,
+                    zone,
+                    z_start,
+                    z_end,
+                    wale_origin,
+                );
                 if two_color_courses.len() >= 3
                     && two_color_courses.len() % 2 == 1
                     && (z_end < last_course
@@ -1070,6 +1028,189 @@ pub fn apply_stitch_texture(
             notes,
         },
     })
+}
+
+/// Resolve the default inclusive `end_course` for a colourwork texture (`HorizontalStripes` or
+/// `StrandedFairIsle`) before independently carried upper branches begin at `split_course`.
+///
+/// For `StrandedFairIsle`, counts the courses in `first_course..split_course` that actually
+/// produce both primary and secondary stitches (accounting for narrow or pointed hems, selvedge
+/// preservation, motif tiling, and all-primary motif rows) and trims an odd count (`>= 3`) back
+/// to the preceding two-color course so the primary carrier returns to its starting edge before
+/// the split. Returns `Ok(None)` for non-colourwork textures.
+///
+/// # Errors
+/// [`RefusalCode::InvalidDocument`] for an invalid motif grid, [`RefusalCode::BudgetExceeded`] on
+/// `u32` overflow, or [`RefusalCode::MachineStateInfeasible`] when no valid colourwork range fits
+/// before `split_course`.
+pub fn default_colorwork_end_before_split(
+    doc: &KnitDoc,
+    texture: &StitchTexture,
+    zone: &TextureZone,
+    first_course: u32,
+    split_course: u32,
+    repair_hint: &str,
+) -> Result<Option<u32>, Refusal> {
+    let no_body_courses = |detail: Option<&str>| {
+        let suffix = detail.map_or_else(String::new, |d| format!(" ({d})"));
+        Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "no unsplit body courses starting at course {first_course} remain before split shoulders at course {split_course} for default '{}' colourwork{suffix}",
+                texture.name()
+            ),
+        )
+        .repair(repair_hint)
+    };
+    let mut last = split_course.saturating_sub(1);
+    match texture {
+        StitchTexture::StrandedFairIsle {
+            motif_rows,
+            tile_wales,
+            tile_courses,
+            ..
+        } => {
+            if last < first_course {
+                return Err(no_body_courses(None));
+            }
+            let motif = parse_motif_grid(motif_rows)?;
+            if !*tile_courses {
+                let count = u32::try_from(motif.len()).map_err(|_| {
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course count exceeds u32",
+                    )
+                })?;
+                let finite_end = first_course.checked_add(count - 1).ok_or_else(|| {
+                    Refusal::new(
+                        RefusalCode::BudgetExceeded,
+                        "motif course range exceeds u32",
+                    )
+                })?;
+                last = last.min(finite_end);
+            }
+            let mut by_course_indices: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+            for (idx, st) in doc.stitches.iter().enumerate() {
+                by_course_indices.entry(st.course).or_default().push(idx);
+            }
+            let global_min_wale = doc.stitches.iter().map(|s| s.wale).min().unwrap_or(0);
+            let wale_origin = zone.start_wale.unwrap_or(global_min_wale);
+            let two_color = stranded_two_color_courses_from_index(
+                &doc.stitches,
+                &by_course_indices,
+                &motif,
+                *tile_wales,
+                *tile_courses,
+                zone,
+                first_course,
+                last,
+                wale_origin,
+            );
+            if two_color.len() == 1 {
+                return Err(no_body_courses(Some(
+                    "only 1 two-color course fits, which cannot return the primary carrier to its starting edge",
+                )));
+            }
+            if two_color.len() >= 3 && two_color.len() % 2 == 1 {
+                last = two_color[two_color.len() - 2];
+            }
+            Ok(Some(last))
+        }
+        StitchTexture::HorizontalStripes {
+            primary_courses,
+            secondary_courses,
+            ..
+        } => {
+            if last < first_course {
+                return Err(no_body_courses(None));
+            }
+            if *primary_courses > 0
+                && *secondary_courses > 0
+                && primary_courses.is_multiple_of(2)
+                && secondary_courses.is_multiple_of(2)
+            {
+                let period = primary_courses.saturating_add(*secondary_courses);
+                let phase = (last - first_course) % period;
+                if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
+                    last = last.saturating_sub(1);
+                }
+            }
+            if last < first_course {
+                return Err(no_body_courses(None));
+            }
+            Ok(Some(last))
+        }
+        _ => Ok(None),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stranded_two_color_courses_from_index(
+    stitches: &[StitchNode],
+    by_course_indices: &BTreeMap<u32, Vec<usize>>,
+    motif: &[Vec<bool>],
+    tile_wales: bool,
+    tile_courses: bool,
+    zone: &TextureZone,
+    z_start: u32,
+    z_end: u32,
+    wale_origin: i32,
+) -> Vec<u32> {
+    let motif_h = motif.len();
+    let motif_w = motif[0].len();
+    let sel = i64::from(zone.preserve_selvedge_wales);
+    by_course_indices
+        .iter()
+        .filter(|&(&c, idxs)| {
+            if c < z_start
+                || c > z_end
+                || idxs
+                    .iter()
+                    .all(|&i| matches!(stitches[i].kind, LoopKind::CastOn | LoopKind::BindOff))
+            {
+                return false;
+            }
+            let c_rel = (c - z_start) as usize;
+            let mr = if tile_courses {
+                c_rel % motif_h
+            } else if c_rel < motif_h {
+                c_rel
+            } else {
+                return false;
+            };
+            let (c_min_w, c_max_w) = course_wale_bounds(stitches, idxs);
+            let mut has_primary = false;
+            let mut has_secondary = false;
+            for &idx in idxs {
+                let st = &stitches[idx];
+                let in_win = in_wale_window(st.wale, zone, c_min_w, c_max_w, sel)
+                    && !matches!(st.kind, LoopKind::CastOn | LoopKind::BindOff);
+                let is_secondary = if in_win {
+                    let w_off = i64::from(st.wale) - i64::from(wale_origin);
+                    let col_idx = if tile_wales {
+                        Some(w_off.rem_euclid(motif_w as i64) as usize)
+                    } else if w_off >= 0 && (w_off as usize) < motif_w {
+                        Some(w_off as usize)
+                    } else {
+                        None
+                    };
+                    col_idx.is_some_and(|mc| motif[mr][mc])
+                } else {
+                    false
+                };
+                if is_secondary {
+                    has_secondary = true;
+                } else {
+                    has_primary = true;
+                }
+                if has_primary && has_secondary {
+                    return true;
+                }
+            }
+            false
+        })
+        .map(|(&c, _)| c)
+        .collect()
 }
 
 fn course_wale_bounds(stitches: &[StitchNode], indices: &[usize]) -> (i32, i32) {

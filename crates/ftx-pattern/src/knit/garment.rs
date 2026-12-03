@@ -502,52 +502,28 @@ pub fn draft_seamed_pullover(
             } else {
                 None
             };
-            let is_colorwork = matches!(
-                texture,
-                StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
-            );
-            let mut end_course = None;
-            if is_colorwork
-                && let Some(sh_start) = doc
-                    .metadata
-                    .get("shoulder_start_course")
-                    .and_then(|s| s.parse::<u32>().ok())
-            {
-                let z0 = start_course.unwrap_or(1);
-                let mut z1 = sh_start.saturating_sub(1);
-                if z1 > z0 {
-                    match texture {
-                        StitchTexture::StrandedFairIsle { .. } if (z1 - z0 + 1) % 2 == 1 => {
-                            z1 -= 1;
-                        }
-                        StitchTexture::HorizontalStripes {
-                            primary_courses,
-                            secondary_courses,
-                            ..
-                        } if *primary_courses > 0
-                            && *secondary_courses > 0
-                            && *primary_courses % 2 == 0
-                            && *secondary_courses % 2 == 0 =>
-                        {
-                            let period = primary_courses.saturating_add(*secondary_courses);
-                            let phase = (z1 - z0) % period;
-                            if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1
-                            {
-                                z1 -= 1;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                end_course = Some(z1);
-            }
-            let zone = TextureZone {
+            let mut zone = TextureZone {
                 start_course,
-                end_course,
+                end_course: None,
                 start_wale: None,
                 end_wale: None,
                 preserve_selvedge_wales: 1,
             };
+            if let Some(sh_start) = doc
+                .metadata
+                .get("shoulder_start_course")
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                let z0 = start_course.unwrap_or(1);
+                zone.end_course = super::texture::default_colorwork_end_before_split(
+                    &doc,
+                    texture,
+                    &zone,
+                    z0,
+                    sh_start,
+                    "lower body_rib_courses or neck_depth_mm, or increase body_length_mm",
+                )?;
+            }
             doc = apply_stitch_texture(&doc, texture, &zone, profile)?.doc;
         }
         doc.metadata.insert(
@@ -1823,5 +1799,79 @@ mod tests {
             slipped_top.validate().unwrap_err().code,
             RefusalCode::InvalidDocument
         );
+    }
+
+    #[test]
+    fn seamed_pullover_fair_isle_with_plain_motif_rows_trims_to_actual_even_two_color_courses() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let mut spec = SeamedPulloverSpec {
+            name: "nordic-border-pullover".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            chest_girth_mm: 400.0,
+            hem_girth_mm: 400.0,
+            body_length_mm: 160.0,
+            armhole_depth_mm: 80.0,
+            sleeve_length_mm: 120.0,
+            cuff_girth_mm: 120.0,
+            neck_width_mm: 100.0,
+            front_neck_depth_mm: 40.0,
+            back_neck_depth_mm: 0.0,
+            body_rib_courses: 0,
+            cuff_rib_courses: 0,
+            rib_kind: RibKind::Rib1x1,
+            body_texture: Some(StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("6".to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec![
+                    "........".to_string(),
+                    ".#.#.#.#".to_string(),
+                    "#.#.#.#.".to_string(),
+                    "........".to_string(),
+                ],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            }),
+            cam_setting: 7.0,
+            yarn_id: "merino-main".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            max_seam_length_mismatch_mm: 4.0,
+            has_hood_or_neck_drawstring: false,
+        };
+        // Sweep all four phases mod 4 of the 4-row Nordic border so both raw-span mismatch
+        // cases (even raw span with odd two-color count, and odd raw span with even count) pass.
+        for neck_depth in [32.0, 36.0, 40.0, 44.0] {
+            spec.front_neck_depth_mm = neck_depth;
+            let draft = draft_seamed_pullover(&spec, &gauge, &profile)
+                .unwrap_or_else(|e| panic!("neck_depth={neck_depth} failed: {e}"));
+            let front = &draft.pieces[0].doc;
+            let split: u32 = front.metadata["shoulder_start_course"].parse().unwrap();
+            let contrast_courses: std::collections::BTreeSet<u32> = front
+                .stitches
+                .iter()
+                .filter(|st| st.course < split && st.yarn_id == "merino-contrast")
+                .map(|st| st.course)
+                .collect();
+            assert!(
+                contrast_courses.len() >= 2 && contrast_courses.len().is_multiple_of(2),
+                "neck_depth={neck_depth} expected even two-color courses, got {:?}",
+                contrast_courses
+            );
+            for piece in &draft.pieces {
+                crate::knit::compile_knit_doc(&piece.doc, &profile, None, None, None)
+                    .unwrap_or_else(|e| {
+                        panic!("neck_depth={neck_depth} piece {:?} failed: {e}", piece.role)
+                    });
+            }
+        }
     }
 }

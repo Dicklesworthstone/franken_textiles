@@ -827,34 +827,99 @@ pub fn export_hand_knit_document(
         .and_then(|value| value.parse::<u32>().ok())
         .and_then(|course| course.checked_add(1))
     {
-        let _ = writeln!(
-            instr,
-            "Start separate shoulder sections at chart course {start}. Keep the neckline loops on hold; use a separate yarn supply for each shoulder."
-        );
-        for (side, key) in [
-            ("Left", "left_shoulder_carrier"),
-            ("Right", "right_shoulder_carrier"),
-        ] {
-            if let Some(carrier) = doc.metadata.get(key) {
-                let direction_key = format!("shoulder_initial_direction_{carrier}");
-                let direction = match doc.metadata.get(&direction_key).map(String::as_str) {
-                    Some("plus") => "increasing wale order",
-                    Some("minus") => "decreasing wale order",
-                    _ => "the direction given in the source pattern",
+        let manual_gap_bind_off = doc.metadata.get("held_gap_finishing").map(String::as_str)
+            == Some("manual_before_branches");
+        let upper_carriers: Vec<&str> = doc
+            .metadata
+            .get("upper_branch_carriers")
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|c| !c.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if manual_gap_bind_off {
+            let section_word = if upper_carriers.len() >= 3 {
+                "upper branch"
+            } else {
+                "shoulder"
+            };
+            let _ = writeln!(
+                instr,
+                "Start separate {section_word} sections at chart course {start}. Secure and bind off the gap loops before starting the branches; use a separate yarn supply for each branch."
+            );
+        } else {
+            let _ = writeln!(
+                instr,
+                "Start separate shoulder sections at chart course {start}. Keep the neckline loops on hold; use a separate yarn supply for each shoulder."
+            );
+        }
+        let branch_direction = |carrier: &str| {
+            let direction_key = format!("shoulder_initial_direction_{carrier}");
+            match doc.metadata.get(&direction_key).map(String::as_str) {
+                Some("plus") => "increasing wale order",
+                Some("minus") => "decreasing wale order",
+                _ => "the direction given in the source pattern",
+            }
+        };
+        if upper_carriers.len() >= 3 {
+            let count = upper_carriers.len();
+            for (idx, carrier) in upper_carriers.iter().enumerate() {
+                let label = if idx == 0 {
+                    "Branch 1 (left)".to_string()
+                } else if idx + 1 == count {
+                    format!("Branch {count} (right)")
+                } else {
+                    format!("Branch {}", idx + 1)
                 };
+                let direction = branch_direction(carrier);
                 let _ = writeln!(
                     instr,
-                    "{side} shoulder: carrier {}, first pass in {direction}; alternate direction on subsequent courses.",
+                    "{label}: carrier {}, first pass in {direction}; alternate direction on subsequent courses.",
                     ascii_text(carrier)
                 );
             }
+        } else {
+            for (side, key) in [
+                ("Left", "left_shoulder_carrier"),
+                ("Right", "right_shoulder_carrier"),
+            ] {
+                if let Some(carrier) = doc.metadata.get(key) {
+                    let direction = branch_direction(carrier);
+                    let _ = writeln!(
+                        instr,
+                        "{side} shoulder: carrier {}, first pass in {direction}; alternate direction on subsequent courses.",
+                        ascii_text(carrier)
+                    );
+                }
+            }
         }
-        if let Some(ids) = doc.metadata.get("held_neck_stitch_ids") {
+        let left_end = doc
+            .metadata
+            .get("left_branch_bind_off_course")
+            .and_then(|v| v.parse::<u32>().ok())
+            .and_then(|c| c.checked_add(1));
+        let right_end = doc
+            .metadata
+            .get("right_branch_bind_off_course")
+            .and_then(|v| v.parse::<u32>().ok())
+            .and_then(|c| c.checked_add(1));
+        if let (Some(l_end), Some(r_end)) = (left_end, right_end)
+            && l_end != r_end
+        {
             let _ = writeln!(
                 instr,
-                "Held neckline source stitch IDs: {}.\n",
-                ascii_text(ids)
+                "Asymmetric branch heights: left branch finishes at chart course {l_end}; right branch finishes at chart course {r_end}."
             );
+        }
+        if let Some(ids) = doc.metadata.get("held_neck_stitch_ids") {
+            let label = if manual_gap_bind_off {
+                "Manually bound-off gap source stitch IDs"
+            } else {
+                "Held neckline source stitch IDs"
+            };
+            let _ = writeln!(instr, "{label}: {}.\n", ascii_text(ids));
         }
     }
     if !doc.short_row_turns.is_empty() {
@@ -2174,5 +2239,112 @@ mod tests {
         assert!(exported.instructions_text.contains("*[C1] k2, [C2] k2* x"));
         assert!(exported.instructions_text.contains("est "));
         assert!(exported.instructions_text.contains("200 tex"));
+    }
+
+    #[test]
+    fn manual_gap_multi_branch_and_asymmetric_shoulder_instructions_do_not_contradict_finishing() {
+        use ftx_pattern::knit::{
+            GaugeSpec, MachineProfile, OutlinePanelSpec, WearerAgeClass, draft_outline_panel,
+        };
+
+        let hand_profile = MachineProfile::hand_knit(4.0);
+        let hand_gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: hand_profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: None,
+            relaxed_after_wash: true,
+        };
+        let crown_spec = OutlinePanelSpec {
+            name: "three_prong_crown".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [160.0, 0.0],
+                [160.0, 110.0],
+                [120.0, 110.0],
+                [120.0, 60.0],
+                [100.0, 60.0],
+                [100.0, 110.0],
+                [60.0, 110.0],
+                [60.0, 60.0],
+                [40.0, 60.0],
+                [40.0, 110.0],
+                [0.0, 110.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: hand_profile.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let crown = draft_outline_panel(&crown_spec, &hand_gauge, &hand_profile).unwrap();
+        let crown_export = export_hand_knit_document(&crown.doc, "2026-12-03T15:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&crown_export.svg_text, "crown.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&crown_export.pdf_bytes, "crown.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        let guide = &crown_export.instructions_text;
+        assert!(
+            guide.contains("Secure and bind off the gap loops before starting the branches"),
+            "guide should match manual_before_branches finishing:\n{guide}"
+        );
+        assert!(
+            !guide.contains("Keep the neckline loops on hold"),
+            "manual_before_branches guide must not contradict itself by saying keep on hold:\n{guide}"
+        );
+        assert!(guide.contains("Branch 1 (left): carrier"));
+        assert!(guide.contains("Branch 2: carrier"));
+        assert!(guide.contains("Branch 3 (right): carrier"));
+        assert!(guide.contains("Manually bound-off gap source stitch IDs:"));
+        assert!(!guide.contains("Held neckline source stitch IDs:"));
+
+        // Asymmetric 2-branch manual AYAB panel reports distinct branch completion chart courses.
+        let ayab = MachineProfile::brother_kh930_ayab();
+        let ayab_gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: ayab.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: None,
+            relaxed_after_wash: true,
+        };
+        let asym_spec = OutlinePanelSpec {
+            name: "asymmetric_ayab_shoulders".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [100.0, 0.0],
+                [100.0, 130.0],
+                [60.0, 130.0],
+                [60.0, 60.0],
+                [40.0, 60.0],
+                [40.0, 100.0],
+                [0.0, 100.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "merino-180tex".to_string(),
+            carrier_id: ayab.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let asym = draft_outline_panel(&asym_spec, &ayab_gauge, &ayab).unwrap();
+        let asym_export = export_hand_knit_document(&asym.doc, "2026-12-03T15:00").unwrap();
+        let asym_guide = &asym_export.instructions_text;
+        assert!(
+            asym_guide.contains("Asymmetric branch heights: left branch finishes at chart course"),
+            "asymmetric shoulder guide should report unequal branch completion courses:\n{asym_guide}"
+        );
+        assert!(asym_guide.contains("Manually bound-off gap source stitch IDs:"));
+        assert!(!asym_guide.contains("Keep the neckline loops on hold"));
     }
 }

@@ -51,7 +51,7 @@ pub use inspect::{
 };
 pub use texture::{
     StitchTexture, TextureFloatWarning, TextureOverlayReport, TextureOverlayResult, TextureZone,
-    apply_stitch_texture,
+    apply_stitch_texture, default_colorwork_end_before_split,
 };
 pub use trousers::{
     BodyTrousersDraft, BodyTrousersReport, BodyTrousersSpec, BranchedTrousersSpec,

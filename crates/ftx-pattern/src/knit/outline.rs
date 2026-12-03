@@ -192,10 +192,6 @@ pub fn draft_outline_panel_with_texture(
     // cannot replace them with one float across the neck or a manually finished gap.
     let mut scope_note = None;
     if zone.end_course.is_none()
-        && matches!(
-            texture,
-            StitchTexture::HorizontalStripes { .. } | StitchTexture::StrandedFairIsle { .. }
-        )
         && let Some(split) = draft
             .doc
             .metadata
@@ -205,65 +201,19 @@ pub fn draft_outline_panel_with_texture(
         let first = zone
             .start_course
             .unwrap_or_else(|| hem_join.map_or(1, |j| j.saturating_add(1)));
-        let mut last = split.saturating_sub(1);
-        if let StitchTexture::StrandedFairIsle {
-            motif_rows,
-            tile_courses: false,
-            ..
-        } = texture
-            && !motif_rows.is_empty()
-        {
-            let count = u32::try_from(motif_rows.len()).map_err(|_| {
-                Refusal::new(
-                    RefusalCode::BudgetExceeded,
-                    "motif course count exceeds u32",
-                )
-            })?;
-            let finite_end = first.checked_add(count - 1).ok_or_else(|| {
-                Refusal::new(
-                    RefusalCode::BudgetExceeded,
-                    "motif course range exceeds u32",
-                )
-            })?;
-            last = last.min(finite_end);
+        if let Some(last) = super::texture::default_colorwork_end_before_split(
+            &draft.doc,
+            texture,
+            &zone,
+            first,
+            split,
+            "deepen the unsplit body between the hem/join and split shoulders, lower rib_hem_courses, or supply an explicit texture_zone",
+        )? {
+            zone.end_course = Some(last);
+            scope_note = Some(format!(
+                "Outline colourwork covers courses {first}..={last}; split shoulders beginning at course {split} retain their separate original yarns."
+            ));
         }
-        if last >= first {
-            match texture {
-                StitchTexture::StrandedFairIsle { .. } if (last - first + 1) % 2 == 1 => {
-                    last = last.saturating_sub(1);
-                }
-                StitchTexture::HorizontalStripes {
-                    primary_courses,
-                    secondary_courses,
-                    ..
-                } if *primary_courses > 0
-                    && *secondary_courses > 0
-                    && *primary_courses % 2 == 0
-                    && *secondary_courses % 2 == 0 =>
-                {
-                    let period = primary_courses.saturating_add(*secondary_courses);
-                    let phase = (last - first) % period;
-                    if phase >= *primary_courses && (phase - *primary_courses + 1) % 2 == 1 {
-                        last = last.saturating_sub(1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        if last < first {
-            return Err(Refusal::new(
-                RefusalCode::MachineStateInfeasible,
-                format!(
-                    "no unsplit body courses starting at course {first} remain before split shoulders at course {split} for default '{}' colourwork",
-                    texture.name()
-                ),
-            )
-            .repair("deepen the unsplit body between the hem/join and split shoulders, lower rib_hem_courses, or supply an explicit texture_zone"));
-        }
-        zone.end_course = Some(last);
-        scope_note = Some(format!(
-            "Outline colourwork covers courses {first}..={last}; split shoulders beginning at course {split} retain their separate original yarns."
-        ));
     }
     let mut overlaid = apply_stitch_texture(&draft.doc, texture, &zone, profile)?;
     if let Some(note) = scope_note {
@@ -1862,5 +1812,141 @@ mod tests {
             .max()
             .unwrap();
         assert_eq!(last_contrast, 4);
+    }
+
+    #[test]
+    fn default_fair_isle_before_split_counts_actual_two_color_courses_with_plain_rows_and_pointed_hem()
+    {
+        // 1) A 4-row Nordic border (1 leading plain row + 2 Fair Isle rows + 1 trailing plain row,
+        //    giving 2-course plain spacing between every 2-course Fair Isle band) tests both failure
+        //    modes of naive raw-span parity checking:
+        //    - split = 8 (raw span 1..=7 = 7 odd, actual two-color [2,3,6,7] = 4 even):
+        //      must keep 7 instead of chopping course 7 and creating an odd 3-course run.
+        //    - split = 11 (raw span 1..=10 = 10 even, actual two-color [2,3,6,7,10] = 5 odd):
+        //      must trim to 7 ([2,3,6,7] = 4 even) instead of leaving course 10 stranded.
+        let nordic_rows = vec![
+            "........".to_string(),
+            ".#.#.#.#".to_string(),
+            "#.#.#.#.".to_string(),
+            "........".to_string(),
+        ];
+        for (y_split, expected_split, expected_two_color) in [
+            (28.0, 8u32, BTreeSet::from([2u32, 3, 6, 7])),
+            (40.0, 11u32, BTreeSet::from([2u32, 3, 6, 7])),
+        ] {
+            let y_top = y_split + 12.0;
+            let split_rect = vec![
+                [-50.0, 0.0],
+                [50.0, 0.0],
+                [50.0, y_top],
+                [15.0, y_top],
+                [15.0, y_split],
+                [-15.0, y_split],
+                [-15.0, y_top],
+                [-50.0, y_top],
+            ];
+            for (profile, secondary) in [
+                (MachineProfile::kniterate_7e(), "6"),
+                (MachineProfile::brother_kh930_ayab(), "B"),
+            ] {
+                let g = GaugeSpec {
+                    wales_per_100mm: 20.0,
+                    courses_per_100mm: 25.0,
+                    needle_pitch_mm: profile.needle_pitch_mm,
+                    yarn_tex: Some(200.0),
+                    thickness_mm: Some(2.0),
+                    relaxed_after_wash: true,
+                };
+                let mut panel = spec(split_rect.clone(), 0);
+                panel.carrier_id = profile.carrier_ids[0].clone();
+                let fi = StitchTexture::StrandedFairIsle {
+                    secondary_carrier: CarrierId(secondary.to_string()),
+                    secondary_yarn_id: "merino-contrast".to_string(),
+                    motif_rows: nordic_rows.clone(),
+                    tile_wales: true,
+                    tile_courses: true,
+                    max_float_stitches: None,
+                    trap_long_floats: true,
+                };
+                let drafted =
+                    draft_outline_panel_with_texture(&panel, &g, &profile, Some(&fi), None)
+                        .unwrap_or_else(|e| {
+                            panic!("profile {} y_split={y_split} failed: {e}", profile.id)
+                        });
+                let split: u32 = drafted.doc.metadata["shoulder_start_course"]
+                    .parse()
+                    .unwrap();
+                assert_eq!(split, expected_split);
+                let two_color_courses: BTreeSet<u32> = drafted
+                    .doc
+                    .stitches
+                    .iter()
+                    .filter(|st| st.course < split && st.yarn_id == "merino-contrast")
+                    .map(|st| st.course)
+                    .collect();
+                assert_eq!(
+                    two_color_courses, expected_two_color,
+                    "profile {} split={split} must select actual even two-color courses",
+                    profile.id
+                );
+                let mut compile_profile = profile.clone();
+                compile_profile.requires_calibration_swatch = false;
+                crate::knit::compile_knit_doc(&drafted.doc, &compile_profile, None, None, None)
+                    .unwrap_or_else(|e| {
+                        panic!("profile {} split={split} failed to compile: {e}", profile.id)
+                    });
+            }
+        }
+
+        // 2) Pointed-bottom heart outline whose narrowest bottom course(s) have no secondary
+        //    column hit: raw course span parity disagrees with actual two-color count, yet
+        //    counting real two-color courses compiles cleanly on both V-bed and AYAB.
+        for (profile, secondary, cleft_y) in [
+            (MachineProfile::kniterate_7e(), "6", 165.0),
+            (MachineProfile::brother_kh930_ayab(), "B", 145.0),
+        ] {
+            let heart = vec![
+                [0.0, 0.0],
+                [75.0, 95.0],
+                [75.0, 145.0],
+                [45.0, 175.0],
+                [18.0, 175.0],
+                [0.0, cleft_y],
+                [-18.0, 175.0],
+                [-45.0, 175.0],
+                [-75.0, 145.0],
+                [-75.0, 95.0],
+            ];
+            let g = gauge(&profile);
+            let mut panel = spec(heart, 0);
+            panel.carrier_id = profile.carrier_ids[0].clone();
+            let fi = StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId(secondary.to_string()),
+                secondary_yarn_id: "merino-contrast".to_string(),
+                motif_rows: vec!["#.......".to_string(), "#.......".to_string()],
+                tile_wales: true,
+                tile_courses: true,
+                max_float_stitches: None,
+                trap_long_floats: true,
+            };
+            let drafted =
+                draft_outline_panel_with_texture(&panel, &g, &profile, Some(&fi), None).unwrap();
+            let split: u32 = drafted.doc.metadata["shoulder_start_course"]
+                .parse()
+                .unwrap();
+            let two_color_count = drafted
+                .doc
+                .stitches
+                .iter()
+                .filter(|st| st.course < split && st.yarn_id == "merino-contrast")
+                .map(|st| st.course)
+                .collect::<BTreeSet<_>>()
+                .len();
+            assert!(two_color_count >= 2 && two_color_count.is_multiple_of(2));
+            let mut compile_profile = profile.clone();
+            compile_profile.requires_calibration_swatch = false;
+            crate::knit::compile_knit_doc(&drafted.doc, &compile_profile, None, None, None)
+                .unwrap_or_else(|e| panic!("heart on {} failed to compile: {e}", profile.id));
+        }
     }
 }
