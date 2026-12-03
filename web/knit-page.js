@@ -15,6 +15,7 @@ const clearExportPatternHandoffBtn = document.getElementById("clearExportPattern
 const useExportedForDrapeBtn = document.getElementById("useExportedForDrapeBtn");
 const useExportedForDyeBtn = document.getElementById("useExportedForDyeBtn");
 const clearDrapePatternHandoffBtn = document.getElementById("clearDrapePatternHandoff");
+const runSurfaceBtn = document.getElementById("runSurface");
 const runDrapeBtn = document.getElementById("runDrape");
 const cancelDrapeBtn = document.getElementById("cancelDrape");
 const useDrapedForDyeBtn = document.getElementById("useDrapedForDyeBtn");
@@ -34,7 +35,7 @@ const cancelInspectBtn = document.getElementById("cancelInspect");
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, surface: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
 const pendingExportRequests = new Set();
 const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
@@ -66,6 +67,7 @@ const DEFAULT_AIR_DRAG = Object.freeze({
   c_tangent: 0.05,
   eps_v_m_s: 1e-3,
 });
+let surfaceMesh = null;
 let drapeMesh = null;
 let latestSwatchKnit = null;
 let latestPanelKnit = null;
@@ -229,6 +231,7 @@ function invalidateExport() {
   exportPatternByRequest.clear();
   clearExportResult();
   if (handedOffDrapePattern?.source_section === "Section 4" && clearDrapePatternHandoff()) {
+    invalidateSurface();
     invalidateDrape();
   }
   if (handedOffDyePattern?.source_section === "Section 4" && clearDyePatternHandoff()) {
@@ -261,6 +264,20 @@ function clearDyePatternHandoff() {
   handedOffDyePattern = null;
   updateDyePatternHandoffUi();
   return hadHandoff;
+}
+
+function clearSurfaceResult() {
+  surfaceMesh = null;
+  clearDownloads(document.getElementById("surfaceDownloads"));
+  document.getElementById("surfaceOut").hidden = true;
+  document.getElementById("surfaceSummary").textContent = "";
+  document.getElementById("surfaceLegend").textContent = "";
+  document.getElementById("surfacePre").textContent = "";
+}
+
+function invalidateSurface() {
+  latestRequestByKind.surface = ++reqId;
+  clearSurfaceResult();
 }
 
 function clearDrapeResult() {
@@ -693,6 +710,7 @@ function invalidatePanel() {
     invalidateExport();
   }
   if (handedOffDrapePattern?.source_section === "Section 2" && clearDrapePatternHandoff()) {
+    invalidateSurface();
     invalidateDrape();
   }
   if (handedOffDyePattern?.source_section === "Section 2" && clearDyePatternHandoff()) {
@@ -884,6 +902,148 @@ function renderExport(res, exportContext) {
     useExportedForDyeBtn.disabled = false;
   }
   document.getElementById("exportOut").hidden = false;
+}
+
+const SURFACE_KIND_RGB = {
+  0: [200, 178, 149], // knit
+  1: [159, 132, 101], // purl / back-bed rib
+  2: [168, 82, 57],   // decrease
+  3: [72, 116, 95],   // hem cast-on
+  4: [82, 137, 110],  // cast-on increase / gap join
+  5: [196, 125, 36],  // held loop
+  6: [71, 92, 104],   // bind-off
+};
+const SURFACE_CONTRAST_RGB = [35, 92, 115];
+
+function drawSurfaceMesh() {
+  if (!surfaceMesh) return;
+  const canvas = document.getElementById("surfaceCanvas");
+  const ctx = canvas.getContext("2d");
+  const yaw = Number(document.getElementById("surfaceView").value) * Math.PI / 180;
+  const tilt = Number(document.getElementById("surfaceTilt").value) * Math.PI / 180;
+  const showBoundary = Boolean(document.getElementById("surfaceBoundary").checked);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const ct = Math.cos(tilt), st = Math.sin(tilt);
+  const project = ([x, y, z]) => {
+    const xr = cy * x + sy * y;
+    const yr = -sy * x + cy * y;
+    const zr = ct * z - st * yr;
+    const depth = st * z + ct * yr;
+    return [xr, zr, depth];
+  };
+  const projected = surfaceMesh.positions_m.map(project);
+  let xmin = Infinity, xmax = -Infinity, zmin = Infinity, zmax = -Infinity;
+  for (const [x, z] of projected) {
+    if (x < xmin) xmin = x;
+    if (x > xmax) xmax = x;
+    if (z < zmin) zmin = z;
+    if (z > zmax) zmax = z;
+  }
+  const scale = Math.min(
+    (canvas.width - 56) / Math.max(xmax - xmin, 0.001),
+    (canvas.height - 56) / Math.max(zmax - zmin, 0.001),
+  );
+  const cx = (xmin + xmax) / 2;
+  const cz = (zmin + zmax) / 2;
+  const screen = ([x, z]) => [canvas.width / 2 + (x - cx) * scale, canvas.height / 2 - (z - cz) * scale];
+  const kinds = surfaceMesh.kinds || [];
+  const contrast = surfaceMesh.contrast || [];
+  const faces = [];
+  for (const tri of surfaceMesh.triangles) {
+    const p = [projected[tri[0]], projected[tri[1]], projected[tri[2]]];
+    const hasContrast = contrast[tri[0]] || contrast[tri[1]] || contrast[tri[2]];
+    const rgb = hasContrast
+      ? SURFACE_CONTRAST_RGB
+      : (SURFACE_KIND_RGB[kinds[tri[0]]] || SURFACE_KIND_RGB[0]);
+    faces.push({ p, depth: (p[0][2] + p[1][2] + p[2][2]) / 3, rgb });
+  }
+  faces.sort((a, b) => b.depth - a.depth);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (const { p, rgb } of faces) {
+    const a = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+    const b = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+    const nx = a[1] * b[2] - a[2] * b[1];
+    const ny = a[2] * b[0] - a[0] * b[2];
+    const nz = a[0] * b[1] - a[1] * b[0];
+    const mag = Math.hypot(nx, ny, nz);
+    const light = mag > 0 ? 0.52 + 0.48 * Math.abs(nz) / mag : 0.78;
+    ctx.fillStyle = `rgb(${Math.round(rgb[0] * light)},${Math.round(rgb[1] * light)},${Math.round(rgb[2] * light)})`;
+    ctx.beginPath();
+    const s0 = screen(p[0]), s1 = screen(p[1]), s2 = screen(p[2]);
+    ctx.moveTo(s0[0], s0[1]);
+    ctx.lineTo(s1[0], s1[1]);
+    ctx.lineTo(s2[0], s2[1]);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (showBoundary && Array.isArray(surfaceMesh.boundary_loops)) {
+    ctx.strokeStyle = "#9f3b26";
+    ctx.lineWidth = 2;
+    for (const loop of surfaceMesh.boundary_loops) {
+      if (!Array.isArray(loop) || loop.length < 2) continue;
+      ctx.beginPath();
+      loop.forEach((idx, i) => {
+        const [x, y] = screen(projected[idx]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  document.getElementById("surfaceLegend").textContent =
+    `${surfaceMesh.topology} (${surfaceMesh.placement}) · ${surfaceMesh.boundary_loop_count} open boundary ${surfaceMesh.boundary_loop_count === 1 ? "loop" : "loops"} · metres`;
+}
+
+function renderSurface(res, resultJson) {
+  clearSurfaceResult();
+  if (!res || res.schema !== "ftx-knit-surface/1") {
+    throw new Error("The engine returned an unexpected knit surface schema.");
+  }
+  for (const flag of ["hardware_execution_authorized", "physical_knitting_validated", "fit_claimed"]) {
+    if (res[flag] !== false) throw new Error("The engine returned an unsupported knit surface claim.");
+  }
+  const positions = res.positions_m;
+  const triangles = res.triangles;
+  const validPos = Array.isArray(positions) && positions.length > 0 && positions.every((p) =>
+    Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
+  const validTris = Array.isArray(triangles) && triangles.length > 0 && triangles.every((t) =>
+    Array.isArray(t) && t.length === 3 && t.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < positions.length));
+  const validLoops = Array.isArray(res.boundary_loops) && res.boundary_loops.every((loop) =>
+    Array.isArray(loop) && loop.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < positions.length));
+  if (!validPos || !validTris || !validLoops) {
+    throw new Error("The engine returned incomplete 3D knit surface geometry.");
+  }
+  surfaceMesh = res;
+  const areaCm2 = Number.isFinite(res.area_m2) ? (res.area_m2 * 1e4).toFixed(1) : "?";
+  const pitchMm = Number.isFinite(res.wale_pitch_m) ? (res.wale_pitch_m * 1000).toFixed(2) : "?";
+  const heightMm = Number.isFinite(res.course_height_m) ? (res.course_height_m * 1000).toFixed(2) : "?";
+  document.getElementById("surfaceSummary").textContent =
+    `${res.pattern_name || "pattern"} · ${res.vertex_count} stitch centres · ${res.triangle_count} triangles · ${res.boundary_loop_count} open boundary ${res.boundary_loop_count === 1 ? "loop" : "loops"} · ${areaCm2} cm² intrinsic area · ${pitchMm} × ${heightMm} mm blocked gauge cell · rest mesh only (not draped or fitted).`;
+  const summaryReceipt = {
+    schema: res.schema,
+    pattern_name: res.pattern_name,
+    pattern_sha256: res.pattern_sha256,
+    topology: res.topology,
+    placement: res.placement,
+    course_growth_upward: res.course_growth_upward,
+    course_range: res.course_range,
+    wale_range: res.wale_range,
+    wale_pitch_m: res.wale_pitch_m,
+    course_height_m: res.course_height_m,
+    vertex_count: res.vertex_count,
+    triangle_count: res.triangle_count,
+    boundary_loop_count: res.boundary_loop_count,
+    area_m2: res.area_m2,
+    scope: res.scope,
+    hardware_execution_authorized: res.hardware_execution_authorized,
+    physical_knitting_validated: res.physical_knitting_validated,
+    fit_claimed: res.fit_claimed,
+  };
+  document.getElementById("surfacePre").textContent = JSON.stringify(summaryReceipt, null, 2);
+  const downloads = document.getElementById("surfaceDownloads");
+  makeDownload(downloads, "surface.json", typeof resultJson === "string" && resultJson ? resultJson : JSON.stringify(res), "application/json");
+  document.getElementById("surfaceOut").hidden = false;
+  drawSurfaceMesh();
 }
 
 function drawDrapeMesh() {
@@ -1474,6 +1634,7 @@ function failEngine(message) {
   invalidatePanel();
   invalidatePullover();
   invalidateExport();
+  invalidateSurface();
   invalidateDrape();
   invalidateDye();
   invalidateDyeExport();
@@ -1484,6 +1645,7 @@ function failEngine(message) {
   runPanelBtn.disabled = true;
   runPulloverBtn.disabled = true;
   runExportBtn.disabled = true;
+  runSurfaceBtn.disabled = true;
   runDrapeBtn.disabled = true;
   runDyeBtn.disabled = true;
   runDyeExportBtn.disabled = true;
@@ -1544,6 +1706,7 @@ function startWorker() {
       runPanelBtn.disabled = false;
       runPulloverBtn.disabled = false;
       runExportBtn.disabled = false;
+      runSurfaceBtn.disabled = false;
       runDrapeBtn.disabled = false;
       runDyeBtn.disabled = false;
       runDyeExportBtn.disabled = false;
@@ -1562,6 +1725,7 @@ function startWorker() {
       if (msg.kind === "panel") clearPanelResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
+      if (msg.kind === "surface") clearSurfaceResult();
       if (msg.kind === "drape") clearDrapeResult();
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
@@ -1580,6 +1744,7 @@ function startWorker() {
       if (msg.kind === "panel") clearPanelResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
+      if (msg.kind === "surface") clearSurfaceResult();
       if (msg.kind === "drape") clearDrapeResult();
       if (msg.kind === "dye") clearDyeResult();
       if (msg.kind === "dye_export") clearDyeExportResult();
@@ -1606,6 +1771,7 @@ function startWorker() {
         else if (msg.kind === "panel") renderPanel(msg.result, panelContext);
         else if (msg.kind === "pullover") renderPullover(msg.result);
         else if (msg.kind === "export") renderExport(msg.result, exportContext);
+        else if (msg.kind === "surface") renderSurface(msg.result, msg.result_json);
         else if (msg.kind === "drape") renderDrape(msg.result, drapeContext);
         else if (msg.kind === "dye" && target) renderDye(msg.result, target.pixels, target.w, target.h, target);
         else if (msg.kind === "dye_export") renderDyeExport(msg.result);
@@ -1616,6 +1782,7 @@ function startWorker() {
         if (msg.kind === "panel") clearPanelResult();
         if (msg.kind === "export") clearExportResult();
         if (msg.kind === "pullover") clearPulloverResult();
+        if (msg.kind === "surface") clearSurfaceResult();
         if (msg.kind === "drape") clearDrapeResult();
         if (msg.kind === "dye") clearDyeResult();
         if (msg.kind === "dye_export") clearDyeExportResult();
@@ -1855,10 +2022,11 @@ usePanelForDrapeBtn.addEventListener("click", () => {
   }
   handedOffDrapePattern = { ...latestPanelKnit };
   document.getElementById("drapePattern").value = "";
+  invalidateSurface();
   invalidateDrape();
   updateDrapePatternHandoffUi();
   statusEl.textContent =
-    `Loaded ${handedOffDrapePattern.pattern_name} from Section 2 into Section 5 Drape. Supply material, measurements, and body model, then simulate.`;
+    `Loaded ${handedOffDrapePattern.pattern_name} from Section 2 into Section 5. Preview the 3D stitch surface now, or supply material, measurements, and body model to simulate drape.`;
 });
 
 usePanelForDyeBtn.addEventListener("click", () => {
@@ -2306,10 +2474,11 @@ useExportedForDrapeBtn.addEventListener("click", () => {
   }
   handedOffDrapePattern = { ...latestExportedKnit };
   document.getElementById("drapePattern").value = "";
+  invalidateSurface();
   invalidateDrape();
   updateDrapePatternHandoffUi();
   statusEl.textContent =
-    `Loaded ${handedOffDrapePattern.pattern_name} from Section 4 into Section 5 Drape. Supply material, measurements, and body model, then simulate.`;
+    `Loaded ${handedOffDrapePattern.pattern_name} from Section 4 into Section 5. Preview the 3D stitch surface now, or supply material, measurements, and body model to simulate drape.`;
 });
 
 useExportedForDyeBtn.addEventListener("click", () => {
@@ -2445,6 +2614,7 @@ function cancelCurrentWork() {
   pendingInspectRequests.clear();
   invalidateExport();
   invalidatePullover();
+  invalidateSurface();
   invalidateDrape();
   invalidateDyeExport();
   invalidateShell();
@@ -2456,7 +2626,7 @@ function cancelCurrentWork() {
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn, runInspectBtn]) {
+  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runSurfaceBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn, runInspectBtn]) {
     button.disabled = true;
   }
   clearError();
@@ -2469,6 +2639,42 @@ cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
 cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
 cancelShellBtn.addEventListener("click", cancelCurrentWork);
 cancelInspectBtn.addEventListener("click", cancelCurrentWork);
+
+runSurfaceBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateSurface();
+  const request = latestRequestByKind.surface;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const patternFile = document.getElementById("drapePattern").files[0] || null;
+    const snapshotPattern = (!patternFile && handedOffDrapePattern) ? { ...handedOffDrapePattern } : null;
+    if (!patternFile && !snapshotPattern) {
+      throw new Error("Choose a saved knit pattern (or hand one off from Section 2 or Section 4).");
+    }
+    let patternJson;
+    if (patternFile) {
+      if (!Number.isSafeInteger(patternFile.size) || patternFile.size <= 0 || patternFile.size > 16 * 1024 * 1024) {
+        throw new Error("The knit pattern JSON must be a nonempty file no larger than 16 MiB.");
+      }
+      statusEl.textContent = "Reading local knit pattern…";
+      patternJson = await patternFile.text();
+      if (request !== latestRequestByKind.surface || !engineReady) return;
+    } else {
+      patternJson = snapshotPattern.pattern_json;
+    }
+    const payload = { pattern_json: patternJson };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_DRAPE_INPUT_BYTES) {
+      throw new Error("The encoded knit surface request exceeds 32 MiB.");
+    }
+    statusEl.textContent = "Building the source-bound 3D stitch-centre surface…";
+    worker.postMessage({ type: "surface", request, payload });
+  } catch (err) {
+    if (request !== latestRequestByKind.surface) return;
+    clearSurfaceResult();
+    statusEl.textContent = "3D stitch surface refused.";
+    showError(String(err?.message || err));
+  }
+});
 
 runDrapeBtn.addEventListener("click", async () => {
   clearError();
@@ -2632,10 +2838,11 @@ clearDrapePatternHandoffBtn.addEventListener("click", () => {
     ? `${handedOffDrapePattern.source_section} knit pattern`
     : "knit pattern";
   clearDrapePatternHandoff();
+  invalidateSurface();
   invalidateDrape();
   clearError();
   statusEl.textContent = engineReady
-    ? `Cleared ${clearedSource} handoff. Choose a local Knit Pattern JSON file to drape.`
+    ? `Cleared ${clearedSource} handoff. Choose a local Knit Pattern JSON file to preview or drape.`
     : "Waiting for the local engine…";
 });
 
@@ -2650,15 +2857,21 @@ for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBo
   "drapeAirDrag", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeTimeSubdivision",
   "drapePatch", "drapePatchRung1"]) {
   const changed = () => {
-    if (id === "drapePattern") clearDrapePatternHandoff();
+    if (id === "drapePattern") {
+      clearDrapePatternHandoff();
+      invalidateSurface();
+    }
     syncDrapeSolverControls();
     invalidateDrape();
     clearError();
-    statusEl.textContent = engineReady ? "Drape inputs changed. Simulate again for current results." : "Waiting for the local engine…";
+    statusEl.textContent = engineReady ? "Drape inputs changed. Preview or simulate again for current results." : "Waiting for the local engine…";
   };
   document.getElementById(id).addEventListener("input", changed);
   document.getElementById(id).addEventListener("change", changed);
 }
+document.getElementById("surfaceView").addEventListener("input", drawSurfaceMesh);
+document.getElementById("surfaceTilt").addEventListener("input", drawSurfaceMesh);
+document.getElementById("surfaceBoundary").addEventListener("change", drawSurfaceMesh);
 document.getElementById("drapeFrame").addEventListener("input", drawDrapeMesh);
 document.getElementById("drapeView").addEventListener("input", drawDrapeMesh);
 
@@ -3396,6 +3609,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
     invalidatePullover();
     clearDownloads(document.getElementById("bodyDesignDownloads"));
     invalidateExport();
+    invalidateSurface();
     invalidateDrape();
     invalidateDye();
     invalidateDyeExport();

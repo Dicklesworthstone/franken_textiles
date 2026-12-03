@@ -62,6 +62,11 @@ self.onmessage = async ({ data: msg }) => {
       raw = ftx.knit_body_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
     } else if (msg.type === "drape") {
       raw = ftx.knit_drape_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
+    } else if (msg.type === "surface") {
+      if (typeof ftx.knit_surface_json !== "function") {
+        throw new Error("The loaded engine has no 3D stitch-surface mesher. Rebuild web/pkg via ./tools/build_web.sh");
+      }
+      raw = ftx.knit_surface_json(JSON.stringify(msg.payload));
     } else if (msg.type === "pullover") {
       raw = ftx.knit_pullover_json(JSON.stringify(msg.payload));
     } else if (msg.type === "shell_explicit") {
@@ -88,7 +93,17 @@ self.onmessage = async ({ data: msg }) => {
       postMessage({ type: "refusal", kind, request: msg.request, code, message, refusal: env.refusal });
       return;
     }
-    postMessage({ type: "result", request: msg.request, kind, result: env.result });
+    const resultPrefix = '{"ok":true,"result":';
+    const resultJson = msg.type === "surface" && raw.startsWith(resultPrefix) && raw.endsWith("}")
+      ? raw.slice(resultPrefix.length, -1)
+      : undefined;
+    postMessage({
+      type: "result",
+      request: msg.request,
+      kind,
+      result: env.result,
+      ...(resultJson !== undefined ? { result_json: resultJson } : {}),
+    });
   } catch (error) {
     postMessage({ type: "error", kind, request: msg?.request, message: String(error?.message || error) });
   }

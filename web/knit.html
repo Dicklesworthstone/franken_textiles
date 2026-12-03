@@ -651,10 +651,24 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Rung-1 Local Yarn Patch Zoom
       <select id="drapePatchRung1"><option value="">None</option><option value="all">Whole surface</option><option value="boundary">Boundary</option><option value="selvedge">Selvedge</option><option value="cable">Cable</option></select>
     </label>
+    <button id="runSurface" type="button" disabled>Preview 3D Stitch Surface (no body)</button>
     <button id="runDrape" class="primary" type="button" disabled>Simulate Knit Drape</button>
     <button id="cancelDrape" type="button" disabled>Cancel current work</button>
   </div>
-  <p>Preparation relaxes the represented stitch surface without gravity; it does not sew missing construction. The solver reports unresolved contact, motion and knit-model limitations. A completed simulation does not establish wearer fit or physical knitting quality. JSON requests are limited to 32 MiB and the body model to 256 MiB. Supply at least six preparation-plus-gravity steps, at most 256 extra settling steps, and at most 512 steps altogether.</p>
+  <p>Preview 3D Stitch Surface builds the exact source-bound loop-centre continuum mesh at blocked gauge without a body model or cloth solver. Preparation relaxes the represented stitch surface without gravity; it does not sew missing construction. The solver reports unresolved contact, motion and knit-model limitations. A completed simulation does not establish wearer fit or physical knitting quality. JSON requests are limited to 32 MiB and the body model to 256 MiB. Supply at least six preparation-plus-gravity steps, at most 256 extra settling steps, and at most 512 steps altogether.</p>
+  <div id="surfaceOut" hidden>
+    <h3>Source-Bound 3D Stitch-Centre Surface (Rest Gauge)</h3>
+    <p id="surfaceSummary"></p>
+    <div class="row">
+      <label>View Angle <input id="surfaceView" type="range" min="0" max="360" value="325" step="5"></label>
+      <label>Tilt <input id="surfaceTilt" type="range" min="-60" max="60" value="15" step="5"></label>
+      <label><input id="surfaceBoundary" type="checkbox" checked> Open boundary loops (red)</label>
+      <span id="surfaceLegend" aria-live="polite"></span>
+    </div>
+    <canvas id="surfaceCanvas" width="900" height="480" style="width:100%;max-width:900px;height:auto" aria-label="Source-bound 3D stitch-centre knit surface mesh; use view angle and tilt controls"></canvas>
+    <div id="surfaceDownloads" class="downloads"></div>
+    <pre id="surfacePre"></pre>
+  </div>
   <div id="drapeOut" hidden>
     <h3>Simulated Stitch Surface</h3>
     <p id="drapeSummary"></p>

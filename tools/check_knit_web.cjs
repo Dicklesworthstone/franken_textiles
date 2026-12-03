@@ -99,6 +99,7 @@ assert(worker.includes("ftx.knit_export_json"), "worker missing knit_export_json
 assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json call");
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
 assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
+assert(worker.includes("ftx.knit_surface_json"), "worker missing knit_surface_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
 assert(worker.includes("ftx.knit_shell_json"), "worker missing knit_shell_json call");
 assert(worker.includes("ftx.knit_anny_shell_json"), "worker missing knit_anny_shell_json call");
@@ -126,6 +127,9 @@ assert(
 assert(html.includes('id="useDrapedForDyeBtn"') && html.includes('id="dyeImageFile"') && html.includes('id="dyePatternFile"') && html.includes('id="dyeYarnRun"') && html.includes('id="dyeDrapeReceiptFile"') && html.includes('id="dyePatternHandoff"') && html.includes('id="clearDyePatternHandoff"'), "web/knit.html missing Section 5 -> Section 6 KnitDoc, motif image, or drape-receipt handoff controls");
 assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandoff"') && html.includes('id="clearDyeExportHandoff"'), "web/knit.html missing Section 7 dye export and handoff controls");
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
+for (const id of ["runSurface", "surfaceOut", "surfaceSummary", "surfaceCanvas", "surfaceView", "surfaceTilt", "surfaceBoundary", "surfaceDownloads", "surfaceLegend", "surfacePre"]) {
+  assert(seenIds.has(id), `web/knit.html missing 3D stitch-surface control ${id}`);
+}
 for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste", "inspectMachineRows", "inspectYarnRows", "cancelInspect"]) {
   assert(seenIds.has(id), `web/knit.html missing inspection control ${id}`);
 }
@@ -3356,6 +3360,72 @@ replyInspect(posted.at(-1).request);
 windowHandlers.pagehide();
 assert.equal(activeUrls.size, 0, "pagehide must revoke inspection downloads");
 
+// Section 5 no-body 3D stitch-centre surface preview: forwards exact pattern_json, renders mesh & exact Rust surface.json, refuses tampered claims, and clears on pattern change.
+const surfaceResult = {
+  schema: "ftx-knit-surface/1",
+  pattern_name: "test_panel",
+  pattern_sha256: "b".repeat(64),
+  topology: "panel",
+  placement: "torso",
+  course_growth_upward: true,
+  course_range: [0, 1],
+  wale_range: [0, 1],
+  wale_pitch_m: 0.005,
+  course_height_m: 0.004,
+  vertex_count: 3,
+  triangle_count: 1,
+  boundary_loop_count: 1,
+  area_m2: 0.00001,
+  positions_m: [[0, 0, 0], [0.005, 0, 0], [0, 0, 0.004]],
+  triangles: [[0, 1, 2]],
+  boundary_loops: [[0, 1, 2]],
+  stitch_ids: [1, 2, 3],
+  courses: [0, 0, 1],
+  wales: [0, 1, 0],
+  kinds: [3, 3, 0],
+  contrast: [0, 0, 1],
+  scope: "Rest mesh only.",
+  hardware_execution_authorized: false,
+  physical_knitting_validated: false,
+  fit_claimed: false,
+};
+const rawRustSurfaceJson = JSON.stringify(surfaceResult);
+elMap.drapePattern.files = [localFile(rawPattern)];
+elMap.drapeMaterial.files = [];
+elMap.drapeMeasurements.files = [];
+elMap.drapeModel.files = [];
+await elMap.runSurface.handlers.click();
+const surfaceReq = posted.at(-1);
+assert.equal(surfaceReq.type, "surface");
+assert.equal(surfaceReq.payload.pattern_json, rawPattern);
+workerInstance.onmessage({
+  data: { type: "result", kind: "surface", request: surfaceReq.request, result: surfaceResult, result_json: rawRustSurfaceJson },
+});
+assert.equal(elMap.surfaceOut.hidden, false, "valid 3D stitch surface must render without body model");
+assert.match(elMap.surfaceSummary.textContent, /3 stitch centres · 1 triangles · 1 open boundary loop/);
+assert.match(elMap.surfaceLegend.textContent, /panel \(torso\)/);
+assert.equal(elMap.surfaceDownloads.children[0].download, "surface.json");
+assert.equal(activeUrls.size, 1);
+
+// Tampered claim must refuse render and hide surface output.
+await elMap.runSurface.handlers.click();
+workerInstance.onmessage({
+  data: { type: "result", kind: "surface", request: posted.at(-1).request, result: { ...surfaceResult, fit_claimed: true } },
+});
+assert.equal(elMap.surfaceOut.hidden, true, "unsupported fit_claimed=true must refuse 3D surface render");
+assert.match(elMap.error.textContent, /unsupported knit surface claim/);
+assert.equal(activeUrls.size, 0);
+
+// Changing drapePattern must invalidate active 3D surface preview and revoke downloads.
+await elMap.runSurface.handlers.click();
+workerInstance.onmessage({
+  data: { type: "result", kind: "surface", request: posted.at(-1).request, result: surfaceResult, result_json: rawRustSurfaceJson },
+});
+assert.equal(elMap.surfaceOut.hidden, false);
+elMap.drapePattern.handlers.change();
+assert.equal(elMap.surfaceOut.hidden, true, "changing drapePattern must clear 3D surface preview");
+assert.equal(activeUrls.size, 0);
+
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
   .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-30.1";', "")
@@ -3440,6 +3510,19 @@ workerApi.knit_outline_json = raw => {
 await loadedWorker.scope.self.onmessage({ data: outlineReq });
 assert.equal(loadedWorker.messages.at(-1).kind, "outline");
 assert.equal(loadedWorker.messages.at(-1).result.fidelity.formed_courses, 10);
+const surfaceWorkerReq = { type: "surface", request: 988, payload: { pattern_json: rawPattern } };
+await loadedWorker.scope.self.onmessage({ data: surfaceWorkerReq });
+assert.equal(loadedWorker.messages.at(-1).type, "error");
+assert.equal(loadedWorker.messages.at(-1).request, surfaceWorkerReq.request);
+assert.match(loadedWorker.messages.at(-1).message, /no 3D stitch-surface mesher/);
+workerApi.knit_surface_json = raw => {
+  assert.equal(JSON.parse(raw).pattern_json, rawPattern);
+  return `{"ok":true,"result":${rawRustSurfaceJson}}`;
+};
+await loadedWorker.scope.self.onmessage({ data: surfaceWorkerReq });
+assert.equal(loadedWorker.messages.at(-1).kind, "surface");
+assert.equal(loadedWorker.messages.at(-1).result.vertex_count, 3);
+assert.equal(loadedWorker.messages.at(-1).result_json, rawRustSurfaceJson);
 await loadedWorker.scope.self.onmessage({ data: inspectReq });
 assert.equal(forwardedInspect.pattern_json, rawPattern);
 assert.equal(forwardedInspect.qualification_json, rawInspectQualification);
