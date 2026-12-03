@@ -179,3 +179,110 @@ test("Shape Studio paints Fair Isle colourwork, refuses untrapped floats, compar
     await page.close();
   }
 });
+
+test("Shape Studio re-knits proportionally on gauge change, updates yarn BOM from knit_inspect_json, and refuses invalid gauge (ftx-70ta.13)", async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: "reduce" });
+  const errors = [];
+  page.on("pageerror", err => errors.push(`pageerror: ${err.message}`));
+  page.on("console", msg => {
+    if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+  });
+
+  const parseMetric = async (root, label) => {
+    const raw = await root.locator("dt", { hasText: label }).locator("+ dd").innerText();
+    const match = raw.replaceAll(",", "").match(/[\d.]+/);
+    assert.ok(match, `expected numeric metric for '${label}', got '${raw}'`);
+    return Number.parseFloat(match[0]);
+  };
+
+  try {
+    await page.goto(new URL("/knitting/#kn-shape", site).href, { waitUntil: "networkidle" });
+    const studio = page.locator(".ks-studio");
+    await studio.waitFor();
+
+    // 1. Trigger live knit + inspection at default gauge (22 st / 30 rows per 10 cm, 250 m / 50 g).
+    await studio.getByRole("button", { name: "Knit with this gauge" }).click();
+    const yarnBox = studio.locator(".ks-yarn-estimate");
+    await yarnBox.waitFor({ timeout: 30_000 });
+    const basePatternSha = await yarnBox.getAttribute("data-pattern");
+    assert.ok(basePatternSha && basePatternSha.length > 10, "expected canonical pattern SHA on yarn estimate");
+
+    const baseStitches = await parseMetric(studio.locator(".ks-verdict").first(), "Stitches");
+    const baseWorstEdge = await parseMetric(studio.locator(".ks-verdict").first(), "Worst edge");
+    const baseYarnM = await parseMetric(yarnBox, "Yarn in stitches");
+    const baseWeightG = await parseMetric(yarnBox, "Weight with allowance");
+    assert.ok(baseStitches > 4000, `expected sweater front >4000 stitches, got ${baseStitches}`);
+    assert.ok(baseWorstEdge <= 4.6, `expected baseline edge error within tolerance, got ${baseWorstEdge} mm`);
+    assert.ok(baseYarnM > 10 && baseWeightG > 1, `expected positive yarn BOM, got ${baseYarnM} m / ${baseWeightG} g`);
+    const baseText = await yarnBox.innerText();
+    assert.match(baseText, /Length basis:/);
+    assert.match(baseText, /Hand knitting time[\s\S]*Unavailable/i);
+    console.log(`gauge baseline [22 st/10cm]: stitches=${baseStitches}, edge=${baseWorstEdge}mm, yarn=${baseYarnM}m, weight=${baseWeightG}g`);
+
+    // 2. Scale stitch & row gauge (22->26 st/10cm, 30->36 rows/10cm => ~1.42x area density):
+    //    stitch count scales proportionally while the curved-armhole sweater stays within tolerance.
+    const stitchInput = studio.getByLabel("Stitches per 10 cm");
+    const rowInput = studio.getByLabel("Rows per 10 cm");
+    await stitchInput.fill("26");
+    await rowInput.fill("36");
+    await page.waitForFunction(
+      prevSha => {
+        const el = document.querySelector(".ks-yarn-estimate");
+        const stitchesText = [...document.querySelectorAll(".ks-verdict dt")]
+          .find(dt => dt.textContent?.includes("Stitches"))
+          ?.nextElementSibling?.textContent ?? "";
+        return el && el.getAttribute("data-pattern") !== prevSha &&
+          document.querySelector(".ks-studio")?.getAttribute("data-outcome") === "knitted" &&
+          stitchesText.includes("120 courses");
+      },
+      basePatternSha,
+      { timeout: 30_000 },
+    );
+
+    const scaledStitches = await parseMetric(studio.locator(".ks-verdict").first(), "Stitches");
+    const scaledWorstEdge = await parseMetric(studio.locator(".ks-verdict").first(), "Worst edge");
+    const scaledWeightG = await parseMetric(yarnBox, "Weight with allowance");
+    const ratio = scaledStitches / baseStitches;
+    const expectedRatio = (26 / 22) * (36 / 30); // 1.418x
+    assert.ok(
+      ratio >= expectedRatio * 0.92 && ratio <= expectedRatio * 1.08,
+      `expected ~${expectedRatio.toFixed(2)}x stitch count ratio at 26x36 vs 22x30, got ${ratio.toFixed(3)} (${scaledStitches}/${baseStitches})`,
+    );
+    assert.ok(scaledWorstEdge <= 3.9, `expected finer gauge edge error within tolerance, got ${scaledWorstEdge} mm`);
+    console.log(`gauge scaled [26x36 / 10cm]: stitches=${scaledStitches} (${ratio.toFixed(2)}x vs expected ${expectedRatio.toFixed(2)}x), edge=${scaledWorstEdge}mm, weight=${scaledWeightG}g`);
+
+    // 3. Double skein weight (50 g -> 100 g at 250 m/skein => 2x yarn_tex) -> weight roughly doubles via knit_inspect_json.
+    const gramsInput = studio.getByLabel("Grams per skein");
+    await gramsInput.fill("100");
+    await page.waitForFunction(
+      prevG => {
+        const dts = [...document.querySelectorAll(".ks-yarn-estimate dt")];
+        const dt = dts.find(el => el.textContent?.includes("Weight with allowance"));
+        const val = Number.parseFloat((dt?.nextElementSibling?.textContent ?? "").replaceAll(",", ""));
+        return Number.isFinite(val) && val > prevG * 1.7;
+      },
+      scaledWeightG,
+      { timeout: 30_000 },
+    );
+    const heavierWeightG = await parseMetric(yarnBox, "Weight with allowance");
+    const weightRatio = heavierWeightG / scaledWeightG;
+    assert.ok(weightRatio >= 1.8 && weightRatio <= 2.2, `expected ~2x yarn weight when doubling g/skein, got ${weightRatio.toFixed(2)}x (${heavierWeightG}g vs ${scaledWeightG}g)`);
+    console.log(`yarn label doubled [100g/250m]: weight=${heavierWeightG}g (${weightRatio.toFixed(2)}x)`);
+
+    if (screenshots) {
+      await studio.locator(".ks-yarn-controls").scrollIntoViewIfNeeded();
+      await studio.screenshot({ path: join(screenshots, "knit-gauge-yarn-desktop.png") });
+    }
+
+    // 4. Invalid gauge (0 stitches/10cm) must refuse immediately and clear stale yarn estimates.
+    await stitchInput.fill("0");
+    await studio.locator(".ks-refused").waitFor({ timeout: 10_000 });
+    assert.match(await studio.locator(".ks-refused").innerText(), /Check the gauge and yarn/);
+    assert.equal(await studio.locator(".ks-yarn-estimate").count(), 0, "stale yarn estimate must clear on invalid gauge");
+    assert.equal(await studio.getByRole("button", { name: "Knit with this gauge" }).isDisabled(), true);
+
+    assert.deepEqual(errors, [], `unexpected browser errors:\n${errors.join("\n")}`);
+  } finally {
+    await page.close();
+  }
+});
