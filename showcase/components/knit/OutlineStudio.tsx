@@ -122,10 +122,10 @@ export default function OutlineStudio({ active }: { active: boolean }) {
       <p className="kn-outline-help">Drag a point, or choose its number and adjust its coordinates. The grid is 20 mm.</p>
       <label className="kn-select">Outline point
         <select value={selected} onChange={e => select(Number(e.target.value))}>{points.map(([x, y], i) =>
-          <option key={i} value={i}>{i + 1} ({x}, {y})</option>)}</select>
+          <option key={i} value={i}>{i + 1} ({Number(x.toFixed(1))}, {Number(y.toFixed(1))})</option>)}</select>
       </label>
       {(["Horizontal", "Vertical"] as const).map((label, axis) =>
-        <label key={label} className="kn-slider"><span>{label}<b>{points[selected][axis]} mm</b></span>
+        <label key={label} className="kn-slider"><span>{label}<b>{Number(points[selected][axis].toFixed(1))} mm</b></span>
           <input type="range" aria-label={`${label} coordinate`} aria-valuetext={`${points[selected][axis]} millimetres`}
             value={points[selected][axis]} min={axis === 0 ? bounds.left : bounds.bottom}
             max={axis === 0 ? bounds.right : bounds.top} onChange={e => {

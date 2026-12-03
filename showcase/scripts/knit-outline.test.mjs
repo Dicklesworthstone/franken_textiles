@@ -22,6 +22,10 @@ for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
     try {
       await page.goto(new URL("/knitting/#kn-shape", site).href);
+      const disclosure = page.locator("details.kn-measured-panel");
+      if ((await disclosure.count()) > 0 && (await disclosure.getAttribute("open")) === null) {
+        await disclosure.locator("summary").click();
+      }
       const studio = page.locator(".kn-outline-studio");
       const picker = studio.getByLabel("Starting shape");
       const options = await picker.locator("option").allTextContents();
