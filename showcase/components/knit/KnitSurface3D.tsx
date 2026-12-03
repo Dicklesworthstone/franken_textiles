@@ -165,6 +165,8 @@ function KnitMeshCanvas({
   const controlsRef = useRef<{ turn(v: PieceView): void; setOverlays(wire: boolean, bound: boolean): void } | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
+  const onRenderMsRef = useRef(onRenderMs);
+  onRenderMsRef.current = onRenderMs;
 
   useEffect(() => {
     const container = host.current;
@@ -225,8 +227,8 @@ function KnitMeshCanvas({
       sheenColor: new T.Color("#f5ece0"),
       side: T.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
     });
     const mesh = new T.Mesh(geom, mat);
     mesh.castShadow = true;
@@ -250,7 +252,7 @@ function KnitMeshCanvas({
         const idx = loop[i];
         pts[i * 3] = posThree[idx * 3];
         pts[i * 3 + 1] = posThree[idx * 3 + 1];
-        pts[i * 3 + 2] = posThree[idx * 3 + 2] + 0.0004;
+        pts[i * 3 + 2] = posThree[idx * 3 + 2];
       }
       const lineGeom = new T.BufferGeometry();
       lineGeom.setAttribute("position", new T.BufferAttribute(pts, 3));
@@ -264,7 +266,6 @@ function KnitMeshCanvas({
     const centre = box.getCenter(new T.Vector3());
     const size = box.getSize(new T.Vector3());
     const radius = Math.max(size.length() * 0.5, 0.05);
-    const half = Math.max(size.y * 0.62, size.x * 0.52, 0.08);
     const floor = shadowFloor(box.min.y - 0.008, 0.2);
     floor.mesh.position.x = centre.x;
     floor.mesh.position.z = centre.z;
@@ -274,6 +275,7 @@ function KnitMeshCanvas({
     let aspect = 1;
     const draw = () => renderer.render(scene, camera);
     const project = () => {
+      const half = Math.max(size.y * 0.6, (Math.max(size.x, size.z) * 0.6) / Math.max(aspect, 0.4), 0.08);
       camera.left = -half * aspect;
       camera.right = half * aspect;
       camera.top = half;
@@ -314,7 +316,7 @@ function KnitMeshCanvas({
 
     resize();
     turn(viewRef.current);
-    onRenderMs?.(Math.round((performance.now() - t0) * 10) / 10);
+    onRenderMsRef.current?.(Math.round((performance.now() - t0) * 10) / 10);
 
     controlsRef.current = {
       turn,
@@ -377,33 +379,39 @@ export function KnitPiece3D({
   const [showBoundary, setShowBoundary] = useState(true);
   const [renderMs, setRenderMs] = useState<number | null>(null);
   const [liveState, setLiveState] = useState<{
-    key: string;
+    patternJson: string;
     surface?: KnitSurfaceData;
     ms?: number;
     refusal?: { code: string; message: string };
   } | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const liveStateRef = useRef(liveState);
+  liveStateRef.current = liveState;
+  const [busyPattern, setBusyPattern] = useState<string | null>(null);
   const askSurface = useMemo(() => studio.latest(), []);
 
   useEffect(() => {
     if (!live) return;
+    if (liveStateRef.current?.patternJson === live.patternJson) {
+      setBusyPattern(null);
+      return;
+    }
     let stale = false;
-    setBusyKey(live.key);
+    setBusyPattern(live.patternJson);
     askSurface("surface", { pattern_json: live.patternJson })
       .then(reply => {
         if (!reply || stale) return;
-        setBusyKey(null);
+        setBusyPattern(null);
         if (reply.ok) {
-          setLiveState({ key: live.key, surface: reply.result as KnitSurfaceData, ms: reply.ms });
+          setLiveState({ patternJson: live.patternJson, surface: reply.result as KnitSurfaceData, ms: reply.ms });
         } else {
-          setLiveState({ key: live.key, refusal: { code: reply.code, message: reply.message } });
+          setLiveState({ patternJson: live.patternJson, refusal: { code: reply.code, message: reply.message } });
         }
       })
       .catch(err => {
         if (stale) return;
-        setBusyKey(null);
+        setBusyPattern(null);
         setLiveState({
-          key: live.key,
+          patternJson: live.patternJson,
           refusal: { code: "worker_error", message: err instanceof Error ? err.message : String(err) },
         });
       });
@@ -412,11 +420,12 @@ export function KnitPiece3D({
     };
   }, [live, askSurface]);
 
-  const activeLive = live && liveState?.key === live.key ? liveState : null;
+  const activeLive = live && liveState?.patternJson === live.patternJson ? liveState : null;
   const surface = live ? activeLive?.surface ?? null : edited ? null : baked;
   const refusal = live ? activeLive?.refusal ?? null : null;
-  const pending = (live && busyKey === live.key) || (edited && !live);
-  const name = live?.name ?? "Sweater front";
+  const meshing = Boolean(live && busyPattern === live.patternJson);
+  const waitingForStudio = edited && !live;
+  const name = live?.name ?? (waitingForStudio ? "Current studio shape" : "Sweater front");
 
   return (
     <div
@@ -459,12 +468,16 @@ export function KnitPiece3D({
             view={view}
             showWireframe={showWireframe}
             showBoundary={showBoundary}
-            label={`${name} in 3D: ${fmt(surface.vertex_count)} stitch centres, ${fmt(surface.triangle_count)} triangles, ${surface.boundary_loop_count} open boundary loop`}
+            label={`${name} in 3D: ${fmt(surface.vertex_count)} stitch centres, ${fmt(surface.triangle_count)} triangles, ${surface.boundary_loop_count} open boundary ${surface.boundary_loop_count === 1 ? "loop" : "loops"}`}
             onRenderMs={setRenderMs}
           />
         ) : (
           <p className="kn-3d-pending" role="status">
-            {pending ? "Building the stitch-centre 3D mesh from the current stitch graph…" : "No knitted surface on show."}
+            {meshing
+              ? "Building the stitch-centre 3D mesh from the current stitch graph…"
+              : waitingForStudio
+                ? "Waiting for Shape Studio to accept the current outline."
+                : "No knitted surface on show."}
           </p>
         )}
       </div>
@@ -545,17 +558,18 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
   useEffect(() => {
     if (active) {
       setPlaying(false);
-      setFrame(active.frame_count - 1);
+      setFrame(Math.max(0, active.frame_count - 1));
     }
   }, [active]);
 
   useEffect(() => {
     if (!playing || !active) return;
+    const last = Math.max(0, active.frame_count - 1);
     const id = setInterval(() => {
       setFrame(f => {
         if (f + 1 >= active.frame_count) {
           setPlaying(false);
-          return active.frame_count - 1;
+          return last;
         }
         return f + 1;
       });

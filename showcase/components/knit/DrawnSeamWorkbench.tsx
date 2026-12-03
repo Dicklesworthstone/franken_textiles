@@ -164,27 +164,45 @@ export default function DrawnSeamWorkbench({
     ctx.font = "600 11px 'IBM Plex Mono', monospace";
     const labelY = h - 24;
     const subY = h - 9;
+    const maxWidthA = Math.max(60, origB.x - origA.x - 10);
+    const maxWidthB = Math.max(60, w - origB.x - 8);
     ctx.fillStyle = "#a24628";
-    ctx.fillText(`A · ${pieceA.name.toUpperCase()} (${fmt(measA.mm, 1)} mm)`, origA.x, labelY);
+    ctx.fillText(`A · ${pieceA.name.toUpperCase()} (${fmt(measA.mm, 1)} mm)`, origA.x, labelY, maxWidthA);
     ctx.fillStyle = "#6b6457";
     ctx.font = "500 10.5px 'IBM Plex Mono', monospace";
     ctx.fillText(
       `${fmt(boundsA.widthMm)} × ${fmt(boundsA.heightMm)} mm · ${pieceA.piece.gauge[0]}×${pieceA.piece.gauge[1]}`,
       origA.x,
       subY,
+      maxWidthA,
     );
 
     ctx.font = "600 11px 'IBM Plex Mono', monospace";
     ctx.fillStyle = "#2f5d62";
-    ctx.fillText(`B · ${pieceB.name.toUpperCase()} (${fmt(measB.mm, 1)} mm)`, origB.x, labelY);
+    ctx.fillText(`B · ${pieceB.name.toUpperCase()} (${fmt(measB.mm, 1)} mm)`, origB.x, labelY, maxWidthB);
     ctx.fillStyle = "#6b6457";
     ctx.font = "500 10.5px 'IBM Plex Mono', monospace";
     ctx.fillText(
       `${fmt(boundsB.widthMm)} × ${fmt(boundsB.heightMm)} mm · ${pieceB.piece.gauge[0]}×${pieceB.piece.gauge[1]}`,
       origB.x,
       subY,
+      maxWidthB,
     );
   }, [pieceA, pieceB, boundsA, boundsB, measA, measB, agreement.agrees, width]);
+
+  const isFullEdge = (spec: PieceEdgeSpec, bounds: ReturnType<typeof pieceBounds>, edge: SeamEdgeSide) => {
+    if (spec.edge !== edge) return false;
+    if (edge === "left" || edge === "right") {
+      return (
+        (spec.fromCourse ?? bounds.minC) === bounds.minC &&
+        (spec.toCourse ?? bounds.maxC) === bounds.maxC &&
+        (spec.topMode ?? "none") === "none"
+      );
+    }
+    return (spec.stretchIndex ?? 0) === 0;
+  };
+  const isPresetSeam = (edgeA: SeamEdgeSide, edgeB: SeamEdgeSide) =>
+    isFullEdge(specA, boundsA, edgeA) && isFullEdge(specB, boundsB, edgeB);
 
   const applyPresetSeam = (edgeA: SeamEdgeSide, edgeB: SeamEdgeSide) => {
     setSpecA(fullEdgeSpec(pieceA.piece, edgeA));
@@ -356,16 +374,16 @@ export default function DrawnSeamWorkbench({
       <div className="kn-pair-grid">
         <div className="kn-pair-stage-wrap">
           <div className="kn-seg kn-pair-presets" role="group" aria-label="Quick seam presets">
-            <button type="button" onClick={() => applyPresetSeam("right", "left")}>
+            <button type="button" aria-pressed={isPresetSeam("right", "left")} onClick={() => applyPresetSeam("right", "left")}>
               Side seam (A right ↔ B left)
             </button>
-            <button type="button" onClick={() => applyPresetSeam("left", "right")}>
+            <button type="button" aria-pressed={isPresetSeam("left", "right")} onClick={() => applyPresetSeam("left", "right")}>
               Opposite side (A left ↔ B right)
             </button>
-            <button type="button" onClick={() => applyPresetSeam("top", "top")}>
+            <button type="button" aria-pressed={isPresetSeam("top", "top")} onClick={() => applyPresetSeam("top", "top")}>
               Top / shoulder seam
             </button>
-            <button type="button" onClick={() => applyPresetSeam("bottom", "bottom")}>
+            <button type="button" aria-pressed={isPresetSeam("bottom", "bottom")} onClick={() => applyPresetSeam("bottom", "bottom")}>
               Hem / bottom seam
             </button>
           </div>

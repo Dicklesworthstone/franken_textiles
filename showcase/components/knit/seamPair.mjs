@@ -55,8 +55,14 @@ export function pieceBounds(piece) {
   if (!piece.wale.length) {
     minW = maxW = minC = maxC = 0;
   }
-  const walePitchMm = 100 / piece.gauge[0];
-  const courseHeightMm = 100 / piece.gauge[1];
+  const validGauge =
+    Array.isArray(piece.gauge) &&
+    Number.isFinite(piece.gauge[0]) &&
+    Number.isFinite(piece.gauge[1]) &&
+    piece.gauge[0] > 0 &&
+    piece.gauge[1] > 0;
+  const walePitchMm = validGauge ? 100 / piece.gauge[0] : 0;
+  const courseHeightMm = validGauge ? 100 / piece.gauge[1] : 0;
   return {
     minW,
     maxW,
@@ -188,7 +194,9 @@ export function measurePieceEdge(piece, spec) {
  */
 export function compareSeamPair(a, b, toleranceMm = DEFAULT_SEAM_TOLERANCE_MM, labelA = "Piece A", labelB = "Piece B") {
   const validTol = Number.isFinite(toleranceMm) && toleranceMm > 0;
-  const valid = validTol && a.at.length >= 2 && b.at.length >= 2;
+  const validGauge =
+    Number.isFinite(a.stepMm) && a.stepMm > 0 && Number.isFinite(b.stepMm) && b.stepMm > 0 && Number.isFinite(a.mm) && Number.isFinite(b.mm);
+  const valid = validTol && validGauge && a.at.length >= 2 && b.at.length >= 2;
   const diffMm = b.mm - a.mm;
   const absDiffMm = Math.abs(diffMm);
   const easePct = a.mm > 0 ? (diffMm / a.mm) * 100 : 0;
@@ -209,7 +217,9 @@ export function compareSeamPair(a, b, toleranceMm = DEFAULT_SEAM_TOLERANCE_MM, l
   if (!valid) {
     repair = !validTol
       ? "Tolerance must be a positive finite number of millimetres."
-      : "Each seam edge needs at least two stitches (widen the course range or pick a non-degenerate edge).";
+      : !validGauge
+        ? "Both pieces must have positive, finite stitch and course gauges."
+        : "Each seam edge needs at least two stitches (widen the course range or pick a non-degenerate edge).";
   } else if (!agrees) {
     const bLonger = diffMm > 0;
     const longerLabel = bLonger ? labelB : labelA;

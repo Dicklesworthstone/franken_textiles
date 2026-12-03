@@ -348,16 +348,13 @@ pub(crate) fn build(
                     }
                 }
             }
-            if candidates.len() > 96 {
-                break;
-            }
             if let Some(v) = choose(tris[i], rest, &candidates)
                 && let Ok(p) = BendingPatch::new(v.map(|j| weld[j]), v.map(|j| rest[j]), *law)
             {
                 patch = Some(p);
                 break;
             }
-            if next.is_empty() {
+            if next.is_empty() || candidates.len() > 96 {
                 break;
             }
             frontier = next;
@@ -552,16 +549,13 @@ pub(crate) fn build_local_isometric(
                     }
                 }
             }
-            if candidates.len() > 96 {
-                break;
-            }
             if let Some(v) = choose_from_chart(base, &chart, &candidates)
                 && let Ok(p) = BendingPatch::new(v.map(|j| weld[j]), v.map(|j| chart[&j]), *law)
             {
                 patch = Some(p);
                 break;
             }
-            if next.is_empty() {
+            if next.is_empty() || candidates.len() > 96 {
                 break;
             }
             frontier = next;
@@ -706,16 +700,13 @@ pub(crate) fn build_intrinsic(
                     }
                 }
             }
-            if candidates.len() > 96 {
-                break;
-            }
             if let Some(v) = choose_from_chart(base, &chart, &candidates)
                 && let Ok(p) = BendingPatch::new(v.map(|j| weld[j]), v.map(|j| chart[&j]), *law)
             {
                 patch = Some(p);
                 break;
             }
-            if next.is_empty() {
+            if next.is_empty() || candidates.len() > 96 {
                 break;
             }
             frontier = next;
@@ -902,20 +893,26 @@ mod tests {
         let rest: Vec<[Vec2; 3]> = tris.iter().map(|t| t.map(|v| pts[v])).collect();
         let weld: Vec<usize> = (0..pts.len()).collect();
         let laws = vec![Some(tensor()); tris.len()];
-        let patches = build_intrinsic(&tris, &rest, &weld, &laws).unwrap();
-        assert_eq!(patches.len(), tris.len());
+        let rest_3d: Vec<_> = pts.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
         let x: Vec<_> = pts
             .iter()
             .map(|p| Vec3::new(p.x, p.y, 0.5 * (p.x * p.x + p.y * p.y)))
             .collect();
-        for p in patches {
-            let c = p.curvature(&x);
-            close(c[0].z, 1.0, 1e-9);
-            close(c[1].z, 1.0, 1e-9);
-            close(c[2].z, 0.0, 1e-9);
+        for patches in [
+            build(&pts, &tris, &weld, &laws).unwrap(),
+            build_local_isometric(&rest_3d, &tris, &weld, &laws, None).unwrap(),
+            build_intrinsic(&tris, &rest, &weld, &laws).unwrap(),
+        ] {
+            assert_eq!(patches.len(), tris.len());
+            for p in patches {
+                let c = p.curvature(&x);
+                close(c[0].z, 1.0, 1e-9);
+                close(c[1].z, 1.0, 1e-9);
+                close(c[2].z, 0.0, 1e-9);
+            }
         }
 
-        // A pure 2-column strip with no third column anywhere must still refuse.
+        // A pure 2-column strip with no third column anywhere must still refuse in all three builders.
         let strip_tris = [
             [0, 1, 4],
             [0, 4, 3],
@@ -925,14 +922,9 @@ mod tests {
             [6, 9, 8],
         ];
         let strip_rest: Vec<[Vec2; 3]> = strip_tris.iter().map(|t| t.map(|v| pts[v])).collect();
-        assert!(
-            build_intrinsic(
-                &strip_tris,
-                &strip_rest,
-                &weld,
-                &vec![Some(tensor()); strip_tris.len()]
-            )
-            .is_err()
-        );
+        let strip_laws = vec![Some(tensor()); strip_tris.len()];
+        assert!(build(&pts, &strip_tris, &weld, &strip_laws).is_err());
+        assert!(build_local_isometric(&rest_3d, &strip_tris, &weld, &strip_laws, None).is_err());
+        assert!(build_intrinsic(&strip_tris, &strip_rest, &weld, &strip_laws).is_err());
     }
 }

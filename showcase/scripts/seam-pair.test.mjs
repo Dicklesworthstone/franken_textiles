@@ -116,4 +116,54 @@ test("compareSeamPair enforces exact 6 mm tolerance and reports actionable cours
   assert.equal(inv.valid, false);
   assert.equal(inv.agrees, false);
   assert.match(inv.repair, /at least two stitches/);
+
+  // Non-positive or non-finite gauge refuses cleanly instead of producing Infinity / NaN.
+  const zeroGauge = measurePieceEdge(mkRect(10, [0, 25]), { edge: "right" });
+  const badGauge = compareSeamPair(zeroGauge, bAgree);
+  assert.equal(badGauge.valid, false);
+  assert.equal(badGauge.agrees, false);
+  assert.match(badGauge.repair, /positive, finite/);
+});
+
+test("topMode half/stretch follows contiguous top run without bridging open necklines, and cross-gauge seams agree by mm", () => {
+  // Rectangular sleeve cap: courses 0..4, wales 0..6 at 20x25 gauge (pitch 5 mm, height 4 mm).
+  // Right side height = 4 * 4 = 16 mm. Half top from w=6 to mid=3 adds 3 steps * 5 = 15 mm -> 31 mm.
+  const capCoords = [];
+  for (let c = 0; c <= 4; c++) {
+    for (let w = 0; w <= 6; w++) capCoords.push([c, w]);
+  }
+  const cap = makePiece([20, 25], capCoords);
+  const halfCap = measurePieceEdge(cap, { edge: "right", topMode: "half" });
+  assert.equal(halfCap.mm, 31);
+  const fullStretch = measurePieceEdge(cap, { edge: "right", topMode: "stretch" });
+  assert.equal(fullStretch.mm, 46); // 16 mm side + 6 * 5 mm top
+
+  // Split neckline: left shoulder w=0..3, open neck gap w=4..5, right shoulder w=6..9 on course 2.
+  // Right side with topMode "stretch" must stop at w=6 and NEVER bridge across w=4..5.
+  const neckCoords = [];
+  for (let c = 0; c <= 1; c++) {
+    for (let w = 0; w <= 9; w++) neckCoords.push([c, w]);
+  }
+  for (let w = 0; w <= 3; w++) neckCoords.push([2, w]);
+  for (let w = 6; w <= 9; w++) neckCoords.push([2, w]);
+  const neckPiece = makePiece([20, 25], neckCoords);
+  const rightShoulderStretch = measurePieceEdge(neckPiece, { edge: "right", topMode: "stretch" });
+  assert.equal(rightShoulderStretch.mm, 2 * 4 + 3 * 5); // 8 mm vertical + 15 mm right shoulder
+  for (const [, w] of rightShoulderStretch.at) {
+    assert.ok(w >= 6, `must not bridge across open neckline gap, got wale ${w}`);
+  }
+
+  // Cross-gauge seam: Piece A at 20x25 (4 mm/course, 10 steps = 40 mm) vs Piece B at 16x20 (5 mm/course, 8 steps = 40 mm).
+  const aCoords = [];
+  for (let c = 0; c <= 10; c++) for (let w = 0; w <= 4; w++) aCoords.push([c, w]);
+  const bCoords = [];
+  for (let c = 0; c <= 8; c++) for (let w = 0; w <= 4; w++) bCoords.push([c, w]);
+  const cmp = compareSeamPair(
+    measurePieceEdge(makePiece([20, 25], aCoords), { edge: "right" }),
+    measurePieceEdge(makePiece([16, 20], bCoords), { edge: "left" }),
+  );
+  assert.equal(cmp.valid, true);
+  assert.equal(cmp.agrees, true);
+  assert.equal(cmp.absDiffMm, 0);
+  assert.match(cmp.stitchRatio, /11 to 9/);
 });
