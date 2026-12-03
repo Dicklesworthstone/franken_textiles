@@ -80,12 +80,14 @@ export function StudioTextureControls({ value, onChange }: {
     </select></label>
     <p>The engine keeps the outline and gauge. Its default range preserves the rib hem; shaping stitches and separately knitted shoulders retain their structural roles.</p>
     {(value.kind !== "stockinette" || value.start_course !== undefined || value.end_course !== undefined) && <>
-      <label>First textured course<input type="number" aria-label="First textured course" min="1" max="4294967295" step="1"
-        placeholder="Automatic" value={Number.isFinite(value.start_course) ? value.start_course : ""}
-        onChange={e => courseLimit("start_course", e.target.value, e.target.valueAsNumber)} /></label>
-      <label>Last textured course<input type="number" aria-label="Last textured course" min="1" max="4294967295" step="1"
-        placeholder="Automatic" value={Number.isFinite(value.end_course) ? value.end_course : ""}
-        onChange={e => courseLimit("end_course", e.target.value, e.target.valueAsNumber)} /></label>
+      <div className="ks-number-grid ks-course-range">
+        <label>First textured course<input type="number" aria-label="First textured course" min="1" max="4294967295" step="1"
+          placeholder="Automatic" value={Number.isFinite(value.start_course) ? value.start_course : ""}
+          onChange={e => courseLimit("start_course", e.target.value, e.target.valueAsNumber)} /></label>
+        <label>Last textured course<input type="number" aria-label="Last textured course" min="1" max="4294967295" step="1"
+          placeholder="Automatic" value={Number.isFinite(value.end_course) ? value.end_course : ""}
+          onChange={e => courseLimit("end_course", e.target.value, e.target.valueAsNumber)} /></label>
+      </div>
       <p>Limit the texture to these courses. Leave either box empty for the engine’s default range.</p>
     </>}
     {value.kind === "horizontal_stripes" && <p>Alternate two rows of each colour. Both yarns use the gauge above.
