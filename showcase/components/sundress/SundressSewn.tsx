@@ -30,6 +30,9 @@ import lightSilkPattern from "../../public/exhibits/sundress/light-silk-pattern.
 import lightLinen from "../../public/exhibits/sundress/light-linen-summary.json";
 import lightLinenSection from "../../public/exhibits/sundress/light-linen-section.json";
 import lightLinenPattern from "../../public/exhibits/sundress/light-linen-pattern.json";
+import lightDenim from "../../public/exhibits/sundress/light-denim-summary.json";
+import lightDenimSection from "../../public/exhibits/sundress/light-denim-section.json";
+import lightDenimPattern from "../../public/exhibits/sundress/light-denim-pattern.json";
 import { MATERIALS } from "../doll/materials";
 import TorsoSlice from "../construction/TorsoSlice";
 import { ConstructionMotion } from "../construction/ConstructionStudy";
@@ -45,7 +48,7 @@ const Making = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false,
 // it shows how the cloth turns and gathers. Colour and print are for display; the drape's own fabric constants
 // are in the note below.
 // The other cloths are drawn in the posing room's colours for them; the shape is always the solver's.
-const looks: Record<string, DrapeLook> = {
+export const looks: Record<string, DrapeLook> = {
   cotton: { fabric: { colour: "#0e6766", lining: "#0b5352", sheen: "#7fc4b4", weave: "plain", yarnPitchMm: 0.7, thickness: 0.0012, nap: 0.3, wrinkleMm: 14, print: "sprig" }, edge: "hem" },
   ...Object.fromEntries(MATERIALS.map(m => [m.id, { fabric: m.look, edge: "hem" as const }])),
 };
@@ -88,12 +91,13 @@ const draped: Record<DressCut, Record<string, Draped>> = {
     silk: { stem: "light-silk", report: lightSilk, section: lightSilkSection, pattern: lightSilkPattern },
     shirting: { stem: "light-shirting", report: lightShirting, section: lightShirtingSection, pattern: lightShirtingPattern },
     linen: { stem: "light-linen", report: lightLinen, section: lightLinenSection, pattern: lightLinenPattern },
+    denim: { stem: "light-denim", report: lightDenim, section: lightDenimSection, pattern: lightDenimPattern },
     [UNSOURCED]: { stem: "light", report: eased, section: easedSection, pattern: easedPattern },
   },
 };
 const clothIds = [...MATERIALS.map(m => m.id).filter(id => cutIds.some(c => id in draped[c])), UNSOURCED];
 // The dress's own sprig cotton is drawn for the shirting and the unsourced cloth.
-const lookOf = (id: string) => id === "shirting" || id === UNSOURCED ? "cotton" : id;
+export const lookOf = (id: string) => id === "shirting" || id === UNSOURCED ? "cotton" : id;
 // What each cloth did, read off its drape (front, side and back views at the last frame).
 const clothSays: Record<string, string> = {
   silk: "A standard plain silk, 58 g/m²: half the shirting’s weight at about the same bending stiffness. The skirt falls almost straight from the hips and lies close to the legs.",
