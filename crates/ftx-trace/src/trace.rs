@@ -1791,7 +1791,7 @@ pub fn trace_edited_mask(
             edited.w, edited.h
         ));
     }
-    let mask = Gray {
+    let mut mask = Gray {
         w,
         h,
         data: edited
@@ -1805,6 +1805,13 @@ pub fn trace_edited_mask(
             })
             .collect(),
     };
+    if crop.any_erased {
+        for (px, &erased) in mask.data.iter_mut().zip(&crop.erased) {
+            if erased {
+                *px = 0;
+            }
+        }
+    }
     let src = MaskSource {
         source,
         image_size: (full.w, full.h),
@@ -2309,6 +2316,22 @@ mod tests {
         let cut = trace_edited_mask(&sheet, Some("sheet.png"), &edited, "mask.png", &opts).unwrap();
         assert_eq!(pieces(&cut).as_array().unwrap().len(), 1);
         assert_eq!(pieces(&cut)[0], pieces(&first)[0]);
+
+        // Erase rectangles also clear cloth painted in the edited mask (matching trace_image).
+        let erased_opts = TraceOptions {
+            erase: vec![[130.0, 30.0, 100.0, 100.0]],
+            ..TraceOptions::default()
+        };
+        let erased_mask_trace = trace_edited_mask(
+            &sheet,
+            Some("sheet.png"),
+            &as_bgr(&first.mask),
+            "mask.png",
+            &erased_opts,
+        )
+        .unwrap();
+        assert_eq!(pieces(&erased_mask_trace).as_array().unwrap().len(), 1);
+        assert_eq!(pieces(&erased_mask_trace)[0], pieces(&first)[0]);
 
         // A mask of another size than the crop is refused.
         let crop = TraceOptions {

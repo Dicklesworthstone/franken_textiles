@@ -328,7 +328,9 @@ fn the_browser_traces_again_from_an_edited_mask() {
     );
     assert!(first.report.get("mask_sha256").is_none());
     for options in [
+        r#"{"channel":"auto"}"#,
         r#"{"channel":"dark"}"#,
+        r#"{"threshold":"otsu"}"#,
         r#"{"threshold":"adaptive"}"#,
         r#"{"invert":true}"#,
         r#"{"bg_rgb":[255,255,255]}"#,
@@ -339,6 +341,11 @@ fn the_browser_traces_again_from_an_edited_mask() {
             "{options}"
         );
     }
+    // Erase rectangles also erase cloth pixels present in an edited mask.
+    assert!(
+        Sheet::with_mask(&image, &mask, r#"{"erase":[[20,20,140,180]]}"#).is_err(),
+        "erasing over the piece in an edited mask must remove that cloth"
+    );
     // A crop makes the mask the wrong size: refused, not resampled.
     assert!(Sheet::with_mask(&image, &mask, r#"{"crop":[10,10,160,200]}"#).is_err());
     // An all-background mask has nothing to trace.

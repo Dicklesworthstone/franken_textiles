@@ -410,3 +410,46 @@ test('blank crop slots and empty area fraction are refused instead of coercing t
   assert.equal(p.current().messages.length, 0);
   assert.match(p.e.error.textContent, /Area fraction must be finite/);
 });
+
+test('edited-mask traces strip channel-stage options and bind edit drafts to mask_sha256', async () => {
+  const p = await pageModule(); p.select();
+  p.e.bg.value = '255,255,255';
+  p.e.close.value = '4';
+  p.e.mask.files = [{ size: 4, arrayBuffer: async () => new Uint8Array([9, 8, 7, 6]).buffer }];
+  await p.e.trace.onclick();
+  const msg = p.current().messages.at(-1);
+  assert.ok(msg.mask instanceof ArrayBuffer);
+  const opts = JSON.parse(msg.options);
+  for (const forbidden of ['channel', 'threshold', 'invert', 'bg_rgb', 'close_px']) {
+    assert.equal(Object.hasOwn(opts, forbidden), false, `edited mask trace must omit ${forbidden}`);
+  }
+  const first = p.result(msg.request);
+  first.report.mask_sha256 = 'm'.repeat(64);
+  p.current().emit(first);
+  p.e.names.value = '{"pieces":{"p1":{"id":"front"}}}';
+  p.e.names.handlers.input();
+  p.e.saveDraft.onclick();
+  const draft = JSON.parse(await p.blobs.get(p.e.draftDownloads.children[0].href).text());
+  assert.equal(draft.mask_sha256, 'm'.repeat(64));
+
+  const input = s => ({ size: Buffer.byteLength(s), arrayBuffer: async () => new TextEncoder().encode(s).buffer });
+  // A draft saved for a different edited mask is refused.
+  p.e.names.value = '{}'; p.e.names.handlers.input();
+  p.e.draftFile.files = [input(JSON.stringify({ ...draft, mask_sha256: 'n'.repeat(64) }))];
+  await p.e.draftFile.handlers.change();
+  assert.equal(p.e.names.value, '{}');
+  assert.equal(p.e.error.hidden, false);
+
+  // The matching edited-mask draft restores cleanly.
+  p.e.draftFile.files = [input(JSON.stringify(draft))];
+  await p.e.draftFile.handlers.change();
+  assert.equal(p.e.names.value, '{"pieces":{"p1":{"id":"front"}}}');
+  assert.equal(p.e.error.hidden, true);
+
+  // Loading an edited-mask draft onto an unmasked trace is refused.
+  const q = await pageModule(); q.select(); await q.trace();
+  q.e.draftFile.files = [input(JSON.stringify(draft))];
+  await q.e.draftFile.handlers.change();
+  assert.equal(q.e.names.value, '{}');
+  assert.equal(q.e.error.hidden, false);
+});

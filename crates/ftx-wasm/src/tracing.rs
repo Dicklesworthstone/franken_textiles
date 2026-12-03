@@ -37,8 +37,8 @@ fn json_bytes(value: &impl serde::Serialize) -> Result<Vec<u8>, Refusal> {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Options {
-    channel: String,
-    threshold: String,
+    channel: Option<String>,
+    threshold: Option<String>,
     invert: Option<bool>,
     crop: Option<[u32; 4]>,
     stroke: Option<f64>,
@@ -62,8 +62,8 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            channel: "auto".into(),
-            threshold: "otsu".into(),
+            channel: None,
+            threshold: None,
             invert: None,
             crop: None,
             stroke: None,
@@ -145,8 +145,8 @@ impl Sheet {
         }
         let options: Options = parse(options)?;
         if mask.is_some()
-            && (options.channel != "auto"
-                || options.threshold != "otsu"
+            && (options.channel.is_some()
+                || options.threshold.is_some()
                 || options.invert.is_some()
                 || options.bg_rgb.is_some()
                 || options.close_px.is_some())
@@ -156,8 +156,10 @@ impl Sheet {
                  mask is used as painted",
             ));
         }
-        if !["otsu", "adaptive"].contains(&options.threshold.as_str())
-            || !ftx_trace::trace::CHANNELS.contains(&options.channel.as_str())
+        let channel = options.channel.unwrap_or_else(|| "auto".into());
+        let threshold = options.threshold.unwrap_or_else(|| "otsu".into());
+        if !["otsu", "adaptive"].contains(&threshold.as_str())
+            || !ftx_trace::trace::CHANNELS.contains(&channel.as_str())
             || !options.min_area_frac.is_finite()
             || !(0.0001..=0.5).contains(&options.min_area_frac)
             || options
@@ -186,8 +188,8 @@ impl Sheet {
         }
         let d = TraceOptions::default();
         let opts = TraceOptions {
-            channel: options.channel,
-            threshold: options.threshold,
+            channel,
+            threshold,
             invert: options.invert,
             crop: options.crop.map(|r| r.map(f64::from)),
             stroke: options.stroke,

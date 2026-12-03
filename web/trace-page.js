@@ -92,7 +92,7 @@ function startWorker() {
     if (msg.type === "result") {
       busy = false;
       pending = null;
-      if(!hasSheet) sheetSource = { source_sha256: msg.report.source_sha256, options: traceOptions };
+      if(!hasSheet) sheetSource = { source_sha256: msg.report.source_sha256, ...(msg.report.mask_sha256 ? { mask_sha256: msg.report.mask_sha256 } : {}), options: traceOptions };
       hasSheet = true;
       if (applyExhibitEdits) {
         // The studio sample's unedited trace is replaced at once by its edited review. Showing it would only
@@ -273,9 +273,9 @@ $("draftFile").addEventListener("change",async()=>{
     const bytes=await file.arrayBuffer();
     if(generation!==epoch || pending!==id) return;
     const draft=JSON.parse(new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes));
-    if(!draft || draft.schema!=="ftx-trace-edits/1" || Object.keys(draft).length!==6 ||
-      draft.source_sha256!==sheetSource.source_sha256 || draft.options!==sheetSource.options) {
-      throw Error("Draft must match the original traced image and tracing settings.");
+    if(!draft || draft.schema!=="ftx-trace-edits/1" || Object.keys(draft).length!==(sheetSource.mask_sha256 ? 7 : 6) ||
+      draft.source_sha256!==sheetSource.source_sha256 || draft.mask_sha256!==sheetSource.mask_sha256 || draft.options!==sheetSource.options) {
+      throw Error("Draft must match the original traced image, edited mask and tracing settings.");
     }
     checkDraftEdits(draft);restoredEdits={};
     for(const key of editFields) {$(key).value=draft[key];restoredEdits[key]={text:draft[key],displayed:$(key).value};}
