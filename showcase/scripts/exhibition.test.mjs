@@ -1152,7 +1152,7 @@ async function posingWorker(options = {}) {
     if (failure) throw Error(failure);
     return session;
   } } };
-  const sandbox = { Uint8Array, TextEncoder, Response, DecompressionStream, performance, self: {},
+  const sandbox = { Uint8Array, TextEncoder, Response, DecompressionStream, performance, setTimeout, self: {},
     postMessage: message => messages.push(message), fingerprintBytes: loader.fingerprintBytes,
     studioEngineSha256: () => options.engine ?? "a".repeat(64), solverThreads: () => 0,
     getStudioEngine: async ({ identify }) => { assert.equal(identify, true); return wasm; },
@@ -1165,7 +1165,9 @@ async function posingWorker(options = {}) {
   };
   const source = await readFile(new URL("../public/labs/pose-worker.mjs", import.meta.url), "utf8");
   runInNewContext(source.replace(/^import .*;\n/m, ""), sandbox);
-  return { calls, messages, moves, move: data => sandbox.move(data),
+  // `live` walks the arms from the accepted cloth (the worker's "live" message); its first step is taken at once.
+  return { calls, messages, moves, live: data => sandbox.self.onmessage({ data: { type: "live", ...data } }),
+    stop: () => sandbox.self.onmessage({ data: { type: "stop" } }),
     sew: overrides => sandbox.sew({ body: "body", pattern: "pattern", fit: "fit", settings: { spacing_mm: 16 },
       left: 135, right: 135, ...overrides }) };
 }
@@ -1214,7 +1216,8 @@ test("pose refusals reuse only the exact engine and input bytes, including acros
   const movable = await posingWorker({ failure: "" });
   await movable.sew({ left: 35, right: 35 });
   await movable.sew({ previousRefusal: receipt });
-  movable.move({ left: 40, right: 35, seconds: 0.25 });
+  movable.live({ left: 40, right: 35 });
+  movable.stop();
   assert.equal(movable.moves.length, 1, "a fresh-sew refusal must not reject a move from accepted cloth");
 });
 
@@ -1271,6 +1274,8 @@ test("pose refusal cache is bounded and a terminated worker cannot reply into a 
     Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SEWN: "s", SETTINGS: {}, refusals: new Map(),
     same: (a, b) => !!a && !!b && String(a) === String(b), worker: null, sewing: null, moving: null,
     carry: null, replay: null, clothNow: null, sewn: null, garment: null, opening: null, standIn: null,
+    target: null, targetExtra: null, tween: null, ghost: null, form: null, OPENING: "o",
+    fabric: { id: "own" }, DEFAULT_MATERIAL: { id: "own" },
     status: { phase: "ready", shown: [135, 135] }, publish() {},
     Worker: class { constructor() { workers.push(this); } postMessage() {} terminate() {} },
     onWorker: event => replies.push(event.data),
