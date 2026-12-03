@@ -373,6 +373,27 @@ fn trace_again_from_an_edited_mask() {
         read(dir.join("edited/draft.pattern.json"))["pieces"][0],
         before["pieces"][0]
     );
+    // --erase also clears cloth present in an edited mask (matching normal trace).
+    let erase_rect = format!("90,0,{},{}", mask.w - 90, mask.h);
+    let erased_mask = run(
+        &dir,
+        &[
+            "trace",
+            "sheet.png",
+            "--mask",
+            "trace/mask.png",
+            "--erase",
+            &erase_rect,
+            "--out",
+            "erased-mask",
+        ],
+        0,
+    );
+    assert_eq!(erased_mask["result"]["pieces"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        read(dir.join("erased-mask/draft.pattern.json"))["pieces"][0],
+        before["pieces"][0]
+    );
     // A flag that only steers the image-to-mask step is refused, and so is a mask of the wrong size.
     let r = run(
         &dir,
