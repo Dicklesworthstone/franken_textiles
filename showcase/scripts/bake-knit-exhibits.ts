@@ -29,11 +29,14 @@ const must = (label: string, env: Env) => {
 const refusal = (env: Env) => (env.ok ? null : { code: env.refusal.code, message: env.refusal.message });
 
 // 1. The front panel the page opens with: the shape studio's opening shape (the sweater front), knitted from its
-// outline. Chapter 01 knits it stitch by stitch, chapter 02 is the studio, chapter 03 plays its program; all three
-// follow the studio when the reader changes the shape.
+// outline. Chapter 01 knits it stitch by stitch, chapter 02 is the studio, chapter 03 plays its program, and
+// chapter 07 shows its stitch-centre 3D mesh; all follow the studio when the reader changes the shape.
 const opening = presetOf("scoop");
 const shapeRaw = must("shape", call(ftx.knit_outline_json, outlineRequest(opening.outline(startHandles(opening)), opening.rib, `shape_${opening.id}`, PREVIEW_GAUGE)));
 const piece = compactPiece(shapeRaw.pattern_json);
+const surfaceRaw = typeof ftx.knit_surface_json === "function"
+  ? must("surface", call(ftx.knit_surface_json, { pattern_json: shapeRaw.pattern_json }))
+  : null;
 
 // 2. Its Knitout program, as the engine's virtual V-bed verified it (hand-knit export needs no swatch).
 const handExport = must("panel export", call(ftx.knit_export_json, { machine: "hand-knit", pattern_json: shapeRaw.pattern_json }));
@@ -148,6 +151,11 @@ for (const [name, body] of Object.entries(chapters)) {
   const text = JSON.stringify({ schema: "ftx-showcase-knitting/1", engine, ...body });
   writeFileSync(new URL(`${name}.json`, dir), text);
   console.log(`${name}.json ${(text.length / 1024).toFixed(0)} KB`);
+}
+if (surfaceRaw) {
+  const surfaceText = JSON.stringify(surfaceRaw);
+  writeFileSync(new URL("surface.json", dir), surfaceText);
+  console.log(`surface.json ${(surfaceText.length / 1024).toFixed(0)} KB (${surfaceRaw.vertex_count} verts, ${surfaceRaw.triangle_count} tris)`);
 }
 console.log(`${engine.stamp} · panel ${shapeRaw.stitch_count} stitches · program ${handExport.vm_report.op_count} ops`);
 console.log("seams", seams.map(s => `${s.a.piece}:${s.a.mm}/${s.b.piece}:${s.b.mm}`).join(" "));
