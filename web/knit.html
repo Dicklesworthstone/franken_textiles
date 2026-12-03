@@ -227,6 +227,132 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   </div>
 </section>
 
+<section id="outlineSection">
+  <h2>2b. Custom 2D Outline Panel Drafter</h2>
+  <p>Draft any simple closed 2D millimetre outline (y up from the hem, including curved necklines, raglan slopes, sleeve caps, divided hems, or multi-prong branches) course by course into an <code>ftx-knit/1</code> stitch graph, compare every knitted edge against the target outline at the stated gauge, and hand the result straight into Section 4 (Export ZIP), Section 5 (3D Stitch Surface / Drape), or Section 6 (Yarn Dyeing). Stitch-grid fidelity does not establish machine validity, physical knitting quality, or wearer fit; verify the drafted graph in Section 4.</p>
+  <div class="row">
+    <label>Starting Shape Preset
+      <select id="outlinePreset">
+        <option value="scoop_neck_front" selected>Scoop-neck front</option>
+        <option value="v_neck_front">V-neck front</option>
+        <option value="a_line_panel">A-line panel</option>
+        <option value="raglan_front">Raglan front</option>
+        <option value="sleeve_with_cap">Sleeve with cap</option>
+        <option value="heart">Heart</option>
+        <option value="five_point_star">Five-point star (divided hem)</option>
+        <option value="three_prong_crown">Three-prong crown (3 upper branches)</option>
+        <option value="custom">Custom JSON polygon</option>
+      </select>
+    </label>
+    <label>Panel Name
+      <input id="outlineName" type="text" value="scoop_neck_front" spellcheck="false">
+    </label>
+    <label>Machine
+      <select id="outlineMachine">
+        <option value="kniterate-7e">Kniterate 7E</option>
+        <option value="brother-kh930-ayab">Brother KH-930 / AYAB</option>
+        <option value="brother-kh270-ayab">Brother KH-270 / AYAB</option>
+        <option value="generic-vbed-12e">Generic 12E V-Bed</option>
+        <option value="generic-slider-12e">Generic 12E Slider V-Bed</option>
+        <option value="hand-knit">Hand Knit</option>
+        <option value="shima-seiki-12e-handoff">Shima Seiki 12E (handoff)</option>
+        <option value="stoll-12e-handoff">Stoll 12E (handoff)</option>
+      </select>
+    </label>
+    <label>Wearer Age Class (required)
+      <select id="outlineAgeClass">
+        <option value="infant_under3">Infant / Toddler (&lt; 3 yr)</option>
+        <option value="child3_to14" selected>Child (3–14 yr)</option>
+        <option value="adult">Adult</option>
+      </select>
+    </label>
+    <label>Wales / 100 mm
+      <input id="outlineWales" type="number" min="4" max="120" step="any" value="22">
+    </label>
+    <label>Courses / 100 mm
+      <input id="outlineCourses" type="number" min="4" max="160" step="any" value="30">
+    </label>
+    <label>Rib Hem Courses (0 for plain)
+      <input id="outlineRib" type="number" min="0" max="40" step="1" value="0">
+    </label>
+    <label>Edge Tolerance (mm, optional)
+      <input id="outlineTolerance" type="number" min="0.5" max="100" step="any" placeholder="Auto (2× stitch width)">
+    </label>
+    <label>Stitch Texture (body)
+      <select id="outlineTexture">
+        <option value="stockinette">Stockinette (plain jersey)</option>
+        <option value="garter">Garter (alternating K/P rows, double bed)</option>
+        <option value="seed">Seed / Moss (1x1 checkerboard, double bed)</option>
+        <option value="double_moss">Double Moss (2-row moss, double bed)</option>
+        <option value="rib_1x1">1x1 Rib (double bed)</option>
+        <option value="rib_2x2">2x2 Rib (double bed)</option>
+        <option value="basketweave">Basketweave 3x3 (double bed)</option>
+        <option value="waffle_tuck">Waffle Tuck (thermal tuck, front bed)</option>
+        <option value="linen_slip">Linen Slip (woven slip-stitch, front bed)</option>
+        <option value="horizontal_stripes">Horizontal Stripes (2-color alternating rows)</option>
+        <option value="stranded_fair_isle">Stranded Fair Isle (2-color motif, front bed / AYAB)</option>
+      </select>
+    </label>
+    <label>Texture Start Course (optional)
+      <input id="outlineZoneStart" type="number" min="1" step="1" placeholder="Auto">
+    </label>
+    <label>Texture End Course (optional)
+      <input id="outlineZoneEnd" type="number" min="1" step="1" placeholder="Auto">
+    </label>
+    <label><input id="outlineRelaxed" type="checkbox"> Gauge measured after washing and relaxation</label>
+  </div>
+  <div id="outlineColorworkOptions" class="row" hidden>
+    <label>Secondary Carrier (blank = B on AYAB, 6 otherwise)
+      <input id="outlineSecondaryCarrier" type="text" spellcheck="false" placeholder="Auto (B / 6)">
+    </label>
+    <label>Secondary Yarn ID
+      <input id="outlineSecondaryYarn" type="text" spellcheck="false" value="merino-contrast">
+    </label>
+    <span id="outlineStripeOptions" class="row" hidden>
+      <label>Primary Stripe Courses
+        <input id="outlineStripePrimary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+      <label>Secondary Stripe Courses
+        <input id="outlineStripeSecondary" type="number" min="1" max="100" step="1" value="2">
+      </label>
+    </span>
+    <span id="outlineFairIsleOptions" class="row" hidden>
+      <label>Fair Isle Motif Rows (bottom-to-top; <code>.</code>=Feeder A, <code>#</code>=Feeder B)
+        <textarea id="outlineFairIsleMotif" rows="3" cols="20" spellcheck="false">.#.#
+#.#.</textarea>
+      </label>
+      <label><input id="outlineFairIsleTrapFloats" type="checkbox" checked> Auto-trap long floats (child/infant &le; 12 mm)</label>
+    </span>
+  </div>
+  <div class="row">
+    <label>Outline Vertices JSON (<code>[[x_mm, y_mm], …]</code>, simple closed polygon, y up)
+      <textarea id="outlinePoints" rows="3" cols="72" spellcheck="false"></textarea>
+    </label>
+    <label>Load Outline JSON File (optional; overrides text box)
+      <input id="outlineFile" type="file" accept=".json,application/json">
+    </label>
+    <button id="runOutline" class="primary" type="button" disabled>Draft 2D Outline Panel</button>
+    <button id="cancelOutline" type="button" disabled>Cancel current work</button>
+  </div>
+  <div id="outlineOut" hidden>
+    <h3>2D Outline Fidelity &amp; Downloads</h3>
+    <p id="outlineSummary"></p>
+    <div id="outlineDownloads" class="downloads"></div>
+    <div class="row">
+      <button id="useOutlineForExportBtn" type="button" disabled>Use Outline Panel in Section 4 (Export ZIP)</button>
+      <button id="useOutlineForDrapeBtn" type="button" disabled>Use Outline Panel in Section 5 (3D Surface / Drape)</button>
+      <button id="useOutlineForDyeBtn" type="button" disabled>Use Outline Panel in Section 6 (Yarn Dyeing)</button>
+    </div>
+    <div class="grid-2">
+      <div class="preview-box" id="outlineSvgBox" aria-label="2D Outline vs Knitted Stitches Overlay"></div>
+      <div>
+        <h4>Fidelity Metrics, Metadata &amp; Texture Report</h4>
+        <pre id="outlinePre"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section id="pulloverSection">
   <h2>3. Four-Piece Seamed Pullover Builder</h2>
   <p>Draft and package a complete four-piece seamed pullover (front, back, left sleeve, right sleeve) with checked side, shoulder, sleeve-cap, and underarm seam-length tolerances. Every piece is verified independently and assembled manually; machine targets require a matching washed swatch qualification and source material SHA-256.</p>

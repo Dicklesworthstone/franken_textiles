@@ -8,6 +8,11 @@ const runPanelBtn = document.getElementById("runPanel");
 const usePanelForExportBtn = document.getElementById("usePanelForExportBtn");
 const usePanelForDrapeBtn = document.getElementById("usePanelForDrapeBtn");
 const usePanelForDyeBtn = document.getElementById("usePanelForDyeBtn");
+const runOutlineBtn = document.getElementById("runOutline");
+const cancelOutlineBtn = document.getElementById("cancelOutline");
+const useOutlineForExportBtn = document.getElementById("useOutlineForExportBtn");
+const useOutlineForDrapeBtn = document.getElementById("useOutlineForDrapeBtn");
+const useOutlineForDyeBtn = document.getElementById("useOutlineForDyeBtn");
 const runPulloverBtn = document.getElementById("runPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
@@ -35,7 +40,8 @@ const cancelInspectBtn = document.getElementById("cancelInspect");
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, surface: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, outline: 0, pullover: 0, export: 0, surface: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
+const pendingOutlineRequests = new Set();
 const pendingExportRequests = new Set();
 const pendingSurfaceRequests = new Set();
 const pendingDrapeRequests = new Set();
@@ -45,9 +51,11 @@ const pendingInspectRequests = new Set();
 const targetByRequest = new Map();
 const swatchContextByRequest = new Map();
 const panelContextByRequest = new Map();
+const outlineContextByRequest = new Map();
 const exportPatternByRequest = new Map();
 const drapePatternByRequest = new Map();
 const downloadUrlsByContainer = new WeakMap();
+const MAX_OUTLINE_INPUT_BYTES = 1024 * 1024;
 const MAX_EXPORT_INPUT_BYTES = 4 * 1024 * 1024;
 const MAX_TARGET_IMAGE_BYTES = 2 * 1024 * 1024;
 const MAX_SHELL_INPUT_BYTES = 16 * 1024 * 1024;
@@ -72,6 +80,7 @@ let surfaceMesh = null;
 let drapeMesh = null;
 let latestSwatchKnit = null;
 let latestPanelKnit = null;
+let latestOutlineKnit = null;
 let handedOffExportPattern = null;
 let latestExportedKnit = null;
 let handedOffDrapePattern = null;
@@ -807,6 +816,253 @@ function renderPanel(res, panelContext) {
     usePanelForDyeBtn.disabled = false;
   }
   out.hidden = false;
+}
+
+function mirrorOutlineRight(right) {
+  return [...right, ...right.slice().reverse().filter(([x]) => x !== 0).map(([x, y]) => [-x, y])];
+}
+
+function buildFivePointStarOutline(outerRadiusMm, innerRadiusMm) {
+  const raw = Array.from({ length: 10 }, (_, i) => {
+    const angle = Math.PI / 2 + (i * Math.PI) / 5;
+    const radius = i % 2 === 0 ? outerRadiusMm : innerRadiusMm;
+    return [
+      Math.round(100 * radius * Math.cos(angle)) / 100,
+      Math.round(100 * radius * Math.sin(angle)) / 100,
+    ];
+  });
+  const hemY = Math.min(...raw.map(([, y]) => y));
+  return raw.map(([x, y]) => [x, Math.round(100 * (y - hemY)) / 100]);
+}
+
+const OUTLINE_PRESETS = Object.freeze({
+  scoop_neck_front: mirrorOutlineRight([
+    [115, 0], [124, 145], [108, 152], [98, 172], [94, 195], [94, 250], [45, 250], [40, 220], [25, 202], [0, 197],
+  ]),
+  v_neck_front: mirrorOutlineRight([
+    [115, 0], [125, 145], [104, 160], [95, 185], [95, 250], [48, 250], [0, 160],
+  ]),
+  a_line_panel: mirrorOutlineRight([[140, 0], [94, 240]]),
+  raglan_front: mirrorOutlineRight([[110, 0], [121, 140], [53, 250], [0, 236]]),
+  sleeve_with_cap: mirrorOutlineRight([
+    [52, 0], [95, 169], [91, 187], [72, 201], [53, 221], [33, 239], [15, 250],
+  ]),
+  heart: mirrorOutlineRight([
+    [7, 0], [85, 72], [125, 116], [131, 146], [123, 172], [98, 194], [76, 200], [52, 194], [26, 174], [0, 148],
+  ]),
+  five_point_star: buildFivePointStarOutline(110, 65),
+  three_prong_crown: mirrorOutlineRight([
+    [125, 0], [125, 145], [109, 200], [70, 110], [16, 203], [0, 220],
+  ]),
+});
+
+function clearOutlineResult() {
+  cancelOutlineBtn.disabled = pendingOutlineRequests.size === 0;
+  latestOutlineKnit = null;
+  useOutlineForExportBtn.disabled = true;
+  useOutlineForDrapeBtn.disabled = true;
+  useOutlineForDyeBtn.disabled = true;
+  clearDownloads(document.getElementById("outlineDownloads"));
+  document.getElementById("outlineSvgBox").replaceChildren();
+  document.getElementById("outlineSummary").textContent = "";
+  document.getElementById("outlinePre").textContent = "";
+  document.getElementById("outlineOut").hidden = true;
+}
+
+function invalidateOutline() {
+  latestRequestByKind.outline = ++reqId;
+  outlineContextByRequest.clear();
+  clearOutlineResult();
+  if (handedOffExportPattern?.source_section === "Section 2b" && clearExportPatternHandoff()) {
+    invalidateExport();
+  }
+  if (handedOffDrapePattern?.source_section === "Section 2b" && clearDrapePatternHandoff()) {
+    invalidateSurface();
+    invalidateDrape();
+  }
+  if (handedOffDyePattern?.source_section === "Section 2b" && clearDyePatternHandoff()) {
+    invalidateDye();
+    selectDyeMode();
+  }
+}
+
+function buildOutlineOverlaySvg(points, fidelity, parsedDoc) {
+  const pitch = fidelity.wale_pitch_mm;
+  const h = fidelity.course_height_mm;
+  const pad = Math.max(pitch, h);
+  let xLo = Infinity;
+  let xHi = -Infinity;
+  let yBottom = fidelity.hem_y_mm;
+  let yTop = fidelity.hem_y_mm + fidelity.formed_courses * h;
+  for (const [x, y] of points) {
+    if (x < xLo) xLo = x;
+    if (x > xHi) xHi = x;
+    if (y < yBottom) yBottom = y;
+    if (y > yTop) yTop = y;
+  }
+  for (const row of fidelity.rows) {
+    for (const [l, r] of row.knitted_mm) {
+      if (l < xLo) xLo = l;
+      if (r > xHi) xHi = r;
+    }
+  }
+  xLo -= pad;
+  xHi += pad;
+  yBottom -= pad;
+  yTop += pad;
+  const width = Math.max(xHi - xLo, 1);
+  const height = Math.max(yTop - yBottom, 1);
+  const line = Math.min(pitch, h) * 0.18;
+  const parts = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${xLo.toFixed(2)} ${(-yTop).toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)}">`,
+    "<title>Outline fidelity at blocked gauge</title>",
+    `<desc>Each blue cell is one knitted stitch; teal cells mark contrast yarn. The dashed line is the target outline. Orange marks course ${fidelity.worst_course}, the worst edge error (${fidelity.max_edge_error_mm.toFixed(3)} mm).</desc>`,
+    `<defs><pattern id="outlineWaleGrid" patternUnits="userSpaceOnUse" x="${fidelity.origin_x_mm.toFixed(3)}" y="${(-fidelity.hem_y_mm).toFixed(3)}" width="${pitch.toFixed(4)}" height="${h.toFixed(4)}"><rect width="${pitch.toFixed(4)}" height="${h.toFixed(4)}" fill="#97cddd"/><path d="M0 0 H${pitch.toFixed(4)} M0 0 V${h.toFixed(4)}" stroke="#327486" stroke-width="${line.toFixed(3)}"/></pattern></defs>`,
+  ];
+  const rowTopByCourse = new Map();
+  for (const row of fidelity.rows) {
+    const y = -(fidelity.hem_y_mm + row.y_mm + h / 2);
+    rowTopByCourse.set(row.course, y);
+    for (const [l, r] of row.knitted_mm) {
+      parts.push(`<rect x="${l.toFixed(3)}" y="${y.toFixed(3)}" width="${Math.max(0, r - l).toFixed(3)}" height="${h.toFixed(4)}" fill="url(#outlineWaleGrid)"/>`);
+    }
+  }
+  if (Array.isArray(parsedDoc?.stitches) && parsedDoc.stitches.length > 0) {
+    const primaryYarn = parsedDoc.stitches.find((s) => typeof s?.yarn_id === "string" && s.yarn_id)?.yarn_id || null;
+    if (primaryYarn) {
+      for (const st of parsedDoc.stitches) {
+        if (!st || st.course === 0 || st.yarn_id === primaryYarn) continue;
+        if (!Number.isInteger(st.course) || !Number.isInteger(st.wale)) continue;
+        const y = rowTopByCourse.get(st.course);
+        if (!Number.isFinite(y)) continue;
+        const x = fidelity.origin_x_mm + st.wale * pitch;
+        parts.push(`<rect x="${x.toFixed(3)}" y="${y.toFixed(3)}" width="${pitch.toFixed(4)}" height="${h.toFixed(4)}" fill="#235c73" fill-opacity="0.72"/>`);
+      }
+    }
+  }
+  for (const row of fidelity.rows) {
+    if (row.course !== fidelity.worst_course) continue;
+    const yMid = -(fidelity.hem_y_mm + row.y_mm);
+    for (const [l, r] of row.knitted_mm) {
+      parts.push(`<path data-worst-course="${row.course}" d="M${l.toFixed(3)} ${yMid.toFixed(3)} H${r.toFixed(3)}" stroke="#b74210" stroke-width="${(3 * line).toFixed(3)}"/>`);
+    }
+  }
+  if (points.length >= 3) {
+    const polyPoints = points.map(([x, y]) => `${x.toFixed(3)},${(-y).toFixed(3)}`).join(" ");
+    parts.push(`<polygon id="outlineTarget" points="${polyPoints}" fill="none" stroke="#20242b" stroke-width="${(line * 2).toFixed(3)}" stroke-dasharray="${pitch.toFixed(3)} ${(pitch / 2).toFixed(3)}"/>`);
+  }
+  parts.push("</svg>");
+  return parts.join("\n");
+}
+
+function renderOutline(res, outlineContext) {
+  clearOutlineResult();
+  if (!res || res.fit_claimed !== false || res.hardware_execution_authorized !== false) {
+    throw new Error("The engine returned an unsupported outline panel claim. Rebuild and reload the current WASM bundle.");
+  }
+  const f = res.fidelity;
+  const validRows = Array.isArray(f?.rows) && f.rows.every((row) =>
+    Number.isInteger(row?.course) && Number.isFinite(row?.y_mm) &&
+    Array.isArray(row?.knitted_mm) && row.knitted_mm.every((span) =>
+      Array.isArray(span) && span.length === 2 && Number.isFinite(span[0]) && Number.isFinite(span[1])));
+  if (typeof res.pattern_json !== "string" || !res.pattern_json.trim() ||
+      !/^[a-f0-9]{64}$/.test(res.doc_sha256 || "") ||
+      !Number.isInteger(res.stitch_count) || res.stitch_count <= 0 ||
+      !f || !validRows ||
+      !Number.isFinite(f.wale_pitch_mm) || f.wale_pitch_mm <= 0 ||
+      !Number.isFinite(f.course_height_mm) || f.course_height_mm <= 0 ||
+      !Number.isFinite(f.origin_x_mm) || !Number.isFinite(f.hem_y_mm) ||
+      !Number.isFinite(f.max_edge_error_mm) || !Number.isFinite(f.mean_edge_error_mm) ||
+      !Number.isFinite(f.tolerance_mm) || !Number.isFinite(f.area_overlap) ||
+      !Number.isInteger(f.formed_courses) || !Number.isInteger(f.worst_course)) {
+    throw new Error("The engine returned incomplete 2D outline fidelity or stitch geometry.");
+  }
+  let parsedDoc = null;
+  let outlineName = outlineContext?.name || "outline_panel.knit.json";
+  let parsedAgeClass = null;
+  try {
+    parsedDoc = JSON.parse(res.pattern_json);
+    if (typeof parsedDoc?.name === "string" && parsedDoc.name.trim()) {
+      outlineName = parsedDoc.name.trim();
+    }
+    if (["calibration_swatch_only", "infant_under3", "child3_to14", "adult"].includes(parsedDoc?.wearer_age_class)) {
+      parsedAgeClass = parsedDoc.wearer_age_class;
+    }
+  } catch {
+    parsedDoc = null;
+  }
+  const points = Array.isArray(outlineContext?.outline_mm) && outlineContext.outline_mm.length >= 3
+    ? outlineContext.outline_mm
+    : [];
+  const overlaySvg = buildOutlineOverlaySvg(points, f, parsedDoc);
+  renderSvg(document.getElementById("outlineSvgBox"), overlaySvg);
+
+  const dl = document.getElementById("outlineDownloads");
+  makeDownload(dl, "outline_panel.knit.json", res.pattern_json, "application/json");
+  makeDownload(dl, "outline_fidelity.json", JSON.stringify(f, null, 2) + "\n", "application/json");
+  makeDownload(dl, "outline_overlay.svg", overlaySvg, "image/svg+xml");
+  if (res.texture_report) {
+    makeDownload(dl, "outline_texture_report.json", JSON.stringify(res.texture_report, null, 2) + "\n", "application/json");
+  }
+
+  const tr = res.texture_report;
+  const floatParts = [];
+  if (Number.isFinite(tr?.max_float_mm) && tr.max_float_mm > 0) {
+    floatParts.push(`max float ${tr.max_float_mm.toFixed(1)} mm`);
+  }
+  if (Number.isInteger(tr?.trapped_float_cells) && tr.trapped_float_cells > 0) {
+    floatParts.push(`${tr.trapped_float_cells} trapped cells`);
+  }
+  if (Array.isArray(tr?.float_warnings) && tr.float_warnings.length > 0) {
+    floatParts.push(`${tr.float_warnings.length} float warning(s)`);
+  }
+  const textureDetail = tr?.texture_name
+    ? ` · texture ${tr.texture_name} (${tr.modified_stitches} stitches modified${floatParts.length ? `, ${floatParts.join(", ")}` : ""})`
+    : "";
+  document.getElementById("outlineSummary").textContent =
+    `Drafted ${res.stitch_count} stitches across ${f.formed_courses} formed courses for ${outlineName} · max edge error ${f.max_edge_error_mm.toFixed(2)} mm (tolerance ${f.tolerance_mm.toFixed(2)} mm, worst course ${f.worst_course}) · overlap ${(100 * f.area_overlap).toFixed(1)}% · ${f.decreases ?? 0} decreases · ${f.cast_on_increases ?? 0} edge cast-ons · ${f.held_loops ?? 0} held loops${textureDetail} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · fit_claimed=${res.fit_claimed} · hardware_execution_authorized=${res.hardware_execution_authorized}`;
+
+  const worstRow = f.rows.find((row) => row.course === f.worst_course) || null;
+  const summaryPayload = {
+    doc_sha256: res.doc_sha256,
+    stitch_count: res.stitch_count,
+    fidelity: {
+      formed_courses: f.formed_courses,
+      max_wales: f.max_wales,
+      wale_pitch_mm: f.wale_pitch_mm,
+      course_height_mm: f.course_height_mm,
+      max_edge_error_mm: f.max_edge_error_mm,
+      mean_edge_error_mm: f.mean_edge_error_mm,
+      worst_course: f.worst_course,
+      worst_course_row: worstRow,
+      height_residual_mm: f.height_residual_mm,
+      area_overlap: f.area_overlap,
+      tolerance_mm: f.tolerance_mm,
+      decreases: f.decreases,
+      cast_on_increases: f.cast_on_increases,
+      held_loops: f.held_loops,
+      held_courses: f.held_courses,
+      row_count: f.rows.length,
+    },
+    metadata: res.metadata || {},
+    ...(res.texture_report ? { texture_report: res.texture_report } : {}),
+    fit_claimed: res.fit_claimed,
+    hardware_execution_authorized: res.hardware_execution_authorized,
+  };
+  document.getElementById("outlinePre").textContent = JSON.stringify(summaryPayload, null, 2);
+
+  latestOutlineKnit = {
+    pattern_json: res.pattern_json,
+    pattern_sha256: res.doc_sha256,
+    pattern_name: outlineName,
+    wearer_age_class: parsedAgeClass,
+    machine: outlineContext?.machine || null,
+    source_section: "Section 2b",
+  };
+  useOutlineForExportBtn.disabled = false;
+  useOutlineForDrapeBtn.disabled = false;
+  useOutlineForDyeBtn.disabled = false;
+  document.getElementById("outlineOut").hidden = false;
 }
 
 function renderPullover(res) {
@@ -1637,6 +1893,7 @@ function renderInspect(res) {
 
 function failEngine(message) {
   engineReady = false;
+  pendingOutlineRequests.clear();
   pendingExportRequests.clear();
   pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
@@ -1645,6 +1902,7 @@ function failEngine(message) {
   pendingInspectRequests.clear();
   invalidateSwatch();
   invalidatePanel();
+  invalidateOutline();
   invalidatePullover();
   invalidateExport();
   invalidateSurface();
@@ -1656,6 +1914,8 @@ function failEngine(message) {
   statusEl.textContent = "Engine unavailable.";
   runSwatchBtn.disabled = true;
   runPanelBtn.disabled = true;
+  runOutlineBtn.disabled = true;
+  cancelOutlineBtn.disabled = true;
   runPulloverBtn.disabled = true;
   runExportBtn.disabled = true;
   runSurfaceBtn.disabled = true;
@@ -1692,6 +1952,10 @@ function startWorker() {
   };
   activeWorker.onmessage = ({ data: msg }) => {
     if (worker !== activeWorker) return;
+    if (msg.kind === "outline" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingOutlineRequests.delete(msg.request);
+      cancelOutlineBtn.disabled = pendingOutlineRequests.size === 0;
+    }
     if (msg.kind === "export" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingExportRequests.delete(msg.request);
       cancelExportBtn.disabled = pendingExportRequests.size === 0;
@@ -1721,6 +1985,7 @@ function startWorker() {
       statusEl.textContent = "Local WASM knitting & dyeing engine ready.";
       runSwatchBtn.disabled = false;
       runPanelBtn.disabled = false;
+      runOutlineBtn.disabled = false;
       runPulloverBtn.disabled = false;
       runExportBtn.disabled = false;
       runSurfaceBtn.disabled = false;
@@ -1735,11 +2000,13 @@ function startWorker() {
       targetByRequest.delete(msg.request);
       swatchContextByRequest.delete(msg.request);
       panelContextByRequest.delete(msg.request);
+      outlineContextByRequest.delete(msg.request);
       exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
       if (msg.kind === "panel") clearPanelResult();
+      if (msg.kind === "outline") clearOutlineResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "surface") clearSurfaceResult();
@@ -1754,11 +2021,13 @@ function startWorker() {
       targetByRequest.delete(msg.request);
       swatchContextByRequest.delete(msg.request);
       panelContextByRequest.delete(msg.request);
+      outlineContextByRequest.delete(msg.request);
       exportPatternByRequest.delete(msg.request);
       drapePatternByRequest.delete(msg.request);
       if (isStaleReply(msg)) return;
       if (msg.kind === "swatch") clearSwatchResult();
       if (msg.kind === "panel") clearPanelResult();
+      if (msg.kind === "outline") clearOutlineResult();
       if (msg.kind === "export") clearExportResult();
       if (msg.kind === "pullover") clearPulloverResult();
       if (msg.kind === "surface") clearSurfaceResult();
@@ -1776,6 +2045,8 @@ function startWorker() {
       swatchContextByRequest.delete(msg.request);
       const panelContext = panelContextByRequest.get(msg.request);
       panelContextByRequest.delete(msg.request);
+      const outlineContext = outlineContextByRequest.get(msg.request);
+      outlineContextByRequest.delete(msg.request);
       const exportContext = exportPatternByRequest.get(msg.request);
       exportPatternByRequest.delete(msg.request);
       const drapeContext = drapePatternByRequest.get(msg.request);
@@ -1786,6 +2057,7 @@ function startWorker() {
       try {
         if (msg.kind === "swatch") renderSwatch(msg.result, swatchContext);
         else if (msg.kind === "panel") renderPanel(msg.result, panelContext);
+        else if (msg.kind === "outline") renderOutline(msg.result, outlineContext);
         else if (msg.kind === "pullover") renderPullover(msg.result);
         else if (msg.kind === "export") renderExport(msg.result, exportContext);
         else if (msg.kind === "surface") renderSurface(msg.result, msg.result_json);
@@ -1797,6 +2069,7 @@ function startWorker() {
       } catch (err) {
         if (msg.kind === "swatch") clearSwatchResult();
         if (msg.kind === "panel") clearPanelResult();
+        if (msg.kind === "outline") clearOutlineResult();
         if (msg.kind === "export") clearExportResult();
         if (msg.kind === "pullover") clearPulloverResult();
         if (msg.kind === "surface") clearSurfaceResult();
@@ -2108,6 +2381,21 @@ function pulloverTextureEls() {
   };
 }
 
+function outlineTextureEls() {
+  return {
+    texture: document.getElementById("outlineTexture"),
+    colorworkOptions: document.getElementById("outlineColorworkOptions"),
+    stripeOptions: document.getElementById("outlineStripeOptions"),
+    fairIsleOptions: document.getElementById("outlineFairIsleOptions"),
+    secondaryCarrier: document.getElementById("outlineSecondaryCarrier"),
+    secondaryYarn: document.getElementById("outlineSecondaryYarn"),
+    stripePrimary: document.getElementById("outlineStripePrimary"),
+    stripeSecondary: document.getElementById("outlineStripeSecondary"),
+    fairIsleMotif: document.getElementById("outlineFairIsleMotif"),
+    fairIsleTrapFloats: document.getElementById("outlineFairIsleTrapFloats"),
+  };
+}
+
 function buildTextureSpec(els, defaults, { defaultSecondaryCarrier = defaults.secondary_carrier_id } = {}) {
   const textureKind = els.texture.value || "stockinette";
   if (textureKind === "stockinette") return null;
@@ -2175,6 +2463,7 @@ function updateTextureUi(els) {
   els.fairIsleOptions.hidden = !isFairIsle;
 }
 updateTextureUi(panelTextureEls());
+updateTextureUi(outlineTextureEls());
 updateTextureUi(pulloverTextureEls());
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
@@ -2186,6 +2475,244 @@ for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "pa
   const changed = () => {
     if (id === "panelTexture") updateTextureUi(panelTextureEls());
     invalidatePanel();
+  };
+  control.addEventListener("input", changed);
+  control.addEventListener("change", changed);
+}
+
+function applyOutlinePreset(presetKey) {
+  const key = presetKey || document.getElementById("outlinePreset").value || "scoop_neck_front";
+  const points = Object.hasOwn(OUTLINE_PRESETS, key) ? OUTLINE_PRESETS[key] : null;
+  if (!points) return;
+  document.getElementById("outlinePoints").value = JSON.stringify(points);
+  document.getElementById("outlineName").value = key;
+}
+
+function parseOutlinePointsJson(rawText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    throw new Error(`Outline JSON could not be parsed: ${err?.message || err}`);
+  }
+  const rawPoints = Array.isArray(parsed)
+    ? parsed
+    : (parsed && typeof parsed === "object" && Array.isArray(parsed.outline_mm) ? parsed.outline_mm : null);
+  if (!rawPoints || rawPoints.length < 3) {
+    throw new Error("Supply a JSON array of at least 3 [x_mm, y_mm] polygon vertices (or an object with outline_mm).");
+  }
+  if (rawPoints.length > 2000) {
+    throw new Error("Outline polygon exceeds the 2,000-vertex engine limit.");
+  }
+  const points = rawPoints.map((pt, i) => {
+    if (!Array.isArray(pt) || pt.length !== 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+      throw new Error(`Outline vertex ${i} must be a pair [x_mm, y_mm] of finite numbers.`);
+    }
+    return [pt[0], pt[1]];
+  });
+  return points;
+}
+
+runOutlineBtn.addEventListener("click", async () => {
+  clearError();
+  invalidateOutline();
+  const request = latestRequestByKind.outline;
+  let dispatched = false;
+  try {
+    if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
+    const machine = document.getElementById("outlineMachine").value || "kniterate-7e";
+    const defaults = PANEL_MACHINE_DEFAULTS[machine] || PANEL_MACHINE_DEFAULTS["kniterate-7e"];
+    const isBrotherAyab = machine === "brother-kh930-ayab" || machine === "brother-kh270-ayab";
+    const ageClass = document.getElementById("outlineAgeClass").value || "child3_to14";
+    const name = document.getElementById("outlineName").value.trim() || "outline_panel";
+    const wales = parseFiniteInput("outlineWales", "Wales / 100 mm");
+    const courses = parseFiniteInput("outlineCourses", "Courses / 100 mm");
+    if (wales <= 0 || courses <= 0) {
+      throw new Error("Gauge wales and courses per 100 mm must be positive numbers.");
+    }
+    const rib = parseIntRange("outlineRib", "Rib Hem Courses", 0, 200);
+    if (rib > 0 && isBrotherAyab) {
+      throw new Error("This single-bed Brother profile cannot form a double-bed rib hem. Set Rib Hem Courses to 0 or choose a double-bed profile.");
+    }
+    const tolRaw = document.getElementById("outlineTolerance").value.trim();
+    let toleranceMm;
+    if (tolRaw) {
+      toleranceMm = Number(tolRaw);
+      if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+        throw new Error("Edge Tolerance (mm) must be a positive finite number when supplied.");
+      }
+    }
+    const texture = buildTextureSpec(outlineTextureEls(), defaults, {
+      defaultSecondaryCarrier: isBrotherAyab ? "B" : "6",
+    });
+    const zoneStartRaw = document.getElementById("outlineZoneStart").value.trim();
+    const zoneEndRaw = document.getElementById("outlineZoneEnd").value.trim();
+    let textureZone;
+    if (zoneStartRaw || zoneEndRaw) {
+      if (!texture) {
+        throw new Error("Texture Start/End Course bounds require choosing a non-stockinette stitch texture.");
+      }
+      const startCourse = zoneStartRaw ? parseIntRange("outlineZoneStart", "Texture Start Course", 1, 5000) : undefined;
+      const endCourse = zoneEndRaw ? parseIntRange("outlineZoneEnd", "Texture End Course", 1, 5000) : undefined;
+      if (startCourse !== undefined && endCourse !== undefined && startCourse > endCourse) {
+        throw new Error("Texture Start Course cannot exceed Texture End Course.");
+      }
+      textureZone = {
+        ...(startCourse !== undefined ? { start_course: startCourse } : {}),
+        ...(endCourse !== undefined ? { end_course: endCourse } : {}),
+      };
+    }
+
+    const outlineFile = document.getElementById("outlineFile").files[0] || null;
+    let pointsText;
+    if (outlineFile) {
+      if (!Number.isSafeInteger(outlineFile.size) || outlineFile.size <= 0 || outlineFile.size > MAX_OUTLINE_INPUT_BYTES) {
+        throw new Error("Outline JSON file must be nonempty and no larger than 1 MiB.");
+      }
+      pendingOutlineRequests.add(request);
+      cancelOutlineBtn.disabled = false;
+      statusEl.textContent = "Reading local 2D outline JSON…";
+      pointsText = await outlineFile.text();
+      if (request !== latestRequestByKind.outline || !engineReady) return;
+    } else {
+      pointsText = document.getElementById("outlinePoints").value.trim();
+      if (!pointsText) {
+        throw new Error("Select a starting shape preset, enter [[x_mm, y_mm], …] vertices, or load an outline JSON file.");
+      }
+      pendingOutlineRequests.add(request);
+      cancelOutlineBtn.disabled = false;
+    }
+    const outlineMm = parseOutlinePointsJson(pointsText);
+    const payload = {
+      machine,
+      gauge: {
+        wales_per_100mm: wales,
+        courses_per_100mm: courses,
+        needle_pitch_mm: defaults.needle_pitch_mm,
+        yarn_tex: defaults.yarn_tex,
+        relaxed_after_wash: Boolean(document.getElementById("outlineRelaxed").checked),
+      },
+      panel: {
+        name,
+        wearer_age_class: ageClass,
+        outline_mm: outlineMm,
+        rib_hem_courses: rib,
+        cam_setting: defaults.cam_setting,
+        yarn_id: "merino-200tex",
+        carrier_id: defaults.carrier_id,
+        has_hood_or_neck_drawstring: false,
+        ...(toleranceMm !== undefined ? { tolerance_mm: toleranceMm } : {}),
+      },
+      ...(texture ? { texture } : {}),
+      ...(textureZone ? { texture_zone: textureZone } : {}),
+    };
+    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_OUTLINE_INPUT_BYTES) {
+      throw new Error("The encoded 2D outline request exceeds the 1 MiB engine budget.");
+    }
+    outlineContextByRequest.set(request, { machine, name, outline_mm: outlineMm });
+    statusEl.textContent = "Drafting custom 2D outline panel…";
+    worker.postMessage({ type: "outline", request, payload });
+    dispatched = true;
+  } catch (err) {
+    if (request !== latestRequestByKind.outline) return;
+    clearOutlineResult();
+    statusEl.textContent = "Outline draft refused.";
+    showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingOutlineRequests.delete(request);
+    cancelOutlineBtn.disabled = pendingOutlineRequests.size === 0;
+  }
+});
+
+useOutlineForExportBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestOutlineKnit) {
+    showError("Draft a 2D outline panel in Section 2b first before sending it to Section 4 export.");
+    return;
+  }
+  handedOffExportPattern = { ...latestOutlineKnit };
+  document.getElementById("exportPattern").value = "";
+  document.getElementById("exportKind").value = "saved";
+  if (handedOffExportPattern.machine && Object.hasOwn(PANEL_MACHINE_DEFAULTS, handedOffExportPattern.machine)) {
+    document.getElementById("exportMachine").value = handedOffExportPattern.machine;
+  }
+  invalidateExport();
+  selectExportMode();
+  updateExportPatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffExportPattern.pattern_name} from Section 2b into Section 4 Export (saved pattern). Add swatch qualification or drape receipt if required, then verify and build ZIP.`;
+});
+
+useOutlineForDrapeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestOutlineKnit) {
+    showError("Draft a 2D outline panel in Section 2b first before sending it to Section 5.");
+    return;
+  }
+  handedOffDrapePattern = { ...latestOutlineKnit };
+  document.getElementById("drapePattern").value = "";
+  invalidateSurface();
+  invalidateDrape();
+  updateDrapePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDrapePattern.pattern_name} from Section 2b into Section 5. Preview the 3D stitch surface now, or supply material, measurements, and body model to simulate drape.`;
+});
+
+useOutlineForDyeBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestOutlineKnit) {
+    showError("Draft a 2D outline panel in Section 2b first before sending it to Section 6 yarn dyeing.");
+    return;
+  }
+  handedOffDyePattern = {
+    ...latestOutlineKnit,
+    receipt_json: null,
+    knitout_text: null,
+    knit_machine: null,
+    source_section: "Section 2b",
+  };
+  document.getElementById("dyePatternFile").value = "";
+  document.getElementById("dyeDrapeReceiptFile").value = "";
+  document.getElementById("dyeKnitoutFile").value = "";
+  document.getElementById("dyeKnitMachine").value = "";
+  document.getElementById("dyeYarnRun").value = "";
+  document.getElementById("dyeMode").value = "auto";
+  if (document.getElementById("dyeRegime").value === "regime3_inline_dancer") {
+    document.getElementById("dyeRegime").value = "auto";
+  }
+  if (handedOffDyePattern.wearer_age_class) {
+    document.getElementById("dyeAgeClass").value = handedOffDyePattern.wearer_age_class;
+  }
+  invalidateDye();
+  selectDyeMode();
+  updateDyePatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffDyePattern.pattern_name} from Section 2b into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
+});
+
+for (const id of [
+  "outlinePreset", "outlineName", "outlineMachine", "outlineAgeClass",
+  "outlineWales", "outlineCourses", "outlineRib", "outlineTolerance", "outlineRelaxed",
+  "outlineTexture", "outlineZoneStart", "outlineZoneEnd",
+  "outlineSecondaryCarrier", "outlineSecondaryYarn", "outlineStripePrimary",
+  "outlineStripeSecondary", "outlineFairIsleMotif", "outlineFairIsleTrapFloats",
+  "outlinePoints", "outlineFile",
+]) {
+  const control = document.getElementById(id);
+  const changed = () => {
+    if (id === "outlinePreset") {
+      applyOutlinePreset(control.value);
+      document.getElementById("outlineFile").value = "";
+    }
+    if (id === "outlinePoints") {
+      document.getElementById("outlineFile").value = "";
+      const presetEl = document.getElementById("outlinePreset");
+      if (Object.hasOwn(OUTLINE_PRESETS, presetEl.value) && control.value.trim() !== JSON.stringify(OUTLINE_PRESETS[presetEl.value])) {
+        presetEl.value = "custom";
+      }
+    }
+    if (id === "outlineTexture") updateTextureUi(outlineTextureEls());
+    invalidateOutline();
   };
   control.addEventListener("input", changed);
   control.addEventListener("change", changed);
@@ -2624,12 +3151,14 @@ clearShellHandoffBtn.addEventListener("click", () => {
 });
 
 function cancelCurrentWork() {
+  pendingOutlineRequests.clear();
   pendingExportRequests.clear();
   pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
   pendingInspectRequests.clear();
+  invalidateOutline();
   invalidateExport();
   invalidatePullover();
   invalidateSurface();
@@ -2644,7 +3173,7 @@ function cancelCurrentWork() {
   worker?.terminate();
   worker = null;
   engineReady = false;
-  for (const button of [runSwatchBtn, runPanelBtn, runPulloverBtn, runExportBtn, runSurfaceBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn, runInspectBtn]) {
+  for (const button of [runSwatchBtn, runPanelBtn, runOutlineBtn, runPulloverBtn, runExportBtn, runSurfaceBtn, runDrapeBtn, runDyeBtn, runDyeExportBtn, runShellBtn, runInspectBtn]) {
     button.disabled = true;
   }
   clearError();
@@ -2652,6 +3181,7 @@ function cancelCurrentWork() {
   startWorker();
 }
 
+cancelOutlineBtn.addEventListener("click", cancelCurrentWork);
 cancelExportBtn.addEventListener("click", cancelCurrentWork);
 cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
 cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
@@ -3637,6 +4167,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("pagehide", () => {
     invalidateSwatch();
     invalidatePanel();
+    invalidateOutline();
     invalidatePullover();
     clearDownloads(document.getElementById("bodyDesignDownloads"));
     invalidateExport();
@@ -3649,6 +4180,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   });
 }
 
+applyOutlinePreset();
 selectExportMode();
 selectDyeMode();
 selectDyeExportMode();

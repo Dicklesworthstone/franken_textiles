@@ -53,7 +53,7 @@ for (const id of new Set(idMatches)) {
 
 // 4. HTML select values and JS request/response fields match ftx-wasm Rust serde schemas
 const validAgeClasses = new Set(["infant_under3", "child3_to14", "adult", "calibration_swatch_only"]);
-for (const selectId of ["panelAgeClass", "pulloverAgeClass", "dyeAgeClass"]) {
+for (const selectId of ["panelAgeClass", "outlineAgeClass", "pulloverAgeClass", "dyeAgeClass"]) {
   const m = html.match(new RegExp(`<select id="${selectId}">([\\s\\S]*?)</select>`));
   assert(m, `web/knit.html missing <select id="${selectId}">`);
   const values = [...m[1].matchAll(/<option value="([^"]+)"/g)].map((o) => o[1]);
@@ -100,6 +100,7 @@ assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json c
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
 assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
 assert(worker.includes("ftx.knit_surface_json"), "worker missing knit_surface_json call");
+assert(worker.includes("ftx.knit_outline_json"), "worker missing knit_outline_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
 assert(worker.includes("ftx.knit_shell_json"), "worker missing knit_shell_json call");
 assert(worker.includes("ftx.knit_anny_shell_json"), "worker missing knit_anny_shell_json call");
@@ -129,6 +130,15 @@ assert(html.includes('id="dyeExportKind"') && html.includes('id="dyeExportHandof
 assert(html.includes('id="shellKind"') && html.includes('id="useExtractedShellBtn"'), "web/knit.html missing Section 8 anatomical shell controls");
 for (const id of ["runSurface", "surfaceOut", "surfaceSummary", "surfaceCanvas", "surfaceView", "surfaceTilt", "surfaceBoundary", "surfaceDownloads", "surfaceLegend", "surfacePre"]) {
   assert(seenIds.has(id), `web/knit.html missing 3D stitch-surface control ${id}`);
+}
+for (const id of [
+  "outlineSection", "outlinePreset", "outlineName", "outlineMachine", "outlineAgeClass",
+  "outlineWales", "outlineCourses", "outlineRib", "outlineTolerance", "outlineRelaxed",
+  "outlineTexture", "outlineZoneStart", "outlineZoneEnd", "outlinePoints", "outlineFile",
+  "runOutline", "cancelOutline", "outlineOut", "outlineSummary", "outlineDownloads",
+  "outlineSvgBox", "outlinePre", "useOutlineForExportBtn", "useOutlineForDrapeBtn", "useOutlineForDyeBtn",
+]) {
+  assert(seenIds.has(id), `web/knit.html missing 2D outline drafter control ${id}`);
 }
 for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste", "inspectMachineRows", "inspectYarnRows", "cancelInspect"]) {
   assert(seenIds.has(id), `web/knit.html missing inspection control ${id}`);
@@ -3433,6 +3443,154 @@ assert.equal(elMap.surfaceOut.hidden, false);
 elMap.drapePattern.handlers.change();
 assert.equal(elMap.surfaceOut.hidden, true, "changing drapePattern must clear 3D surface preview");
 assert.equal(activeUrls.size, 0);
+
+// Section 2b: Custom 2D outline panel drafter (presets, textures, validation, overlay SVG, handoffs, invalidation).
+assert.equal(elMap.outlineName.value, "scoop_neck_front", "initial outline preset must populate outlineName");
+assert.ok(JSON.parse(elMap.outlinePoints.value).length >= 10, "initial outline preset must populate outlinePoints JSON");
+elMap.outlineMachine.value = "kniterate-7e";
+elMap.outlineAgeClass.value = "child3_to14";
+elMap.outlineWales.value = "22";
+elMap.outlineCourses.value = "30";
+elMap.outlineRib.value = "0";
+elMap.outlineTolerance.value = "";
+elMap.outlineTexture.value = "stockinette";
+elMap.outlineZoneStart.value = "3";
+elMap.outlineZoneEnd.value = "";
+const postedBeforeBadZone = posted.length;
+await elMap.runOutline.handlers.click();
+assert.equal(posted.length, postedBeforeBadZone, "texture_zone without a texture must refuse before worker post");
+assert.match(elMap.error.textContent, /non-stockinette stitch texture/);
+elMap.outlineZoneStart.value = "";
+elMap.outlinePoints.value = "[[0, 0], [10, 0]]";
+await elMap.runOutline.handlers.click();
+assert.equal(posted.length, postedBeforeBadZone, "polygon with < 3 vertices must refuse before worker post");
+assert.match(elMap.error.textContent, /at least 3/);
+
+// Preset selection restores Scoop-neck front; Fair Isle defaults to branch-safe carrier '6' on kniterate-7e.
+elMap.outlinePreset.value = "scoop_neck_front";
+elMap.outlinePreset.handlers.change();
+elMap.outlineTexture.value = "stranded_fair_isle";
+elMap.outlineTexture.handlers.change();
+elMap.outlineSecondaryCarrier.value = "";
+elMap.outlineSecondaryYarn.value = "merino-contrast";
+elMap.outlineFairIsleMotif.value = ".#.#\n#.#.";
+elMap.outlineFairIsleTrapFloats.checked = true;
+await elMap.runOutline.handlers.click();
+const outlinePageReq = posted.at(-1);
+assert.equal(outlinePageReq.type, "outline");
+assert.equal(outlinePageReq.payload.machine, "kniterate-7e");
+assert.equal(outlinePageReq.payload.panel.name, "scoop_neck_front");
+assert.equal(outlinePageReq.payload.texture.kind, "stranded_fair_isle");
+assert.equal(outlinePageReq.payload.texture.secondary_carrier, "6", "outline Fair Isle must default to branch-safe carrier 6 on kniterate-7e");
+assert.equal(elMap.cancelOutline.disabled, false, "pending outline request must enable cancelOutline");
+
+const outlineDocJson = JSON.stringify({
+  schema: "ftx-knit/1",
+  name: "scoop_neck_front",
+  wearer_age_class: "child3_to14",
+  stitches: [
+    { id: 1, course: 0, wale: 0, yarn_id: "merino-200tex" },
+    { id: 2, course: 1, wale: 0, yarn_id: "merino-200tex" },
+    { id: 3, course: 1, wale: 1, yarn_id: "merino-contrast" },
+  ],
+});
+const outlinePageRes = {
+  doc_sha256: "b".repeat(64),
+  pattern_json: outlineDocJson,
+  stitch_count: 3,
+  metadata: { shoulder_start_course: "2" },
+  texture_report: { texture_name: "stranded_fair_isle", modified_stitches: 1, max_float_mm: 4.5, trapped_float_cells: 0, float_warnings: [], notes: [] },
+  fidelity: {
+    origin_x_mm: -115,
+    hem_y_mm: 0,
+    wale_pitch_mm: 4.545,
+    course_height_mm: 3.333,
+    formed_courses: 1,
+    max_wales: 2,
+    max_edge_error_mm: 1.25,
+    mean_edge_error_mm: 0.75,
+    worst_course: 1,
+    height_residual_mm: 0.1,
+    area_overlap: 0.96,
+    tolerance_mm: 9.09,
+    decreases: 2,
+    cast_on_increases: 1,
+    held_loops: 4,
+    held_courses: 3,
+    rows: [{ course: 1, y_mm: 1.667, target_mm: [[-115, 115]], knitted_mm: [[-115, 115]], edge_error_mm: 1.25 }],
+  },
+  fit_claimed: false,
+  hardware_execution_authorized: false,
+};
+workerInstance.onmessage({
+  data: { type: "result", kind: "outline", request: outlinePageReq.request, result: outlinePageRes },
+});
+assert.equal(elMap.cancelOutline.disabled, true, "completed outline request must re-disable cancelOutline");
+assert.equal(elMap.outlineOut.hidden, false, "valid outline result must show outlineOut");
+assert.match(elMap.outlineSummary.textContent, /Drafted 3 stitches across 1 formed courses for scoop_neck_front/);
+assert.match(elMap.outlineSummary.textContent, /max edge error 1\.25 mm/);
+assert.match(elMap.outlineSummary.textContent, /fit_claimed=false/);
+assert.equal(elMap.outlineSvgBox.children.length, 1, "outline overlay SVG must mount via DOMParser into outlineSvgBox");
+assert.deepEqual(
+  elMap.outlineDownloads.children.map((a) => a.download),
+  ["outline_panel.knit.json", "outline_fidelity.json", "outline_overlay.svg", "outline_texture_report.json"],
+);
+assert.equal(await blobByUrl.get(elMap.outlineDownloads.children[0].href).text(), outlineDocJson, "outline_panel.knit.json must match Rust pattern_json verbatim");
+const outlineOverlaySvgText = await blobByUrl.get(elMap.outlineDownloads.children[2].href).text();
+assert.match(outlineOverlaySvgText, /id="outlineTarget"/);
+assert.match(outlineOverlaySvgText, /data-worst-course="1"/);
+assert.match(outlineOverlaySvgText, /#235c73/, "contrast yarn stitch must render in outline overlay SVG");
+assert.equal(elMap.useOutlineForExportBtn.disabled, false);
+assert.equal(elMap.useOutlineForDrapeBtn.disabled, false);
+assert.equal(elMap.useOutlineForDyeBtn.disabled, false);
+
+// Handoffs from Section 2b into Sections 4, 5, and 6 populate banners and invalidate cleanly on Section 2b edit.
+elMap.useOutlineForExportBtn.handlers.click();
+assert.equal(elMap.exportPatternHandoff.hidden, false);
+assert.match(elMap.exportPatternHandoffText.textContent, /Section 2b/);
+elMap.useOutlineForDrapeBtn.handlers.click();
+assert.equal(elMap.drapePatternHandoff.hidden, false);
+assert.match(elMap.drapePatternHandoffText.textContent, /Section 2b/);
+elMap.useOutlineForDyeBtn.handlers.click();
+assert.equal(elMap.dyePatternHandoff.hidden, false);
+assert.match(elMap.dyePatternHandoffText.textContent, /Section 2b/);
+
+// Changing Section 2b gauge invalidates outline result and all Section 2b handoffs.
+elMap.outlineWales.value = "24";
+elMap.outlineWales.handlers.input();
+assert.equal(elMap.outlineOut.hidden, true, "editing outline input must hide stale outlineOut");
+assert.equal(elMap.exportPatternHandoff.hidden, true, "editing outline input must clear Section 2b export handoff");
+assert.equal(elMap.drapePatternHandoff.hidden, true, "editing outline input must clear Section 2b drape handoff");
+assert.equal(elMap.dyePatternHandoff.hidden, true, "editing outline input must clear Section 2b dye handoff");
+assert.equal(activeUrls.size, 0, "invalidating outline must revoke all blob URLs");
+
+// Tampered outline claim flag must refuse render.
+elMap.outlineWales.value = "22";
+await elMap.runOutline.handlers.click();
+workerInstance.onmessage({
+  data: { type: "result", kind: "outline", request: posted.at(-1).request, result: { ...outlinePageRes, fit_claimed: true } },
+});
+assert.equal(elMap.outlineOut.hidden, true, "tampered outline claim must refuse render");
+assert.match(elMap.error.textContent, /unsupported outline panel claim/);
+assert.equal(activeUrls.size, 0);
+
+// Brother AYAB outline Fair Isle defaults secondary carrier to 'B'.
+elMap.outlineMachine.value = "brother-kh930-ayab";
+elMap.outlineMachine.handlers.change();
+await elMap.runOutline.handlers.click();
+assert.equal(posted.at(-1).payload.texture.secondary_carrier, "B");
+assert.equal(posted.at(-1).payload.panel.carrier_id, "A");
+workerInstance.onmessage({
+  data: { type: "refusal", kind: "outline", request: posted.at(-1).request, code: "out_of_range", message: "test refusal" },
+});
+assert.equal(elMap.cancelOutline.disabled, true);
+
+// Editing outlinePoints clears any previously selected outlineFile and switches outlinePreset to custom.
+elMap.outlineFile.files = [localFile("[[0,0],[40,0],[20,40]]")];
+elMap.outlinePoints.value = "[[0,0],[50,0],[50,60],[0,60]]";
+elMap.outlinePoints.handlers.input();
+assert.equal(elMap.outlineFile.files.length, 0, "editing outlinePoints must clear stale outlineFile");
+assert.equal(elMap.outlinePreset.value, "custom", "editing outlinePoints must switch preset to custom");
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
