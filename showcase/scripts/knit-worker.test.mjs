@@ -6,12 +6,12 @@ import vm from "node:vm";
 const source = readFileSync(new URL("../public/knitting/worker.js", import.meta.url), "utf8")
   .replace('import init, * as ftx from "/workbench/pkg/ftx_wasm.js";', "");
 const envelope = result => JSON.stringify({ ok: true, result });
-function worker(inspect, outline) {
+function worker(inspect, outline, exported) {
   const messages = [], calls = [];
   const ftx = {
     wasm_interface_stamp: () => "test-stamp",
     knit_outline_json: outline ?? (() => envelope({ pattern_json: "original bytes", fidelity: {}, metadata: {}, stitch_count: 1 })),
-    knit_export_json: () => envelope({ vm_report: { op_count: 8 }, archive_base64: "archive" }),
+    knit_export_json: request => { calls.push(JSON.parse(request)); return exported ? exported(request) : envelope({ vm_report: { op_count: 8 }, archive_base64: "archive" }); },
   };
   if (inspect) ftx.knit_inspect_json = request => { calls.push(JSON.parse(request)); return inspect(request); };
   const context = { init: async () => {}, ftx, self: {}, postMessage: message => messages.push(message) };
@@ -63,4 +63,28 @@ test("outline worker retains the exact painted document and native float report"
   assert.deepEqual(request, payload);
   assert.deepEqual(reply.result.texture_report, report);
   assert.equal(reply.result.pattern_json, ' {"painted":1.0000000000001} ');
+});
+
+test("machine export forwards the selected target and original bytes, including partial backend refusal", async () => {
+  const refusal = { code: "UnsupportedOperation", message: "Backend cannot encode this transfer." };
+  const w = worker(undefined, undefined, () => envelope({ vm_report: { op_count: 8 }, archive_base64: "review-archive",
+    machine: "brother-kh930-ayab", pattern_sha256: "exact-source", backend_export_refusal: refusal, files: [{ name: "program.k" }] }));
+  const payload = { machine: "brother-kh930-ayab", pattern_json: ' {"value":1.0000000000001} ' };
+  const reply = await w.run("machine", payload);
+  assert.deepEqual(w.calls, [payload]);
+  assert.deepEqual(reply.result.backend_export_refusal, refusal);
+  assert.equal(reply.result.pattern_sha256, "exact-source");
+  assert.equal(reply.result.machine, payload.machine);
+  assert.equal(reply.result.archive_base64, "review-archive");
+});
+
+test("production refusal does not retry another machine or manufacture qualification", async () => {
+  const w = worker(undefined, undefined, () => JSON.stringify({ ok: false,
+    refusal: { code: "UnqualifiedProcess", message: "A washed swatch qualification is required." } }));
+  const reply = await w.run("machine", { machine: "kniterate-7e", pattern_json: "source" });
+  assert.equal(reply.code, "UnqualifiedProcess");
+  assert.deepEqual(w.calls, [{ machine: "kniterate-7e", pattern_json: "source" }]);
+  const legacy = worker();
+  await legacy.run("machine", { pattern_json: "source" });
+  assert.equal(legacy.calls[0].machine, "hand-knit");
 });
