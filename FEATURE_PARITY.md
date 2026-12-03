@@ -121,7 +121,11 @@ byte-for-byte (`8de9ffcd00a5c0d5075cbb59e40f5121d1e8f9a85c56ff5c4c2c9651582f661e
 92 cm bolero currently refuses at `physical frame 87` (`cloth triangle 1976 crosses displayed body
 triangle 7014`, where the relaxed pre-sewn right sleeve cuff grazes the displayed hand omitted from
 `clothing_skin`); neither `ReplayContact::check` nor the oracle-frozen bolero draft has been weakened
-to mask it. The default is unchanged and still refuses. The native, opt-in `--hands knuckle` collider
+to mask it. The default is unchanged and still refuses (re-run 2026-12-03, same frame and triangles).
+Since `d6f6dcc3` that refusal names `--hands full` among its repairs whenever the collider leaves part of
+a hand out, and the skill's `fab` passes `--hands full` to ftx fold-ups by default (`FABRIC_HANDS`;
+skill commit `34e0003cd`); with it the same draft drapes settled with no gating or advisory flags (one
+run, 2026-12-03). The native, opt-in `--hands knuckle` collider
 (05 "Clothing collider"; `ftx-udlj`) keeps each hand up to the first finger joints: with it, on
 2026-11-21, the same 92 cm draft with 15 mm of extra sleeve (`ftx round --stills --self-contact-mm 2`)
 converged with no gating flags and six stills, the cuffs at the wrists. `--hands palm` did not help
