@@ -696,7 +696,8 @@ test("a failed 3D package plays the selected cut's chapters and can retry the li
     [meta.triangles[0], meta.triangles[1]] = [meta.triangles[1], meta.triangles[0]];
     await page.route("**/sundress/light-shirting.json*", route => route.fulfill({json:meta}));
     await page.goto(new URL("/wardrobe/sundress/?garment=eased#sewn",site).href);
-    const dress = page.locator(".sd-sewn-board"), eased = dress.locator('[data-garment="eased"]');
+    // The sewn section's board (the sitting section below reuses the board's layout class for its own stage).
+    const dress = page.locator("#sewn .sd-sewn-board"), eased = dress.locator('[data-garment="eased"]');
     await eased.getByRole("button",{name:"Match the edges"}).click();
     assert.match(await eased.locator(".construction-still").getAttribute("src"),/construction-eased-join\.jpg/);
     await eased.getByRole("button",{name:"Play construction film"}).click();
@@ -816,14 +817,19 @@ test("the menu lands the keyboard on a section of the home page, and the atelier
 
 
 async function posingRoomFunctions(names, sandbox) {
-  const source = await readFile(new URL("../components/doll/PoseScene.tsx", import.meta.url), "utf8");
-  const syntax = ts.createSourceFile("PoseScene.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  // The page and the form module it imports its arithmetic from (posed, toThree).
   const declarations = [];
-  const visit = node => {
-    if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) declarations.push(node.getText(syntax));
-    ts.forEachChild(node, visit);
-  };
-  visit(syntax);
+  for (const file of ["PoseScene.tsx", "form.ts"]) {
+    const source = await readFile(new URL("../components/doll/" + file, import.meta.url), "utf8");
+    const syntax = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = node => {
+      if (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) {
+        declarations.push(node.getText(syntax).replace(/^export /, ""));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(syntax);
+  }
   assert.equal(declarations.length, names.length, "exercise the actual posing-room functions");
   const javascript = ts.transpileModule(declarations.join("\n"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
@@ -837,61 +843,59 @@ test("posing the form rounds once after both arms in the native arithmetic order
   const offset = x => new Float32Array([x, 0, 0]);
   const arm = (a, b) => ({ indices: new Uint32Array([0]), offsets: [offset(a), offset(b)] });
   const halfUlp = 2 ** -24;
-  const form = { base: offset(1), poseScratch: new Float64Array(3), angles: [0, 1],
+  // No trunk channels: the arms alone (`extra` is the channels' values).
+  const form = { base: offset(1), poseScratch: new Float64Array(3), angles: [0, 1], channels: [],
     arms: [arm(halfUlp, halfUlp), arm(halfUlp, halfUlp)] };
   const out = new Float32Array(3);
-  assert.equal(sandbox.posed(form, 0.5, 0.5, out), out);
+  assert.equal(sandbox.posed(form, 0.5, 0.5, [], out), out);
   assert.deepEqual(Array.from(out), [1 + 2 ** -23, 0, 0],
     "overlapping arm contributions must not each round away at a half-ULP");
   // The native law adds base + weighted-from before weighted-to. Reuse resets the scratch.
   form.arms = [arm(-2, 2 ** -100), { indices: new Uint32Array(), offsets: [offset(0), offset(0)] }];
-  sandbox.posed(form, 0.5, 0, out);
+  sandbox.posed(form, 0.5, 0, [], out);
   assert.deepEqual(Array.from(out), [2 ** -101, 0, 0]);
-  sandbox.posed(form, 0, 0, out);
+  sandbox.posed(form, 0, 0, [], out);
   assert.deepEqual(Array.from(out), [-1, 0, 0]);
 });
 
-test("selecting the accepted pose finishes sew and move replays without losing the live session", async () => {
-  for (const kind of ["sew", "move"]) {
-    const pose = kind === "move" ? [45, 35] : [35, 35];
-    const start = new Float32Array([1, 2, 3]), final = new Float32Array([7, 8, 9]);
-    const worker = {};
-    const updates = [], published = [];
-    const sandbox = {
-      Float32Array, worker, sewing: null, moving: null,
-      same: (a, b) => !!a && !!b && String(a) === String(b),
-      status: { phase: "replay", shown: [40, 35], sewn: pose },
-      clothNow: kind === "move" ? start : final,
-      replay: kind === "sew" ? { began: 1 } : null,
-      carry: kind === "move" ? { start, samples: new Float32Array([0.1, 4, 5, 6, 0.2, ...final]) } : null,
-      garment: { mesh: { visible: false }, update: points => updates.push(Array.from(points)) },
-      setBody: (left, right) => { sandbox.status.shown = [left, right]; },
-      publish: () => published.push({ phase: sandbox.status.phase, shown: [...sandbox.status.shown],
-        carry: sandbox.carry, replay: sandbox.replay, cloth: updates.at(-1) }),
-      Worker: class { constructor() { throw Error("the accepted session must not be replaced"); } },
-    };
-    await posingRoomFunctions(["sew", "toThree"], sandbox);
-    sandbox.sew(pose);
-    assert.equal(sandbox.worker, worker);
-    assert.deepEqual(Array.from(sandbox.clothNow), Array.from(final), kind);
-    assert.equal(sandbox.garment.mesh.visible, true);
-    assert.deepEqual(published, [{ phase: "ready", shown: pose, carry: null, replay: null, cloth: [7, 9, -8] }], kind);
-    assert.equal(sandbox.sewing, null);
-    assert.equal(sandbox.moving, null);
-  }
+test("selecting the accepted pose finishes its sew replay without losing the live session", async () => {
+  // (Moves are live walks now, posted step by step: there is no move replay to finish.)
+  const pose = [35, 35], final = new Float32Array([7, 8, 9]);
+  const worker = {};
+  const updates = [], published = [];
+  const sandbox = {
+    Float32Array, worker, sewing: null,
+    same: (a, b) => !!a && !!b && String(a) === String(b),
+    status: { phase: "replay", shown: [40, 35], sewn: pose },
+    clothNow: final, replay: { began: 1 },
+    garment: { mesh: { visible: false }, update: points => updates.push(Array.from(points)) },
+    setBody: (left, right) => { sandbox.status.shown = [left, right]; },
+    publish: () => published.push({ phase: sandbox.status.phase, shown: [...sandbox.status.shown],
+      replay: sandbox.replay, cloth: updates.at(-1) }),
+    Worker: class { constructor() { throw Error("the accepted session must not be replaced"); } },
+  };
+  await posingRoomFunctions(["sew", "toThree"], sandbox);
+  sandbox.sew(pose);
+  assert.equal(sandbox.worker, worker);
+  assert.deepEqual(Array.from(sandbox.clothNow), Array.from(final));
+  assert.equal(sandbox.garment.mesh.visible, true);
+  assert.deepEqual(published, [{ phase: "ready", shown: pose, replay: null, cloth: [7, 9, -8] }]);
+  assert.equal(sandbox.sewing, null);
 });
 
 test("a sew that lands while an arm is held elsewhere keeps the jacket off the form", async () => {
   for (const [shown, visible] of [[[50, 35], false], [[35, 35], true]]) {
-    const garment = { mesh: { visible: true }, update: () => {} };
+    const garment = { mesh: { visible: true }, update: () => {} }, look = {};
     const sandbox = {
       Float32Array, garment, sewn: { summary: { cloth_vertices: 1 } }, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
+      fabric: { id: "own", look }, wornLook: look,
       status: { phase: "sewing", shown, sewn: [45, 45] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {},
     };
     await posingRoomFunctions(["dress", "wear"], sandbox);
-    sandbox.dress({ left: 35, right: 35, seconds: 1, cloth: new Float32Array(3), summary: { cloth_vertices: 1 } });
+    sandbox.dress({ left: 35, right: 35, seconds: 1, cloth: new Float32Array(3), frames: new Float32Array(6),
+      summary: { cloth_vertices: 1 } });
     assert.equal(garment.mesh.visible, visible, `arm shown at ${shown}, sewn at 35, 35`);
     assert.deepEqual(Array.from(sandbox.status.sewn), [35, 35]);
     assert.equal(sandbox.status.phase, "replay");
@@ -910,7 +914,7 @@ test("the precomputed opening stands in until this tab's sew lands, and only an 
       status: { phase: "sewing", shown: [35, 35] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {}, toThree: x => x,
-      fabrics: { greenWool: {} }, scene: { add() {}, remove() {} },
+      fabric: { id: "own", look: {} }, wornLook: null, scene: { add() {}, remove() {} },
       dressCloth: () => { const g = { mesh: { visible: false }, tintAmount: {}, dispose() {}, update: x => updates.push(Array.from(x)) }; made.push(g); return g; },
       console: { warn: message => warnings.push(message) },
     };
@@ -978,13 +982,14 @@ test("a later pose's precomputed cloth stands in on the live garment until this 
   const sewnAt = (cloth, triangles = [0, 1, 2]) => ({ ...live, left: 45, right: 35, cloth: new Float32Array(cloth), triangles: new Uint32Array(triangles) });
   const setup = async () => {
     const made = [], warnings = [], updates = [];
-    const garment = { mesh: { visible: false }, update: x => updates.push(Array.from(x)) };
+    const garment = { mesh: { visible: false }, update: x => updates.push(Array.from(x)) }, look = {};
     const sandbox = {
       Float32Array, Uint32Array, garment, sewn: live, clothNow: null, replay: null, opening: null, standIn: null, refusalNote: null,
       sewing: [45, 35], status: { phase: "sewing", shown: [45, 35], sewn: [35, 35] },
       same: (a, b) => !!a && !!b && String(a) === String(b),
       matchMedia: () => ({ matches: false }), publish: () => {}, paint: () => {}, toThree: x => x,
-      dressCloth: () => { made.push(1); return garment; }, fabrics: { greenWool: {} }, scene: { add() {}, remove() {} },
+      // The live garment on show was made in this cloth's look.
+      dressCloth: () => { made.push(1); return garment; }, fabric: { id: "own", look }, wornLook: look, scene: { add() {}, remove() {} },
       console: { warn: m => warnings.push(m) },
     };
     await posingRoomFunctions(["dress", "wear", "dressStandIn", "noteRefusal"], sandbox);
@@ -1063,7 +1068,9 @@ test("a sew that leaves a precomputed jacket behind for another pose takes its p
     const sandbox = {
       Float32Array, performance, alive: true, BODY: "b", PATTERN: "p", FIT: "f", SEWN: "s", SETTINGS: {}, refusals: new Map(),
       same: (a, b) => !!a && !!b && String(a) === String(b),
-      worker: null, sewing: [135, 120], moving: null, carry: null, replay: null, clothNow: null,
+      worker: null, sewing: [135, 120], replay: null, clothNow: null,
+      target: null, targetExtra: null, tween: null, ghost: null, form: null, OPENING: "o",
+      fabric: { id: "own" }, DEFAULT_MATERIAL: { id: "own" },
       sewn: { summary: { cloth_vertices: 1 } }, standIn: precomputed ? { left: 135, right: 120 } : null, standIns: new Map(),
       readStandIn: pose => { fetched.push(pose.join("-")); return Promise.resolve(null); },
       garment: { mesh: { visible: true } },
