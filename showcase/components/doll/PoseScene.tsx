@@ -8,6 +8,7 @@ import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
 import SETTINGS from "./pose-settings.json";
 import { DEFAULT_MATERIAL, MATERIALS, type DrapeMaterial } from "./materials";
+import { posed, readForm, toThree, type Form } from "./form";
 
 // The posing room. The visitor poses a baked synthetic form by dragging its arms; the page moves the form
 // itself, from the same baked arm samples the solver uses. When the pose is set, a worker
@@ -63,20 +64,6 @@ type Sewn = {
   cloth: Float32Array; triangles: Uint32Array; flat: Float32Array; frames: Float32Array;
 };
 
-type Arm = { indices: Uint32Array; offsets: Float32Array[] };
-/** A pose channel of the baked form (a trunk bend, turn or side bend): its sampled values and displacements. */
-type Channel = Arm & { name: string; values: number[]; base: number };
-type Form = {
-  base: Float32Array; triangles: Uint32Array; angles: number[]; arms: [Arm, Arm];
-  /** Pose channels beyond the arms, in the header's order (empty for a form baked without them). */
-  channels: Channel[];
-  /** Native-order pose accumulation, reused before one final conversion to displayed f32 coordinates. */
-  poseScratch: Float64Array;
-  shoulders: [THREE.Vector3, THREE.Vector3]; floorMm: number; cutMm: number | null; baseDeg: number;
-  /** Side-neck point above the floor (mm): the form ends a little above it, under a cap, like the films' forms. */
-  neckMm: number;
-};
-
 const BODY = "/exhibits/pose/child-520";
 const PATTERN = "/exhibits/poses/bolero-start.json";
 const FIT = "/exhibits/poses/fit-spec.json";
@@ -104,15 +91,6 @@ const SEWN = "/exhibits/pose/sewn";
 // 0.05 s steps; before that (and for another cloth) a pose is sewn in the nearest sampled pose.
 const same = (a?: [number, number] | null, b?: [number, number] | null) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
 
-/** Solver frame (z up, the wearer facing -y) to three.js (y up, the wearer facing +z). */
-function toThree(source: ArrayLike<number>, target: Float32Array = new Float32Array(source.length)) {
-  for (let i = 0; i < source.length; i += 3) {
-    target[i] = source[i]; target[i + 1] = source[i + 2]; target[i + 2] = -source[i + 1];
-  }
-  return target;
-}
-
-/** The baked form (ftx-posable-body/1) as the page needs it: the displayed surface and each arm's samples. */
 // Settings compared key by key, whatever order the JSON lists them in.
 const canonical = (o: Record<string, unknown>) => JSON.stringify(Object.keys(o).sort().map(k => [k, o[k]]));
 
@@ -161,59 +139,6 @@ async function readStandIn(pose: [number, number]): Promise<StandIn | Refusal | 
   } catch {
     return null;
   }
-}
-
-async function readForm(): Promise<Form> {
-  const [header, packed] = await Promise.all([
-    fetch(BODY + ".json").then(r => { if (!r.ok) throw Error("Could not load the form"); return r.json(); }),
-    fetch(BODY + ".bin.gz").then(r => { if (!r.ok || !r.body) throw Error("Could not load the form"); return r.body; }),
-  ]);
-  const bytes = await new Response(packed.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-  const array = (name: string) => {
-    const entry = header.arrays[name];
-    return entry.dtype === "u32" ? new Uint32Array(bytes, entry.offset, entry.count) : new Float32Array(bytes, entry.offset, entry.count);
-  };
-  const angles: number[] = header.arm_angles_deg;
-  const base = array("display_vertices") as Float32Array;
-  const arm = (side: string): Arm => {
-    const indices = array(`${side}_display_indices`) as Uint32Array, all = array(`${side}_display_offsets`) as Float32Array;
-    const stride = indices.length * 3;
-    return { indices, offsets: angles.map((_, s) => all.subarray(s * stride, (s + 1) * stride)) };
-  };
-  const shoulder = (part: string) => { const o = header.frames[part].origin; return new THREE.Vector3(o[0] / 1000, o[2] / 1000, -o[1] / 1000); };
-  const channels: Channel[] = (header.channels ?? []).map((c: { name: string; values: number[]; base: number }) => {
-    const indices = array(`channel_${c.name}_display_indices`) as Uint32Array, all = array(`channel_${c.name}_display_offsets`) as Float32Array;
-    const stride = indices.length * 3;
-    return { name: c.name, values: c.values, base: c.base, indices, offsets: c.values.map((_, s) => all.subarray(s * stride, (s + 1) * stride)) };
-  });
-  return {
-    base, poseScratch: new Float64Array(base.length), triangles: array("display_triangles") as Uint32Array, angles,
-    arms: [arm("left"), arm("right")], shoulders: [shoulder("arm_L"), shoulder("arm_R")], channels,
-    floorMm: header.floor_mm, cutMm: header.trunk_cut_above_floor_mm ?? null, baseDeg: header.base_arm_deg,
-    neckMm: header.landmarks.torso.snp,
-  };
-}
-
-/** The form's displayed surface with the arms at these angles and each pose channel at its value (`extra`, the
- *  form's channel order; a missing value is the channel's base), as the session interpolates its samples. */
-function posed(form: Form, left: number, right: number, extra: number[] = [], out = new Float32Array(form.base.length)) {
-  const { angles, poseScratch } = form;
-  poseScratch.set(form.base);
-  const parts: [Arm, number, number[]][] = [[form.arms[0], left, angles], [form.arms[1], right, angles],
-    ...form.channels.map((c, k) => [c, extra[k] ?? c.base, c.values] as [Arm, number, number[]])];
-  for (const [arm, value, samples] of parts) {
-    const a = THREE.MathUtils.clamp(value, samples[0], samples[samples.length - 1]);
-    let upper = samples.findIndex(x => x >= a);
-    upper = Math.max(1, upper < 0 ? samples.length - 1 : upper);
-    const t = (a - samples[upper - 1]) / (samples[upper] - samples[upper - 1]);
-    const from = arm.offsets[upper - 1], to = arm.offsets[upper];
-    for (let k = 0; k < arm.indices.length; k++) {
-      const v = arm.indices[k] * 3;
-      for (let c = 0; c < 3; c++) poseScratch[v + c] = poseScratch[v + c] + from[k * 3 + c] * (1 - t) + to[k * 3 + c] * t;
-    }
-  }
-  out.set(poseScratch);
-  return out;
 }
 
 /** An orthonormal frame (as a rotation matrix's columns) from three points: along a→b, then toward c. */
@@ -679,7 +604,7 @@ export default function PoseScene({ onStatus, command }: {
     // jacket can go on as soon as the form is drawn.
     const openingRead = fetch(BODY + ".json").then(r => (r.ok ? r.json() : null))
       .then(h => (h ? readOpening(h.base_arm_deg) : null)).catch(() => null);
-    readForm().then(f => {
+    readForm(BODY).then(f => {
       if (!alive) return;
       form = f;
       status.angles = f.angles;
