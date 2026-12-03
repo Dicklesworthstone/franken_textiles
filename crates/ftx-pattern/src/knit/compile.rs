@@ -984,6 +984,32 @@ impl ShoulderSchedule {
 
 pub(super) type UpperBranchDirections = (u32, BTreeMap<CarrierId, CourseDir>);
 
+/// Returns the checked dividing course and per-branch initial directions whenever a document
+/// declares an explicit split-shoulder or multi-branch upper schedule (`shoulder_start_course`
+/// or `upper_branch_carriers`), so `KnitDoc::validate` admits carrier switches across
+/// independent upper branches while still requiring each branch to alternate strictly.
+pub(super) fn split_branch_directions(
+    doc: &KnitDoc,
+) -> Result<Option<UpperBranchDirections>, Refusal> {
+    if doc.metadata.contains_key("upper_branch_carriers") {
+        return manual_upper_branch_directions(doc);
+    }
+    if !doc.metadata.contains_key("shoulder_start_course") {
+        return Ok(None);
+    }
+    let Ok(Some(schedule)) = ShoulderSchedule::read(doc) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        schedule.start,
+        schedule
+            .branches
+            .into_iter()
+            .map(|branch| (branch.carrier, branch.initial))
+            .collect(),
+    )))
+}
+
 /// Retain the same checked branch identities when a body texture rebuilds explicit passes for the whole panel.
 pub(super) fn manual_upper_branch_directions(
     doc: &KnitDoc,

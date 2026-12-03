@@ -587,9 +587,11 @@ impl KnitDoc {
             }
         }
         if !self.passes.is_empty() {
-            // Independently carried upper branches can need successive passes in the same direction.
-            // Admit only the compiler's checked manual-gap construction, never an arbitrary carrier change.
-            let upper_branches = super::compile::manual_upper_branch_directions(self)?;
+            // Independently carried upper branches can need successive passes in the same direction
+            // (for example, when one asymmetric split shoulder retires and the surviving shoulder
+            // continues in its own alternating direction). Admit only a checked split-shoulder or
+            // manual-gap branch schedule, never an arbitrary carrier change.
+            let upper_branches = super::compile::split_branch_directions(self)?;
             let mut branch_next_direction = upper_branches.as_ref().map(|(_, directions)| directions.clone()).unwrap_or_default();
             let mut branch_courses = BTreeSet::new();
             let nodes: BTreeMap<_, _> = self.stitches.iter().map(|node| (node.id, node)).collect();
