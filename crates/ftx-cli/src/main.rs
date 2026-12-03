@@ -699,6 +699,33 @@ pub(crate) fn parse_hands(args: &Args) -> Result<HandCollider, Refusal> {
     }
 }
 
+/// A drape refused because its cloth crossed the displayed body, under a collider that leaves some of
+/// each hand out (`--hands` other than `full`): the solver never had that part of the hand to keep the
+/// cloth off, though the check is made against it. Names the option that keeps the whole hand, ranked
+/// after the repair that says where to look (the mark in the stills shows whether it is a hand; a foot
+/// has no such option). Measured case: the default 92 cm reference `zouave_bolero` is refused this way at
+/// its right cuff and drapes settled with no flags under `--hands full` (FEATURE_PARITY.md).
+fn hand_collider_hint(mut refusal: Refusal, hands: HandCollider) -> Refusal {
+    let left_out = match hands {
+        HandCollider::Wrist => "the whole hand",
+        HandCollider::Palm => "the fingers and thumb",
+        HandCollider::Knuckle => "the fingers beyond their second joints",
+        HandCollider::Full => return refusal,
+    };
+    if refusal.code != RefusalCode::IntersectingTrajectory
+        || !refusal.message.contains("displayed body triangle")
+    {
+        return refusal;
+    }
+    let hint = format!(
+        "if the mark is at a hand: this drape's collider (--hands {}) leaves {left_out} out, so the \
+         solver could not keep the cloth off it; drape again with --hands full (the whole hand in contact)",
+        hands.as_str()
+    );
+    refusal.repairs.insert(refusal.repairs.len().min(1), hint);
+    refusal
+}
+
 /// `ftx body`: the body fitted to a measurement file, posed, as `body.obj` and `body.json`
 /// (`ftx-body/1`: the fit, the readings, the phenotype and the local changes in use).
 fn cmd_body(args: &Args) -> Result<(Value, i32, String), Refusal> {
@@ -1842,7 +1869,8 @@ fn cmd_drape_bound(
             refusal_size,
         ),
         None => refusal,
-    })?;
+    })
+    .map_err(|refusal| hand_collider_hint(refusal, hands))?;
     run.report["body_contact_proxy"] =
         skin.contact_proxy_basis_with_rest_and_skinning(&rest_skin, skinning);
     let mut report = run.report.clone();
@@ -2544,6 +2572,52 @@ mod tests {
         let far = argv(&["measure", "fuse", "m.json", "--colour"]);
         let error = parse(&far).unwrap_err();
         assert_eq!(misspelt_in(&far, &error, &usage_for(&far)), None);
+    }
+
+    #[test]
+    fn a_displayed_body_crossing_under_a_partial_hand_collider_names_hands_full() {
+        let crossing = || {
+            Refusal::new(
+                RefusalCode::IntersectingTrajectory,
+                "physical frame 87: cloth triangle 1976 crosses displayed body triangle 7014",
+            )
+            .repair("Look at OUT/refused/still_*.png")
+            .repair("move the hand or foot away from the garment")
+        };
+        let hinted = hand_collider_hint(crossing(), HandCollider::Wrist);
+        assert_eq!(hinted.repairs.len(), 3);
+        assert!(hinted.repairs[0].starts_with("Look at"));
+        assert!(
+            hinted.repairs[1].contains("--hands wrist")
+                && hinted.repairs[1].contains("the whole hand out")
+                && hinted.repairs[1].contains("drape again with --hands full"),
+            "{}",
+            hinted.repairs[1]
+        );
+        assert!(
+            hand_collider_hint(crossing(), HandCollider::Knuckle).repairs[1]
+                .contains("--hands knuckle")
+        );
+        // The whole hand already in contact, cloth crossing cloth, or another refusal: unchanged.
+        assert_eq!(
+            hand_collider_hint(crossing(), HandCollider::Full).repairs,
+            crossing().repairs
+        );
+        let cloth = Refusal::new(
+            RefusalCode::IntersectingTrajectory,
+            "physical frame 90: cloth triangles 3 and 9 cross",
+        );
+        assert!(
+            hand_collider_hint(cloth, HandCollider::Wrist)
+                .repairs
+                .is_empty()
+        );
+        let other = Refusal::new(RefusalCode::NotConverged, "displayed body triangle");
+        assert!(
+            hand_collider_hint(other, HandCollider::Wrist)
+                .repairs
+                .is_empty()
+        );
     }
 
     #[test]
