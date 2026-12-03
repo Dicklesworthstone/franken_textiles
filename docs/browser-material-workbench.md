@@ -1629,7 +1629,8 @@ cover source freezing, geometry and explicit-piece preservation, width-driven st
 thickness-driven sewing refusal, separate partial-record capabilities, missing pair evidence and
 combined input budgets and lossless floating-point JSON identity. Existing manufacturing tests remain independent.
 
-`node --experimental-vm-modules --test tools/check_trace_frontend.cjs` includes ten new tests of the
+`NODE_OPTIONS=--max-old-space-size=6144 node --experimental-vm-modules --test tools/check_trace_frontend.cjs`
+(CI's heap; Node's 2 GB default runs out) includes ten new tests of the
 actual material page and worker with **explicit DOM/WASM doubles**. They test lifecycle and input
 routing, not physical results or browser execution: stale worker messages/file reads, catalog identity
 changes, cancel, dependent-output withdrawal, native-handle cleanup, initialization/trap failures,

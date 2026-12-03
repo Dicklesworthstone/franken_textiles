@@ -1474,7 +1474,7 @@ For positive model-backed motion equality, the existing synthetic native test le
 ```sh
 cargo test -p ftx-cli --test accepted_body_workflow scenario_binaries --locked
 FTX_REAL_WASM=1 FTX_MOTION_REPLAY=/path/to/generated/ftx-shape-directory \
-  node --experimental-vm-modules --test tools/check_trace_frontend.cjs
+  NODE_OPTIONS=--max-old-space-size=6144 node --experimental-vm-modules --test tools/check_trace_frontend.cjs
 ```
 
 This optional lane sends the intact pattern, study, scenario, accepted-body input and synthetic model

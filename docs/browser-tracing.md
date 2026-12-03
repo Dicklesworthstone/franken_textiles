@@ -111,7 +111,8 @@ repeatability, refusal isolation, scale disagreement and crop/budget checks.
 Setting `FTX_TRACE_SAMPLE_DIR` while running `ftx-wasm --test tracing` writes those
 synthetic examples for inspection; these are not oracle fixtures.
 
-`node --experimental-vm-modules --test tools/check_trace_frontend.cjs` checks the
+`NODE_OPTIONS=--max-old-space-size=6144 node --experimental-vm-modules --test tools/check_trace_frontend.cjs`
+(the heap CI gives it: it loads every VM frontend suite, which outgrows Node's 2 GB default) checks the
 actual page/worker state transitions using explicit DOM/WASM doubles. Its eight
 tests cover ownership, failures, stale replies, cancellation and download URL
 invalidation. These tests are **not real browser rendering or WebAssembly
