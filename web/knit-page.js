@@ -37,6 +37,7 @@ let engineReady = false;
 let reqId = 0;
 const latestRequestByKind = { swatch: 0, panel: 0, pullover: 0, export: 0, surface: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
 const pendingExportRequests = new Set();
+const pendingSurfaceRequests = new Set();
 const pendingDrapeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
@@ -266,7 +267,12 @@ function clearDyePatternHandoff() {
   return hadHandoff;
 }
 
+function syncCancelDrapeBtn() {
+  cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0 && pendingSurfaceRequests.size === 0;
+}
+
 function clearSurfaceResult() {
+  syncCancelDrapeBtn();
   surfaceMesh = null;
   clearDownloads(document.getElementById("surfaceDownloads"));
   document.getElementById("surfaceOut").hidden = true;
@@ -281,7 +287,7 @@ function invalidateSurface() {
 }
 
 function clearDrapeResult() {
-  cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+  syncCancelDrapeBtn();
   drapeMesh = null;
   latestDrapedKnit = null;
   useDrapedForDyeBtn.disabled = true;
@@ -951,8 +957,8 @@ function drawSurfaceMesh() {
   const faces = [];
   for (const tri of surfaceMesh.triangles) {
     const p = [projected[tri[0]], projected[tri[1]], projected[tri[2]]];
-    const hasContrast = contrast[tri[0]] || contrast[tri[1]] || contrast[tri[2]];
-    const rgb = hasContrast
+    const contrastVotes = Number(Boolean(contrast[tri[0]])) + Number(Boolean(contrast[tri[1]])) + Number(Boolean(contrast[tri[2]]));
+    const rgb = contrastVotes >= 2
       ? SURFACE_CONTRAST_RGB
       : (SURFACE_KIND_RGB[kinds[tri[0]]] || SURFACE_KIND_RGB[0]);
     faces.push({ p, depth: (p[0][2] + p[1][2] + p[2][2]) / 3, rgb });
@@ -1010,7 +1016,13 @@ function renderSurface(res, resultJson) {
     Array.isArray(t) && t.length === 3 && t.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < positions.length));
   const validLoops = Array.isArray(res.boundary_loops) && res.boundary_loops.every((loop) =>
     Array.isArray(loop) && loop.every((idx) => Number.isInteger(idx) && idx >= 0 && idx < positions.length));
-  if (!validPos || !validTris || !validLoops) {
+  const validMeta = typeof res.topology === "string" && typeof res.placement === "string" &&
+    res.vertex_count === positions.length &&
+    res.triangle_count === triangles.length &&
+    res.boundary_loop_count === res.boundary_loops.length &&
+    Array.isArray(res.kinds) && res.kinds.length === positions.length &&
+    Array.isArray(res.contrast) && res.contrast.length === positions.length;
+  if (!validPos || !validTris || !validLoops || !validMeta) {
     throw new Error("The engine returned incomplete 3D knit surface geometry.");
   }
   surfaceMesh = res;
@@ -1626,6 +1638,7 @@ function renderInspect(res) {
 function failEngine(message) {
   engineReady = false;
   pendingExportRequests.clear();
+  pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
@@ -1683,9 +1696,13 @@ function startWorker() {
       pendingExportRequests.delete(msg.request);
       cancelExportBtn.disabled = pendingExportRequests.size === 0;
     }
+    if (msg.kind === "surface" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingSurfaceRequests.delete(msg.request);
+      syncCancelDrapeBtn();
+    }
     if (msg.kind === "drape" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingDrapeRequests.delete(msg.request);
-      cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+      syncCancelDrapeBtn();
     }
     if (msg.kind === "dye_export" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingDyeExportRequests.delete(msg.request);
@@ -2608,6 +2625,7 @@ clearShellHandoffBtn.addEventListener("click", () => {
 
 function cancelCurrentWork() {
   pendingExportRequests.clear();
+  pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
@@ -2644,6 +2662,7 @@ runSurfaceBtn.addEventListener("click", async () => {
   clearError();
   invalidateSurface();
   const request = latestRequestByKind.surface;
+  let dispatched = false;
   try {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
     const patternFile = document.getElementById("drapePattern").files[0] || null;
@@ -2656,11 +2675,19 @@ runSurfaceBtn.addEventListener("click", async () => {
       if (!Number.isSafeInteger(patternFile.size) || patternFile.size <= 0 || patternFile.size > 16 * 1024 * 1024) {
         throw new Error("The knit pattern JSON must be a nonempty file no larger than 16 MiB.");
       }
+      pendingSurfaceRequests.add(request);
+      syncCancelDrapeBtn();
       statusEl.textContent = "Reading local knit pattern…";
       patternJson = await patternFile.text();
       if (request !== latestRequestByKind.surface || !engineReady) return;
     } else {
       patternJson = snapshotPattern.pattern_json;
+      const patternBytes = new TextEncoder().encode(patternJson).byteLength;
+      if (patternBytes <= 0 || patternBytes > 16 * 1024 * 1024) {
+        throw new Error("The handed-off knit pattern JSON must be nonempty and no larger than 16 MiB.");
+      }
+      pendingSurfaceRequests.add(request);
+      syncCancelDrapeBtn();
     }
     const payload = { pattern_json: patternJson };
     if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_DRAPE_INPUT_BYTES) {
@@ -2668,11 +2695,15 @@ runSurfaceBtn.addEventListener("click", async () => {
     }
     statusEl.textContent = "Building the source-bound 3D stitch-centre surface…";
     worker.postMessage({ type: "surface", request, payload });
+    dispatched = true;
   } catch (err) {
     if (request !== latestRequestByKind.surface) return;
     clearSurfaceResult();
     statusEl.textContent = "3D stitch surface refused.";
     showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingSurfaceRequests.delete(request);
+    syncCancelDrapeBtn();
   }
 });
 
@@ -2829,7 +2860,7 @@ runDrapeBtn.addEventListener("click", async () => {
     showError(String(err?.message || err));
   } finally {
     if (!dispatched) pendingDrapeRequests.delete(request);
-    cancelDrapeBtn.disabled = pendingDrapeRequests.size === 0;
+    syncCancelDrapeBtn();
   }
 });
 

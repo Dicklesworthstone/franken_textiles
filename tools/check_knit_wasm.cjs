@@ -36,6 +36,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
     'knit_shape_json',
     'knit_outline_json',
     'knit_body_json',
+    'knit_surface_json',
     'knit_drape_json',
     'knit_pullover_json',
     'knit_shell_json',
@@ -1942,6 +1943,45 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   });
   assert.equal(dividedInspect.report.dimensions.finished_dimensions_supported, false);
   assert.equal(dividedInspect.report.gauge_drift, undefined);
+
+  // Live 3D stitch-centre surface mesher (no body): panel + divided-hem + exact verbatim result_json + refusals.
+  for (const [label, source] of [
+    ['unbranched_outline', flatOutline],
+    ['divided_hem_outline', dividedOutline],
+  ]) {
+    const surfacePayload = { pattern_json: source.pattern_json };
+    const surfaceReply = await send({ type: 'surface', payload: surfacePayload });
+    assert.equal(surfaceReply.type, 'result', `${label} surface failed: ${JSON.stringify(surfaceReply)}`);
+    const directSurfaceRaw = ftx.knit_surface_json(JSON.stringify(surfacePayload));
+    const directSurface = JSON.parse(directSurfaceRaw);
+    assert.equal(directSurface.ok, true);
+    assert.deepEqual(surfaceReply.result, directSurface.result);
+    assert.equal(typeof surfaceReply.result_json, 'string', `${label}: worker must forward verbatim result_json`);
+    assert.equal(
+      `{"ok":true,"result":${surfaceReply.result_json}}`,
+      directSurfaceRaw,
+      `${label}: forwarded result_json must match Rust knit_surface_json bytes verbatim`
+    );
+    const s = surfaceReply.result;
+    assert.equal(s.schema, 'ftx-knit-surface/1');
+    assert.equal(s.topology, 'panel');
+    assert.equal(s.boundary_loop_count, 1);
+    assert(s.vertex_count > 10 && s.triangle_count > 10 && s.area_m2 > 0);
+    assert.equal(s.positions_m.length, s.vertex_count);
+    assert.equal(s.kinds.length, s.vertex_count);
+    assert.equal(s.contrast.length, s.vertex_count);
+    for (const flag of ['hardware_execution_authorized', 'physical_knitting_validated', 'fit_claimed']) {
+      assert.equal(s[flag], false, `${label} surface.${flag}`);
+    }
+  }
+  for (const [payload, expected] of [
+    [{ pattern_json: '{broken' }, 'invalid_document'],
+    [{ pattern_json: flatOutline.pattern_json, max_vertices: 0 }, 'invalid_document'],
+    [{ pattern_json: flatOutline.pattern_json, max_vertices: 10 }, 'budget_exceeded'],
+  ]) {
+    const refused = await sendRefusal({ type: 'surface', payload });
+    assert.equal(refused.code, expected);
+  }
 
   console.log(
     `check_knit_wasm.cjs: OK (stamp=${ftx.wasm_interface_stamp()}, ${requiredExports.length} exports verified live via web/knit-worker.js, ` +

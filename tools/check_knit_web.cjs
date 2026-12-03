@@ -3398,23 +3398,31 @@ await elMap.runSurface.handlers.click();
 const surfaceReq = posted.at(-1);
 assert.equal(surfaceReq.type, "surface");
 assert.equal(surfaceReq.payload.pattern_json, rawPattern);
+assert.equal(elMap.cancelDrape.disabled, false, "pending 3D surface request must enable cancelDrape");
 workerInstance.onmessage({
   data: { type: "result", kind: "surface", request: surfaceReq.request, result: surfaceResult, result_json: rawRustSurfaceJson },
 });
+assert.equal(elMap.cancelDrape.disabled, true, "completed 3D surface request must re-disable cancelDrape");
 assert.equal(elMap.surfaceOut.hidden, false, "valid 3D stitch surface must render without body model");
 assert.match(elMap.surfaceSummary.textContent, /3 stitch centres · 1 triangles · 1 open boundary loop/);
 assert.match(elMap.surfaceLegend.textContent, /panel \(torso\)/);
 assert.equal(elMap.surfaceDownloads.children[0].download, "surface.json");
 assert.equal(activeUrls.size, 1);
 
-// Tampered claim must refuse render and hide surface output.
-await elMap.runSurface.handlers.click();
-workerInstance.onmessage({
-  data: { type: "result", kind: "surface", request: posted.at(-1).request, result: { ...surfaceResult, fit_claimed: true } },
-});
-assert.equal(elMap.surfaceOut.hidden, true, "unsupported fit_claimed=true must refuse 3D surface render");
-assert.match(elMap.error.textContent, /unsupported knit surface claim/);
-assert.equal(activeUrls.size, 0);
+// Tampered claim or inconsistent counts/kinds must refuse render and hide surface output.
+for (const [badSurface, pattern] of [
+  [{ ...surfaceResult, fit_claimed: true }, /unsupported knit surface claim/],
+  [{ ...surfaceResult, vertex_count: 99 }, /incomplete 3D knit surface geometry/],
+  [{ ...surfaceResult, kinds: [3] }, /incomplete 3D knit surface geometry/],
+]) {
+  await elMap.runSurface.handlers.click();
+  workerInstance.onmessage({
+    data: { type: "result", kind: "surface", request: posted.at(-1).request, result: badSurface },
+  });
+  assert.equal(elMap.surfaceOut.hidden, true, "invalid surface payload must refuse render");
+  assert.match(elMap.error.textContent, pattern);
+  assert.equal(activeUrls.size, 0);
+}
 
 // Changing drapePattern must invalidate active 3D surface preview and revoke downloads.
 await elMap.runSurface.handlers.click();
