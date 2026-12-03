@@ -520,6 +520,52 @@ test("sundress ease uses the fitted Anny tapes and preserves the fixed cut", asy
   } finally {await p.close();}
 });
 
+test("the sundress sits down and stands up in each recorded cloth, replayed from the solver's own steps",async()=>{
+  const p=await browser.newPage({...opts,reducedMotion:"reduce",viewport:{width:390,height:844}});
+  try{
+    await p.goto(new URL("/wardrobe/sundress/#sitting",site).href);
+    const at=(stem,frame)=>p.waitForFunction(([s,f])=>{const c=document.querySelector("#sitting canvas[data-ready]");return c?.dataset.ready===s&&c.dataset.frame===String(f);},[stem,frame],{timeout:120000});
+    const names={Silk:"silk","Cotton shirting":"shirting","Polyester satin":"satin",Linen:"linen",Denim:"denim","Heavy cotton twill":"drill",Leather:"leather"};
+    const cutButtons=p.getByRole("group",{name:"Skirt cut of the sitting dress"});
+    const cloths=p.getByRole("group",{name:"Cloth the sitting dress is sewn in"});
+    const cutIds={"Gathered waist":"dress","Lightly eased waist":"light"};
+    let title;
+    for(const cutButton of await cutButtons.getByRole("button").all()){
+      title=await cutButton.textContent();
+      const cut=cutIds[title];
+      assert.ok(cut,title);
+      await cutButton.click();
+      const buttons=await cloths.getByRole("button").all();
+      assert.ok(buttons.length>=1,cut);
+      for(const button of buttons){
+        const name=await button.textContent(), id=names[name], stem=`${cut}-${id}`;
+        assert.ok(id,name);
+        await button.click();
+        const get=async path=>(await p.request.get(new URL(path,site).href)).json();
+        const r=await get(`/exhibits/sundress/sit/${stem}.json`), drape=await get(`/exhibits/sundress/${stem}-summary.json`);
+        // It starts from the published drape of this cut and cloth (its own solver output), carries that drape's
+        // flags, and every later frame is a recorded step: the sit ends at 45° and the stand at 0°.
+        assert.equal(r.schema,"ftx-sit-recording/1"); assert.equal(r.start.kind,"resumed"); assert.equal(r.start.drape,stem);
+        assert.equal(r.start.pc2Sha256,drape.sourcePc2Sha256); assert.deepEqual(r.gating,drape.gating); assert.deepEqual(r.gating,[]);
+        assert.equal(r.frames.length,r.counts.frames); assert.equal(r.fabric.id,id);
+        const seated=r.walks[0].steps;
+        assert.equal(r.frames[seated].sit,45); assert.equal(r.frames.at(-1).sit,0);
+        // A visitor who prefers no motion, and every cloth or cut change, opens on the seated cloth.
+        await at(stem,seated);
+        assert.equal(await p.locator("#sit-title").textContent(),`Sitting down · ${title.toLowerCase()} · ${name.toLowerCase()}`);
+        assert.ok((await p.locator("#sitting").innerText()).includes(`${r.walks[0].steps}`));
+      }
+    }
+    // The cut picked here is the page's cut: the sewn stage above follows it.
+    assert.equal(await p.getByRole("group",{name:"Skirt waist cut"}).getByRole("button",{name:new RegExp(title)}).getAttribute("aria-pressed"),"true");
+    const last=Number(await p.getByRole("slider",{name:"Recorded step"}).getAttribute("max"));
+    await p.getByRole("button",{name:"Stand up"}).click();
+    await at(await p.locator("#sitting canvas[data-ready]").getAttribute("data-ready"),last);
+    assert.match(await p.locator(".sd-sit-readout").textContent(),/^Standing again/);
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),390);
+  } finally {await p.close();}
+});
+
 test("a sewist can compare two muslins privately and retrieve the instructions for the selected cut", async () => {
   const page = await browser.newPage({...opts, reducedMotion:"reduce", viewport:{width:390,height:844}});
   try {

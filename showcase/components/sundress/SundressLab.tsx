@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { axes, dress, initial, samples, round, type Arm, type Readings } from "./form";
 import type { View } from "./SundressScene";
 import SundressSewn, {cuts, frontSkirt, type DressCut} from "./SundressSewn";
+import SundressSit from "./SundressSit";
 import ConstructionStudy from "../construction/ConstructionStudy";
 import InlineFilm from "../InlineFilm";
 import SiteHeader from "../site/SiteHeader";
@@ -39,6 +40,7 @@ export default function SundressLab(){
         <a href={chosen.pdf} download>Full-size sewing pattern PDF ↓</a><small>A4 · {chosen.pages} pages · print at 100%</small><a href="#muslin">Compare a sewn sample</a> · <a href="/wardrobe/sundress/compare/">Compare two native drapes →</a></div></div>
       <ConstructionStudy choices={["sundress","eased"]} value={cut==="light"?"eased":"sundress"} onSelect={garment=>setCut(garment==="eased"?"light":"dress")}/>
       <SundressSewn cut={cut} setCut={setCut}/>
+      <SundressSit cut={cut} setCut={setCut}/>
       <div className="sd-desk"><section className="sd-board" aria-label="Interactive sundress">
         <div className="sd-stage">{failed?<InlineFilm id="wardrobe-sundress" title="Recorded geometric sundress study" controls/>:
           <Scene form={form} view={view} onArm={arm} onError={fail} onReadings={setBody}/>}

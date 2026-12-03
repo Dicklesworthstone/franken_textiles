@@ -29,6 +29,9 @@
 @media(pointer:coarse){.sd-page .sd-cloths button{min-height:44px}}
 .sd-cloth-says{font-size:15px;line-height:1.5;color:#3f4a40}
 .sd-sources{list-style:none;padding:0;margin:0 0 10px;font-size:12.5px;line-height:1.5;color:#515c50;break-inside:avoid}.sd-sources li{margin-bottom:4px}
+.sd-sit-readout{position:absolute;left:14px;bottom:12px;margin:0;padding:6px 10px;border-radius:2px;background:#fbf9eddc;border:1px solid #b9bcae;font:500 11px var(--mono);color:#24493f;pointer-events:none}
+.sd-sit-bar{display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid #c2c4b8;flex-wrap:wrap}.sd-sit-bar input{flex:1;min-width:140px;accent-color:#1b6864}.sd-sit-bar span{font:11px var(--mono);color:#47534a;font-variant-numeric:tabular-nums}
+@media(pointer:coarse){.sd-page .sd-sit-bar button{min-height:44px}}
 .sd-sewn-stage{position:relative;flex:1;min-height:clamp(430px,40vw,600px);background:radial-gradient(ellipse at 40% 24%,#5d6a60 0%,#3e4b43 52%,#27332d 100%)}
 .sd-sewn-scene,.sd-sewn-scene canvas{width:100%;height:100%;display:block}.sd-sewn-scene{position:absolute;inset:0}.sd-sewn-scene canvas{cursor:grab}
 .sd-sewn-failed{position:absolute;inset:0;display:grid;place-items:center;margin:0;padding:24px;color:#ece9d8;font-size:14px;text-align:center}
