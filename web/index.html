@@ -219,6 +219,26 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     </details>
   </section>
 
+  <section id="exportSection">
+    <details>
+      <summary>4. Export options (optional)</summary>
+      <p class="mut">The same choices as <code>ftx export</code>. Leave a box empty for the pattern's own value.</p>
+      <div class="row">
+        <label><input type="checkbox" id="exUnfold"> Unfold pieces cut on the fold (for cutting single layer)</label>
+      </div>
+      <div class="row">
+        <label>Seam allowance (mm) <input type="number" id="exSa" min="0" step="0.5" placeholder="pattern's own"></label>
+        <label>Projector sheet width (mm) <input type="number" id="exProjector" min="1" step="10" placeholder="1500"></label>
+        <label>Master sheet width (mm) <input type="number" id="exLayout" min="1" step="10" placeholder="automatic"></label>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="exKeepBlank"> Keep blank tiles in the home-print PDF</label>
+        <label><input type="checkbox" id="exRotate"> Cutter file (HPGL) turned 90°</label>
+        <label><input type="checkbox" id="exMirror"> Cutter file (HPGL) mirrored</label>
+      </div>
+    </details>
+  </section>
+
   <p class="row"><button class="primary" id="go" disabled>Loading…</button><span id="status" class="mut"></span></p>
 
   <section id="results" class="hidden" aria-live="polite">
@@ -520,6 +540,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       return text;
     } catch (e) { throw new Error(what + ": not valid UTF-8 JSON (" + e.message + ")"); }
   }
+  // The export options the reader changed, as the round's `export` object (the `ftx export` flags); "" when none.
+  function exportOptions() {
+    const o = {};
+    if ($("exUnfold").checked) o.unfold = true;
+    if ($("exKeepBlank").checked) o.keep_blank_pages = true;
+    if ($("exRotate").checked) o.hpgl_rotate90 = true;
+    if ($("exMirror").checked) o.hpgl_mirror = true;
+    for (const [id, key, label] of [["exSa", "sa", "Seam allowance"], ["exProjector", "projector_width", "Projector sheet width"], ["exLayout", "layout_width", "Master sheet width"]]) {
+      const raw = $(id).value.trim();
+      if (raw === "") continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n)) throw Error(`${label}: not a number`);
+      o[key] = n;
+    }
+    return Object.keys(o).length ? ',"export":' + JSON.stringify(o) : "";
+  }
   async function buildRequest() {
     if(materialImportBusy || materialImportProblem) throw Error(materialImportProblem || "Wait for the checked garment sources to finish loading.");
     const m = bodyMode();
@@ -569,12 +605,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const pattern = editedPattern ?? await readJson(tracedPattern ? {files:[tracedPattern]} : $("patternFile"), "pattern.json");
       const fitText = editedFit ?? receivedMaterialFit ?? ($("fitFile").files.length ? await readJson($("fitFile"), "fit_spec.json") : null);
       const fit = fitText === null ? "" : ',"fit_spec":' + fitText;
-      return '{"body":' + bodyText + ',"pattern":' + pattern + fit + '}';
+      return '{"body":' + bodyText + ',"pattern":' + pattern + fit + exportOptions() + '}';
     }
     const style = $("style").value || "{}";
     try { JSON.parse(style); } catch (e) { throw new Error("style: not valid JSON (" + e.message + ")"); }
     store.set("style-" + program, $("style").value);
-    return '{"body":' + bodyText + ',"program":' + JSON.stringify(program) + ',"style":' + style + '}';
+    return '{"body":' + bodyText + ',"program":' + JSON.stringify(program) + ',"style":' + style + exportOptions() + '}';
   }
   function blobLink(bytes, name, label, mime) {
     const u = URL.createObjectURL(new Blob([bytes], { type: mime })); urls.push(u);

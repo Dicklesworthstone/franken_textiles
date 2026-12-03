@@ -694,3 +694,56 @@ fn supplemental_sources_refuse_bad_identity_schema_records_and_budgets() {
     b["supplemental_measurements"] = json!([photo.to_string()]);
     reject(b, "4096");
 }
+
+#[test]
+fn the_page_round_takes_the_command_line_export_options() {
+    // The reference webapp's taped bolero round (183 export checks pass); its request has no `export` object.
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/oracle/web/webapp.json");
+    let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let base = doc["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "tape-bolero")
+        .unwrap()["input"]
+        .clone();
+    let with = |export: Value| {
+        let mut request = base.clone();
+        request["export"] = export;
+        request
+    };
+    let master = |request: &Value| -> Vec<u8> {
+        let round = ftx_wasm::page::run(&request.to_string(), TODAY, CREATED).unwrap();
+        round
+            .files
+            .iter()
+            .find(|(name, _)| name.starts_with("exports/") && name.ends_with("_master_mm.svg"))
+            .unwrap()
+            .1
+            .clone()
+    };
+    let plain = master(&base);
+    // An empty object, or the defaults spelt out, exports exactly what no object does.
+    assert_eq!(master(&with(json!({}))), plain);
+    assert_eq!(
+        master(&with(
+            json!({"mitre_limit": 4, "projector_width": 1500, "unfold": false})
+        )),
+        plain
+    );
+    // A seam allowance of 25 mm redraws every cut line in the master.
+    assert_ne!(master(&with(json!({"sa": 25}))), plain);
+    // Misspelt, mistyped and out-of-range options are refused, as the flags are.
+    for (bad, says) in [
+        (json!({"seam_allowance": 10}), "unknown export option"),
+        (json!({"sa": "ten"}), "must be a number"),
+        (json!({"unfold": 1}), "true or false"),
+        (json!([1]), "must be an object"),
+        (json!({"sa": -1}), "seam allowance"),
+        (json!({"projector_width": 0}), "projector"),
+    ] {
+        let err = ftx_wasm::page::run(&with(bad.clone()).to_string(), TODAY, CREATED).unwrap_err();
+        assert!(err.contains(says), "{bad} -> {err}");
+    }
+}

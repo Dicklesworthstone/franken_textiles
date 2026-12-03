@@ -398,6 +398,53 @@ fn doc(v: &PyJson) -> Vec<u8> {
     (v.dumps(Some(1)) + "\n").into_bytes()
 }
 
+/// The request's optional `export` object: the command line's export flags (`ftx export --unfold --sa MM ...`)
+/// under the same names with underscores. An absent object or field keeps the command line's default, so a
+/// request without it exports exactly as before; `Ctx::new` refuses values out of range (a negative seam
+/// allowance, a projector width of zero), as it does for the flags.
+fn export_options(req: &PyJson, created: String) -> Result<ExportOptions, String> {
+    let mut opts = ExportOptions {
+        created: Some(created),
+        ..ExportOptions::default()
+    };
+    let given = req.get("export").map(PyJson::to_value);
+    let map = match given {
+        None | Some(Value::Null) => return Ok(opts),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err("'export' must be an object of export options".into()),
+    };
+    for (key, value) in &map {
+        let number = || {
+            value
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| format!("export option {key:?} must be a number"))
+        };
+        let flag = || {
+            value
+                .as_bool()
+                .ok_or_else(|| format!("export option {key:?} must be true or false"))
+        };
+        match key.as_str() {
+            "unfold" => opts.unfold = flag()?,
+            "keep_blank_pages" => opts.keep_blank = flag()?,
+            "hpgl_rotate90" => opts.hpgl_rotate90 = flag()?,
+            "hpgl_mirror" => opts.hpgl_mirror = flag()?,
+            "sa" => opts.sa = Some(number()?),
+            "mitre_limit" => opts.mitre_limit = number()?,
+            "projector_width" => opts.projector_width = number()?,
+            "layout_width" => opts.layout_width = Some(number()?),
+            other => {
+                return Err(format!(
+                    "unknown export option {other:?} (unfold, sa, mitre_limit, projector_width, layout_width, \
+                     keep_blank_pages, hpgl_rotate90, hpgl_mirror)"
+                ));
+            }
+        }
+    }
+    Ok(opts)
+}
+
 /// Paths compared component by component, as Python sorts `Path`s.
 fn path_key(p: &str) -> Vec<&str> {
     p.split('/').collect()
@@ -481,6 +528,8 @@ fn run_selected(
     selected_body: Option<(&ftx_body::AnnyModel, &str, Option<&str>)>,
 ) -> Result<Round, String> {
     let req = PyJson::parse(req_text)?;
+    // A misspelt or mistyped export option is refused even when validation later skips the exports.
+    export_options(&req, String::new())?;
     let field = |k: &str| req.get(k).cloned().unwrap_or(PyJson::Null);
     let body = field("body");
     let meas = body_file(&body, today)?;
@@ -646,14 +695,7 @@ fn run_selected(
             .filter(|s| !s.is_empty())
             .unwrap_or(created)
             .to_string();
-        let ctx = Ctx::new(
-            &pat,
-            ExportOptions {
-                created: Some(stamp),
-                ..ExportOptions::default()
-            },
-        )
-        .map_err(msg)?;
+        let ctx = Ctx::new(&pat, export_options(&req, stamp)?).map_err(msg)?;
         let set = export_targets(&ctx, &Target::ALL, None).map_err(msg)?;
         let map: BTreeMap<String, Vec<u8>> = set.files.iter().cloned().collect();
         let items = check_files(&map, "exports", Some(&pat));
