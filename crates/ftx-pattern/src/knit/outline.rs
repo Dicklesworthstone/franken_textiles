@@ -1513,7 +1513,11 @@ mod tests {
         let mut panel = spec(outline, 0);
         panel.carrier_id = profile.carrier_ids[0].clone();
         let drafted = draft_outline_panel(&panel, &gauge(&profile), &profile).unwrap();
-        let compiled = crate::knit::compile_knit_doc(&drafted.doc, &profile, None, None, None).unwrap();
+        let mut compile_profile = profile.clone();
+        compile_profile.requires_calibration_swatch = false;
+        let compiled =
+            crate::knit::compile_knit_doc(&drafted.doc, &compile_profile, None, None, None)
+                .unwrap();
         assert!(
             compiled.program.ops.iter().any(|op| matches!(
                 op,
