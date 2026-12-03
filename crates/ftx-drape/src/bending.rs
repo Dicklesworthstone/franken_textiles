@@ -337,7 +337,8 @@ pub(crate) fn build(
         let mut frontier = vec![i];
         let mut candidates = BTreeSet::new();
         let mut patch = None;
-        for _ in 0..3 {
+        const MAX_PATCH_RINGS: usize = 6;
+        for _ in 0..MAX_PATCH_RINGS {
             let mut next = Vec::new();
             for t in frontier {
                 for &other in &neighbors[t] {
@@ -356,9 +357,12 @@ pub(crate) fn build(
                 patch = Some(p);
                 break;
             }
+            if next.is_empty() {
+                break;
+            }
             frontier = next;
         }
-        patches.push(patch.ok_or_else(|| bad(format!("source triangle {i} lacks a well-conditioned six-node panel bending patch within three edge rings")))?);
+        patches.push(patch.ok_or_else(|| bad(format!("source triangle {i} lacks a well-conditioned six-node panel bending patch within six edge rings")))?);
     }
     Ok(patches)
 }
@@ -535,7 +539,8 @@ pub(crate) fn build_local_isometric(
         let mut frontier = vec![i];
         let mut candidates = BTreeSet::new();
         let mut patch = None;
-        for _ in 0..3 {
+        const MAX_PATCH_RINGS: usize = 6;
+        for _ in 0..MAX_PATCH_RINGS {
             let mut next = Vec::new();
             for t in frontier {
                 for &other in &neighbors[t] {
@@ -556,11 +561,14 @@ pub(crate) fn build_local_isometric(
                 patch = Some(p);
                 break;
             }
+            if next.is_empty() {
+                break;
+            }
             frontier = next;
         }
         patches.push(patch.ok_or_else(|| {
             bad(format!(
-                "non-Euclidean source triangle {i} lacks a well-conditioned local isometric six-node bending patch within three edge rings"
+                "non-Euclidean source triangle {i} lacks a well-conditioned local isometric six-node bending patch within six edge rings"
             ))
         })?);
     }
@@ -685,7 +693,8 @@ pub(crate) fn build_intrinsic(
         let mut frontier = vec![i];
         let mut candidates = BTreeSet::new();
         let mut patch = None;
-        for _ in 0..3 {
+        const MAX_PATCH_RINGS: usize = 6;
+        for _ in 0..MAX_PATCH_RINGS {
             let mut next = Vec::new();
             for t in frontier {
                 for &other in &neighbors[t] {
@@ -706,9 +715,12 @@ pub(crate) fn build_intrinsic(
                 patch = Some(p);
                 break;
             }
+            if next.is_empty() {
+                break;
+            }
             frontier = next;
         }
-        patches.push(patch.ok_or_else(|| bad(format!("intrinsic source triangle {i} lacks a well-conditioned six-node bending patch within three edge rings")))?);
+        patches.push(patch.ok_or_else(|| bad(format!("intrinsic source triangle {i} lacks a well-conditioned six-node bending patch within six edge rings")))?);
     }
     Ok(patches)
 }
@@ -858,6 +870,62 @@ mod tests {
         assert!(
             inverse([[1.0, 0.0, f64::NAN], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).is_none(),
             "inverse must reject non-finite entries instead of absorbing NaN in row-sum norms"
+        );
+    }
+
+    #[test]
+    fn narrow_two_wale_shoulder_tip_resolves_intrinsic_patch_while_pure_strip_refuses() {
+        // Two-column tip at courses 2..=3 over a three-column shoulder base at courses 0..=1:
+        // the cornermost tip triangle needs 4 edge rings to reach the third column (wale 2).
+        let pts = [
+            Vec2::new(0.0, 0.0), // 0: (c=0, w=0)
+            Vec2::new(0.0, 1.0), // 1: (c=0, w=1)
+            Vec2::new(0.0, 2.0), // 2: (c=0, w=2)
+            Vec2::new(1.0, 0.0), // 3: (c=1, w=0)
+            Vec2::new(1.0, 1.0), // 4: (c=1, w=1)
+            Vec2::new(1.0, 2.0), // 5: (c=1, w=2)
+            Vec2::new(2.0, 0.0), // 6: (c=2, w=0)
+            Vec2::new(2.0, 1.0), // 7: (c=2, w=1)
+            Vec2::new(3.0, 0.0), // 8: (c=3, w=0)
+            Vec2::new(3.0, 1.0), // 9: (c=3, w=1)
+        ];
+        let tris = [
+            [0, 1, 4],
+            [0, 4, 3],
+            [1, 2, 5],
+            [1, 5, 4],
+            [3, 4, 7],
+            [3, 7, 6],
+            [6, 7, 9],
+            [6, 9, 8],
+        ];
+        let rest: Vec<[Vec2; 3]> = tris.iter().map(|t| t.map(|v| pts[v])).collect();
+        let weld: Vec<usize> = (0..pts.len()).collect();
+        let laws = vec![Some(tensor()); tris.len()];
+        let patches = build_intrinsic(&tris, &rest, &weld, &laws).unwrap();
+        assert_eq!(patches.len(), tris.len());
+        let x: Vec<_> = pts
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, 0.5 * (p.x * p.x + p.y * p.y)))
+            .collect();
+        for p in patches {
+            let c = p.curvature(&x);
+            close(c[0].z, 1.0, 1e-9);
+            close(c[1].z, 1.0, 1e-9);
+            close(c[2].z, 0.0, 1e-9);
+        }
+
+        // A pure 2-column strip with no third column anywhere must still refuse.
+        let strip_tris = [[0, 1, 4], [0, 4, 3], [3, 4, 7], [3, 7, 6], [6, 7, 9], [6, 9, 8]];
+        let strip_rest: Vec<[Vec2; 3]> = strip_tris.iter().map(|t| t.map(|v| pts[v])).collect();
+        assert!(
+            build_intrinsic(
+                &strip_tris,
+                &strip_rest,
+                &weld,
+                &vec![Some(tensor()); strip_tris.len()]
+            )
+            .is_err()
         );
     }
 }
