@@ -2452,7 +2452,9 @@ mod tests {
                     carriers: carrier.clone(),
                 },
                 KnitoutOp::Rack { quarter_pitches: 0 },
-                KnitoutOp::Out { carriers: carrier },
+                KnitoutOp::Out {
+                    carriers: carrier.clone(),
+                },
             ],
         );
         let err = verify_knitout_program(&racked_split, &kh930, &ctx_930).unwrap_err();
