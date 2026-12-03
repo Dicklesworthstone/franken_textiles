@@ -354,6 +354,7 @@ impl DampingOptions {
     /// purely Gauss–Newton `h ∇²ψ_rate(x0) = β J(x0)ᵀ K J(x0)`, so `H(x0) v0 = β J(x0)ᵀ K q̇(x0, v0)`
     /// matches the continuum Kelvin–Voigt resistive force across membranes, scalar hinges, and
     /// source-panel patches while remaining identically zero on rigid velocities and resting starts.
+    #[cfg(test)]
     pub(crate) fn initial_rayleigh_resistance(
         &self,
         model: &ClothModel,

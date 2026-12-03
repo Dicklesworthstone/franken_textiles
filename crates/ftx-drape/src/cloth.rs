@@ -4111,6 +4111,12 @@ impl Solver {
             Ok(coo.assemble())
         };
         let a_mat = assemble(false, Some(&mut rhs))?;
+        if (0..a_mat.nrows()).any(|r| a_mat.row(r).1.iter().any(|v| !v.is_finite())) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("time step {h} s overflows initial Rayleigh acceleration matrix"),
+            ));
+        }
         if rhs.iter().any(|v| !v.is_finite()) {
             return Err(Refusal::new(
                 RefusalCode::NonFinite,
