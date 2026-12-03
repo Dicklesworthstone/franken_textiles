@@ -304,8 +304,26 @@ impl LoopCompiler<'_> {
                 }
             }
             if let Some((_, route)) = best.take() {
+                let manual_ayab_front = self.profile.backend_kind
+                    == super::profile::MachineBackendKind::BrotherAyab
+                    && !self.profile.automated_carriage_control
+                    && from.bed == Bed::Front
+                    && to.bed == Bed::Front;
+                if manual_ayab_front {
+                    self.reset_rack();
+                    self.ops.push(KnitoutOp::Pause {
+                        note: Some(format!(
+                            "hand-transfer {} -> {} (manual single-bed edge decrease; keep ribber disengaged)",
+                            from.knitout_token(),
+                            to.knitout_token()
+                        )),
+                    });
+                }
                 for (source, target) in route {
                     self.cross_inner(source, target, false)?;
+                }
+                if manual_ayab_front {
+                    self.reset_rack();
                 }
                 return Ok(());
             }
@@ -1410,6 +1428,7 @@ pub fn compile_knit_doc(
     let mut flat_dir = CourseDir::Plus;
     let mut last_cam_int: Option<i32> = None;
     let mut active_carriers = BTreeSet::new();
+    let mut active_carrier_yarn: BTreeMap<CarrierId, String> = BTreeMap::new();
     let mut hooked_since: BTreeMap<CarrierId, _> = BTreeMap::new();
     let mut next_carrier_direction = BTreeMap::new();
     let mut last_pass_dir = None;
@@ -1649,6 +1668,67 @@ pub fn compile_knit_doc(
             ));
         }
 
+        let mut course_carrier_yarn: BTreeMap<CarrierId, String> = BTreeMap::new();
+        for node in &sorted {
+            if node.kind == LoopKind::Slip {
+                continue;
+            }
+            for carrier in &node.carrier_ids {
+                if let Some(prev) = course_carrier_yarn.get(carrier) {
+                    if prev != &node.yarn_id {
+                        return Err(Refusal::new(
+                            RefusalCode::MachineStateInfeasible,
+                            format!(
+                                "course {course_idx}: carrier '{}' mixes yarns '{}' and '{}' in one course",
+                                carrier.as_str(),
+                                prev,
+                                node.yarn_id
+                            ),
+                        )
+                        .repair("assign one yarn per carrier per course"));
+                    }
+                } else {
+                    course_carrier_yarn.insert(carrier.clone(), node.yarn_id.clone());
+                }
+            }
+        }
+        for (carrier, next_yarn) in &course_carrier_yarn {
+            if active_carriers.contains(carrier)
+                && let Some(prev_yarn) = active_carrier_yarn.get(carrier).cloned()
+                && prev_yarn != *next_yarn
+            {
+                if profile.automated_carriage_control {
+                    return Err(Refusal::new(
+                        RefusalCode::MachineStateInfeasible,
+                        format!(
+                            "course {course_idx}: automated machine '{}' cannot swap yarn on active carrier '{}' from '{}' to '{}' without an explicit yarn-change unit",
+                            profile.id,
+                            carrier.as_str(),
+                            prev_yarn,
+                            next_yarn
+                        ),
+                    )
+                    .repair("assign an unused carrier to the second yarn"));
+                }
+                compiler.reset_rack();
+                compiler.ops.push(KnitoutOp::Out {
+                    carriers: vec![carrier.clone()],
+                });
+                active_carriers.remove(carrier);
+                active_carrier_yarn.remove(carrier);
+                next_carrier_direction.remove(carrier);
+                compiler.ops.push(KnitoutOp::Pause {
+                    note: Some(format!(
+                        "Manual yarn change on carrier {}: unthread '{}' and thread '{}' before continuing.",
+                        carrier.as_str(),
+                        prev_yarn,
+                        next_yarn
+                    )),
+                });
+                last_forming_segment = None;
+            }
+        }
+
         if let Some(cables) = cables_by_course.get(&course_idx) {
             for cable in cables {
                 compiler.cable(cable, nodes, &map_needle)?;
@@ -1754,6 +1834,7 @@ pub fn compile_knit_doc(
                             carriers: vec![carrier.clone()],
                         });
                     }
+                    active_carrier_yarn.insert(carrier.clone(), node.yarn_id.clone());
                 }
                 next_carrier_direction.insert(carrier.clone(), dir.reversed());
             }
@@ -5348,5 +5429,112 @@ mod tests {
         }
         let dec_bundle = compile_knit_doc(&dec_doc, &slider, None, None, None).unwrap();
         assert_eq!(dec_bundle.vm_report.total_transfers, 4);
+    }
+
+    #[test]
+    fn automated_machine_refuses_mid_program_carrier_yarn_swap_and_same_course_mix() {
+        let kniterate = MachineProfile::kniterate_7e();
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mut nodes = Vec::new();
+        let mut id = 0u32;
+        let mut prev = BTreeMap::new();
+        for w in 0..4i32 {
+            nodes.push(topology_node(id, 0, w, Bed::Front, LoopKind::CastOn, &[]));
+            prev.insert(w, id);
+            id += 1;
+        }
+        for w in 0..4i32 {
+            let mut st = topology_node(id, 1, w, Bed::Front, LoopKind::Knit, &[prev[&w]]);
+            st.yarn_id = "contrast-yarn".to_string();
+            nodes.push(st);
+            id += 1;
+        }
+        let mut doc = topology_doc(nodes);
+
+        let qual_for = |prof: &MachineProfile| KnitSwatchQualification {
+            id: format!("sw-{}", prof.id),
+            material_sha256: "mat-yarn-swap-test".to_string(),
+            machine_sha256: prof.canonical_sha256().unwrap(),
+            yarn_lot_id: "synthetic".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 25.0,
+            thickness_mm: 1.0,
+            cam_stitch_setting: 4.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: Some(0.0),
+            yarn_intake_drift_sigma_eta: Some(0.01),
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "test:yarn-swap-refusal".to_string(),
+                accessed_on: "2026-12-03".to_string(),
+                note: "synthetic software test fixture".to_string(),
+            },
+            method: "synthetic software test fixture".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+
+        // Automated 7E Kniterate must refuse swapping yarn on carrier "1" mid-program.
+        doc.gauge.needle_pitch_mm = kniterate.needle_pitch_mm;
+        for st in &mut doc.stitches {
+            st.cam_stitch_setting.machine_family = kniterate.id.clone();
+        }
+        let k_qual = qual_for(&kniterate);
+        let auto_err = compile_knit_doc(
+            &doc,
+            &kniterate,
+            Some(&k_qual),
+            Some("mat-yarn-swap-test"),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(auto_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            auto_err.message.contains("cannot swap yarn"),
+            "{}",
+            auto_err.message
+        );
+
+        // Manual KH-930 allows cross-course yarn swap on carrier "A" via Out + Pause + In,
+        // but still refuses mixing two yarns on the same carrier within a single course.
+        doc.gauge.needle_pitch_mm = kh930.needle_pitch_mm;
+        for st in &mut doc.stitches {
+            st.carrier_ids = vec![CarrierId("A".to_string())];
+            st.cam_stitch_setting.machine_family = kh930.id.clone();
+        }
+        let b_qual = qual_for(&kh930);
+        let manual_ok = compile_knit_doc(
+            &doc,
+            &kh930,
+            Some(&b_qual),
+            Some("mat-yarn-swap-test"),
+            None,
+        )
+        .unwrap();
+        assert!(manual_ok.program.ops.iter().any(|op| matches!(
+            op,
+            KnitoutOp::Pause { note: Some(n) } if n.contains("Manual yarn change on carrier A")
+        )));
+
+        // Mix two yarns on carrier "A" inside course 1 -> must refuse even on manual KH-930.
+        if let Some(st) = doc.stitches.iter_mut().find(|s| s.course == 1 && s.wale == 0) {
+            st.yarn_id = "synthetic".to_string();
+        }
+        let mix_err = compile_knit_doc(
+            &doc,
+            &kh930,
+            Some(&b_qual),
+            Some("mat-yarn-swap-test"),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(mix_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            mix_err.message.contains("mixes yarns"),
+            "{}",
+            mix_err.message
+        );
     }
 }

@@ -16,15 +16,15 @@ const LABELS: Record<string, string> = {
 };
 
 /** Only authored inputs; the shared Rust overlay decides which stitches and floats are possible. */
-export function studioTextureRequest(state: StudioTextureState) {
+export function studioTextureRequest(state: StudioTextureState, secondaryCarrier = "6") {
   if (state.kind === "stockinette") return null;
   if (state.kind === "basketweave") return { kind: state.kind, block_wales: 4, block_courses: 4 };
   if (state.kind === "horizontal_stripes") return {
-    kind: state.kind, secondary_carrier: "6", secondary_yarn_id: "studio-contrast-yarn",
+    kind: state.kind, secondary_carrier: secondaryCarrier, secondary_yarn_id: "studio-contrast-yarn",
     primary_courses: 2, secondary_courses: 2,
   };
   if (state.kind === "stranded_fair_isle") return {
-    kind: state.kind, secondary_carrier: "6", secondary_yarn_id: "studio-contrast-yarn",
+    kind: state.kind, secondary_carrier: secondaryCarrier, secondary_yarn_id: "studio-contrast-yarn",
     motif_rows: state.motif_rows, tile_wales: true, tile_courses: true, trap_long_floats: state.trap_long_floats,
   };
   return { kind: state.kind };

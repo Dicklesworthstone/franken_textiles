@@ -587,3 +587,36 @@ test("target change withdraws a completed archive and ignores its delayed progra
   assert.equal(s.programs.length, 0);
   assert.equal(s.stage().props["data-outcome"], "knitted");
 });
+
+test("explicit Brother AYAB redraft switches to single-bed Feeder A/B without auto-redrafting on target select", async t => {
+  const s = await mount(t);
+  await chooseTexture(s, "stranded_fair_isle"); await s.tick(90);
+  const initial = s.next("outline");
+  assert.equal(initial.payload.machine, "kniterate-7e");
+  assert.equal(initial.payload.panel.rib_hem_courses, 6);
+  assert.equal(initial.payload.panel.carrier_id, "1");
+  assert.equal(initial.payload.texture.secondary_carrier, "6");
+  await s.answer(initial, s.shapeReply());
+  await selectMachine(s, "brother-kh930-ayab");
+  assert.equal(s.pending.filter(job => job.type === "outline").length, 0);
+  const redraft = s.view.root.findByProps({ className: "ks-redraft-target" });
+  await act(async () => redraft.props.onClick());
+  s.noOldResult();
+  await s.tick(90);
+  const ayabReq = s.next("outline");
+  assert.equal(ayabReq.payload.machine, "brother-kh930-ayab");
+  assert.deepEqual(ayabReq.payload.panel.outline_mm, initial.payload.panel.outline_mm);
+  assert.equal(ayabReq.payload.panel.rib_hem_courses, 0);
+  assert.equal(ayabReq.payload.panel.carrier_id, "A");
+  assert.equal(ayabReq.payload.gauge.needle_pitch_mm, 4.5);
+  assert.equal(ayabReq.payload.texture.secondary_carrier, "B");
+  await s.answer(ayabReq, s.shapeReply());
+  assert.match(JSON.stringify(s.view.toJSON()), /4.5 mm needle pitch, Feeders A and B/);
+  await act(async () => s.view.root.findByProps({ className: "ks-redraft-reset" }).props.onClick());
+  await s.tick(90);
+  const backReq = s.next("outline");
+  assert.equal(backReq.payload.machine, "kniterate-7e");
+  assert.equal(backReq.payload.panel.rib_hem_courses, 6);
+  assert.equal(backReq.payload.panel.carrier_id, "1");
+  assert.equal(backReq.payload.texture.secondary_carrier, "6");
+});

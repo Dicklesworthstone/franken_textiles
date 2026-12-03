@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::ir::{
     Bed, CarrierId, CourseDir, KnitDoc, KnitPass, LoopKind, ParentRef, StitchNode, YarnRun,
 };
-use super::profile::MachineProfile;
+use super::profile::{MachineBackendKind, MachineProfile};
 
 /// Bounding region within a `KnitDoc` to receive a stitch texture or colorwork overlay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,7 +679,7 @@ pub fn apply_stitch_texture(
                     "horizontal_stripes requires primary_courses >= 1 and secondary_courses >= 1",
                 ));
             }
-            validate_secondary_carrier(
+            if let Some(change_note) = validate_secondary_carrier(
                 doc,
                 secondary_carrier,
                 secondary_yarn_id,
@@ -687,7 +687,9 @@ pub fn apply_stitch_texture(
                 shoulder_start,
                 z_start,
                 z_end,
-            )?;
+            )? {
+                notes.push(change_note);
+            }
             let period = primary_courses.saturating_add(*secondary_courses);
             let mut effective_z_end = z_end;
             if zone.end_course.is_none()
@@ -744,7 +746,7 @@ pub fn apply_stitch_texture(
             max_float_stitches: user_float_cap,
             trap_long_floats,
         } => {
-            validate_secondary_carrier(
+            if let Some(change_note) = validate_secondary_carrier(
                 doc,
                 secondary_carrier,
                 secondary_yarn_id,
@@ -752,7 +754,9 @@ pub fn apply_stitch_texture(
                 shoulder_start,
                 z_start,
                 z_end,
-            )?;
+            )? {
+                notes.push(change_note);
+            }
             let motif = parse_motif_grid(motif_rows)?;
             let motif_h = motif.len();
             let motif_w = motif[0].len();
@@ -1067,7 +1071,7 @@ fn validate_secondary_carrier(
     shoulder_start: Option<u32>,
     z_start: u32,
     z_end: u32,
-) -> Result<(), Refusal> {
+) -> Result<Option<String>, Refusal> {
     CarrierId::new(secondary_carrier.as_str())?;
     if secondary_yarn_id.trim().is_empty() {
         return Err(invalid("secondary_yarn_id must be non-empty"));
@@ -1092,6 +1096,10 @@ fn validate_secondary_carrier(
             primary_carrier.as_str()
         )));
     }
+    let manual_two_feeder_ayab = profile.backend_kind == MachineBackendKind::BrotherAyab
+        && !profile.automated_carriage_control
+        && profile.carrier_ids.len() == 2;
+    let mut manual_shoulder_yarn_change: Option<(&str, u32)> = None;
     for st in &doc.stitches {
         if st.carrier_ids.contains(secondary_carrier) {
             if st.course >= z_start && st.course <= z_end {
@@ -1105,6 +1113,14 @@ fn validate_secondary_carrier(
                 ));
             }
             if st.yarn_id != secondary_yarn_id {
+                if manual_two_feeder_ayab
+                    && let Some(sh_start) = shoulder_start
+                    && z_end < sh_start
+                    && st.course >= sh_start
+                {
+                    manual_shoulder_yarn_change = Some((st.yarn_id.as_str(), sh_start));
+                    continue;
+                }
                 return Err(infeasible(format!(
                     "secondary carrier '{}' is already bound to yarn '{}' at course {}; one carrier cannot carry two yarns without an explicit yarn change",
                     secondary_carrier.as_str(),
@@ -1125,7 +1141,15 @@ fn validate_secondary_carrier(
         ))
         .repair("end the colorwork zone before shoulder_start_course"));
     }
-    Ok(())
+    let note = manual_shoulder_yarn_change.map(|(shoulder_yarn, sh_start)| {
+        format!(
+            "Manual 2-feeder yarn change: carrier '{}' carries '{}' in courses {z_start}..={z_end}, is unthreaded at the neckline split pause, and is rethreaded with '{}' for the split shoulder starting at course {sh_start}.",
+            secondary_carrier.as_str(),
+            secondary_yarn_id,
+            shoulder_yarn,
+        )
+    });
+    Ok(note)
 }
 
 fn parse_motif_grid(rows: &[String]) -> Result<Vec<Vec<bool>>, Refusal> {
@@ -1423,8 +1447,9 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
     }
     let mut passes = Vec::new();
     let mut next_dir = CourseDir::Plus;
-    // Track the direction each carrier must travel on its next pass without empty motion.
+    // Track the direction and yarn of each carrier on its next pass without empty motion.
     let mut carrier_next_dir: BTreeMap<Vec<CarrierId>, CourseDir> = BTreeMap::new();
+    let mut carrier_yarn: BTreeMap<Vec<CarrierId>, String> = BTreeMap::new();
 
     for (&course, nodes) in &by_course {
         // Group course stitches by (carrier_ids, cam_setting) in deterministic order
@@ -1483,6 +1508,18 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
             .map(|((carriers, _), list)| (carriers, list))
             .collect();
 
+        // A carrier rethreaded with a different yarn after an explicit manual yarn change starts
+        // fresh at the new section's entry edge instead of inheriting its previous yarn's side.
+        for (carriers, list) in &group_vec {
+            if let Some(first) = list.first()
+                && carrier_yarn
+                    .get(carriers)
+                    .is_some_and(|prev| prev != &first.yarn_id)
+            {
+                carrier_next_dir.remove(carriers);
+            }
+        }
+
         // When a course has 2 carriers, pick the carrier already parked on the starting side of `next_dir`
         // to run first, minimizing empty carrier motion passes on flatbed machines!
         if group_vec.len() == 2 {
@@ -1513,10 +1550,12 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
             if next_dir == CourseDir::Minus {
                 list.reverse();
             }
+            let yarn_id = list[0].yarn_id.clone();
             passes.push(KnitPass {
                 direction: next_dir,
                 stitch_ids: list.iter().map(|n| n.id).collect(),
             });
+            carrier_yarn.insert(carriers.clone(), yarn_id);
             carrier_next_dir.insert(carriers, next_dir.reversed());
             next_dir = next_dir.reversed();
         }

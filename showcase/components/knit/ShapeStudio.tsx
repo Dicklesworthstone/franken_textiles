@@ -131,6 +131,13 @@ const FREE: Preset = { id: "free", name: "Draw or trace a picture", says: "Draw 
 export interface StudioShape { name: string; patternJson: string }
 export interface StudioProgram { name: string; knitout: string; vm: Vm }
 
+const DRAFT_PROFILES = {
+  "kniterate-7e": { label: "Kniterate 7E", pitchMm: 25.4 / 7, primaryCarrier: "1", secondaryCarrier: "6", singleBed: false },
+  "brother-kh930-ayab": { label: "Brother KH930 (AYAB)", pitchMm: 4.5, primaryCarrier: "A", secondaryCarrier: "B", singleBed: true },
+  "brother-kh270-ayab": { label: "Brother KH270 (AYAB)", pitchMm: 9.0, primaryCarrier: "A", secondaryCarrier: "B", singleBed: true },
+} as const;
+type DraftMachine = keyof typeof DRAFT_PROFILES;
+
 export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInvalidate }: {
   baked: ShapeBake; onKnit?: (s: StudioShape) => void; onProgram?: (p: StudioProgram) => void; onWatch?: () => void; onInvalidate?: () => void;
 }) {
@@ -149,11 +156,14 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   const [yarn, setYarn] = useState<StudioYarnOptions>({ ...DEFAULT_STUDIO_YARN });
   const [texture, setTexture] = useState<StudioTextureState>({ ...DEFAULT_STUDIO_TEXTURE });
   const [machine, setMachine] = useState<StudioMachine>("hand-knit");
+  const [draftMachine, setDraftMachine] = useState<DraftMachine>("kniterate-7e");
+  const draftProfile = DRAFT_PROFILES[draftMachine];
+  const draftRib = draftProfile.singleBed ? 0 : preset.rib;
   const inputError = studioYarnError(gauge, yarn) ?? studioTextureError(texture);
   const outline = useMemo(() => presetId === FREE.id ? (free ?? []) : preset.outline(handles), [presetId, preset, handles, free]);
   // Every stage belongs to the complete source, including edits within the same preset. A previous result is
   // unusable as soon as the input changes, before either debounce or an in-flight worker request finishes.
-  const source = JSON.stringify([presetId, outline, preset.rib, gauge, yarn, texture]);
+  const source = JSON.stringify([presetId, outline, draftRib, gauge, yarn, texture, draftMachine]);
   const sourceRef = useRef(source);
   sourceRef.current = source;
   // Export ownership includes the target without making target changes redraft the source graph.
@@ -189,7 +199,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
   // The page's callbacks, read when an answer arrives (not effect dependencies: a new callback is not a new shape).
   const onKnitRef = useRef(onKnit), onProgramRef = useRef(onProgram), onInvalidateRef = useRef(onInvalidate);
   useEffect(() => { onKnitRef.current = onKnit; onProgramRef.current = onProgram; onInvalidateRef.current = onInvalidate; }, [onKnit, onProgram, onInvalidate]);
-  const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[]; gauge: StudioGauge; yarn: StudioYarnOptions; texture: StudioTextureState }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)), gauge, yarn, texture });
+  const lastGood = useRef<{ preset: string; handles: Record<string, Pt>; free?: Pt[]; gauge: StudioGauge; yarn: StudioYarnOptions; texture: StudioTextureState; draftMachine: DraftMachine }>({ preset: baked.preset, handles: startHandles(presetOf(baked.preset)), gauge, yarn, texture, draftMachine: "kniterate-7e" });
   useEffect(() => studio.onEngineState(setState), []);
 
   // Knit the outline on show (the opening preset's result is precomputed until the reader changes something).
@@ -199,9 +209,9 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     let stale = false;
     setShapePending(source);
     const timer = setTimeout(async () => {
-      const overlay = studioTextureRequest(texture);
+      const overlay = studioTextureRequest(texture, draftProfile.secondaryCarrier);
       const zone = studioTextureZone(texture);
-      const request = { ...outlineRequest(outline, preset.rib, `shape_${preset.id}`, gauge, "studio-yarn"),
+      const request = { ...outlineRequest(outline, draftRib, `shape_${preset.id}`, gauge, "studio-yarn", draftMachine, draftProfile.primaryCarrier),
         ...(overlay ? { texture: overlay } : {}), ...(zone ? { texture_zone: zone } : {}) };
       // A hand-drawn shape may be knitted turned (the worker tries each quarter-turn); a preset is knitted as drawn.
       const reply = await askShape("outline", presetId === FREE.id ? { auto: true, request } : request);
@@ -214,7 +224,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           texture: reply.result.texture_report, manualFinishing: reply.result.metadata?.manual_finishing };
         setShown({ source, result, ms: reply.ms, live: true, handles, preset: preset.id, patternJson: reply.result.pattern_json,
           turn: reply.result.turn ?? 0, knitOutline: reply.result.outline ?? outline, uprightRefusal: reply.result.upright_refusal ?? null });
-        lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined, gauge, yarn, texture };
+        lastGood.current = { preset: preset.id, handles, free: presetId === FREE.id ? outline : undefined, gauge, yarn, texture, draftMachine };
         onKnitRef.current?.({ name: shapeName(preset.id), patternJson: reply.result.pattern_json });
       } else {
         setShown(null);
@@ -224,7 +234,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       }
     }, 90);
     return () => { stale = true; clearTimeout(timer); };
-  }, [outline, preset, handles, askShape, presetId, source, gauge, yarn, texture, inputError]);
+  }, [outline, preset, handles, askShape, presetId, source, gauge, yarn, texture, inputError, draftMachine, draftProfile, draftRib]);
 
   // The machine model runs once the shape has stayed still for a moment, so a drag is never queued behind it.
   useEffect(() => {
@@ -261,6 +271,16 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     return () => { stale = true; clearTimeout(timer); };
   }, [current, source, yarn, askInspection]);
 
+  const redraftFor = (next: DraftMachine) => {
+    const profile = DRAFT_PROFILES[next];
+    touched.current = true;
+    setDraftMachine(next);
+    setGauge(g => ({ ...g, needle_pitch_mm: profile.pitchMm }));
+    setFailed(null);
+    setChecked(null);
+    setExportFailure(null);
+  };
+
   const selectMachine = (next: StudioMachine) => {
     if (next === machine) return;
     setMachine(next);
@@ -295,6 +315,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     setMachinePending(null);
     setInspectionPending(null);
     setPresetId(saved.preset);
+    setDraftMachine("kniterate-7e");
     setGauge(saved.gauge);
     setYarn(saved.yarn);
     setTexture(saved.texture ?? { ...DEFAULT_STUDIO_TEXTURE });
@@ -326,6 +347,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
     cancelImageTrace();
     touched.current = true;
     setPresetId(lastGood.current.preset);
+    setDraftMachine(lastGood.current.draftMachine);
     setGauge(lastGood.current.gauge);
     setYarn(lastGood.current.yarn);
     setTexture(lastGood.current.texture);
@@ -590,6 +612,13 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           {STUDIO_MACHINES.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </select>
       </label>
+      {(machine === "brother-kh930-ayab" || machine === "brother-kh270-ayab") && draftMachine !== machine && <button type="button" className="ks-redraft-target" onClick={() => redraftFor(machine)}>
+        Redraft outline for {machineName} (single bed, Feeder A/B)</button>}
+      {draftMachine !== "kniterate-7e" && <p className="ks-note ks-draft-profile" role="status">
+        Drafted for {draftProfile.label}: single-bed (0 rib courses), {draftProfile.pitchMm} mm needle pitch, Feeders A and B.
+        Download the stitch graph JSON to export the 1-bit AYAB PNG and manual-carriage checklist with your washed swatch qualification in the <a href="/workbench/knit.html">knitting workbench</a>.{" "}
+        <button type="button" className="ks-redraft-reset" onClick={() => redraftFor("kniterate-7e")}>Back to default 7E draft</button>
+      </p>}
       <p className="ks-machine" data-state={vmBusy ? "loading" : vm ? "ready" : "idle"}>
         {vmBusy ? `Checking the unchanged shape for ${machineName}…`
           : vm ? `The ${machineName} software model ran it: ${fmt(vm.op_count)} instructions, ${vm.checks_passed.length} checks passed.`
@@ -597,8 +626,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       </p>
       {(exportRefusal || backendRefusal) && <div className="ks-refused ks-export-refused" role="alert">
         <b>{machineName}: {exportRefusal ? "export refused" : "backend output unavailable"}</b>
-        <p>{(exportRefusal ?? backendRefusal)!.message}</p>
-        <small className="ks-mono">{(exportRefusal ?? backendRefusal)!.code}</small>
+        <p>{(exportRefusal ?? backendRefusal)?.message}</p>
+        <small className="ks-mono">{(exportRefusal ?? backendRefusal)?.code}</small>
         <p>Your knitted shape remains available. Production qualification can be supplied in the <a href="/workbench/knit.html">knitting workbench</a>.</p>
       </div>}
       {current && inspection?.source === source && inspection.report && <>

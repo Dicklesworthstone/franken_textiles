@@ -781,7 +781,7 @@ pub fn draft_outline_panel(
     let branch_carriers: Vec<_> = (0..branch_count).map(|id| {
         if id == primary_branch { spec.carrier_id.clone() } else { unused_carriers.next().expect("validated carrier count").clone() }
     }).collect();
-    let manual_gaps = branch_count > 2;
+    let manual_gaps = branch_count > 2 || (manual_brother_ayab && split_course.is_some());
 
     // 3. The stitch graph, course by course.
     let est_loop_mm = 2.6 * pitch;
@@ -1080,13 +1080,20 @@ pub fn draft_outline_panel(
         }
         metadata.insert("held_neck_stitch_ids".to_string(), ids.clone());
         if manual_gaps {
-            let carriers = branch_carriers.iter().map(CarrierId::as_str).collect::<Vec<_>>().join(",");
-            metadata.insert("upper_branch_carriers".to_string(), carriers);
+            if branch_count >= 3 {
+                let carriers = branch_carriers.iter().map(CarrierId::as_str).collect::<Vec<_>>().join(",");
+                metadata.insert("upper_branch_carriers".to_string(), carriers);
+            }
             metadata.insert("held_gap_finishing".to_string(), "manual_before_branches".to_string());
             metadata.insert("neckline_construction".to_string(), "manually_finished_gaps_separate_branch_carriers".to_string());
             metadata.insert("completion".to_string(), "manual_gap_bind_off_before_branches".to_string());
+            let branch_finish = if manual_brother_ayab {
+                "require manual bind-off at their own tops"
+            } else {
+                "bind off at their own tops"
+            };
             metadata.insert("manual_finishing".to_string(), format!(
-                "At the explicit pause before course {split}, manually secure and bind off all {} gap loops (stitch IDs [{ids}]) before their hooks are released. The {branch_count} upper branches then use separate carriers and bind off at their own tops; no automatic gap bind-off or physical-fit claim is made.",
+                "At the explicit pause before course {split}, manually secure and bind off all {} gap loops (stitch IDs [{ids}]) before their hooks are released. The {branch_count} upper branches then use separate carriers and {branch_finish}; no automatic gap bind-off or physical-fit claim is made.",
                 held.len(),
             ));
         } else {

@@ -283,6 +283,24 @@ pub fn verify_knitout_program(
     let mut prev_pass_dir: Option<CourseDir> = None;
     let mut estimated_courses: u32 = 0;
     let mut ayab_transfer_acknowledged = false;
+    let manual_brother_ayab = profile.backend_kind == MachineBackendKind::BrotherAyab
+        && !profile.automated_carriage_control;
+    let require_ayab_rack_zero = |rack_qp: i32,
+                                  op_name: &str,
+                                  step: usize|
+     -> Result<(), Refusal> {
+        if manual_brother_ayab && rack_qp != 0 {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "op #{step}: manual-carriage Brother AYAB '{}' cannot execute `{op_name}` with non-zero rack ({rack_qp} quarter-pitches)",
+                    profile.id
+                ),
+            )
+            .repair("return rack to 0 after completing paused manual transfers"));
+        }
+        Ok(())
+    };
 
     let both_beds_live = |h: &BTreeMap<(Bed, i32), HookState>| -> bool {
         let has_front = h
@@ -376,6 +394,7 @@ pub fn verify_knitout_program(
     for (step, op) in program.ops.iter().enumerate() {
         match op {
             KnitoutOp::In { carriers: cs } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "in", step)?;
                 ayab_transfer_acknowledged = false;
                 check_unique_carriers(cs, "in", step)?;
                 for c in cs {
@@ -399,6 +418,7 @@ pub fn verify_knitout_program(
                 }
             }
             KnitoutOp::Out { carriers: cs } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "out", step)?;
                 ayab_transfer_acknowledged = false;
                 check_unique_carriers(cs, "out", step)?;
                 for c in cs {
@@ -542,7 +562,6 @@ pub fn verify_knitout_program(
                 }
             }
             KnitoutOp::Rack { quarter_pitches } => {
-                ayab_transfer_acknowledged = false;
                 if ctx.wearer_age_class == WearerAgeClass::CalibrationSwatchOnly
                     && !CalibrationSwatchCaps::ALLOW_RACK
                     && *quarter_pitches != 0
@@ -555,10 +574,7 @@ pub fn verify_knitout_program(
                         "remove non-zero `rack` operations from uncalibrated swatch programs",
                     ));
                 }
-                if profile.backend_kind == MachineBackendKind::BrotherAyab
-                    && !profile.automated_carriage_control
-                    && *quarter_pitches != 0
-                {
+                if manual_brother_ayab && *quarter_pitches != 0 && !ayab_transfer_acknowledged {
                     return Err(Refusal::new(
                         RefusalCode::MachineStateInfeasible,
                         format!(
@@ -567,6 +583,19 @@ pub fn verify_knitout_program(
                         ),
                     )
                     .repair("remove motorized `rack` ops and record manual KR-850 racking handle changes as operator pauses"));
+                }
+                if manual_brother_ayab && !profile.has_back_bed && *quarter_pitches != 0 {
+                    return Err(Refusal::new(
+                        RefusalCode::MachineStateInfeasible,
+                        format!(
+                            "op #{step}: `rack` ({quarter_pitches} quarter-pitches) requires a second bed unavailable on '{}'",
+                            profile.id
+                        ),
+                    )
+                    .repair("remove racking ops on single-bed machine profiles"));
+                }
+                if !manual_brother_ayab {
+                    ayab_transfer_acknowledged = false;
                 }
                 if (profile.requires_whole_pitch_racking
                     || profile.backend_kind == MachineBackendKind::KniterateKc)
@@ -622,6 +651,7 @@ pub fn verify_knitout_program(
                 needle,
                 carriers: cs,
             } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "knit", step)?;
                 ayab_transfer_acknowledged = false;
                 check_bed_and_bounds(*needle, false, step)?;
                 check_unique_carriers(cs, "knit", step)?;
@@ -677,6 +707,7 @@ pub fn verify_knitout_program(
                 needle,
                 carriers: cs,
             } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "tuck", step)?;
                 ayab_transfer_acknowledged = false;
                 check_bed_and_bounds(*needle, false, step)?;
                 check_unique_carriers(cs, "tuck", step)?;
@@ -902,6 +933,7 @@ pub fn verify_knitout_program(
                 carriers: cs,
                 ..
             } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "miss", step)?;
                 ayab_transfer_acknowledged = false;
                 check_bed_and_bounds(*needle, false, step)?;
                 check_unique_carriers(cs, "miss", step)?;
@@ -928,10 +960,12 @@ pub fn verify_knitout_program(
                 }
             }
             KnitoutOp::Amiss { needle } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "amiss", step)?;
                 ayab_transfer_acknowledged = false;
                 check_bed_and_bounds(*needle, false, step)?;
             }
             KnitoutOp::Drop { needle } => {
+                require_ayab_rack_zero(rack_quarter_pitches, "drop", step)?;
                 check_bed_and_bounds(*needle, true, step)?;
                 if let Some(h) = hooks.get_mut(&(needle.bed, needle.index)) {
                     h.loops = 0;
@@ -1039,6 +1073,17 @@ pub fn verify_knitout_program(
             }
             KnitoutOp::Comment { .. } => {}
         }
+    }
+
+    if manual_brother_ayab && rack_quarter_pitches != 0 {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "manual-carriage Brother AYAB '{}' ended with non-zero rack ({rack_quarter_pitches} quarter-pitches)",
+                profile.id
+            ),
+        )
+        .repair("return rack to 0 after completing paused manual transfers"));
     }
 
     // Check active carriers cleanly parked at end
@@ -2269,5 +2314,121 @@ mod tests {
         .unwrap_err();
         assert_eq!(multi_loop_err.code, RefusalCode::MaterialProcessHazard);
         assert!(multi_loop_err.message.contains("roller imbalance"));
+    }
+
+    #[test]
+    fn manual_brother_ayab_paused_rack_must_return_to_zero_and_requires_pause() {
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let kh270 = MachineProfile::brother_kh270_ayab();
+        let ctx_930 = test_context(&kh930, WearerAgeClass::Adult);
+        let ctx_270 = test_context(&kh270, WearerAgeClass::Adult);
+        let carrier = vec![CarrierId("A".to_string())];
+        let base_prog = |profile: &MachineProfile, ops: Vec<KnitoutOp>| {
+            let mut prog = minimal_program(profile, ops);
+            prog.header.carriers = carrier.clone();
+            prog
+        };
+        let knit_a = |dir: CourseDir, idx: i32| KnitoutOp::Knit {
+            dir,
+            needle: Needle::new(Bed::Front, idx),
+            carriers: carrier.clone(),
+        };
+
+        // 1. Unflagged Rack(4) without preceding Pause still refuses on KH-930.
+        let unpaused = base_prog(
+            &kh930,
+            vec![
+                KnitoutOp::In {
+                    carriers: carrier.clone(),
+                },
+                knit_a(CourseDir::Plus, 10),
+                KnitoutOp::Rack { quarter_pitches: 4 },
+                KnitoutOp::Rack { quarter_pitches: 0 },
+                KnitoutOp::Out {
+                    carriers: carrier.clone(),
+                },
+            ],
+        );
+        let err = verify_knitout_program(&unpaused, &kh930, &ctx_930).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("motorized `rack`"), "{}", err.message);
+
+        // 2. Paused hand-transfer Rack(4) that forgets Rack(0) before Knit refuses.
+        let forgot_reset_before_knit = base_prog(
+            &kh930,
+            vec![
+                KnitoutOp::In {
+                    carriers: carrier.clone(),
+                },
+                knit_a(CourseDir::Plus, 10),
+                knit_a(CourseDir::Plus, 11),
+                KnitoutOp::Pause {
+                    note: Some("hand-transfer f10 -> f11".to_string()),
+                },
+                KnitoutOp::Xfer {
+                    from: Needle::new(Bed::Front, 10),
+                    to: Needle::new(Bed::Back, 10),
+                },
+                KnitoutOp::Rack { quarter_pitches: 4 },
+                KnitoutOp::Xfer {
+                    from: Needle::new(Bed::Back, 10),
+                    to: Needle::new(Bed::Front, 11),
+                },
+                knit_a(CourseDir::Minus, 11),
+                KnitoutOp::Out {
+                    carriers: carrier.clone(),
+                },
+            ],
+        );
+        let err = verify_knitout_program(&forgot_reset_before_knit, &kh930, &ctx_930).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("non-zero rack"), "{}", err.message);
+
+        // 3. Paused hand-transfer Rack(4) that leaves non-zero rack at EOF refuses.
+        let forgot_reset_eof = base_prog(
+            &kh930,
+            vec![
+                KnitoutOp::In {
+                    carriers: carrier.clone(),
+                },
+                knit_a(CourseDir::Plus, 10),
+                KnitoutOp::Out {
+                    carriers: carrier.clone(),
+                },
+                KnitoutOp::Pause {
+                    note: Some("hand-transfer".to_string()),
+                },
+                KnitoutOp::Rack { quarter_pitches: 4 },
+            ],
+        );
+        let err = verify_knitout_program(&forgot_reset_eof, &kh930, &ctx_930).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("non-zero rack"), "{}", err.message);
+
+        // 4. Paused Rack(4) on single-bed KH-270 (no back bed) still refuses.
+        let single_bed = base_prog(
+            &kh270,
+            vec![
+                KnitoutOp::In {
+                    carriers: carrier.clone(),
+                },
+                knit_a(CourseDir::Plus, 10),
+                KnitoutOp::Pause {
+                    note: Some("hand-transfer".to_string()),
+                },
+                KnitoutOp::Rack { quarter_pitches: 4 },
+                KnitoutOp::Rack { quarter_pitches: 0 },
+                KnitoutOp::Out {
+                    carriers: carrier.clone(),
+                },
+            ],
+        );
+        let err = verify_knitout_program(&single_bed, &kh270, &ctx_270).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            err.message.contains("requires a second bed"),
+            "{}",
+            err.message
+        );
     }
 }

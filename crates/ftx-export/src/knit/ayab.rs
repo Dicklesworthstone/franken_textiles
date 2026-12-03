@@ -221,7 +221,8 @@ pub fn export_brother_ayab(
     let mut max_w = i32::MIN;
     let mut max_c = 0u32;
     let mut has_back = false;
-    let mut grid: BTreeMap<(u32, i32), bool> = BTreeMap::new();
+    let mut grid_entries: BTreeMap<(u32, i32), (&str, &str)> = BTreeMap::new();
+    let mut primary_origin: Option<(u32, i32, &str)> = None;
 
     for st in &doc.stitches {
         if st.bed.is_slider() {
@@ -244,6 +245,7 @@ pub fn export_brother_ayab(
             )
             .repair("use single-carrier stitches or export via Knitout v2 for plated multi-feeder knitting"));
         }
+        let mut stitch_carrier = primary_carrier.as_str();
         if let Some(cid) = st.carrier_ids.first() {
             if !declared_carriers.contains(cid.as_str()) {
                 return Err(Refusal::new(
@@ -257,6 +259,7 @@ pub fn export_brother_ayab(
                 )
                 .repair("map stitches to the machine profile's declared A/B yarn feeders"));
             }
+            stitch_carrier = cid.as_str();
             used_carriers.insert(cid.as_str());
             course_carriers
                 .entry(st.course)
@@ -272,6 +275,11 @@ pub fn export_brother_ayab(
                 )
                 .repair("reduce the pattern to 2 carriers or export bed-separated Knitout v2 / hand-knit charts"));
             }
+            if cid.as_str() == primary_carrier.as_str()
+                && primary_origin.is_none_or(|(c, w, _)| (st.course, st.wale) < (c, w))
+            {
+                primary_origin = Some((st.course, st.wale, st.yarn_id.as_str()));
+            }
         }
         min_w = min_w.min(st.wale);
         max_w = max_w.max(st.wale);
@@ -279,13 +287,10 @@ pub fn export_brother_ayab(
         if st.bed == Bed::Back {
             has_back = true;
         }
-        // White (bit 0) maps to Feeder A (`primary_carrier`); black (bit 1) maps to Feeder B
-        // (`secondary_carrier` in 2-color Fair Isle, or secondary carrier reference in stockinette).
-        let bit = st
-            .carrier_ids
-            .first()
-            .is_some_and(|c| c.as_str() != primary_carrier.as_str());
-        if grid.insert((st.course, st.wale), bit).is_some() {
+        if grid_entries
+            .insert((st.course, st.wale), (stitch_carrier, st.yarn_id.as_str()))
+            .is_some()
+        {
             return Err(Refusal::new(
                 RefusalCode::MachineStateInfeasible,
                 format!(
@@ -297,7 +302,29 @@ pub fn export_brother_ayab(
         }
     }
 
-    let is_fair_isle = course_carriers.values().any(|carriers| carriers.len() > 1);
+    let shoulder_start = doc
+        .metadata
+        .get("shoulder_start_course")
+        .and_then(|raw| raw.parse::<u32>().ok());
+    let is_fair_isle = course_carriers.iter().any(|(&course, carriers)| {
+        carriers.len() > 1 && shoulder_start.is_none_or(|sh| course < sh)
+    });
+    let primary_yarn_id = primary_origin.map(|(_, _, yarn)| yarn);
+    // White (bit 0) maps to Feeder A (`primary_carrier`); black (bit 1) maps to Feeder B
+    // (`secondary_carrier` in 2-color Fair Isle, or secondary carrier reference in stockinette).
+    // Plain main-yarn shoulders above a Fair Isle band (where AYAB selection is disengaged)
+    // render white/0 so the 1-bit PNG reflects the motif band cleanly.
+    let grid: BTreeMap<(u32, i32), bool> = grid_entries
+        .into_iter()
+        .map(|((course, wale), (cid, yarn))| {
+            let bit = if is_fair_isle && shoulder_start.is_some_and(|sh| course >= sh) {
+                primary_yarn_id.is_some_and(|py| yarn != py)
+            } else {
+                cid != primary_carrier.as_str()
+            };
+            ((course, wale), bit)
+        })
+        .collect();
     if is_fair_isle {
         let Some(secondary) = secondary_carrier else {
             return Err(Refusal::new(
@@ -381,6 +408,7 @@ pub fn export_brother_ayab(
         bundle,
         min_w,
         width,
+        height,
         is_fair_isle,
         primary_carrier.as_str(),
         secondary_carrier.map(ftx_pattern::knit::CarrierId::as_str),
@@ -459,10 +487,154 @@ fn unsupported_manual(message: impl Into<String>) -> Refusal {
     )
 }
 
-fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Refusal> {
-    let mut passes: Vec<(CourseDir, Vec<&StitchNode>)> = Vec::new();
+#[derive(Debug)]
+struct ManualSplitShoulders {
+    start_course: u32,
+    gap_stitch_ids: BTreeSet<u32>,
+    gap_min_wale: i32,
+    gap_max_wale: i32,
+    left_carrier: String,
+    right_carrier: String,
+}
+
+impl ManualSplitShoulders {
+    fn read(doc: &KnitDoc) -> Result<Option<Self>, Refusal> {
+        let Some(raw_start) = doc.metadata.get("shoulder_start_course") else {
+            return Ok(None);
+        };
+        if doc.metadata.get("held_gap_finishing").map(String::as_str)
+            != Some("manual_before_branches")
+            || doc.metadata.contains_key("upper_branch_carriers")
+        {
+            return Ok(None);
+        }
+        let start_course = raw_start.parse::<u32>().map_err(|_| {
+            unsupported_manual(
+                "AYAB split-shoulder schedule requires a valid shoulder_start_course",
+            )
+        })?;
+        if start_course == 0 {
+            return Err(unsupported_manual(
+                "AYAB split-shoulder schedule requires shoulder_start_course > 0",
+            ));
+        }
+        let left_carrier = doc
+            .metadata
+            .get("left_shoulder_carrier")
+            .cloned()
+            .ok_or_else(|| {
+                unsupported_manual("AYAB split-shoulder schedule requires left_shoulder_carrier")
+            })?;
+        let right_carrier = doc
+            .metadata
+            .get("right_shoulder_carrier")
+            .cloned()
+            .ok_or_else(|| {
+                unsupported_manual("AYAB split-shoulder schedule requires right_shoulder_carrier")
+            })?;
+        if left_carrier == right_carrier {
+            return Err(unsupported_manual(
+                "AYAB split-shoulder schedule requires distinct left and right shoulder carriers",
+            ));
+        }
+        let raw_ids = doc.metadata.get("held_neck_stitch_ids").ok_or_else(|| {
+            unsupported_manual("AYAB split-shoulder schedule requires held_neck_stitch_ids")
+        })?;
+        let mut gap_stitch_ids = BTreeSet::new();
+        for token in raw_ids.split(',') {
+            let id = token.parse::<u32>().map_err(|_| {
+                unsupported_manual("AYAB split-shoulder schedule has invalid held_neck_stitch_ids")
+            })?;
+            if !gap_stitch_ids.insert(id) {
+                return Err(unsupported_manual(
+                    "AYAB split-shoulder schedule has duplicate held_neck_stitch_ids",
+                ));
+            }
+        }
+        if gap_stitch_ids.is_empty() {
+            return Err(unsupported_manual(
+                "AYAB split-shoulder schedule requires at least one held neckline gap stitch",
+            ));
+        }
+        let mut gap_wales = BTreeSet::new();
+        for st in doc
+            .stitches
+            .iter()
+            .filter(|st| gap_stitch_ids.contains(&st.id))
+        {
+            if st.course != start_course - 1 || st.bed != Bed::Front {
+                return Err(unsupported_manual(
+                    "AYAB neckline gap stitches must sit on the front bed immediately before shoulder_start_course",
+                ));
+            }
+            gap_wales.insert(st.wale);
+        }
+        if gap_wales.len() != gap_stitch_ids.len() {
+            return Err(unsupported_manual(
+                "AYAB neckline gap stitches must resolve to unique front-bed wales",
+            ));
+        }
+        let gap_min_wale = *gap_wales.first().expect("nonempty gap wales");
+        let gap_max_wale = *gap_wales.last().expect("nonempty gap wales");
+        if i64::from(gap_max_wale) - i64::from(gap_min_wale) + 1 != gap_wales.len() as i64 {
+            return Err(unsupported_manual(
+                "AYAB neckline gap stitches must form one contiguous center interval",
+            ));
+        }
+        Ok(Some(Self {
+            start_course,
+            gap_stitch_ids,
+            gap_min_wale,
+            gap_max_wale,
+            left_carrier,
+            right_carrier,
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct StockinettePass<'a> {
+    direction: CourseDir,
+    nodes: Vec<&'a StitchNode>,
+    is_split_shoulder: bool,
+    edge_cast_on_wales: Vec<i32>,
+}
+
+fn validate_outer_edge_cast_ons(
+    course: u32,
+    nodes: &[&StitchNode],
+    prev_span: Option<(i32, i32)>,
+) -> Result<Vec<i32>, Refusal> {
+    let mut edge_cast_ons = Vec::new();
+    let has_non_cast_on = nodes.iter().any(|n| n.kind != LoopKind::CastOn);
+    for &node in nodes {
+        if node.kind != LoopKind::CastOn {
+            continue;
+        }
+        if course == 0 {
+            continue;
+        }
+        let Some((prev_lo, prev_hi)) = prev_span else {
+            return Err(unsupported_manual(format!(
+                "course {course} mixes cast-on controls without a preceding working span"
+            )));
+        };
+        if !has_non_cast_on || (node.wale >= prev_lo && node.wale <= prev_hi) {
+            return Err(unsupported_manual(format!(
+                "course {course} mixes feeder, yarn, cam, or cast-on controls within one carriage pass"
+            )));
+        }
+        edge_cast_ons.push(node.wale);
+    }
+    edge_cast_ons.sort_unstable();
+    Ok(edge_cast_ons)
+}
+
+fn source_passes(doc: &KnitDoc) -> Result<Vec<StockinettePass<'_>>, Refusal> {
+    let split = ManualSplitShoulders::read(doc)?;
+    let mut raw_passes: Vec<(CourseDir, Vec<&StitchNode>, bool)> = Vec::new();
     if doc.passes.is_empty() {
-        if doc.metadata.contains_key("shoulder_start_course") {
+        if doc.metadata.contains_key("shoulder_start_course") && split.is_none() {
             return Err(unsupported_manual(
                 "held-shoulder scheduling requires explicit source passes for AYAB",
             ));
@@ -472,19 +644,64 @@ fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Re
             courses.entry(node.course).or_default().push(node);
         }
         let mut direction = CourseDir::Plus;
-        for (_, mut nodes) in courses {
+        let mut last_pass_dir: Option<CourseDir> = None;
+        let mut branch_next_dir: BTreeMap<&str, CourseDir> = BTreeMap::new();
+        for (course, mut nodes) in courses {
+            if let Some(ref sp) = split
+                && course >= sp.start_course
+            {
+                let mut sections: Vec<(CourseDir, Vec<&StitchNode>)> = Vec::new();
+                for (carrier, initial) in [
+                    (sp.left_carrier.as_str(), CourseDir::Plus),
+                    (sp.right_carrier.as_str(), CourseDir::Minus),
+                ] {
+                    let dir = *branch_next_dir.get(carrier).unwrap_or(&initial);
+                    let mut section: Vec<&StitchNode> = nodes
+                        .iter()
+                        .copied()
+                        .filter(|n| n.carrier_ids.first().is_some_and(|c| c.as_str() == carrier))
+                        .collect();
+                    if section.is_empty() {
+                        return Err(unsupported_manual(format!(
+                            "course {course} omits a declared split-shoulder branch for carrier '{carrier}'"
+                        )));
+                    }
+                    section.sort_by_key(|n| n.wale);
+                    if dir == CourseDir::Minus {
+                        section.reverse();
+                    }
+                    branch_next_dir.insert(carrier, dir.reversed());
+                    sections.push((dir, section));
+                }
+                while !sections.is_empty() {
+                    let pick = sections
+                        .iter()
+                        .position(|(dir, _)| last_pass_dir != Some(*dir))
+                        .unwrap_or(0);
+                    let (dir, section) = sections.remove(pick);
+                    raw_passes.push((dir, section, true));
+                    last_pass_dir = Some(dir);
+                }
+                continue;
+            }
             nodes.sort_by_key(|node| node.wale);
             if direction == CourseDir::Minus {
                 nodes.reverse();
             }
-            passes.push((direction, nodes));
+            raw_passes.push((direction, nodes, false));
+            last_pass_dir = Some(direction);
             direction = direction.reversed();
         }
     } else {
         let nodes: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
         for pass in &doc.passes {
             let ordered: Vec<_> = pass.stitch_ids.iter().map(|id| nodes[id]).collect();
-            if let Some((direction, previous)) = passes.last_mut()
+            let is_split = split
+                .as_ref()
+                .is_some_and(|sp| ordered[0].course >= sp.start_course);
+            if is_split {
+                raw_passes.push((pass.direction, ordered, true));
+            } else if let Some((direction, previous, false)) = raw_passes.last_mut()
                 && previous[0].course == ordered[0].course
             {
                 if *direction != pass.direction {
@@ -494,19 +711,62 @@ fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Re
                 }
                 previous.extend(ordered);
             } else {
-                passes.push((pass.direction, ordered));
+                raw_passes.push((pass.direction, ordered, false));
             }
         }
     }
-    for (index, (direction, nodes)) in passes.iter().enumerate() {
+
+    let mut passes = Vec::with_capacity(raw_passes.len());
+    let mut expected_course = 0u32;
+    let mut prev_body_span: Option<(i32, i32)> = None;
+    let mut prev_branch_span: BTreeMap<String, (i32, i32)> = BTreeMap::new();
+    let mut split_course_seen: Option<(u32, usize)> = None;
+    for (direction, nodes, is_split_shoulder) in raw_passes {
         let first = nodes[0];
-        if u64::from(first.course) != index as u64 {
-            return Err(unsupported_manual(
-                "AYAB source courses must start at zero and be consecutive; missing rows cannot be filled with invented knitting",
-            ));
+        if is_split_shoulder {
+            match split_course_seen {
+                Some((c, count)) if c == first.course => {
+                    if count >= 2 {
+                        return Err(unsupported_manual(format!(
+                            "course {} has more than two split-shoulder passes",
+                            first.course
+                        )));
+                    }
+                    split_course_seen = Some((c, count + 1));
+                }
+                Some((_, count)) => {
+                    if count != 2 {
+                        return Err(unsupported_manual(
+                            "AYAB split-shoulder course requires both left and right shoulder passes",
+                        ));
+                    }
+                    expected_course += 1;
+                    if first.course != expected_course {
+                        return Err(unsupported_manual(
+                            "AYAB source courses must start at zero and be consecutive; missing rows cannot be filled with invented knitting",
+                        ));
+                    }
+                    split_course_seen = Some((first.course, 1));
+                }
+                None => {
+                    if first.course != expected_course {
+                        return Err(unsupported_manual(
+                            "AYAB source courses must start at zero and be consecutive; missing rows cannot be filled with invented knitting",
+                        ));
+                    }
+                    split_course_seen = Some((first.course, 1));
+                }
+            }
+        } else {
+            if split_course_seen.is_some() || first.course != expected_course {
+                return Err(unsupported_manual(
+                    "AYAB source courses must start at zero and be consecutive; missing rows cannot be filled with invented knitting",
+                ));
+            }
+            expected_course += 1;
         }
-        let cast_on = first.kind == LoopKind::CastOn;
-        for node in nodes {
+        let all_cast_on = first.course == 0;
+        for &node in &nodes {
             if node.bed != Bed::Front
                 || !matches!(
                     node.kind,
@@ -521,7 +781,7 @@ fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Re
             if node.carrier_ids != first.carrier_ids
                 || node.yarn_id != first.yarn_id
                 || node.cam_stitch_setting != first.cam_stitch_setting
-                || (node.kind == LoopKind::CastOn) != cast_on
+                || (all_cast_on && node.kind != LoopKind::CastOn)
             {
                 return Err(unsupported_manual(format!(
                     "course {} mixes feeder, yarn, cam, or cast-on controls within one carriage pass",
@@ -531,7 +791,7 @@ fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Re
         }
         for pair in nodes.windows(2) {
             let delta = i64::from(pair[1].wale) - i64::from(pair[0].wale);
-            let expected = if *direction == CourseDir::Plus { 1 } else { -1 };
+            let expected = if direction == CourseDir::Plus { 1 } else { -1 };
             if delta != expected {
                 return Err(unsupported_manual(format!(
                     "course {} requires an unrepresented interior hold or carrier movement",
@@ -539,6 +799,42 @@ fn source_passes(doc: &KnitDoc) -> Result<Vec<(CourseDir, Vec<&StitchNode>)>, Re
                 )));
             }
         }
+        let lo = nodes[0].wale.min(nodes[nodes.len() - 1].wale);
+        let hi = nodes[0].wale.max(nodes[nodes.len() - 1].wale);
+        let prev_span = if is_split_shoulder {
+            let cid = first.carrier_ids[0].as_str();
+            if let Some(ref sp) = split {
+                let on_left = cid == sp.left_carrier && hi < sp.gap_min_wale;
+                let on_right = cid == sp.right_carrier && lo > sp.gap_max_wale;
+                if !on_left && !on_right {
+                    return Err(unsupported_manual(format!(
+                        "course {} split-shoulder pass for carrier '{cid}' violates the declared neckline gap",
+                        first.course
+                    )));
+                }
+            }
+            let prev = prev_branch_span.get(cid).copied().or(prev_body_span);
+            prev_branch_span.insert(cid.to_string(), (lo, hi));
+            prev
+        } else {
+            let prev = prev_body_span;
+            prev_body_span = Some((lo, hi));
+            prev
+        };
+        let edge_cast_on_wales = validate_outer_edge_cast_ons(first.course, &nodes, prev_span)?;
+        passes.push(StockinettePass {
+            direction,
+            nodes,
+            is_split_shoulder,
+            edge_cast_on_wales,
+        });
+    }
+    if let Some((_, count)) = split_course_seen
+        && count != 2
+    {
+        return Err(unsupported_manual(
+            "AYAB split-shoulder course requires both left and right shoulder passes",
+        ));
     }
     Ok(passes)
 }
@@ -555,12 +851,13 @@ fn brother_needle(index: u32, count: u32) -> String {
 fn add_stop(
     stops: &mut Vec<AyabOperatorStep>,
     completed: u32,
+    row_number: u32,
     source_op_index: Option<usize>,
     action: &str,
     detail: String,
 ) {
     stops.push(AyabOperatorStep {
-        row_number: completed + 1,
+        row_number,
         action: action.to_string(),
         detail,
         after_pass_index: completed,
@@ -585,8 +882,11 @@ struct SourceCourse<'a> {
     primary_yarn: Option<String>,
     secondary_yarn: Option<String>,
     single_carrier: Option<String>,
+    single_yarn: Option<String>,
     cam_setting_tenths: i32,
     manual_cast_on: bool,
+    is_split_shoulder: bool,
+    edge_cast_on_wales: Vec<i32>,
 }
 
 fn check_cam_tenths(node: &StitchNode, profile: &MachineProfile) -> Result<i32, Refusal> {
@@ -620,6 +920,7 @@ fn source_fair_isle_courses<'a>(
             "AYAB 2-color Fair Isle does not support short-row turns without a verified holding-cam schedule",
         ));
     }
+    let split = ManualSplitShoulders::read(doc)?;
     let nodes_by_id: BTreeMap<_, _> = doc.stitches.iter().map(|node| (node.id, node)).collect();
     let mut grouped: Vec<(u32, Vec<SourceSubPass<'a>>)> = Vec::new();
     for pass in &doc.passes {
@@ -648,7 +949,7 @@ fn source_fair_isle_courses<'a>(
             .ok_or_else(|| {
                 unsupported_manual(format!("stitch {} has no yarn carrier", first.id))
             })?;
-        let cast_on = first.kind == LoopKind::CastOn;
+        let course_zero_cast_on = first.course == 0;
         for &node in &ordered {
             if node.course != first.course {
                 return Err(unsupported_manual(format!(
@@ -670,7 +971,7 @@ fn source_fair_isle_courses<'a>(
             if node.carrier_ids != first.carrier_ids
                 || node.yarn_id != first.yarn_id
                 || node.cam_stitch_setting != first.cam_stitch_setting
-                || (node.kind == LoopKind::CastOn) != cast_on
+                || (course_zero_cast_on && node.kind != LoopKind::CastOn)
             {
                 return Err(unsupported_manual(format!(
                     "course {} mixes feeder, yarn, cam, or cast-on controls within one carrier sub-pass",
@@ -709,11 +1010,83 @@ fn source_fair_isle_courses<'a>(
 
     let mut result = Vec::with_capacity(grouped.len());
     let mut next_physical_dir = CourseDir::Plus;
+    let mut prev_body_span: Option<(i32, i32)> = None;
+    let mut prev_branch_span: BTreeMap<String, (i32, i32)> = BTreeMap::new();
     for (index, (course, sub_passes)) in grouped.into_iter().enumerate() {
         if u64::from(course) != index as u64 {
             return Err(unsupported_manual(
                 "AYAB source courses must start at zero and be consecutive; missing rows cannot be filled with invented knitting",
             ));
+        }
+        if let Some(ref sp) = split
+            && course >= sp.start_course
+        {
+            if sub_passes.len() != 2 {
+                return Err(unsupported_manual(format!(
+                    "course {course} split-shoulder section requires two separate shoulder passes (got {})",
+                    sub_passes.len()
+                )));
+            }
+            let mut seen_carriers = BTreeSet::new();
+            for sub in sub_passes {
+                let head = sub.nodes[0];
+                let cam_tenths = check_cam_tenths(head, profile)?;
+                let cid = head.carrier_ids[0].as_str();
+                if !seen_carriers.insert(cid) {
+                    return Err(unsupported_manual(format!(
+                        "course {course} splits carrier '{cid}' across duplicate shoulder passes"
+                    )));
+                }
+                if cid != primary_carrier && cid != secondary_carrier {
+                    return Err(unsupported_manual(format!(
+                        "course {course} uses carrier '{cid}' outside Feeder A ('{primary_carrier}') and Feeder B ('{secondary_carrier}')"
+                    )));
+                }
+                for pair in sub.nodes.windows(2) {
+                    let delta = i64::from(pair[1].wale) - i64::from(pair[0].wale);
+                    let expected = if sub.direction == CourseDir::Plus {
+                        1
+                    } else {
+                        -1
+                    };
+                    if delta != expected {
+                        return Err(unsupported_manual(format!(
+                            "course {course} split-shoulder pass for carrier '{cid}' must cover one contiguous needle stretch"
+                        )));
+                    }
+                }
+                let start_wale = sub.nodes[0].wale.min(sub.nodes[sub.nodes.len() - 1].wale);
+                let stop_wale = sub.nodes[0].wale.max(sub.nodes[sub.nodes.len() - 1].wale);
+                let on_left = cid == sp.left_carrier && stop_wale < sp.gap_min_wale;
+                let on_right = cid == sp.right_carrier && start_wale > sp.gap_max_wale;
+                if !on_left && !on_right {
+                    return Err(unsupported_manual(format!(
+                        "course {course} split-shoulder pass for carrier '{cid}' violates the declared neckline gap"
+                    )));
+                }
+                let prev = prev_branch_span.get(cid).copied().or(prev_body_span);
+                let edge_cast_on_wales = validate_outer_edge_cast_ons(course, &sub.nodes, prev)?;
+                prev_branch_span.insert(cid.to_string(), (start_wale, stop_wale));
+                let physical_direction = sub.direction;
+                let yarn = head.yarn_id.clone();
+                result.push(SourceCourse {
+                    course,
+                    physical_direction,
+                    sub_passes: vec![sub],
+                    start_wale,
+                    stop_wale,
+                    uses_secondary: false,
+                    primary_yarn: (cid == primary_carrier).then(|| yarn.clone()),
+                    secondary_yarn: (cid == secondary_carrier).then(|| yarn.clone()),
+                    single_carrier: Some(cid.to_string()),
+                    single_yarn: Some(yarn),
+                    cam_setting_tenths: cam_tenths,
+                    manual_cast_on: false,
+                    is_split_shoulder: true,
+                    edge_cast_on_wales,
+                });
+            }
+            continue;
         }
         if sub_passes.len() > 2 {
             return Err(unsupported_manual(format!(
@@ -723,7 +1096,12 @@ fn source_fair_isle_courses<'a>(
         }
         let first_node = sub_passes[0].nodes[0];
         let cam_tenths = check_cam_tenths(first_node, profile)?;
-        let manual_cast_on = first_node.kind == LoopKind::CastOn;
+        let manual_cast_on = course == 0;
+        if manual_cast_on && first_node.kind != LoopKind::CastOn {
+            return Err(unsupported_manual(
+                "course 0 must establish loops with manual cast-on stitches",
+            ));
+        }
         if sub_passes.len() == 2 && manual_cast_on {
             return Err(unsupported_manual(
                 "AYAB manual cast-on must use a single primary carrier in Feeder A before starting 2-color Fair Isle",
@@ -733,13 +1111,13 @@ fn source_fair_isle_courses<'a>(
         let mut primary_yarn = None;
         let mut secondary_yarn = None;
         let mut single_carrier = None;
+        let mut single_yarn = None;
         let mut wales = BTreeSet::new();
         let mut stitch_count = 0usize;
+        let mut edge_cast_on_wales = Vec::new();
         for sub in &sub_passes {
             let head = sub.nodes[0];
-            if head.cam_stitch_setting != first_node.cam_stitch_setting
-                || (head.kind == LoopKind::CastOn) != manual_cast_on
-            {
+            if head.cam_stitch_setting != first_node.cam_stitch_setting {
                 return Err(unsupported_manual(format!(
                     "course {course} mixes stitch-dial settings or cast-on states across Fair Isle carriers"
                 )));
@@ -759,8 +1137,14 @@ fn source_fair_isle_courses<'a>(
                     "course {course} uses carrier '{cid}' outside Fair Isle Feeder A ('{primary_carrier}') and Feeder B ('{secondary_carrier}')"
                 )));
             }
+            if cid != primary_carrier && sub.nodes.iter().any(|n| n.kind == LoopKind::CastOn) {
+                return Err(unsupported_manual(
+                    "AYAB manual cast-on must establish loops with Feeder A before engaging Fair Isle Feeder B",
+                ));
+            }
             if sub_passes.len() == 1 {
                 single_carrier = Some(cid.to_string());
+                single_yarn = Some(head.yarn_id.clone());
                 for pair in sub.nodes.windows(2) {
                     let delta = i64::from(pair[1].wale) - i64::from(pair[0].wale);
                     let expected = if sub.direction == CourseDir::Plus {
@@ -798,8 +1182,22 @@ fn source_fair_isle_courses<'a>(
                         node.wale
                     )));
                 }
+                if !manual_cast_on && node.kind == LoopKind::CastOn {
+                    let Some((prev_lo, prev_hi)) = prev_body_span else {
+                        return Err(unsupported_manual(format!(
+                            "course {course} mixes cast-on controls without a preceding working span"
+                        )));
+                    };
+                    if node.wale >= prev_lo && node.wale <= prev_hi {
+                        return Err(unsupported_manual(format!(
+                            "course {course} mixes feeder, yarn, cam, or cast-on controls within one carrier sub-pass"
+                        )));
+                    }
+                    edge_cast_on_wales.push(node.wale);
+                }
             }
         }
+        edge_cast_on_wales.sort_unstable();
         let (&start_wale, &stop_wale) = (
             wales.first().expect("non-empty course"),
             wales.last().expect("non-empty course"),
@@ -814,6 +1212,12 @@ fn source_fair_isle_courses<'a>(
                 "AYAB manual cast-on must establish loops with Feeder A before engaging Fair Isle Feeder B",
             ));
         }
+        if !manual_cast_on && edge_cast_on_wales.len() == stitch_count {
+            return Err(unsupported_manual(format!(
+                "course {course} cannot cast on every stitch after course 0"
+            )));
+        }
+        prev_body_span = Some((start_wale, stop_wale));
         let physical_direction = if index == 0 {
             sub_passes[0].direction
         } else {
@@ -830,8 +1234,11 @@ fn source_fair_isle_courses<'a>(
             primary_yarn,
             secondary_yarn,
             single_carrier,
+            single_yarn,
             cam_setting_tenths: cam_tenths,
             manual_cast_on,
+            is_split_shoulder: false,
+            edge_cast_on_wales,
         });
     }
     Ok(result)
@@ -880,10 +1287,12 @@ fn manual_schedule(
     bundle: &CompiledKnitBundle,
     min_wale: i32,
     width: u32,
+    height: u32,
     is_fair_isle: bool,
     primary_carrier: &str,
     secondary_carrier: Option<&str>,
 ) -> Result<(Vec<AyabPass>, Vec<AyabOperatorStep>), Refusal> {
+    let split = ManualSplitShoulders::read(doc)?;
     let mut turns = BTreeMap::new();
     let courses: Vec<SourceCourse<'_>> = if is_fair_isle {
         let secondary = secondary_carrier.ok_or_else(|| {
@@ -898,22 +1307,25 @@ fn manual_schedule(
                     "AYAB short-row turns require one explicit endpoint per source course",
                 ));
             }
-            let Some((direction, nodes)) = source.get(turn.course as usize) else {
+            let Some(pass) = source.get(turn.course as usize) else {
                 return Err(unsupported_manual(
                     "AYAB short-row turn names a missing source course",
                 ));
             };
+            let direction = &pass.direction;
+            let nodes = &pass.nodes;
             let last = nodes[nodes.len() - 1];
             let next = source
                 .iter()
                 .skip(turn.course as usize + 1)
-                .find(|(_, nodes)| nodes[0].carrier_ids == last.carrier_ids);
-            let Some((next_direction, next_nodes)) = next else {
+                .find(|p| p.nodes[0].carrier_ids == last.carrier_ids);
+            let Some(next_pass) = next else {
                 return Err(unsupported_manual(
                     "AYAB short-row yarn never returns from its turn",
                 ));
             };
-            let first = next_nodes[0];
+            let next_direction = &next_pass.direction;
+            let first = next_pass.nodes[0];
             let inside = if *next_direction == CourseDir::Plus {
                 first.wale > last.wale
             } else {
@@ -931,24 +1343,32 @@ fn manual_schedule(
             }
         }
         let mut built = Vec::with_capacity(source.len());
-        for (direction, nodes) in source {
-            let first = nodes[0];
-            let last = nodes[nodes.len() - 1];
+        for sp in source {
+            let first = sp.nodes[0];
+            let last = sp.nodes[sp.nodes.len() - 1];
             let cam_setting_tenths = check_cam_tenths(first, profile)?;
             let start_wale = first.wale.min(last.wale);
             let stop_wale = first.wale.max(last.wale);
+            let cid = first.carrier_ids[0].as_str().to_string();
+            let yarn = first.yarn_id.clone();
             built.push(SourceCourse {
                 course: first.course,
-                physical_direction: direction,
-                sub_passes: vec![SourceSubPass { direction, nodes }],
+                physical_direction: sp.direction,
+                sub_passes: vec![SourceSubPass {
+                    direction: sp.direction,
+                    nodes: sp.nodes,
+                }],
                 start_wale,
                 stop_wale,
                 uses_secondary: false,
-                primary_yarn: Some(first.yarn_id.clone()),
-                secondary_yarn: None,
-                single_carrier: Some(first.carrier_ids[0].as_str().to_string()),
+                primary_yarn: (cid == primary_carrier).then(|| yarn.clone()),
+                secondary_yarn: (secondary_carrier == Some(cid.as_str())).then(|| yarn.clone()),
+                single_carrier: Some(cid),
+                single_yarn: Some(yarn),
                 cam_setting_tenths,
-                manual_cast_on: first.kind == LoopKind::CastOn,
+                manual_cast_on: first.course == 0,
+                is_split_shoulder: sp.is_split_shoulder,
+                edge_cast_on_wales: sp.edge_cast_on_wales,
             });
         }
         built
@@ -981,14 +1401,26 @@ fn manual_schedule(
             (first_fi_course, last_fi_course),
             (Some(first_fi), Some(last_fi)) if index >= first_fi && index <= last_fi
         );
-        let (carrier_id, feeder, yarn_id, carriage_mode) = if !is_fair_isle {
+        let (carrier_id, feeder, yarn_id, carriage_mode) = if course.is_split_shoulder {
+            let cid = course
+                .single_carrier
+                .clone()
+                .unwrap_or_else(|| primary_carrier.to_string());
+            let feeder = if cid == primary_carrier { "A" } else { "B" };
+            let yarn = course.single_yarn.clone().unwrap_or_default();
+            (cid, feeder.to_string(), yarn, Some("NL+H".to_string()))
+        } else if !is_fair_isle {
             (
                 course
                     .single_carrier
                     .clone()
                     .unwrap_or_else(|| primary_carrier.to_string()),
                 "A".to_string(),
-                course.primary_yarn.clone().unwrap_or_default(),
+                course
+                    .single_yarn
+                    .clone()
+                    .or_else(|| course.primary_yarn.clone())
+                    .unwrap_or_default(),
                 None,
             )
         } else {
@@ -1050,6 +1482,14 @@ fn manual_schedule(
         }
     }
 
+    let pass_rows: Vec<u32> = passes.iter().map(|p| p.row_number).collect();
+    let row_for = |completed: u32| -> u32 {
+        pass_rows
+            .get(completed as usize)
+            .copied()
+            .unwrap_or(height + 1)
+    };
+
     let mut stops = Vec::new();
     let start = (profile.needle_count - width) / 2;
     let stop = start + width - 1;
@@ -1067,12 +1507,16 @@ fn manual_schedule(
             brother_needle(stop, profile.needle_count)
         )
     };
-    add_stop(&mut stops, 0, None, "setup", setup_detail);
+    add_stop(&mut stops, 0, row_for(0), None, "setup", setup_detail);
 
     let mut cursor = 0usize;
     let mut completed = 0u32;
     let mut cam = None;
     let mut live: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut back_transfer_buf: BTreeMap<u32, (u32, Vec<u32>)> = BTreeMap::new();
+    let mut current_rack = 0i32;
+    let mut transfer_paused = false;
+    let mut shoulder_hold_announced = false;
     let mut final_instruction = false;
     let bind_off_ids: BTreeSet<_> = doc
         .stitches
@@ -1080,6 +1524,16 @@ fn manual_schedule(
         .filter(|node| node.kind == LoopKind::BindOff)
         .map(|node| node.id)
         .collect();
+    let manual_gap_ids: BTreeSet<u32> = split
+        .as_ref()
+        .map(|sp| sp.gap_stitch_ids.clone())
+        .unwrap_or_default();
+    let gap_needle_bounds = split.as_ref().map(|sp| {
+        (
+            needle_from_wale(sp.gap_min_wale),
+            needle_from_wale(sp.gap_max_wale),
+        )
+    });
     let mut pause_before_drop = false;
     let mut course_fair_isle_insert_idx: Option<usize> = None;
     for (op_index, op) in bundle.program.ops.iter().enumerate() {
@@ -1097,6 +1551,12 @@ fn manual_schedule(
                 needle: at,
                 carriers,
             } => {
+                if !back_transfer_buf.is_empty() || current_rack != 0 {
+                    return Err(unsupported_manual(
+                        "AYAB manual transfer did not return every loop to the main bed at rack 0 before knitting",
+                    ));
+                }
+                transfer_paused = false;
                 let Some(&(pass_index, sub_dir, _last_in_sub, last_in_course, node)) =
                     expected.get(cursor)
                 else {
@@ -1149,9 +1609,37 @@ fn manual_schedule(
                         .filter(|at| *at < pass.start_needle || *at > pass.stop_needle)
                         .collect();
                     if !pass.held_needles.is_empty() {
-                        return Err(unsupported_manual(
-                            "AYAB held-needle passes require a verified model-specific holding-cam schedule; normal stockinette controls cannot stand in for it",
-                        ));
+                        if !courses[pass_index].is_split_shoulder {
+                            return Err(unsupported_manual(
+                                "AYAB held-needle passes require a verified model-specific holding-cam schedule; normal stockinette controls cannot stand in for it",
+                            ));
+                        }
+                        let Some((gap_lo, gap_hi)) = gap_needle_bounds else {
+                            return Err(unsupported_manual(
+                                "AYAB split-shoulder held needles require a declared neckline gap",
+                            ));
+                        };
+                        let active_left = pass.stop_needle < gap_lo;
+                        let active_right = pass.start_needle > gap_hi;
+                        let held_ok = (active_left
+                            && pass.held_needles.iter().all(|&n| n > gap_hi))
+                            || (active_right && pass.held_needles.iter().all(|&n| n < gap_lo));
+                        if !held_ok {
+                            return Err(unsupported_manual(
+                                "AYAB split-shoulder held needles must sit exclusively on the opposite shoulder across the cleared neckline gap",
+                            ));
+                        }
+                        if !shoulder_hold_announced {
+                            add_stop(
+                                &mut stops,
+                                completed,
+                                row_for(completed),
+                                None,
+                                "engage_shoulder_hold",
+                                "Set the main-carriage holding levers to H (hold) and push the inactive shoulder needles into E-position (holding position) for each separate NL+H shoulder pass, or place one shoulder on waste yarn while knitting the other to its top in plain NL stockinette.".to_string(),
+                            );
+                            shoulder_hold_announced = true;
+                        }
                     }
                     course_fair_isle_insert_idx = None;
                     if let Some(first_fi) = first_fi_course {
@@ -1161,6 +1649,7 @@ fn manual_schedule(
                             add_stop(
                                 &mut stops,
                                 completed,
+                                row_for(completed),
                                 None,
                                 "preselect_kc_i",
                                 format!(
@@ -1175,6 +1664,7 @@ fn manual_schedule(
                                 add_stop(
                                     &mut stops,
                                     completed,
+                                    row_for(completed),
                                     None,
                                     "preselect_kc_i",
                                     format!(
@@ -1187,6 +1677,7 @@ fn manual_schedule(
                             add_stop(
                                 &mut stops,
                                 completed,
+                                row_for(completed),
                                 None,
                                 "engage_fair_isle_kc_mc",
                                 format!(
@@ -1195,6 +1686,28 @@ fn manual_schedule(
                                 ),
                             );
                         }
+                    }
+                    if !courses[pass_index].edge_cast_on_wales.is_empty() {
+                        let edge_needles: Vec<String> = courses[pass_index]
+                            .edge_cast_on_wales
+                            .iter()
+                            .map(|&w| {
+                                let n = needle_from_wale(w);
+                                format!("f{n} ({})", brother_needle(n, profile.needle_count))
+                            })
+                            .collect();
+                        add_stop(
+                            &mut stops,
+                            completed,
+                            row_for(completed),
+                            None,
+                            "manual_edge_cast_on",
+                            format!(
+                                "Bring empty widening edge needle(s) {} into B-position and manually e-wrap with Feeder A before knitting pass {}.",
+                                edge_needles.join(", "),
+                                pass.pass_index
+                            ),
+                        );
                     }
                     let action = if pass.manual_cast_on {
                         "manual_cast_on"
@@ -1205,6 +1718,18 @@ fn manual_schedule(
                     {
                         format!(
                             "Knit Fair Isle pass on f{}..f{} in {} direction with carriage on KC-I + MC using carrier {} / feeder {} / yarn {}, dial {:.1} (white/0 pixels = Feeder A, black/1 pixels = Feeder B). Hold occupied needles {:?}.",
+                            pass.start_needle,
+                            pass.stop_needle,
+                            pass.direction.knitout_symbol(),
+                            pass.carrier_id,
+                            pass.feeder,
+                            pass.yarn_id,
+                            f64::from(pass.cam_setting_tenths) / 10.0,
+                            pass.held_needles
+                        )
+                    } else if pass.carriage_mode.as_deref() == Some("NL+H") {
+                        format!(
+                            "Knit split-shoulder pass on f{}..f{} in {} direction with carriage on NL + H using source carrier {} / feeder {} / yarn {}, dial {:.1}. Hold opposite shoulder needles {:?} in E-position (or on waste yarn).",
                             pass.start_needle,
                             pass.stop_needle,
                             pass.direction.knitout_symbol(),
@@ -1234,7 +1759,14 @@ fn manual_schedule(
                     if course_fair_isle_insert_idx.is_none() && is_fair_isle {
                         course_fair_isle_insert_idx = Some(stops.len());
                     }
-                    add_stop(&mut stops, completed, None, action, detail);
+                    add_stop(
+                        &mut stops,
+                        completed,
+                        row_for(completed),
+                        None,
+                        action,
+                        detail,
+                    );
                 }
                 live.insert(needle(node), vec![node.id]);
                 cursor += 1;
@@ -1245,6 +1777,7 @@ fn manual_schedule(
                         add_stop(
                             &mut stops,
                             completed,
+                            row_for(completed),
                             None,
                             "disengage_fair_isle_kc_mc",
                             "Release the MC (Fair Isle) button and return the main-carriage cam dial from KC-I to NL before continuing.".to_string(),
@@ -1254,6 +1787,7 @@ fn manual_schedule(
                         add_stop(
                             &mut stops,
                             completed,
+                            row_for(completed),
                             None,
                             "short_row_turn",
                             format!(
@@ -1267,7 +1801,11 @@ fn manual_schedule(
                 pause_before_drop = false;
             }
             KnitoutOp::Stitch { leading, trailing } => {
-                if !course_boundary || leading != trailing {
+                if !course_boundary
+                    || leading != trailing
+                    || !back_transfer_buf.is_empty()
+                    || current_rack != 0
+                {
                     return Err(unsupported_manual(
                         "AYAB cannot apply different leading/trailing or mid-pass stitch-dial settings",
                     ));
@@ -1276,6 +1814,7 @@ fn manual_schedule(
                 add_stop(
                     &mut stops,
                     completed,
+                    row_for(completed),
                     Some(op_index),
                     "set_stitch_dial",
                     format!(
@@ -1284,9 +1823,10 @@ fn manual_schedule(
                     ),
                 );
                 pause_before_drop = false;
+                transfer_paused = false;
             }
             KnitoutOp::Pause { note } => {
-                if !course_boundary {
+                if !course_boundary || !back_transfer_buf.is_empty() || current_rack != 0 {
                     return Err(unsupported_manual(
                         "AYAB cannot synchronize a source pause inside one carriage pass",
                     ));
@@ -1294,6 +1834,7 @@ fn manual_schedule(
                 add_stop(
                     &mut stops,
                     completed,
+                    row_for(completed),
                     Some(op_index),
                     "operator_pause",
                     note.clone().unwrap_or_else(|| {
@@ -1301,8 +1842,14 @@ fn manual_schedule(
                     }),
                 );
                 pause_before_drop = true;
+                transfer_paused = true;
             }
             KnitoutOp::In { carriers } | KnitoutOp::Out { carriers } => {
+                if !back_transfer_buf.is_empty() || current_rack != 0 {
+                    return Err(unsupported_manual(
+                        "AYAB cannot change feeder lifecycle while a manual transfer is incomplete",
+                    ));
+                }
                 let mid_course_fair_isle_in = is_fair_isle
                     && matches!(op, KnitoutOp::In { .. })
                     && !course_boundary
@@ -1323,6 +1870,7 @@ fn manual_schedule(
                     add_stop(
                         &mut stops,
                         completed,
+                        row_for(completed),
                         None,
                         "secure_and_bind_off",
                         format!(
@@ -1339,7 +1887,7 @@ fn manual_schedule(
                     is_fair_isle,
                 )?;
                 let stop_record = AyabOperatorStep {
-                    row_number: completed + 1,
+                    row_number: row_for(completed),
                     action: if matches!(op, KnitoutOp::In { .. }) {
                         "introduce_yarn".to_string()
                     } else {
@@ -1364,9 +1912,15 @@ fn manual_schedule(
                     stops.push(stop_record);
                 }
                 pause_before_drop = false;
+                transfer_paused = false;
             }
             KnitoutOp::Drop { needle: at } => {
-                if !course_boundary || !pause_before_drop || at.bed != Bed::Front {
+                if !course_boundary
+                    || !pause_before_drop
+                    || at.bed != Bed::Front
+                    || !back_transfer_buf.is_empty()
+                    || current_rack != 0
+                {
                     return Err(unsupported_manual(
                         "AYAB loop removal requires an explicit completed-pass operator pause",
                     ));
@@ -1374,25 +1928,147 @@ fn manual_schedule(
                 let current = live.remove(&(at.index as u32)).ok_or_else(|| {
                     unsupported_manual("AYAB cannot remove an untracked source loop")
                 })?;
-                if current.len() != 1 || !bind_off_ids.contains(&current[0]) {
+                if current.len() != 1 {
                     return Err(unsupported_manual(
                         "AYAB must not drop ordinary live loops as an automatic bind-off",
                     ));
                 }
+                let is_bind_off = bind_off_ids.contains(&current[0]);
+                let is_manual_gap = manual_gap_ids.contains(&current[0]);
+                if !is_bind_off && !is_manual_gap {
+                    return Err(unsupported_manual(
+                        "AYAB must not drop ordinary live loops as an automatic bind-off",
+                    ));
+                }
+                let (action, detail) = if is_bind_off {
+                    (
+                        "remove_secured_loop",
+                        format!(
+                            "Only after the preceding secure-loop instruction, manually remove the finished loop on {}.",
+                            at.knitout_token()
+                        ),
+                    )
+                } else {
+                    (
+                        "remove_secured_gap_loop",
+                        format!(
+                            "Only after securing/binding off the neckline gap loops onto scrap yarn, release {} ({}) to A-position (out of work).",
+                            at.knitout_token(),
+                            brother_needle(at.index as u32, profile.needle_count)
+                        ),
+                    )
+                };
                 add_stop(
                     &mut stops,
                     completed,
+                    row_for(completed),
                     Some(op_index),
-                    "remove_secured_loop",
-                    format!(
-                        "Only after the preceding secure-loop instruction, manually remove the finished loop on {}.",
-                        at.knitout_token()
-                    ),
+                    action,
+                    detail,
                 );
+                // Keep pause_before_drop true across consecutive drops from the same manual gap pause;
+                // single bind-off tail drops reset on the next non-Drop op (or immediately if bind-off).
+                if is_bind_off {
+                    pause_before_drop = false;
+                }
+            }
+            KnitoutOp::Xfer { from, to } => {
+                if !course_boundary || !transfer_paused || current_rack % 4 != 0 {
+                    return Err(unsupported_manual(format!(
+                        "certified operation {op_index} needs a paused single-bed hand-transfer sequence outside an active carriage pass",
+                    )));
+                }
+                let rack_pitch = i64::from(current_rack) / 4;
+                match (from.bed, to.bed) {
+                    (Bed::Front, Bed::Back) => {
+                        if i64::from(from.index) - i64::from(to.index) != rack_pitch {
+                            return Err(unsupported_manual(format!(
+                                "certified transfer {op_index} alignment disagrees with rack {current_rack}"
+                            )));
+                        }
+                        let src = u32::try_from(from.index).map_err(|_| {
+                            unsupported_manual(
+                                "AYAB manual transfer source needle must be nonnegative",
+                            )
+                        })?;
+                        let mid = u32::try_from(to.index).map_err(|_| {
+                            unsupported_manual(
+                                "AYAB manual transfer bridge needle must be nonnegative",
+                            )
+                        })?;
+                        if back_transfer_buf.contains_key(&mid) {
+                            return Err(unsupported_manual(
+                                "AYAB manual transfer requires an empty bridge hook",
+                            ));
+                        }
+                        let mut stack = live.remove(&src).ok_or_else(|| {
+                            unsupported_manual("AYAB manual transfer source hook has no live loops")
+                        })?;
+                        stack.reverse();
+                        back_transfer_buf.insert(mid, (src, stack));
+                    }
+                    (Bed::Back, Bed::Front) => {
+                        if i64::from(to.index) - i64::from(from.index) != rack_pitch {
+                            return Err(unsupported_manual(format!(
+                                "certified transfer {op_index} alignment disagrees with rack {current_rack}"
+                            )));
+                        }
+                        let mid = u32::try_from(from.index).map_err(|_| {
+                            unsupported_manual(
+                                "AYAB manual transfer bridge needle must be nonnegative",
+                            )
+                        })?;
+                        let dst = u32::try_from(to.index).map_err(|_| {
+                            unsupported_manual(
+                                "AYAB manual transfer destination needle must be nonnegative",
+                            )
+                        })?;
+                        let (orig_src, mut stack) = back_transfer_buf.remove(&mid).ok_or_else(|| {
+                            unsupported_manual(
+                                "AYAB manual transfer must return a loop lifted from the main bed",
+                            )
+                        })?;
+                        stack.reverse();
+                        let entry = live.entry(dst).or_default();
+                        entry.extend(stack);
+                        if entry.len() > usize::from(profile.max_loops_per_hook) {
+                            return Err(unsupported_manual(
+                                "AYAB manual edge decrease exceeds the machine hook-stack limit",
+                            ));
+                        }
+                        add_stop(
+                            &mut stops,
+                            completed,
+                            row_for(completed),
+                            Some(op_index),
+                            "manual_edge_decrease",
+                            format!(
+                                "Hand-transfer loop(s) from f{orig_src} ({}) onto f{dst} ({}) with a transfer tool and return emptied needle f{orig_src} to A-position (out of work); keep ribber disengaged.",
+                                brother_needle(orig_src, profile.needle_count),
+                                brother_needle(dst, profile.needle_count),
+                            ),
+                        );
+                    }
+                    _ => {
+                        return Err(unsupported_manual(format!(
+                            "certified operation {op_index} needs a bed transfer outside the AYAB single-bed schedule",
+                        )));
+                    }
+                }
                 pause_before_drop = false;
             }
-            KnitoutOp::Rack { quarter_pitches: 0 } => {
-                pause_before_drop = false;
+            KnitoutOp::Rack { quarter_pitches } => {
+                if *quarter_pitches == 0 {
+                    current_rack = 0;
+                    pause_before_drop = false;
+                } else if course_boundary && transfer_paused && quarter_pitches % 4 == 0 {
+                    current_rack = *quarter_pitches;
+                    pause_before_drop = false;
+                } else {
+                    return Err(unsupported_manual(format!(
+                        "certified operation {op_index} needs motorized racking outside the AYAB single-bed schedule",
+                    )));
+                }
             }
             _ => {
                 return Err(unsupported_manual(format!(
@@ -1400,6 +2076,11 @@ fn manual_schedule(
                 )));
             }
         }
+    }
+    if !back_transfer_buf.is_empty() || current_rack != 0 {
+        return Err(unsupported_manual(
+            "AYAB manual transfer left loops off the main bed or rack non-zero at program end",
+        ));
     }
     if cursor != expected.len() {
         return Err(Refusal::new(
@@ -1411,6 +2092,7 @@ fn manual_schedule(
         add_stop(
             &mut stops,
             completed,
+            row_for(completed),
             None,
             "secure_and_bind_off",
             format!(
@@ -1506,6 +2188,8 @@ fn printable_schedule(
                     "MANUAL CAST-ON"
                 } else if pass.carriage_mode.as_deref() == Some("KC-I+MC") {
                     "FAIR ISLE"
+                } else if pass.carriage_mode.as_deref() == Some("NL+H") {
+                    "SHOULDER (HOLD)"
                 } else {
                     "KNIT"
                 },
@@ -2918,5 +3602,262 @@ mod tests {
             .code,
             RefusalCode::MachineStateInfeasible
         );
+    }
+
+    fn sweater_front_preset_outline_mm() -> Vec<[f64; 2]> {
+        // Exact Geometry of the showcase Shape Studio "Sweater front" (`scoop`) preset:
+        // hem [150, 0], arm [160, 210], tip [125, 307], neck [55, 335], low [0, 280].
+        let hem = [150.0_f64, 0.0];
+        let rib_rise = [150.0_f64, 30.0];
+        let arm = [160.0_f64, 210.0];
+        let tip = [125.0_f64, 307.0];
+        let neck = [55.0_f64, 335.0];
+        let low = [0.0_f64, 280.0];
+        let ctrl = [tip[0] + 4.0, arm[1] + (tip[1] - arm[1]) * 0.35];
+        let mut right = vec![hem, rib_rise, arm];
+        for i in 1..=14 {
+            let t = f64::from(i) / 14.0;
+            let u = 1.0 - t;
+            right.push([
+                u * u * arm[0] + 2.0 * u * t * ctrl[0] + t * t * tip[0],
+                u * u * arm[1] + 2.0 * u * t * ctrl[1] + t * t * tip[1],
+            ]);
+        }
+        right.push(neck);
+        let depth = neck[1] - low[1];
+        let mut middle = Vec::with_capacity(17);
+        for i in 1..18 {
+            let t = (f64::from(i) / 18.0) * std::f64::consts::PI;
+            middle.push([neck[0] * t.cos(), neck[1] - depth * t.sin()]);
+        }
+        let left: Vec<[f64; 2]> = right.iter().rev().map(|&[x, y]| [-x, y]).collect();
+        right.into_iter().chain(middle).chain(left).collect()
+    }
+
+    #[test]
+    fn sweater_front_preset_fair_isle_exports_for_brother_ayab_and_refuses_untrapped_floats() {
+        use crate::knit::export_knit_document;
+        use ftx_pattern::knit::{
+            CarrierId, GaugeSpec, KnitSwatchQualification, OutlinePanelSpec, StitchTexture,
+            draft_outline_panel_with_texture,
+        };
+        use ftx_pattern::materials::{Evidence, Source};
+
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mat_sha = "b".repeat(64);
+        let qual = KnitSwatchQualification {
+            id: "test-kh930-sweater-front".to_string(),
+            material_sha256: mat_sha.clone(),
+            machine_sha256: kh930.canonical_sha256().unwrap(),
+            yarn_lot_id: "studio-yarn".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 7.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: Some(0.0),
+            yarn_intake_drift_eps: Some(0.0),
+            yarn_intake_drift_sigma_eta: Some(0.01),
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "test:synthetic-sweater-front-ayab".to_string(),
+                accessed_on: "2026-12-02".to_string(),
+                note: "Synthetic software test fixture; no physical swatch or fit claim."
+                    .to_string(),
+            },
+            method: "synthetic software test fixture".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+        let gauge = GaugeSpec {
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            needle_pitch_mm: kh930.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let spec = OutlinePanelSpec {
+            name: "shape_scoop".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: sweater_front_preset_outline_mm(),
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "studio-yarn".to_string(),
+            carrier_id: CarrierId("A".to_string()),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+
+        // 1. Untrapped wide-float motif surfaces float_warnings and refuses Brother AYAB export.
+        let untrapped_tex = StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("B".to_string()),
+            secondary_yarn_id: "studio-contrast-yarn".to_string(),
+            motif_rows: vec!["#.......".to_string(), "#.......".to_string()],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: false,
+        };
+        let untrapped =
+            draft_outline_panel_with_texture(&spec, &gauge, &kh930, Some(&untrapped_tex), None)
+                .unwrap();
+        let untrapped_report = untrapped.texture_report.as_ref().unwrap();
+        assert!(
+            untrapped_report
+                .float_warnings
+                .iter()
+                .any(|w| w.exceeds_child_cap),
+            "untrapped wide motif must report child-cap float warnings"
+        );
+        let float_err = export_knit_document(
+            &untrapped.doc,
+            &kh930,
+            Some(&qual),
+            Some(&mat_sha),
+            None,
+            "2026-12-02T12:00",
+        )
+        .expect_err("Brother AYAB export must refuse child sweater front with untrapped floats");
+        assert_eq!(float_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(float_err.message.contains("interior float"), "{float_err}");
+
+        // 2. Trapped Fair Isle motif on the exact sweater-front preset exports for Brother AYAB.
+        let trapped_tex = StitchTexture::StrandedFairIsle {
+            secondary_carrier: CarrierId("B".to_string()),
+            secondary_yarn_id: "studio-contrast-yarn".to_string(),
+            motif_rows: vec![
+                ".#...#..".to_string(),
+                "#.#.#.#.".to_string(),
+                ".#...#..".to_string(),
+                "...#...#".to_string(),
+                "..#.#.#.".to_string(),
+                "...#...#".to_string(),
+                ".#...#..".to_string(),
+                "#.#.#.#.".to_string(),
+            ],
+            tile_wales: true,
+            tile_courses: true,
+            max_float_stitches: None,
+            trap_long_floats: true,
+        };
+        let mut trapped =
+            draft_outline_panel_with_texture(&spec, &gauge, &kh930, Some(&trapped_tex), None)
+                .unwrap();
+        let report = trapped.texture_report.as_ref().unwrap();
+        assert!(
+            report.float_warnings.is_empty(),
+            "{:?}",
+            report.float_warnings
+        );
+        assert!(report.modified_stitches > 0);
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains("Manual 2-feeder yarn change"))
+        );
+
+        let exported = export_knit_document(
+            &trapped.doc,
+            &kh930,
+            Some(&qual),
+            Some(&mat_sha),
+            None,
+            "2026-12-02T12:00",
+        )
+        .unwrap();
+        assert!(exported.backend_export_refusal.is_none());
+        let png = &exported.files["pattern_ayab.png"];
+        let checklist: AyabSessionChecklist =
+            serde_json::from_slice(&exported.files["ayab_session_checklist.json"]).unwrap();
+        assert_eq!(checklist.machine_id, "brother-kh930-ayab");
+        assert!(checklist.automated_needle_selection);
+        assert!(!checklist.automated_carriage_control);
+        assert!(checklist.width_needles <= kh930.needle_count);
+        verify_ayab_1bit_png(png, checklist.width_needles, checklist.height_courses).unwrap();
+
+        let actions: BTreeSet<&str> = checklist
+            .operator_steps
+            .iter()
+            .map(|s| s.action.as_str())
+            .collect();
+        for required in [
+            "setup",
+            "preselect_kc_i",
+            "engage_fair_isle_kc_mc",
+            "manual_edge_cast_on",
+            "manual_edge_decrease",
+            "disengage_fair_isle_kc_mc",
+            "remove_secured_gap_loop",
+            "engage_shoulder_hold",
+            "park_yarn",
+            "introduce_yarn",
+            "secure_and_bind_off",
+        ] {
+            assert!(
+                actions.contains(required),
+                "missing expected AYAB operator step '{required}' in {actions:?}"
+            );
+        }
+        assert!(
+            checklist
+                .passes
+                .iter()
+                .any(|p| p.carriage_mode.as_deref() == Some("KC-I+MC"))
+        );
+        assert!(
+            checklist
+                .passes
+                .iter()
+                .any(|p| p.carriage_mode.as_deref() == Some("NL+H") && !p.held_needles.is_empty())
+        );
+
+        // 3. Stitch storage-order invariance holds for the shaped Fair Isle sweater front.
+        trapped.doc.stitches.reverse();
+        let reexported = export_knit_document(
+            &trapped.doc,
+            &kh930,
+            Some(&qual),
+            Some(&mat_sha),
+            None,
+            "2026-12-02T12:00",
+        )
+        .unwrap();
+        assert_eq!(
+            reexported.files["pattern_ayab.png"],
+            exported.files["pattern_ayab.png"]
+        );
+        let re_checklist: AyabSessionChecklist =
+            serde_json::from_slice(&reexported.files["ayab_session_checklist.json"]).unwrap();
+        assert_eq!(re_checklist.passes, checklist.passes);
+        assert_eq!(re_checklist.operator_steps, checklist.operator_steps);
+        assert_eq!(re_checklist.png_sha256, checklist.png_sha256);
+        assert_eq!(re_checklist.program_sha256, checklist.program_sha256);
+        assert_eq!(
+            reexported.files["ayab_instructions.txt"],
+            exported.files["ayab_instructions.txt"]
+        );
+        assert_eq!(
+            reexported.files["ayab_schedule.csv"],
+            exported.files["ayab_schedule.csv"]
+        );
+
+        // 4. Plain stockinette sweater front also exports cleanly with automated_needle_selection = false.
+        let plain = draft_outline_panel_with_texture(&spec, &gauge, &kh930, None, None).unwrap();
+        let plain_export = export_knit_document(
+            &plain.doc,
+            &kh930,
+            Some(&qual),
+            Some(&mat_sha),
+            None,
+            "2026-12-02T12:00",
+        )
+        .unwrap();
+        let plain_checklist: AyabSessionChecklist =
+            serde_json::from_slice(&plain_export.files["ayab_session_checklist.json"]).unwrap();
+        assert!(!plain_checklist.automated_needle_selection);
+        assert!(!plain_checklist.automated_carriage_control);
     }
 }

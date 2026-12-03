@@ -491,4 +491,168 @@ mod tests {
             knit_outline_json(&panel(json!([[0, 0], [100, 100], [100, 0], [0, 100]]))).is_err()
         );
     }
+
+    #[test]
+    fn sweater_front_preset_fair_isle_roundtrips_through_wasm_outline_and_brother_ayab_export() {
+        use ftx_pattern::knit::{KnitSwatchQualification, MachineProfile};
+        use ftx_pattern::materials::{Evidence, Source};
+
+        let hem = [150.0_f64, 0.0];
+        let arm = [160.0_f64, 210.0];
+        let tip = [125.0_f64, 307.0];
+        let neck = [55.0_f64, 335.0];
+        let low = [0.0_f64, 280.0];
+        let ctrl = [tip[0] + 4.0, arm[1] + (tip[1] - arm[1]) * 0.35];
+        let mut right = vec![hem, [150.0, 30.0], arm];
+        for i in 1..=14 {
+            let t = f64::from(i) / 14.0;
+            let u = 1.0 - t;
+            right.push([
+                u * u * arm[0] + 2.0 * u * t * ctrl[0] + t * t * tip[0],
+                u * u * arm[1] + 2.0 * u * t * ctrl[1] + t * t * tip[1],
+            ]);
+        }
+        right.push(neck);
+        let depth = neck[1] - low[1];
+        let mut middle = Vec::new();
+        for i in 1..18 {
+            let t = (f64::from(i) / 18.0) * std::f64::consts::PI;
+            middle.push([neck[0] * t.cos(), neck[1] - depth * t.sin()]);
+        }
+        let left: Vec<[f64; 2]> = right.iter().rev().map(|&[x, y]| [-x, y]).collect();
+        let outline: Vec<[f64; 2]> = right.into_iter().chain(middle).chain(left).collect();
+
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let mat_sha = "c".repeat(64);
+        let qual = KnitSwatchQualification {
+            id: "wasm-kh930-scoop".to_string(),
+            material_sha256: mat_sha.clone(),
+            machine_sha256: kh930.canonical_sha256().unwrap(),
+            yarn_lot_id: "studio-yarn".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: 22.0,
+            courses_per_100mm: 30.0,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 7.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: Some(0.0),
+            yarn_intake_drift_eps: Some(0.0),
+            yarn_intake_drift_sigma_eta: Some(0.01),
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "test:wasm-sweater-front-ayab".to_string(),
+                accessed_on: "2026-12-02".to_string(),
+                note: "Synthetic software test fixture; no physical swatch or fit claim."
+                    .to_string(),
+            },
+            method: "synthetic software test fixture".to_string(),
+            conditioning: std::collections::BTreeMap::new(),
+            allow_estimates: true,
+        };
+        let qual_json = serde_json::to_string(&qual).unwrap();
+
+        let base_req = |trap: bool| {
+            json!({
+                "machine": "brother-kh930-ayab",
+                "gauge": {
+                    "wales_per_100mm": 22.0,
+                    "courses_per_100mm": 30.0,
+                    "needle_pitch_mm": 4.5,
+                    "yarn_tex": 200.0,
+                    "thickness_mm": 2.0,
+                    "relaxed_after_wash": true
+                },
+                "panel": {
+                    "name": "shape_scoop",
+                    "wearer_age_class": "child3_to14",
+                    "outline_mm": outline,
+                    "rib_hem_courses": 0,
+                    "cam_setting": 7.0,
+                    "yarn_id": "studio-yarn",
+                    "carrier_id": "A"
+                },
+                "texture": {
+                    "kind": "stranded_fair_isle",
+                    "secondary_carrier": "B",
+                    "secondary_yarn_id": "studio-contrast-yarn",
+                    "motif_rows": ["#.......", "#......."],
+                    "tile_wales": true,
+                    "tile_courses": true,
+                    "trap_long_floats": trap
+                }
+            })
+        };
+
+        // Untrapped wide floats appear in texture_report and refuse Brother AYAB export.
+        let untrapped = draft(&base_req(false));
+        assert!(
+            !untrapped["texture_report"]["float_warnings"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let export_err = crate::knit::knit_export_json(
+            &json!({
+                "machine": "brother-kh930-ayab",
+                "pattern_json": untrapped["pattern_json"],
+                "qualification_json": qual_json,
+                "material_sha256": mat_sha,
+            })
+            .to_string(),
+        )
+        .unwrap_err();
+        assert_eq!(export_err.code, RefusalCode::MaterialProcessHazard);
+        assert!(
+            export_err.message.contains("float"),
+            "{}",
+            export_err.message
+        );
+
+        // Trapped motif on the sweater-front preset exports Brother AYAB PNG + checklist + CSV.
+        let trapped = draft(&base_req(true));
+        assert!(
+            trapped["texture_report"]["float_warnings"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let exported: serde_json::Value = serde_json::from_str(
+            &crate::knit::knit_export_json(
+                &json!({
+                    "machine": "brother-kh930-ayab",
+                    "pattern_json": trapped["pattern_json"],
+                    "qualification_json": qual_json,
+                    "material_sha256": mat_sha,
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(exported["machine"], "brother-kh930-ayab");
+        assert!(exported["backend_export_refusal"].is_null());
+        assert_eq!(exported["hardware_execution_authorized"], false);
+        assert_eq!(exported["fit_claimed"], false);
+        let file_names: Vec<&str> = exported["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        for expected_file in [
+            "pattern_ayab.png",
+            "ayab_session_checklist.json",
+            "ayab_instructions.txt",
+            "ayab_schedule.csv",
+            "program.k",
+            "cert.json",
+            "chart.svg",
+            "chart.pdf",
+        ] {
+            assert!(
+                file_names.contains(&expected_file),
+                "missing {expected_file} in {file_names:?}"
+            );
+        }
+    }
 }

@@ -4088,10 +4088,7 @@ mod tests {
             .collect();
         c.audit_self_contact(&end).unwrap();
         // A non-finite step admits nothing.
-        assert_eq!(
-            c.step_bound(&x, &vec![Vec3::new(f64::NAN, 0.0, 0.0); 6]),
-            0.0
-        );
+        assert_eq!(c.step_bound(&x, &[Vec3::new(f64::NAN, 0.0, 0.0); 6]), 0.0);
     }
 
     #[test]

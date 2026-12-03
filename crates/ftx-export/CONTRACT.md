@@ -1477,19 +1477,26 @@ the PNG remains a source carrier-color reference and `automated_needle_selection
 AYAB's patterned-selection counter runs one pass ahead of completed fabric, so the stockinette guide
 does not invent a preselection pass or treat the image counter as completed source courses.
 For single-bed 2-color Fair Isle (patterns with explicit `doc.passes` that combine Feeder A and
-Feeder B on at least one front-bed course), `automated_needle_selection` is `true` while
+Feeder B on at least one front-bed body course), `automated_needle_selection` is `true` while
 `automated_carriage_control` stays `false`: white/0 PNG pixels map to Feeder A (unselected B-position
 needles) and black/1 PNG pixels map to Feeder B (AYAB-selected D-position needles), physical carriage
 passes alternate across courses with `KC-I+MC` carriage mode inside the Fair Isle band and `NL`
 outside, synchronized `preselect_kc_i`, `introduce_yarn` (Feeder B), `engage_fair_isle_kc_mc`,
 `disengage_fair_isle_kc_mc`, `park_yarn`, and `secure_and_bind_off` stops maintain exact hardware
 order, every Knitout sub-pass operation is checked against the certified program, and the V-bed VM
-re-verifies strict child/infant float caps (`<= 12 mm`).
-Tuck/slip selection, split/transfer/ribber/circular work, held-needle passes, mixed
-cam/yarn/carrier settings within a sub-pass, and multiple directional passes per carrier per course
-require their own supported schedules and refuse. Existing normal stockinette swatches retain their
-exact controls, cam-zone transitions and manual finishing. These artifacts supply operator controls,
-not hardware or garment-fit qualification. Proprietary targets retain their vendor handoff manifests. CLI output directories
+re-verifies strict child/infant float caps (`<= 12 mm`). Shaped single-bed panels also emit explicit
+`manual_edge_cast_on` (outer-edge widening cast-ons), `manual_edge_decrease` (paused single-bed
+hand-tool front-to-front transfers with verified rack-0 return and empty back-bed bridge), and
+declared `manual_before_branches` 2-shoulder split schedules (`remove_secured_gap_loop` for bound-off
+neckline gaps, `engage_shoulder_hold` with `NL+H` carriage mode and exact held-needle lists, and
+paused 2-feeder manual yarn changes when Feeder B transitions from body contrast yarn to main-yarn
+shoulder knitting).
+Tuck/slip selection, arbitrary short-row held-needle passes, ribber/circular work, unpaused
+transfers, mixed cam/yarn/carrier settings within a sub-pass, and multiple directional passes per
+carrier per course require their own supported schedules and refuse. Existing normal stockinette
+swatches retain their exact controls, cam-zone transitions and manual finishing. These artifacts
+supply operator controls, not hardware or garment-fit qualification. Proprietary targets retain
+their vendor handoff manifests. CLI output directories
 must be new; portable ZIP files contain the same artifact bytes. Browser inputs carry original JSON
 text through the JavaScript boundary to preserve numeric and sealed-receipt integrity. Software
 verification and downloadable archives never imply machine execution permission or physical fit.
