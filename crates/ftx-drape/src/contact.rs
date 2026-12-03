@@ -4077,11 +4077,21 @@ mod tests {
         let long = c.step_bound(&x, &closing(1000.0));
         assert!(long > 0.0 && long < MAX_CCD_SWEEP_M / 1000.0, "{long}");
         let (near, far) = (short * 0.05, long * 1000.0);
-        assert!(near < 0.005 && (near - far).abs() <= 1e-12 * near.max(1.0), "{near} vs {far}");
-        let end: Vec<_> = x.iter().zip(closing(1000.0)).map(|(p, d)| *p + d * long).collect();
+        assert!(
+            near < 0.005 && (near - far).abs() <= 1e-12 * near.max(1.0),
+            "{near} vs {far}"
+        );
+        let end: Vec<_> = x
+            .iter()
+            .zip(closing(1000.0))
+            .map(|(p, d)| *p + d * long)
+            .collect();
         c.audit_self_contact(&end).unwrap();
         // A non-finite step admits nothing.
-        assert_eq!(c.step_bound(&x, &vec![Vec3::new(f64::NAN, 0.0, 0.0); 6]), 0.0);
+        assert_eq!(
+            c.step_bound(&x, &vec![Vec3::new(f64::NAN, 0.0, 0.0); 6]),
+            0.0
+        );
     }
 
     #[test]
