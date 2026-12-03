@@ -14,6 +14,7 @@ import { DEFAULT_PANEL, DEFAULT_PULLOVER, DYE_DEFAULTS, PREVIEW_GAUGE, dyeReques
 import { latest, onEngineState, readArchive, engineFailure, engineState, type EngineState } from "./engine";
 import ShapeStudio, { BoleroKnitted, studio, type ShapeBake, type StudioProgram, type StudioShape } from "./ShapeStudio";
 import { KnitChildDrape3D, KnitPiece3D, type ChildKnitDrapeManifest, type KnitSurfaceData } from "./KnitSurface3D";
+import DrawnSeamWorkbench from "./DrawnSeamWorkbench";
 import { SET_IN, knitSetIn, type PieceFit } from "./shapes";
 import "./knit.css";
 
@@ -744,7 +745,21 @@ export default function KnittingRoom() {
               sleeve cap sized to the knitted armhole it is sewn into. Every seam&rsquo;s two edges are measured along
               the knitted stitches. Drop shoulders is the engine&rsquo;s seamed-pullover drafter, which checks each seam
               itself. Pick a seam to see both of its edges.</p></div>
-          <Loaded<[PulloverData]> data={[pullover]} show={p => <Pullover data={p} engine={engine} />} />
+          <Loaded<[PulloverData]> data={[pullover]} show={p => <>
+            <Pullover data={p} engine={engine} />
+            <DrawnSeamWorkbench
+              initialA={{ name: "Pullover front", piece: p.setIn.pieces.front }}
+              initialB={{ name: "Pullover back", piece: p.setIn.pieces.back }}
+              studioPiece={
+                yarnPiece
+                  ? { name: yarnPiece.name, piece: yarnPiece.piece }
+                  : panel && panel !== "failed"
+                    ? { name: panel.name, piece: panel.piece }
+                    : null
+              }
+              studioPendingOrRefused={studioEdited && !yarnPiece}
+            />
+          </>} />
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-dye">
