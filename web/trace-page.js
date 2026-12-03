@@ -152,6 +152,30 @@ function imageOptions() {
     if (!Number.isFinite(options.stroke)) throw new Error("Stroke width must be finite.");
   }
   if (!Number.isFinite(options.min_area_frac)) throw new Error("Area fraction must be finite.");
+  // `ftx trace`'s other flags; an empty box keeps the default and the engine refuses what the flag refuses.
+  const integers = (text, n, what) => {
+    const parts = text.split(",").map((s) => s.trim());
+    if (parts.length !== n || parts.some((s) => !s || !Number.isSafeInteger(Number(s)) || Number(s) < 0)) {
+      throw new Error(`${what} must be ${n} nonnegative integers separated by commas.`);
+    }
+    return parts.map(Number);
+  };
+  const erase = $("erase").value.trim();
+  if (erase) options.erase = erase.split(";").map((s) => s.trim()).filter(Boolean).map((r) => integers(r, 4, "Each erase rectangle"));
+  // An edited mask replaces the image-to-mask step, whose settings the engine then refuses.
+  const masked = $("mask").files.length > 0;
+  if (masked) { delete options.channel; delete options.threshold; delete options.invert; }
+  const bg = $("bg").value.trim();
+  if (bg && !masked) options.bg_rgb = integers(bg, 3, "Background");
+  for (const [id, key, label] of [...(masked ? [] : [["close", "close_px", "Close gaps"]]), ["open", "open_px", "Remove specks"],
+    ["cornerDeg", "corner_deg", "Sharp corner"], ["softDeg", "soft_deg", "Rounded corner"],
+    ["simplify", "simplify_frac", "Straight-run tolerance"], ["smooth", "smooth_px", "Outline smoothing"]]) {
+    const raw = $(id).value.trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) throw new Error(`${label} must be a number.`);
+    options[key] = n;
+  }
   return JSON.stringify(options);
 }
 
@@ -172,8 +196,11 @@ $("trace").onclick = async () => {
     const options = imageOptions();
     traceOptions = options;
     const bytes = await file.arrayBuffer();
+    const maskFile = $("mask").files[0];
+    if (maskFile && maskFile.size > 16 * 1024 * 1024) throw new Error("Select an edited mask PNG no larger than 16 MiB.");
+    const mask = maskFile ? await maskFile.arrayBuffer() : null;
     if (generation !== epoch || pending !== id) return;
-    worker.postMessage({ type: "trace", request: id, bytes, options }, [bytes]);
+    worker.postMessage({ type: "trace", request: id, bytes, mask, options }, mask ? [bytes, mask] : [bytes]);
   } catch (e) {
     if (generation === epoch && pending === id) error(String(e.message || e));
   }

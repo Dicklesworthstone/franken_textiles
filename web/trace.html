@@ -50,7 +50,21 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; max-hei
 <label>Minimum piece area fraction<input id="area" type="number" min="0.0001" max="0.5" step="0.0001" value="0.01"></label>
 <label>Crop x,y,width,height (optional)<input id="crop" placeholder="0,0,1000,1000"></label>
 <label><input id="dashes" type="checkbox" checked> Bridge dashed lines</label>
-</div></details><button id="trace" class="primary" type="button" disabled>Trace sheet</button></section>
+</div>
+<p>To leave out a ruler, a title block or a watermark, list its rectangles in image pixels; they are painted with the background before tracing. The other settings are those of <code>ftx trace</code>; an empty box keeps its default.</p>
+<div class="row">
+<label>Erase rectangles x,y,width,height; … (optional)<input id="erase" placeholder="0,0,400,120"></label>
+<label>Background R,G,B (optional)<input id="bg" placeholder="automatic"></label>
+<label>Close gaps, px<input id="close" type="number" min="0" step="1" placeholder="3"></label>
+<label>Remove specks, px (optional)<input id="open" type="number" min="0" step="1"></label>
+<label>Sharp corner, degrees<input id="cornerDeg" type="number" min="0" step="1" placeholder="35"></label>
+<label>Rounded corner, degrees (0 = off)<input id="softDeg" type="number" min="0" step="1" placeholder="70"></label>
+<label>Straight-run tolerance, fraction of piece size<input id="simplify" type="number" min="0" step="0.001" placeholder="0.003"></label>
+<label>Outline smoothing, px<input id="smooth" type="number" min="0" step="0.1" placeholder="1.2"></label>
+</div>
+<p>When the overlay shows a mark traced as a piece or an outline broken where its line was faint, fix the mask instead: download <code>mask.png</code> from the results, paint the stray marks black and the gaps white, and select it here with the same image and crop. The edited mask replaces the channel, threshold, invert, background and close settings, which are then left out.</p>
+<label>Edited mask.png (optional)<input type="file" id="mask" accept=".png,image/png"></label>
+</details><button id="trace" class="primary" type="button" disabled>Trace sheet</button></section>
 <section id="edits"><h2>2. Review names and known lengths</h2>
 <p>Inspect the overlay and source-label crops below. Enter <code>names.json</code> to name pieces, edges, seams and construction. For example, <code>{"pieces":{"p1":{"id":"front","name":"Front"}}}</code>. Unspecified pieces remain unchanged; names are not inferred from the image.</p>
 <label>Names and construction JSON<textarea id="names" spellcheck="false">{}</textarea></label>

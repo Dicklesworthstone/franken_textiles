@@ -36,7 +36,10 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === "trace") {
       if (sheet) sheet.free();
       sheet = null;
-      const candidate = new WebTrace(new Uint8Array(msg.bytes), msg.options);
+      if (msg.mask && typeof WebTrace.with_mask !== "function") throw new Error("Rebuild web/pkg via ./tools/build_web.sh to trace from an edited mask.");
+      const candidate = msg.mask
+        ? WebTrace.with_mask(new Uint8Array(msg.bytes), new Uint8Array(msg.mask), msg.options)
+        : new WebTrace(new Uint8Array(msg.bytes), msg.options);
       try {
         result = products(candidate.review("{}", "[]", "[]"));
         sheet = candidate;

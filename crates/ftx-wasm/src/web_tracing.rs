@@ -18,6 +18,13 @@ impl WebTrace {
             .map_err(|e| JsError::new(&e.to_string()))
     }
 
+    /// Trace the supplied image again from an edited `mask.png` (the crop's size), with the piece options.
+    pub fn with_mask(png: &[u8], mask: &[u8], options: &str) -> Result<WebTrace, JsError> {
+        crate::tracing::Sheet::with_mask(png, mask, options)
+            .map(|inner| Self { inner })
+            .map_err(|e| JsError::new(&e.to_string()))
+    }
+
     /// Review names, millimetre scale targets and label evidence against the original draft.
     pub fn review(
         &self,

@@ -257,3 +257,91 @@ fn sheet_traces_as_natively(fixture: &str, key: &str) {
         ids(&case["output"]["pattern"]["pieces"])
     );
 }
+
+/// `ftx trace`'s erase, background, morphology, corner and smoothing flags reach the browser trace.
+#[test]
+fn the_command_line_trace_options_reach_the_browser_trace() {
+    let image = png();
+    let draft = |options: &str| -> Value {
+        let sheet = Sheet::new(&image, options).unwrap();
+        serde_json::from_slice(file(
+            &sheet.review("{}", "[]", "[]").unwrap(),
+            "draft.pattern.json",
+        ))
+        .unwrap()
+    };
+    let plain = draft("{}");
+    // The command line's defaults spelt out trace exactly as no options.
+    assert_eq!(
+        draft(
+            r#"{"close_px":3,"corner_deg":35,"soft_deg":70,"simplify_frac":0.003,"smooth_px":1.2,"erase":[]}"#
+        ),
+        plain
+    );
+    // Erasing the outline leaves nothing to trace; erasing blank paper clear of it keeps the piece as it was.
+    assert!(Sheet::new(&image, r#"{"erase":[[20,20,140,180]]}"#).is_err());
+    let blank = draft(r#"{"erase":[[0,0,8,8]]}"#);
+    assert_eq!(blank["pieces"], plain["pieces"]);
+    assert_eq!(
+        blank["meta"]["trace"]["erase"],
+        json!([[0.0, 0.0, 8.0, 8.0]])
+    );
+    let smoother = draft(r#"{"smooth_px":4,"open_px":1,"bg_rgb":[255,255,255]}"#);
+    assert_eq!(smoother["meta"]["trace"]["smooth_px"], json!(4.0));
+    assert_eq!(smoother["meta"]["trace"]["bg_rgb"], json!([255, 255, 255]));
+    // Values the flags refuse are refused here too, and so is an unknown or mistyped option.
+    let many = format!(r#"{{"erase":[{}]}}"#, vec!["[0,0,1,1]"; 65].join(","));
+    for options in [
+        r#"{"smooth_px":-1}"#,
+        r#"{"close_px":-1}"#,
+        r#"{"bg_rgb":[0,0,300]}"#,
+        r#"{"erase":[[0,0,1]]}"#,
+        r#"{"corner_deg":"wide"}"#,
+        r#"{"erase_rects":[]}"#,
+        many.as_str(),
+    ] {
+        assert!(Sheet::new(&image, options).is_err(), "{options}");
+    }
+}
+
+/// The browser's `ftx trace --mask`: the page's own mask.png traces to the same draft pieces, the report records
+/// the mask, and the image-to-mask settings or a mask of another size are refused.
+#[test]
+fn the_browser_traces_again_from_an_edited_mask() {
+    let image = png();
+    let first = Sheet::new(&image, "{}")
+        .unwrap()
+        .review("{}", "[]", "[]")
+        .unwrap();
+    let mask = file(&first, "mask.png").to_vec();
+    let again = Sheet::with_mask(&image, &mask, "{}")
+        .unwrap()
+        .review("{}", "[]", "[]")
+        .unwrap();
+    let draft =
+        |r: &Review| -> Value { serde_json::from_slice(file(r, "draft.pattern.json")).unwrap() };
+    assert_eq!(draft(&again)["pieces"], draft(&first)["pieces"]);
+    assert_eq!(draft(&again)["meta"]["trace"]["channel"], "mask");
+    assert_eq!(
+        again.report["mask_sha256"],
+        ftx_core::receipt::sha256_hex(&mask)
+    );
+    assert!(first.report.get("mask_sha256").is_none());
+    for options in [
+        r#"{"channel":"dark"}"#,
+        r#"{"threshold":"adaptive"}"#,
+        r#"{"invert":true}"#,
+        r#"{"bg_rgb":[255,255,255]}"#,
+        r#"{"close_px":3}"#,
+    ] {
+        assert!(
+            Sheet::with_mask(&image, &mask, options).is_err(),
+            "{options}"
+        );
+    }
+    // A crop makes the mask the wrong size: refused, not resampled.
+    assert!(Sheet::with_mask(&image, &mask, r#"{"crop":[10,10,160,200]}"#).is_err());
+    // An all-background mask has nothing to trace.
+    let blank = encode_png_gray(&Gray::filled(180, 220, 0));
+    assert!(Sheet::with_mask(&image, &blank, "{}").is_err());
+}

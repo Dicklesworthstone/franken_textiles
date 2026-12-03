@@ -7,7 +7,7 @@ use ftx_pattern::{Pattern, doc::PatternDoc};
 use ftx_trace::{
     AuditOptions, OValue, TraceOptions, annotate_py, audit, fit_scale_py,
     raster::image::{Bgr, encode_png_gray, load_image_with_limit},
-    review, trace_image,
+    review, trace_edited_mask, trace_image,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,6 +44,20 @@ struct Options {
     stroke: Option<f64>,
     min_area_frac: f64,
     dashes: bool,
+    // `ftx trace`'s remaining flags; an absent field keeps the command line's default.
+    /// `--erase X,Y,W,H ...`: source-pixel rectangles painted with the background before tracing.
+    erase: Vec<[u32; 4]>,
+    /// `--bg R,G,B`.
+    bg_rgb: Option<[u8; 3]>,
+    /// `--close PX`.
+    close_px: Option<u32>,
+    /// `--open PX`.
+    open_px: Option<u32>,
+    /// `--corner-deg D`, `--soft-deg D`, `--simplify-frac F`, `--smooth SIGMA`.
+    corner_deg: Option<f64>,
+    soft_deg: Option<f64>,
+    simplify_frac: Option<f64>,
+    smooth_px: Option<f64>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -55,6 +69,14 @@ impl Default for Options {
             stroke: None,
             min_area_frac: 0.01,
             dashes: true,
+            erase: Vec::new(),
+            bg_rgb: None,
+            close_px: None,
+            open_px: None,
+            corner_deg: None,
+            soft_deg: None,
+            simplify_frac: None,
+            smooth_px: None,
         }
     }
 }
@@ -73,6 +95,8 @@ pub struct Sheet {
     /// The same draft in the reference's key order (what `vectorize.py` reads back).
     ordered: PyJson,
     source_sha256: String,
+    /// The edited mask's digest when the sheet was traced from one ([`Sheet::with_mask`]).
+    mask_sha256: Option<String>,
     diagnostics: Value,
     original: Vec<(String, Vec<u8>)>,
 }
@@ -94,13 +118,44 @@ impl Review {
 
 impl Sheet {
     /// Trace explicit PNG, JPEG or WebP bytes. Options: channel, threshold, invert, crop [x,y,w,h], stroke,
-    /// min_area_frac and dashes. The 4-million-pixel browser limit is checked before decoding;
+    /// min_area_frac, dashes, erase [[x,y,w,h], ...], bg_rgb [r,g,b], close_px, open_px, corner_deg, soft_deg,
+    /// simplify_frac and smooth_px (`ftx trace`'s flags). The 4-million-pixel browser limit is checked before decoding;
     /// an oversized image is refused, never resized. Coordinates use the native decoder's frame.
+    ///
+    /// # Errors
+    /// Over-budget or undecodable bytes, an invalid option, or a sheet with no piece.
     pub fn new(png: &[u8], options: &str) -> Result<Self, Refusal> {
-        if png.len() > MAX_IMAGE_BYTES {
-            return Err(budget("source image exceeds 16 MiB"));
+        Self::traced(png, None, options)
+    }
+
+    /// Trace the sheet again from an edited `mask.png` (`ftx trace --mask`): the image still gives the crop,
+    /// erase rectangles and review images, and the mask (the crop's size) replaces the image-to-mask step, so
+    /// channel, threshold, invert, background and close are refused with it. The report records the mask's
+    /// digest beside the image's.
+    ///
+    /// # Errors
+    /// As [`Sheet::new`], a channel-stage option, or a mask that is not the crop's size.
+    pub fn with_mask(png: &[u8], mask: &[u8], options: &str) -> Result<Self, Refusal> {
+        Self::traced(png, Some(mask), options)
+    }
+
+    fn traced(png: &[u8], mask: Option<&[u8]>, options: &str) -> Result<Self, Refusal> {
+        if png.len() > MAX_IMAGE_BYTES || mask.is_some_and(|m| m.len() > MAX_IMAGE_BYTES) {
+            return Err(budget("source image or mask exceeds 16 MiB"));
         }
         let options: Options = parse(options)?;
+        if mask.is_some()
+            && (options.channel != "auto"
+                || options.threshold != "otsu"
+                || options.invert.is_some()
+                || options.bg_rgb.is_some()
+                || options.close_px.is_some())
+        {
+            return Err(bad(
+                "channel, threshold, invert, background and close steer how the image becomes a mask; an edited \
+                 mask is used as painted",
+            ));
+        }
         if !["otsu", "adaptive"].contains(&options.threshold.as_str())
             || !ftx_trace::trace::CHANNELS.contains(&options.channel.as_str())
             || !options.min_area_frac.is_finite()
@@ -124,6 +179,12 @@ impl Sheet {
                 "crop must be nonempty and entirely inside the decoded image",
             ));
         }
+        // The remaining values are refused by `trace_image` exactly as for `ftx trace` (non-finite or negative
+        // numbers, a kernel over its cap); only the number of rectangles has a browser budget.
+        if options.erase.len() > 64 {
+            return Err(budget("at most 64 erase rectangles are allowed"));
+        }
+        let d = TraceOptions::default();
         let opts = TraceOptions {
             channel: options.channel,
             threshold: options.threshold,
@@ -132,16 +193,39 @@ impl Sheet {
             stroke: options.stroke,
             min_area_frac: options.min_area_frac,
             dashes: options.dashes,
-            ..TraceOptions::default()
+            erase: options.erase.iter().map(|r| r.map(f64::from)).collect(),
+            bg_rgb: options.bg_rgb.map(|c| c.map(f64::from)),
+            close_px: options.close_px.map_or(d.close_px, i64::from),
+            open_px: options.open_px.map(i64::from),
+            corner_deg: options.corner_deg.unwrap_or(d.corner_deg),
+            soft_deg: options.soft_deg.unwrap_or(d.soft_deg),
+            simplify_frac: options.simplify_frac.unwrap_or(d.simplify_frac),
+            smooth_px: options.smooth_px.unwrap_or(d.smooth_px),
+            ..d
         };
-        let traced = trace_image(&image, Some("browser-sheet.png"), &opts).map_err(bad)?;
+        let traced = match mask {
+            None => trace_image(&image, Some("browser-sheet.png"), &opts),
+            Some(bytes) => {
+                let edited = load_image_with_limit(bytes, 4_000_000).map_err(bad)?;
+                trace_edited_mask(
+                    &image,
+                    Some("browser-sheet.png"),
+                    &edited,
+                    "browser-mask.png",
+                    &opts,
+                )
+            }
+        }
+        .map_err(bad)?;
         // Parse the original text, not a sorted Value: vertex order remains the trace's own.
         let text = traced.pattern.dumps(Some(1)) + "\n";
         let draft: PatternDoc = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
         if draft.pieces.is_empty() {
-            return Err(bad(
-                "no pieces found; try a different channel, crop or threshold",
-            ));
+            return Err(bad(if mask.is_some() {
+                "no pieces found in the edited mask"
+            } else {
+                "no pieces found; try a different channel, crop or threshold"
+            }));
         }
         let mut original = vec![
             ("draft.pattern.json".into(), text.into_bytes()),
@@ -158,6 +242,7 @@ impl Sheet {
             draft,
             ordered: traced.pattern,
             source_sha256: sha256_hex(png),
+            mask_sha256: mask.map(sha256_hex),
             diagnostics: traced.diagnostics.to_value(),
             original,
         })
@@ -254,6 +339,9 @@ impl Sheet {
             })).collect::<Vec<_>>(),
             "no_claim":"Review only: source interpretation and scale references are user evidence. No cutting files, body fit or sewability approval. Run garment/measurement checks before manufacture."
         });
+        if let Some(digest) = &self.mask_sha256 {
+            report["mask_sha256"] = json!(digest);
+        }
         report["files"] = json!(
             files
                 .iter()
