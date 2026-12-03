@@ -222,16 +222,18 @@ fn drape(
     let start_dir = refused_dir.join("start");
     let refused_scene = if report.is_some() {
         None
-    } else if crate::round::regular(&refused_dir.join("mesh_map.json"), false)? {
-        Some(refused_dir.as_path())
-    } else if crate::round::regular(&refused_dir, true)?
-        && crate::round::regular(&start_dir.join("mesh_map.json"), false)?
-    {
-        Some(start_dir.as_path())
     } else if crate::round::regular(&refused_dir, true)? {
-        return Err(bad_input(
-            "this refused drape kept no source-edge map; look at its stills under refused/",
-        ));
+        if crate::round::regular(&refused_dir.join("mesh_map.json"), false)? {
+            Some(refused_dir.as_path())
+        } else if crate::round::regular(&start_dir, true)?
+            && crate::round::regular(&start_dir.join("mesh_map.json"), false)?
+        {
+            Some(start_dir.as_path())
+        } else {
+            return Err(bad_input(
+                "this refused drape kept no source-edge map; look at its stills under refused/",
+            ));
+        }
     } else {
         return Err(bad_input(format!(
             "{} is neither a saved round (round.json) nor an ftx drape directory (sim_report.json or refused/)",
@@ -308,8 +310,10 @@ fn drape(
     }
     match (&report, &diagnostic_map) {
         (Some(report), _) => {
-            result["gating"] = report["gating"].clone();
-            result["advisory"] = report["advisory"].clone();
+            // As sim_report.json names them: `flags` is every flag, `gating` the ones that gate.
+            for key in ["settled", "gating", "flags"] {
+                result[key] = report[key].clone();
+            }
             Ok((result, 0, text))
         }
         (None, Some(map)) => {

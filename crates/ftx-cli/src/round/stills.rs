@@ -538,7 +538,8 @@ mod tests {
         let drape = rd.join("sim");
         super::super::write_json(
             &drape.join("sim_report.json"),
-            &json!({"gating":["moving"],"advisory":["unsettled"],"pattern":"relative/pattern.json"}),
+            &json!({"settled":false,"gating":["moving"],"flags":["moving","unsettled"],
+                "pattern":"relative/pattern.json"}),
         )
         .unwrap();
         let edges = json!({"panel.L/hem":[0,1],"panel.L/outer":[1,2],"panel.L/upper":[2,3],"panel.L/inner":[3,0]});
@@ -589,8 +590,9 @@ mod tests {
             r["image"],
             drape.join("still_front.png").display().to_string()
         );
+        assert_eq!(r["settled"], false);
         assert_eq!(r["gating"], json!(["moving"]));
-        assert_eq!(r["advisory"], json!(["unsettled"]));
+        assert_eq!(r["flags"], json!(["moving", "unsettled"]));
         assert!(r.get("round").is_none());
         assert!(text.contains("panel.L") && text.contains("hem"), "{text}");
         // A trailing `.` directory path still resolves ../pattern.json rather than ./pattern.json.
@@ -645,9 +647,10 @@ mod tests {
         }
         let start_pose = json!({"phase":"placement","accepted_steps":0,"width":96,"height":72});
         let start_map = |pose: &Value| {
-            super::super::write_json(
-                &start.join("mesh_map.json"),
-                &json!({"vertices":4,"inst_range":{"panel.L":[0,4]},"edges":edges,"refused_pose":pose}),
+            std::fs::write(
+                start.join("mesh_map.json"),
+                json!({"vertices":4,"inst_range":{"panel.L":[0,4]},"edges":edges,"refused_pose":pose})
+                    .to_string(),
             )
             .unwrap();
         };
@@ -670,6 +673,28 @@ mod tests {
             text.starts_with("Refused start · front on panel.L"),
             "{text}"
         );
+        #[cfg(unix)]
+        {
+            let linked_refused = rd.join("linked-refused");
+            std::fs::create_dir(&linked_refused).unwrap();
+            std::os::unix::fs::symlink(refused_run.join("refused"), linked_refused.join("refused"))
+                .unwrap();
+            assert!(
+                pick(&linked_refused, "front", "48,58", &[])
+                    .unwrap_err()
+                    .message
+                    .contains("must be a regular directory")
+            );
+            let linked_start = rd.join("linked-start");
+            std::fs::create_dir_all(linked_start.join("refused")).unwrap();
+            std::os::unix::fs::symlink(&start, linked_start.join("refused/start")).unwrap();
+            assert!(
+                pick(&linked_start, "front", "48,58", &[])
+                    .unwrap_err()
+                    .message
+                    .contains("must be a regular directory")
+            );
+        }
         // Neither layout, and --pattern on a saved round (which carries its own), are refused.
         let empty = rd.join("empty");
         std::fs::create_dir(&empty).unwrap();
