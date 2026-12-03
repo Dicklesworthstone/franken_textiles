@@ -1,5 +1,8 @@
 //! Trace a pixel in a native drape or refusal still back to an editable source edge.
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 use ftx_core::{Refusal, Vec3};
 use ftx_drape::render::{ColouredMesh, StillHit, pick_still};
@@ -9,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{Args, bad_input, fold, known_options, required};
 
 fn garment_hit(
-    dir: &Path,
+    pattern_path: &Path,
     map: &Value,
     cloth: &ColouredMesh,
     indices: [usize; 3],
@@ -36,9 +39,8 @@ fn garment_hit(
         }
     }
     let (id, range) = owner.ok_or_else(|| bad_input("triangle has no panel in mesh_map"))?;
-    let pattern_path = dir.join("pattern.json");
-    crate::round::regular(&pattern_path, false)?;
-    let (raw, _) = fold::pattern_document(&pattern_path)?;
+    crate::round::regular(pattern_path, false)?;
+    let (raw, _) = fold::pattern_document(pattern_path)?;
     let pattern = Pattern::new(raw);
     let inst = pattern
         .instance(id)
@@ -84,10 +86,229 @@ fn garment_hit(
     )
 }
 
+/// A still to read a pixel from: the image, the directory holding the `body.obj` and `garment.obj` it
+/// was drawn from (and, for a completed run, `mesh_map.json`), and the width and height the run recorded
+/// for it, when it recorded them.
+struct Still<'a> {
+    scene: &'a Path,
+    path: &'a Path,
+    dimensions: Option<&'a Value>,
+    view: &'a str,
+    pixel: [usize; 2],
+}
+
+/// The still's size and what its pixel shows: the body, the background, or a garment point with the
+/// nearest authored edge of `pattern`. A refused scene names its garment only through `diagnostic_map`
+/// (`unmapped` says why there is none); a completed scene through its own `mesh_map.json`.
+fn hit_at(
+    still: &Still<'_>,
+    diagnostic_map: Option<&Value>,
+    unmapped: Option<&str>,
+    pattern: Option<&Path>,
+) -> Result<([usize; 2], Value), Refusal> {
+    let Still {
+        scene,
+        path,
+        dimensions,
+        view,
+        pixel,
+    } = *still;
+    crate::round::regular(scene, true)?;
+    crate::round::regular(path, false)?;
+    let mut header = [0; 24];
+    let mut file = std::fs::File::open(path).map_err(|e| crate::workspace::io_error(path, e))?;
+    if !file
+        .metadata()
+        .map_err(|e| crate::workspace::io_error(path, e))?
+        .is_file()
+    {
+        return Err(bad_input(format!(
+            "{}: expected a regular still image file",
+            path.display()
+        )));
+    }
+    file.read_exact(&mut header)
+        .map_err(|e| crate::workspace::io_error(path, e))?;
+    if !header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
+        return Err(bad_input("invalid native PNG header"));
+    }
+    let size = [
+        u32::from_be_bytes(header[16..20].try_into().unwrap()) as usize,
+        u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize,
+    ];
+    if dimensions.is_some_and(|d| d["width"] != size[0] || d["height"] != size[1]) {
+        return Err(bad_input("still dimensions differ from the saved round"));
+    }
+    if pixel[0] >= size[0] || pixel[1] >= size[1] {
+        return Err(bad_input(format!(
+            "pixel outside {}x{} still",
+            size[0], size[1]
+        )));
+    }
+    for name in ["body.obj", "garment.obj"] {
+        crate::round::regular(&scene.join(name), false)?;
+    }
+    let body = fold::mesh(&scene.join("body.obj"))?;
+    let cloth = fold::mesh(&scene.join("garment.obj"))?;
+    let hit = match pick_still(&body, &cloth, view, size, pixel)
+        .ok_or_else(|| bad_input("invalid still pixel"))?
+    {
+        StillHit::Body => json!({"surface":"body"}),
+        StillHit::Background => json!({"surface":"background"}),
+        StillHit::Garment {
+            vertices,
+            position_m,
+        } => {
+            let normal_map;
+            let map = if let Some(map) = diagnostic_map {
+                map
+            } else if let Some(why) = unmapped {
+                return Err(bad_input(why));
+            } else {
+                let map_path = scene.join("mesh_map.json");
+                crate::round::regular(&map_path, false)?;
+                normal_map = fold::document(&map_path)?.0;
+                &normal_map
+            };
+            let pattern = pattern.ok_or_else(|| {
+                bad_input("no pattern for this drape directory")
+                    .repair("give --pattern PATTERN.json, the pattern it was draped from")
+            })?;
+            garment_hit(pattern, map, &cloth, vertices, position_m)?
+        }
+    };
+    Ok((size, hit))
+}
+
+/// One line for a hit: the panel and authored edge under a garment pixel, else what the pixel shows.
+fn describe(view: &str, hit: &Value) -> String {
+    if let Some(edge) = hit.get("nearest_edge") {
+        format!(
+            "{} on {}, nearest edge {} ({:.1} mm on the posed mesh); source {} / {}",
+            view,
+            hit["instance"].as_str().unwrap_or(""),
+            edge["instance_edge"].as_str().unwrap_or(""),
+            edge["posed_distance_mm"].as_f64().unwrap_or_default(),
+            hit["piece"].as_str().unwrap_or(""),
+            edge["source_edge"].as_str().unwrap_or("")
+        )
+    } else {
+        format!("{view}: {}", hit["surface"].as_str().unwrap_or(""))
+    }
+}
+
+/// A plain `ftx drape --out DIR`, which has no round.json (`fab round` keeps one as `rounds/NNN/sim`): a
+/// completed run's stills beside its `sim_report.json` (drawn by `ftx render DIR`), or a refused run's
+/// under `DIR/refused/` with the refused pose's source-edge map. The pattern is `--pattern`, else
+/// `../pattern.json` (a `fab round` round), else the absolute path the report names. The result names the
+/// file it read: the mesh is tied to it by panel and edge ids, so an edit made since the run can show.
+fn drape(
+    args: &Args,
+    dir: &Path,
+    view: &str,
+    pixel: [usize; 2],
+) -> Result<(Value, i32, String), Refusal> {
+    crate::round::regular(dir, true)?;
+    let report_path = dir.join("sim_report.json");
+    let refused_dir = dir.join("refused");
+    let report = if crate::round::regular(&report_path, false)? {
+        Some(fold::document(&report_path)?.0)
+    } else {
+        None
+    };
+    let diagnostic_map = if report.is_some() {
+        None
+    } else if crate::round::regular(&refused_dir.join("mesh_map.json"), false)? {
+        let (map, _) = fold::document(&refused_dir.join("mesh_map.json"))?;
+        let pose = &map["refused_pose"];
+        if pose["phase"].as_str().is_none() || pose["accepted_steps"].as_u64().is_none() {
+            return Err(bad_input(
+                "the source-edge map does not identify a refused pose",
+            ));
+        }
+        Some(map)
+    } else if crate::round::regular(&refused_dir, true)? {
+        return Err(bad_input(
+            "this refused drape kept no source-edge map (a refused start); look at its stills under refused/",
+        ));
+    } else {
+        return Err(bad_input(format!(
+            "{} is neither a saved round (round.json) nor an ftx drape directory (sim_report.json or refused/)",
+            dir.display()
+        )));
+    };
+    let scene = if report.is_some() {
+        dir
+    } else {
+        refused_dir.as_path()
+    };
+    let standard = scene.join(format!("still_{view}.png"));
+    let legible = scene.join(format!("still_{view}_legible.png"));
+    let path = if crate::round::regular(&standard, false)? {
+        standard
+    } else if report.is_some() && crate::round::regular(&legible, false)? {
+        legible
+    } else if report.is_some() {
+        return Err(
+            bad_input(format!("{} has no still_{view}.png", dir.display()))
+                .repair(format!("draw the stills: ftx render {}", dir.display())),
+        );
+    } else {
+        return Err(bad_input(format!(
+            "{} has no still_{view}.png",
+            scene.display()
+        )));
+    };
+    let beside = dir
+        .parent()
+        .map(|parent| parent.join("pattern.json"))
+        .filter(|p| crate::round::regular(p, false).ok() == Some(true));
+    let recorded = report
+        .as_ref()
+        .and_then(|r| r["pattern"].as_str())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && crate::round::regular(p, false).ok() == Some(true));
+    let pattern = args
+        .options
+        .get("pattern")
+        .map(PathBuf::from)
+        .or(beside)
+        .or(recorded);
+    let still = Still {
+        scene,
+        path: &path,
+        dimensions: diagnostic_map.as_ref().map(|map| &map["refused_pose"]),
+        view,
+        pixel,
+    };
+    let (size, hit) = hit_at(&still, diagnostic_map.as_ref(), None, pattern.as_deref())?;
+    let text = describe(view, &hit);
+    let mut result = json!({"directory":dir.display().to_string(), "image":path.display().to_string(),
+            "size_px":size, "pixel":pixel, "hit":hit});
+    let traced = result["hit"].get("nearest_edge").is_some();
+    if let Some(pattern) = pattern.filter(|_| traced) {
+        result["pattern"] = json!(pattern.display().to_string());
+    }
+    match (&report, &diagnostic_map) {
+        (Some(report), _) => {
+            result["gating"] = report["gating"].clone();
+            result["advisory"] = report["advisory"].clone();
+            Ok((result, 0, text))
+        }
+        (None, Some(map)) => {
+            result["refused_pose"] = map["refused_pose"].clone();
+            Ok((result, 0, format!("Refused pose · {text}")))
+        }
+        (None, None) => Err(bad_input("no completed or refused drape to inspect")),
+    }
+}
+
 pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
-    known_options(args, "inspect-pixel", &["view", "pixel"])?;
+    known_options(args, "inspect-pixel", &["view", "pixel", "pattern"])?;
     if args.positional.len() != 2 {
-        return Err(bad_input("inspect-pixel needs one saved round directory"));
+        return Err(bad_input(
+            "inspect-pixel needs one saved round directory or ftx drape directory",
+        ));
     }
     let dir = Path::new(&args.positional[1]);
     let view = required(args, "view")?;
@@ -112,7 +333,14 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     };
     let pixel = [coordinate(x)?, coordinate(y)?];
     let round_path = dir.join("round.json");
-    crate::round::regular(&round_path, false)?;
+    if !crate::round::regular(&round_path, false)? {
+        return drape(args, dir, view, pixel);
+    }
+    if args.options.contains_key("pattern") {
+        return Err(bad_input(
+            "a saved round is inspected against its own pattern.json; --pattern is for an ftx drape directory",
+        ));
+    }
     let (round, _) = fold::document(&round_path)?;
     let n = round["round"]
         .as_u64()
@@ -197,83 +425,29 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     } else {
         None
     };
-    let mut header = [0; 24];
-    let mut file = std::fs::File::open(&path).map_err(|e| crate::workspace::io_error(&path, e))?;
-    if !file
-        .metadata()
-        .map_err(|e| crate::workspace::io_error(&path, e))?
-        .is_file()
-    {
-        return Err(bad_input(format!(
-            "{}: expected a regular still image file",
-            path.display()
-        )));
-    }
-    file.read_exact(&mut header)
-        .map_err(|e| crate::workspace::io_error(&path, e))?;
-    if !header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") {
-        return Err(bad_input("invalid native PNG header"));
-    }
-    let size = [
-        u32::from_be_bytes(header[16..20].try_into().unwrap()) as usize,
-        u32::from_be_bytes(header[20..24].try_into().unwrap()) as usize,
-    ];
     let dimensions = if refused {
         diagnostic_map.as_ref().map(|map| &map["refused_pose"])
     } else {
         Some(&round["rendering"])
     };
-    if dimensions.is_some_and(|d| d["width"] != size[0] || d["height"] != size[1]) {
-        return Err(bad_input("still dimensions differ from the saved round"));
-    }
-    if pixel[0] >= size[0] || pixel[1] >= size[1] {
-        return Err(bad_input(format!(
-            "pixel outside {}x{} still",
-            size[0], size[1]
-        )));
-    }
-    for name in ["body.obj", "garment.obj"] {
-        crate::round::regular(&scene.join(name), false)?;
-    }
-    let body = fold::mesh(&scene.join("body.obj"))?;
-    let cloth = fold::mesh(&scene.join("garment.obj"))?;
-    let hit = match pick_still(&body, &cloth, view, size, pixel)
-        .ok_or_else(|| bad_input("invalid still pixel"))?
-    {
-        StillHit::Body => json!({"surface":"body"}),
-        StillHit::Background => json!({"surface":"background"}),
-        StillHit::Garment {
-            vertices,
-            position_m,
-        } => {
-            let normal_map;
-            let map = if let Some(map) = &diagnostic_map {
-                map
-            } else if refused {
-                return Err(bad_input(
-                    "this refused round has no diagnostic source-edge map; compare its saved views or run a fresh round to trace the garment edge",
-                ));
-            } else {
-                crate::round::regular(&map_path, false)?;
-                normal_map = fold::document(&map_path)?.0;
-                &normal_map
-            };
-            garment_hit(dir, map, &cloth, vertices, position_m)?
-        }
+    let still = Still {
+        scene: &scene,
+        path: &path,
+        dimensions,
+        view,
+        pixel,
     };
-    let text = if let Some(edge) = hit.get("nearest_edge") {
-        format!(
-            "{} on {}, nearest edge {} ({:.1} mm on the posed mesh); source {} / {}",
-            view,
-            hit["instance"].as_str().unwrap_or(""),
-            edge["instance_edge"].as_str().unwrap_or(""),
-            edge["posed_distance_mm"].as_f64().unwrap_or_default(),
-            hit["piece"].as_str().unwrap_or(""),
-            edge["source_edge"].as_str().unwrap_or("")
-        )
-    } else {
-        format!("{view}: {}", hit["surface"].as_str().unwrap_or(""))
-    };
+    let unmapped = refused.then_some(
+        "this refused round has no diagnostic source-edge map; compare its saved views or run a fresh round to trace the garment edge",
+    );
+    let source = dir.join("pattern.json");
+    let (size, hit) = hit_at(
+        &still,
+        diagnostic_map.as_ref(),
+        unmapped,
+        Some(source.as_path()),
+    )?;
+    let text = describe(view, &hit);
     let mut result = json!({"round":n,"image":image,"size_px":size,"pixel":pixel,"hit":hit,
         "basis":round["basis"], "gating":round["sim"]["gating"],"advisory":round["sim"]["advisory"]});
     if refused {
@@ -352,7 +526,14 @@ mod tests {
             colours: vec![[0.5, 0.5, 0.5]; 3],
         };
         let map = json!({"vertices": 3, "inst_range": {"panel": [0, 3]}});
-        let pat_err = garment_hit(&pat_dir, &map, &cloth, [0, 1, 2], Vec3::ZERO).unwrap_err();
+        let pat_err = garment_hit(
+            &pat_dir.join("pattern.json"),
+            &map,
+            &cloth,
+            [0, 1, 2],
+            Vec3::ZERO,
+        )
+        .unwrap_err();
         assert_eq!(pat_err.code, RefusalCode::InvalidDocument);
         assert!(pat_err.message.contains("regular file"), "{pat_err}");
         let _ = fs::remove_dir_all(&root);

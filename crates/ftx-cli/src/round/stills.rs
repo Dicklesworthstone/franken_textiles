@@ -527,4 +527,125 @@ mod tests {
         assert!(images.is_empty());
         assert!(!root.join("sim/still_front.png").exists());
     }
+
+    /// `fab round` keeps `ftx drape --out sim` beside the round's pattern.json and writes no round.json:
+    /// inspect-pixel reads that directory as it is, finished or refused.
+    #[test]
+    fn inspect_pixel_reads_a_plain_drape_directory_finished_or_refused() {
+        let rd = scene();
+        let sim = json!({"settled":false,"gating":["moving"]});
+        publish(&rd, 7, Some(&sim), Some((96, 72)), RoundShading::Standard).unwrap();
+        let drape = rd.join("sim");
+        super::super::write_json(
+            &drape.join("sim_report.json"),
+            &json!({"gating":["moving"],"advisory":["unsettled"],"pattern":"relative/pattern.json"}),
+        )
+        .unwrap();
+        let edges = json!({"panel.L/hem":[0,1],"panel.L/outer":[1,2],"panel.L/upper":[2,3],"panel.L/inner":[3,0]});
+        super::super::write_json(
+            &drape.join("mesh_map.json"),
+            &json!({"vertices":4,"inst_range":{"panel.L":[0,4]},"edges":edges}),
+        )
+        .unwrap();
+        let pick = |dir: &Path, view: &str, pixel: &str, extra: &[&str]| {
+            let mut argv = vec![
+                "inspect-pixel".to_string(),
+                dir.to_str().unwrap().to_string(),
+                "--view".to_string(),
+                view.to_string(),
+                "--pixel".to_string(),
+                pixel.to_string(),
+            ];
+            argv.extend(extra.iter().map(|s| (*s).to_string()));
+            crate::inspect_pixel::run(&crate::parse(&argv).unwrap())
+        };
+        // No pattern yet: the body and the background still answer, a garment pixel asks for one.
+        assert_eq!(
+            pick(&drape, "back", "48,36", &[]).unwrap().0["hit"]["surface"],
+            "body"
+        );
+        let missing = pick(&drape, "front", "48,58", &[]).unwrap_err();
+        assert!(missing.message.contains("no pattern"), "{missing}");
+        assert!(missing.repairs[0].contains("--pattern"), "{missing}");
+        let pattern = rd.join("pattern.json");
+        super::super::write_json(
+            &pattern,
+            &json!({"schema":"fabric-pattern/1","units":"mm","pieces":[{
+            "id":"panel","cut":{"qty":2},"vertices":{"A":[0,0],"B":[60,0],"C":[60,70],"D":[0,70]},
+            "edges":[{"id":"hem","from":"A","to":"B"},{"id":"outer","from":"B","to":"C"},
+            {"id":"upper","from":"C","to":"D"},{"id":"inner","from":"D","to":"A"}]}],"seams":[]}),
+        )
+        .unwrap();
+        let (r, code, text) = pick(&drape, "front", "48,58", &[]).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(r["hit"]["instance"], "panel.L");
+        assert_eq!(r["hit"]["nearest_edge"]["source_edge"], "hem");
+        assert_eq!(
+            r["hit"]["nearest_edge"]["from"],
+            json!({"vertex":"A","xy_mm":[0,0]})
+        );
+        assert_eq!(r["pattern"], pattern.display().to_string());
+        assert_eq!(
+            r["image"],
+            drape.join("still_front.png").display().to_string()
+        );
+        assert_eq!(r["gating"], json!(["moving"]));
+        assert_eq!(r["advisory"], json!(["unsettled"]));
+        assert!(r.get("round").is_none());
+        assert!(text.contains("panel.L") && text.contains("hem"), "{text}");
+        // An explicit pattern wins; one whose ids do not match the mesh is refused, not guessed.
+        let other = rd.join("other.json");
+        super::super::write_json(
+            &other,
+            &json!({"schema":"fabric-pattern/1","units":"mm","pieces":[{
+            "id":"yoke","vertices":{"A":[0,0],"B":[60,0],"C":[60,70]},
+            "edges":[{"id":"a","from":"A","to":"B"},{"id":"b","from":"B","to":"C"},
+            {"id":"c","from":"C","to":"A"}]}],"seams":[]}),
+        )
+        .unwrap();
+        let other_arg = other.to_str().unwrap();
+        assert!(
+            pick(&drape, "front", "48,58", &["--pattern", other_arg])
+                .unwrap_err()
+                .message
+                .contains("no instance panel.L")
+        );
+        // A refused drape: its stills and the refused pose's map under refused/, no sim_report.json.
+        let refused_run = rd.join("refused-run");
+        let refused = refused_run.join("refused");
+        std::fs::create_dir_all(&refused).unwrap();
+        for name in ["body.obj", "garment.obj", "still_front.png"] {
+            std::fs::copy(drape.join(name), refused.join(name)).unwrap();
+        }
+        let pose = json!({"phase":"drape","accepted_steps":3,"width":96,"height":72});
+        super::super::write_json(
+            &refused.join("mesh_map.json"),
+            &json!({"vertices":4,"inst_range":{"panel.L":[0,4]},"edges":edges,"refused_pose":pose}),
+        )
+        .unwrap();
+        let (hit, _, text) = pick(&refused_run, "front", "48,58", &[]).unwrap();
+        assert_eq!(hit["refused_pose"], pose);
+        assert_eq!(hit["hit"]["nearest_edge"]["source_edge"], "hem");
+        assert!(
+            text.starts_with("Refused pose · front on panel.L"),
+            "{text}"
+        );
+        assert!(pick(&refused_run, "side", "48,36", &[]).is_err());
+        // Neither layout, and --pattern on a saved round (which carries its own), are refused.
+        let empty = rd.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(
+            pick(&empty, "front", "0,0", &[])
+                .unwrap_err()
+                .message
+                .contains("neither a saved round")
+        );
+        super::super::write_json(&rd.join("round.json"), &json!({"round":7})).unwrap();
+        assert!(
+            pick(&rd, "front", "0,0", &["--pattern", other_arg])
+                .unwrap_err()
+                .message
+                .contains("its own pattern.json")
+        );
+    }
 }

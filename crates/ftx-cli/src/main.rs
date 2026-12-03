@@ -113,6 +113,8 @@ const USAGE: &str = "usage:
              (legible: a second set, still_<view>_legible.png, drawn for reading folds and edges; describes no fabric)
   ftx render DRAPE_DIR --compare REVISED_DIR --view VIEW --out NEW_DIR [--res 960x540] [--shading standard|legible] [--json]
   ftx inspect-pixel ROUND_DIR --view front|side|back|three_quarter|strain_front|strain_back --pixel X,Y [--json]
+  ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P] [--json]
+            (an `ftx drape --out` directory, finished or refused; the pattern defaults to ../pattern.json, as `fab round` keeps it)
   ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
   ftx viewer SIMDIR --check-contact [--json]
   ftx report WS [--json]
@@ -248,7 +250,39 @@ const USAGE: &str = "usage:
   ftx dye export PROGRAM.json --out NEW_DIR [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--qual Q.json [--material-sha256 SHA256]] [--receipt RECEIPT.json] [--json]
   ftx --version";
 
-/// Parsed command line: the positional arguments and the `--flag value` options.
+/// The usage entries of the command that the leading words of `argv` name: `measure fuse x.json` gives
+/// the `ftx measure fuse` entry, `measure` every `ftx measure` entry. With no words, or none that
+/// begin an entry, the whole usage. An entry is a `  ftx …` line and the deeper-indented lines under it.
+fn usage_for(argv: &[String]) -> String {
+    let words: Vec<&str> = argv
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--json" && *a != "--help")
+        .take_while(|a| !a.starts_with('-'))
+        .collect();
+    let mut entries: Vec<(Vec<&str>, String)> = Vec::new();
+    for line in USAGE.lines().skip(1).take_while(|l| !l.is_empty()) {
+        if let Some(rest) = line.strip_prefix("  ftx ") {
+            entries.push((rest.split_whitespace().collect(), format!("{line}\n")));
+        } else if let Some((_, text)) = entries.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    for k in (1..=words.len()).rev() {
+        let picked: String = entries
+            .iter()
+            .filter(|(tokens, _)| tokens.get(..k) == Some(&words[..k]))
+            .map(|(_, text)| text.as_str())
+            .collect();
+        if !picked.is_empty() {
+            return format!("usage:\n{picked}(`ftx --help` lists every command)");
+        }
+    }
+    USAGE.to_string()
+}
+
+/// Parsed command line: the positional arguments and the `--flag value` (or `--flag=value`) options.
 struct Args {
     positional: Vec<String>,
     /// `--flag value` options; a repeated `--target` (scale-fit) or `--erase` (trace) keeps every value,
@@ -269,16 +303,29 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     while let Some(a) = it.next() {
         if a == "--json" {
             json = true;
-        } else if let Some(name) = a.strip_prefix("--") {
+        } else if let Some(flag) = a.strip_prefix("--") {
+            // `--name=value` (the GNU long-option form) is `--name value`, the value taken as written
+            // (even one starting with `--`). A switch takes no value in either form.
+            let (name, inline) = match flag.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (flag, None),
+            };
+            if name == "json" {
+                return Err(format!("--json is a switch and takes no value (got {a})"));
+            }
             // The reference uses --sim both as a round switch and a repeated outfit path;
             // --seams is a switch here, but takes a value in alter cap-ease.
             if command == Some("outfit") && name == "sim" {
-                let value = it.next().ok_or("--sim needs a directory")?;
-                if value.starts_with("--") {
-                    return Err("--sim needs a directory".into());
-                }
-                values.push(value.clone());
-                options.insert(name.to_string(), value.clone());
+                let value = match inline {
+                    Some(value) => value,
+                    None => it
+                        .next()
+                        .map(String::as_str)
+                        .filter(|v| !v.starts_with("--"))
+                        .ok_or("--sim needs a directory")?,
+                };
+                values.push(value.to_string());
+                options.insert(name.to_string(), value.to_string());
                 continue;
             }
             if name == "allow-estimates"
@@ -296,6 +343,9 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 || trace::BOOLEAN_OPTIONS.contains(&name)
                 || (name == "seams" && command == Some("outfit"))
             {
+                if inline.is_some() {
+                    return Err(format!("--{name} is a switch and takes no value (got {a})"));
+                }
                 if options
                     .insert(name.to_string(), "true".to_string())
                     .is_some()
@@ -304,12 +354,18 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 }
                 continue;
             }
-            let value = it.next().ok_or_else(|| format!("--{name} needs a value"))?;
-            if value.starts_with("--") {
-                return Err(format!("--{name} needs a value, got {value}"));
-            }
+            let value = match inline {
+                Some(value) => value,
+                None => {
+                    let value = it.next().ok_or_else(|| format!("--{name} needs a value"))?;
+                    if value.starts_with("--") {
+                        return Err(format!("--{name} needs a value, got {value}"));
+                    }
+                    value.as_str()
+                }
+            };
             if name == "value" {
-                values.push(value.clone());
+                values.push(value.to_string());
             }
             if name == "target" || name == "erase" {
                 options
@@ -318,10 +374,14 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                         v.push('\n');
                         v.push_str(value);
                     })
-                    .or_insert_with(|| value.clone());
+                    .or_insert_with(|| value.to_string());
                 continue;
             }
-            if options.insert(name.to_string(), value.clone()).is_some() && name != "value" {
+            if options
+                .insert(name.to_string(), value.to_string())
+                .is_some()
+                && name != "value"
+            {
                 return Err(format!("--{name} was supplied more than once"));
             }
         } else {
@@ -421,12 +481,51 @@ pub(crate) fn current_measurements(raw: Value) -> Result<Value, Refusal> {
 }
 
 /// Refuses an option the command does not take (a misspelt `--fit` must not silently drop the fit spec).
+/// The first repair names the nearest allowed spellings when there are any, before the full list.
 fn known_options(args: &Args, command: &str, allowed: &[&str]) -> Result<(), Refusal> {
     match args.options.keys().find(|k| !allowed.contains(&k.as_str())) {
-        Some(k) => Err(bad_input(format!("ftx {command} has no option --{k}"))
-            .repair(format!("options: --{}", allowed.join(", --")))),
+        Some(k) => {
+            let mut refusal = bad_input(format!("ftx {command} has no option --{k}"));
+            let near = nearest_options(k, allowed);
+            if !near.is_empty() {
+                refusal = refusal.repair(format!("did you mean --{}?", near.join(" or --")));
+            }
+            Err(refusal.repair(format!("options: --{}", allowed.join(", --"))))
+        }
         None => Ok(()),
     }
+}
+
+/// The allowed names at the smallest edit distance from `name` (insert, delete or substitute one
+/// character), if that distance is at most 2 (1 for names of four characters or fewer).
+fn nearest_options<'a>(name: &str, allowed: &[&'a str]) -> Vec<&'a str> {
+    fn distance(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut diagonal = row[0];
+            row[0] = i + 1;
+            for (j, cb) in b.iter().enumerate() {
+                let above = row[j + 1];
+                row[j + 1] = (diagonal + usize::from(ca != *cb))
+                    .min(above + 1)
+                    .min(row[j] + 1);
+                diagonal = above;
+            }
+        }
+        row[b.len()]
+    }
+    let limit = if name.chars().count() <= 4 { 1 } else { 2 };
+    let scored: Vec<(usize, &str)> = allowed.iter().map(|a| (distance(name, a), *a)).collect();
+    let best = scored.iter().map(|s| s.0).min().unwrap_or(usize::MAX);
+    if best > limit {
+        return Vec::new();
+    }
+    scored
+        .into_iter()
+        .filter(|s| s.0 == best)
+        .map(|s| s.1)
+        .collect()
 }
 
 fn required<'a>(args: &'a Args, name: &str) -> Result<&'a str, Refusal> {
@@ -2227,8 +2326,14 @@ fn main() -> ExitCode {
         println!("ftx {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    // `ftx --help` (whole usage; the skill's `ftx_has` greps it), `ftx drape --help`, `ftx help drape`
     if argv.is_empty() || argv[0] == "help" || argv.iter().any(|a| a == "--help") {
-        println!("{USAGE}");
+        let words = if argv.first().is_some_and(|a| a == "help") {
+            &argv[1..]
+        } else {
+            &argv[..]
+        };
+        println!("{}", usage_for(words));
         return ExitCode::SUCCESS;
     }
     let args = match parse(&argv) {
@@ -2239,7 +2344,7 @@ fn main() -> ExitCode {
                     .find(|a| a.as_str() != "--json")
                     .map_or("ftx", String::as_str),
                 argv.iter().any(|a| a == "--json"),
-                Err(bad_input(e).repair(USAGE)),
+                Err(bad_input(e).repair(usage_for(&argv))),
             );
         }
     };
@@ -2284,6 +2389,151 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn argv(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    #[test]
+    fn a_long_option_takes_its_value_after_an_equals_sign_as_written() {
+        let spaced = parse(&argv(&[
+            "drape", "p.json", "--out", "run", "--sew", "12", "--json",
+        ]))
+        .unwrap();
+        let joined = parse(&argv(&[
+            "drape",
+            "p.json",
+            "--out=run",
+            "--sew=12",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(joined.positional, spaced.positional);
+        assert_eq!(joined.options, spaced.options);
+        assert!(joined.json);
+        // Split at the first `=`; an inline value may itself start with `--` or be empty.
+        let args = parse(&argv(&[
+            "scale-fit",
+            "p.json",
+            "--target=chest=520",
+            "--target",
+            "hem=300",
+            "--label=--odd",
+            "--note=",
+        ]))
+        .unwrap();
+        assert_eq!(args.options["target"], "chest=520\nhem=300");
+        assert_eq!(args.options["label"], "--odd");
+        assert_eq!(args.options["note"], "");
+        let outfit = parse(&argv(&["outfit", "--sim=a", "--sim", "b", "--seams"])).unwrap();
+        assert_eq!(outfit.values, ["a", "b"]);
+        assert_eq!(outfit.options["seams"], "true");
+        let measure = parse(&argv(&[
+            "measure",
+            "add",
+            "f.json",
+            "--value=55cm",
+            "--value",
+            "56cm",
+        ]))
+        .unwrap();
+        assert_eq!(measure.values, ["55cm", "56cm"]);
+        // A switch refuses a value in either spelling, and a repeat is still a repeat.
+        for switch in ["--time-subdivision=true", "--json=1", "--seams=yes"] {
+            let error = parse(&argv(&["outfit", switch])).err().unwrap();
+            assert!(
+                error.contains("is a switch and takes no value"),
+                "{switch}: {error}"
+            );
+            assert!(error.contains(switch), "{error}");
+        }
+        assert!(
+            parse(&argv(&["drape", "--out=a", "--out", "b"]))
+                .err()
+                .unwrap()
+                .contains("more than once")
+        );
+        assert!(
+            parse(&argv(&["drape", "--out", "--json"]))
+                .err()
+                .unwrap()
+                .contains("needs a value")
+        );
+    }
+
+    #[test]
+    fn a_misspelt_option_is_refused_with_the_nearest_spelling_first() {
+        let allowed = ["measurements", "out", "fit", "fabric", "sew"];
+        let args = parse(&argv(&["drape", "p.json", "--measurement", "m.json"])).unwrap();
+        let refusal = known_options(&args, "drape", &allowed).unwrap_err();
+        assert_eq!(refusal.message, "ftx drape has no option --measurement");
+        assert_eq!(refusal.repairs[0], "did you mean --measurements?");
+        assert!(refusal.repairs[1].starts_with("options: --measurements, --out, --fit"));
+        // A short name allows one edit; ties are all named; nothing near leaves only the list.
+        assert_eq!(nearest_options("fiz", &allowed), ["fit"]);
+        assert_eq!(nearest_options("ab", &["aa", "bb", "abcd"]), ["aa", "bb"]);
+        assert!(nearest_options("colour", &allowed).is_empty());
+        let far = parse(&argv(&["drape", "--colour", "red"])).unwrap();
+        assert_eq!(
+            known_options(&far, "drape", &allowed)
+                .unwrap_err()
+                .repairs
+                .len(),
+            1
+        );
+        assert!(
+            known_options(
+                &parse(&argv(&["drape", "--fit=f.json"])).unwrap(),
+                "drape",
+                &allowed
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn help_after_a_command_prints_only_that_commands_usage() {
+        assert_eq!(usage_for(&[]), USAGE);
+        assert_eq!(usage_for(&argv(&["--help"])), USAGE);
+        assert_eq!(usage_for(&argv(&["no-such-command", "--help"])), USAGE);
+        let entries = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|l| l.starts_with("  ftx "))
+                .map(str::to_string)
+                .collect()
+        };
+        let drape = usage_for(&argv(&[
+            "--json", "drape", "p.json", "--out", "x", "--help",
+        ]));
+        assert_eq!(entries(&drape).len(), 2, "{drape}");
+        assert!(
+            entries(&drape)
+                .iter()
+                .all(|l| l.starts_with("  ftx drape ")),
+            "{drape}"
+        );
+        assert!(
+            drape.starts_with("usage:\n") && drape.ends_with("(`ftx --help` lists every command)")
+        );
+        // Two words pick one entry, one word all of a family; continuation lines come along.
+        let fuse = usage_for(&argv(&["measure", "fuse", "a.json", "--help"]));
+        assert_eq!(
+            entries(&fuse),
+            ["  ftx measure fuse FILES... [--no-priors] [--out FILE] [--json]"]
+        );
+        let measure = entries(&usage_for(&argv(&["measure"])));
+        assert!(measure.len() > 20 && measure.iter().all(|l| l.starts_with("  ftx measure ")));
+        let round = usage_for(&argv(&["round"]));
+        assert_eq!(entries(&round).len(), 1);
+        assert!(round.contains("--newton-strategy"), "{round}");
+        // Every entry of the whole usage is reachable by its own first word.
+        for line in entries(USAGE) {
+            let first = line.split_whitespace().nth(1).unwrap();
+            if !first.starts_with('-') {
+                assert!(usage_for(&argv(&[first])).contains(&line), "{line}");
+            }
+        }
+    }
 
     #[test]
     fn body_report_retains_fit_uncertainty_and_submillimetre_residuals() {
