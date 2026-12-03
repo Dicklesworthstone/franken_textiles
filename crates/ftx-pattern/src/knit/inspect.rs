@@ -1245,7 +1245,19 @@ fn evaluate_machine_compatibility(
             profile.id
         ));
     }
-    if doc.gauge.needle_pitch_mm != profile.needle_pitch_mm {
+    // A hand knitter has no needle bed and no cams: the hand profile's `needle_pitch_mm` is the needle's diameter,
+    // and the chart is knitted stitch for stitch at whatever gauge the knitter's swatch reaches. So a source drafted
+    // for a machine is not blocked for hand knitting by its bed pitch or cam settings; the knitter must match the
+    // source's stitch gauge instead, which is stated.
+    let hand = profile.backend_kind == MachineBackendKind::HandKnitChart;
+    if hand {
+        advisories.push(format!(
+            "hand knitting: knit and wash a swatch to {:.1} stitches and {:.1} rows per 100 mm before casting on; \
+             at another gauge the piece comes out a different size",
+            doc.gauge.wales_per_100mm, doc.gauge.courses_per_100mm
+        ));
+    }
+    if !hand && doc.gauge.needle_pitch_mm != profile.needle_pitch_mm {
         blockers.push(format!(
             "source needle pitch {} mm differs from {} pitch {} mm; redraft and qualify this process",
             doc.gauge.needle_pitch_mm, profile.id, profile.needle_pitch_mm
@@ -1254,7 +1266,7 @@ fn evaluate_machine_compatibility(
     if let Some(stitch) = doc
         .stitches
         .iter()
-        .find(|node| node.cam_stitch_setting.machine_family != profile.id)
+        .find(|node| !hand && node.cam_stitch_setting.machine_family != profile.id)
     {
         blockers.push(format!(
             "stitch {} cam family '{}' differs from target '{}'",
@@ -1556,6 +1568,41 @@ mod tests {
         assert!(text.contains("Knit Pattern Inspection: inspect_test_panel"));
         assert!(text.contains("Actual-Swatch Gauge Drift:"));
         assert!(text.contains("Machine Compatibility Matrix:"));
+    }
+
+    #[test]
+    fn hand_knitting_a_machine_drafted_panel_is_not_blocked_by_bed_pitch_or_cams() {
+        // The panel is drafted on the Kniterate 7E (its bed pitch, its cam family). A hand knitter has neither, so
+        // the hand row states the gauge to match instead of blocking; a machine row keeps both blockers.
+        let doc = sample_panel_doc();
+        let options = KnitInspectOptions {
+            machines: vec![
+                "hand-knit-4.0mm".to_string(),
+                "brother-kh930-ayab".to_string(),
+            ],
+            ..KnitInspectOptions::default()
+        };
+        let report = inspect_knit_doc(&doc, &options).unwrap();
+        let row = |id: &str| {
+            report
+                .machine_compatibility
+                .iter()
+                .find(|r| r.machine_id == id)
+                .unwrap()
+        };
+        let hand = row("hand-knit-4.0mm");
+        assert!(hand.hardware_compatible, "{:?}", hand.blockers);
+        assert!(
+            hand.advisories
+                .iter()
+                .any(|a| a.contains("24.0 stitches and 32.0 rows per 100 mm")),
+            "{:?}",
+            hand.advisories
+        );
+        let kh930 = row("brother-kh930-ayab");
+        assert!(!kh930.hardware_compatible);
+        assert!(kh930.blockers.iter().any(|b| b.contains("needle pitch")));
+        assert!(kh930.blockers.iter().any(|b| b.contains("cam family")));
     }
 
     #[test]
