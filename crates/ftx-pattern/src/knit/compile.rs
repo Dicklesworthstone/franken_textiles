@@ -964,10 +964,12 @@ impl ShoulderSchedule {
     }
 }
 
+pub(super) type UpperBranchDirections = (u32, BTreeMap<CarrierId, CourseDir>);
+
 /// Retain the same checked branch identities when a body texture rebuilds explicit passes for the whole panel.
 pub(super) fn manual_upper_branch_directions(
     doc: &KnitDoc,
-) -> Result<Option<(u32, BTreeMap<CarrierId, CourseDir>)>, Refusal> {
+) -> Result<Option<UpperBranchDirections>, Refusal> {
     if !doc.metadata.contains_key("upper_branch_carriers") {
         return Ok(None);
     }
