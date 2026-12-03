@@ -6,6 +6,7 @@ import type { SitRecording, SitView } from "./SitStage";
 import { cuts, looks, lookOf, type DressCut } from "./SundressSewn";
 import { MATERIALS } from "../doll/materials";
 import dressShirting from "../../public/exhibits/sundress/sit/dress-shirting.json";
+import dressLeather from "../../public/exhibits/sundress/sit/dress-leather.json";
 import lightSilk from "../../public/exhibits/sundress/sit/light-silk.json";
 import lightLinen from "../../public/exhibits/sundress/sit/light-linen.json";
 
@@ -14,8 +15,8 @@ const Stage = dynamic(() => import("./SitStage"), { ssr: false });
 // Each published sundress drape sitting down, one recorded solver trajectory per cut and cloth (see SitStage), keyed
 // by the drape's stem. The headers are read here so that every number below comes from the recording itself.
 const recordings: Record<string, SitRecording> = {
-  "dress-shirting": dressShirting as SitRecording, "light-silk": lightSilk as SitRecording,
-  "light-linen": lightLinen as SitRecording,
+  "dress-shirting": dressShirting as SitRecording, "dress-leather": dressLeather as SitRecording,
+  "light-silk": lightSilk as SitRecording, "light-linen": lightLinen as SitRecording,
 };
 /** The cloths a cut was recorded in, lightest first (the materials list's order). */
 const clothsOf = (cut: DressCut) => MATERIALS.map(m => m.id).filter(id => `${cut}-${id}` in recordings);
