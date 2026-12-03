@@ -593,6 +593,10 @@ mod tests {
         assert_eq!(r["advisory"], json!(["unsettled"]));
         assert!(r.get("round").is_none());
         assert!(text.contains("panel.L") && text.contains("hem"), "{text}");
+        // A trailing `.` directory path still resolves ../pattern.json rather than ./pattern.json.
+        let (dot_r, dot_code, _) = pick(&drape.join("."), "front", "48,58", &[]).unwrap();
+        assert_eq!(dot_code, 0);
+        assert_eq!(dot_r["hit"]["nearest_edge"]["source_edge"], "hem");
         // An explicit pattern wins; one whose ids do not match the mesh is refused, not guessed.
         let other = rd.join("other.json");
         super::super::write_json(

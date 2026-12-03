@@ -259,10 +259,12 @@ fn drape(
             scene.display()
         )));
     };
-    let beside = dir
-        .parent()
-        .map(|parent| parent.join("pattern.json"))
-        .filter(|p| crate::round::regular(p, false).ok() == Some(true));
+    let beside = if dir.file_name().is_some() {
+        dir.parent().map(|parent| parent.join("pattern.json"))
+    } else {
+        Some(dir.join("..").join("pattern.json"))
+    }
+    .filter(|p| crate::round::regular(p, false).ok() == Some(true));
     let recorded = report
         .as_ref()
         .and_then(|r| r["pattern"].as_str())
