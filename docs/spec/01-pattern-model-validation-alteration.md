@@ -475,9 +475,11 @@ Not checked (documented elsewhere but not enforced): the `.L` twin rule, notch e
 range, seam `ratio`/`ratio_band` shape, grain shape, placement, roles, the `:` character.
 
 The port adds two checks the reference lacks (parity exceptions in `FEATURE_PARITY.md`): a notch must
-name an edge of its piece and an `s` in `[0, 1]` (with the §7.2 piece errors), and in step 7 a loop
-with positive area must not cross itself (its 60-sample outline, proper crossings only). The reference
-passes both: export then drops the notch or clips its `s`, and a crossed loop reaches the cutter files.
+name an edge of its piece and an `s` in `[0, 1]` (with the §7.2 piece errors), and in step 7 a positive-area
+unmirrored loop must not cross itself (its 60-sample outline, proper crossings only; every crossing pair of
+edges in loop order, placing up to three pairs plus an overflow count, skipped on `.L` mirror twins). The
+reference passes both: export then drops the notch or clips its `s`, and a crossed loop reaches the cutter
+files.
 
 ---
 

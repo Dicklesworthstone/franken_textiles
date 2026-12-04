@@ -262,7 +262,20 @@ impl Instance {
             .map(|(i, j)| {
                 let ((ki, a, b), (kj, c, d)) = (segs[i], segs[j]);
                 let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
-                let t = cross(c - a, d - c) / cross(b - a, d - c);
+                let denom = cross(b - a, d - c);
+                let raw_t = if denom != 0.0 {
+                    cross(c - a, d - c) / denom
+                } else {
+                    0.5
+                };
+                // Exact `orient2d` can detect a genuine crossing whose float cross-product
+                // cancels to zero or blows up; clamp to the segment so the reported point stays
+                // finite and on `[a, b]`.
+                let t = if raw_t.is_finite() {
+                    raw_t.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
                 let at = a + (b - a) * t;
                 (self.edges[ki].id.clone(), self.edges[kj].id.clone(), at)
             })
@@ -642,6 +655,57 @@ mod physical_side_tests {
         assert!(
             (t.x - 0.6).abs() < 1e-12 && (t.y - 0.8).abs() < 1e-12,
             "{t:?}"
+        );
+    }
+
+    #[test]
+    fn self_crossings_reports_finite_point_when_float_cross_cancels_to_zero() {
+        // Exact `orient2d` finds a genuine proper crossing between `diag_up` (a -> b) and
+        // `diag_down` (d -> c) even though float `(b - a) x (c - d)` cancels to `0.0`:
+        // `(64 + 2^-46) * (64 + 2^-46) - 64 * (64 + 2^-45)` drops the `2^-92` term in f64.
+        let s = 64.0_f64;
+        let p52 = f64::from_bits((1023 - 52) << 52); // 2^-52
+        let p51 = f64::from_bits((1023 - 51) << 52); // 2^-51
+        let p105 = f64::from_bits((1023 - 105) << 52); // 2^-105
+        let b_x = s * (1.0 + p52);
+        let c_y = -(s * p105);
+        let d_x = s * (1.0 + p51);
+        let d_y = s * (1.0 + p52);
+        let piece: Piece = serde_json::from_value(json!({
+            "id": "near_parallel_cross",
+            "cut": {"qty": 1},
+            "vertices": {
+                "a": [0.0, 0.0],
+                "b": [b_x, s],
+                "p": [120.0, s],
+                "q": [120.0, 140.0],
+                "d": [d_x, d_y],
+                "c": [0.0, c_y]
+            },
+            "edges": [
+                {"id": "diag_up", "from": "a", "to": "b"},
+                {"id": "out", "from": "b", "to": "p"},
+                {"id": "right", "from": "p", "to": "q"},
+                {"id": "top", "from": "q", "to": "d"},
+                {"id": "diag_down", "from": "d", "to": "c"},
+                {"id": "close", "from": "c", "to": "a"}
+            ]
+        }))
+        .unwrap();
+        let inst = &piece_instances(&piece, 0).unwrap()[0];
+        assert!(inst.area().unwrap() > 2000.0);
+        let crossings = inst.self_crossings().unwrap();
+        assert_eq!(crossings.len(), 1, "{crossings:?}");
+        let (e1, e2, at) = &crossings[0];
+        assert_eq!(e1, "diag_up");
+        assert_eq!(e2, "diag_down");
+        assert!(
+            at.x.is_finite() && at.y.is_finite(),
+            "must not be NaN: {at:?}"
+        );
+        assert!(
+            (0.0..=b_x).contains(&at.x) && (0.0..=s).contains(&at.y),
+            "crossing point must stay on the crossing segment: {at:?}"
         );
     }
 }
