@@ -821,11 +821,68 @@ pub fn export_hand_knit_document(
             ascii_text(finishing)
         );
     }
-    if let Some(start) = doc
+    if let Some(join_course) = doc
+        .metadata
+        .get("hem_join_course")
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|&course| course > 0)
+        && let Some(join_chart) = join_course.checked_add(1)
+    {
+        let left_hem = doc.metadata.get("hem_left_carrier").map(String::as_str);
+        let right_hem = doc.metadata.get("hem_right_carrier").map(String::as_str);
+        let join_carriers: BTreeSet<&str> = doc
+            .stitches
+            .iter()
+            .filter(|st| st.course == join_course)
+            .filter_map(|st| st.carrier_ids.first().map(|c| c.as_str()))
+            .collect();
+        let continuing = (join_carriers.len() == 1)
+            .then(|| *join_carriers.iter().next().expect("single join carrier"));
+        let retired = match (continuing, left_hem, right_hem) {
+            (Some(cont), Some(l), Some(r)) if cont == l && r != cont => Some(r),
+            (Some(cont), Some(l), Some(r)) if cont == r && l != cont => Some(l),
+            _ => None,
+        };
+        let _ = writeln!(instr, "## Divided hem construction\n");
+        let _ = writeln!(
+            instr,
+            "Cast on and work the two lower hem sections separately through chart course {join_course} with separate yarn supplies."
+        );
+        if let Some(carrier) = left_hem {
+            let _ = writeln!(instr, "- Left lower hem: carrier {}.", ascii_text(carrier));
+        }
+        if let Some(carrier) = right_hem {
+            let _ = writeln!(instr, "- Right lower hem: carrier {}.", ascii_text(carrier));
+        }
+        match (continuing, retired) {
+            (Some(cont), Some(ret)) => {
+                let _ = writeln!(
+                    instr,
+                    "At chart course {join_chart}, join both lower sections into one continuous body row using carrier {} (casting on any gap stitches shown on the chart) and retire carrier {}.\n",
+                    ascii_text(cont),
+                    ascii_text(ret),
+                );
+            }
+            (Some(cont), None) => {
+                let _ = writeln!(
+                    instr,
+                    "At chart course {join_chart}, join both lower sections into one continuous body row using carrier {} (casting on any gap stitches shown on the chart).\n",
+                    ascii_text(cont),
+                );
+            }
+            (None, _) => {
+                let _ = writeln!(
+                    instr,
+                    "At chart course {join_chart}, join both lower sections into one continuous body row (casting on any gap stitches shown on the chart).\n"
+                );
+            }
+        }
+    }
+    if let Some(raw_start) = doc
         .metadata
         .get("shoulder_start_course")
         .and_then(|value| value.parse::<u32>().ok())
-        .and_then(|course| course.checked_add(1))
+        && let Some(start) = raw_start.checked_add(1)
     {
         let manual_gap_bind_off = doc.metadata.get("held_gap_finishing").map(String::as_str)
             == Some("manual_before_branches");
@@ -895,23 +952,60 @@ pub fn export_hand_knit_document(
                 }
             }
         }
-        let left_end = doc
-            .metadata
-            .get("left_branch_bind_off_course")
-            .and_then(|v| v.parse::<u32>().ok())
-            .and_then(|c| c.checked_add(1));
-        let right_end = doc
-            .metadata
-            .get("right_branch_bind_off_course")
-            .and_then(|v| v.parse::<u32>().ok())
-            .and_then(|c| c.checked_add(1));
-        if let (Some(l_end), Some(r_end)) = (left_end, right_end)
-            && l_end != r_end
-        {
-            let _ = writeln!(
-                instr,
-                "Asymmetric branch heights: left branch finishes at chart course {l_end}; right branch finishes at chart course {r_end}."
-            );
+        if upper_carriers.len() >= 3 {
+            let count = upper_carriers.len();
+            let branch_ends: Vec<(String, u32)> = upper_carriers
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, carrier)| {
+                    let label = if idx == 0 {
+                        "Branch 1 (left)".to_string()
+                    } else if idx + 1 == count {
+                        format!("Branch {count} (right)")
+                    } else {
+                        format!("Branch {}", idx + 1)
+                    };
+                    let end = doc
+                        .stitches
+                        .iter()
+                        .filter(|st| {
+                            st.course >= raw_start
+                                && st.carrier_ids.iter().any(|c| c.as_str() == *carrier)
+                        })
+                        .map(|st| st.course)
+                        .max()
+                        .and_then(|c| c.checked_add(1))?;
+                    Some((label, end))
+                })
+                .collect();
+            if branch_ends.len() == count
+                && branch_ends.iter().any(|(_, end)| *end != branch_ends[0].1)
+            {
+                let summary: Vec<String> = branch_ends
+                    .into_iter()
+                    .map(|(label, end)| format!("{label} finishes at chart course {end}"))
+                    .collect();
+                let _ = writeln!(instr, "Asymmetric branch heights: {}.", summary.join("; "));
+            }
+        } else {
+            let left_end = doc
+                .metadata
+                .get("left_branch_bind_off_course")
+                .and_then(|v| v.parse::<u32>().ok())
+                .and_then(|c| c.checked_add(1));
+            let right_end = doc
+                .metadata
+                .get("right_branch_bind_off_course")
+                .and_then(|v| v.parse::<u32>().ok())
+                .and_then(|c| c.checked_add(1));
+            if let (Some(l_end), Some(r_end)) = (left_end, right_end)
+                && l_end != r_end
+            {
+                let _ = writeln!(
+                    instr,
+                    "Asymmetric branch heights: left branch finishes at chart course {l_end}; right branch finishes at chart course {r_end}."
+                );
+            }
         }
         if let Some(ids) = doc.metadata.get("held_neck_stitch_ids") {
             let label = if manual_gap_bind_off {
@@ -2346,5 +2440,122 @@ mod tests {
         );
         assert!(asym_guide.contains("Manually bound-off gap source stitch IDs:"));
         assert!(!asym_guide.contains("Keep the neckline loops on hold"));
+    }
+
+    #[test]
+    fn divided_hem_and_asymmetric_three_branch_guides_report_exact_courses_and_carriers() {
+        use ftx_pattern::knit::{
+            GaugeSpec, MachineProfile, OutlinePanelSpec, WearerAgeClass, draft_outline_panel,
+        };
+
+        let hand_profile = MachineProfile::hand_knit(4.0);
+        let hand_gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: hand_profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: None,
+            relaxed_after_wash: true,
+        };
+
+        // 1. Divided hem (M-hem / two lower sections joining into one body).
+        let hem_spec = OutlinePanelSpec {
+            name: "divided_hem_panel".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [40.0, 40.0],
+                [80.0, 40.0],
+                [80.0, 0.0],
+                [120.0, 0.0],
+                [120.0, 100.0],
+                [0.0, 100.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: hand_profile.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let hem = draft_outline_panel(&hem_spec, &hand_gauge, &hand_profile).unwrap();
+        let join: u32 = hem.doc.metadata["hem_join_course"].parse().unwrap();
+        let hem_export = export_hand_knit_document(&hem.doc, "2026-12-03T20:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&hem_export.svg_text, "hem.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&hem_export.pdf_bytes, "hem.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        let hem_guide = &hem_export.instructions_text;
+        assert!(
+            hem_guide.contains("## Divided hem construction")
+                && hem_guide.contains(&format!("through chart course {join}"))
+                && hem_guide.contains(&format!(
+                    "- Left lower hem: carrier {}.",
+                    hem.doc.metadata["hem_left_carrier"]
+                ))
+                && hem_guide.contains(&format!(
+                    "- Right lower hem: carrier {}.",
+                    hem.doc.metadata["hem_right_carrier"]
+                ))
+                && hem_guide.contains(&format!(
+                    "At chart course {}, join both lower sections into one continuous body row using carrier {} ",
+                    join + 1,
+                    hand_profile.carrier_ids[0].as_str()
+                ))
+                && hem_guide.contains("and retire carrier "),
+            "divided-hem guide should document both lower sections and the join:\n{hem_guide}"
+        );
+
+        // 2. Three-prong crown where outer branches match in height while the middle branch is taller.
+        let tall_mid_spec = OutlinePanelSpec {
+            name: "tall_middle_crown".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [160.0, 0.0],
+                [160.0, 100.0],
+                [120.0, 100.0],
+                [120.0, 60.0],
+                [100.0, 60.0],
+                [100.0, 130.0],
+                [60.0, 130.0],
+                [60.0, 60.0],
+                [40.0, 60.0],
+                [40.0, 100.0],
+                [0.0, 100.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-200tex".to_string(),
+            carrier_id: hand_profile.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let crown = draft_outline_panel(&tall_mid_spec, &hand_gauge, &hand_profile).unwrap();
+        let crown_export = export_hand_knit_document(&crown.doc, "2026-12-03T20:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&crown_export.svg_text, "tall_crown.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&crown_export.pdf_bytes, "tall_crown.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        let crown_guide = &crown_export.instructions_text;
+        assert!(
+            crown_guide.contains(
+                "Asymmetric branch heights: Branch 1 (left) finishes at chart course 11; Branch 2 finishes at chart course 14; Branch 3 (right) finishes at chart course 11."
+            ),
+            "asymmetric 3-branch guide must report every branch completion chart course:\n{crown_guide}"
+        );
     }
 }

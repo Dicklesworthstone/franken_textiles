@@ -302,6 +302,19 @@ pub fn export_brother_ayab(
         }
     }
 
+    if doc.metadata.contains_key("hem_join_course")
+        || doc.metadata.contains_key("hem_left_carrier")
+        || doc.metadata.contains_key("hem_right_carrier")
+    {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "Brother AYAB manual carriage workflow does not support divided-hem outlines (hem_join_course) with two simultaneous lower hem carriers",
+        )
+        .repair(
+            "export the verified Knitout v2 program and bed-separated hand-knit charts, or draft a continuous hem outline",
+        ));
+    }
+
     let shoulder_start = doc
         .metadata
         .get("shoulder_start_course")
@@ -4358,5 +4371,56 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
         assert!(err.message.contains("own source needle"), "{}", err.message);
+    }
+
+    #[test]
+    fn divided_hem_outline_refuses_explicitly_rather_than_as_fair_isle() {
+        use ftx_pattern::knit::{GaugeSpec, OutlinePanelSpec, draft_outline_panel};
+
+        let mut kh930 = MachineProfile::brother_kh930_ayab();
+        kh930.requires_calibration_swatch = false;
+        let gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: kh930.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: None,
+            relaxed_after_wash: true,
+        };
+        let spec = OutlinePanelSpec {
+            name: "divided_hem_ayab".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            outline_mm: vec![
+                [0.0, 0.0],
+                [40.0, 0.0],
+                [40.0, 40.0],
+                [80.0, 40.0],
+                [80.0, 0.0],
+                [120.0, 0.0],
+                [120.0, 100.0],
+                [0.0, 100.0],
+            ],
+            rib_hem_courses: 0,
+            cam_setting: 6.0,
+            yarn_id: "merino-main".to_string(),
+            carrier_id: kh930.carrier_ids[0].clone(),
+            has_hood_or_neck_drawstring: false,
+            tolerance_mm: None,
+        };
+        let draft = draft_outline_panel(&spec, &gauge, &kh930).unwrap();
+        assert!(draft.doc.metadata.contains_key("hem_join_course"));
+        let bundle = compile_knit_doc(&draft.doc, &kh930, None, None, None).unwrap();
+        let err = export_brother_ayab(&draft.doc, &kh930, &bundle).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            err.message.contains("divided-hem") && err.message.contains("hem_join_course"),
+            "expected explicit divided-hem refusal, got: {}",
+            err.message
+        );
+        assert!(
+            !err.message.contains("Fair Isle"),
+            "plain divided-hem outline must not be misclassified as 2-color Fair Isle: {}",
+            err.message
+        );
     }
 }
