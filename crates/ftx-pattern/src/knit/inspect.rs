@@ -2336,7 +2336,7 @@ mod tests {
         let report = inspect_knit_doc(
             &divided,
             &KnitInspectOptions {
-                machines: vec![ayab.id.clone(), "hand-knit".to_string()],
+                machines: vec![ayab.id.clone()],
                 ..KnitInspectOptions::default()
             },
         )
@@ -2345,11 +2345,15 @@ mod tests {
         assert_eq!(ayab_row.machine_id, "brother-kh930-ayab");
         assert!(!ayab_row.hardware_compatible);
         assert!(ayab_row.estimated_time.is_none());
+        assert_eq!(
+            ayab_row.blockers.len(),
+            1,
+            "expected only the Brother AYAB divided-hem blocker, got {:?}",
+            ayab_row.blockers
+        );
         assert!(
-            ayab_row
-                .blockers
-                .iter()
-                .any(|b| b.contains("divided-hem") && b.contains("hem_join_course")),
+            ayab_row.blockers[0].contains("divided-hem")
+                && ayab_row.blockers[0].contains("hem_join_course"),
             "expected Brother AYAB divided-hem blocker, got {:?}",
             ayab_row.blockers
         );
@@ -2361,8 +2365,48 @@ mod tests {
             "divided-hem outline must not emit AYAB Fair Isle advisory: {:?}",
             ayab_row.advisories
         );
-        // Hand-knit remains compatible for the same divided-hem document.
-        let hand_row = &report.machine_compatibility[1];
+
+        // Non-AYAB hand-knit profile remains compatible for its own divided-hem outline.
+        let hand = MachineProfile::hand_knit(4.0);
+        let hand_gauge = GaugeSpec {
+            needle_pitch_mm: hand.needle_pitch_mm,
+            ..gauge
+        };
+        let hand_divided = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "hand_divided_hem_inspect".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                outline_mm: vec![
+                    [0.0, 0.0],
+                    [40.0, 0.0],
+                    [40.0, 40.0],
+                    [80.0, 40.0],
+                    [80.0, 0.0],
+                    [120.0, 0.0],
+                    [120.0, 100.0],
+                    [0.0, 100.0],
+                ],
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-main".to_string(),
+                carrier_id: hand.carrier_ids[0].clone(),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &hand_gauge,
+            &hand,
+        )
+        .unwrap()
+        .doc;
+        let hand_report = inspect_knit_doc(
+            &hand_divided,
+            &KnitInspectOptions {
+                machines: vec!["hand-knit".to_string()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let hand_row = &hand_report.machine_compatibility[0];
         assert!(
             hand_row.hardware_compatible,
             "blockers: {:?}",
