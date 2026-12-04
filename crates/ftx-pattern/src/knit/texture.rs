@@ -206,6 +206,35 @@ fn infeasible(msg: impl Into<String>) -> Refusal {
     Refusal::new(RefusalCode::MachineStateInfeasible, msg)
 }
 
+fn parse_optional_course_meta(doc: &KnitDoc, key: &str) -> Result<Option<u32>, Refusal> {
+    match doc.metadata.get(key) {
+        Some(raw) => raw
+            .parse::<u32>()
+            .map(Some)
+            .map_err(|_| invalid(format!("invalid {key} metadata '{raw}'"))),
+        None => Ok(None),
+    }
+}
+
+fn parse_held_neck_stitch_ids(doc: &KnitDoc) -> Result<BTreeSet<u32>, Refusal> {
+    let Some(raw) = doc.metadata.get("held_neck_stitch_ids") else {
+        return Ok(BTreeSet::new());
+    };
+    let mut ids = BTreeSet::new();
+    for tok in raw.split(',') {
+        let id = tok
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| invalid(format!("invalid held_neck_stitch_ids metadata '{raw}'")))?;
+        if !ids.insert(id) {
+            return Err(invalid(format!(
+                "duplicate stitch id {id} in held_neck_stitch_ids metadata"
+            )));
+        }
+    }
+    Ok(ids)
+}
+
 /// Apply a verified stitch texture, rib pattern, stripe schedule, or 2-color stranded Fair Isle
 /// motif to a flat `KnitDoc` within `zone` for the target `profile`.
 ///
@@ -367,19 +396,8 @@ pub fn apply_stitch_texture(
             }
         }
     }
-    let held_neck_ids: BTreeSet<u32> = doc
-        .metadata
-        .get("held_neck_stitch_ids")
-        .map(|raw| {
-            raw.split(',')
-                .filter_map(|tok| tok.trim().parse::<u32>().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    let shoulder_start = doc
-        .metadata
-        .get("shoulder_start_course")
-        .and_then(|s| s.parse::<u32>().ok());
+    let held_neck_ids = parse_held_neck_stitch_ids(doc)?;
+    let shoulder_start = parse_optional_course_meta(doc, "shoulder_start_course")?;
 
     let mut out = doc.clone();
     let mut modified_stitches = 0usize;
@@ -1636,10 +1654,7 @@ fn splice_stranded_passes(
 /// A validated manual-gap upper-branch tail retains each independent carrier's own alternating direction.
 fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
     let upper_branches = super::compile::manual_upper_branch_directions(doc)?;
-    let shoulder_start = doc
-        .metadata
-        .get("shoulder_start_course")
-        .and_then(|raw| raw.parse::<u32>().ok());
+    let shoulder_start = parse_optional_course_meta(doc, "shoulder_start_course")?;
     let mut by_course: BTreeMap<u32, Vec<&StitchNode>> = BTreeMap::new();
     for st in &doc.stitches {
         by_course.entry(st.course).or_default().push(st);
@@ -2548,6 +2563,83 @@ mod tests {
             let mut test_profile = profile.clone();
             test_profile.requires_calibration_swatch = false;
             compile_knit_doc(&drafted.doc, &test_profile, None, None, None).unwrap();
+        }
+    }
+
+    #[test]
+    fn apply_stitch_texture_refuses_malformed_shoulder_and_held_neck_metadata() {
+        let profile = MachineProfile::hand_knit(4.0);
+        let gauge = GaugeSpec {
+            wales_per_100mm: 20.0,
+            courses_per_100mm: 28.0,
+            needle_pitch_mm: profile.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let panel = super::super::draft::ParametricPanelSpec {
+            name: "meta_guard".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            hem_width_mm: 180.0,
+            chest_width_mm: 180.0,
+            length_mm: 140.0,
+            armhole_depth_mm: 50.0,
+            armhole_inset_total_mm: 16.0,
+            neck_width_mm: 60.0,
+            neck_depth_mm: 30.0,
+            rib_hem_courses: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-main".to_string(),
+            carrier_id: CarrierId("1".into()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let base = super::super::draft::draft_short_row_neckline_panel(&panel, &gauge, &profile, 0)
+            .unwrap();
+        assert!(base.metadata.contains_key("shoulder_start_course"));
+        assert!(base.metadata.contains_key("held_neck_stitch_ids"));
+
+        for (key, bad_val, expected) in [
+            (
+                "shoulder_start_course",
+                "not-a-course",
+                "invalid shoulder_start_course metadata",
+            ),
+            (
+                "held_neck_stitch_ids",
+                "",
+                "invalid held_neck_stitch_ids metadata",
+            ),
+            (
+                "held_neck_stitch_ids",
+                "1,bad,3",
+                "invalid held_neck_stitch_ids metadata",
+            ),
+            (
+                "held_neck_stitch_ids",
+                "12,12",
+                "duplicate stitch id 12 in held_neck_stitch_ids metadata",
+            ),
+        ] {
+            let mut mutated = base.clone();
+            mutated
+                .metadata
+                .insert(key.to_string(), bad_val.to_string());
+            let err = apply_stitch_texture(
+                &mutated,
+                &StitchTexture::Seed,
+                &TextureZone::default(),
+                &profile,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "{key}={bad_val}: {err}"
+            );
+            assert!(
+                err.message.contains(expected),
+                "{key}={bad_val}: expected '{expected}' in '{err}'"
+            );
         }
     }
 }

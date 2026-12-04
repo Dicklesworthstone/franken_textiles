@@ -315,10 +315,14 @@ pub fn export_brother_ayab(
         ));
     }
 
-    let shoulder_start = doc
-        .metadata
-        .get("shoulder_start_course")
-        .and_then(|raw| raw.parse::<u32>().ok());
+    let shoulder_start = match doc.metadata.get("shoulder_start_course") {
+        Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+            unsupported_manual(
+                "AYAB split-shoulder schedule requires a valid shoulder_start_course",
+            )
+        })?),
+        None => None,
+    };
     let is_fair_isle = course_carriers.iter().any(|(&course, carriers)| {
         carriers.len() > 1 && shoulder_start.is_none_or(|sh| course < sh)
     });
@@ -4420,6 +4424,28 @@ mod tests {
         assert!(
             !err.message.contains("Fair Isle"),
             "plain divided-hem outline must not be misclassified as 2-color Fair Isle: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn malformed_shoulder_start_course_refuses_explicitly_before_fair_isle_classification() {
+        let mut kh930 = MachineProfile::brother_kh930_ayab();
+        kh930.requires_calibration_swatch = false;
+        let doc =
+            ftx_pattern::knit::draft_calibration_swatch(&kh930, "synthetic-main", 6, 4, &[6.0])
+                .unwrap();
+        let bundle = compile_knit_doc(&doc, &kh930, None, None, None).unwrap();
+        let mut mutated = doc;
+        mutated.metadata.insert(
+            "shoulder_start_course".to_string(),
+            "not-a-course".to_string(),
+        );
+        let err = export_brother_ayab(&mutated, &kh930, &bundle).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            err.message.contains("valid shoulder_start_course"),
+            "expected explicit shoulder_start_course refusal, got: {}",
             err.message
         );
     }
