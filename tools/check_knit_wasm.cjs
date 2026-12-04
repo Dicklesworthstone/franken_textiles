@@ -160,6 +160,41 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   const crossed = {...outlineRequest.panel, outline_mm: [[0, 0], [40, 40], [40, 0], [0, 40]]};
   await sendRefusal({type: 'outline', payload: {...outlineRequest, panel: crossed}});
 
+  // Curved Bezier SVG path outline (exact Section 2b curved_scoop_bodice_svg preset) flattens and drafts cleanly.
+  const curvedSvgPath = 'M -110 0 L 110 0 Q 102 -75 116 -145 C 102 -156 94 -174 94 -240 L 45 -240 Q 32 -192 0 -192 Q -32 -192 -45 -240 L -94 -240 C -94 -174 -102 -156 -116 -145 Q -102 -75 -110 0 Z';
+  const curvedPanel = {
+    name: 'curved_scoop_bodice_svg',
+    wearer_age_class: 'child3_to14',
+    rib_hem_courses: 0,
+    cam_setting: 7,
+    yarn_id: 'merino-200tex',
+    carrier_id: '1',
+  };
+  const curvedOutline = await sendOk({
+    type: 'outline',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {wales_per_100mm: 22, courses_per_100mm: 30, needle_pitch_mm: 25.4 / 7, relaxed_after_wash: false},
+      panel: curvedPanel,
+      svg_path: curvedSvgPath,
+    },
+  });
+  assert.equal(curvedOutline.svg_flattening_max_error_mm, 0.1);
+  assert(Array.isArray(curvedOutline.flattened_outline_mm) && curvedOutline.flattened_outline_mm.length > 10,
+    'curved SVG path must return flattened_outline_mm vertices');
+  assert(curvedOutline.fidelity.formed_courses > 40);
+  assert.equal(curvedOutline.fit_claimed, false);
+  assert.equal(curvedOutline.hardware_execution_authorized, false);
+  await sendRefusal({
+    type: 'outline',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {wales_per_100mm: 22, courses_per_100mm: 30, needle_pitch_mm: 25.4 / 7, relaxed_after_wash: false},
+      panel: {...curvedPanel, outline_mm: [[0, 0], [40, 0], [40, 40], [0, 40]]},
+      svg_path: curvedSvgPath,
+    },
+  });
+
   // 1. Swatch (Kniterate 7E) -> exact KCode read-back verification + replay into knit_export_json.
   const kniterateSwatch = await sendOk({
     type: 'swatch',

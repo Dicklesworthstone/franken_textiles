@@ -907,6 +907,17 @@ const OUTLINE_PRESETS = Object.freeze({
   ]),
 });
 
+const OUTLINE_SVG_PRESETS = Object.freeze({
+  curved_scoop_bodice_svg:
+    "M -110 0 L 110 0 Q 102 -75 116 -145 C 102 -156 94 -174 94 -240 L 45 -240 Q 32 -192 0 -192 Q -32 -192 -45 -240 L -94 -240 C -94 -174 -102 -156 -116 -145 Q -102 -75 -110 0 Z",
+});
+
+function outlinePresetText(key) {
+  if (Object.hasOwn(OUTLINE_PRESETS, key)) return JSON.stringify(OUTLINE_PRESETS[key]);
+  if (Object.hasOwn(OUTLINE_SVG_PRESETS, key)) return OUTLINE_SVG_PRESETS[key];
+  return null;
+}
+
 function clearOutlineResult() {
   cancelOutlineBtn.disabled = pendingOutlineRequests.size === 0;
   latestOutlineKnit = null;
@@ -1046,9 +1057,26 @@ function renderOutline(res, outlineContext) {
   } catch {
     parsedDoc = null;
   }
-  const points = Array.isArray(outlineContext?.outline_mm) && outlineContext.outline_mm.length >= 3
-    ? outlineContext.outline_mm
-    : [];
+  const hasSvgFlattening = Boolean(outlineContext?.used_svg_path) ||
+    res.flattened_outline_mm !== undefined ||
+    res.svg_flattening_max_error_mm !== undefined;
+  let flattenedPoints = null;
+  let svgFlatteningErrorMm = null;
+  if (hasSvgFlattening) {
+    const validFlattened = Array.isArray(res.flattened_outline_mm) &&
+      res.flattened_outline_mm.length >= 3 &&
+      res.flattened_outline_mm.every((pt) =>
+        Array.isArray(pt) && pt.length === 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1]));
+    if (!validFlattened || !Number.isFinite(res.svg_flattening_max_error_mm) || res.svg_flattening_max_error_mm <= 0) {
+      throw new Error("The engine returned incomplete SVG flattening geometry.");
+    }
+    flattenedPoints = res.flattened_outline_mm;
+    svgFlatteningErrorMm = res.svg_flattening_max_error_mm;
+  }
+  const points = flattenedPoints ||
+    (Array.isArray(outlineContext?.outline_mm) && outlineContext.outline_mm.length >= 3
+      ? outlineContext.outline_mm
+      : []);
   const overlaySvg = buildOutlineOverlaySvg(points, f, parsedDoc);
   renderSvg(document.getElementById("outlineSvgBox"), overlaySvg);
 
@@ -1056,6 +1084,9 @@ function renderOutline(res, outlineContext) {
   makeDownload(dl, "outline_panel.knit.json", res.pattern_json, "application/json");
   makeDownload(dl, "outline_fidelity.json", JSON.stringify(f, null, 2) + "\n", "application/json");
   makeDownload(dl, "outline_overlay.svg", overlaySvg, "image/svg+xml");
+  if (flattenedPoints) {
+    makeDownload(dl, "outline_flattened.json", JSON.stringify(flattenedPoints, null, 2) + "\n", "application/json");
+  }
   if (res.texture_report) {
     makeDownload(dl, "outline_texture_report.json", JSON.stringify(res.texture_report, null, 2) + "\n", "application/json");
   }
@@ -1074,13 +1105,19 @@ function renderOutline(res, outlineContext) {
   const textureDetail = tr?.texture_name
     ? ` · texture ${tr.texture_name} (${tr.modified_stitches} stitches modified${floatParts.length ? `, ${floatParts.join(", ")}` : ""})`
     : "";
+  const svgDetail = svgFlatteningErrorMm !== null
+    ? ` · SVG flattening <= ${svgFlatteningErrorMm.toFixed(2)} mm (${flattenedPoints.length} vertices)`
+    : "";
   document.getElementById("outlineSummary").textContent =
-    `Drafted ${res.stitch_count} stitches across ${f.formed_courses} formed courses for ${outlineName} · max edge error ${f.max_edge_error_mm.toFixed(2)} mm (tolerance ${f.tolerance_mm.toFixed(2)} mm, worst course ${f.worst_course}) · overlap ${(100 * f.area_overlap).toFixed(1)}% · ${f.decreases ?? 0} decreases · ${f.cast_on_increases ?? 0} edge cast-ons · ${f.held_loops ?? 0} held loops${textureDetail} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · fit_claimed=${res.fit_claimed} · hardware_execution_authorized=${res.hardware_execution_authorized}`;
+    `Drafted ${res.stitch_count} stitches across ${f.formed_courses} formed courses for ${outlineName} · max edge error ${f.max_edge_error_mm.toFixed(2)} mm (tolerance ${f.tolerance_mm.toFixed(2)} mm, worst course ${f.worst_course}) · overlap ${(100 * f.area_overlap).toFixed(1)}% · ${f.decreases ?? 0} decreases · ${f.cast_on_increases ?? 0} edge cast-ons · ${f.held_loops ?? 0} held loops${svgDetail}${textureDetail} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · fit_claimed=${res.fit_claimed} · hardware_execution_authorized=${res.hardware_execution_authorized}`;
 
   const worstRow = f.rows.find((row) => row.course === f.worst_course) || null;
   const summaryPayload = {
     doc_sha256: res.doc_sha256,
     stitch_count: res.stitch_count,
+    ...(svgFlatteningErrorMm !== null
+      ? { svg_flattening_max_error_mm: svgFlatteningErrorMm, flattened_vertex_count: flattenedPoints.length }
+      : {}),
     fidelity: {
       formed_courses: f.formed_courses,
       max_wales: f.max_wales,
@@ -2543,39 +2580,111 @@ for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "pa
 
 function applyOutlinePreset(presetKey) {
   const key = presetKey || document.getElementById("outlinePreset").value || "scoop_neck_front";
-  const points = Object.hasOwn(OUTLINE_PRESETS, key) ? OUTLINE_PRESETS[key] : null;
-  if (!points) return;
-  document.getElementById("outlinePoints").value = JSON.stringify(points);
+  const text = outlinePresetText(key);
+  if (text === null) return;
+  document.getElementById("outlinePoints").value = text;
   document.getElementById("outlineName").value = key;
 }
 
-function parseOutlinePointsJson(rawText) {
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (err) {
-    throw new Error(`Outline JSON could not be parsed: ${err?.message || err}`);
+const SVG_NON_PATH_SHAPE_TAGS = new Set(["rect", "circle", "ellipse", "polygon", "polyline", "line"]);
+
+function extractSvgPathFromMarkup(markup) {
+  if (typeof DOMParser !== "function") {
+    throw new Error("This browser cannot parse SVG markup locally; paste the closed path d=\"M … Z\" string directly.");
   }
-  const rawPoints = Array.isArray(parsed)
-    ? parsed
-    : (parsed && typeof parsed === "object" && Array.isArray(parsed.outline_mm)
-      ? parsed.outline_mm
-      : (parsed && typeof parsed === "object" && Array.isArray(parsed.panel?.outline_mm)
-        ? parsed.panel.outline_mm
-        : null));
-  if (!rawPoints || rawPoints.length < 3) {
+  const parsed = new DOMParser().parseFromString(String(markup || ""), "image/svg+xml");
+  const root = parsed.documentElement;
+  if (!root || String(root.localName || root.nodeName || "").toLowerCase() !== "svg") {
+    throw new Error("SVG outline file could not be parsed as an <svg> document.");
+  }
+  const nodes = [root, ...Array.from(parsed.querySelectorAll("*"))];
+  const paths = [];
+  for (const el of nodes) {
+    const tag = String(el.localName || el.nodeName || "").toLowerCase();
+    if (tag === "parsererror") {
+      throw new Error("SVG outline file contains malformed XML.");
+    }
+    if (BLOCKED_SVG_TAGS.has(tag)) {
+      throw new Error(`Refused unsafe <${tag}> element in SVG outline document.`);
+    }
+    if (SVG_NON_PATH_SHAPE_TAGS.has(tag)) {
+      throw new Error(`SVG outline contains a <${tag}> primitive; convert all shapes to a single closed <path d="M … Z"> before importing.`);
+    }
+    for (const attr of Array.from(el.attributes || [])) {
+      if (String(attr.name || "").toLowerCase() === "transform" && String(attr.value || "").trim()) {
+        throw new Error("SVG transform attributes are not applied automatically; flatten transforms to path coordinates before importing.");
+      }
+    }
+    if (tag === "path") paths.push(el);
+  }
+  if (paths.length === 0) {
+    throw new Error('SVG document contains no <path> element; supply a single closed <path d="M … Z">.');
+  }
+  if (paths.length > 1) {
+    throw new Error(`SVG document contains ${paths.length} <path> elements; supply a single closed outline path.`);
+  }
+  const dAttr = Array.from(paths[0].attributes || []).find((a) => String(a.name || "").toLowerCase() === "d");
+  const d = String(dAttr?.value || "").trim();
+  if (!d) {
+    throw new Error("SVG <path> element has an empty d attribute.");
+  }
+  return d;
+}
+
+function parseOutlinePointsArray(rawPoints) {
+  if (!Array.isArray(rawPoints) || rawPoints.length < 3) {
     throw new Error("Supply a JSON array of at least 3 [x_mm, y_mm] polygon vertices (or an object with outline_mm / panel.outline_mm).");
   }
   if (rawPoints.length > 2000) {
     throw new Error("Outline polygon exceeds the 2,000-vertex engine limit.");
   }
-  const points = rawPoints.map((pt, i) => {
+  return rawPoints.map((pt, i) => {
     if (!Array.isArray(pt) || pt.length !== 2 || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
       throw new Error(`Outline vertex ${i} must be a pair [x_mm, y_mm] of finite numbers.`);
     }
     return [pt[0], pt[1]];
   });
-  return points;
+}
+
+function parseOutlineGeometryInput(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    throw new Error("Select a starting shape preset, enter [[x_mm, y_mm], …] vertices or an SVG path (M … Z), or load an outline file.");
+  }
+  if (trimmed.startsWith("<")) {
+    return { kind: "svg_path", svg_path: extractSvgPathFromMarkup(trimmed) };
+  }
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      throw new Error(`Outline JSON could not be parsed: ${err?.message || err}`);
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const hasSvgPath = Object.hasOwn(parsed, "svg_path") && parsed.svg_path !== null;
+      const hasOutline = Object.hasOwn(parsed, "outline_mm") ||
+        (parsed.panel && typeof parsed.panel === "object" && Object.hasOwn(parsed.panel, "outline_mm"));
+      if (hasSvgPath && hasOutline) {
+        throw new Error("Supply geometry once: either outline_mm or svg_path, not both.");
+      }
+      if (hasSvgPath) {
+        if (typeof parsed.svg_path !== "string" || !parsed.svg_path.trim()) {
+          throw new Error("svg_path must be a nonempty SVG path string.");
+        }
+        return { kind: "svg_path", svg_path: parsed.svg_path.trim() };
+      }
+      const rawPoints = Array.isArray(parsed.outline_mm)
+        ? parsed.outline_mm
+        : (Array.isArray(parsed.panel?.outline_mm) ? parsed.panel.outline_mm : null);
+      return { kind: "polygon", outline_mm: parseOutlinePointsArray(rawPoints) };
+    }
+    return { kind: "polygon", outline_mm: parseOutlinePointsArray(parsed) };
+  }
+  if (trimmed.startsWith("M") || trimmed.startsWith("m")) {
+    return { kind: "svg_path", svg_path: trimmed };
+  }
+  throw new Error("Supply a JSON polygon ([[x_mm, y_mm], …]), a closed SVG path starting with M/m (M … Z), or a single-path <svg> document.");
 }
 
 runOutlineBtn.addEventListener("click", async () => {
@@ -2632,22 +2741,22 @@ runOutlineBtn.addEventListener("click", async () => {
     let pointsText;
     if (outlineFile) {
       if (!Number.isSafeInteger(outlineFile.size) || outlineFile.size <= 0 || outlineFile.size > MAX_OUTLINE_INPUT_BYTES) {
-        throw new Error("Outline JSON file must be nonempty and no larger than 1 MiB.");
+        throw new Error("Outline file must be nonempty and no larger than 1 MiB.");
       }
       pendingOutlineRequests.add(request);
       cancelOutlineBtn.disabled = false;
-      statusEl.textContent = "Reading local 2D outline JSON…";
+      statusEl.textContent = "Reading local 2D outline file…";
       pointsText = await outlineFile.text();
       if (request !== latestRequestByKind.outline || !engineReady) return;
     } else {
       pointsText = document.getElementById("outlinePoints").value.trim();
       if (!pointsText) {
-        throw new Error("Select a starting shape preset, enter [[x_mm, y_mm], …] vertices, or load an outline JSON file.");
+        throw new Error("Select a starting shape preset, enter [[x_mm, y_mm], …] vertices or an SVG path (M … Z), or load an outline file.");
       }
       pendingOutlineRequests.add(request);
       cancelOutlineBtn.disabled = false;
     }
-    const outlineMm = parseOutlinePointsJson(pointsText);
+    const geometry = parseOutlineGeometryInput(pointsText);
     const payload = {
       machine,
       gauge: {
@@ -2660,7 +2769,7 @@ runOutlineBtn.addEventListener("click", async () => {
       panel: {
         name,
         wearer_age_class: ageClass,
-        outline_mm: outlineMm,
+        ...(geometry.kind === "polygon" ? { outline_mm: geometry.outline_mm } : {}),
         rib_hem_courses: rib,
         cam_setting: defaults.cam_setting,
         yarn_id: "merino-200tex",
@@ -2668,13 +2777,19 @@ runOutlineBtn.addEventListener("click", async () => {
         has_hood_or_neck_drawstring: false,
         ...(toleranceMm !== undefined ? { tolerance_mm: toleranceMm } : {}),
       },
+      ...(geometry.kind === "svg_path" ? { svg_path: geometry.svg_path } : {}),
       ...(texture ? { texture } : {}),
       ...(textureZone ? { texture_zone: textureZone } : {}),
     };
     if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_OUTLINE_INPUT_BYTES) {
       throw new Error("The encoded 2D outline request exceeds the 1 MiB engine budget.");
     }
-    outlineContextByRequest.set(request, { machine, name, outline_mm: outlineMm });
+    outlineContextByRequest.set(request, {
+      machine,
+      name,
+      outline_mm: geometry.kind === "polygon" ? geometry.outline_mm : null,
+      used_svg_path: geometry.kind === "svg_path",
+    });
     statusEl.textContent = "Drafting custom 2D outline panel…";
     worker.postMessage({ type: "outline", request, payload });
     dispatched = true;
@@ -2779,7 +2894,8 @@ for (const id of [
     if (id === "outlinePoints") {
       document.getElementById("outlineFile").value = "";
       const presetEl = document.getElementById("outlinePreset");
-      if (Object.hasOwn(OUTLINE_PRESETS, presetEl.value) && control.value.trim() !== JSON.stringify(OUTLINE_PRESETS[presetEl.value])) {
+      const presetText = outlinePresetText(presetEl.value);
+      if (presetText !== null && control.value.trim() !== presetText) {
         presetEl.value = "custom";
       }
     }

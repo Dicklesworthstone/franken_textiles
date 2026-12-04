@@ -3644,6 +3644,81 @@ assert.equal(elMap.inspectPatternHandoff.hidden, false);
 elMap.inspectPattern.handlers.change();
 assert.equal(elMap.inspectPatternHandoff.hidden, true, "selecting local inspectPattern must clear Section 9 handoff");
 elMap.outlineFile.value = "";
+
+// Section 2b SVG Bezier path preset, <svg> markup extraction, flattening download, and fail-closed rejections.
+elMap.outlinePreset.value = "curved_scoop_bodice_svg";
+elMap.outlinePreset.handlers.change();
+assert.equal(elMap.outlineName.value, "curved_scoop_bodice_svg");
+assert.match(elMap.outlinePoints.value, /^M -110 0 .* Z$/);
+elMap.outlineMachine.value = "kniterate-7e";
+elMap.outlineMachine.handlers.change();
+elMap.outlineTexture.value = "stockinette";
+elMap.outlineTexture.handlers.change();
+await elMap.runOutline.handlers.click();
+const svgOutlineReq = posted.at(-1);
+assert.equal(svgOutlineReq.type, "outline");
+assert.equal(svgOutlineReq.payload.panel.outline_mm, undefined, "svg_path request must omit panel.outline_mm");
+assert.match(svgOutlineReq.payload.svg_path, /^M -110 0 .* Q .* C .* Z$/);
+// Missing flattened_outline_mm on an svg_path response must refuse render fail-closed.
+workerInstance.onmessage({
+  data: { type: "result", kind: "outline", request: svgOutlineReq.request, result: outlinePageRes },
+});
+assert.equal(elMap.outlineOut.hidden, true, "svg_path result missing flattened_outline_mm must refuse render");
+assert.match(elMap.error.textContent, /incomplete SVG flattening geometry/);
+
+// Valid svg_path response draws flattened outline target and provides outline_flattened.json download.
+await elMap.runOutline.handlers.click();
+const svgOutlineReq2 = posted.at(-1);
+const flattenedPoly = [[-110, 0], [110, 0], [116, 145], [94, 240], [-94, 240], [-116, 145]];
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "outline",
+    request: svgOutlineReq2.request,
+    result: {
+      ...outlinePageRes,
+      texture_report: null,
+      svg_flattening_max_error_mm: 0.1,
+      flattened_outline_mm: flattenedPoly,
+    },
+  },
+});
+assert.equal(elMap.outlineOut.hidden, false);
+assert.match(elMap.outlineSummary.textContent, /SVG flattening <= 0\.10 mm \(6 vertices\)/);
+assert.deepEqual(
+  elMap.outlineDownloads.children.map((a) => a.download),
+  ["outline_panel.knit.json", "outline_fidelity.json", "outline_overlay.svg", "outline_flattened.json"],
+);
+assert.deepEqual(
+  JSON.parse(await blobByUrl.get(elMap.outlineDownloads.children[3].href).text()),
+  flattenedPoly,
+);
+
+// Single-path <svg> upload extracts d attribute cleanly; multi-path, transform, non-path primitive, script, and dual geometry refuse.
+elMap.outlineFile.files = [localFile('<svg xmlns="http://www.w3.org/2000/svg"><path d="M -50 0 L 50 0 L 50 -80 L -50 -80 Z"/></svg>')];
+elMap.outlineFile.handlers.change();
+assert.equal(elMap.outlinePreset.value, "custom");
+await elMap.runOutline.handlers.click();
+assert.equal(posted.at(-1).payload.svg_path, "M -50 0 L 50 0 L 50 -80 L -50 -80 Z");
+assert.equal(posted.at(-1).payload.panel.outline_mm, undefined);
+workerInstance.onmessage({
+  data: { type: "refusal", kind: "outline", request: posted.at(-1).request, code: "invalid_document", message: "stub" },
+});
+const postedBeforeBadSvg = posted.length;
+for (const [badContent, pattern] of [
+  ['<svg><path d="M 0 0 L 10 0 L 10 -10 Z"/><path d="M 20 0 L 30 0 L 30 -10 Z"/></svg>', /2 <path> elements/],
+  ['<svg><g transform="scale(2)"><path d="M 0 0 L 10 0 L 10 -10 Z"/></g></svg>', /transform attributes/],
+  ['<svg><rect x="0" y="0" width="10" height="10"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<rect> primitive/],
+  ['<svg><script>alert(1)</script><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /unsafe <script>/],
+  [JSON.stringify({ svg_path: "M 0 0 L 10 0 L 10 -10 Z", outline_mm: [[0, 0], [10, 0], [10, 10]] }), /Supply geometry once/],
+]) {
+  elMap.outlineFile.files = [localFile(badContent)];
+  elMap.outlineFile.handlers.change();
+  await elMap.runOutline.handlers.click();
+  assert.equal(posted.length, postedBeforeBadSvg, `bad SVG/dual geometry must refuse before worker post: ${badContent}`);
+  assert.match(elMap.error.textContent, pattern);
+}
+elMap.outlineFile.value = "";
 elMap.outlinePreset.value = "scoop_neck_front";
 elMap.outlinePreset.handlers.change();
 assert.equal(activeUrls.size, 0);
