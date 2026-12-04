@@ -2610,14 +2610,14 @@ function extractSvgPathFromMarkup(markup) {
     if (SVG_NON_PATH_SHAPE_TAGS.has(tag)) {
       throw new Error(`SVG outline contains a <${tag}> primitive; convert all shapes to a single closed <path d="M … Z"> before importing.`);
     }
-    if (tag === "style" && /\btransform\s*:/i.test(String(el.textContent || ""))) {
+    if (tag === "style" && /(?:^|[^-\w])(?:transform|translate|scale|rotate)\s*:/i.test(String(el.textContent || ""))) {
       throw new Error("SVG transform attributes are not applied automatically; flatten transforms to path coordinates before importing.");
     }
     for (const attr of Array.from(el.attributes || [])) {
       const attrName = String(attr.name || "").toLowerCase();
       const attrValue = String(attr.value || "").trim();
       if ((attrName === "transform" && attrValue) ||
-          (attrName === "style" && /\btransform\s*:/i.test(attrValue))) {
+          (attrName === "style" && /(?:^|[^-\w])(?:transform|translate|scale|rotate)\s*:/i.test(attrValue))) {
         throw new Error("SVG transform attributes are not applied automatically; flatten transforms to path coordinates before importing.");
       }
     }

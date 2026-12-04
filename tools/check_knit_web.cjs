@@ -3703,7 +3703,7 @@ assert.deepEqual(
 );
 
 // Single-path <svg> upload extracts d attribute cleanly; multi-path, transform, non-path primitive, script, and dual geometry refuse.
-elMap.outlineFile.files = [localFile('<svg xmlns="http://www.w3.org/2000/svg"><path d="M -50 0 L 50 0 L 50 -80 L -50 -80 Z"/></svg>')];
+elMap.outlineFile.files = [localFile('<svg xmlns="http://www.w3.org/2000/svg"><style>path { --ui-scale: 1; text-transform: uppercase; }</style><path style="--path-rotate: 0; fill: none" d="M -50 0 L 50 0 L 50 -80 L -50 -80 Z"/></svg>')];
 elMap.outlineFile.handlers.change();
 assert.equal(elMap.outlinePreset.value, "custom");
 await elMap.runOutline.handlers.click();
@@ -3717,7 +3717,10 @@ for (const [badContent, pattern] of [
   ['<svg><path d="M 0 0 L 10 0 L 10 -10 Z"/><path d="M 20 0 L 30 0 L 30 -10 Z"/></svg>', /2 <path> elements/],
   ['<svg><g transform="scale(2)"><path d="M 0 0 L 10 0 L 10 -10 Z"/></g></svg>', /transform attributes/],
   ['<svg><path style="transform: rotate(15deg)" d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
+  ['<svg><path style="scale: 2" d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
+  ['<svg><path style="fill:none;rotate:45deg" d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
   ['<svg><style>path { transform: scale(2); }</style><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
+  ['<svg><style>path { translate: 10px 0; }</style><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
   ['<svg><rect x="0" y="0" width="10" height="10"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<rect> primitive/],
   ['<svg><use href="#p"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<use> primitive/],
   ['<svg><script>alert(1)</script><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /unsafe <script>/],
