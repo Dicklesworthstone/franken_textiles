@@ -206,6 +206,11 @@ fn direct_browser_alterations_preserve_the_captured_reference_bytes_for_all_five
         if wanted.get("error").is_some() || wanted["structure_errors"] != json!([]) {
             continue;
         }
+        // A cut above the sleeve: the reference writes it unchanged, ftx refuses it (FEATURE_PARITY.md;
+        // `ftx-conformance/tests/alterations.rs` checks the refusal).
+        if get(case, "id").dumps(None) == "\"slash_sleeve_length-800\"" {
+            continue;
+        }
         let typed = input.to_value();
         let op = typed["op"].as_str().unwrap();
         let source_text = get(input, "pattern").dumps(None);

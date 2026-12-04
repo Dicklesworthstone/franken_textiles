@@ -35,6 +35,35 @@ fn run(inp: &Value) -> Result<Value, Refusal> {
     }
 }
 
+/// Parity exceptions (`FEATURE_PARITY.md`): a case ftx refuses where the reference writes a document
+/// that changes no vertex of the piece, and a part of ftx's refusal message.
+const REFUSED_WHERE_THE_REFERENCE_CHANGES_NOTHING: &[(&str, &str, &str)] = &[(
+    // y=150 is above the 80 cm sleeve, whose vertices run from y=-295 to 0. The reference writes it
+    // with "Slashed sleeve at y=150 mm and spread +20.0 mm to add length there."
+    "slash_sleeve_length-800",
+    "sleeve",
+    "a slash at y=150 mm does not cross sleeve",
+)];
+
+/// A piece's vertices as numbers (the reference writes `0` back as `0.0`).
+fn vertices(doc: &Value, piece: &str) -> Vec<(String, Vec<f64>)> {
+    let piece = doc["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == piece)
+        .unwrap();
+    piece["vertices"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| {
+            let xy = v.as_array().unwrap().iter();
+            (k.clone(), xy.map(|c| c.as_f64().unwrap()).collect())
+        })
+        .collect()
+}
+
 #[test]
 fn alterations_match_the_reference() {
     let fx = fixture("alter", "alterations");
@@ -44,6 +73,22 @@ fn alterations_match_the_reference() {
     for case in cases {
         let id = case["id"].as_str().unwrap();
         let want = &case["output"];
+        if let Some(&(_, piece, part)) = REFUSED_WHERE_THE_REFERENCE_CHANGES_NOTHING
+            .iter()
+            .find(|(case, ..)| *case == id)
+        {
+            if vertices(&want["doc"], piece) != vertices(&case["input"]["pattern"], piece) {
+                failures.push(format!(
+                    "{id}: the reference changed {piece}; not an exception"
+                ));
+            }
+            match run(&case["input"]) {
+                Err(e) if e.message.contains(part) => {}
+                Err(e) => failures.push(format!("{id}: refused with {:?}", e.message)),
+                Ok(_) => failures.push(format!("{id}: wrote a document that changes nothing")),
+            }
+            continue;
+        }
         match (run(&case["input"]), want.get("error")) {
             (Ok(doc), None) => {
                 cmp.json(id, &doc, &want["doc"]);
@@ -98,6 +143,12 @@ fn alterations_write_the_reference_bytes() {
             continue;
         };
         let (id, inp) = (typed["id"].as_str().unwrap(), &typed["input"]);
+        if REFUSED_WHERE_THE_REFERENCE_CHANGES_NOTHING
+            .iter()
+            .any(|(case, ..)| *case == id)
+        {
+            continue;
+        }
         let (op, a) = (inp["op"].as_str().unwrap(), &inp["args"]);
         let (piece, item) = match op {
             "transfer-curve" => {
@@ -118,6 +169,6 @@ fn alterations_write_the_reference_bytes() {
         checked += 1;
     }
     println!("{checked} altered documents compared byte for byte");
-    assert!(checked >= 17, "only {checked} cases");
+    assert!(checked >= 16, "only {checked} cases");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

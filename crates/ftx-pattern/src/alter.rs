@@ -126,8 +126,14 @@ fn history(doc: &mut Value, op: &str, args: Value, why: String) -> Result<(), Re
 /// Spread a drafted piece above the strict `x > at` or `y > at` cut, rounding points to 0.001 mm.
 /// Grain, internal lines, decoration and trace marks follow; drills and placement do not.
 ///
+/// The cut must cross the piece: `at` from its lowest vertex up to, not including, its highest along
+/// the axis. A cut with every vertex on one side changes no length or width (nothing moves, or the
+/// whole piece moves), and is refused; the reference writes it with its "spread to add/remove"
+/// history sentence (parity exception in `FEATURE_PARITY.md`, oracle case `slash_sleeve_length-800`).
+///
 /// # Errors
-/// Unknown piece, malformed points/history, non-finite inputs or output, or an axis other than x/y.
+/// Unknown piece, malformed points/history, non-finite inputs or output, an axis other than x/y, or a
+/// cut that misses the piece (`OutOfRange`).
 pub fn slash_spread(
     doc: &Value,
     pid: &str,
@@ -151,12 +157,37 @@ pub fn slash_spread(
         }
         rounded(p)
     };
+    let dimension = if axis == "x" { "width" } else { "length" };
     let mut out = doc.clone();
     let piece = piece_mut(&mut out, pid)?;
+    let span = piece
+        .get("vertices")
+        .and_then(Value::as_object)
+        .ok_or_else(|| invalid("vertices must be an object"))?
+        .values()
+        .map(|v| point(v).map(|p| if axis == "x" { p.x } else { p.y }))
+        .collect::<Result<Vec<f64>, Refusal>>()?;
+    let (lo, hi) = span
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &c| {
+            (lo.min(c), hi.max(c))
+        });
+    if span.is_empty() || at < lo || at >= hi {
+        let mut refusal = Refusal::new(
+            RefusalCode::OutOfRange,
+            format!("a slash at {axis}={at} mm does not cross {pid}, so it changes no {dimension}"),
+        );
+        if !span.is_empty() {
+            refusal = refusal.repair(format!(
+                "{pid}'s vertices run from {axis}={lo} to {axis}={hi} mm: cut at {lo} or above and \
+                 below {hi}; the points above the cut move by the spread"
+            ));
+        }
+        return Err(refusal);
+    }
     map_vertices(piece, &transform)?;
     shift_marks(piece, &transform)?;
     let verb = if add > 0.0 { "add" } else { "remove" };
-    let dimension = if axis == "x" { "width" } else { "length" };
     history(
         &mut out,
         "slash-spread",
@@ -691,6 +722,35 @@ mod tests {
             zero["meta"]["history"][1]["why"],
             "Slashed r at x=50 mm and spread +0.0 mm to remove width there."
         );
+    }
+
+    /// The reference writes a cut that misses the piece unchanged, with its "spread" sentence (oracle
+    /// case `slash_sleeve_length-800`, a sleeve cut above its cap); here it is refused.
+    #[test]
+    fn a_slash_that_misses_the_piece_is_refused_not_logged() {
+        let original = document(vec![rectangle("r", 50.0)]);
+        // Above the top, at the top (nothing moves), below the bottom (everything moves).
+        for (axis, at) in [("y", 150.0), ("y", 50.0), ("y", -1.0), ("x", 100.0)] {
+            let refusal = slash_spread(&original, "r", axis, at, 20.0).unwrap_err();
+            assert_eq!(refusal.code, RefusalCode::OutOfRange, "{axis}={at}");
+            assert!(refusal.message.contains("does not cross r"), "{refusal}");
+        }
+        let refusal = slash_spread(&original, "r", "y", 150.0, 20.0).unwrap_err();
+        assert_eq!(
+            refusal.message,
+            "a slash at y=150 mm does not cross r, so it changes no length"
+        );
+        assert_eq!(
+            refusal.repairs,
+            [
+                "r's vertices run from y=0 to y=50 mm: cut at 0 or above and below 50; the points \
+              above the cut move by the spread"
+            ]
+        );
+        // A cut at the lowest vertex crosses: the rest of the piece moves.
+        let out = slash_spread(&original, "r", "y", 0.0, 20.0).unwrap();
+        assert_eq!(out["pieces"][0]["vertices"]["c"], json!([100.0, 70.0]));
+        assert_eq!(out["pieces"][0]["vertices"]["b"], json!([100.0, 0.0]));
     }
 
     #[test]
