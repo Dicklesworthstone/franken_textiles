@@ -2851,7 +2851,7 @@ mod tests {
             "PDF must render 6th carrier (index 5) with non-white gray 0.56 instead of wrapping to 1.0"
         );
         assert!(
-            pdf_text.contains("(+3 more carrier(s); see written guide)"),
+            pdf_text.contains(r"\(+3 more carrier\(s\); see written guide\)"),
             "PDF carrier legend must reserve space for the plated legend row when 6 carriers are present"
         );
     }
