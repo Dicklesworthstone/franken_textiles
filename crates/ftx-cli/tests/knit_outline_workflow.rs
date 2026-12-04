@@ -172,6 +172,65 @@ fn curved_bodice_drafts_a_neckline_and_reviewable_overlay() {
     assert_eq!(verified["result"]["verified"], true);
     assert_eq!(verified["result"]["strict_knitout"], true);
     assert_eq!(verified["result"]["hardware_execution_authorized"], false);
+
+    // Top-level `"svg_path"` in REQUEST.json replays the exact same curved panel as both
+    // `--svg-path` and the portable `ftx_wasm::knit_outline::knit_outline_json` API.
+    let mut inline_request = request;
+    inline_request["svg_path"] = json!(
+        "M-100 0H100V-160Q70 -175 70 -220V-240H45Q45 -190 0 -190Q-45 -190 -45 -240H-70V-220Q-70 -175 -100 -160Z"
+    );
+    let portable: Value = serde_json::from_str(
+        &ftx_wasm::knit_outline::knit_outline_json(&inline_request.to_string()).unwrap(),
+    )
+    .unwrap();
+    let inline_input = root.join("inline_request.json");
+    fs::write(&inline_input, serde_json::to_vec(&inline_request).unwrap()).unwrap();
+    let inline_out = root.join("round-inline");
+    let inline_run = Command::new(env!("CARGO_BIN_EXE_ftx"))
+        .args(["knit", "outline"])
+        .arg(&inline_input)
+        .arg("--out")
+        .arg(&inline_out)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        inline_run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inline_run.stdout)
+    );
+    let inline_env: Value = serde_json::from_slice(&inline_run.stdout).unwrap();
+    assert_eq!(inline_env["result"]["svg_flattening_max_error_mm"], 0.1);
+    assert_eq!(inline_env["result"]["doc_sha256"], portable["doc_sha256"]);
+    for name in ["pattern.knit.json", "fidelity.json", "overlay.svg"] {
+        assert_eq!(
+            fs::read(out.join(name)).unwrap(),
+            fs::read(inline_out.join(name)).unwrap(),
+            "{name} should match --svg-path byte-for-byte"
+        );
+    }
+
+    // Supplying both JSON `svg_path` and `--svg-path` refuses without creating `--out`.
+    let dual_out = root.join("round-dual");
+    let dual_run = Command::new(env!("CARGO_BIN_EXE_ftx"))
+        .args(["knit", "outline"])
+        .arg(&inline_input)
+        .arg("--svg-path")
+        .arg(&path)
+        .arg("--out")
+        .arg(&dual_out)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(!dual_run.status.success());
+    assert!(!dual_out.exists());
+    let dual_env: Value = serde_json::from_slice(&dual_run.stdout).unwrap();
+    assert!(
+        dual_env["refusal"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("supply geometry once")
+    );
 }
 
 #[test]
@@ -395,6 +454,16 @@ fn invalid_texture_requests_never_publish_and_float_warnings_remain_export_gates
     let mut duplicate_carrier = request.clone();
     duplicate_carrier["texture"]["secondary_carrier"] = json!("1");
     invalid.push(duplicate_carrier);
+    let mut both_geom = request.clone();
+    both_geom["svg_path"] = json!("M-50 0H50V-80H-50Z");
+    invalid.push(both_geom);
+    let mut bad_svg_type = request.clone();
+    bad_svg_type["panel"]
+        .as_object_mut()
+        .unwrap()
+        .remove("outline_mm");
+    bad_svg_type["svg_path"] = json!(42);
+    invalid.push(bad_svg_type);
     request["texture"]["motif_rows"] = json!(["#..", "#"]);
     invalid.push(request);
     for (i, request) in invalid.into_iter().enumerate() {

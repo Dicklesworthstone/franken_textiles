@@ -69,7 +69,7 @@ Textures also work with `--svg-path`; supplying the same outline through vertice
 
 ## Import an SVG path
 
-To use SVG path data, omit `panel.outline_mm` from the request and save the outline's `d` attribute value in a text file. For the same panel, use `m10,-20 h40 l10,-48 H0 z`. SVG y increases downward and one path unit must correspond to one millimetre. Apply document transforms before extracting the path. The reader accepts one closed subpath made with M, L, H, V, C, S, Q, T and Z, including relative commands and repeated coordinate groups. Cubic and quadratic Béziers support curved necklines and armholes directly; smooth S and T commands reflect the preceding matching control as specified by [SVG 2 path data](https://www.w3.org/TR/SVG2/paths.html#PathData).
+To use SVG path data, omit `panel.outline_mm` from the request and either pass the path `d` value as a top-level `"svg_path"` string in `panel.json` (matching the portable `knit_outline_json` API) or save it in a text file passed to `--svg-path`. Supplying more than one geometry source (`panel.outline_mm`, `"svg_path"`, or `--svg-path`) refuses before creating `--out`. For the same panel, use `m10,-20 h40 l10,-48 H0 z`. SVG y increases downward and one path unit must correspond to one millimetre. Apply document transforms before extracting the path. The reader accepts one closed subpath made with M, L, H, V, C, S, Q, T and Z, including relative commands and repeated coordinate groups. Cubic and quadratic Béziers support curved necklines and armholes directly; smooth S and T commands reflect the preceding matching control as specified by [SVG 2 path data](https://www.w3.org/TR/SVG2/paths.html#PathData).
 
 ```sh
 ftx knit outline panel.json --svg-path front.path --out round-02 --json

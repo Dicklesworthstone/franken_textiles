@@ -40,24 +40,44 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
     let input =
         crate::read_regular_bounded(Path::new(&args.positional[2]), 1 << 20, "outline request")?;
     let decode = |err: serde_json::Error| bad_input(format!("outline request: {err}"));
-    let request: Request = if let Some(path) = args.options.get("svg-path") {
-        let mut request: Value = serde_json::from_slice(&input).map_err(decode)?;
-        let panel = request
+    let mut raw: Value = serde_json::from_slice(&input).map_err(decode)?;
+    let json_svg_path = match raw.as_object_mut().and_then(|obj| obj.remove("svg_path")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(data)) => Some(data),
+        Some(_) => return Err(bad_input("svg_path must be a string")),
+    };
+    let (svg_data, source_name) = match (json_svg_path, args.options.get("svg-path")) {
+        (Some(_), Some(_)) => {
+            return Err(bad_input(
+                "supply geometry once: either svg_path or --svg-path",
+            ));
+        }
+        (Some(data), None) => (Some(data), "svg_path"),
+        (None, Some(path)) => {
+            let bytes = crate::read_regular_bounded(Path::new(path), 1 << 20, "SVG path data")?;
+            let data = std::str::from_utf8(&bytes)
+                .map_err(|e| bad_input(format!("SVG path: {e}")))?
+                .to_owned();
+            (Some(data), "--svg-path")
+        }
+        (None, None) => (None, ""),
+    };
+    let used_svg_path = if let Some(data) = svg_data {
+        let panel = raw
             .get_mut("panel")
             .and_then(Value::as_object_mut)
             .ok_or_else(|| bad_input("outline request requires a panel object"))?;
         if panel.contains_key("outline_mm") {
-            return Err(bad_input(
-                "supply geometry once: either panel.outline_mm or --svg-path",
-            ));
+            return Err(bad_input(format!(
+                "supply geometry once: either panel.outline_mm or {source_name}"
+            )));
         }
-        let bytes = crate::read_regular_bounded(Path::new(path), 1 << 20, "SVG path data")?;
-        let data = std::str::from_utf8(&bytes).map_err(|e| bad_input(format!("SVG path: {e}")))?;
-        panel.insert("outline_mm".into(), json!(parse_svg_outline_path(data)?));
-        serde_json::from_value(request).map_err(decode)?
+        panel.insert("outline_mm".into(), json!(parse_svg_outline_path(&data)?));
+        true
     } else {
-        serde_json::from_slice(&input).map_err(decode)?
+        false
     };
+    let request: Request = serde_json::from_value(raw).map_err(decode)?;
     let profile = parse_machine(&request.machine)?;
     let draft = draft_outline_panel_with_texture(
         &request.panel,
@@ -87,7 +107,7 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
         "max_edge_error_mm": report.max_edge_error_mm,
         "worst_course": report.worst_course,
         "area_overlap": report.area_overlap,
-        "svg_flattening_max_error_mm": args.options.contains_key("svg-path").then_some(SVG_OUTLINE_FLATNESS_MM),
+        "svg_flattening_max_error_mm": used_svg_path.then_some(SVG_OUTLINE_FLATNESS_MM),
         "out_dir": out,
         "files": files,
         "fit_claimed": false,
