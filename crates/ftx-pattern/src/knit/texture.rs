@@ -1653,24 +1653,39 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
                 .or_default()
                 .push(node);
         }
-        if let Some((split, initial_directions)) = upper_branches.as_ref().filter(|(split, _)| course >= *split) {
+        if let Some((split, initial_directions)) = upper_branches
+            .as_ref()
+            .filter(|(split, _)| course >= *split)
+        {
             let mut sections = Vec::new();
             let mut seen = BTreeSet::new();
             for ((carriers, _), mut list) in groups {
                 if carriers.len() != 1 || !seen.insert(carriers[0].clone()) {
-                    return Err(infeasible(format!("course {course}: each upper branch needs one uniform carrier/cam pass")));
+                    return Err(infeasible(format!(
+                        "course {course}: each upper branch needs one uniform carrier/cam pass"
+                    )));
                 }
-                let initial = initial_directions.get(&carriers[0]).copied().ok_or_else(|| {
-                    infeasible(format!("course {course}: upper branch uses an undeclared carrier"))
-                })?;
+                let initial = initial_directions
+                    .get(&carriers[0])
+                    .copied()
+                    .ok_or_else(|| {
+                        infeasible(format!(
+                            "course {course}: upper branch uses an undeclared carrier"
+                        ))
+                    })?;
                 let direction = carrier_next_dir.get(&carriers).copied().unwrap_or(initial);
                 if course == *split && direction != initial {
                     return Err(infeasible(format!("course {course}: body colorwork leaves the branch carrier on the wrong starting edge"))
                         .repair("end an even number of two-color body courses before the upper branches"));
                 }
                 list.sort_by_key(|node| node.wale);
-                if list.windows(2).any(|pair| i64::from(pair[1].wale) - i64::from(pair[0].wale) != 1) {
-                    return Err(infeasible(format!("course {course}: each upper branch must remain one contiguous stretch")));
+                if list
+                    .windows(2)
+                    .any(|pair| i64::from(pair[1].wale) - i64::from(pair[0].wale) != 1)
+                {
+                    return Err(infeasible(format!(
+                        "course {course}: each upper branch must remain one contiguous stretch"
+                    )));
                 }
                 if direction == CourseDir::Minus {
                     list.reverse();
@@ -1678,7 +1693,10 @@ fn build_alternating_passes(doc: &KnitDoc) -> Result<Vec<KnitPass>, Refusal> {
                 sections.push((carriers, direction, list));
             }
             while !sections.is_empty() {
-                let next = sections.iter().position(|(_, direction, _)| *direction == next_dir).unwrap_or(0);
+                let next = sections
+                    .iter()
+                    .position(|(_, direction, _)| *direction == next_dir)
+                    .unwrap_or(0);
                 let (carriers, direction, list) = sections.remove(next);
                 passes.push(KnitPass {
                     direction,

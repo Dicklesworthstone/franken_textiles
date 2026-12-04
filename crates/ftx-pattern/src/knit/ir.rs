@@ -592,7 +592,10 @@ impl KnitDoc {
             // continues in its own alternating direction). Admit only a checked split-shoulder or
             // manual-gap branch schedule, never an arbitrary carrier change.
             let upper_branches = super::compile::split_branch_directions(self)?;
-            let mut branch_next_direction = upper_branches.as_ref().map(|(_, directions)| directions.clone()).unwrap_or_default();
+            let mut branch_next_direction = upper_branches
+                .as_ref()
+                .map(|(_, directions)| directions.clone())
+                .unwrap_or_default();
             let mut branch_courses = BTreeSet::new();
             let nodes: BTreeMap<_, _> = self.stitches.iter().map(|node| (node.id, node)).collect();
             let mut scheduled = BTreeSet::new();
@@ -616,7 +619,9 @@ impl KnitDoc {
                         "knit passes must follow nondecreasing source courses",
                     ));
                 }
-                let upper_branch = upper_branches.as_ref().is_some_and(|(start, _)| first.course >= *start);
+                let upper_branch = upper_branches
+                    .as_ref()
+                    .is_some_and(|(start, _)| first.course >= *start);
                 if upper_branch {
                     let carrier = &first.carrier_ids[0];
                     if branch_next_direction.get(carrier) != Some(&pass.direction)
@@ -629,10 +634,13 @@ impl KnitDoc {
                     }
                     branch_next_direction.insert(carrier.clone(), pass.direction.reversed());
                 }
-                let independent_transition = upper_branch && previous_pass_node.is_some_and(|previous| {
-                    upper_branches.as_ref().is_some_and(|(start, _)| previous.course >= *start)
-                        && previous.carrier_ids != first.carrier_ids
-                });
+                let independent_transition = upper_branch
+                    && previous_pass_node.is_some_and(|previous| {
+                        upper_branches
+                            .as_ref()
+                            .is_some_and(|(start, _)| previous.course >= *start)
+                            && previous.carrier_ids != first.carrier_ids
+                    });
                 if let Some((direction, wale)) = previous_end
                     && direction == pass.direction
                     && !independent_transition
@@ -679,7 +687,9 @@ impl KnitDoc {
                             "knit pass needle order contradicts its direction",
                         ));
                     }
-                    if upper_branch && previous_wale.is_some_and(|wale| wale.abs_diff(node.wale) != 1) {
+                    if upper_branch
+                        && previous_wale.is_some_and(|wale| wale.abs_diff(node.wale) != 1)
+                    {
                         return Err(Refusal::new(
                             RefusalCode::InvalidDocument,
                             "an upper-branch pass must cover one contiguous stretch of needles",
