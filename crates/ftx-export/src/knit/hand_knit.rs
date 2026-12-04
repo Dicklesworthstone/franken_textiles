@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use ftx_core::receipt::sha256_hex;
 use ftx_core::{Refusal, RefusalCode, Vec2};
-use ftx_pattern::knit::{Bed, KnitDoc, LoopKind};
+use ftx_pattern::knit::{Bed, CarrierId, KnitDoc, LoopKind};
 
 use crate::checks::{CheckItem, pdf_objects};
 use crate::pdf::{PdfDoc, TextAnchor};
@@ -67,15 +67,34 @@ pub fn export_hand_knit_document(
     let mut beds = BTreeSet::new();
     let mut grid = BTreeMap::new();
     let mut carrier_yarn: BTreeMap<String, String> = BTreeMap::new();
+    let run_yarn_by_carrier: BTreeMap<&str, &str> = doc
+        .yarn_runs
+        .iter()
+        .map(|run| (run.carrier_id.as_str(), run.yarn_id.as_str()))
+        .collect();
+    let mut single_carrier_seen: BTreeSet<String> = BTreeSet::new();
+    let mut plated_stitch_count = 0usize;
     for st in &doc.stitches {
         min_w = min_w.min(st.wale);
         max_w = max_w.max(st.wale);
         max_c = max_c.max(st.course);
         beds.insert(st.bed);
-        if let Some(cid) = st.carrier_ids.first() {
-            carrier_yarn
-                .entry(cid.as_str().to_string())
-                .or_insert_with(|| st.yarn_id.clone());
+        if st.carrier_ids.len() > 1 {
+            plated_stitch_count += 1;
+            for cid in &st.carrier_ids {
+                let yarn_label = run_yarn_by_carrier
+                    .get(cid.as_str())
+                    .copied()
+                    .unwrap_or(st.yarn_id.as_str());
+                carrier_yarn
+                    .entry(cid.as_str().to_string())
+                    .or_insert_with(|| yarn_label.to_string());
+            }
+        } else if let Some(cid) = st.carrier_ids.first() {
+            let key = cid.as_str().to_string();
+            if single_carrier_seen.insert(key.clone()) {
+                carrier_yarn.insert(key, st.yarn_id.clone());
+            }
         }
         if grid.insert((st.bed, st.course, st.wale), st).is_some() {
             return Err(Refusal::new(
@@ -242,13 +261,13 @@ pub fn export_hand_knit_document(
                     } else {
                         "none"
                     };
-                    let carrier_attr = stitch.carrier_ids.first().map_or("", |c| c.as_str());
+                    let carrier_attr = stitch_carrier_label(&stitch.carrier_ids);
                     let _ = write!(
                         svg,
                         r##"<g id="hand-knit-stitch-{id}" data-bed="{bed}" data-course="{course}" data-wale="{wale}" data-carrier="{carrier}"><rect x="{x}" y="{y}" width="{s}" height="{s}" fill="{fill}" stroke="#444444" stroke-width="0.22"/>"##,
                         id = stitch.id,
                         bed = bed.knitout_prefix(),
-                        carrier = xml_escape(&ascii_text(carrier_attr)),
+                        carrier = xml_escape(&ascii_text(&carrier_attr)),
                         fill = cell_fill,
                         x = fnum(x0, 2),
                         y = fnum(y0, 2),
@@ -821,6 +840,12 @@ pub fn export_hand_knit_document(
             ascii_text(finishing)
         );
     }
+    if plated_stitch_count > 0 {
+        let _ = writeln!(
+            instr,
+            "## Plated multi-carrier stitches\n\n{plated_stitch_count} stitch(es) carry multiple yarns simultaneously (marked [Ca+b] in the row guide and data-carrier=\"a+b\" on the SVG chart); hold the listed yarn strands together when forming those stitches.\n"
+        );
+    }
     if let Some(join_course) = doc
         .metadata
         .get("hem_join_course")
@@ -1108,7 +1133,7 @@ pub fn export_hand_knit_document(
             // Raw run-length encoding (kind only) for exact legacy reference lines
             let mut raw_runs: Vec<(Option<LoopKind>, usize)> = Vec::new();
             // Carrier-aware run-length encoding for condensed human-readable instructions
-            let mut rich_runs: Vec<(Option<(LoopKind, &str)>, usize)> = Vec::new();
+            let mut rich_runs: Vec<(Option<(LoopKind, String)>, usize)> = Vec::new();
             for wale in first_w..=last_w {
                 let st_opt = grid.get(&(bed, course, wale));
                 let kind_entry = st_opt.map(|s| s.kind);
@@ -1119,10 +1144,7 @@ pub fn export_hand_knit_document(
                 } else {
                     raw_runs.push((kind_entry, 1));
                 }
-                let rich_entry = st_opt.map(|s| {
-                    let cid = s.carrier_ids.first().map_or("", |c| c.as_str());
-                    (s.kind, cid)
-                });
+                let rich_entry = st_opt.map(|s| (s.kind, stitch_carrier_label(&s.carrier_ids)));
                 if let Some(last) = rich_runs.last_mut()
                     && last.0 == rich_entry
                 {
@@ -1141,8 +1163,10 @@ pub fn export_hand_knit_document(
             let rich_tokens: Vec<String> = rich_runs
                 .into_iter()
                 .map(|(entry, n)| match entry {
-                    Some((kind, cid)) if multi_carrier && !cid.is_empty() => {
-                        format!("[C{}] {}{n}", ascii_text(cid), cyc_abbrev(kind))
+                    Some((kind, cid))
+                        if (multi_carrier || cid.contains('+')) && !cid.is_empty() =>
+                    {
+                        format!("[C{}] {}{n}", ascii_text(&cid), cyc_abbrev(kind))
                     }
                     Some((kind, _)) => format!("{}{n}", cyc_abbrev(kind)),
                     None => format!("gap {n}"),
@@ -1265,6 +1289,18 @@ const fn carrier_pdf_gray(index: usize) -> f64 {
         2 => 0.80,
         3 => 0.72,
         _ => 0.64,
+    }
+}
+
+fn stitch_carrier_label(carriers: &[CarrierId]) -> String {
+    match carriers {
+        [] => String::new(),
+        [only] => only.as_str().to_string(),
+        many => many
+            .iter()
+            .map(CarrierId::as_str)
+            .collect::<Vec<_>>()
+            .join("+"),
     }
 }
 
@@ -2556,6 +2592,63 @@ mod tests {
                 "Asymmetric branch heights: Branch 1 (left) finishes at chart course 11; Branch 2 finishes at chart course 14; Branch 3 (right) finishes at chart course 11."
             ),
             "asymmetric 3-branch guide must report every branch completion chart course:\n{crown_guide}"
+        );
+    }
+
+    #[test]
+    fn hand_knit_preserves_plated_multi_carrier_stitches_in_svg_and_guide() {
+        let hand = MachineProfile::hand_knit(4.0);
+        let mut doc = draft_calibration_swatch(&hand, "merino-main", 6, 4, &[7.0]).unwrap();
+        // Add a second carrier yarn run and plate two stitches on course 2 with carriers 1 + 2.
+        doc.yarn_runs.push(ftx_pattern::knit::YarnRun {
+            run_id: doc.yarn_runs.len() as u32 + 1,
+            carrier_id: CarrierId("2".into()),
+            yarn_id: "mohair-carry".into(),
+            start_course: 2,
+            end_course: 2,
+            total_yarn_length_m: 0.25,
+            cut_tail_mm: None,
+        });
+        let mut plated_ids = Vec::new();
+        for st in doc
+            .stitches
+            .iter_mut()
+            .filter(|st| st.course == 2 && st.kind == LoopKind::Knit && (1..=2).contains(&st.wale))
+        {
+            st.carrier_ids = vec![CarrierId("1".into()), CarrierId("2".into())];
+            plated_ids.push(st.id);
+        }
+        assert_eq!(plated_ids.len(), 2);
+
+        let bundle = export_hand_knit_document(&doc, "2026-12-03T20:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&bundle.svg_text, "plated.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&bundle.pdf_bytes, "plated.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            bundle.svg_text.contains(r#"data-carrier="1+2""#),
+            "SVG must record both plated carriers on data-carrier"
+        );
+        assert!(
+            bundle.svg_text.contains("Carrier 2: mohair-carry"),
+            "SVG carrier legend must include the secondary plated carrier from yarn_runs"
+        );
+        assert!(
+            bundle
+                .instructions_text
+                .contains("## Plated multi-carrier stitches")
+                && bundle
+                    .instructions_text
+                    .contains("2 stitch(es) carry multiple yarns simultaneously")
+                && bundle.instructions_text.contains("[C1+2] k2"),
+            "written guide must call out plated stitches and emit [C1+2] run tokens:\n{}",
+            bundle.instructions_text
         );
     }
 }
