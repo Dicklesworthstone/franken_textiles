@@ -6,8 +6,8 @@ use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{
-    KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceTopology, audit_solver_knit_patch,
-    drape_knit_doc, mesh_knit_doc, validate_knit_drape_inputs,
+    KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceSide, KnitSurfaceTopology,
+    audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc, validate_knit_drape_inputs,
 };
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::stepping::SubdivisionOptions;
@@ -590,6 +590,7 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
         .get("held_neck_stitch_ids")
         .map(|raw| {
             raw.split(',')
+                .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .filter_map(|s| s.parse::<u32>().ok())
                 .collect()
@@ -614,6 +615,11 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
         courses.push(v.course);
         wales.push(v.wale);
         let node = by_id[&v.stitch_id];
+        let is_purl_or_rib = node.kind == LoopKind::Purl
+            || match v.logical_side {
+                Some(KnitSurfaceSide::Back) => node.bed == Bed::Front,
+                Some(KnitSurfaceSide::Front) | None => node.bed == Bed::Back,
+            };
         let kind_code = if held.contains(&node.id) {
             5
         } else {
@@ -628,18 +634,13 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
                     }
                 }
                 LoopKind::Increase | LoopKind::Split => 4,
-                _ => {
-                    if node.bed == Bed::Back {
-                        1
-                    } else {
-                        0
-                    }
-                }
+                _ => u8::from(is_purl_or_rib),
             }
         };
         kinds.push(kind_code);
         contrast.push(u8::from(
-            primary_yarn.is_some_and(|primary| node.yarn_id != primary),
+            primary_yarn.is_some_and(|primary| node.yarn_id != primary)
+                || node.carrier_ids.len() > 1,
         ));
     }
 
@@ -1054,5 +1055,139 @@ mod tests {
             .map(|p| p[1].as_f64().unwrap().abs())
             .fold(0.0_f64, f64::max);
         assert!(max_abs_y > 0.005, "tube surface must wrap in 3D");
+        // Half-gauge ribbed tube must classify opposite-bed rib stitches as kind=1 and same-side
+        // back knit stitches as kind=0 (never inverting the back half of the tube).
+        let tube_by_id: BTreeMap<u32, _> = tube.stitches.iter().map(|s| (s.id, s)).collect();
+        let tube_ids = tube_parsed["stitch_ids"].as_array().unwrap();
+        let tube_kinds = tube_parsed["kinds"].as_array().unwrap();
+        let mut saw_back_side_knit = false;
+        let mut saw_back_side_purl = false;
+        for (id_val, kind_val) in tube_ids.iter().zip(tube_kinds.iter()) {
+            let st = tube_by_id[&(id_val.as_u64().unwrap() as u32)];
+            if st.kind == LoopKind::Knit && st.wale.rem_euclid(2) != 0 {
+                let kind = kind_val.as_u64().unwrap();
+                if st.bed == Bed::Back {
+                    assert_eq!(kind, 0, "back-side half-gauge knit must stay kind=0");
+                    saw_back_side_knit = true;
+                } else if st.bed == Bed::Front {
+                    assert_eq!(kind, 1, "back-side half-gauge rib purl must be kind=1");
+                    saw_back_side_purl = true;
+                }
+            }
+        }
+        assert!(saw_back_side_knit && saw_back_side_purl);
+    }
+
+    #[test]
+    fn knit_surface_json_classifies_hand_purl_plain_tube_and_plated_contrast() {
+        // 1) Hand-knit garter panel: front-bed LoopKind::Purl must emit kind=1, and a plated
+        // multi-carrier stitch keeping primary yarn_id must emit contrast=1.
+        let hand = ftx_pattern::knit::MachineProfile::hand_knit();
+        let mut swatch = ftx_pattern::knit::draft_calibration_swatch(
+            &hand,
+            "merino-200tex",
+            6,
+            4,
+            &[hand.cam_setting_range[0]],
+        )
+        .unwrap();
+        let overlaid = ftx_pattern::knit::apply_stitch_texture(
+            &swatch,
+            &ftx_pattern::knit::StitchTexture::Garter,
+            &ftx_pattern::knit::TextureZone::default(),
+            &hand,
+        )
+        .unwrap();
+        swatch = overlaid.doc;
+        let plated_id = {
+            let target = swatch
+                .stitches
+                .iter_mut()
+                .find(|s| s.kind == LoopKind::Knit)
+                .unwrap();
+            target.carrier_ids = vec![
+                ftx_pattern::knit::CarrierId("1".into()),
+                ftx_pattern::knit::CarrierId("2".into()),
+            ];
+            target.id
+        };
+        let raw = knit_surface_json(
+            &json!({ "pattern_json": serde_json::to_string(&swatch).unwrap() }).to_string(),
+        )
+        .unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        let by_id: BTreeMap<u32, _> = swatch.stitches.iter().map(|s| (s.id, s)).collect();
+        let ids = parsed["stitch_ids"].as_array().unwrap();
+        let kinds = parsed["kinds"].as_array().unwrap();
+        let contrast = parsed["contrast"].as_array().unwrap();
+        let mut saw_purl = false;
+        let mut saw_knit = false;
+        let mut saw_plated = false;
+        for ((id_v, k_v), c_v) in ids.iter().zip(kinds.iter()).zip(contrast.iter()) {
+            let id = id_v.as_u64().unwrap() as u32;
+            let st = by_id[&id];
+            let k = k_v.as_u64().unwrap();
+            let c = c_v.as_u64().unwrap();
+            if st.kind == LoopKind::Purl {
+                assert_eq!(k, 1, "hand-knit LoopKind::Purl must emit kind=1");
+                saw_purl = true;
+            } else if st.kind == LoopKind::Knit {
+                assert_eq!(k, 0, "hand-knit LoopKind::Knit must emit kind=0");
+                saw_knit = true;
+            }
+            if id == plated_id {
+                assert_eq!(c, 1, "plated stitch must emit contrast=1");
+                saw_plated = true;
+            } else {
+                assert_eq!(c, 0, "single-carrier primary stitch must emit contrast=0");
+            }
+        }
+        assert!(saw_purl && saw_knit && saw_plated);
+
+        // 2) Plain stockinette circular tube: back-bed knit stitches belong to the logical back
+        // half and must NOT be misclassified as purl/rib (kind=1).
+        let kniterate = ftx_pattern::knit::MachineProfile::kniterate_7e();
+        let kn_gauge = ftx_pattern::knit::GaugeSpec {
+            wales_per_100mm: 25.0,
+            courses_per_100mm: 25.0,
+            needle_pitch_mm: kniterate.needle_pitch_mm,
+            yarn_tex: Some(200.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let plain_tube = ftx_pattern::knit::draft_seamless_raglan_tube(
+            &ftx_pattern::knit::RaglanPulloverSpec {
+                name: "wasm_plain_tube".into(),
+                wearer_age_class: ftx_pattern::knit::WearerAgeClass::Adult,
+                neck_girth_mm: 64.0,
+                chest_girth_mm: 80.0,
+                yoke_depth_mm: 24.0,
+                body_length_below_arm_mm: 24.0,
+                collar_rib_courses: 0,
+                hem_rib_courses: 0,
+                rib_kind: ftx_pattern::knit::RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-200tex".into(),
+                carrier_id: ftx_pattern::knit::CarrierId("1".into()),
+                has_hood_or_neck_drawstring: false,
+            },
+            &kn_gauge,
+            &kniterate,
+        )
+        .unwrap();
+        let tube_raw = knit_surface_json(
+            &json!({ "pattern_json": serde_json::to_string(&plain_tube).unwrap() }).to_string(),
+        )
+        .unwrap();
+        let tube_parsed: Value = serde_json::from_str(&tube_raw).unwrap();
+        assert!(
+            !tube_parsed["kinds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_u64() == Some(1)),
+            "plain circular stockinette tube must not classify back-half knits as kind=1"
+        );
     }
 }
