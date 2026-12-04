@@ -615,11 +615,14 @@ pub fn knit_surface_json(request_json: &str) -> Result<String, Refusal> {
         courses.push(v.course);
         wales.push(v.wale);
         let node = by_id[&v.stitch_id];
-        let is_purl_or_rib = node.kind == LoopKind::Purl
-            || match v.logical_side {
-                Some(KnitSurfaceSide::Back) => node.bed == Bed::Front,
-                Some(KnitSurfaceSide::Front) | None => node.bed == Bed::Back,
-            };
+        let is_purl_or_rib = match v.logical_side {
+            // Circular tube drafters assign LoopKind::Purl to every back-bed stitch in machine
+            // coordinates; on the outside of the tube, a rib purl is one knitted on the bed
+            // opposite its logical side.
+            Some(KnitSurfaceSide::Front) => node.bed == Bed::Back,
+            Some(KnitSurfaceSide::Back) => node.bed == Bed::Front,
+            None => node.kind == LoopKind::Purl || node.bed == Bed::Back,
+        };
         let kind_code = if held.contains(&node.id) {
             5
         } else {
@@ -1064,7 +1067,7 @@ mod tests {
         let mut saw_back_side_purl = false;
         for (id_val, kind_val) in tube_ids.iter().zip(tube_kinds.iter()) {
             let st = tube_by_id[&(id_val.as_u64().unwrap() as u32)];
-            if st.kind == LoopKind::Knit && st.wale.rem_euclid(2) != 0 {
+            if matches!(st.kind, LoopKind::Knit | LoopKind::Purl) && st.wale.rem_euclid(2) != 0 {
                 let kind = kind_val.as_u64().unwrap();
                 if st.bed == Bed::Back {
                     assert_eq!(kind, 0, "back-side half-gauge knit must stay kind=0");
