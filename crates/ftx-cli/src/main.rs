@@ -66,10 +66,10 @@ const USAGE: &str = "usage:
             [--model PATH] [--body-fit REPORT] (draft from a tape-fitted or accepted body; MODEL_FIT, not new measurements)
   ftx validate PATTERN --measurements M [--fit F] [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
-            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
+            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
             [--left-arm-deg DEG --right-arm-deg DEG] (independent initial arms; overrides --arm-deg)
-            [--time-step-s SECONDS] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
+            [--time-step-s SECONDS] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6] [--spread-clearance-mm 3] [--spread-seam-pp 1.5] [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
             [--newton-strategy projected|adaptive-ilu|trust-region] [--newton-tol-m-s M/S] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
             [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
             [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]] [--self-stick-slip-mus F --self-stick-slip-muk F [--self-stick-slip-v F]]
@@ -115,7 +115,7 @@ const USAGE: &str = "usage:
   ftx inspect-pixel ROUND_DIR --view front|side|back|three_quarter|strain_front|strain_back --pixel X,Y [--json]
   ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P] [--json]
             (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `fab round` keeps it)
-  ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
+  ftx viewer SIMDIR [--out HTML] [--pattern P] [--view VIEW] [--json]
   ftx viewer SIMDIR --check-contact [--json]
   ftx report WS [--json]
   ftx sim-points SIMDIR --pattern P --measurements M [--json]
@@ -174,9 +174,9 @@ const USAGE: &str = "usage:
   ftx materials sew-svg PATTERN.json OPTIONS.json OPERATION-ID NEW.svg [--json]
   ftx materials sew-cell-svg PATTERN.json OPTIONS.json CELL-ID OPERATION-ID NEW.svg [--json]
   ftx measure catalogue [--garment KIND] [--out FILE] [--json]
-  ftx measure prior|reference --stature-mm MM [--age-months N] [--sex M|F] [--out FILE] [--json]
-  ftx measure init --label NICKNAME --out FILE [--stature 92cm] [--age-months N] [--weight-kg KG] [--bmi KG_PER_M2] [--taken-on DATE] [--json]
-  ftx measure add FILE --name NAME --value 55cm [--value 55.5cm] [--sigma 1cm] [--provenance SOURCE] [--out FILE] [--json]
+  ftx measure prior|reference --stature-mm MM [--age-months N] [--sex M|F] [--label NICKNAME] [--out FILE] [--json]
+  ftx measure init --label NICKNAME --out FILE [--stature 92cm] [--age-months N] [--sex M|F] [--nappies] [--weight-kg KG] [--bmi KG_PER_M2] [--taken-on DATE] [--json]
+  ftx measure add FILE --name NAME --value 55cm [--value 55.5cm] [--sigma 1cm] [--provenance SOURCE] [--definition-id ID] [--method TEXT] [--notes TEXT] [--out FILE] [--json]
   ftx measure validate FILE [--json]
   ftx measure calib-sheet --paper letter|a4 --out DIR [--square-mm MM] [--marker-mm MM] [--dictionary NAME] [--json]
   ftx measure calibrate-camera (FILE | --images MANIFEST --sheet JSON [--detector-python PY]) [--corner-noise JSON] [--out FILE] [--json]
@@ -187,7 +187,7 @@ const USAGE: &str = "usage:
       [--lens FILE --lens-id ID --rotation-cw-deg DEG [--independent-calibration-evidence TEXT]]
       [--camera-distance-mm MM] [--depth-offset-mm MM] [--click-px PX] [--bootstrap N] [--seed N]
       [--taken-on DATE] [--out FILE] [--json]
-  ftx measure girth-from-section (--from FILE | --width-mm W --depth-mm D) [--level waist|chest|hip]
+  ftx measure girth-from-section (--from FILE [--depth-from FILE] [--same-wearer] | --width-mm W --depth-mm D) [--level waist|chest|hip]
       [--sigma-width-mm SW] [--sigma-depth-mm SD] [--k K] [--k-sigma SK] [--k-ratio R] [--k-ratio-sigma SR]
       [--clothing-mm C] [--tape-girth-mm T] [--sigma-tape-mm ST] [--name NAME] [--out FILE] [--json]
   ftx measure triangulate FILE [--click-noise JSON] [--lens-noise JSON] [--sheet-noise JSON]
@@ -217,37 +217,37 @@ const USAGE: &str = "usage:
       TARGET: svg pdf letter a4 copyshop projector dxf astm aama flat-dxf hpgl cutter garmentcode embroidery all
   ftx check DIR [--pattern-ref PATTERN] [--json]
   ftx trace IMAGE.png|.jpg|.webp --out DIR [--crop X,Y,W,H] [--channel auto|bgdist|dark|light|gray|sat|r|g|b|edge]
-            [--invert|--no-invert] [--bg R,G,B] [--stroke PX] [--close 3] [--open PX] [--corner-deg 35]
+            [--invert|--no-invert] [--threshold N] [--bg R,G,B] [--stroke PX] [--close 3] [--open PX] [--corner-deg 35]
             [--soft-deg 70] [--simplify-frac 0.003] [--smooth 1.2] [--min-area-frac 0.01]
             [--erase X,Y,W,H ...] [--no-dashes] [--px-out FILE] [--json]
   ftx trace IMAGE --mask EDITED_MASK.png --out NEW_DIR [--crop X,Y,W,H as before] [piece options] [--json]
             (trace again from an earlier run's mask.png after painting out marks or closing gaps)
-  ftx annotate DRAFT --names NAMES.json --out PATTERN [--json]
+  ftx annotate DRAFT --names NAMES.json --out PATTERN [--overlay PNG [--image PNG]] [--json]
   ftx scale-fit PATTERN --target REF=LEN [--target REF=LEN ...] --out PATTERN [--json]
-  ftx audit PATTERN --out DIR [--labels L.json] [--tol-mm 3] [--median-seam-mm 250] [--label-tol 0.03] [--json]
+  ftx audit PATTERN --out DIR [--labels L.json] [--image PNG] [--tol-mm 3] [--median-seam-mm 250] [--label-tol 0.03] [--json]
   ftx knit swatch --out DIR [--machine ID] [--yarn ID] [--material-sha256 SHA256] [--needles N] [--courses-per-zone N] [--cams C1,C2,...] [--created YYYY-MM-DDTHH:MM] [--json]
-  ftx knit draft --age-class infant|child|adult --out DIR [--style panel|tube|pullover|rib] [--measurements M] [--body-fit REPORT] [--model PATH] [--machine ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--has-drawstring] [--json]
-      panel: [--neck-mm N --neck-depth-mm N --shoulder-short-row-pairs N] [--rib-courses N --rib-kind rib_1x1|rib_2x2|garter|seed] [--cables GROUPS.json]
-      pullover: [--sleeve-cuff-mm N --upper-arm-mm N --sleeve-length-mm N --cuff-rib N] [--rib-courses N --collar-rib N] [--rib-kind rib_1x1|rib_2x2|garter|seed] [--back-neck-short-rows N]
-  ftx knit shape --age-class infant|child|adult --out NEW_DIR (--measurements M | --body-fit REPORT | --shell SHELL.json | --input ANATOMY.json) [--model PATH] [--region torso|left_sleeve|right_sleeve|full_upper_body|tube] [--ease EASE.json] [--allow-negative-ease] [--machine ID] [--qual SWATCH.json --material-sha256 SHA256] [--created YYYY-MM-DDTHH:MM] [--json]
+  ftx knit draft --age-class infant|child|adult --out DIR [--style panel|tube|pullover|rib] [--name NAME] [--measurements M] [--body-fit REPORT] [--model PATH] [--pose drape|rest|arms-up|seated|squat] [--skinning lbs|dqs] [--thumb-pose JSON] [--machine ID] [--allow-proprietary-binary] [--wales N --courses N --yarn-tex N --thickness-mm MM --yarn ID --cam N] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--has-drawstring] [--created YYYY-MM-DDTHH:MM] [--json]
+      panel: [--width-mm N --chest-mm N --length-mm N --armhole-mm N --armhole-inset-mm N --neck-mm N --neck-depth-mm N --shoulder-short-row-pairs N --connected-increases] [--rib-courses N --rib-kind rib_1x1|rib_2x2|garter|seed] [--cables GROUPS.json]
+      pullover: [--yoke-mm N --sleeve-cuff-mm N --upper-arm-mm N --sleeve-length-mm N --cuff-rib N] [--rib-courses N --collar-rib N] [--rib-kind rib_1x1|rib_2x2|garter|seed] [--back-neck-short-rows N]
+  ftx knit shape --age-class infant|child|adult --out NEW_DIR (--measurements M | --body-fit REPORT | --shell SHELL.json | --input ANATOMY.json) [--model PATH] [--pose drape|rest|arms-up|seated|squat] [--skinning lbs|dqs] [--thumb-pose JSON] [--region torso|left_sleeve|right_sleeve|full_upper_body|tube] [--ease EASE.json] [--allow-negative-ease] [--machine ID] [--allow-proprietary-binary] [--name NAME --wales N --courses N --yarn-tex N --thickness-mm MM --yarn ID --cam N --max-idt-flips N --has-drawstring] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit verify PATTERN.knit.json [--machine ID] [--age-class infant|child|adult|swatch] [--strict-knitout] [--qual SWATCH.json --material-sha256 SHA256] [--json]
   ftx knit surface PATTERN.knit.json [--out NEW_DIR] [--max-vertices N] [--json]
   ftx knit inspect PATTERN.knit.json [--actual-gauge GAUGE.json] [--skein-length-m M] [--skein-weight-g G] [--waste-pct PCT] [--machines ID,ID] [--qual SWATCH.json --material-sha256 SHA256] [--json]
   ftx knit texture PATTERN.knit.json --texture KIND [--machine ID] [--out NEW_FILE.json] [--start-course N] [--end-course N] [--start-wale N] [--end-wale N] [--selvedge N] [--block-wales N --block-courses N] [--secondary-carrier ID --secondary-yarn ID] [--primary-courses N --secondary-courses N] [--motif R1/R2/... | --motif-file FILE] [--max-float N] [--trap-floats] [--no-tile-wales] [--no-tile-courses] [--json]
   ftx knit export PATTERN.knit.json --out DIR [--target knitout|kniterate|ayab|hand-pdf|shima-handoff|stoll-handoff] [--machine ID] [--allow-proprietary-binary] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--created YYYY-MM-DDTHH:MM] [--json]
-  ftx knit pullover SPEC.json --gauge GAUGE.json --out DIR [--machine hand-knit|ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipts RECEIPTS.json] [--json]
+  ftx knit pullover SPEC.json --gauge GAUGE.json --out DIR [--machine hand-knit|ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipts RECEIPTS.json] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit shell --input SOURCE.json --out NEW_DIR [--json]
   ftx knit outline REQUEST.json [--svg-path PATH_DATA.txt] --out NEW_DIR [--json]
-  ftx knit shape SHELL.json --config CONFIG.json --gauge GAUGE.json --out NEW_DIR [--machine hand-knit|ID] [--qual SWATCH.json --material-sha256 SHA256] [--json]
-  ftx knit measured --input DESIGN.json --measurements MEAS.json --out NEW_DIR [--body-fit ACCEPTED.json --model FILE] [--qual SWATCH.json --material-sha256 SHA256] [--json]
+  ftx knit shape SHELL.json --config CONFIG.json --gauge GAUGE.json --out NEW_DIR [--machine hand-knit|ID] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--created YYYY-MM-DDTHH:MM] [--json]
+  ftx knit measured --input DESIGN.json --measurements MEAS.json --out NEW_DIR [--body-fit ACCEPTED.json --model FILE] [--qual SWATCH.json --material-sha256 SHA256] [--drape-receipt RECEIPT.json] [--created YYYY-MM-DDTHH:MM] [--json]
   ftx knit shell --body-fit ACCEPTED.json --model FILE --region REGION --ease EASE.json --out NEW_DIR [--pose drape|rest|arms-up] [--skinning lbs|dqs] [--thumb-pose ...] [--json]
   ftx knit poincloux [--mu MU] [--dataset published-sliding --fit-min-strain F --fit-max-strain F --check-max-strain F --rmse-limit-n N --max-error-limit-n N] [--json]
   ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]
   ftx dye swatch --out DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--yarn ID] [--material-sha256 SHA256] [--json]
-  ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json [--material-sha256 SHA256]] [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--circular] [--json]
-  ftx dye optimize --out DIR [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--circular] [--image PNG] [--courses N] [--wales N] [--cells N] [--max-iters N] [--dye-qual Q.json [--material-sha256 SHA256]] [--json]
-  ftx dye verify PROGRAM.json [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--dye-qual Q.json [--material-sha256 SHA256]] [--receipt RECEIPT.json] [--out DIR] [--json]
-  ftx dye export PROGRAM.json --out NEW_DIR [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--qual Q.json [--material-sha256 SHA256]] [--receipt RECEIPT.json] [--json]
+  ftx dye plan [PATTERN.knit.json] [--yarn-run ID] --out NEW_DIR [--drape DRAPE.json] [--image PNG] [--qual Q.json | --dye-qual Q.json] [--material-sha256 SHA256] [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--name NAME] [--yarn ID] [--courses N] [--wales N] [--cells N] [--max-iters N] [--drift-eps F] [--drift-sigma F] [--wick-mm MM] [--circular] [--json]
+  ftx dye optimize --out DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--age-class infant|child|adult|swatch] [--regime stripes|pooling|fiducial|inline|jacquard] [--transport-model gaussian|porous|porous_yarn_pde] [--knitout PROGRAM.k [--knit-machine ID]] [--circular] [--image PNG] [--name NAME] [--yarn ID] [--courses N] [--wales N] [--cells N] [--max-iters N] [--drift-eps F] [--drift-sigma F] [--wick-mm MM] [--qual Q.json | --dye-qual Q.json] [--material-sha256 SHA256] [--json]
+  ftx dye verify PROGRAM.json [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--qual Q.json | --dye-qual Q.json] [--material-sha256 SHA256] [--receipt RECEIPT.json] [--out DIR] [--json]
+  ftx dye export PROGRAM.json --out NEW_DIR [--applicator dip|piezo] [--machine piezo-cmyk|dip-3bath | --machine-json PROFILE.json] [--qual Q.json | --dye-qual Q.json] [--material-sha256 SHA256] [--receipt RECEIPT.json] [--json]
   ftx --version";
 
 /// The usage entries of the command that the leading words of `argv` name: `measure fuse x.json` gives
@@ -2575,6 +2575,36 @@ mod tests {
         let far = argv(&["measure", "fuse", "m.json", "--colour"]);
         let error = parse(&far).unwrap_err();
         assert_eq!(misspelt_in(&far, &error, &usage_for(&far)), None);
+        // Valid options on knit draft (such as --wales, distance 2 from --cables) must not get a
+        // bogus misspelling guess when only their value is missing, while a typo still suggests them.
+        let valid_wales = argv(&[
+            "knit",
+            "draft",
+            "--age-class",
+            "child",
+            "--out",
+            "d",
+            "--wales",
+        ]);
+        let error = parse(&valid_wales).unwrap_err();
+        assert_eq!(
+            misspelt_in(&valid_wales, &error, &usage_for(&valid_wales)),
+            None
+        );
+        let typo_wale = argv(&[
+            "knit",
+            "draft",
+            "--age-class",
+            "child",
+            "--out",
+            "d",
+            "--wale",
+        ]);
+        let error = parse(&typo_wale).unwrap_err();
+        assert_eq!(
+            misspelt_in(&typo_wale, &error, &usage_for(&typo_wale)).as_deref(),
+            Some("did you mean --wales?")
+        );
     }
 
     #[test]

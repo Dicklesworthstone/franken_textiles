@@ -1754,7 +1754,7 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_extra_positional(
         args,
         3,
-        "ftx knit texture PATTERN.knit.json --texture KIND [--machine ID] [--out NEW_FILE.json] [--start-course N] [--end-course N] [--start-wale N] [--end-wale N] [--selvedge N] [--secondary-carrier ID --secondary-yarn ID] [--motif R1/R2/... | --motif-file FILE] [--trap-floats] [--json]",
+        "ftx knit texture PATTERN.knit.json --texture KIND [--machine ID] [--out NEW_FILE.json] [--start-course N] [--end-course N] [--start-wale N] [--end-wale N] [--selvedge N] [--block-wales N --block-courses N] [--secondary-carrier ID --secondary-yarn ID] [--primary-courses N --secondary-courses N] [--motif R1/R2/... | --motif-file FILE] [--max-float N] [--trap-floats] [--no-tile-wales] [--no-tile-courses] [--json]",
     )?;
     let kind = required(args, "texture")?;
     let allowed: &[&str] = match kind {
@@ -1905,15 +1905,95 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
     };
 
-    let zone = TextureZone {
+    let mut zone = TextureZone {
         start_course: opt_opt_u32(args, "start-course")?,
         end_course: opt_opt_u32(args, "end-course")?,
         start_wale: opt_opt_i32(args, "start-wale")?,
         end_wale: opt_opt_i32(args, "end-wale")?,
         preserve_selvedge_wales: opt_u32(args, "selvedge", 1)?,
     };
+    let mut auto_scope_notes: Vec<String> = Vec::new();
+    let hem_join = doc
+        .metadata
+        .get("hem_join_course")
+        .and_then(|s| s.parse::<u32>().ok());
+    let shoulder_start = doc
+        .metadata
+        .get("shoulder_start_course")
+        .and_then(|s| s.parse::<u32>().ok());
+    // Mirror outline/garment/browser defaults: when the caller omits --start-course on Fair Isle
+    // for a ribbed flat panel, preserve contiguous leading back-bed rib courses before front-bed
+    // jersey begins; explicit --start-course still refuses fail-closed on back-bed stitches.
+    if zone.start_course.is_none() && matches!(texture, StitchTexture::StrandedFairIsle { .. }) {
+        let mut by_course: std::collections::BTreeMap<u32, (bool, bool)> =
+            std::collections::BTreeMap::new();
+        for st in &doc.stitches {
+            let entry = by_course.entry(st.course).or_insert((true, false));
+            if st.kind != ftx_pattern::knit::LoopKind::CastOn {
+                entry.0 = false;
+            }
+            if st.bed == ftx_pattern::knit::Bed::Back {
+                entry.1 = true;
+            }
+        }
+        let body_start_floor = hem_join.map_or(0, |j| j.saturating_add(1));
+        let mut rib_first: Option<u32> = None;
+        let mut rib_last: Option<u32> = None;
+        let mut first_front_body: Option<u32> = None;
+        for (&c, &(all_cast_on, has_back)) in &by_course {
+            if all_cast_on || c < body_start_floor {
+                continue;
+            }
+            if shoulder_start.is_some_and(|sh| c >= sh) {
+                break;
+            }
+            if has_back {
+                if rib_first.is_none() {
+                    rib_first = Some(c);
+                }
+                rib_last = Some(c);
+            } else {
+                first_front_body = Some(c);
+                break;
+            }
+        }
+        if let (Some(r0), Some(r1), Some(front_start)) = (rib_first, rib_last, first_front_body) {
+            zone.start_course = Some(front_start);
+            auto_scope_notes.push(format!(
+                "Default CLI Fair Isle zone starts at course {front_start}, preserving leading back-bed rib courses {r0}..={r1}."
+            ));
+        }
+    }
+    if zone.end_course.is_none()
+        && let Some(split) = shoulder_start
+    {
+        let first = zone.start_course.unwrap_or_else(|| {
+            let first_non_cast = doc
+                .stitches
+                .iter()
+                .filter(|st| st.kind != ftx_pattern::knit::LoopKind::CastOn)
+                .map(|st| st.course)
+                .min()
+                .unwrap_or(1);
+            hem_join.map_or(first_non_cast, |j| first_non_cast.max(j.saturating_add(1)))
+        });
+        if let Some(last) = ftx_pattern::knit::default_colorwork_end_before_split(
+            &doc,
+            &texture,
+            &zone,
+            first,
+            split,
+            "supply --start-course / --end-course before shoulder_start_course",
+        )? {
+            zone.end_course = Some(last);
+            auto_scope_notes.push(format!(
+                "Default CLI colourwork covers courses {first}..={last}; split shoulders beginning at course {split} retain their separate original yarns."
+            ));
+        }
+    }
 
-    let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+    let mut overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+    overlaid.report.notes.extend(auto_scope_notes);
     let pattern_sha256 = overlaid.doc.canonical_sha256()?;
     let out_path = if let Some(raw_out) = args.options.get("out") {
         if raw_out.trim().is_empty() {
@@ -7785,5 +7865,185 @@ mod tests {
                 .is_some_and(|y| y.abs() > 1e-3)
         });
         assert!(has_nonzero_y, "tube OBJ must have 3D radial depth in y");
+    }
+
+    #[test]
+    fn knit_texture_cli_auto_scopes_ribbed_and_split_shoulder_panels_and_refuses_explicit_overlap()
+    {
+        let root = fresh_dir("knit-texture-auto-scope-cli");
+        let draft_dir = root.join("draft_rib_split");
+        let draft_args = parse(
+            &[
+                "knit",
+                "draft",
+                "--style",
+                "panel",
+                "--age-class",
+                "child",
+                "--machine",
+                "hand-knit",
+                "--width-mm",
+                "200",
+                "--chest-mm",
+                "200",
+                "--length-mm",
+                "160",
+                "--armhole-mm",
+                "60",
+                "--armhole-inset-mm",
+                "20",
+                "--neck-mm",
+                "80",
+                "--neck-depth-mm",
+                "36",
+                "--rib-courses",
+                "4",
+                "--out",
+                draft_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        cmd_knit(&draft_args).unwrap();
+        let base_path = draft_dir.join("pattern.knit.json");
+        let base_doc: KnitDoc =
+            serde_json::from_str(&std::fs::read_to_string(&base_path).unwrap()).unwrap();
+        let split: u32 = base_doc.metadata["shoulder_start_course"].parse().unwrap();
+
+        // 1) Default Fair Isle (omitting --start-course and --end-course) preserves leading rib
+        //    courses 1..=4, ends on an even actual two-color count before split, and verifies.
+        let fi_out = root.join("textured_auto.knit.json");
+        let fi_args = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                "......../.#.#.#.#/#.#.#.#./........",
+                "--trap-floats",
+                "--out",
+                fi_out.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (val, code, _) = cmd_knit(&fi_args).unwrap();
+        assert_eq!(code, 0);
+        let notes: Vec<&str> = val["texture_report"]["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("preserving leading back-bed rib courses 1..=4")),
+            "expected rib preservation note, got {notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains(&format!("split shoulders beginning at course {split}"))),
+            "expected split-shoulder preservation note, got {notes:?}"
+        );
+        let textured_doc: KnitDoc =
+            serde_json::from_str(&std::fs::read_to_string(&fi_out).unwrap()).unwrap();
+        assert!(
+            textured_doc
+                .stitches
+                .iter()
+                .filter(|st| st.course <= 4 || st.course >= split)
+                .all(|st| st.yarn_id != "merino-contrast"),
+            "contrast yarn must stay strictly between rib hem and split shoulders"
+        );
+        assert!(
+            textured_doc
+                .stitches
+                .iter()
+                .any(|st| st.course > 4 && st.course < split && st.yarn_id == "merino-contrast")
+        );
+        let verify_args = parse(
+            &[
+                "knit",
+                "verify",
+                fi_out.to_str().unwrap(),
+                "--machine",
+                "hand-knit",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (v_val, v_code, _) = cmd_knit(&verify_args).unwrap();
+        assert_eq!(v_code, 0);
+        assert_eq!(v_val["verified"], true);
+
+        // 2) Explicit --start-course 1 overlapping the back-bed rib still refuses fail-closed.
+        let rib_overlap = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                ".#/#.",
+                "--start-course",
+                "1",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let rib_err = cmd_knit(&rib_overlap).unwrap_err();
+        assert_eq!(rib_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(rib_err.message.contains("back-bed"), "{rib_err}");
+
+        // 3) Explicit --end-course overlapping split shoulders still refuses fail-closed.
+        let split_str = split.to_string();
+        let split_overlap = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                ".#/#.",
+                "--start-course",
+                "5",
+                "--end-course",
+                &split_str,
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let split_err = cmd_knit(&split_overlap).unwrap_err();
+        assert_eq!(split_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            split_err
+                .message
+                .contains("overlaps held-neckline shoulder split"),
+            "{split_err}"
+        );
     }
 }
