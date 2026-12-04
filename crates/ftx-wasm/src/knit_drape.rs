@@ -1082,7 +1082,7 @@ mod tests {
     fn knit_surface_json_classifies_hand_purl_plain_tube_and_plated_contrast() {
         // 1) Hand-knit garter panel: front-bed LoopKind::Purl must emit kind=1, and a plated
         // multi-carrier stitch keeping primary yarn_id must emit contrast=1.
-        let hand = ftx_pattern::knit::MachineProfile::hand_knit();
+        let hand = ftx_pattern::knit::MachineProfile::hand_knit(4.0);
         let mut swatch = ftx_pattern::knit::draft_calibration_swatch(
             &hand,
             "merino-200tex",
