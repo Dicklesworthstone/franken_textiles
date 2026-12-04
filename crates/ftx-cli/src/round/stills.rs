@@ -595,6 +595,10 @@ mod tests {
         assert_eq!(r["flags"], json!(["moving", "unsettled"]));
         assert!(r.get("round").is_none());
         assert!(text.contains("panel.L") && text.contains("hem"), "{text}");
+        assert!(
+            text.ends_with(&format!(" in {}", pattern.display())),
+            "{text}"
+        );
         // A trailing `.` directory path still resolves ../pattern.json rather than ./pattern.json.
         let (dot_r, dot_code, _) = pick(&drape.join("."), "front", "48,58", &[]).unwrap();
         assert_eq!(dot_code, 0);
@@ -615,6 +619,23 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains("no instance panel.L")
+        );
+        // The file a report names by an absolute path is the one the run read: it comes before the
+        // round's ../pattern.json.
+        let recorded = rd.join("recorded.json");
+        std::fs::copy(&pattern, &recorded).unwrap();
+        std::fs::write(
+            drape.join("sim_report.json"),
+            json!({"settled":false,"gating":["moving"],"flags":["moving","unsettled"],
+                "pattern":recorded.display().to_string()})
+            .to_string(),
+        )
+        .unwrap();
+        let (r, _, text) = pick(&drape, "front", "48,58", &[]).unwrap();
+        assert_eq!(r["pattern"], recorded.display().to_string());
+        assert!(
+            text.ends_with(&format!(" in {}", recorded.display())),
+            "{text}"
         );
         // A refused drape: its stills and the refused pose's map under refused/, no sim_report.json.
         let refused_run = rd.join("refused-run");
@@ -694,6 +715,35 @@ mod tests {
                     .message
                     .contains("must be a regular directory")
             );
+            // A symlinked ../pattern.json: a body pixel still answers, a garment pixel refuses it.
+            let linked_round = rd.join("linked-pattern");
+            let linked_sim = linked_round.join("sim");
+            std::fs::create_dir_all(&linked_sim).unwrap();
+            for name in [
+                "body.obj",
+                "garment.obj",
+                "still_front.png",
+                "still_back.png",
+                "mesh_map.json",
+            ] {
+                std::fs::copy(drape.join(name), linked_sim.join(name)).unwrap();
+            }
+            std::fs::write(
+                linked_sim.join("sim_report.json"),
+                json!({"settled":true,"gating":[],"flags":[]}).to_string(),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&pattern, linked_round.join("pattern.json")).unwrap();
+            assert_eq!(
+                pick(&linked_sim, "back", "48,36", &[]).unwrap().0["hit"]["surface"],
+                "body"
+            );
+            assert!(
+                pick(&linked_sim, "front", "48,58", &[])
+                    .unwrap_err()
+                    .message
+                    .contains("must be a regular file")
+            );
         }
         // Neither layout, and --pattern on a saved round (which carries its own), are refused.
         let empty = rd.join("empty");
@@ -703,6 +753,12 @@ mod tests {
                 .unwrap_err()
                 .message
                 .contains("neither a saved round")
+        );
+        assert!(
+            pick(&rd.join("absent"), "front", "0,0", &[])
+                .unwrap_err()
+                .message
+                .ends_with("absent: no such directory")
         );
         super::super::write_json(&rd.join("round.json"), &json!({"round":7})).unwrap();
         assert!(

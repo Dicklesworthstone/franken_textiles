@@ -114,7 +114,7 @@ const USAGE: &str = "usage:
   ftx render DRAPE_DIR --compare REVISED_DIR --view VIEW --out NEW_DIR [--res 960x540] [--shading standard|legible] [--json]
   ftx inspect-pixel ROUND_DIR --view front|side|back|three_quarter|strain_front|strain_back --pixel X,Y [--json]
   ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P] [--json]
-            (an `ftx drape --out` directory, finished or refused; the pattern defaults to ../pattern.json, as `fab round` keeps it)
+            (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `fab round` keeps it)
   ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
   ftx viewer SIMDIR --check-contact [--json]
   ftx report WS [--json]
@@ -719,7 +719,8 @@ fn hand_collider_hint(mut refusal: Refusal, hands: HandCollider) -> Refusal {
         return refusal;
     }
     let hint = format!(
-        "if the mark is at a hand: this drape's collider (--hands {}) leaves {left_out} out, so the \
+        "if the cloth crossed a hand (the magenta mark in the refused stills shows where): this drape's \
+         collider (--hands {}) leaves {left_out} out, so the \
          solver could not keep the cloth off it; drape again with --hands full (the whole hand in contact)",
         hands.as_str()
     );
@@ -2559,7 +2560,8 @@ mod tests {
             misspelt_in(&line, &error, &usage).as_deref(),
             Some("did you mean --no-priors?")
         );
-        // Followed by another option, and in the `=` form, the same.
+        // Followed by another option, the same. (`--no-prior=x` parses, and the command's own option
+        // check names the spelling.)
         let before = argv(&["measure", "fuse", "m.json", "--no-prior", "--out", "f.json"]);
         let error = parse(&before).unwrap_err();
         assert_eq!(

@@ -200,16 +200,18 @@ fn describe(view: &str, hit: &Value) -> String {
 /// A plain `ftx drape --out DIR`, which has no round.json (`fab round` keeps one as `rounds/NNN/sim`): a
 /// completed run's stills beside its `sim_report.json` (drawn by `ftx render DIR`), or a refused run's
 /// under `DIR/refused/` (a refused start: `DIR/refused/start/`) with that pose's source-edge map. The
-/// pattern is `--pattern`, else `../pattern.json` (a `fab round` round), else the absolute path the
-/// report names. The result names the file it read: the mesh is tied to it by panel and edge ids, so an
-/// edit made since the run can show.
+/// pattern is `--pattern`, else the absolute path the report names, else `../pattern.json` (a
+/// `fab round` round). The result names the file it read: the mesh is tied to it by panel and edge ids,
+/// so an edit made since the run can show.
 fn drape(
     args: &Args,
     dir: &Path,
     view: &str,
     pixel: [usize; 2],
 ) -> Result<(Value, i32, String), Refusal> {
-    crate::round::regular(dir, true)?;
+    if !crate::round::regular(dir, true)? {
+        return Err(bad_input(format!("{}: no such directory", dir.display())));
+    }
     let report_path = dir.join("sim_report.json");
     let refused_dir = dir.join("refused");
     let report = if crate::round::regular(&report_path, false)? {
@@ -276,23 +278,27 @@ fn drape(
             scene.display()
         )));
     };
-    let beside = if dir.file_name().is_some() {
-        dir.parent().map(|parent| parent.join("pattern.json"))
-    } else {
-        Some(dir.join("..").join("pattern.json"))
-    }
-    .filter(|p| crate::round::regular(p, false).ok() == Some(true));
+    // The file the run read, when its report names it by an absolute path that is still a regular file
+    // (a relative one was relative to a working directory this command does not know); else the round's
+    // own copy beside the drape directory, which a refused run (no report) can only be read against.
     let recorded = report
         .as_ref()
         .and_then(|r| r["pattern"].as_str())
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && crate::round::regular(p, false).ok() == Some(true));
-    let pattern = args
-        .options
-        .get("pattern")
-        .map(PathBuf::from)
-        .or(beside)
-        .or(recorded);
+    let pattern = match args.options.get("pattern").map(PathBuf::from).or(recorded) {
+        Some(path) => Some(path),
+        None => {
+            let beside = if dir.file_name().is_some() {
+                dir.parent().map(|parent| parent.join("pattern.json"))
+            } else {
+                Some(dir.join("..").join("pattern.json"))
+            };
+            // Taken if it is there at all: a garment pixel then refuses it if it is not a regular
+            // file, as a saved round's own pattern.json is refused; a body pixel never reads it.
+            beside.filter(|path| std::fs::symlink_metadata(path).is_ok())
+        }
+    };
     let still = Still {
         scene,
         path: &path,
@@ -301,11 +307,13 @@ fn drape(
         pixel,
     };
     let (size, hit) = hit_at(&still, diagnostic_map.as_ref(), None, pattern.as_deref())?;
-    let text = describe(view, &hit);
+    let mut text = describe(view, &hit);
     let mut result = json!({"directory":dir.display().to_string(), "image":path.display().to_string(),
             "size_px":size, "pixel":pixel, "hit":hit});
     let traced = result["hit"].get("nearest_edge").is_some();
     if let Some(pattern) = pattern.filter(|_| traced) {
+        // Named in the text as well: which file was read is a choice this command made.
+        text.push_str(&format!(" in {}", pattern.display()));
         result["pattern"] = json!(pattern.display().to_string());
     }
     match (&report, &diagnostic_map) {

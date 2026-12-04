@@ -42,6 +42,16 @@ moving panel when `substep` is present. A rejected placement has phase `placemen
 views without a source map support visual comparison and body or background picks. A garment
 edge requires the map from that same stage.
 
+`ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P]` reads an `ftx drape --out`
+directory, which has no `round.json` (`fab round` keeps one as `rounds/NNN/sim`): a completed run's
+stills beside its `sim_report.json` (drawn by `ftx render DIR`; the result carries the report's
+`settled`, `gating` and `flags`), or a refused run's under `refused/` (a refused start:
+`refused/start/`), with the same diagnostic-map checks as a round. The pattern is `--pattern`, else
+the absolute path the report records while it is still a regular file, else `../pattern.json`; the
+result and its text name the file read. One with no instance of the hit panel, or with an edge of it
+the map did not sample, is refused; an edit that keeps the ids is not detected. A saved round
+refuses `--pattern`: it is read against its own `pattern.json`.
+
 **Initial drafting from a selected body.** `ftx draft PROGRAM --model PATH` fits
 the supplied tape evidence; `--body-fit REPORT [--model PATH]` reuses the selected
 accepted shape without refitting. Both supply dimensions and placement through
