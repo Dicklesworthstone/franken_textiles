@@ -1094,6 +1094,19 @@ fn evaluate_machine_compatibility(
         || doc.metadata.contains_key("hem_left_carrier")
         || doc.metadata.contains_key("hem_right_carrier");
     let has_plated_stitches = doc.stitches.iter().any(|st| st.carrier_ids.len() > 1);
+    let ayab_unsupported_kinds: Vec<&str> = doc
+        .stitches
+        .iter()
+        .filter(|st| {
+            !matches!(
+                st.kind,
+                LoopKind::CastOn | LoopKind::Knit | LoopKind::Decrease | LoopKind::BindOff
+            ) && !(st.kind == LoopKind::Purl && st.bed == Bed::Back)
+        })
+        .map(|st| loop_kind_key(st.kind))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     if profile.backend_kind == MachineBackendKind::BrotherAyab && dimensions.is_tubular {
         blockers.push(
@@ -1112,6 +1125,13 @@ fn evaluate_machine_compatibility(
             "Brother AYAB 1-bit PNG can encode at most one yarn carrier per stitch (plated multi-carrier stitches are unsupported)"
                 .to_string(),
         );
+    }
+    if profile.backend_kind == MachineBackendKind::BrotherAyab && !ayab_unsupported_kinds.is_empty()
+    {
+        blockers.push(format!(
+            "Brother AYAB single-bed stockinette / 2-color Fair Isle workflow does not support {} stitch operation(s)",
+            ayab_unsupported_kinds.join(", ")
+        ));
     }
     if profile.backend_kind == MachineBackendKind::KniterateKc && has_plated_stitches {
         advisories.push(
@@ -1163,11 +1183,17 @@ fn evaluate_machine_compatibility(
     }
 
     let mut cam_out_of_range = false;
+    let mut has_fractional_kniterate_cam = false;
     for st in &doc.stitches {
         let s = st.cam_stitch_setting.setting;
         if s < profile.cam_setting_range[0] || s > profile.cam_setting_range[1] {
             cam_out_of_range = true;
             break;
+        }
+        let tenths = s * 10.0;
+        if (tenths - tenths.round()).abs() <= 1e-6 && ((tenths.round() as i32).rem_euclid(10) != 0)
+        {
+            has_fractional_kniterate_cam = true;
         }
     }
     if cam_out_of_range {
@@ -1175,6 +1201,13 @@ fn evaluate_machine_compatibility(
             "one or more cam settings fall outside {} range [{:.1}, {:.1}] and require recalibration for this machine",
             profile.id, profile.cam_setting_range[0], profile.cam_setting_range[1]
         ));
+    } else if profile.backend_kind == MachineBackendKind::KniterateKc
+        && has_fractional_kniterate_cam
+    {
+        advisories.push(
+            "Kniterate KCode (.kc) requires whole-number cam dials 0..=15; fractional cam settings export as verified Knitout v2 with a KCode refusal instead of program.kc"
+                .to_string(),
+        );
     }
 
     if doc.wearer_age_class.is_child() && doc.has_hood_or_neck_drawstring {
@@ -1217,6 +1250,7 @@ fn evaluate_machine_compatibility(
         && !uses_back
         && !is_divided_hem
         && !has_plated_stitches
+        && ayab_unsupported_kinds.is_empty()
     {
         let hem_join = doc
             .metadata
@@ -2488,6 +2522,96 @@ mod tests {
                 .any(|a| a.contains("Kniterate KCode (.kc)") && a.contains("plated multi-carrier")),
             "expected Kniterate plated KCode advisory, got {:?}",
             kn_row.advisories
+        );
+    }
+
+    #[test]
+    fn inspect_blocks_ayab_tuck_and_slip_and_warns_kniterate_fractional_cam_dials() {
+        use super::super::texture::{StitchTexture, TextureZone, apply_stitch_texture};
+
+        // Front-bed waffle_tuck and linen_slip compile to Knitout v2 on Brother KH-930, but
+        // Brother AYAB 1-bit PNG only exports stockinette / 2-color Fair Isle knit/decrease ops.
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let base =
+            crate::knit::draft_calibration_swatch(&kh930, "synthetic-main", 10, 8, &[6.0]).unwrap();
+        for (tex, expected_kind) in [
+            (StitchTexture::WaffleTuck, "tuck"),
+            (StitchTexture::LinenSlip, "slip"),
+        ] {
+            let mut doc = apply_stitch_texture(&base, &tex, &TextureZone::default(), &kh930)
+                .unwrap()
+                .doc;
+            doc.wearer_age_class = WearerAgeClass::CalibrationSwatchOnly;
+            let report = inspect_knit_doc(
+                &doc,
+                &KnitInspectOptions {
+                    machines: vec![kh930.id.clone()],
+                    ..KnitInspectOptions::default()
+                },
+            )
+            .unwrap();
+            let row = &report.machine_compatibility[0];
+            assert!(
+                !row.hardware_compatible,
+                "{expected_kind} must block Brother AYAB compatibility"
+            );
+            assert!(
+                row.blockers
+                    .iter()
+                    .any(|b| b.contains("Brother AYAB") && b.contains(expected_kind)),
+                "expected Brother AYAB blocker naming {expected_kind}, got {:?}",
+                row.blockers
+            );
+        }
+
+        // Kniterate KCode requires whole-number cam dials 0..=15; fractional tenths (7.5) still
+        // compile to Knitout v2 cleanly but fall back to backend_export_refusal.json instead of .kc.
+        let kniterate = MachineProfile::kniterate_7e();
+        let whole =
+            crate::knit::draft_calibration_swatch(&kniterate, "synthetic-main", 6, 4, &[7.0])
+                .unwrap();
+        let whole_report = inspect_knit_doc(
+            &whole,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            !whole_report.machine_compatibility[0]
+                .advisories
+                .iter()
+                .any(|a| a.contains("fractional cam settings")),
+            "whole-number dial 7.0 must not emit fractional KCode advisory: {:?}",
+            whole_report.machine_compatibility[0].advisories
+        );
+
+        let frac =
+            crate::knit::draft_calibration_swatch(&kniterate, "synthetic-main", 6, 4, &[7.5])
+                .unwrap();
+        let frac_report = inspect_knit_doc(
+            &frac,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let frac_row = &frac_report.machine_compatibility[0];
+        assert!(
+            frac_row.hardware_compatible,
+            "fractional tenth dial 7.5 remains Knitout-compatible: {:?}",
+            frac_row.blockers
+        );
+        assert!(
+            frac_row
+                .advisories
+                .iter()
+                .any(|a| a.contains("Kniterate KCode (.kc)")
+                    && a.contains("fractional cam settings")),
+            "expected Kniterate fractional cam KCode advisory, got {:?}",
+            frac_row.advisories
         );
     }
 }
