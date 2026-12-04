@@ -1925,14 +1925,24 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
         preserve_selvedge_wales: opt_u32(args, "selvedge", 1)?,
     };
     let mut auto_scope_notes: Vec<String> = Vec::new();
-    let hem_join = doc
-        .metadata
-        .get("hem_join_course")
-        .and_then(|s| s.parse::<u32>().ok());
-    let shoulder_start = doc
-        .metadata
-        .get("shoulder_start_course")
-        .and_then(|s| s.parse::<u32>().ok());
+    let hem_join = match doc.metadata.get("hem_join_course") {
+        Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!("invalid hem_join_course metadata '{raw}'"),
+            )
+        })?),
+        None => None,
+    };
+    let shoulder_start = match doc.metadata.get("shoulder_start_course") {
+        Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+            Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!("invalid shoulder_start_course metadata '{raw}'"),
+            )
+        })?),
+        None => None,
+    };
     // Mirror outline/garment/browser defaults: when the caller omits --start-course on Fair Isle
     // for a ribbed flat panel, preserve contiguous leading back-bed rib courses before front-bed
     // jersey begins; explicit --start-course still refuses fail-closed on back-bed stitches.
@@ -8176,5 +8186,38 @@ mod tests {
                 .contains("conflicts with --target brother-kh930"),
             "{mismatch_err}"
         );
+
+        // 8) Malformed hem_join_course or shoulder_start_course metadata refuses as InvalidDocument
+        //    instead of silently falling back during CLI auto-scoping.
+        for key in ["hem_join_course", "shoulder_start_course"] {
+            let mut bad_meta = base_doc.clone();
+            bad_meta
+                .metadata
+                .insert(key.to_string(), "not-a-course".to_string());
+            let bad_meta_path = root.join(format!("bad_{key}.knit.json"));
+            std::fs::write(&bad_meta_path, serde_json::to_vec(&bad_meta).unwrap()).unwrap();
+            let bad_meta_args = parse(
+                &[
+                    "knit",
+                    "texture",
+                    bad_meta_path.to_str().unwrap(),
+                    "--texture",
+                    "stranded_fair_isle",
+                    "--machine",
+                    "hand-knit",
+                    "--secondary-carrier",
+                    "6",
+                    "--secondary-yarn",
+                    "merino-contrast",
+                    "--motif",
+                    ".#/#.",
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let meta_err = cmd_knit(&bad_meta_args).unwrap_err();
+            assert_eq!(meta_err.code, RefusalCode::InvalidDocument);
+            assert!(meta_err.message.contains(key), "{meta_err}");
+        }
     }
 }

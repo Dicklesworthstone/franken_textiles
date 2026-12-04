@@ -511,6 +511,7 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
             // Preserve the drafted bottom rib hem by default when applying a body texture.
             zone.start_course = Some(panel.rib_hem_courses.saturating_add(1));
         }
+        let mut scope_note = None;
         if zone.end_course.is_none()
             && let Some(sh_start) = doc
                 .metadata
@@ -527,11 +528,22 @@ pub fn knit_panel_preview_json(request_json: &str) -> Result<String, Refusal> {
                 "lower rib_hem_courses or neck_depth_mm, or supply an explicit texture_zone",
             )? {
                 zone.end_course = Some(z1);
+                scope_note = Some(format!(
+                    "Panel colourwork covers courses {z0}..={z1}; split shoulders beginning at course {sh_start} retain their separate original yarns."
+                ));
             }
         }
-        let overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+        let mut overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
+        if let Some(note) = scope_note {
+            overlaid.report.notes.push(note);
+        }
         doc = overlaid.doc;
         texture_report = Some(overlaid.report);
+    } else if req.texture_zone.is_some() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "texture_zone requires a texture",
+        ));
     }
     let cert = if let Some((material, q)) = evidence {
         doc.metadata
@@ -3851,8 +3863,58 @@ mod tests {
                 .map(|st| st.course)
                 .collect();
             assert!(two_color.len() >= 2 && two_color.len().is_multiple_of(2));
+            let notes: Vec<&str> = out["texture_report"]["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert!(
+                notes
+                    .iter()
+                    .any(|n| n.contains(&format!("split shoulders beginning at course {split}"))),
+                "expected split-shoulder scope note, got {notes:?}"
+            );
             compile_knit_doc(&doc, &profile, None, None, None)
                 .unwrap_or_else(|e| panic!("neck_depth={neck_depth} compile failed: {e}"));
         }
+
+        // Supplying texture_zone without texture must refuse fail-closed (matching knit_outline_json).
+        let orphan = json!({
+            "machine": "hand-knit",
+            "created": "2026-12-03T15:30",
+            "gauge": {
+                "wales_per_100mm": 25.0,
+                "courses_per_100mm": 25.0,
+                "needle_pitch_mm": profile.needle_pitch_mm,
+                "yarn_tex": 200.0,
+                "thickness_mm": 2.0,
+                "relaxed_after_wash": true
+            },
+            "panel": {
+                "name": "orphan-zone",
+                "wearer_age_class": "child3_to14",
+                "hem_width_mm": 200.0,
+                "chest_width_mm": 200.0,
+                "length_mm": 160.0,
+                "armhole_depth_mm": 60.0,
+                "armhole_inset_total_mm": 20.0,
+                "neck_width_mm": 80.0,
+                "neck_depth_mm": 36.0,
+                "rib_hem_courses": 0,
+                "cam_setting": 7.0,
+                "yarn_id": "merino-main",
+                "carrier_id": "1",
+                "has_hood_or_neck_drawstring": false
+            },
+            "texture_zone": {"start_course": 2, "end_course": 10}
+        })
+        .to_string();
+        let err = knit_panel_preview_json(&orphan).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(
+            err.message.contains("texture_zone requires a texture"),
+            "{err}"
+        );
     }
 }
