@@ -803,6 +803,9 @@ function renderPanel(res, panelContext) {
     makeDownload(dl, "panel_chart.svg", res.chart_svg, "image/svg+xml");
     makeDownload(dl, "panel_instructions.txt", res.instructions_text, "text/plain");
     makeDownload(dl, "panel_metadata.json", JSON.stringify(res.metadata, null, 2), "application/json");
+    if (res.texture_report) {
+      makeDownload(dl, "panel_texture_report.json", JSON.stringify(res.texture_report, null, 2) + "\n", "application/json");
+    }
     if (res.cert) makeDownload(dl, "panel_cert.json", JSON.stringify(res.cert, null, 2), "application/json");
   }
   const construction = res.metadata?.neckline_construction === "held_center_tuck_anchored_shoulders"
@@ -837,8 +840,11 @@ function renderPanel(res, panelContext) {
     : "";
   document.getElementById("panelSummary").textContent =
     `Drafted ${res.stitch_count} stitches for ${construction}${shaping}${ribKindSummary}${texture}${swatch} · doc SHA-256 ${res.doc_sha256.slice(0, 12)}… · SVG checks=${res.svg_checks_passed} · fit_claimed=${res.fit_claimed}`;
+  const textureBlock = res.texture_report
+    ? "\n\n=== Texture Report ===\n" + JSON.stringify(res.texture_report, null, 2)
+    : "";
   document.getElementById("panelPre").textContent =
-    JSON.stringify(res.metadata, null, 2) + "\n\n" + res.instructions_text;
+    JSON.stringify(res.metadata, null, 2) + textureBlock + "\n\n" + res.instructions_text;
   if (res.pattern_json.trim()) {
     let panelName = "panel.knit.json";
     let parsedAgeClass = null;
@@ -2342,6 +2348,7 @@ runPanelBtn.addEventListener("click", async () => {
     const texture = buildTextureSpec(panelTextureEls(), defaults, {
       defaultSecondaryCarrier: defaultPanelSecondary,
     });
+    const textureZone = parseOptionalTextureZone("panelZoneStart", "panelZoneEnd", texture);
     const payload = {
       machine,
       ...source,
@@ -2349,6 +2356,7 @@ runPanelBtn.addEventListener("click", async () => {
       ...(connectedIncreases ? { connected_increases: true } : {}),
       ...(panelRibKind !== "rib_1x1" ? { rib_kind: panelRibKind } : {}),
       ...(texture ? { texture } : {}),
+      ...(textureZone ? { texture_zone: textureZone } : {}),
       panel: {
         name: "workbench_panel",
         wearer_age_class: document.getElementById("panelAgeClass").value,
@@ -2552,6 +2560,24 @@ function buildTextureSpec(els, defaults, { defaultSecondaryCarrier = defaults.se
   return { kind: textureKind };
 }
 
+function parseOptionalTextureZone(startId, endId, texture) {
+  const zoneStartRaw = document.getElementById(startId).value.trim();
+  const zoneEndRaw = document.getElementById(endId).value.trim();
+  if (!zoneStartRaw && !zoneEndRaw) return undefined;
+  if (!texture) {
+    throw new Error("Texture Start/End Course bounds require choosing a non-stockinette stitch texture.");
+  }
+  const startCourse = zoneStartRaw ? parseIntRange(startId, "Texture Start Course", 1, 5000) : undefined;
+  const endCourse = zoneEndRaw ? parseIntRange(endId, "Texture End Course", 1, 5000) : undefined;
+  if (startCourse !== undefined && endCourse !== undefined && startCourse > endCourse) {
+    throw new Error("Texture Start Course cannot exceed Texture End Course.");
+  }
+  return {
+    ...(startCourse !== undefined ? { start_course: startCourse } : {}),
+    ...(endCourse !== undefined ? { end_course: endCourse } : {}),
+  };
+}
+
 function updateTextureUi(els) {
   const kind = els.texture.value || "stockinette";
   const isStripes = kind === "horizontal_stripes";
@@ -2566,7 +2592,7 @@ updateTextureUi(pulloverTextureEls());
 
 for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "panelLength",
   "panelRib", "panelRibKind", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
-  "panelTexture", "panelSecondaryCarrier", "panelSecondaryYarn", "panelStripePrimary",
+  "panelTexture", "panelZoneStart", "panelZoneEnd", "panelSecondaryCarrier", "panelSecondaryYarn", "panelStripePrimary",
   "panelStripeSecondary", "panelFairIsleMotif", "panelFairIsleTrapFloats",
   "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
@@ -2725,23 +2751,7 @@ runOutlineBtn.addEventListener("click", async () => {
     const texture = buildTextureSpec(outlineTextureEls(), defaults, {
       defaultSecondaryCarrier: isBrotherAyab ? "B" : "6",
     });
-    const zoneStartRaw = document.getElementById("outlineZoneStart").value.trim();
-    const zoneEndRaw = document.getElementById("outlineZoneEnd").value.trim();
-    let textureZone;
-    if (zoneStartRaw || zoneEndRaw) {
-      if (!texture) {
-        throw new Error("Texture Start/End Course bounds require choosing a non-stockinette stitch texture.");
-      }
-      const startCourse = zoneStartRaw ? parseIntRange("outlineZoneStart", "Texture Start Course", 1, 5000) : undefined;
-      const endCourse = zoneEndRaw ? parseIntRange("outlineZoneEnd", "Texture End Course", 1, 5000) : undefined;
-      if (startCourse !== undefined && endCourse !== undefined && startCourse > endCourse) {
-        throw new Error("Texture Start Course cannot exceed Texture End Course.");
-      }
-      textureZone = {
-        ...(startCourse !== undefined ? { start_course: startCourse } : {}),
-        ...(endCourse !== undefined ? { end_course: endCourse } : {}),
-      };
-    }
+    const textureZone = parseOptionalTextureZone("outlineZoneStart", "outlineZoneEnd", texture);
 
     const outlineFile = document.getElementById("outlineFile").files[0] || null;
     let pointsText;

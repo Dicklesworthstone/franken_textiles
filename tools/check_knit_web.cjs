@@ -113,6 +113,7 @@ assert(html.includes("Placement P95 ΔE₀₀") && html.includes("dye gamut floo
 assert(html.includes('id="dyeMachineFile"') && html.includes('id="dyeKnitoutFile"') && html.includes('id="useOptimizedDyeBtn"'), "web/knit.html missing Section 6 custom rig, Regime 3 Knitout, or Section 7 handoff controls");
 assert(html.includes('id="pulloverFrontNeckDepth"') && html.includes('id="pulloverBackNeckDepth"') && html.includes('id="pulloverDrapeReceipts"'), "web/knit.html missing Section 3 pullover neck depth or drape receipts controls");
 assert(html.includes('id="useSwatchForDyeBtn"') && html.includes('id="usePanelForExportBtn"') && html.includes('id="usePanelForDrapeBtn"') && html.includes('id="usePanelForDyeBtn"') && html.includes('id="exportPatternHandoff"') && html.includes('id="clearExportPatternHandoff"'), "web/knit.html missing Section 1/2 -> Section 4/5/6 handoff controls");
+assert(seenIds.has("panelZoneStart") && seenIds.has("panelZoneEnd"), "web/knit.html missing Section 2 panelZoneStart/panelZoneEnd controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
 assert(
@@ -1171,6 +1172,64 @@ elMap.panelRib.value = prevPanelRib;
 elMap.panelTexture.value = "stockinette";
 elMap.panelTexture.handlers.change();
 assert.equal(elMap.panelColorworkOptions.hidden, true);
+
+// Section 2 texture_zone controls refuse orphan/inverted ranges before worker dispatch, forward valid zones,
+// expose texture_report download + notes in panelPre, and invalidate stale output on edit.
+elMap.panelZoneStart.value = "7";
+elMap.panelZoneEnd.value = "";
+const beforeBadPanelZone = posted.length;
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeBadPanelZone, "panel texture_zone without non-stockinette texture must refuse before dispatch");
+assert.match(elMap.error.textContent, /non-stockinette stitch texture/);
+
+elMap.panelTexture.value = "horizontal_stripes";
+elMap.panelTexture.handlers.change();
+elMap.panelSecondaryCarrier.value = "";
+elMap.panelSecondaryYarn.value = "merino-contrast";
+elMap.panelStripePrimary.value = "2";
+elMap.panelStripeSecondary.value = "2";
+elMap.panelZoneStart.value = "20";
+elMap.panelZoneEnd.value = "10";
+elMap.runPanel.handlers.click();
+assert.equal(posted.length, beforeBadPanelZone, "panel texture_zone with start > end must refuse before dispatch");
+assert.match(elMap.error.textContent, /cannot exceed/);
+
+elMap.panelZoneStart.value = "7";
+elMap.panelZoneEnd.value = "24";
+elMap.runPanel.handlers.click();
+const zonedPanelReq = posted.at(-1);
+assert.deepEqual(
+  JSON.parse(JSON.stringify(zonedPanelReq.payload.texture_zone)),
+  { start_course: 7, end_course: 24 },
+  "Section 2 must forward explicit panelZoneStart/panelZoneEnd as payload.texture_zone",
+);
+workerInstance.onmessage({ data: {
+  type: "result", kind: "panel", request: zonedPanelReq.request, result: {
+    stitch_count: 52, pattern_json: '{"stitches":[]}', doc_sha256: "1122334455667788",
+    chart_svg: "<svg></svg>", instructions_text: "Zoned stripes.", svg_checks_passed: true,
+    fit_claimed: false, metadata: { stitch_texture: "horizontal_stripes" },
+    texture_report: {
+      texture_name: "horizontal_stripes", modified_stitches: 18,
+      notes: ["Panel colourwork covers courses 7..=24; split shoulders retain original yarns."],
+    },
+  },
+} });
+assert.equal(elMap.panelOut.hidden, false);
+assert.ok(
+  elMap.panelDownloads.children.some((a) => a.download === "panel_texture_report.json"),
+  "Section 2 must offer panel_texture_report.json when texture_report is present",
+);
+assert.match(elMap.panelPre.textContent, /=== Texture Report ===/);
+assert.match(elMap.panelPre.textContent, /Panel colourwork covers courses 7\.\.=24/);
+elMap.panelZoneEnd.value = "26";
+elMap.panelZoneEnd.handlers.input();
+assert.equal(elMap.panelOut.hidden, true, "editing panelZoneEnd must invalidate stale panel output");
+elMap.panelZoneStart.value = "";
+elMap.panelZoneEnd.value = "";
+elMap.panelTexture.value = "stockinette";
+elMap.panelTexture.handlers.change();
+elMap.runPanel.handlers.click();
+assert.equal("texture_zone" in posted.at(-1).payload, false, "blank panelZoneStart/panelZoneEnd must omit texture_zone");
 
 // Border Rib Kind forwards non-default rib_kind on Section 2 panels, invalidates stale previews,
 // omits default rib_1x1, and refuses invalid tokens or zero rib hem courses fail-closed.
