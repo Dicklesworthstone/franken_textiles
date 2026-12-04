@@ -516,6 +516,11 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .get("style")
         .map(String::as_str)
         .unwrap_or("panel");
+    if !matches!(style, "panel" | "tube" | "raglan" | "pullover" | "rib") {
+        return Err(bad_input(format!(
+            "unknown --style '{style}' (expected panel, tube, pullover, or rib; raglan is a legacy tube alias)"
+        )));
+    }
     let machine_id = args
         .options
         .get("machine")
@@ -592,6 +597,29 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
 
+    if style != "panel"
+        && [
+            "width-mm",
+            "armhole-mm",
+            "armhole-inset-mm",
+            "neck-depth-mm",
+        ]
+        .iter()
+        .any(|key| args.options.contains_key(*key))
+    {
+        return Err(bad_input(
+            "panel shaping options (--width-mm, --armhole-mm, --armhole-inset-mm, --neck-depth-mm) require --style panel",
+        ));
+    }
+    if style == "panel"
+        && ["yoke-mm", "collar-rib", "back-neck-short-rows"]
+            .iter()
+            .any(|key| args.options.contains_key(*key))
+    {
+        return Err(bad_input(
+            "tubular options (--yoke-mm, --collar-rib, --back-neck-short-rows) apply only to tubular styles (tube, raglan, pullover, rib)",
+        ));
+    }
     if style != "pullover"
         && [
             "sleeve-cuff-mm",
@@ -639,11 +667,6 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
 
     let mut doc = match style {
         "panel" => {
-            if args.options.contains_key("back-neck-short-rows") {
-                return Err(bad_input(
-                    "--back-neck-short-rows applies only to tubular styles (tube, raglan, pullover, rib)",
-                ));
-            }
             let rib_kind = args
                 .options
                 .get("rib-kind")
@@ -8218,6 +8241,102 @@ mod tests {
             let meta_err = cmd_knit(&bad_meta_args).unwrap_err();
             assert_eq!(meta_err.code, RefusalCode::InvalidDocument);
             assert!(meta_err.message.contains(key), "{meta_err}");
+        }
+    }
+
+    #[test]
+    fn knit_draft_refuses_unknown_and_mismatched_style_options_before_io() {
+        let cases: &[(&[&str], &str)] = &[
+            (
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "cardigan",
+                    "--age-class",
+                    "adult",
+                    "--out",
+                    "/nonexistent/should_not_touch",
+                ],
+                "unknown --style 'cardigan'",
+            ),
+            (
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "panel",
+                    "--age-class",
+                    "adult",
+                    "--machine",
+                    "hand-knit",
+                    "--yoke-mm",
+                    "100",
+                    "--out",
+                    "/nonexistent/should_not_touch",
+                ],
+                "apply only to tubular styles",
+            ),
+            (
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "panel",
+                    "--age-class",
+                    "adult",
+                    "--machine",
+                    "hand-knit",
+                    "--collar-rib",
+                    "4",
+                    "--out",
+                    "/nonexistent/should_not_touch",
+                ],
+                "apply only to tubular styles",
+            ),
+            (
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "tube",
+                    "--age-class",
+                    "adult",
+                    "--machine",
+                    "hand-knit",
+                    "--width-mm",
+                    "240",
+                    "--out",
+                    "/nonexistent/should_not_touch",
+                ],
+                "require --style panel",
+            ),
+            (
+                &[
+                    "knit",
+                    "draft",
+                    "--style",
+                    "pullover",
+                    "--age-class",
+                    "adult",
+                    "--machine",
+                    "hand-knit",
+                    "--neck-depth-mm",
+                    "30",
+                    "--out",
+                    "/nonexistent/should_not_touch",
+                ],
+                "require --style panel",
+            ),
+        ];
+        for &(argv, expected) in cases {
+            let parsed = parse(&argv.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()).unwrap();
+            let err = cmd_knit(&parsed).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{argv:?}: {err}");
+            assert!(
+                err.message.contains(expected),
+                "{argv:?}: expected '{expected}' in '{err}'"
+            );
         }
     }
 }
