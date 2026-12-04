@@ -2,6 +2,7 @@
 //! `.L` (mirrored about x = 0, loop reversed so it stays counter-clockwise); an `on_fold` piece is unfolded
 //! across its fold edge into one instance whose drafted-half edges are `e.R` and mirrored-half edges `e.L`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use ftx_core::curve::{
@@ -198,16 +199,15 @@ impl Instance {
         Ok(signed_area(&self.outline(OUTLINE_DENSE)?))
     }
 
-    /// Where the 60-sample outline first crosses itself (the lowest pair of segments in loop order):
-    /// the ids of the edges the two segments belong to (one id twice when an edge loops over itself) and
-    /// the crossing point, mm. Only proper crossings count, decided by exact orientation signs: segments
-    /// that merely touch (a vertex where the loop meets itself, collinear overlap) do not. `None` for a
-    /// simple outline.
+    /// Where the 60-sample outline crosses itself: each pair of edges that cross (one id twice when an
+    /// edge loops over itself), in loop order of their first crossing, with that crossing point, mm. Only
+    /// proper crossings count, decided by exact orientation signs: segments that merely touch (a vertex
+    /// where the loop meets itself, collinear overlap) do not. Empty for a simple outline.
     ///
     /// # Errors
     /// As [`Instance::edge_dense`]; a sample that is not a number or lies beyond 1e100 mm (the exact
     /// predicate's products must stay finite).
-    pub fn self_crossing(&self) -> Result<Option<(String, String, Vec2)>, PyError> {
+    pub fn self_crossings(&self) -> Result<Vec<(String, String, Vec2)>, PyError> {
         let mut segs: Vec<(usize, Vec2, Vec2)> = Vec::new();
         for (k, e) in self.edges.iter().enumerate() {
             let pts = self.edge_dense(&e.id, OUTLINE_DENSE)?;
@@ -236,7 +236,8 @@ impl Instance {
         let lo = |i: usize| segs[i].1.x.min(segs[i].2.x);
         let mut order: Vec<usize> = (0..segs.len()).collect();
         order.sort_by(|&i, &j| lo(i).total_cmp(&lo(j)));
-        let mut first: Option<(usize, usize)> = None;
+        // per pair of edges, the lowest crossing pair of segments
+        let mut first: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
         for (n, &i) in order.iter().enumerate() {
             let (_, a, b) = segs[i];
             let (x_hi, y_lo, y_hi) = (a.x.max(b.x), a.y.min(b.y), a.y.max(b.y));
@@ -249,18 +250,23 @@ impl Instance {
                     continue;
                 }
                 let pair = (i.min(j), i.max(j));
-                if first.is_none_or(|f| pair < f) {
-                    first = Some(pair);
-                }
+                let edges = (segs[pair.0].0, segs[pair.1].0);
+                let kept = first.entry(edges).or_insert(pair);
+                *kept = (*kept).min(pair);
             }
         }
-        Ok(first.map(|(i, j)| {
-            let ((ki, a, b), (kj, c, d)) = (segs[i], segs[j]);
-            let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
-            let t = cross(c - a, d - c) / cross(b - a, d - c);
-            let at = a + (b - a) * t;
-            (self.edges[ki].id.clone(), self.edges[kj].id.clone(), at)
-        }))
+        let mut found: Vec<(usize, usize)> = first.into_values().collect();
+        found.sort_unstable();
+        Ok(found
+            .into_iter()
+            .map(|(i, j)| {
+                let ((ki, a, b), (kj, c, d)) = (segs[i], segs[j]);
+                let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
+                let t = cross(c - a, d - c) / cross(b - a, d - c);
+                let at = a + (b - a) * t;
+                (self.edges[ki].id.clone(), self.edges[kj].id.clone(), at)
+            })
+            .collect())
     }
 
     /// Sum of the edge lengths.

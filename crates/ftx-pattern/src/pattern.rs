@@ -487,22 +487,33 @@ impl Pattern {
         for inst in &self.instances {
             match inst.area() {
                 // Native check (parity exception): the reference passes a loop that crosses itself as long
-                // as its net area is positive, though it cannot be cut, sewn or meshed.
-                Ok(a) if a.is_finite() && a > 0.0 => match inst.self_crossing() {
-                    Ok(None) => {}
-                    Ok(Some((e1, e2, at))) => {
-                        let what = if e1 == e2 {
-                            format!("edge {e1} crosses itself")
-                        } else {
-                            format!("edges {e1} and {e2} cross")
-                        };
+                // as its net area is positive, though it cannot be cut, sewn or meshed. A `.L` twin is the
+                // mirror of its `.R` and crosses where that does: it is reported once, on the `.R`.
+                Ok(a) if a.is_finite() && a > 0.0 && inst.mirrored => {}
+                Ok(a) if a.is_finite() && a > 0.0 => match inst.self_crossings() {
+                    Ok(crossings) if crossings.is_empty() => {}
+                    Ok(crossings) => {
                         // whole millimetres, without a "-0"
                         let mm = |v: f64| py::fixed(v.round() + 0.0, 0);
+                        let mut places: Vec<String> = crossings
+                            .iter()
+                            .take(3)
+                            .map(|(e1, e2, at)| {
+                                let edges = if e1 == e2 {
+                                    format!("edge {e1} over itself")
+                                } else {
+                                    format!("edges {e1} and {e2}")
+                                };
+                                format!("{edges} near ({}, {}) mm", mm(at.x), mm(at.y))
+                            })
+                            .collect();
+                        if crossings.len() > 3 {
+                            places.push(format!("and {} more pairs of edges", crossings.len() - 3));
+                        }
                         errs.push(format!(
-                            "{}: {what} near ({}, {}) mm; a piece's outline must not cross itself",
+                            "{}: the outline crosses itself: {}",
                             inst.id,
-                            mm(at.x),
-                            mm(at.y)
+                            places.join(", ")
                         ));
                     }
                     Err(e) => errs.push(format!("{}: {e}", inst.id)),
@@ -851,22 +862,40 @@ mod tests {
         // c moved across the left edge: net area +2500 mm², so the reference passes it
         let bow = piece([-50.0, 50.0], line);
         assert!(bow.instances[0].area().unwrap() > 0.0);
-        let tail = "a piece's outline must not cross itself";
+        // reported once: the mirrored p.L crosses where p.R does
         assert_eq!(
             bow.structure_errors(),
-            [
-                format!("p.R: edges right and left cross near (0, 40) mm; {tail}"),
-                format!("p.L: edges left and right cross near (0, 40) mm; {tail}"),
-            ]
+            ["p.R: the outline crosses itself: edges right and left near (0, 40) mm"]
         );
         // a cubic whose controls overshoot each other loops over itself
         let looped = json!({"id": "bottom", "from": "a", "to": "b",
                             "curve": {"type": "cubic", "c": [[1.5, 0.5], [-0.5, 0.5]]}});
         let errs = piece([200.0, 100.0], looped).structure_errors();
-        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert_eq!(errs.len(), 1, "{errs:?}");
         assert!(
-            errs[0].starts_with("p.R: edge bottom crosses itself near ("),
+            errs[0].starts_with("p.R: the outline crosses itself: edge bottom over itself near ("),
             "{errs:?}"
+        );
+        // a pentagram: five pairs of edges cross, three are placed
+        let star = Pattern::new(json!({
+            "schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [{"id": "s", "cut": {"qty": 1},
+                "vertices": {"v0": [0, 100], "v1": [-58.8, -80.9], "v2": [95.1, 30.9],
+                             "v3": [-95.1, 30.9], "v4": [58.8, -80.9]},
+                "edges": [{"id": "e0", "from": "v0", "to": "v1"}, {"id": "e1", "from": "v1", "to": "v2"},
+                          {"id": "e2", "from": "v2", "to": "v3"}, {"id": "e3", "from": "v3", "to": "v4"},
+                          {"id": "e4", "from": "v4", "to": "v0"}]}]
+        }));
+        assert!(star.instances[0].area().unwrap() > 0.0);
+        let errs = star.structure_errors();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        let e = &errs[0];
+        assert!(
+            e.starts_with("s: the outline crosses itself: edges e0 and e2 near (")
+                && e.contains(" mm, edges e0 and e3 near (")
+                && e.contains(" mm, edges e1 and e3 near (")
+                && e.ends_with(" mm, and 2 more pairs of edges"),
+            "{e}"
         );
         let far = Pattern::new(json!({
             "schema": "fabric-pattern/1", "units": "mm",
