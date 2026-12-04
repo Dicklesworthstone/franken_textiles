@@ -1003,7 +1003,9 @@ function buildOutlineOverlaySvg(points, fidelity, parsedDoc) {
     const primaryYarn = parsedDoc.stitches.find((s) => typeof s?.yarn_id === "string" && s.yarn_id)?.yarn_id || null;
     if (primaryYarn) {
       for (const st of parsedDoc.stitches) {
-        if (!st || st.course === 0 || st.yarn_id === primaryYarn) continue;
+        if (!st || st.course === 0) continue;
+        const isContrast = st.yarn_id !== primaryYarn || (Array.isArray(st.carrier_ids) && st.carrier_ids.length > 1);
+        if (!isContrast) continue;
         if (!Number.isInteger(st.course) || !Number.isInteger(st.wale)) continue;
         const y = rowTopByCourse.get(st.course);
         if (!Number.isFinite(y)) continue;
@@ -1277,6 +1279,24 @@ const SURFACE_KIND_RGB = {
 };
 const SURFACE_CONTRAST_RGB = [35, 92, 115];
 
+function surfaceTriangleRgb(tri, kinds, contrast) {
+  const contrastVotes = Number(Boolean(contrast[tri[0]])) + Number(Boolean(contrast[tri[1]])) + Number(Boolean(contrast[tri[2]]));
+  if (contrastVotes >= 2) return SURFACE_CONTRAST_RGB;
+  const k0 = kinds[tri[0]] ?? 0;
+  const k1 = kinds[tri[1]] ?? 0;
+  const k2 = kinds[tri[2]] ?? 0;
+  // mesh_knit_doc places the lower-course parent at tri[0], so upper-course boundary/shaping
+  // vertices (bind-off, held neckline loops, decreases, widening cast-ons/splits) sit at tri[1]/tri[2].
+  if (k1 === 6 || k2 === 6 || k0 === 6) return SURFACE_KIND_RGB[6];
+  if (k1 === 5 || k2 === 5 || k0 === 5) return SURFACE_KIND_RGB[5];
+  if (k1 === 2 || k2 === 2) return SURFACE_KIND_RGB[2];
+  if (k1 === 4 || k2 === 4) return SURFACE_KIND_RGB[4];
+  if (k0 === 3) return SURFACE_KIND_RGB[3];
+  const purlVotes = Number(k0 === 1) + Number(k1 === 1) + Number(k2 === 1);
+  if (purlVotes >= 2) return SURFACE_KIND_RGB[1];
+  return SURFACE_KIND_RGB[0];
+}
+
 function drawSurfaceMesh() {
   if (!surfaceMesh) return;
   const canvas = document.getElementById("surfaceCanvas");
@@ -1313,10 +1333,7 @@ function drawSurfaceMesh() {
   const faces = [];
   for (const tri of surfaceMesh.triangles) {
     const p = [projected[tri[0]], projected[tri[1]], projected[tri[2]]];
-    const contrastVotes = Number(Boolean(contrast[tri[0]])) + Number(Boolean(contrast[tri[1]])) + Number(Boolean(contrast[tri[2]]));
-    const rgb = contrastVotes >= 2
-      ? SURFACE_CONTRAST_RGB
-      : (SURFACE_KIND_RGB[kinds[tri[0]]] || SURFACE_KIND_RGB[0]);
+    const rgb = surfaceTriangleRgb(tri, kinds, contrast);
     faces.push({ p, depth: (p[0][2] + p[1][2] + p[2][2]) / 3, rgb });
   }
   faces.sort((a, b) => b.depth - a.depth);

@@ -337,7 +337,21 @@ class MockEl {
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = [...nodes]; }
   getContext() {
-    return { clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, fillStyle: "" };
+    const fills = [];
+    this.recordedFills = fills;
+    return {
+      clearRect() {},
+      fillRect() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      closePath() {},
+      fill() { fills.push(this.fillStyle); },
+      stroke() {},
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+    };
   }
 }
 
@@ -3491,6 +3505,29 @@ assert.match(elMap.surfaceSummary.textContent, /3 stitch centres · 1 triangles 
 assert.match(elMap.surfaceLegend.textContent, /panel \(torso\)/);
 assert.equal(elMap.surfaceDownloads.children[0].download, "surface.json");
 assert.equal(activeUrls.size, 1);
+
+// Upper-course bind-off (6), held (5), decrease (2), increase (4), purl majority (1), and contrast
+// must color their triangles even when tri[0] is a plain lower-course knit (0).
+const renderKindFill = async (kinds, contrast = [0, 0, 0]) => {
+  const payload = { ...surfaceResult, kinds, contrast };
+  await elMap.runSurface.handlers.click();
+  workerInstance.onmessage({
+    data: { type: "result", kind: "surface", request: posted.at(-1).request, result: payload, result_json: JSON.stringify(payload) },
+  });
+  return elMap.surfaceCanvas.recordedFills.at(-1);
+};
+const knitFill = await renderKindFill([0, 0, 0]);
+const purlFill = await renderKindFill([0, 1, 1]);
+const decFill = await renderKindFill([0, 2, 0]);
+const incFill = await renderKindFill([0, 4, 0]);
+const heldFill = await renderKindFill([0, 5, 0]);
+const bindOffFill = await renderKindFill([0, 6, 0]);
+const contrastFill = await renderKindFill([0, 6, 0], [0, 1, 1]);
+assert.equal(
+  new Set([knitFill, purlFill, decFill, incFill, heldFill, bindOffFill, contrastFill]).size,
+  7,
+  `expected 7 distinct 3D surface fills for knit/purl/dec/inc/held/bind-off/contrast, got ${JSON.stringify({ knitFill, purlFill, decFill, incFill, heldFill, bindOffFill, contrastFill })}`,
+);
 
 // Tampered claim or inconsistent counts/kinds must refuse render and hide surface output.
 for (const [badSurface, pattern] of [
