@@ -934,10 +934,15 @@ mod tests {
         motion["initial_drape_settled"] = json!(true);
         motion["initial_drape_gating"] = json!([]);
         motion["trials"] = json!(1);
+        let body_collision_sha256 = hash(&(
+            &motion["samples"][0]["body_positions_m"],
+            &motion["body_triangles"],
+        ))
+        .unwrap();
+        motion["final_body_collision_sha256"] = json!(body_collision_sha256);
         motion["keyframes"] = json!([{"sample_index":0,"time_s":1.,"arm_abduction_deg":0.,
             "positions_sha256":hash(&motion["samples"][0]["positions_m"]).unwrap(),
-            "body_collision_sha256":hash(&(&motion["samples"][0]["body_positions_m"],
-                &motion["body_triangles"])).unwrap()}]);
+            "body_collision_sha256":body_collision_sha256}]);
         simulation["motion"] = json!({"status":"available","result":motion});
         let values = [
             (

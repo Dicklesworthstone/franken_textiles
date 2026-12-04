@@ -999,6 +999,8 @@ mod tests {
                 "arm_abduction_deg":0.,"positions_sha256":hash(&m["samples"][i]["positions_m"]).unwrap(),
                 "body_collision_sha256":hash(&(&body,&m["body_triangles"])).unwrap()}));
         }
+        m["final_body_collision_sha256"] =
+            endpoints.last().unwrap()["body_collision_sha256"].clone();
         m["keyframes"] = json!(endpoints);
         s["motion"] = json!({"status":"available","result":m});
         (a, d, s)
