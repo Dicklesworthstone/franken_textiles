@@ -3708,7 +3708,9 @@ const postedBeforeBadSvg = posted.length;
 for (const [badContent, pattern] of [
   ['<svg><path d="M 0 0 L 10 0 L 10 -10 Z"/><path d="M 20 0 L 30 0 L 30 -10 Z"/></svg>', /2 <path> elements/],
   ['<svg><g transform="scale(2)"><path d="M 0 0 L 10 0 L 10 -10 Z"/></g></svg>', /transform attributes/],
+  ['<svg><path style="transform: rotate(15deg)" d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
   ['<svg><rect x="0" y="0" width="10" height="10"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<rect> primitive/],
+  ['<svg><use href="#p"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<use> primitive/],
   ['<svg><script>alert(1)</script><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /unsafe <script>/],
   [JSON.stringify({ svg_path: "M 0 0 L 10 0 L 10 -10 Z", outline_mm: [[0, 0], [10, 0], [10, 10]] }), /Supply geometry once/],
 ]) {

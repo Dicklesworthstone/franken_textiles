@@ -2586,7 +2586,7 @@ function applyOutlinePreset(presetKey) {
   document.getElementById("outlineName").value = key;
 }
 
-const SVG_NON_PATH_SHAPE_TAGS = new Set(["rect", "circle", "ellipse", "polygon", "polyline", "line"]);
+const SVG_NON_PATH_SHAPE_TAGS = new Set(["rect", "circle", "ellipse", "polygon", "polyline", "line", "use"]);
 
 function extractSvgPathFromMarkup(markup) {
   if (typeof DOMParser !== "function") {
@@ -2611,7 +2611,10 @@ function extractSvgPathFromMarkup(markup) {
       throw new Error(`SVG outline contains a <${tag}> primitive; convert all shapes to a single closed <path d="M … Z"> before importing.`);
     }
     for (const attr of Array.from(el.attributes || [])) {
-      if (String(attr.name || "").toLowerCase() === "transform" && String(attr.value || "").trim()) {
+      const attrName = String(attr.name || "").toLowerCase();
+      const attrValue = String(attr.value || "").trim();
+      if ((attrName === "transform" && attrValue) ||
+          (attrName === "style" && /\btransform\s*:/i.test(attrValue))) {
         throw new Error("SVG transform attributes are not applied automatically; flatten transforms to path coordinates before importing.");
       }
     }
