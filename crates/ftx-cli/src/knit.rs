@@ -8122,7 +8122,8 @@ mod tests {
             "{reversed_err}"
         );
 
-        // 6) Malformed KnitDoc with shoulder_start_course validates before auto-scoping.
+        // 6) Empty KnitDoc with shoulder_start_course validates before auto-scoping
+        //    (DegenerateGeometry from doc.validate(), never MachineStateInfeasible from split scope).
         let mut malformed = base_doc.clone();
         malformed.stitches.clear();
         let malformed_path = root.join("malformed.knit.json");
@@ -8148,7 +8149,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             cmd_knit(&malformed_args).unwrap_err().code,
-            RefusalCode::InvalidDocument
+            RefusalCode::DegenerateGeometry
         );
 
         // 7) Specific Brother KH-930 target refuses a conflicting KH-270 machine profile.
