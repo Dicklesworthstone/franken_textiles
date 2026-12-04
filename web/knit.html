@@ -230,11 +230,12 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="outlineSection">
   <h2>2b. Custom 2D Outline Panel Drafter</h2>
-  <p>Draft any simple closed 2D millimetre outline (y up from the hem, including curved necklines, raglan slopes, sleeve caps, divided hems, or multi-prong branches) course by course into an <code>ftx-knit/1</code> stitch graph, compare every knitted edge against the target outline at the stated gauge, and hand the result straight into Section 4 (Export ZIP), Section 5 (3D Stitch Surface / Drape), or Section 6 (Yarn Dyeing). Stitch-grid fidelity does not establish machine validity, physical knitting quality, or wearer fit; verify the drafted graph in Section 4.</p>
+  <p>Draft any simple closed 2D millimetre outline—either polygon vertices (y up) or a closed SVG path (<code>M/L/H/V/C/S/Q/T/Z</code>, y down, flattened to &le; 0.1 mm)—course by course into an <code>ftx-knit/1</code> stitch graph, compare every knitted edge against the target outline at the stated gauge, and hand the result straight into Section 4 (Export ZIP), Section 5 (3D Stitch Surface / Drape), Section 6 (Yarn Dyeing), or Section 9 (Inspect). Stitch-grid fidelity does not establish machine validity, physical knitting quality, or wearer fit; verify the drafted graph in Section 4.</p>
   <div class="row">
     <label>Starting Shape Preset
       <select id="outlinePreset">
         <option value="scoop_neck_front" selected>Scoop-neck front</option>
+        <option value="curved_scoop_bodice_svg">Curved scoop bodice (SVG Bezier path)</option>
         <option value="v_neck_front">V-neck front</option>
         <option value="a_line_panel">A-line panel</option>
         <option value="raglan_front">Raglan front</option>
@@ -242,7 +243,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         <option value="heart">Heart</option>
         <option value="five_point_star">Five-point star (divided hem)</option>
         <option value="three_prong_crown">Three-prong crown (3 upper branches)</option>
-        <option value="custom">Custom JSON polygon</option>
+        <option value="custom">Custom JSON polygon or SVG path</option>
       </select>
     </label>
     <label>Panel Name
@@ -326,11 +327,11 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     </span>
   </div>
   <div class="row">
-    <label>Outline Vertices JSON (<code>[[x_mm, y_mm], …]</code>, simple closed polygon, y up)
+    <label>Outline Geometry (JSON <code>[[x_mm, y_mm], …]</code> y up, or closed SVG path <code>M … Z</code> y down)
       <textarea id="outlinePoints" rows="3" cols="72" spellcheck="false"></textarea>
     </label>
-    <label>Load Outline JSON File (optional; overrides text box)
-      <input id="outlineFile" type="file" accept=".json,application/json">
+    <label>Load Outline File (.json, single-path .svg, or .txt path; overrides text box)
+      <input id="outlineFile" type="file" accept=".json,.svg,.txt,application/json,image/svg+xml,text/plain">
     </label>
     <button id="runOutline" class="primary" type="button" disabled>Draft 2D Outline Panel</button>
     <button id="cancelOutline" type="button" disabled>Cancel current work</button>
