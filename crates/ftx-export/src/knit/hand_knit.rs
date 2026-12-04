@@ -1357,25 +1357,34 @@ const fn bed_label(bed: Bed) -> &'static str {
 }
 
 /// High-contrast, pastel cell tints for multi-carrier SVG charts (keeps black CYC symbols crisp).
+/// Carrier 0 stays white; every secondary carrier (`index >= 1`) cycles through non-white tints
+/// so higher-numbered carriers never visually collide with carrier 0.
 const fn carrier_svg_fill(index: usize) -> &'static str {
-    match index % 6 {
+    match index {
         0 => "#ffffff",
-        1 => "#dbeafe",
-        2 => "#fef3c7",
-        3 => "#dcfce7",
-        4 => "#fce7f3",
-        _ => "#e0e7ff",
+        n => match (n - 1) % 5 {
+            0 => "#dbeafe",
+            1 => "#fef3c7",
+            2 => "#dcfce7",
+            3 => "#fce7f3",
+            _ => "#e0e7ff",
+        },
     }
 }
 
-/// Soft grayscale fills for multi-carrier PDF tiles (carrier 0 stays white).
+/// Soft grayscale fills for multi-carrier PDF tiles (carrier 0 stays white;
+/// every secondary carrier (`index >= 1`) cycles through non-white grays so
+/// carrier 6 on 6-carrier machines never collapses onto carrier 1's white fill).
 const fn carrier_pdf_gray(index: usize) -> f64 {
-    match index % 5 {
+    match index {
         0 => 1.0,
-        1 => 0.90,
-        2 => 0.80,
-        3 => 0.72,
-        _ => 0.64,
+        n => match (n - 1) % 5 {
+            0 => 0.90,
+            1 => 0.80,
+            2 => 0.72,
+            3 => 0.64,
+            _ => 0.56,
+        },
     }
 }
 
@@ -2753,6 +2762,97 @@ mod tests {
                 && bundle.instructions_text.contains("[C1+2] k2"),
             "written guide must call out plated stitches and emit [C1+2] run tokens:\n{}",
             bundle.instructions_text
+        );
+    }
+
+    #[test]
+    fn carrier_palette_never_wraps_secondary_carriers_back_to_white() {
+        assert_eq!(carrier_svg_fill(0), "#ffffff");
+        assert!((carrier_pdf_gray(0) - 1.0).abs() < 1e-12);
+        for idx in 1..=12 {
+            assert_ne!(
+                carrier_svg_fill(idx),
+                "#ffffff",
+                "secondary carrier index {idx} must not wrap to white SVG fill"
+            );
+            assert!(
+                carrier_pdf_gray(idx) < 0.95,
+                "secondary carrier index {idx} must not wrap to white PDF gray ({})",
+                carrier_pdf_gray(idx)
+            );
+        }
+
+        // Six-carrier document with carrier 1 + carrier 6 plated must render a distinct
+        // non-white secondary gray (0.56) in PDF and non-white tint (#e0e7ff) in SVG.
+        let hand = MachineProfile::hand_knit(4.0);
+        let mut doc = draft_calibration_swatch(&hand, "merino-1", 6, 4, &[7.0]).unwrap();
+        for c in 2..=6 {
+            doc.yarn_runs.push(ftx_pattern::knit::YarnRun {
+                run_id: doc.yarn_runs.len() as u32 + 1,
+                carrier_id: CarrierId(c.to_string()),
+                yarn_id: format!("merino-{c}"),
+                start_course: 2,
+                end_course: 2,
+                total_yarn_length_m: 0.2,
+                cut_tail_mm: None,
+            });
+        }
+        for st in doc
+            .stitches
+            .iter_mut()
+            .filter(|st| st.course == 2 && st.kind == LoopKind::Knit)
+        {
+            match st.wale {
+                1 => {
+                    st.carrier_ids = vec![CarrierId("2".into())];
+                    st.yarn_id = "merino-2".into();
+                }
+                2 => {
+                    st.carrier_ids = vec![CarrierId("3".into())];
+                    st.yarn_id = "merino-3".into();
+                }
+                3 => {
+                    st.carrier_ids = vec![CarrierId("4".into())];
+                    st.yarn_id = "merino-4".into();
+                }
+                4 => {
+                    st.carrier_ids = vec![CarrierId("5".into())];
+                    st.yarn_id = "merino-5".into();
+                }
+                5 => {
+                    st.carrier_ids = vec![CarrierId("1".into()), CarrierId("6".into())];
+                }
+                _ => {}
+            }
+        }
+        let bundle = export_hand_knit_document(&doc, "2026-12-04T18:00").unwrap();
+        assert!(
+            check_hand_knit_svg(&bundle.svg_text, "six_carrier.svg")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            check_hand_knit_pdf(&bundle.pdf_bytes, "six_carrier.pdf")
+                .iter()
+                .all(|c| c.ok)
+        );
+        assert!(
+            bundle.svg_text.contains(r#"data-carrier="1+6""#)
+                && bundle.svg_text.contains(r##"fill="#e0e7ff""##),
+            "SVG must render carrier 6 with distinct pastel fill #e0e7ff"
+        );
+        let pdf_text: String = pdf_objects(&bundle.pdf_bytes)
+            .into_values()
+            .filter_map(|(_, stream)| stream)
+            .map(|s| String::from_utf8_lossy(&s).into_owned())
+            .collect();
+        assert!(
+            pdf_text.contains("0.56 g"),
+            "PDF must render 6th carrier (index 5) with non-white gray 0.56 instead of wrapping to 1.0"
+        );
+        assert!(
+            pdf_text.contains("(+3 more carrier(s); see written guide)"),
+            "PDF carrier legend must reserve space for the plated legend row when 6 carriers are present"
         );
     }
 }
