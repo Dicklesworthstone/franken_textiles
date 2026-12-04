@@ -7,6 +7,7 @@ use std::fmt;
 use ftx_core::curve::{
     CurveKind, EDGE_DENSE, OUTLINE_DENSE, curve_points, mirror_curve, rel_to_abs,
 };
+use ftx_core::exact::{Sign, orient2d};
 use ftx_core::polyline::{polyline_length, signed_area, tangent_at};
 use ftx_core::{Curve, End, Vec2, det, py};
 
@@ -195,6 +196,71 @@ impl Instance {
     /// As [`Instance::edge_dense`].
     pub fn area(&self) -> Result<f64, PyError> {
         Ok(signed_area(&self.outline(OUTLINE_DENSE)?))
+    }
+
+    /// Where the 60-sample outline first crosses itself (the lowest pair of segments in loop order):
+    /// the ids of the edges the two segments belong to (one id twice when an edge loops over itself) and
+    /// the crossing point, mm. Only proper crossings count, decided by exact orientation signs: segments
+    /// that merely touch (a vertex where the loop meets itself, collinear overlap) do not. `None` for a
+    /// simple outline.
+    ///
+    /// # Errors
+    /// As [`Instance::edge_dense`]; a sample that is not a number or lies beyond 1e100 mm (the exact
+    /// predicate's products must stay finite).
+    pub fn self_crossing(&self) -> Result<Option<(String, String, Vec2)>, PyError> {
+        let mut segs: Vec<(usize, Vec2, Vec2)> = Vec::new();
+        for (k, e) in self.edges.iter().enumerate() {
+            let pts = self.edge_dense(&e.id, OUTLINE_DENSE)?;
+            segs.extend(pts.windows(2).map(|w| (k, w[0], w[1])));
+        }
+        let checkable = |p: Vec2| p.x.abs() <= 1e100 && p.y.abs() <= 1e100;
+        if segs.iter().any(|&(_, a, b)| !checkable(a) || !checkable(b)) {
+            return Err(PyError::Value(
+                "an outline point is not a number or lies beyond 1e100 mm, so the outline cannot be \
+                 checked for crossings"
+                    .to_string(),
+            ));
+        }
+        let xy = |p: Vec2| [p.x, p.y];
+        let opposite = |p: Sign, q: Sign| {
+            matches!(
+                (p, q),
+                (Sign::Positive, Sign::Negative) | (Sign::Negative, Sign::Positive)
+            )
+        };
+        let crosses = |(_, a, b): (usize, Vec2, Vec2), (_, c, d): (usize, Vec2, Vec2)| {
+            opposite(orient2d(xy(a), xy(b), xy(c)), orient2d(xy(a), xy(b), xy(d)))
+                && opposite(orient2d(xy(c), xy(d), xy(a)), orient2d(xy(c), xy(d), xy(b)))
+        };
+        // sweep the segments in order of their least x; a pair can only cross where their x ranges overlap
+        let lo = |i: usize| segs[i].1.x.min(segs[i].2.x);
+        let mut order: Vec<usize> = (0..segs.len()).collect();
+        order.sort_by(|&i, &j| lo(i).total_cmp(&lo(j)));
+        let mut first: Option<(usize, usize)> = None;
+        for (n, &i) in order.iter().enumerate() {
+            let (_, a, b) = segs[i];
+            let (x_hi, y_lo, y_hi) = (a.x.max(b.x), a.y.min(b.y), a.y.max(b.y));
+            for &j in &order[n + 1..] {
+                if lo(j) > x_hi {
+                    break;
+                }
+                let (_, c, d) = segs[j];
+                if c.y.max(d.y) < y_lo || c.y.min(d.y) > y_hi || !crosses(segs[i], segs[j]) {
+                    continue;
+                }
+                let pair = (i.min(j), i.max(j));
+                if first.is_none_or(|f| pair < f) {
+                    first = Some(pair);
+                }
+            }
+        }
+        Ok(first.map(|(i, j)| {
+            let ((ki, a, b), (kj, c, d)) = (segs[i], segs[j]);
+            let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
+            let t = cross(c - a, d - c) / cross(b - a, d - c);
+            let at = a + (b - a) * t;
+            (self.edges[ki].id.clone(), self.edges[kj].id.clone(), at)
+        }))
     }
 
     /// Sum of the edge lengths.

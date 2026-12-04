@@ -205,6 +205,35 @@ pub fn piece_definition_errors(p: &Value) -> Result<Vec<String>, String> {
             }
         }
     }
+    // Check 8 (port): each notch names an edge of the piece and a fraction 0..1 along it. The reference
+    // drops a notch on an unknown edge from every output and clips its fraction when drawing it.
+    for (i, n) in p
+        .get("notches")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .enumerate()
+    {
+        let label = n
+            .get("id")
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("notches[{i}]"), py::repr_str);
+        let edge = n.get("edge").unwrap_or(&Value::Null);
+        if !edge.as_str().is_some_and(|e| edge_ids.contains(&e)) {
+            errs.push(format!(
+                "{pid}: notch {label} is on edge {}, which {pid} does not have (have {})",
+                py_repr_value(edge),
+                py::repr_str_list(&edge_ids)
+            ));
+        }
+        let s = n.get("s").unwrap_or(&Value::Null);
+        if !s.as_f64().is_some_and(|s| (0.0..=1.0).contains(&s)) {
+            errs.push(format!(
+                "{pid}: notch {label} s must be a fraction from 0 to 1 along its edge, not {}",
+                py_repr_value(s)
+            ));
+        }
+    }
     if let Err(error) = physical_side(p) {
         errs.push(error.to_string());
     }
@@ -384,7 +413,8 @@ impl Pattern {
         self.doc.as_ref().map_or(&[], PatternDoc::seams)
     }
 
-    /// Whole-pattern structure checks (spec 01 §7.3), with the reference's messages and order.
+    /// Whole-pattern structure checks (spec 01 §7.3), with the reference's messages and order, plus one
+    /// the reference lacks: a counter-clockwise loop whose outline crosses itself (step 7).
     #[must_use]
     pub fn structure_errors(&self) -> Vec<String> {
         let mut errs = Vec::new();
@@ -456,7 +486,27 @@ impl Pattern {
         }
         for inst in &self.instances {
             match inst.area() {
-                Ok(a) if a.is_finite() && a > 0.0 => {}
+                // Native check (parity exception): the reference passes a loop that crosses itself as long
+                // as its net area is positive, though it cannot be cut, sewn or meshed.
+                Ok(a) if a.is_finite() && a > 0.0 => match inst.self_crossing() {
+                    Ok(None) => {}
+                    Ok(Some((e1, e2, at))) => {
+                        let what = if e1 == e2 {
+                            format!("edge {e1} crosses itself")
+                        } else {
+                            format!("edges {e1} and {e2} cross")
+                        };
+                        // whole millimetres, without a "-0"
+                        let mm = |v: f64| py::fixed(v.round() + 0.0, 0);
+                        errs.push(format!(
+                            "{}: {what} near ({}, {}) mm; a piece's outline must not cross itself",
+                            inst.id,
+                            mm(at.x),
+                            mm(at.y)
+                        ));
+                    }
+                    Err(e) => errs.push(format!("{}: {e}", inst.id)),
+                },
                 Ok(a) => errs.push(format!(
                     "{}: edge loop is clockwise or degenerate (area {} mm²); loops must be CCW",
                     inst.id,
@@ -773,6 +823,100 @@ mod tests {
         let err = pat.seam_pairs(seam, 1e-300).unwrap_err().to_string();
         assert!(err.contains("too many samples"), "{err}");
         assert!(pat.seam_pairs(seam, 5.0).is_ok());
+    }
+
+    #[test]
+    fn an_outline_that_crosses_itself_is_a_structure_error_though_its_area_is_positive() {
+        let piece = |c: [f64; 2], bottom: Value| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [{
+                    "id": "p", "cut": {"qty": 2},
+                    "vertices": {"a": [0, 0], "b": [200, 0], "c": c, "d": [0, 100]},
+                    "edges": [
+                        bottom,
+                        {"id": "right", "from": "b", "to": "c"},
+                        {"id": "top", "from": "c", "to": "d"},
+                        {"id": "left", "from": "d", "to": "a"}
+                    ]
+                }]
+            }))
+        };
+        let line = json!({"id": "bottom", "from": "a", "to": "b"});
+        assert_eq!(
+            piece([200.0, 100.0], line.clone()).structure_errors(),
+            Vec::<String>::new()
+        );
+        // c moved across the left edge: net area +2500 mm², so the reference passes it
+        let bow = piece([-50.0, 50.0], line);
+        assert!(bow.instances[0].area().unwrap() > 0.0);
+        let tail = "a piece's outline must not cross itself";
+        assert_eq!(
+            bow.structure_errors(),
+            [
+                format!("p.R: edges right and left cross near (0, 40) mm; {tail}"),
+                format!("p.L: edges left and right cross near (0, 40) mm; {tail}"),
+            ]
+        );
+        // a cubic whose controls overshoot each other loops over itself
+        let looped = json!({"id": "bottom", "from": "a", "to": "b",
+                            "curve": {"type": "cubic", "c": [[1.5, 0.5], [-0.5, 0.5]]}});
+        let errs = piece([200.0, 100.0], looped).structure_errors();
+        assert_eq!(errs.len(), 2, "{errs:?}");
+        assert!(
+            errs[0].starts_with("p.R: edge bottom crosses itself near ("),
+            "{errs:?}"
+        );
+        let far = Pattern::new(json!({
+            "schema": "fabric-pattern/1", "units": "mm",
+            "pieces": [{"id": "f", "cut": {"qty": 1},
+                "vertices": {"a": [0, 0], "b": [1e150, 0], "c": [1e150, 1e150], "d": [0, 1e150]},
+                "edges": [{"id": "e0", "from": "a", "to": "b"}, {"id": "e1", "from": "b", "to": "c"},
+                          {"id": "e2", "from": "c", "to": "d"}, {"id": "e3", "from": "d", "to": "a"}]}]
+        }));
+        let errs = far.structure_errors();
+        assert!(
+            errs[0].starts_with("f: an outline point is not a number or lies beyond"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn a_notch_must_name_an_edge_of_its_piece_and_a_fraction_0_to_1() {
+        let with = |notches: Value| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1", "units": "mm",
+                "pieces": [{"id": "p", "cut": {"qty": 1},
+                    "vertices": {"a": [0, 0], "b": [100, 0], "c": [100, 50], "d": [0, 50]},
+                    "edges": [{"id": "e0", "from": "a", "to": "b"}, {"id": "e1", "from": "b", "to": "c"},
+                              {"id": "e2", "from": "c", "to": "d"}, {"id": "e3", "from": "d", "to": "a"}],
+                    "notches": notches}]
+            }))
+            .structure_errors()
+        };
+        let ends = json!([{"edge": "e0", "s": 0}, {"id": "n", "edge": "e1", "s": 1.0}]);
+        assert_eq!(with(ends), Vec::<String>::new());
+        let have = "(have ['e0', 'e1', 'e2', 'e3'])";
+        assert_eq!(
+            with(json!([{"id": "n1", "edge": "e9", "s": 0.5}, {"edge": "e2", "s": 1.5}])),
+            [
+                format!("p: notch 'n1' is on edge 'e9', which p does not have {have}"),
+                "p: notch notches[1] s must be a fraction from 0 to 1 along its edge, not 1.5"
+                    .to_string(),
+            ]
+        );
+        // the typed document cannot be built either; its build error follows
+        let errs = with(json!([{"id": "n3", "s": "half"}]));
+        assert_eq!(
+            errs[..2],
+            [
+                format!("p: notch 'n3' is on edge None, which p does not have {have}"),
+                "p: notch 'n3' s must be a fraction from 0 to 1 along its edge, not 'half'"
+                    .to_string(),
+            ],
+            "{errs:?}"
+        );
     }
 
     #[test]
