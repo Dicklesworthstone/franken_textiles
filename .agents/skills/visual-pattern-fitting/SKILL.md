@@ -36,6 +36,11 @@ nearest pattern edge, for example `sleeve.L (3.3 % of it, nearest its edge hem)`
 or pose problem. Open `sim/refused/still_strain_front.png`, find the red region, and shorten or
 widen the piece at that edge. A time step or iteration budget does not change the start.
 
+When the cloth crossed the displayed body under a hand collider that leaves part of the hand out
+(`--hands wrist`, the default, `palm` or `knuckle`), a repair says so and names `--hands full`. The
+magenta mark in `sim/refused/` shows whether the crossing is at a hand. The default 92 cm bolero is
+refused this way at frame 87 and settles with `--hands full`.
+
 Only for a convergence refusal with no such repair, try a smaller `--time-step-s` from the start
 and increase `--sew` and `--drape` proportionally to preserve the physical durations. For a
 tighter dynamic solve, lower `--newton-tol-m-s` and compare the reported force residuals as well
@@ -72,6 +77,13 @@ For a garment hit, `hit.instance` distinguishes the physical left and right pane
 `pattern.json`. Read `posed_distance_mm`: a point in the middle of a wide panel can be far from
 any boundary. A nearby edge in a fold can be close in space without causing the fold. A body hit
 is useful evidence when checking where the cloth ends.
+
+A plain `ftx drape --out DIR` without a round reads the same way. It writes no stills of a finished
+run: draw them with `ftx render DIR` (a refused drape already has its own under `DIR/refused/`), then
+run `ftx inspect-pixel DIR --view front --pixel X,Y --pattern PATTERN.json`. Without `--pattern` it
+reads the absolute path the drape recorded, else `DIR/../pattern.json` (as `fab round` keeps its
+`rounds/NNN/sim`); when neither is there, the refusal names the path the drape recorded. The answer
+names the file it read.
 
 ## Change the cut and inspect it again
 

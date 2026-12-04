@@ -98,13 +98,14 @@ struct Still<'a> {
 }
 
 /// The still's size and what its pixel shows: the body, the background, or a garment point with the
-/// nearest authored edge of `pattern`. A refused scene names its garment only through `diagnostic_map`
-/// (`unmapped` says why there is none); a completed scene through its own `mesh_map.json`.
+/// nearest authored edge of `pattern` (when there is no pattern, the refusal a garment pixel gets). A
+/// refused scene names its garment only through `diagnostic_map` (`unmapped` says why there is none);
+/// a completed scene through its own `mesh_map.json`.
 fn hit_at(
     still: &Still<'_>,
     diagnostic_map: Option<&Value>,
     unmapped: Option<&str>,
-    pattern: Option<&Path>,
+    pattern: Result<&Path, &Refusal>,
 ) -> Result<([usize; 2], Value), Refusal> {
     let Still {
         scene,
@@ -170,11 +171,13 @@ fn hit_at(
                 normal_map = fold::document(&map_path)?.0;
                 &normal_map
             };
-            let pattern = pattern.ok_or_else(|| {
-                bad_input("no pattern for this drape directory")
-                    .repair("give --pattern PATTERN.json, the pattern it was draped from")
-            })?;
-            garment_hit(pattern, map, &cloth, vertices, position_m)?
+            garment_hit(
+                pattern.map_err(Refusal::clone)?,
+                map,
+                &cloth,
+                vertices,
+                position_m,
+            )?
         }
     };
     Ok((size, hit))
@@ -306,7 +309,28 @@ fn drape(
         view,
         pixel,
     };
-    let (size, hit) = hit_at(&still, diagnostic_map.as_ref(), None, pattern.as_deref())?;
+    // What a garment pixel is told when there is no pattern: the path the report recorded and why it
+    // was not read, so the caller can pass it (a relative path is not guessed from this directory).
+    let mut repair = "give --pattern PATTERN.json, the pattern it was draped from".to_string();
+    if let Some(named) = report.as_ref().and_then(|r| r["pattern"].as_str()) {
+        repair.push_str(&format!(
+            "; its report names {named}, {}",
+            if Path::new(named).is_absolute() {
+                "which is not a regular file here"
+            } else {
+                "relative to the directory the drape ran in"
+            }
+        ));
+    }
+    let missing =
+        bad_input("no pattern for this drape directory (no --pattern, no ../pattern.json)")
+            .repair(repair);
+    let (size, hit) = hit_at(
+        &still,
+        diagnostic_map.as_ref(),
+        None,
+        pattern.as_deref().ok_or(&missing),
+    )?;
     let mut text = describe(view, &hit);
     let mut result = json!({"directory":dir.display().to_string(), "image":path.display().to_string(),
             "size_px":size, "pixel":pixel, "hit":hit});
@@ -479,7 +503,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         &still,
         diagnostic_map.as_ref(),
         unmapped,
-        Some(source.as_path()),
+        Ok(source.as_path()),
     )?;
     let text = describe(view, &hit);
     let mut result = json!({"round":n,"image":image,"size_px":size,"pixel":pixel,"hit":hit,

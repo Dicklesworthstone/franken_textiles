@@ -568,6 +568,12 @@ mod tests {
         let missing = pick(&drape, "front", "48,58", &[]).unwrap_err();
         assert!(missing.message.contains("no pattern"), "{missing}");
         assert!(missing.repairs[0].contains("--pattern"), "{missing}");
+        assert!(
+            missing.repairs[0].ends_with(
+                "its report names relative/pattern.json, relative to the directory the drape ran in"
+            ),
+            "{missing}"
+        );
         let pattern = rd.join("pattern.json");
         super::super::write_json(
             &pattern,
