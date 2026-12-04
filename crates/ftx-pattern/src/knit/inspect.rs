@@ -1090,9 +1090,26 @@ fn evaluate_machine_compatibility(
         ));
     }
 
+    let is_divided_hem = doc.metadata.contains_key("hem_join_course")
+        || doc.metadata.contains_key("hem_left_carrier")
+        || doc.metadata.contains_key("hem_right_carrier");
+    let has_plated_stitches = doc.stitches.iter().any(|st| st.carrier_ids.len() > 1);
+
     if profile.backend_kind == MachineBackendKind::BrotherAyab && dimensions.is_tubular {
         blockers.push(
             "tubular circular knitting is not supported on manual-carriage Brother AYAB profiles"
+                .to_string(),
+        );
+    }
+    if profile.backend_kind == MachineBackendKind::BrotherAyab && is_divided_hem {
+        blockers.push(
+            "Brother AYAB manual carriage workflow does not support divided-hem outlines (hem_join_course) with two simultaneous lower hem carriers"
+                .to_string(),
+        );
+    }
+    if profile.backend_kind == MachineBackendKind::BrotherAyab && has_plated_stitches {
+        blockers.push(
+            "Brother AYAB 1-bit PNG can encode at most one yarn carrier per stitch (plated multi-carrier stitches are unsupported)"
                 .to_string(),
         );
     }
@@ -1192,6 +1209,8 @@ fn evaluate_machine_compatibility(
     if profile.backend_kind == MachineBackendKind::BrotherAyab
         && !dimensions.is_tubular
         && !uses_back
+        && !is_divided_hem
+        && !has_plated_stitches
     {
         let hem_join = doc
             .metadata
@@ -2271,5 +2290,119 @@ mod tests {
         .unwrap();
         assert!(!divided_report.dimensions.finished_dimensions_supported);
         assert!(divided_report.gauge_drift.is_none());
+    }
+
+    #[test]
+    fn inspection_blocks_brother_ayab_on_divided_hem_and_plated_stitches() {
+        use super::super::outline::{OutlinePanelSpec, draft_outline_panel};
+
+        let ayab = MachineProfile::brother_kh930_ayab();
+        let gauge = GaugeSpec {
+            wales_per_100mm: 10.0,
+            courses_per_100mm: 10.0,
+            needle_pitch_mm: ayab.needle_pitch_mm,
+            yarn_tex: Some(180.0),
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: true,
+        };
+        let mut divided = draft_outline_panel(
+            &OutlinePanelSpec {
+                name: "ayab_divided_hem_inspect".to_string(),
+                wearer_age_class: WearerAgeClass::CalibrationSwatchOnly,
+                outline_mm: vec![
+                    [0.0, 0.0],
+                    [40.0, 0.0],
+                    [40.0, 40.0],
+                    [80.0, 40.0],
+                    [80.0, 0.0],
+                    [120.0, 0.0],
+                    [120.0, 100.0],
+                    [0.0, 100.0],
+                ],
+                rib_hem_courses: 0,
+                cam_setting: 6.0,
+                yarn_id: "merino-main".to_string(),
+                carrier_id: ayab.carrier_ids[0].clone(),
+                has_hood_or_neck_drawstring: false,
+                tolerance_mm: None,
+            },
+            &gauge,
+            &ayab,
+        )
+        .unwrap()
+        .doc;
+        divided.wearer_age_class = WearerAgeClass::CalibrationSwatchOnly;
+
+        let report = inspect_knit_doc(
+            &divided,
+            &KnitInspectOptions {
+                machines: vec![ayab.id.clone(), "hand-knit".to_string()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let ayab_row = &report.machine_compatibility[0];
+        assert_eq!(ayab_row.machine_id, "brother-kh930-ayab");
+        assert!(!ayab_row.hardware_compatible);
+        assert!(ayab_row.estimated_time.is_none());
+        assert!(
+            ayab_row
+                .blockers
+                .iter()
+                .any(|b| b.contains("divided-hem") && b.contains("hem_join_course")),
+            "expected Brother AYAB divided-hem blocker, got {:?}",
+            ayab_row.blockers
+        );
+        assert!(
+            !ayab_row
+                .advisories
+                .iter()
+                .any(|a| a.contains("KC-I + MC") || a.contains("Fair Isle")),
+            "divided-hem outline must not emit AYAB Fair Isle advisory: {:?}",
+            ayab_row.advisories
+        );
+        // Hand-knit remains compatible for the same divided-hem document.
+        let hand_row = &report.machine_compatibility[1];
+        assert!(
+            hand_row.hardware_compatible,
+            "blockers: {:?}",
+            hand_row.blockers
+        );
+
+        // Plated multi-carrier stitches must also block Brother AYAB in inspection.
+        let mut plated =
+            crate::knit::draft_calibration_swatch(&ayab, "synthetic-main", 6, 4, &[6.0]).unwrap();
+        let target = plated
+            .stitches
+            .iter_mut()
+            .find(|st| st.course == 2 && st.kind == LoopKind::Knit)
+            .unwrap();
+        target.carrier_ids = vec![CarrierId("A".into()), CarrierId("B".into())];
+        let plated_report = inspect_knit_doc(
+            &plated,
+            &KnitInspectOptions {
+                machines: vec![ayab.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let plated_row = &plated_report.machine_compatibility[0];
+        assert!(!plated_row.hardware_compatible);
+        assert!(
+            plated_row
+                .blockers
+                .iter()
+                .any(|b| b.contains("plated multi-carrier")),
+            "expected Brother AYAB plated-stitch blocker, got {:?}",
+            plated_row.blockers
+        );
+        assert!(
+            !plated_row
+                .advisories
+                .iter()
+                .any(|a| a.contains("KC-I + MC") || a.contains("Fair Isle")),
+            "plated stitch must not emit AYAB Fair Isle advisory: {:?}",
+            plated_row.advisories
+        );
     }
 }
