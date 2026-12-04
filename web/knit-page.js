@@ -8,17 +8,20 @@ const runPanelBtn = document.getElementById("runPanel");
 const usePanelForExportBtn = document.getElementById("usePanelForExportBtn");
 const usePanelForDrapeBtn = document.getElementById("usePanelForDrapeBtn");
 const usePanelForDyeBtn = document.getElementById("usePanelForDyeBtn");
+const usePanelForInspectBtn = document.getElementById("usePanelForInspectBtn");
 const runOutlineBtn = document.getElementById("runOutline");
 const cancelOutlineBtn = document.getElementById("cancelOutline");
 const useOutlineForExportBtn = document.getElementById("useOutlineForExportBtn");
 const useOutlineForDrapeBtn = document.getElementById("useOutlineForDrapeBtn");
 const useOutlineForDyeBtn = document.getElementById("useOutlineForDyeBtn");
+const useOutlineForInspectBtn = document.getElementById("useOutlineForInspectBtn");
 const runPulloverBtn = document.getElementById("runPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
 const clearExportPatternHandoffBtn = document.getElementById("clearExportPatternHandoff");
 const useExportedForDrapeBtn = document.getElementById("useExportedForDrapeBtn");
 const useExportedForDyeBtn = document.getElementById("useExportedForDyeBtn");
+const useExportedForInspectBtn = document.getElementById("useExportedForInspectBtn");
 const clearDrapePatternHandoffBtn = document.getElementById("clearDrapePatternHandoff");
 const runSurfaceBtn = document.getElementById("runSurface");
 const runDrapeBtn = document.getElementById("runDrape");
@@ -36,6 +39,7 @@ const useExtractedShellBtn = document.getElementById("useExtractedShellBtn");
 const clearShellHandoffBtn = document.getElementById("clearShellHandoff");
 const runInspectBtn = document.getElementById("runInspect");
 const cancelInspectBtn = document.getElementById("cancelInspect");
+const clearInspectPatternHandoffBtn = document.getElementById("clearInspectPatternHandoff");
 
 let worker = null;
 let engineReady = false;
@@ -86,6 +90,7 @@ let latestExportedKnit = null;
 let handedOffDrapePattern = null;
 let latestDrapedKnit = null;
 let handedOffDyePattern = null;
+let handedOffInspectPattern = null;
 let latestExtractedShell = null;
 let handedOffShell = null;
 let latestOptimizedDye = null;
@@ -178,6 +183,43 @@ function invalidateInspect() {
   clearInspectResult();
 }
 
+function updateInspectPatternHandoffUi() {
+  const box = document.getElementById("inspectPatternHandoff");
+  const text = document.getElementById("inspectPatternHandoffText");
+  if (handedOffInspectPattern) {
+    const shaSuffix = handedOffInspectPattern.pattern_sha256
+      ? ` (SHA-256 ${handedOffInspectPattern.pattern_sha256.slice(0, 12)}…)`
+      : "";
+    const origin = handedOffInspectPattern.source_section || "Section 2";
+    text.textContent = `Using ${handedOffInspectPattern.pattern_name || "pattern.knit.json"} from ${origin}${shaSuffix}. Choose a local Pattern JSON file above to override.`;
+    box.hidden = false;
+  } else {
+    text.textContent = "";
+    box.hidden = true;
+  }
+}
+
+function clearInspectPatternHandoff() {
+  const hadHandoff = handedOffInspectPattern !== null;
+  handedOffInspectPattern = null;
+  updateInspectPatternHandoffUi();
+  return hadHandoff;
+}
+
+function handoffPatternToInspect(candidate, sectionLabel) {
+  clearError();
+  if (!candidate) {
+    showError(`Draft or verify a knit pattern in ${sectionLabel} first before sending it to Section 9 inspection.`);
+    return;
+  }
+  handedOffInspectPattern = { ...candidate, source_section: sectionLabel };
+  document.getElementById("inspectPattern").value = "";
+  invalidateInspect();
+  updateInspectPatternHandoffUi();
+  statusEl.textContent =
+    `Loaded ${handedOffInspectPattern.pattern_name} from ${sectionLabel} into Section 9 Inspect. Click Inspect Pattern to compare all built-in machine profiles and yarn requirements.`;
+}
+
 function updateExportPatternHandoffUi() {
   const box = document.getElementById("exportPatternHandoff");
   const text = document.getElementById("exportPatternHandoffText");
@@ -230,6 +272,7 @@ function clearExportResult() {
   latestExportedKnit = null;
   useExportedForDrapeBtn.disabled = true;
   useExportedForDyeBtn.disabled = true;
+  useExportedForInspectBtn.disabled = true;
   clearDownloads(document.getElementById("exportDownloads"));
   document.getElementById("exportOut").hidden = true;
   document.getElementById("exportSummary").textContent = "";
@@ -247,6 +290,9 @@ function invalidateExport() {
   if (handedOffDyePattern?.source_section === "Section 4" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
+  }
+  if (handedOffInspectPattern?.source_section === "Section 4" && clearInspectPatternHandoff()) {
+    invalidateInspect();
   }
 }
 
@@ -710,6 +756,7 @@ function clearPanelResult() {
   usePanelForExportBtn.disabled = true;
   usePanelForDrapeBtn.disabled = true;
   usePanelForDyeBtn.disabled = true;
+  usePanelForInspectBtn.disabled = true;
   clearDownloads(document.getElementById("panelDownloads"));
   document.getElementById("panelSvgBox").replaceChildren();
   document.getElementById("panelSummary").textContent = "";
@@ -731,6 +778,9 @@ function invalidatePanel() {
   if (handedOffDyePattern?.source_section === "Section 2" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
+  }
+  if (handedOffInspectPattern?.source_section === "Section 2" && clearInspectPatternHandoff()) {
+    invalidateInspect();
   }
 }
 
@@ -814,6 +864,7 @@ function renderPanel(res, panelContext) {
     usePanelForExportBtn.disabled = false;
     usePanelForDrapeBtn.disabled = false;
     usePanelForDyeBtn.disabled = false;
+    usePanelForInspectBtn.disabled = false;
   }
   out.hidden = false;
 }
@@ -862,6 +913,7 @@ function clearOutlineResult() {
   useOutlineForExportBtn.disabled = true;
   useOutlineForDrapeBtn.disabled = true;
   useOutlineForDyeBtn.disabled = true;
+  useOutlineForInspectBtn.disabled = true;
   clearDownloads(document.getElementById("outlineDownloads"));
   document.getElementById("outlineSvgBox").replaceChildren();
   document.getElementById("outlineSummary").textContent = "";
@@ -883,6 +935,9 @@ function invalidateOutline() {
   if (handedOffDyePattern?.source_section === "Section 2b" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
+  }
+  if (handedOffInspectPattern?.source_section === "Section 2b" && clearInspectPatternHandoff()) {
+    invalidateInspect();
   }
 }
 
@@ -1062,6 +1117,7 @@ function renderOutline(res, outlineContext) {
   useOutlineForExportBtn.disabled = false;
   useOutlineForDrapeBtn.disabled = false;
   useOutlineForDyeBtn.disabled = false;
+  useOutlineForInspectBtn.disabled = false;
   document.getElementById("outlineOut").hidden = false;
 }
 
@@ -1162,6 +1218,7 @@ function renderExport(res, exportContext) {
     };
     useExportedForDrapeBtn.disabled = false;
     useExportedForDyeBtn.disabled = false;
+    useExportedForInspectBtn.disabled = false;
   }
   document.getElementById("exportOut").hidden = false;
 }
@@ -2351,6 +2408,10 @@ usePanelForDyeBtn.addEventListener("click", () => {
     `Loaded ${handedOffDyePattern.pattern_name} from Section 2 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
+usePanelForInspectBtn.addEventListener("click", () => {
+  handoffPatternToInspect(latestPanelKnit, "Section 2");
+});
+
 function panelTextureEls() {
   return {
     texture: document.getElementById("panelTexture"),
@@ -2497,9 +2558,13 @@ function parseOutlinePointsJson(rawText) {
   }
   const rawPoints = Array.isArray(parsed)
     ? parsed
-    : (parsed && typeof parsed === "object" && Array.isArray(parsed.outline_mm) ? parsed.outline_mm : null);
+    : (parsed && typeof parsed === "object" && Array.isArray(parsed.outline_mm)
+      ? parsed.outline_mm
+      : (parsed && typeof parsed === "object" && Array.isArray(parsed.panel?.outline_mm)
+        ? parsed.panel.outline_mm
+        : null));
   if (!rawPoints || rawPoints.length < 3) {
-    throw new Error("Supply a JSON array of at least 3 [x_mm, y_mm] polygon vertices (or an object with outline_mm).");
+    throw new Error("Supply a JSON array of at least 3 [x_mm, y_mm] polygon vertices (or an object with outline_mm / panel.outline_mm).");
   }
   if (rawPoints.length > 2000) {
     throw new Error("Outline polygon exceeds the 2,000-vertex engine limit.");
@@ -2690,6 +2755,10 @@ useOutlineForDyeBtn.addEventListener("click", () => {
     `Loaded ${handedOffDyePattern.pattern_name} from Section 2b into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
 });
 
+useOutlineForInspectBtn.addEventListener("click", () => {
+  handoffPatternToInspect(latestOutlineKnit, "Section 2b");
+});
+
 for (const id of [
   "outlinePreset", "outlineName", "outlineMachine", "outlineAgeClass",
   "outlineWales", "outlineCourses", "outlineRib", "outlineTolerance", "outlineRelaxed",
@@ -2703,6 +2772,9 @@ for (const id of [
     if (id === "outlinePreset") {
       applyOutlinePreset(control.value);
       document.getElementById("outlineFile").value = "";
+    }
+    if (id === "outlineFile" && control.files[0]) {
+      document.getElementById("outlinePreset").value = "custom";
     }
     if (id === "outlinePoints") {
       document.getElementById("outlineFile").value = "";
@@ -3055,6 +3127,10 @@ useExportedForDyeBtn.addEventListener("click", () => {
   updateDyePatternHandoffUi();
   statusEl.textContent =
     `Loaded ${handedOffDyePattern.pattern_name} from Section 4 into Section 6 Yarn Dyeing (mode: auto). Optimize to plan its stitch-mapped yarn dye schedule.`;
+});
+
+useExportedForInspectBtn.addEventListener("click", () => {
+  handoffPatternToInspect(latestExportedKnit, "Section 4");
 });
 
 for (const id of [
@@ -4068,18 +4144,28 @@ runInspectBtn.addEventListener("click", async () => {
   let dispatched = false;
   try {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
-    const pattern = document.getElementById("inspectPattern").files[0];
-    if (!pattern) throw new Error("Choose a saved knitting pattern JSON file.");
+    const pattern = document.getElementById("inspectPattern").files[0] || null;
+    const snapshotPattern = (!pattern && handedOffInspectPattern) ? { ...handedOffInspectPattern } : null;
+    if (!pattern && !snapshotPattern) {
+      throw new Error("Choose a saved knitting pattern JSON file (or hand one off from Section 2, 2b, or 4).");
+    }
     const actualGauge = document.getElementById("inspectGauge").files[0];
     const qualification = document.getElementById("inspectQualification").files[0];
     const sources = {
-      pattern_json: pattern,
+      ...(pattern ? { pattern_json: pattern } : {}),
       ...(actualGauge ? { actual_gauge_json: actualGauge } : {}),
       ...(qualification ? { qualification_json: qualification } : {}),
     };
+    const encoder = new TextEncoder();
+    const handedOffBytes = snapshotPattern
+      ? encoder.encode(String(snapshotPattern.pattern_json || "")).byteLength
+      : 0;
+    if (snapshotPattern && (typeof snapshotPattern.pattern_json !== "string" || handedOffBytes <= 0)) {
+      throw new Error("The handed-off knitting pattern JSON must be nonempty.");
+    }
     const files = Object.values(sources);
     if (files.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0) ||
-        files.reduce((total, file) => total + file.size, 0) > MAX_EXPORT_INPUT_BYTES) {
+        files.reduce((total, file) => total + file.size, handedOffBytes) > MAX_EXPORT_INPUT_BYTES) {
       throw new Error("Pattern, actual gauge, and qualification files must be nonempty and fit the combined 4 MiB budget.");
     }
     // Freeze all controls before asynchronous reads; source and evidence stay as original text.
@@ -4129,11 +4215,11 @@ runInspectBtn.addEventListener("click", async () => {
       }
     }
     const payload = {
-      pattern_json: texts.pattern_json,
+      pattern_json: pattern ? texts.pattern_json : snapshotPattern.pattern_json,
       options,
       ...(qualification ? { qualification_json: texts.qualification_json } : {}),
     };
-    if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
+    if (encoder.encode(JSON.stringify(payload)).byteLength > MAX_EXPORT_INPUT_BYTES) {
       throw new Error("The encoded pattern inspection request exceeds the 4 MiB budget.");
     }
     statusEl.textContent = "Inspecting the pattern and compiling each selected machine profile…";
@@ -4150,9 +4236,17 @@ runInspectBtn.addEventListener("click", async () => {
   }
 });
 
+clearInspectPatternHandoffBtn.addEventListener("click", () => {
+  clearError();
+  clearInspectPatternHandoff();
+  invalidateInspect();
+  statusEl.textContent = "Cleared handed-off pattern in Section 9 Inspect.";
+});
+
 for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste"]) {
   const input = document.getElementById(id);
   const changed = () => {
+    if (id === "inspectPattern") clearInspectPatternHandoff();
     invalidateInspect();
     clearError();
     statusEl.textContent = engineReady
@@ -4191,4 +4285,5 @@ updateShellHandoffUi();
 updateDrapePatternHandoffUi();
 updateDyePatternHandoffUi();
 updateDyeExportHandoffUi();
+updateInspectPatternHandoffUi();
 startWorker();

@@ -216,6 +216,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <button id="usePanelForExportBtn" type="button" disabled>Use Panel in Section 4 (Export ZIP)</button>
       <button id="usePanelForDrapeBtn" type="button" disabled>Use Panel in Section 5 (Drape)</button>
       <button id="usePanelForDyeBtn" type="button" disabled>Use Panel in Section 6 (Yarn Dyeing)</button>
+      <button id="usePanelForInspectBtn" type="button" disabled>Use Panel in Section 9 (Inspect)</button>
     </div>
     <div class="grid-2">
       <div class="preview-box" id="panelSvgBox" aria-label="Panel CYC Vector Chart"></div>
@@ -342,6 +343,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <button id="useOutlineForExportBtn" type="button" disabled>Use Outline Panel in Section 4 (Export ZIP)</button>
       <button id="useOutlineForDrapeBtn" type="button" disabled>Use Outline Panel in Section 5 (3D Surface / Drape)</button>
       <button id="useOutlineForDyeBtn" type="button" disabled>Use Outline Panel in Section 6 (Yarn Dyeing)</button>
+      <button id="useOutlineForInspectBtn" type="button" disabled>Use Outline Panel in Section 9 (Inspect)</button>
     </div>
     <div class="grid-2">
       <div class="preview-box" id="outlineSvgBox" aria-label="2D Outline vs Knitted Stitches Overlay"></div>
@@ -692,6 +694,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <div class="row">
       <button id="useExportedForDrapeBtn" type="button" disabled>Use Pattern in Section 5 (Drape)</button>
       <button id="useExportedForDyeBtn" type="button" disabled>Use Pattern in Section 6 (Yarn Dyeing)</button>
+      <button id="useExportedForInspectBtn" type="button" disabled>Use Pattern in Section 9 (Inspect)</button>
     </div>
     <pre id="exportPre"></pre>
   </div>
@@ -1106,6 +1109,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <input id="inspectQualification" type="file" accept=".json,application/json">
     </label>
   </div>
+  <p id="inspectPatternHandoff" hidden>
+    <span id="inspectPatternHandoffText"></span>
+    <button id="clearInspectPatternHandoff" type="button">Clear handed-off pattern</button>
+  </p>
   <p>Actual gauge uses <code>GaugeSpec</code>: wales and courses per 100 mm, needle pitch in mm, and an explicit <code>relaxed_after_wash</code> flag; yarn tex and thickness are optional. Production machine checks use the original pattern and qualification without changing their material, cam, or gauge settings. Missing evidence appears as a refusal in the affected machine row.</p>
   <div class="row">
     <label>Source Material SHA-256 (independently selected)

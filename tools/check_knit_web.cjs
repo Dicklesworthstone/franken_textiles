@@ -140,7 +140,13 @@ for (const id of [
 ]) {
   assert(seenIds.has(id), `web/knit.html missing 2D outline drafter control ${id}`);
 }
-for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256", "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste", "inspectMachineRows", "inspectYarnRows", "cancelInspect"]) {
+for (const id of [
+  "inspectPattern", "inspectGauge", "inspectQualification", "inspectMaterialSha256",
+  "inspectMachines", "inspectSkeinLength", "inspectSkeinWeight", "inspectWaste",
+  "inspectMachineRows", "inspectYarnRows", "cancelInspect",
+  "inspectPatternHandoff", "inspectPatternHandoffText", "clearInspectPatternHandoff",
+  "usePanelForInspectBtn", "useOutlineForInspectBtn", "useExportedForInspectBtn",
+]) {
   assert(seenIds.has(id), `web/knit.html missing inspection control ${id}`);
 }
 for (const [selectId, allowed] of [
@@ -3544,7 +3550,7 @@ assert.equal(elMap.useOutlineForExportBtn.disabled, false);
 assert.equal(elMap.useOutlineForDrapeBtn.disabled, false);
 assert.equal(elMap.useOutlineForDyeBtn.disabled, false);
 
-// Handoffs from Section 2b into Sections 4, 5, and 6 populate banners and invalidate cleanly on Section 2b edit.
+// Handoffs from Section 2b into Sections 4, 5, 6, and 9 populate banners and invalidate cleanly on Section 2b edit.
 elMap.useOutlineForExportBtn.handlers.click();
 assert.equal(elMap.exportPatternHandoff.hidden, false);
 assert.match(elMap.exportPatternHandoffText.textContent, /Section 2b/);
@@ -3554,6 +3560,26 @@ assert.match(elMap.drapePatternHandoffText.textContent, /Section 2b/);
 elMap.useOutlineForDyeBtn.handlers.click();
 assert.equal(elMap.dyePatternHandoff.hidden, false);
 assert.match(elMap.dyePatternHandoffText.textContent, /Section 2b/);
+elMap.useOutlineForInspectBtn.handlers.click();
+assert.equal(elMap.inspectPatternHandoff.hidden, false);
+assert.match(elMap.inspectPatternHandoffText.textContent, /Section 2b/);
+
+// Running Section 9 Inspect with the Section 2b handoff forwards verbatim pattern_json without a local file.
+elMap.inspectPattern.files = [];
+elMap.inspectGauge.files = [];
+elMap.inspectQualification.files = [];
+elMap.inspectMaterialSha256.value = "";
+elMap.inspectMachines.value = "";
+elMap.inspectSkeinLength.value = "";
+elMap.inspectSkeinWeight.value = "";
+elMap.inspectWaste.value = "0";
+await elMap.runInspect.handlers.click();
+assert.equal(posted.at(-1).type, "inspect");
+assert.equal(posted.at(-1).payload.pattern_json, outlineDocJson, "Section 9 inspect must forward handed-off pattern_json verbatim");
+workerInstance.onmessage({
+  data: { type: "refusal", kind: "inspect", request: posted.at(-1).request, code: "invalid_document", message: "stub" },
+});
+assert.equal(elMap.cancelInspect.disabled, true);
 
 // Changing Section 2b gauge invalidates outline result and all Section 2b handoffs.
 elMap.outlineWales.value = "24";
@@ -3562,6 +3588,7 @@ assert.equal(elMap.outlineOut.hidden, true, "editing outline input must hide sta
 assert.equal(elMap.exportPatternHandoff.hidden, true, "editing outline input must clear Section 2b export handoff");
 assert.equal(elMap.drapePatternHandoff.hidden, true, "editing outline input must clear Section 2b drape handoff");
 assert.equal(elMap.dyePatternHandoff.hidden, true, "editing outline input must clear Section 2b dye handoff");
+assert.equal(elMap.inspectPatternHandoff.hidden, true, "editing outline input must clear Section 2b inspect handoff");
 assert.equal(activeUrls.size, 0, "invalidating outline must revoke all blob URLs");
 
 // Tampered outline claim flag must refuse render.
@@ -3591,6 +3618,35 @@ elMap.outlinePoints.value = "[[0,0],[50,0],[50,60],[0,60]]";
 elMap.outlinePoints.handlers.input();
 assert.equal(elMap.outlineFile.files.length, 0, "editing outlinePoints must clear stale outlineFile");
 assert.equal(elMap.outlinePreset.value, "custom", "editing outlinePoints must switch preset to custom");
+
+// Uploading a CLI REQUEST.json file ({ panel: { outline_mm: [...] } }) switches preset to custom and parses outline_mm.
+elMap.outlinePreset.value = "scoop_neck_front";
+elMap.outlinePreset.handlers.change();
+elMap.outlineFile.files = [localFile(JSON.stringify({ panel: { outline_mm: [[0, 0], [80, 0], [80, 90], [0, 90]] } }))];
+elMap.outlineFile.handlers.change();
+assert.equal(elMap.outlinePreset.value, "custom", "choosing outlineFile must switch outlinePreset to custom");
+elMap.outlineTexture.value = "stockinette";
+elMap.outlineTexture.handlers.change();
+await elMap.runOutline.handlers.click();
+assert.deepEqual(
+  JSON.parse(JSON.stringify(posted.at(-1).payload.panel.outline_mm)),
+  [[0, 0], [80, 0], [80, 90], [0, 90]],
+);
+workerInstance.onmessage({
+  data: { type: "result", kind: "outline", request: posted.at(-1).request, result: outlinePageRes },
+});
+elMap.useOutlineForInspectBtn.handlers.click();
+assert.equal(elMap.inspectPatternHandoff.hidden, false);
+elMap.clearInspectPatternHandoff.handlers.click();
+assert.equal(elMap.inspectPatternHandoff.hidden, true, "clearInspectPatternHandoff must clear Section 9 handoff");
+elMap.useOutlineForInspectBtn.handlers.click();
+assert.equal(elMap.inspectPatternHandoff.hidden, false);
+elMap.inspectPattern.handlers.change();
+assert.equal(elMap.inspectPatternHandoff.hidden, true, "selecting local inspectPattern must clear Section 9 handoff");
+elMap.outlineFile.value = "";
+elMap.outlinePreset.value = "scoop_neck_front";
+elMap.outlinePreset.handlers.change();
+assert.equal(activeUrls.size, 0);
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
