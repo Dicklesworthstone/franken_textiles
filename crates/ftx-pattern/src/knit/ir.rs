@@ -534,8 +534,19 @@ impl KnitDoc {
                     ),
                 ));
             }
+            let mut seen_stitch_carriers = BTreeSet::new();
             for cid in &node.carrier_ids {
                 CarrierId::new(cid.as_str())?;
+                if !seen_stitch_carriers.insert(cid.as_str()) {
+                    return Err(Refusal::new(
+                        RefusalCode::InvalidDocument,
+                        format!(
+                            "stitch {} declares duplicate carrier '{}'",
+                            node.id,
+                            cid.as_str()
+                        ),
+                    ));
+                }
             }
             Refusal::finite("cam_stitch_setting", node.cam_stitch_setting.setting)?;
             if let Some(len) = node.yarn_length_mm {
@@ -623,7 +634,15 @@ impl KnitDoc {
                     .as_ref()
                     .is_some_and(|(start, _)| first.course >= *start);
                 if upper_branch {
-                    let carrier = &first.carrier_ids[0];
+                    let Some(carrier) = first.carrier_ids.first() else {
+                        return Err(Refusal::new(
+                            RefusalCode::InvalidDocument,
+                            format!(
+                                "upper-branch knit pass stitch {} must declare a carrier",
+                                first.id
+                            ),
+                        ));
+                    };
                     if branch_next_direction.get(carrier) != Some(&pass.direction)
                         || !branch_courses.insert((first.course, carrier.clone()))
                     {
@@ -1673,5 +1692,105 @@ mod tests {
                 .code,
             RefusalCode::InvalidDocument
         );
+    }
+
+    #[test]
+    fn knit_doc_validate_refuses_duplicate_stitch_carriers_and_carrierless_upper_branch_pass() {
+        let cam = CamStitchSetting {
+            setting: 6.0,
+            machine_family: "hand-knit-4.0mm".to_string(),
+        };
+        let mut doc = KnitDoc {
+            schema: KNIT_SCHEMA.to_string(),
+            name: "dup_carrier_check".to_string(),
+            wearer_age_class: WearerAgeClass::Adult,
+            gauge: GaugeSpec {
+                wales_per_100mm: 20.0,
+                courses_per_100mm: 28.0,
+                needle_pitch_mm: 4.0,
+                yarn_tex: Some(200.0),
+                thickness_mm: None,
+                relaxed_after_wash: true,
+            },
+            stitches: vec![StitchNode {
+                id: 1,
+                course: 0,
+                wale: 0,
+                bed: Bed::Front,
+                kind: LoopKind::CastOn,
+                parents: vec![],
+                split_to: None,
+                carrier_ids: vec![CarrierId("1".into()), CarrierId("1".into())],
+                yarn_id: "merino".to_string(),
+                cam_stitch_setting: cam.clone(),
+                yarn_length_mm: None,
+            }],
+            passes: vec![],
+            short_row_turns: vec![],
+            cable_groups: vec![],
+            yarn_runs: vec![],
+            has_hood_or_neck_drawstring: false,
+            metadata: BTreeMap::new(),
+        };
+        let dup_err = doc.validate().unwrap_err();
+        assert_eq!(dup_err.code, RefusalCode::InvalidDocument);
+        assert!(dup_err.message.contains("duplicate carrier '1'"));
+
+        // Distinct plated carriers remain valid.
+        doc.stitches[0].carrier_ids = vec![CarrierId("1".into()), CarrierId("2".into())];
+        doc.validate().unwrap();
+
+        // A carrierless Slip starting an upper-branch explicit pass must refuse, never panic.
+        doc.stitches.push(StitchNode {
+            id: 2,
+            course: 1,
+            wale: 0,
+            bed: Bed::Front,
+            kind: LoopKind::Slip,
+            parents: vec![ParentRef {
+                stitch_id: 1,
+                stack_pos: 0,
+            }],
+            split_to: None,
+            carrier_ids: vec![],
+            yarn_id: "merino".to_string(),
+            cam_stitch_setting: cam.clone(),
+            yarn_length_mm: None,
+        });
+        doc.stitches.push(StitchNode {
+            id: 3,
+            course: 1,
+            wale: 2,
+            bed: Bed::Front,
+            kind: LoopKind::Knit,
+            parents: vec![],
+            split_to: None,
+            carrier_ids: vec![CarrierId("2".into())],
+            yarn_id: "merino".to_string(),
+            cam_stitch_setting: cam,
+            yarn_length_mm: None,
+        });
+        doc.metadata
+            .insert("shoulder_start_course".to_string(), "1".to_string());
+        doc.metadata
+            .insert("left_shoulder_carrier".to_string(), "1".to_string());
+        doc.metadata
+            .insert("right_shoulder_carrier".to_string(), "2".to_string());
+        doc.passes = vec![
+            KnitPass {
+                direction: CourseDir::Plus,
+                stitch_ids: vec![1],
+            },
+            KnitPass {
+                direction: CourseDir::Minus,
+                stitch_ids: vec![2],
+            },
+            KnitPass {
+                direction: CourseDir::Minus,
+                stitch_ids: vec![3],
+            },
+        ];
+        let err = doc.validate().unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
     }
 }

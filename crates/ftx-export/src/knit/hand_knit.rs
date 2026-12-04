@@ -179,7 +179,7 @@ pub fn export_hand_knit_document(
     let all_charts_h = chart_h * beds.len() as f64 + panel_gap * (beds.len() - 1) as f64;
     let cal_block_w = 112.0; // holds 100 mm calibration square + legend
     let carrier_legend_extra_h = if multi_carrier {
-        carrier_palette.len() as f64 * 7.5 + 16.0
+        carrier_palette.len() as f64 * 7.5 + 16.0 + if plated_stitch_count > 0 { 7.5 } else { 0.0 }
     } else {
         0.0
     };
@@ -273,6 +273,22 @@ pub fn export_hand_knit_document(
                         y = fnum(y0, 2),
                         s = fnum(cell, 2)
                     );
+                    if stitch.carrier_ids.len() > 1 {
+                        let sec_idx = stitch
+                            .carrier_ids
+                            .get(1)
+                            .and_then(|c| carrier_index.get(c.as_str()).copied())
+                            .unwrap_or(1);
+                        let sec_fill = carrier_svg_fill(sec_idx);
+                        let _ = write!(
+                            svg,
+                            r##"<polygon points="{x1},{y0} {x1},{y1} {x0},{y1}" fill="{sec_fill}" stroke="#444444" stroke-width="0.16"/>"##,
+                            x0 = fnum(x0, 2),
+                            y0 = fnum(y0, 2),
+                            x1 = fnum(x0 + cell, 2),
+                            y1 = fnum(y0 + cell, 2),
+                        );
+                    }
                     if let Some(mark) = cable_marks.get(&(bed, course, wale)) {
                         let _ = write!(
                             svg,
@@ -415,6 +431,21 @@ pub fn export_hand_knit_document(
                 lbl = xml_escape(&label),
             );
         }
+        if plated_stitch_count > 0 {
+            let py = cl_y + 6.0 + carrier_palette.len() as f64 * 7.0;
+            let _ = write!(
+                svg,
+                r##"<rect x="{x}" y="{y}" width="5" height="5" fill="{f0}" stroke="#333333" stroke-width="0.25"/><polygon points="{x1},{y} {x1},{y1} {x},{y1}" fill="{f1}" stroke="#333333" stroke-width="0.18"/><text x="{tx}" y="{ty}" font-family="Helvetica, sans-serif" font-size="3">Split diagonal cell: plated stitch (2+ yarns held together; see guide)</text>"##,
+                x = fnum(cal_x, 2),
+                y = fnum(py, 2),
+                x1 = fnum(cal_x + 5.0, 2),
+                y1 = fnum(py + 5.0, 2),
+                f0 = carrier_svg_fill(0),
+                f1 = carrier_svg_fill(1),
+                tx = fnum(cal_x + 7.0, 2),
+                ty = fnum(py + 3.8, 2),
+            );
+        }
         svg.push_str("</g>\n");
     }
     svg.push_str("</svg>\n");
@@ -519,6 +550,24 @@ pub fn export_hand_knit_document(
                             } else {
                                 cv.path(&box_pts, true);
                                 cv.raw("S");
+                            }
+                            if stitch.carrier_ids.len() > 1 {
+                                let sec_idx = stitch
+                                    .carrier_ids
+                                    .get(1)
+                                    .and_then(|c| carrier_index.get(c.as_str()).copied())
+                                    .unwrap_or(1);
+                                let tri_pts = [
+                                    Vec2::new(x0 + cell, y0),
+                                    Vec2::new(x0 + cell, y0 + cell),
+                                    Vec2::new(x0, y0 + cell),
+                                ];
+                                cv.width(0.16);
+                                cv.stroke_gray(0.25);
+                                cv.fill_gray(carrier_pdf_gray(sec_idx));
+                                cv.path(&tri_pts, true);
+                                cv.raw("B");
+                                cv.width(0.22);
                             }
                             if let Some(mark) = cable_marks.get(&(bed, course, wale)) {
                                 cv.fill_gray(0.0);
@@ -670,7 +719,11 @@ pub fn export_hand_knit_document(
                         true,
                         None,
                     );
-                    let max_pdf_carriers = 5usize;
+                    let max_pdf_carriers = if plated_stitch_count > 0 {
+                        4usize
+                    } else {
+                        5usize
+                    };
                     let visible = if carrier_palette.len() > max_pdf_carriers {
                         max_pdf_carriers - 1
                     } else {
@@ -706,15 +759,49 @@ pub fn export_hand_knit_document(
                             None,
                         );
                     }
+                    let mut next_row = visible;
                     if carrier_palette.len() > visible {
                         let rem = carrier_palette.len() - visible;
-                        let cy = cl_y + 5.5 + visible as f64 * 6.5;
+                        let cy = cl_y + 5.5 + next_row as f64 * 6.5;
                         cv.fill_gray(0.0);
                         cv.text(
                             leg_x,
                             cy + 3.4,
                             &format!("(+{rem} more carrier(s); see written guide)"),
                             2.6,
+                            TextAnchor::Start,
+                            false,
+                            None,
+                        );
+                        next_row += 1;
+                    }
+                    if plated_stitch_count > 0 {
+                        let cy = cl_y + 5.5 + next_row as f64 * 6.5;
+                        let box_pts = [
+                            Vec2::new(leg_x, cy),
+                            Vec2::new(leg_x + 4.5, cy),
+                            Vec2::new(leg_x + 4.5, cy + 4.5),
+                            Vec2::new(leg_x, cy + 4.5),
+                        ];
+                        let tri_pts = [
+                            Vec2::new(leg_x + 4.5, cy),
+                            Vec2::new(leg_x + 4.5, cy + 4.5),
+                            Vec2::new(leg_x, cy + 4.5),
+                        ];
+                        cv.width(0.25);
+                        cv.stroke_gray(0.2);
+                        cv.path(&box_pts, true);
+                        cv.raw("S");
+                        cv.width(0.16);
+                        cv.fill_gray(carrier_pdf_gray(1));
+                        cv.path(&tri_pts, true);
+                        cv.raw("B");
+                        cv.fill_gray(0.0);
+                        cv.text(
+                            leg_x + 6.5,
+                            cy + 3.4,
+                            "Split diagonal: plated (2+ yarns)",
+                            2.8,
                             TextAnchor::Start,
                             false,
                             None,
@@ -2634,6 +2721,23 @@ mod tests {
         assert!(
             bundle.svg_text.contains(r#"data-carrier="1+2""#),
             "SVG must record both plated carriers on data-carrier"
+        );
+        assert!(
+            bundle.svg_text.contains(r##"fill="#dbeafe""##)
+                && bundle.svg_text.contains("<polygon points=")
+                && bundle
+                    .svg_text
+                    .contains("Split diagonal cell: plated stitch"),
+            "SVG must visually split plated cells with secondary carrier fill and legend entry"
+        );
+        let pdf_text: String = pdf_objects(&bundle.pdf_bytes)
+            .into_values()
+            .filter_map(|(_, stream)| stream)
+            .map(|s| String::from_utf8_lossy(&s).into_owned())
+            .collect();
+        assert!(
+            pdf_text.contains("Split diagonal: plated"),
+            "PDF must include plated-stitch legend entry and split cell visual"
         );
         assert!(
             bundle.svg_text.contains("Carrier 2: mohair-carry"),
