@@ -2610,6 +2610,9 @@ function extractSvgPathFromMarkup(markup) {
     if (SVG_NON_PATH_SHAPE_TAGS.has(tag)) {
       throw new Error(`SVG outline contains a <${tag}> primitive; convert all shapes to a single closed <path d="M … Z"> before importing.`);
     }
+    if (tag === "style" && /\btransform\s*:/i.test(String(el.textContent || ""))) {
+      throw new Error("SVG transform attributes are not applied automatically; flatten transforms to path coordinates before importing.");
+    }
     for (const attr of Array.from(el.attributes || [])) {
       const attrName = String(attr.name || "").toLowerCase();
       const attrValue = String(attr.value || "").trim();
@@ -2755,6 +2758,9 @@ runOutlineBtn.addEventListener("click", async () => {
       pointsText = document.getElementById("outlinePoints").value.trim();
       if (!pointsText) {
         throw new Error("Select a starting shape preset, enter [[x_mm, y_mm], …] vertices or an SVG path (M … Z), or load an outline file.");
+      }
+      if (new TextEncoder().encode(pointsText).length > MAX_OUTLINE_INPUT_BYTES) {
+        throw new Error("Outline text exceeds the 1 MiB engine input limit.");
       }
       pendingOutlineRequests.add(request);
       cancelOutlineBtn.disabled = false;

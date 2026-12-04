@@ -434,10 +434,11 @@ const ctx = vm.createContext({
   DOMParser: class {
     parseFromString(src) {
       const s = String(src || "");
-      const makeNode = (tag, attrs = []) => ({
+      const makeNode = (tag, attrs = [], textContent = "") => ({
         nodeName: tag,
         localName: tag,
         attributes: attrs,
+        textContent,
       });
       const tags = [];
       const tagRe = /<([a-zA-Z_][\w:-]*)([^>]*)>/g;
@@ -449,7 +450,14 @@ const ctx = vm.createContext({
         while ((am = attrRe.exec(m[2])) !== null) {
           attrs.push({ name: am[1], value: am[2] ?? am[3] ?? "" });
         }
-        tags.push(makeNode(m[1], attrs));
+        let textContent = "";
+        if (!m[2].trimEnd().endsWith("/")) {
+          const closeIdx = s.indexOf(`</${m[1]}`, m.index + m[0].length);
+          if (closeIdx !== -1) {
+            textContent = s.slice(m.index + m[0].length, closeIdx);
+          }
+        }
+        tags.push(makeNode(m[1], attrs, textContent));
       }
       const root = tags[0] || null;
       return {
@@ -3709,6 +3717,7 @@ for (const [badContent, pattern] of [
   ['<svg><path d="M 0 0 L 10 0 L 10 -10 Z"/><path d="M 20 0 L 30 0 L 30 -10 Z"/></svg>', /2 <path> elements/],
   ['<svg><g transform="scale(2)"><path d="M 0 0 L 10 0 L 10 -10 Z"/></g></svg>', /transform attributes/],
   ['<svg><path style="transform: rotate(15deg)" d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
+  ['<svg><style>path { transform: scale(2); }</style><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /transform attributes/],
   ['<svg><rect x="0" y="0" width="10" height="10"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<rect> primitive/],
   ['<svg><use href="#p"/><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /<use> primitive/],
   ['<svg><script>alert(1)</script><path d="M 0 0 L 10 0 L 10 -10 Z"/></svg>', /unsafe <script>/],
