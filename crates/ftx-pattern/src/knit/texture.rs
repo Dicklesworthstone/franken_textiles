@@ -1051,6 +1051,13 @@ pub fn default_colorwork_end_before_split(
     split_course: u32,
     repair_hint: &str,
 ) -> Result<Option<u32>, Refusal> {
+    if let (Some(w0), Some(w1)) = (zone.start_wale, zone.end_wale)
+        && w0 > w1
+    {
+        return Err(invalid(format!(
+            "texture zone start_wale ({w0}) exceeds end_wale ({w1})"
+        )));
+    }
     let no_body_courses = |detail: Option<&str>| {
         let suffix = detail.map_or_else(String::new, |d| format!(" ({d})"));
         Refusal::new(

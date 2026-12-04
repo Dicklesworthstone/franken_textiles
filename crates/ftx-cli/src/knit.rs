@@ -1411,11 +1411,21 @@ fn resolve_export_profile(args: &Args) -> Result<MachineProfile, Refusal> {
             }
             p
         }
-        Some("ayab" | "brother-kh930" | "brother-kh930-ayab") => {
+        Some("ayab") => {
             let p = parse_machine(machine_opt.unwrap_or("brother-kh930"))?;
             if p.backend_kind != MachineBackendKind::BrotherAyab {
                 return Err(bad_input(format!(
                     "--machine '{}' conflicts with --target ayab",
+                    p.id
+                )));
+            }
+            p
+        }
+        Some("brother-kh930" | "brother-kh930-ayab") => {
+            let p = parse_machine(machine_opt.unwrap_or("brother-kh930"))?;
+            if p.id != "brother-kh930-ayab" {
+                return Err(bad_input(format!(
+                    "--machine '{}' conflicts with --target brother-kh930",
                     p.id
                 )));
             }
@@ -1905,6 +1915,8 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
     };
 
+    doc.validate()?;
+    profile.validate()?;
     let mut zone = TextureZone {
         start_course: opt_opt_u32(args, "start-course")?,
         end_course: opt_opt_u32(args, "end-course")?,
@@ -1944,7 +1956,9 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
             if all_cast_on || c < body_start_floor {
                 continue;
             }
-            if shoulder_start.is_some_and(|sh| c >= sh) {
+            if zone.end_course.is_some_and(|end| c > end)
+                || shoulder_start.is_some_and(|sh| c >= sh)
+            {
                 break;
             }
             if has_back {
@@ -8044,6 +8058,122 @@ mod tests {
                 .message
                 .contains("overlaps held-neckline shoulder split"),
             "{split_err}"
+        );
+
+        // 4) Explicit --end-course strictly inside the rib hem without --start-course must still
+        //    refuse for back-bed stitches (never jump start_course past end_course).
+        let end_in_rib = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                ".#/#.",
+                "--end-course",
+                "4",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let end_in_rib_err = cmd_knit(&end_in_rib).unwrap_err();
+        assert_eq!(end_in_rib_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(
+            end_in_rib_err.message.contains("back-bed"),
+            "expected back-bed refusal, got {end_in_rib_err}"
+        );
+
+        // 5) Reversed wale range on a split-shoulder panel must refuse as InvalidDocument (never
+        //    misclassified as MachineStateInfeasible by split auto-scoping).
+        let reversed_wales = parse(
+            &[
+                "knit",
+                "texture",
+                base_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                ".#/#.",
+                "--start-wale",
+                "8",
+                "--end-wale",
+                "2",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let reversed_err = cmd_knit(&reversed_wales).unwrap_err();
+        assert_eq!(reversed_err.code, RefusalCode::InvalidDocument);
+        assert!(
+            reversed_err.message.contains("start_wale"),
+            "{reversed_err}"
+        );
+
+        // 6) Malformed KnitDoc with shoulder_start_course validates before auto-scoping.
+        let mut malformed = base_doc.clone();
+        malformed.stitches.clear();
+        let malformed_path = root.join("malformed.knit.json");
+        std::fs::write(&malformed_path, serde_json::to_vec(&malformed).unwrap()).unwrap();
+        let malformed_args = parse(
+            &[
+                "knit",
+                "texture",
+                malformed_path.to_str().unwrap(),
+                "--texture",
+                "stranded_fair_isle",
+                "--machine",
+                "hand-knit",
+                "--secondary-carrier",
+                "6",
+                "--secondary-yarn",
+                "merino-contrast",
+                "--motif",
+                ".#/#.",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(
+            cmd_knit(&malformed_args).unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        // 7) Specific Brother KH-930 target refuses a conflicting KH-270 machine profile.
+        let mismatch = parse(
+            &[
+                "knit",
+                "export",
+                base_path.to_str().unwrap(),
+                "--target",
+                "brother-kh930",
+                "--machine",
+                "brother-kh270",
+                "--out",
+                root.join("mismatch_out").to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let mismatch_err = cmd_knit(&mismatch).unwrap_err();
+        assert_eq!(mismatch_err.code, RefusalCode::InvalidDocument);
+        assert!(
+            mismatch_err
+                .message
+                .contains("conflicts with --target brother-kh930"),
+            "{mismatch_err}"
         );
     }
 }
