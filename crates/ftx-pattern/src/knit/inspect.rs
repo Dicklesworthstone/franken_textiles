@@ -1113,6 +1113,12 @@ fn evaluate_machine_compatibility(
                 .to_string(),
         );
     }
+    if profile.backend_kind == MachineBackendKind::KniterateKc && has_plated_stitches {
+        advisories.push(
+            "Kniterate KCode (.kc) supports one carrier per pass; plated multi-carrier stitches export as verified Knitout v2 with a KCode refusal instead of program.kc"
+                .to_string(),
+        );
+    }
 
     let doc_carriers: BTreeSet<&str> = doc
         .stitches
@@ -2447,6 +2453,41 @@ mod tests {
                 .any(|a| a.contains("KC-I + MC") || a.contains("Fair Isle")),
             "plated stitch must not emit AYAB Fair Isle advisory: {:?}",
             plated_row.advisories
+        );
+
+        // Kniterate KCode also accepts only one carrier per pass, so plated swatches surface a
+        // Knitout-only KCode advisory up front rather than surprising the operator at export time.
+        let kniterate = MachineProfile::kniterate_7e();
+        let mut kn_plated =
+            crate::knit::draft_calibration_swatch(&kniterate, "synthetic-main", 6, 4, &[7.0])
+                .unwrap();
+        let kn_target = kn_plated
+            .stitches
+            .iter_mut()
+            .find(|st| st.course == 2 && st.kind == LoopKind::Knit)
+            .unwrap();
+        kn_target.carrier_ids = vec![CarrierId("1".into()), CarrierId("2".into())];
+        let kn_report = inspect_knit_doc(
+            &kn_plated,
+            &KnitInspectOptions {
+                machines: vec![kniterate.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let kn_row = &kn_report.machine_compatibility[0];
+        assert!(
+            kn_row.hardware_compatible,
+            "Kniterate Knitout compilation remains valid for plated stitches: {:?}",
+            kn_row.blockers
+        );
+        assert!(
+            kn_row
+                .advisories
+                .iter()
+                .any(|a| a.contains("Kniterate KCode (.kc)") && a.contains("plated multi-carrier")),
+            "expected Kniterate plated KCode advisory, got {:?}",
+            kn_row.advisories
         );
     }
 }
