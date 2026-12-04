@@ -70,8 +70,8 @@ pub use ir::{
     parse_knitout,
 };
 pub use outline::{
-    OutlineDraft, OutlineFidelity, OutlinePanelSpec, OutlineRow, draft_outline_panel,
-    draft_outline_panel_with_texture,
+    OutlineDraft, OutlineFidelity, OutlinePanelSpec, OutlineRow, SVG_OUTLINE_FLATNESS_MM,
+    draft_outline_panel, draft_outline_panel_with_texture, parse_svg_outline_path,
 };
 pub use profile::{
     CalibrationSwatchCaps, MachineBackendKind, MachineProfile, MachineTimingKinematics,
