@@ -452,6 +452,7 @@ const ctx = vm.createContext({
       const makeNode = (tag, attrs = [], textContent = "") => ({
         nodeName: tag,
         localName: tag,
+        namespaceURI: attrs.find((a) => a.name === "xmlns")?.value || null,
         attributes: attrs,
         textContent,
       });
@@ -710,6 +711,7 @@ assert.equal(elMap.error.hidden, true, "safe SVG must render without error");
 assert.equal(elMap.panelSvgBox.children.length, 1);
 
 for (const unsafeSvg of [
+  '<svg xmlns="urn:fabric-pattern:export:1"><rect/></svg>',
   '<svg onload="alert(1)"><rect/></svg>',
   '<svg><foreignObject><div/></foreignObject></svg>',
   '<svg><a href="javascript:alert(1)"></a></svg>',

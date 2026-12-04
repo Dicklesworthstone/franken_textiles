@@ -207,7 +207,7 @@ pub fn export_hand_knit_document(
     let _ = writeln!(
         svg,
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="{SVG_NAMESPACE}" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">"#,
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="{SVG_NAMESPACE}" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">"#,
         w = fnum(page_w, 2),
         h = fnum(svg_h, 2)
     );
@@ -1474,7 +1474,15 @@ pub fn check_hand_knit_svg(text: &str, file: &str) -> Vec<CheckItem> {
                 .any(|el| el.get("id") == Some(target))
         })
     };
+    let svg_ns = attr("xmlns");
+    let svg_ns_ok = root.is_some_and(|r| r.name == "svg" && svg_ns == "http://www.w3.org/2000/svg");
     vec![
+        CheckItem {
+            check: "hand_knit_svg.svg_namespace".to_string(),
+            file: file.to_string(),
+            ok: svg_ns_ok,
+            detail: format!("xmlns={svg_ns}"),
+        },
         CheckItem {
             check: "hand_knit_svg.no_transform".to_string(),
             file: file.to_string(),
@@ -2374,6 +2382,22 @@ mod tests {
             !check_hand_knit_svg(&spoofed_svg, "spoofed.svg")
                 .iter()
                 .all(|c| c.ok)
+        );
+        assert!(
+            sr_hand
+                .svg_text
+                .contains(r#"xmlns="http://www.w3.org/2000/svg""#),
+            "hand-knit SVG must declare the W3C SVG XML namespace so browsers and vector editors render it"
+        );
+        let bad_ns_svg = sr_hand.svg_text.replace(
+            r#"xmlns="http://www.w3.org/2000/svg""#,
+            r#"xmlns="urn:fabric-pattern:export:1""#,
+        );
+        assert!(
+            !check_hand_knit_svg(&bad_ns_svg, "bad_ns.svg")
+                .iter()
+                .all(|c| c.ok),
+            "check_hand_knit_svg must reject non-W3C root SVG namespaces"
         );
     }
 

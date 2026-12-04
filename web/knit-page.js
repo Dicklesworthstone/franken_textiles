@@ -609,7 +609,11 @@ function renderSvg(container, svgText) {
   if (typeof DOMParser === "function") {
     const parsed = new DOMParser().parseFromString(String(svgText || ""), "image/svg+xml");
     const root = parsed.documentElement;
-    if (!root || String(root.localName || root.nodeName || "").toLowerCase() !== "svg") {
+    if (
+      !root ||
+      String(root.localName || root.nodeName || "").toLowerCase() !== "svg" ||
+      (root.namespaceURI && root.namespaceURI !== "http://www.w3.org/2000/svg")
+    ) {
       throw new Error("Refused malformed or unsafe SVG chart payload.");
     }
     const nodes = [root, ...Array.from(parsed.querySelectorAll("*"))];

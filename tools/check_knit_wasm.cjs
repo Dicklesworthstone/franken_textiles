@@ -215,7 +215,8 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(kniterateSwatch.kcode_verification.program_sha256, kniterateSwatch.knitout_sha256);
   assert.equal(kniterateSwatch.kcode_verification.kc_sha256, kniterateSwatch.kc_sha256);
   assert.equal(kniterateSwatch.kcode_verification.takedown.physical_takedown_calibrated, false);
-  assert(kniterateSwatch.chart_svg.includes('<svg'));
+  assert(kniterateSwatch.chart_svg.includes('<svg') && kniterateSwatch.chart_svg.includes('xmlns="http://www.w3.org/2000/svg"'),
+    'swatch chart_svg must declare W3C SVG namespace');
   assert.equal(typeof kniterateSwatch.pattern_json, 'string');
 
   // Inspect the original saved source through both the worker and compiled binding.
@@ -325,7 +326,193 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
   assert.equal(panel.svg_checks_passed, true);
   assert.equal(panel.metadata.neckline_construction, 'held_center_tuck_anchored_shoulders');
   assert.equal(panel.metadata.increase_construction, 'connected_split_increases');
-  assert(panel.chart_svg.includes('<svg'));
+  assert(panel.chart_svg.includes('<svg') && panel.chart_svg.includes('xmlns="http://www.w3.org/2000/svg"'),
+    'panel chart_svg must declare W3C SVG namespace');
+
+  // 3b. Section 2 panel texture_zone forwards explicit course bounds and refuses orphan texture_zone.
+  const zonedPanel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: 25.4 / 7.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: false,
+      },
+      texture: {
+        kind: 'horizontal_stripes',
+        secondary_carrier: '3',
+        secondary_yarn_id: 'merino-contrast',
+        primary_courses: 2,
+        secondary_courses: 2,
+      },
+      texture_zone: { start_course: 7, end_course: 24 },
+      panel: {
+        name: 'wasm_panel_zoned_check',
+        wearer_age_class: 'adult',
+        hem_width_mm: 180,
+        chest_width_mm: 180,
+        length_mm: 160,
+        armhole_depth_mm: 55,
+        armhole_inset_total_mm: 18,
+        neck_width_mm: 0,
+        neck_depth_mm: 0,
+        rib_hem_courses: 4,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert(zonedPanel.texture_report && zonedPanel.texture_report.modified_stitches > 0,
+    'zoned horizontal_stripes panel must return a populated texture_report');
+  const orphanZoneRefusal = await sendRefusal({
+    type: 'panel',
+    payload: {
+      machine: 'kniterate-7e',
+      gauge: {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: 25.4 / 7.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: false,
+      },
+      texture_zone: { start_course: 7, end_course: 24 },
+      panel: {
+        name: 'wasm_panel_orphan_zone',
+        wearer_age_class: 'adult',
+        hem_width_mm: 180,
+        chest_width_mm: 180,
+        length_mm: 160,
+        armhole_depth_mm: 55,
+        armhole_inset_total_mm: 18,
+        neck_width_mm: 0,
+        neck_depth_mm: 0,
+        rib_hem_courses: 4,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  assert.equal(orphanZoneRefusal.code, 'invalid_document');
+  assert(orphanZoneRefusal.message.includes('texture_zone requires a texture'));
+
+  // 3c. Live inspect catches Brother AYAB tuck blocker and Kniterate fractional cam KCode advisory,
+  //     and live knit_surface_json classifies hand-knit garter purls (kind=1) and plated carriers (contrast=1).
+  const wafflePanel = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'brother-kh930-ayab',
+      gauge: {
+        wales_per_100mm: 22.0,
+        courses_per_100mm: 30.0,
+        needle_pitch_mm: 4.5,
+        yarn_tex: 200.0,
+        relaxed_after_wash: false,
+      },
+      texture: { kind: 'waffle_tuck' },
+      panel: {
+        name: 'wasm_waffle_ayab_check',
+        wearer_age_class: 'adult',
+        hem_width_mm: 120,
+        chest_width_mm: 120,
+        length_mm: 120,
+        armhole_depth_mm: 0,
+        armhole_inset_total_mm: 0,
+        neck_width_mm: 0,
+        neck_depth_mm: 0,
+        rib_hem_courses: 0,
+        cam_setting: 6.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: 'A',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  const waffleInspect = await sendOk({
+    type: 'inspect',
+    payload: {
+      pattern_json: wafflePanel.pattern_json,
+      options: { machines: ['brother-kh930-ayab'] },
+    },
+  });
+  assert.equal(waffleInspect.report.machine_compatibility[0].hardware_compatible, false);
+  assert(
+    waffleInspect.report.machine_compatibility[0].blockers.some((b) => b.includes('Brother AYAB') && b.includes('tuck')),
+    `expected Brother AYAB tuck blocker, got ${JSON.stringify(waffleInspect.report.machine_compatibility[0].blockers)}`,
+  );
+
+  const fracSwatch = await sendOk({
+    type: 'swatch',
+    payload: {
+      machine: 'kniterate-7e',
+      yarn_id: 'merino-200tex',
+      needles: 8,
+      courses_per_zone: 4,
+      cam_settings: [7.5],
+    },
+  });
+  const fracInspect = await sendOk({
+    type: 'inspect',
+    payload: {
+      pattern_json: fracSwatch.pattern_json,
+      options: { machines: ['kniterate-7e'] },
+    },
+  });
+  assert.equal(fracInspect.report.machine_compatibility[0].hardware_compatible, true);
+  assert(
+    fracInspect.report.machine_compatibility[0].advisories.some((a) => a.includes('fractional cam settings')),
+    `expected Kniterate fractional cam advisory, got ${JSON.stringify(fracInspect.report.machine_compatibility[0].advisories)}`,
+  );
+
+  const handGarter = await sendOk({
+    type: 'panel',
+    payload: {
+      machine: 'hand-knit',
+      gauge: {
+        wales_per_100mm: 20.0,
+        courses_per_100mm: 25.0,
+        needle_pitch_mm: 4.0,
+        yarn_tex: 200.0,
+        relaxed_after_wash: true,
+      },
+      texture: { kind: 'garter' },
+      panel: {
+        name: 'wasm_hand_garter_plated',
+        wearer_age_class: 'adult',
+        hem_width_mm: 120,
+        chest_width_mm: 120,
+        length_mm: 120,
+        armhole_depth_mm: 0,
+        armhole_inset_total_mm: 0,
+        neck_width_mm: 0,
+        neck_depth_mm: 0,
+        rib_hem_courses: 0,
+        cam_setting: 7.0,
+        yarn_id: 'merino-200tex',
+        carrier_id: '1',
+        has_hood_or_neck_drawstring: false,
+      },
+    },
+  });
+  const garterDoc = JSON.parse(handGarter.pattern_json);
+  const platedTarget = garterDoc.stitches.find((s) => s.kind === 'knit');
+  assert(platedTarget, 'hand-knit garter panel must contain knit stitches');
+  platedTarget.carrier_ids = ['1', '2'];
+  const garterSurface = await sendOk({
+    type: 'surface',
+    payload: { pattern_json: JSON.stringify(garterDoc) },
+  });
+  assert(garterSurface.kinds.includes(1) && garterSurface.kinds.includes(0),
+    'hand-knit garter surface must emit both purl (1) and knit (0) vertex kinds');
+  const platedIdx = garterSurface.stitch_ids.indexOf(platedTarget.id);
+  assert(platedIdx >= 0 && garterSurface.contrast[platedIdx] === 1,
+    'plated multi-carrier stitch must emit contrast=1 in knit_surface_json');
 
   // 4. Four-piece seamed pullover (hand-knit).
   const pullover = await sendOk({
