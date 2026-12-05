@@ -891,6 +891,16 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "ftx alter {op} needs exactly one pattern file"
         )));
     }
+    let out = PathBuf::from(required(args, "out")?);
+    if out.as_os_str().is_empty()
+        || round::has_trailing_dir_syntax(&out)
+        || out.file_name().is_none()
+    {
+        return Err(bad_input(format!(
+            "{}: --out must name a regular file",
+            out.display()
+        )));
+    }
     let pattern_path = &args.positional[2];
     let (doc, bytes) = fold::pattern_document(std::path::Path::new(pattern_path))?;
     // the input in its key order: alter.py writes a deep copy with the edits in place
@@ -898,7 +908,6 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .map_err(|e| e.to_string())
         .and_then(ftx_export::pyjson::PyJson::parse)
         .map_err(|e| bad_input(format!("{pattern_path}: {e}")))?;
-    let out = PathBuf::from(required(args, "out")?);
     let text = |k: &str| required(args, k);
     let num = |k: &str, default: Option<f64>| -> Result<f64, Refusal> {
         match (args.options.get(k), default) {
@@ -976,11 +985,7 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
         _ => (args.options.get("piece").map(String::as_str), None),
     };
     let body = ftx_trace::alter_py(&ordered, &result, op, piece, item).dumps(Some(1)) + "\n";
-    if !out.as_os_str().is_empty()
-        && !round::has_trailing_dir_syntax(&out)
-        && out.file_name().is_some()
-        && let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty())
-    {
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
         make_dir(parent)?;
     }
     let mut file = std::fs::OpenOptions::new()
@@ -991,9 +996,17 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
             Refusal::new(RefusalCode::Io, format!("{}: {e}", out.display()))
                 .repair("choose a new --out path; existing pattern files are never overwritten")
         })?;
-    file.write_all(body.as_bytes())
+    if let Err(e) = file
+        .write_all(body.as_bytes())
         .and_then(|()| file.sync_all())
-        .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", out.display())))?;
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&out);
+        return Err(Refusal::new(
+            RefusalCode::Io,
+            format!("{}: {e}", out.display()),
+        ));
+    }
     let why = result["meta"]["history"]
         .as_array()
         .and_then(|h| h.last())
@@ -1111,14 +1124,19 @@ fn write_regular_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Refu
                 ));
             }
         };
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", temp.display())))?;
-        drop(file);
-        round::regular(path, false)?;
-        std::fs::rename(&temp, path)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))?;
-        return Ok(());
+        let written = (|| -> Result<(), Refusal> {
+            file.write_all(bytes)
+                .and_then(|()| file.sync_all())
+                .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", temp.display())))?;
+            drop(file);
+            round::regular(path, false)?;
+            std::fs::rename(&temp, path)
+                .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        return written;
     }
 }
 
@@ -4936,5 +4954,35 @@ mod tests {
             assert_eq!(err.code, RefusalCode::InvalidDocument);
             assert!(!never.exists());
         }
+
+        // `ftx alter` also rejects empty, dot, and trailing-dir-syntax `--out` before creating parents.
+        let alter_stray = dir.join("alter_stray_parent");
+        let alter_trailing = format!("{}/altered.json/", alter_stray.display());
+        for bad_out in ["", ".", "..", alter_trailing.as_str()] {
+            let args = parse(
+                &[
+                    "alter",
+                    "move",
+                    pattern.to_str().unwrap(),
+                    "--piece",
+                    "p",
+                    "--vertex",
+                    "a",
+                    "--dx",
+                    "1",
+                    "--out",
+                    bad_out,
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_alter(&args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "alter --out {bad_out:?} -> {err}"
+            );
+        }
+        assert!(!alter_stray.exists());
     }
 }
