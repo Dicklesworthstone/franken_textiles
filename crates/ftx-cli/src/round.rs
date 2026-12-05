@@ -1512,6 +1512,12 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
         return Err(bad_input("ftx preview needs exactly one pattern"));
     }
     let out = PathBuf::from(super::required(args, "out")?);
+    if out.as_os_str().is_empty() || has_trailing_dir_syntax(&out) || out.file_name().is_none() {
+        return Err(bad_input(format!(
+            "{}: --out must name a regular file",
+            out.display()
+        )));
+    }
     let path = &args.positional[1];
     let (raw, _) = super::fold::pattern_document(Path::new(path))?;
     let validation = match args.options.get("validation") {
@@ -1540,16 +1546,29 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
             let is_report = v.is_object()
                 && valid_status
                 && ((v["seams"].is_array() && v["truing"].is_array())
-                    || v["structure_errors"].is_array());
+                    || (v["status"] == "BLOCKED" && v["structure_errors"].is_array()));
             if !is_report {
-                return Err(bad_input(format!(
+                let mut refusal = bad_input(format!(
                     "{file}: not a validation report (expected status with seams/truing or \
-                     structure_errors), so no seam could be marked"
-                ))
-                .repair(
-                    "pass a round's validation.json, or save `ftx validate PATTERN --measurements M \
-                     --fit F --json`",
+                     BLOCKED structure_errors), so no seam could be marked"
                 ));
+                let sibling = Path::new(file).with_file_name("validation.json");
+                if v["round"].is_u64()
+                    && v["basis"].is_object()
+                    && sibling != Path::new(file)
+                    && regular(&sibling, false).ok() == Some(true)
+                {
+                    refusal = refusal.repair(format!(
+                        "that looks like a round.json; pass the round's validation report beside it: --validation {}",
+                        sibling.display()
+                    ));
+                } else {
+                    refusal = refusal.repair(
+                        "pass a round's validation.json, or write one with `ftx validate PATTERN \
+                         --measurements M --fit F --out validation.json` (or `--json`)",
+                    );
+                }
+                return Err(refusal);
             }
             Some(v)
         }
@@ -1565,7 +1584,15 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
     }
     let labels = args.options.contains_key("labels");
     let png = ftx_trace::review::flat_preview(&pattern, validation.as_ref(), labels)?;
-    write_new(&out, &png)?;
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        make_dir(parent)?;
+    }
+    write_new(&out, &png).map_err(|mut e| {
+        if e.code == RefusalCode::Io && symlink_metadata(&out).is_ok() && e.repairs.is_empty() {
+            e = e.repair("choose a new --out path; existing files are never overwritten");
+        }
+        e
+    })?;
     let text = format!("wrote {}", out.display());
     Ok((
         json!({"out": out, "labels": labels, "validation": args.options.get("validation")}),

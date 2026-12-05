@@ -314,11 +314,17 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
     ]);
     assert_ne!(refused_validate.status.code(), Some(0));
     std::fs::write(dir.join("validate_refusal.json"), &refused_validate.stdout).unwrap();
+    save(
+        &dir,
+        "bogus_converged_struct.json",
+        &json!({"status": "CONVERGED", "structure_errors": []}),
+    );
     for (wrong_input, out_name) in [
         ("fit.json", "wrong_fit.png"),
         ("ws/rounds/000/round.json", "wrong_round.png"),
         ("ws/rounds/000/readiness.json", "wrong_readiness.png"),
         ("validate_refusal.json", "wrong_refusal.png"),
+        ("bogus_converged_struct.json", "wrong_bogus_struct.png"),
     ] {
         let out = ftx(&[
             "preview",
@@ -329,11 +335,17 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
             out_name,
         ]);
         assert_ne!(out.status.code(), Some(0), "{wrong_input} must be refused");
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("not a validation report"),
-            "{wrong_input}: {}",
-            String::from_utf8_lossy(&out.stderr)
+            stderr.contains("not a validation report"),
+            "{wrong_input}: {stderr}"
         );
+        if wrong_input == "ws/rounds/000/round.json" {
+            assert!(
+                stderr.contains("ws/rounds/000/validation.json"),
+                "expected sibling validation.json repair: {stderr}"
+            );
+        }
         assert!(
             !dir.join(out_name).exists(),
             "{wrong_input} must not write {out_name}"
@@ -360,17 +372,35 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(red_pixels(&dir, "missing_meas.png") > 100);
-    // without a validation nothing is red
+    // without a validation nothing is red; missing parent directories are created on success
     assert_eq!(
-        ftx(&["preview", "pattern.json", "--out", "plain.png"])
+        ftx(&["preview", "pattern.json", "--out", "nested/sub/plain.png"])
             .status
             .code(),
         Some(0)
     );
-    assert_eq!(red_pixels(&dir, "plain.png"), 0);
+    assert_eq!(red_pixels(&dir, "nested/sub/plain.png"), 0);
+    // trailing directory syntax refuses without creating parent directories
+    let bad_dir = ftx(&["preview", "pattern.json", "--out", "stray_parent/out.png/"]);
+    assert_ne!(bad_dir.status.code(), Some(0));
+    assert!(!dir.join("stray_parent").exists());
     // an existing picture is never replaced
-    let before = std::fs::read(dir.join("plain.png")).unwrap();
-    let again = ftx(&["preview", "pattern.json", "--labels", "--out", "plain.png"]);
+    let before = std::fs::read(dir.join("nested/sub/plain.png")).unwrap();
+    let again = ftx(&[
+        "preview",
+        "pattern.json",
+        "--labels",
+        "--out",
+        "nested/sub/plain.png",
+    ]);
     assert_ne!(again.status.code(), Some(0));
-    assert_eq!(std::fs::read(dir.join("plain.png")).unwrap(), before);
+    assert!(
+        String::from_utf8_lossy(&again.stderr).contains("never overwritten"),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        std::fs::read(dir.join("nested/sub/plain.png")).unwrap(),
+        before
+    );
 }

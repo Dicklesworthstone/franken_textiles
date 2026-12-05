@@ -476,7 +476,14 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
         let colour = PALETTE[i % PALETTE.len()];
         let ring = layout.path(p, &p.outline);
         let orientation = polyline::signed_area(&ring).signum();
-        // The piece name goes down first: the edge and corner ids drawn after it must stay whole.
+        // The grain arrow, then the piece name over it, go down first: the edge and corner ids drawn after
+        // them must stay whole, and the name's halo keeps the arrow from striking through it.
+        if let Some(g) = p.piece.grain.as_ref().and_then(|g| g.points()) {
+            let a = layout.map(p, g[0]);
+            let b = layout.map(p, g[1]);
+            arrow(&mut canvas, a, b, colour);
+            arrow(&mut canvas, b, a, colour);
+        }
         let center = pole::pole_of_inaccessibility(&[&ring], 2.0);
         let border = p
             .piece
@@ -572,12 +579,6 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
                 }
             }
         }
-        if let Some(g) = p.piece.grain.as_ref().and_then(|g| g.points()) {
-            let a = layout.map(p, g[0]);
-            let b = layout.map(p, g[1]);
-            arrow(&mut canvas, a, b, colour);
-            arrow(&mut canvas, b, a, colour);
-        }
     }
     let status = doc
         .meta
@@ -642,22 +643,42 @@ pub fn flat_preview(
     const GAP: f64 = 25.0;
     const INK: [u8; 3] = [48, 40, 40];
     const FAIL: [u8; 3] = [30, 30, 220];
-    let status = match validation {
-        None => "NOT_CHECKED",
-        Some(v) => v["status"].as_str().unwrap_or("UNKNOWN"),
-    };
     let has_structure_errors = !pattern.structure_errors().is_empty()
         || validation.is_some_and(|v| {
             v.get("structure_errors")
                 .is_some_and(|e| !e.is_null() && e.as_array().is_none_or(|a| !a.is_empty()))
         });
-    if has_structure_errors
-        || (status == "BLOCKED" && validation.is_none_or(|v| !v["seams"].is_array()))
-    {
+    if has_structure_errors {
         return Err(bad(
             "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
         ));
     }
+    let status = match validation {
+        None => "NOT_CHECKED",
+        Some(v) => {
+            let Some(s) = v
+                .as_object()
+                .and_then(|o| o.get("status"))
+                .and_then(Value::as_str)
+                .filter(|s| matches!(*s, "CONVERGED" | "NOT_CONVERGED" | "BLOCKED"))
+            else {
+                return Err(bad(
+                    "validation is not a validation report (expected status CONVERGED, NOT_CONVERGED or BLOCKED)",
+                ));
+            };
+            if s == "BLOCKED" && !v["seams"].is_array() {
+                return Err(bad(
+                    "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
+                ));
+            }
+            if !(v["seams"].is_array() && v["truing"].is_array()) {
+                return Err(bad(
+                    "validation is not a validation report (expected seams and truing lists)",
+                ));
+            }
+            s
+        }
+    };
     if pattern.instances.len() > MAX_PIECES {
         return Err(budget());
     }
@@ -849,11 +870,18 @@ pub fn flat_preview(
                     text_ok(&edge.from)?;
                     canvas.dot(at(k, p), 3, VERTEX);
                     // Centred, but kept across its own piece's width: a corner's name otherwise
-                    // reaches over the gap and under the neighbour's.
+                    // reaches over the gap and under the neighbour's. When a narrow piece (e.g. a
+                    // strap or cuff) is narrower than the label itself, centre over the piece and
+                    // clamp to the canvas so the label is not pushed left off the sheet.
                     let width = ascii_text(&edge.from).len() as f64 * 11.0;
                     let q = at(k, label);
                     let (left, right) = (at(k, s.2).x, at(k, s.2 + s.3).x);
-                    let x = (q.x - width / 2.0).max(left).min(right - width);
+                    let x = if right - left >= width {
+                        (q.x - width / 2.0).clamp(left, right - width)
+                    } else {
+                        (0.5 * (left + right) - width / 2.0)
+                            .clamp(0.0, (canvas.0.w as f64 - width).max(0.0))
+                    };
                     canvas.label(&edge.from, Vec2::new(x, q.y + 5.5), 11.0, VERTEX, false);
                 }
                 if edge.id.ends_with(".L") {
@@ -1550,6 +1578,63 @@ mod tests {
         assert_eq!(
             flat_preview(&too_many, None, false).unwrap_err().code,
             RefusalCode::BudgetExceeded
+        );
+
+        // Non-report JSON documents (round.json, readiness.json, fit.json, or a CONVERGED object
+        // missing seams/truing) are refused directly by flat_preview.
+        for bad_report in [
+            json!({"points": []}),
+            json!({"round": 0, "status": "NOT_CONVERGED", "basis": {"flat": "NOT_CONVERGED"}}),
+            json!({"status": "NOT_READY", "blocking": []}),
+            json!({"status": "CONVERGED", "structure_errors": []}),
+            json!({"status": "CONVERGED", "seams": []}),
+        ] {
+            let err = flat_preview(&damaged, Some(&bad_report), false).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad_report}");
+            assert!(
+                err.message.contains("not a validation report"),
+                "{bad_report}: {}",
+                err.message
+            );
+        }
+
+        // Narrow pieces whose width is smaller than a vertex label keep the label centred inside
+        // the canvas rather than clipping it into negative x coordinates.
+        let narrow_strap = Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "pieces": [{
+                "id": "strap",
+                "name": "STRAP",
+                "cut": {"qty": 1},
+                "vertices": {
+                    "shoulder_strap_a": [0, 0],
+                    "b": [20, 0],
+                    "c": [20, 120],
+                    "d": [0, 120]
+                },
+                "edges": [
+                    {"id": "e1", "from": "shoulder_strap_a", "to": "b"},
+                    {"id": "e2", "from": "b", "to": "c"},
+                    {"id": "e3", "from": "c", "to": "d"},
+                    {"id": "e4", "from": "d", "to": "shoulder_strap_a"}
+                ],
+                "grain": [[10, 10], [10, 110]]
+            }],
+            "seams": []
+        }));
+        let strap_png = flat_preview(&narrow_strap, None, true).unwrap();
+        let strap_img = load_png(&strap_png).unwrap();
+        let strap_ref = &strap_img;
+        // Vertex label "SHOULDER_STRAP_A" (16 chars * 11 px = 176 px) starts at x >= 0 instead of
+        // being pushed to negative x (~ -104 px) where its leading characters would be clipped off.
+        let crimson_right_half = (0..strap_ref.h)
+            .flat_map(|y| (80..180.min(strap_ref.w)).map(move |x| strap_ref.at(x, y)))
+            .filter(|p| *p == [30, 30, 170])
+            .count();
+        assert!(
+            crimson_right_half > 80,
+            "narrow-piece vertex label was clipped off the left margin: {crimson_right_half} px"
         );
     }
 }

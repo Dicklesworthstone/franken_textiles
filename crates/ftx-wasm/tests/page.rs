@@ -949,6 +949,7 @@ fn flat_preview_png_matches_trace_review_highlights_failures_and_refuses_bad_rep
         json!({"status": "READY"}),
         json!({"status": "NOT_CONVERGED", "validation": {}}),
         json!({"status": "CONVERGED"}),
+        json!({"status": "CONVERGED", "structure_errors": []}),
     ] {
         let err =
             ftx_wasm::alteration::flat_preview_png(&pattern_text, Some(&bad.to_string()), true)
