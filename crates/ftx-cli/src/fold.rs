@@ -289,6 +289,13 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let strain = view.map(crate::render::strain_view).transpose()?;
     let dir = Path::new(&args.positional[1]);
     crate::round::regular(dir, true)?;
+    let out = args
+        .options
+        .get("out")
+        .map_or_else(|| dir.join("fold_viewer.html"), PathBuf::from);
+    if !check_only {
+        crate::check_regular_output_path(&out)?;
+    }
     let resolved_dir = dir
         .canonicalize()
         .map_err(|e| workspace::io_error(dir, e))?;
@@ -634,14 +641,7 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
         );
     }
     let html = viewer_html(crate::VIEWER_TEMPLATE, &payload).map_err(bad_input)?;
-    let out = args
-        .options
-        .get("out")
-        .map_or_else(|| dir.join("fold_viewer.html"), PathBuf::from);
-    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        crate::make_dir(parent)?;
-    }
-    workspace::replace(&out, html.as_bytes())?;
+    crate::write_regular_atomic(&out, html.as_bytes())?;
     let text = format!("wrote {}", out.display());
     Ok((
         json!({
@@ -938,5 +938,59 @@ mod tests {
                 assert!(err.message.contains("regular file"), "{linked_name}: {err}");
             }
         }
+    }
+
+    #[test]
+    fn viewer_preflights_invalid_out_without_creating_parents_or_temp_files() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "ftx-viewer-out-preflight-{}-{stamp}",
+            std::process::id()
+        ));
+        let sim = root.join("empty_sim");
+        let existing_dir = root.join("existing_dir");
+        std::fs::create_dir_all(&sim).unwrap();
+        std::fs::create_dir(&existing_dir).unwrap();
+
+        let stray_parent = root.join("stray_parent");
+        let trailing = format!("{}/viewer.html/", stray_parent.display());
+
+        let mut bad_outputs = vec![
+            "".to_string(),
+            ".".to_string(),
+            "..".to_string(),
+            existing_dir.display().to_string(),
+            trailing,
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = root.join("viewer_link.html");
+            symlink(root.join("never.html"), &link).unwrap();
+            bad_outputs.push(link.display().to_string());
+        }
+
+        for bad in bad_outputs {
+            let argv = vec![
+                "viewer".to_string(),
+                sim.display().to_string(),
+                "--out".to_string(),
+                bad.clone(),
+            ];
+            let err = cmd_viewer(&crate::parse(&argv).unwrap()).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}: {err}");
+        }
+        assert!(!stray_parent.exists());
+        assert!(std::fs::read_dir(&root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        }));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

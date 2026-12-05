@@ -55,9 +55,12 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
         .create_new(true)
         .open(path)
         .map_err(|e| io_error(path, e))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| io_error(path, e))
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(io_error(path, e));
+    }
+    Ok(())
 }
 
 pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), Refusal> {
@@ -81,8 +84,23 @@ fn no_link(path: &Path) -> Result<(), Refusal> {
 /// writes are retained for recovery; the destination is not opened for truncation.
 pub(super) fn replace(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    if path.as_os_str().is_empty()
+        || crate::round::has_trailing_dir_syntax(path)
+        || path.file_name().is_none()
+    {
+        return Err(bad_input("output needs a filename"));
+    }
     no_link(path)?;
-    let parent = path.parent().unwrap_or(Path::new("."));
+    if crate::round::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        return Err(bad_input(format!(
+            "{}: output must not be a directory",
+            path.display()
+        )));
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let name = path
         .file_name()
         .ok_or_else(|| bad_input("output needs a filename"))?;
@@ -255,4 +273,50 @@ pub(super) fn next_round(root: &Path) -> Result<u64, Refusal> {
         n.checked_add(1)
             .ok_or_else(|| bad_input("round number is out of range"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_refuses_bad_paths_and_directories_without_leaving_temp_files() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "ftx-workspace-replace-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+
+        let existing_dir = root.join("dir");
+        fs::create_dir(&existing_dir).unwrap();
+        let trailing = PathBuf::from(format!("{}/out.json/", root.display()));
+
+        for bad in [
+            Path::new(""),
+            Path::new("."),
+            Path::new(".."),
+            existing_dir.as_path(),
+            trailing.as_path(),
+        ] {
+            let err = replace(bad, b"nope").unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}: {err}");
+        }
+
+        let target = root.join("state.json");
+        replace(&target, b"v1\n").unwrap();
+        replace(&target, b"v2\n").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"v2\n");
+        assert!(fs::read_dir(&root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        }));
+        let _ = fs::remove_dir_all(&root);
+    }
 }

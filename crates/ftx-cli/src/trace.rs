@@ -86,12 +86,7 @@ fn read_ordered(path: &str) -> Result<(PyJson, PatternDoc), Refusal> {
 }
 
 fn write_text(path: &Path, text: &str) -> Result<(), Refusal> {
-    crate::round::regular(path, false)?;
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        make_dir(dir)?;
-    }
-    std::fs::write(path, text)
-        .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))
+    crate::write_regular_atomic(path, text.as_bytes())
 }
 
 fn input<'a>(args: &'a Args, command: &str, what: &str) -> Result<&'a str, Refusal> {
@@ -112,24 +107,32 @@ pub(super) fn cmd_annotate(args: &Args) -> Result<(Value, i32, String), Refusal>
     if args.options.contains_key("image") && !args.options.contains_key("overlay") {
         return Err(bad_input("annotate --image requires --overlay PNG"));
     }
-    let (ordered, draft) = read_ordered(input(args, "annotate", "a traced draft")?)?;
+    let draft_path = input(args, "annotate", "a traced draft")?;
     let names_path = required(args, "names")?;
     let out = required(args, "out")?;
-    let names: OValue = serde_json::from_str(&read_text(names_path)?)
-        .map_err(|e| bad_input(format!("{names_path}: {e}")))?;
-    // the reference's file: its key order, written as json.dump(…, indent=1)
-    let (written, data) = annotate_py(&ordered, &draft, &names).map_err(bad_input)?;
-    let text = written.dumps(Some(1)) + "\n";
     if let Some(path) = args.options.get("overlay") {
         unused_file(Path::new(out))?;
         unused_file(Path::new(path))?;
         if Path::new(out) == Path::new(path) {
             return Err(bad_input("pattern and overlay must be different files"));
         }
+    } else {
+        crate::check_regular_output_path(Path::new(out))?;
+    }
+    let (ordered, draft) = read_ordered(draft_path)?;
+    let names: OValue = serde_json::from_str(&read_text(names_path)?)
+        .map_err(|e| bad_input(format!("{names_path}: {e}")))?;
+    // the reference's file: its key order, written as json.dump(…, indent=1)
+    let (written, data) = annotate_py(&ordered, &draft, &names).map_err(bad_input)?;
+    let text = written.dumps(Some(1)) + "\n";
+    if let Some(path) = args.options.get("overlay") {
         let image = source_image(args)?;
         let png = ftx_trace::review::overlay(&data, image.as_ref())?;
         save_new(Path::new(path), &png)?;
-        save_new(Path::new(out), text.as_bytes())?;
+        if let Err(err) = save_new(Path::new(out), text.as_bytes()) {
+            let _ = std::fs::remove_file(path);
+            return Err(err);
+        }
     } else {
         write_text(Path::new(out), &text)?;
     }
@@ -190,7 +193,7 @@ fn target(s: &str) -> Result<(String, f64), Refusal> {
 /// lengths; writes the FITTED pattern and prints the report.
 pub(super) fn cmd_scale_fit(args: &Args) -> Result<(Value, i32, String), Refusal> {
     known_options(args, "scale-fit", &["target", "out"])?;
-    let (ordered, doc) = read_ordered(input(args, "scale-fit", "a pattern")?)?;
+    let pattern_path = input(args, "scale-fit", "a pattern")?;
     let out = required(args, "out")?;
     let Some(given) = args.options.get("target") else {
         return Err(bad_input("scale-fit needs at least one --target REF=MM"));
@@ -199,6 +202,8 @@ pub(super) fn cmd_scale_fit(args: &Args) -> Result<(Value, i32, String), Refusal
         .split('\n')
         .map(target)
         .collect::<Result<Vec<_>, _>>()?;
+    crate::check_regular_output_path(Path::new(out))?;
+    let (ordered, doc) = read_ordered(pattern_path)?;
     let (written, _, data) = fit_scale_py(&ordered, &doc, &targets)
         .map_err(|e| bad_input(format!("scale-fit failed: {e}")))?;
     write_text(Path::new(out), &(written.dumps(Some(1)) + "\n"))?;
@@ -690,8 +695,58 @@ mod tests {
         assert!(!stray_parent.exists());
 
         for bad in ["", "/", ".", "..", "sub/out/", "sub/out/."] {
+            let err = write_text(Path::new(bad), "nope").unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "write_text({bad:?})"
+            );
             let err = unused_file(Path::new(bad)).unwrap_err();
             assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}");
         }
+        let err = write_text(&real_dir, "nope").unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(std::fs::read_dir(&root).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".tmp")
+        }));
+
+        // Both annotate and scale-fit must preflight --out before opening missing inputs or
+        // creating stray parent directories.
+        let ann_bad = crate::parse(
+            &[
+                "annotate",
+                root.join("missing_draft.json").to_str().unwrap(),
+                "--names",
+                root.join("missing_names.json").to_str().unwrap(),
+                "--out",
+                bad_trailing_file.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = cmd_annotate(&ann_bad).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument, "{err}");
+        assert!(!stray_parent.exists());
+
+        let scale_bad = crate::parse(
+            &[
+                "scale-fit",
+                root.join("missing_pattern.json").to_str().unwrap(),
+                "--target",
+                "back/e1=100mm",
+                "--out",
+                real_dir.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = cmd_scale_fit(&scale_bad).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument, "{err}");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -1075,7 +1075,7 @@ fn selected_flat_body(
     Ok(Some(SelectedFlatBody { body, source }))
 }
 
-fn check_regular_output_path(path: &std::path::Path) -> Result<(), Refusal> {
+pub(crate) fn check_regular_output_path(path: &std::path::Path) -> Result<(), Refusal> {
     if path.as_os_str().is_empty()
         || round::has_trailing_dir_syntax(path)
         || path.file_name().is_none()
@@ -1089,7 +1089,7 @@ fn check_regular_output_path(path: &std::path::Path) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn write_regular_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Refusal> {
+pub(crate) fn write_regular_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Refusal> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     check_regular_output_path(path)?;
