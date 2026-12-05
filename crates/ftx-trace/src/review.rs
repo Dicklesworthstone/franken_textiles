@@ -470,7 +470,17 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
     let mut canvas = layout.canvas()?;
     for (i, p) in layout.panels.iter().enumerate() {
         let colour = PALETTE[i % PALETTE.len()];
-        let orientation = polyline::signed_area(&layout.path(p, &p.outline)).signum();
+        let ring = layout.path(p, &p.outline);
+        let orientation = polyline::signed_area(&ring).signum();
+        // The piece name goes down first: the edge and corner ids drawn after it must stay whole.
+        let center = pole::pole_of_inaccessibility(&[&ring], 2.0);
+        let border = p
+            .piece
+            .extra
+            .get("trace")
+            .is_some_and(|t| t["touches_border"] == true);
+        let label = format!("{}{}", p.piece.id, if border { " (edge-cut?)" } else { "" });
+        canvas.label(&label, center, 24.0, colour, true);
         for (edge, pts) in p.piece.edges.iter().zip(&p.edges) {
             let path = layout.path(p, pts);
             canvas.path(&path, colour, 1);
@@ -491,7 +501,22 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
         for (id, q) in p.piece.vertices.iter() {
             let q = layout.map(p, q);
             canvas.dot(q, 4, colour);
-            canvas.label(id, q + Vec2::new(12.0, -12.0), 13.0, colour, false);
+            // Outside the piece, away from its centre, where it cannot cover an edge id (those sit inside):
+            // right-aligned when it falls left of the corner, hanging below when it falls under it.
+            let away = q - center;
+            let away = if away.norm() > 0.0 {
+                away.normalized()
+            } else {
+                Vec2::new(
+                    std::f64::consts::FRAC_1_SQRT_2,
+                    -std::f64::consts::FRAC_1_SQRT_2,
+                )
+            };
+            let at = q + away * 10.0;
+            let width = ascii_text(id).len() as f64 * 13.0;
+            let x = if away.x < 0.0 { at.x - width } else { at.x };
+            let y = if away.y > 0.0 { at.y + 13.0 } else { at.y };
+            canvas.label(id, Vec2::new(x, y), 13.0, colour, false);
         }
         for (n, notch) in p.piece.notches().iter().enumerate() {
             let e = p
@@ -549,15 +574,6 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
             arrow(&mut canvas, a, b, colour);
             arrow(&mut canvas, b, a, colour);
         }
-        let ring = layout.path(p, &p.outline);
-        let center = pole::pole_of_inaccessibility(&[&ring], 2.0);
-        let border = p
-            .piece
-            .extra
-            .get("trace")
-            .is_some_and(|t| t["touches_border"] == true);
-        let label = format!("{}{}", p.piece.id, if border { " (edge-cut?)" } else { "" });
-        canvas.label(&label, center, 24.0, colour, true);
     }
     let status = doc
         .meta
