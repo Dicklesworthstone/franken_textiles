@@ -4,7 +4,8 @@ import "./view-controls.css";
 
 // One camera grammar for every 3D view on the site.
 //
-//   mouse     drag turns · right-drag or Shift-drag moves · wheel zooms towards the pointer
+//   mouse     drag turns · right-drag or Shift-drag moves · Ctrl/⌘ + wheel or a trackpad pinch zooms
+//             towards the pointer; a plain wheel always scrolls the page
 //   touch     one finger turns · two fingers zoom and move
 //   keyboard  arrows turn · Shift-arrows move · + and − zoom · Home or 0 resets
 //   anywhere  double-click or the reset button returns to the opening view
@@ -42,23 +43,10 @@ export interface ViewControls {
   dispose(): void;
 }
 
-// A wheel that is scrolling the page must not be captured by a view that slides under the pointer.
-// A wheel that starts while the pointer rests on a view zooms it. The two are told apart by time:
-// a view takes the wheel only if the page has not been scrolling for PAUSE_MS.
-const PAUSE_MS = 420;
-let pageWheelAt = -1e9;
-let viewWheelAt = -1e9;
-let listening = false;
+// A plain wheel belongs to the page: a view never stops it scrolling, however long the pointer has rested on
+// the view (a reader who stopped to watch a replay and scrolls on was stuck under the view). Ctrl/⌘ + wheel,
+// which is also what a trackpad pinch sends, zooms the view, as an embedded map does.
 let hinted = false;
-const managed = new WeakSet<EventTarget>();
-
-function watchPageWheel() {
-  if (listening || typeof window === "undefined") return;
-  listening = true;
-  window.addEventListener("wheel", (event) => {
-    if (!event.target || !managed.has(event.target)) pageWheelAt = event.timeStamp;
-  }, { capture: true, passive: true });
-}
 
 function icon(path: string) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -83,8 +71,6 @@ function button(label: string, path: string, act: () => void) {
 export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, options: ViewOptions = {}): ViewControls {
   const camera = orbit.object as Camera;
   const repaint = () => options.paint?.();
-  watchPageWheel();
-  managed.add(canvas);
 
   orbit.enableRotate = true;
   orbit.enableZoom = true;
@@ -168,14 +154,8 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
   }
 
   const wheel = (event: WheelEvent) => {
-    const now = event.timeStamp;
-    const pageIsScrolling = now - pageWheelAt < PAUSE_MS && pageWheelAt > viewWheelAt;
-    if (event.ctrlKey || event.metaKey || !pageIsScrolling) {
-      viewWheelAt = now;
-      return;                               // OrbitControls zooms and stops the page
-    }
-    pageWheelAt = now;
-    event.stopImmediatePropagation();       // the page keeps scrolling
+    if (event.ctrlKey || event.metaKey) return;  // OrbitControls zooms and stops the page
+    event.stopImmediatePropagation();            // the page scrolls; OrbitControls never sees it
   };
   const keydown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -212,7 +192,7 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
     hint.className = "view-hint";
     hint.textContent = window.matchMedia("(pointer: coarse)").matches
       ? "Drag to turn · pinch to zoom · two fingers to move"
-      : "Drag to turn · scroll to zoom · right-drag to move";
+      : "Drag to turn · Ctrl or ⌘ + scroll to zoom · right-drag to move";
     tools.appendChild(hint);
     hintTimer = window.setTimeout(() => hint?.classList.add("is-gone"), 5200);
   };
@@ -246,7 +226,6 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
       orbit.removeEventListener("change", keepInReach);
       orbit.removeEventListener("start", grabbing);
       orbit.removeEventListener("end", released);
-      managed.delete(canvas);
       tools?.remove();
     },
   };
