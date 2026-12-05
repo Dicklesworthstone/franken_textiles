@@ -4965,7 +4965,7 @@ mod tests {
                     "move",
                     pattern.to_str().unwrap(),
                     "--piece",
-                    "p",
+                    "p1",
                     "--vertex",
                     "a",
                     "--dx",
