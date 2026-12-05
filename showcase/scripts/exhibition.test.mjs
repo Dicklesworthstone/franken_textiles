@@ -1149,18 +1149,25 @@ async function posingLoader(name, globals = {}) {
 
 async function posingWorker(options = {}) {
   const inputs = { body_header: "header", body_data: new Uint8Array([1, 2, 3]), pattern: "pattern", fit: "fit", ...options.inputs };
-  const messages = [], calls = [], moves = [];
+  const messages = [], calls = [], moves = [], scheduled = [];
   const loader = await posingLoader("studio-engine", options.noCrypto ? { crypto: undefined } : {});
   const points = () => new Float32Array([1, 2, 3]);
   const session = { summary: () => "{}", cloth: points, cloth_triangles: () => new Uint32Array([0]),
-    cloth_pattern_mm: points, replay: points, free() {}, advance: (...args) => { moves.push(args); return points(); } };
+    cloth_pattern_mm: points, replay: points, free() {}, advance: (...args) => {
+      moves.push(args);
+      return options.advance?.(moves.length, args) ?? new Float32Array([args[2], ...points()]);
+    } };
+  if (Object.hasOwn(options, "lastMove")) {
+    session.last_move = () => typeof options.lastMove === "function" ? options.lastMove(moves.length) : options.lastMove;
+  }
   const wasm = { wasm_interface_stamp: () => "same-interface-stamp", WebDrapeSession: { posed: (...args) => {
     calls.push(args);
     const failure = options.failure ?? "refused (not_converged): synthetic numerical case";
     if (failure) throw Error(failure);
     return session;
   } } };
-  const sandbox = { Uint8Array, TextEncoder, Response, DecompressionStream, performance, setTimeout, self: {},
+  const sandbox = { Uint8Array, TextEncoder, Response, DecompressionStream, performance,
+    setTimeout: callback => scheduled.push(callback), self: {},
     postMessage: message => messages.push(message), fingerprintBytes: loader.fingerprintBytes,
     studioEngineSha256: () => options.engine ?? "a".repeat(64), solverThreads: () => 0,
     getStudioEngine: async ({ identify }) => { assert.equal(identify, true); return wasm; },
@@ -1176,9 +1183,78 @@ async function posingWorker(options = {}) {
   // `live` walks the arms from the accepted cloth (the worker's "live" message); its first step is taken at once.
   return { calls, messages, moves, live: data => sandbox.self.onmessage({ data: { type: "live", ...data } }),
     stop: () => sandbox.self.onmessage({ data: { type: "stop" } }),
+    next: async () => { assert.ok(scheduled.length, "the live loop must still be running"); scheduled.shift()(); await Promise.resolve(); },
     sew: overrides => sandbox.sew({ body: "body", pattern: "pattern", fit: "fit", settings: { spacing_mm: 16 },
       left: 135, right: 135, ...overrides }) };
 }
+
+test("posing quietness retains reversing substeps from older engines", async () => {
+  // The middle point moves 2 mm in 10 ms, then returns. Its 50 ms endpoint displacement is zero.
+  for (const report of [{}, { lastMove: JSON.stringify({ substeps: 2 }) }]) {
+    const worker = await posingWorker({ failure: "", ...report,
+      advance: (step, [, , seconds]) => step === 1
+        ? new Float32Array([0.01, 1, 2.002, 3, seconds, 1, 2, 3]) : undefined });
+    await worker.sew({ left: 35, right: 35 });
+    worker.live({ left: 35, right: 35 });
+    const first = worker.messages.find(message => message.type === "state");
+    assert.equal(first.substeps, 2);
+    assert.ok(Math.abs(first.speed - 0.2) < 0.0001, "use each actual substep duration and every coordinate");
+    assert.ok(!worker.messages.some(message => message.type === "rest"), "a reversing swing cannot stop settling");
+    await worker.next();
+    await worker.next();
+    assert.ok(!worker.messages.some(message => message.type === "rest"), "two quiet moves do not complete the window");
+    await worker.next();
+    assert.equal(worker.moves.length, 4);
+    assert.equal(worker.messages.at(-1).type, "rest");
+    assert.equal(worker.messages.at(-1).quiet, true);
+  }
+});
+
+test("posing quietness uses all solver velocities and restarts the quiet window after motion", async () => {
+  const speeds = [[0.025, 0], [0], [0], [0.006], [0], [0], [0]];
+  const worker = await posingWorker({ failure: "",
+    advance: (step, [, , seconds]) => step === 1
+      ? new Float32Array([0.01, 1, 2, 3, seconds, 1, 2, 3]) : undefined,
+    lastMove: step => JSON.stringify({ max_speed_m_s: speeds[step - 1] }) });
+  await worker.sew({ left: 35, right: 35 });
+  worker.live({ left: 35, right: 35 });
+  assert.equal(worker.messages.at(-1).speed, 0.025, "actual velocity takes precedence over zero replay displacement");
+  for (let step = 2; step <= 6; step++) {
+    await worker.next();
+    assert.ok(!worker.messages.some(message => message.type === "rest"), `move ${step} lacks a complete quiet window`);
+  }
+  await worker.next();
+  assert.equal(worker.moves.length, 7);
+  assert.equal(worker.messages.at(-1).quiet, true);
+});
+
+test("posing stop limits never turn malformed or incomplete velocity evidence into quietness", async () => {
+  const receipts = ["not JSON", ...[null, [], [0, 0], [-1], ["0"], [null]].map(max_speed_m_s => JSON.stringify({ max_speed_m_s }))];
+  for (const lastMove of [...receipts, step => JSON.stringify({ max_speed_m_s: [step > 38 ? 0 : 0.02] })]) {
+    const worker = await posingWorker({ failure: "", lastMove });
+    await worker.sew({ left: 35, right: 35 });
+    worker.live({ left: 35, right: 35 });
+    for (let step = 2; step <= 40; step++) await worker.next();
+    assert.equal(worker.moves.length, 40);
+    assert.equal(worker.messages.at(-1).type, "rest");
+    assert.equal(worker.messages.at(-1).quiet, false, "the cap cannot stand in for three qualified quiet moves");
+  }
+});
+
+test("posing a new target discards the prior quiet window", async () => {
+  const worker = await posingWorker({ failure: "", lastMove: JSON.stringify({ max_speed_m_s: [0] }) });
+  await worker.sew({ left: 35, right: 35 });
+  worker.live({ left: 35, right: 35 });
+  worker.live({ left: 40, right: 35 });
+  for (let step = 2; step <= 5; step++) {
+    await worker.next();
+    assert.ok(!worker.messages.some(message => message.type === "rest"));
+  }
+  await worker.next();
+  assert.equal(worker.moves.length, 6, "two 2.5-degree moves must precede three quiet moves at the new pose");
+  assert.equal(worker.messages.at(-1).quiet, true);
+  assert.equal(worker.messages.at(-1).left, 40);
+});
 
 test("pose refusals reuse only the exact engine and input bytes, including across replaced workers", { timeout: 10000 }, async () => {
   const first = await posingWorker();

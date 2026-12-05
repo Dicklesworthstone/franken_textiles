@@ -150,6 +150,57 @@ fn sliding_patch(mu: f64, fixed_height: bool) -> Solver {
 }
 
 #[test]
+fn motion_speed_samples_retain_instantaneous_velocity_under_both_integrators() {
+    use ftx_drape::TimeIntegrator;
+
+    // A freely translating, undeformed sheet has v(t) = a*t. Generalized-alpha's endpoint
+    // velocity differs from its mean substep displacement, so replay chords cannot supply it.
+    let acceleration = Vec3::new(0.02, -0.04, 0.0);
+    for integrator in [
+        TimeIntegrator::ImplicitEuler,
+        TimeIntegrator::GeneralizedAlpha { rho_inf: 1.0 },
+    ] {
+        let mut solver = sliding_patch(0.0, true);
+        for point in &mut solver.x {
+            point.z = 0.02;
+        }
+        solver.gravity = acceleration;
+        solver.integrator = integrator;
+        let target = solver.contact.as_ref().unwrap().body.vertices.clone();
+        let initial = solver.x.clone();
+        let report = advance_body(
+            &mut solver,
+            &target,
+            0.04,
+            MotionOptions {
+                max_step_s: 0.01,
+                ..MotionOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(report.samples.len(), 4);
+        for sample in &report.samples {
+            let expected = acceleration.norm() * sample.time_s;
+            assert!(
+                (sample.max_speed_m_s - expected).abs() < 1e-9,
+                "{integrator:?}: {} vs {expected} m/s at {} s",
+                sample.max_speed_m_s,
+                sample.time_s
+            );
+        }
+        let first = &report.samples[0];
+        let mean_speed = (first.cloth[0] - initial[0]).norm() / first.time_s;
+        if matches!(integrator, TimeIntegrator::GeneralizedAlpha { .. }) {
+            assert!((mean_speed * 2.0 - first.max_speed_m_s).abs() < 1e-9);
+        }
+        assert_eq!(
+            report.samples.last().unwrap().max_speed_m_s,
+            solver.v.iter().map(|v| v.norm()).fold(0.0, f64::max)
+        );
+    }
+}
+
+#[test]
 fn first_sewing_contact_resists_tangential_slip() {
     let travel = |mu| {
         let mut patch = sliding_patch(mu, false);

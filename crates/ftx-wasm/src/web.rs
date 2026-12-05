@@ -1189,8 +1189,9 @@ impl WebDrapeSession {
         self.inner.display_pose(left_deg, right_deg, extra)
     }
 
-    /// The last accepted move's work as JSON: `trials` (rejected ones included), `substeps` and each
-    /// substep's `newton_iterations`; `null` before the first move.
+    /// The last accepted move's work as JSON: `trials` (rejected ones included), `substeps`, and each
+    /// substep's `newton_iterations` and instantaneous maximum cloth speed `max_speed_m_s` (m/s);
+    /// `null` before the first move. Speeds precede the replay positions' single-precision rounding.
     #[must_use]
     pub fn last_move(&self) -> String {
         self.inner.last_move().to_string()
