@@ -241,6 +241,9 @@ function GateRoom({ data, state }: { data: GateData; state: EngineState }) {
 
 // ---- 2. A photo with a sheet of paper --------------------------------------------------------------------
 
+const samePhoto = (a: PhotoSettings, b: PhotoSettings) =>
+  a.a[0] === b.a[0] && a.a[1] === b.a[1] && a.b[0] === b.b[0] && a.b[1] === b.b[1] && a.clickPx === b.clickPx && a.depthMm === b.depthMm;
+
 function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   const [settings, setSettings] = useState<PhotoSettings>(PHOTO_DEFAULTS);
   // `for` is the settings the shown answer belongs to; until the engine answers newer ones, it is dimmed.
@@ -251,12 +254,12 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   const [W, H] = PHOTO_SIZE;
 
   useEffect(() => {
-    if (settings === PHOTO_DEFAULTS) {
-      if (shown.for !== PHOTO_DEFAULTS) setShown({ ...data.result, ms: null, live: false, for: PHOTO_DEFAULTS });
+    if (samePhoto(settings, PHOTO_DEFAULTS)) {
+      if (!samePhoto(shown.for, PHOTO_DEFAULTS) || shown.live) setShown({ ...data.result, ms: null, live: false, for: PHOTO_DEFAULTS });
       setRefusal(null);
       return;
     }
-    if (settings === shown.for) { setRefusal(null); return; }
+    if (samePhoto(settings, shown.for)) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("photo", { url: PHOTO_URL, ...photoRequest(settings) });
@@ -294,8 +297,8 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   };
 
   const rec = shown.record, scale = shown.scale;
-  const activeRefusal = refusal?.for === settings ? refusal : null;
-  const pending = shown.for !== settings && !activeRefusal && state !== "failed";
+  const activeRefusal = refusal && samePhoto(refusal.for, settings) ? refusal : null;
+  const pending = !samePhoto(shown.for, settings) && !activeRefusal && state !== "failed";
   const [a, b] = [settings.a, settings.b];
   const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const terms = [["Placing the two points", rec.sigma_terms_mm.click], ["Fitting the sheet’s edges", rec.sigma_terms_mm.homography],
@@ -361,6 +364,9 @@ function ellipse(rows: number[][]) {
   return { rx: 2 * Math.sqrt(l1), ry: 2 * Math.sqrt(l2), angleDeg: (b === 0 && a >= c ? 0 : (angle * 180) / Math.PI), sx: Math.sqrt(a), sy: Math.sqrt(c) };
 }
 
+const sameRig = (a: RigSettings, b: RigSettings) =>
+  a.moveMm === b.moveMm && a.clickPx === b.clickPx && a.angles[0] === b.angles[0] && a.angles[1] === b.angles[1] && a.angles[2] === b.angles[2];
+
 function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
   const [settings, setSettings] = useState<RigSettings>(RIG_DEFAULTS);
   const [shown, setShown] = useState({ report: data.report, ms: null as number | null, live: false, for: RIG_DEFAULTS });
@@ -369,12 +375,12 @@ function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
   const svg = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    if (settings === RIG_DEFAULTS) {
-      if (shown.for !== RIG_DEFAULTS) setShown({ report: data.report, ms: null, live: false, for: RIG_DEFAULTS });
+    if (sameRig(settings, RIG_DEFAULTS)) {
+      if (!sameRig(shown.for, RIG_DEFAULTS) || shown.live) setShown({ report: data.report, ms: null, live: false, for: RIG_DEFAULTS });
       setRefusal(null);
       return;
     }
-    if (settings === shown.for) { setRefusal(null); return; }
+    if (sameRig(settings, shown.for)) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("triangulate", rigRequest(settings));
@@ -425,8 +431,8 @@ function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
       : `Photo ${PHONES[worst.i]} is ${fmt(worst.err, 0)} px off the point found from it; the limit is 3 px.`)
     : rep.status === "UNOBSERVABLE" ? "The lines of sight from A and B are too nearly parallel to cross at a definite point. Move the phones apart."
     : null;
-  const activeRefusal = refusal?.for === settings ? refusal : null;
-  const pending = shown.for !== settings && !activeRefusal && state !== "failed";
+  const activeRefusal = refusal && sameRig(refusal.for, settings) ? refusal : null;
+  const pending = !sameRig(shown.for, settings) && !activeRefusal && state !== "failed";
   return <div className="ms-rig" data-status={rep.status} data-busy={pending || undefined}>
     <figure className="ms-rig-stage">
       <svg ref={svg} viewBox={`${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}`} role="img"

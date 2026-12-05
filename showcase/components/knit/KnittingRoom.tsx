@@ -397,11 +397,14 @@ function SetInFacts({ b }: { b: SetInBake }) {
   </div>;
 }
 
+const samePullover = (a: PulloverSettings, b: PulloverSettings) =>
+  a.chest === b.chest && a.length === b.length && a.sleeve === b.sleeve;
+
 function Pullover({ data, engine }: { data: PulloverData; engine: EngineState }) {
   const [construction, setConstruction] = useState<Construction>("setin");
   const [settings, setSettings] = useState<PulloverSettings>(data.request);
-  const [shown, setShown] = useState({ pieces: data.pieces, seams: data.seams, ms: null as number | null, live: false });
-  const [setIn, setSetIn] = useState<{ bake: SetInBake; ms: number | null; live: boolean }>({ bake: data.setIn, ms: null, live: false });
+  const [shown, setShown] = useState({ pieces: data.pieces, seams: data.seams, ms: null as number | null, live: false, for: data.request });
+  const [setIn, setSetIn] = useState<{ bake: SetInBake; ms: number | null; live: boolean; for: PulloverSettings }>({ bake: data.setIn, ms: null, live: false, for: data.request });
   const [refusal, setRefusal] = useState<(Refusal & { construction: Construction; settings: PulloverSettings }) | null>(null);
   const [busy, setBusy] = useState(false);
   const ask = useMemo(() => latest(), []);
@@ -409,7 +412,11 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
   useEffect(() => {
     // The opening settings are the baked pullovers': nothing to run until the reader changes one.
     if (construction !== "setin") return;
-    if (settings === data.request) { setBusy(false); setRefusal(null); return; }
+    if (samePullover(settings, data.request)) {
+      if (!samePullover(setIn.for, data.request) || setIn.live) setSetIn({ bake: data.setIn, ms: null, live: false, for: data.request });
+      setBusy(false); setRefusal(null); return;
+    }
+    if (samePullover(settings, setIn.for)) { setBusy(false); setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
@@ -425,7 +432,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
         setRefusal(null);
         setSetIn({ bake: { pieces: k.pieces, fits: k.fits, seams: k.seams, armholeMm: k.armholeMm, capHalfMm: k.capHalfMm,
           sleeve: { widthMm: 2 * k.d.sleeveHandles.arm[0], capHeightMm: k.d.sleeveHandles.cap[1] - k.d.sleeveHandles.arm[1], narrowed: k.d.narrowed } },
-          ms: performance.now() - t0, live: true });
+          ms: performance.now() - t0, live: true, for: settings });
       } catch (e) {
         const code = (e as { code?: string }).code ?? "refused";
         if (!stale && code !== "superseded" && code !== "engine_unavailable") setRefusal({ construction: "setin", settings, code, message: (e as Error).message });
@@ -434,11 +441,17 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
       }
     }, 260);
     return () => { stale = true; clearTimeout(timer); };
-  }, [settings, construction, askPieces, data.request]);
+    // `setIn.for`/`setIn.live` only avoid re-knitting what is already shown; `settings` and `construction` trigger runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, construction, askPieces, data]);
   useEffect(() => {
     // The opening settings are the baked pullover's: nothing to run until the reader changes one.
     if (construction !== "drop") return;
-    if (settings === data.request) { setBusy(false); setRefusal(null); return; }
+    if (samePullover(settings, data.request)) {
+      if (!samePullover(shown.for, data.request) || shown.live) setShown({ pieces: data.pieces, seams: data.seams, ms: null, live: false, for: data.request });
+      setBusy(false); setRefusal(null); return;
+    }
+    if (samePullover(settings, shown.for)) { setBusy(false); setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
@@ -460,7 +473,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
         const assembly = JSON.parse((await readArchive(reply.result.archive_base64, "assembly.json")) ?? "{}");
         if (stale) return;
         setRefusal(null);
-        setShown({ pieces: Object.fromEntries(names.map(n => [n, compactPiece(docs[n])])), seams: seamViews(docs, assembly.seams ?? []), ms: reply.ms, live: true });
+        setShown({ pieces: Object.fromEntries(names.map(n => [n, compactPiece(docs[n])])), seams: seamViews(docs, assembly.seams ?? []), ms: reply.ms, live: true, for: settings });
       } catch (e) {
         // The engine answered, but this browser could not unpack its archive (no DecompressionStream).
         if (!stale) setRefusal({ construction: "drop", settings, code: "archive_unreadable", message: `This browser could not unpack the engine's files: ${(e as Error).message}` });
@@ -469,10 +482,12 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
       }
     }, 260);
     return () => { stale = true; clearTimeout(timer); };
-  }, [settings, construction, ask, data.request]);
+    // `shown.for`/`shown.live` only avoid re-knitting what is already shown; `settings` and `construction` trigger runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, construction, ask, data]);
   const set = (k: keyof PulloverSettings, v: number) => setSettings(s => ({ ...s, [k]: v }));
   const pick = (c: Construction) => { setBusy(false); setRefusal(null); setConstruction(c); };
-  const activeRefusal = refusal && refusal.construction === construction && refusal.settings === settings ? refusal : null;
+  const activeRefusal = refusal && refusal.construction === construction && samePullover(refusal.settings, settings) ? refusal : null;
   const isBusy = busy && !activeRefusal && engine !== "failed";
   const board = construction === "setin" ? setInShown(setIn.bake) : shown;
   const sleeveLabel = construction === "setin" ? "Sleeve, cuff to underarm" : "Sleeve length";
