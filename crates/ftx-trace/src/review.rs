@@ -828,13 +828,13 @@ pub fn flat_preview(
                     };
                     text_ok(&edge.from)?;
                     canvas.dot(at(k, p), 3, VERTEX);
-                    canvas.label(
-                        &edge.from,
-                        at(k, label) + Vec2::new(0.0, 5.5),
-                        11.0,
-                        VERTEX,
-                        true,
-                    );
+                    // Centred, but kept across its own piece's width: a corner's name otherwise
+                    // reaches over the gap and under the neighbour's.
+                    let width = ascii_text(&edge.from).len() as f64 * 11.0;
+                    let q = at(k, label);
+                    let (left, right) = (at(k, s.2).x, at(k, s.2 + s.3).x);
+                    let x = (q.x - width / 2.0).max(left).min(right - width);
+                    canvas.label(&edge.from, Vec2::new(x, q.y + 5.5), 11.0, VERTEX, false);
                 }
                 if edge.id.ends_with(".L") {
                     continue;
