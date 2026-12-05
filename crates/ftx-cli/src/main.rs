@@ -1,7 +1,7 @@
 //! `ftx`: the FrankenTextiles command line (plan §14). It mirrors the reference's `fab` commands so the
 //! skill can call it subsystem by subsystem as each reaches parity. This first cut has:
 //!
-//! - `ftx validate PATTERN --measurements M --fit F [--json]`: the flat validation (seam walk, truing,
+//! - `ftx validate PATTERN --measurements M --fit F [--out FILE] [--json]`: the flat validation (seam walk, truing,
 //!   points of measure), bit-exact with the reference.
 //! - `ftx drape PATTERN --measurements M --out DIR [--fit F] [--sew N] [--drape N] [--elastic-ea N]
 //!   [--model PATH] [--self-contact-mm MM] [--self-mu MU] [--json]`: an Anny body fitted to the wearer's
@@ -64,7 +64,7 @@ const USAGE: &str = "usage:
   ftx draft zouave_bolero|zouave_trousers|fez --measurements M --out DIR [--style S.json] [--fabric F.json | --material-bindings B.json] [--json]
   ftx draft PROGRAM --measurements M --ws WS [--style S.json] [--fabric F.json | --material-bindings B.json] [--update-measurements] [--as-of DATE] [--no-priors] [--json]
             [--model PATH] [--body-fit REPORT] (draft from a tape-fitted or accepted body; MODEL_FIT, not new measurements)
-  ftx validate PATTERN --measurements M --fit F [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
+  ftx validate PATTERN --measurements M --fit F [--out FILE] [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
   ftx preview PATTERN --out PNG [--validation VALIDATION.json] [--labels] [--json]
             (the round's flat picture; --labels names every vertex and edge, the ids alter takes)
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
@@ -117,8 +117,8 @@ const USAGE: &str = "usage:
   ftx inspect-pixel ROUND_DIR --view front|side|back|three_quarter|strain_front|strain_back --pixel X,Y [--json]
   ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P] [--json]
             (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `fab round` keeps it)
-  ftx viewer SIMDIR [--out HTML] [--pattern P] [--view VIEW] [--json]
-  ftx viewer SIMDIR --check-contact [--json]
+  ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
+  ftx viewer SIMDIR --check-contact [--view VIEW] [--json]
   ftx report WS [--json]
   ftx sim-points SIMDIR --pattern P --measurements M [--json]
   ftx outfit --measurements M --sim DIR [--sim DIR ...] --out NEW_DIR [--hat P] [--seams] [--res 960x960] [--shading standard|legible] [--json]
@@ -1061,14 +1061,86 @@ fn selected_flat_body(
     Ok(Some(SelectedFlatBody { body, source }))
 }
 
+fn check_regular_output_path(path: &std::path::Path) -> Result<(), Refusal> {
+    if path.as_os_str().is_empty()
+        || round::has_trailing_dir_syntax(path)
+        || path.file_name().is_none()
+    {
+        return Err(bad_input(format!(
+            "{}: --out must name a regular file",
+            path.display()
+        )));
+    }
+    round::regular(path, false)?;
+    Ok(())
+}
+
+fn write_regular_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), Refusal> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    check_regular_output_path(path)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| bad_input("--out must name a regular file"))?
+        .to_string_lossy();
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    make_dir(parent)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    loop {
+        let temp = parent.join(format!(
+            ".{name}.ftx-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = match options.open(&temp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(Refusal::new(
+                    RefusalCode::Io,
+                    format!("{}: {e}", temp.display()),
+                ));
+            }
+        };
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", temp.display())))?;
+        drop(file);
+        round::regular(path, false)?;
+        std::fs::rename(&temp, path)
+            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))?;
+        return Ok(());
+    }
+}
+
 fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
     known_options(
         args,
         "validate",
-        &["measurements", "fit", "model", "body-fit", "flat-body"],
+        &[
+            "measurements",
+            "fit",
+            "out",
+            "model",
+            "body-fit",
+            "flat-body",
+        ],
     )?;
     if args.positional.len() != 2 {
         return Err(bad_input("ftx validate needs exactly one pattern file"));
+    }
+    let out = args.options.get("out").map(PathBuf::from);
+    if let Some(path) = &out {
+        check_regular_output_path(path)?;
     }
     let pattern_path = &args.positional[1];
     let (pat, _) = fold::pattern_document(std::path::Path::new(pattern_path))?;
@@ -1110,6 +1182,12 @@ fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if let Some(selected) = body {
         result["validation_body"] = selected.body.evidence();
         text.push_str("\nFlat checks use MODEL_FIT dimensions in the source measurement pose.");
+    }
+    if let Some(path) = &out {
+        // Spec 01 §9.7: write the raw validation report JSON (indent 1 + newline), even on
+        // NOT_CONVERGED (exit 2) or BLOCKED (exit 3).
+        let body = ftx_export::pyjson::PyJson::from_value(&result).dumps(Some(1)) + "\n";
+        write_regular_atomic(path, body.as_bytes())?;
     }
     Ok((result, rep.exit_code(), text))
 }
@@ -4710,5 +4788,153 @@ mod tests {
         let (result, code, _) = cmd_validate(&ok_args).unwrap();
         assert_eq!(code, 0);
         assert_eq!(result["status"], "CONVERGED");
+    }
+
+    #[test]
+    fn cmd_validate_out_writes_raw_report_for_all_statuses_and_refuses_bad_paths() {
+        let dir = std::env::temp_dir().join(format!(
+            "ftx-cli-validate-out-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pattern = dir.join("pattern.json");
+        let blocked_pattern = dir.join("blocked.json");
+        let measurements = dir.join("measurements.json");
+        let converged_fit = dir.join("fit_ok.json");
+        let failing_fit = dir.join("fit_fail.json");
+        std::fs::write(
+            &pattern,
+            r#"{"schema":"fabric-pattern/1","style":"PANEL","units":"mm","pieces":[{"id":"p1","name":"P1","cut":{"qty":1},"grain":[[10,10],[10,90]],"vertices":{"a":[0,0],"b":[100,0],"c":[100,100],"d":[0,100]},"edges":[{"id":"e1","from":"a","to":"b"},{"id":"e2","from":"b","to":"c"},{"id":"e3","from":"c","to":"d"},{"id":"e4","from":"d","to":"a"}]}],"seams":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            &blocked_pattern,
+            r#"{"schema":"fabric-pattern/1","style":"PANEL","units":"mm","pieces":[{"id":"p1","name":"P1","cut":{"qty":1},"vertices":{"a":[0,0]},"edges":[{"id":"e1","from":"a","to":"missing"}]}],"seams":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(&measurements, r#"{"chest":540}"#).unwrap();
+        std::fs::write(&converged_fit, r#"{"schema":"fabric-fit/1","points":[]}"#).unwrap();
+        std::fs::write(
+            &failing_fit,
+            r#"{"schema":"fabric-fit/1","points":[{"id":"w","label":"Width","body":"chest","target_mm":[10,20,30],"measure":{"kind":"edge","refs":["p1/e1"]}}]}"#,
+        )
+        .unwrap();
+
+        // Usage lists --out on validate and --view on viewer --check-contact (not the rebuild line).
+        let validate_usage = usage_for(&argv(&["validate"]));
+        assert!(validate_usage.contains("[--out FILE]"), "{validate_usage}");
+        let viewer_usage = usage_for(&argv(&["viewer"]));
+        let viewer_lines: Vec<&str> = viewer_usage
+            .lines()
+            .filter(|line| line.contains("ftx viewer"))
+            .collect();
+        assert_eq!(viewer_lines.len(), 2, "{viewer_usage}");
+        assert!(!viewer_lines[0].contains("--view"), "{}", viewer_lines[0]);
+        assert!(
+            viewer_lines[1].contains("--view VIEW"),
+            "{}",
+            viewer_lines[1]
+        );
+
+        let report_path = dir.join("nested/validation.json");
+        let run_validate = |pat: &PathBuf, fit: &PathBuf, out: &str| {
+            let args = parse(
+                &[
+                    "validate",
+                    pat.to_str().unwrap(),
+                    "--measurements",
+                    measurements.to_str().unwrap(),
+                    "--fit",
+                    fit.to_str().unwrap(),
+                    "--out",
+                    out,
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            cmd_validate(&args)
+        };
+
+        // CONVERGED (exit 0) creates missing parent dirs and writes raw indent-1 JSON.
+        let (result, code, _) =
+            run_validate(&pattern, &converged_fit, report_path.to_str().unwrap()).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(result["status"], "CONVERGED");
+        let text = std::fs::read_to_string(&report_path).unwrap();
+        assert!(text.ends_with('\n'));
+        assert!(text.starts_with("{\n "), "expected indent=1 JSON: {text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), result);
+
+        // NOT_CONVERGED (exit 2) atomically replaces the regular file with the updated report.
+        let (result, code, _) =
+            run_validate(&pattern, &failing_fit, report_path.to_str().unwrap()).unwrap();
+        assert_eq!(code, 2);
+        assert_eq!(result["status"], "NOT_CONVERGED");
+        assert_eq!(
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&report_path).unwrap()).unwrap(),
+            result
+        );
+
+        // BLOCKED (exit 3) also writes the raw validation report (spec 01 §9.7).
+        let (result, code, _) = run_validate(
+            &blocked_pattern,
+            &converged_fit,
+            report_path.to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(code, 3);
+        assert_eq!(result["status"], "BLOCKED");
+        assert_eq!(
+            serde_json::from_str::<Value>(&std::fs::read_to_string(&report_path).unwrap()).unwrap(),
+            result
+        );
+        assert!(
+            std::fs::read_dir(report_path.parent().unwrap())
+                .unwrap()
+                .all(|entry| !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp"))
+        );
+
+        // Empty, trailing-dir-syntax, existing directory, and symlinked --out refuse cleanly.
+        let existing_dir = dir.join("existing_dir");
+        std::fs::create_dir(&existing_dir).unwrap();
+        let stray = dir.join("stray_parent");
+        let trailing = format!("{}/out.json/", stray.display());
+        for bad_out in ["", existing_dir.to_str().unwrap(), trailing.as_str()] {
+            let err = run_validate(&pattern, &converged_fit, bad_out).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "{bad_out:?} -> {err}"
+            );
+        }
+        assert!(!stray.exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let victim = dir.join("victim.json");
+            std::fs::write(&victim, b"untouched").unwrap();
+            let link = dir.join("link.json");
+            symlink(&victim, &link).unwrap();
+            let err = run_validate(&pattern, &converged_fit, link.to_str().unwrap()).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument);
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+
+            let never = dir.join("never.json");
+            let dangling = dir.join("dangling.json");
+            symlink(&never, &dangling).unwrap();
+            let err =
+                run_validate(&pattern, &converged_fit, dangling.to_str().unwrap()).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument);
+            assert!(!never.exists());
+        }
     }
 }

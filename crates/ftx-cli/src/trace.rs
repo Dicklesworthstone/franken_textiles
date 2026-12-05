@@ -22,6 +22,19 @@ fn unused(path: &Path) -> Result<(), Refusal> {
     }
 }
 
+fn unused_file(path: &Path) -> Result<(), Refusal> {
+    if path.as_os_str().is_empty()
+        || crate::round::has_trailing_dir_syntax(path)
+        || path.file_name().is_none()
+    {
+        return Err(bad_input(format!(
+            "{} must name a new regular file",
+            path.display()
+        )));
+    }
+    unused(path)
+}
+
 fn save_new(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         make_dir(parent)?;
@@ -108,8 +121,8 @@ pub(super) fn cmd_annotate(args: &Args) -> Result<(Value, i32, String), Refusal>
     let (written, data) = annotate_py(&ordered, &draft, &names).map_err(bad_input)?;
     let text = written.dumps(Some(1)) + "\n";
     if let Some(path) = args.options.get("overlay") {
-        unused(Path::new(out))?;
-        unused(Path::new(path))?;
+        unused_file(Path::new(out))?;
+        unused_file(Path::new(path))?;
         if Path::new(out) == Path::new(path) {
             return Err(bad_input("pattern and overlay must be different files"));
         }
@@ -515,7 +528,10 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     // Never write `--px-out` before `publish(out, &artifacts)` succeeds, and never follow a symlink there.
     let px_external = args.options.get("px-out").map(Path::new);
     if let Some(file) = px_external {
-        if crate::round::has_trailing_dir_syntax(file) {
+        if file.as_os_str().is_empty()
+            || crate::round::has_trailing_dir_syntax(file)
+            || file.file_name().is_none()
+        {
             return Err(bad_input(
                 "--px-out must name a regular file, not a directory or symlink",
             ));
@@ -672,5 +688,10 @@ mod tests {
         let err = write_text(&bad_trailing_file, "nope").unwrap_err();
         assert_eq!(err.code, RefusalCode::InvalidDocument);
         assert!(!stray_parent.exists());
+
+        for bad in ["", "/", ".", "..", "sub/out/", "sub/out/."] {
+            let err = unused_file(Path::new(bad)).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}");
+        }
     }
 }

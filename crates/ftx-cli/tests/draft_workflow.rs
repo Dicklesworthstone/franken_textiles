@@ -513,3 +513,119 @@ fn validate_refuses_invalid_records_and_recomputes_stale_fused_cache() {
     );
     assert_eq!(direct["result"], expected["result"]);
 }
+
+#[test]
+fn validate_out_writes_raw_report_for_preview_and_refuses_bad_outputs() {
+    let dir = workspace();
+    let fixtures = programs();
+    let case = fixtures["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "zouave_bolero-920")
+        .unwrap();
+    std::fs::write(
+        dir.join("pattern.json"),
+        serde_json::to_vec(&case["output"]["pattern"]).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("fit.json"),
+        serde_json::to_vec(&case["output"]["fit_spec"]).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("m.json"),
+        serde_json::to_vec(&case["input"]["measurements"]).unwrap(),
+    )
+    .unwrap();
+
+    // Missing --fit must not create --out or its parent directory.
+    let refused = run(
+        &dir,
+        &[
+            "validate",
+            "pattern.json",
+            "--measurements",
+            "m.json",
+            "--out",
+            "never/validation.json",
+        ],
+        3,
+    );
+    assert!(refused["refusal"].is_object());
+    assert!(!dir.join("never").exists());
+
+    // CONVERGED (exit 0) writes raw report JSON directly usable by `ftx preview --validation`.
+    let ok = run(
+        &dir,
+        &[
+            "validate",
+            "pattern.json",
+            "--measurements",
+            "m.json",
+            "--fit",
+            "fit.json",
+            "--out",
+            "reports/validation.json",
+        ],
+        0,
+    );
+    let saved_text = std::fs::read_to_string(dir.join("reports/validation.json")).unwrap();
+    assert!(saved_text.ends_with('\n'));
+    let saved: Value = serde_json::from_str(&saved_text).unwrap();
+    assert_eq!(saved, ok["result"]);
+    assert_eq!(saved["status"], "CONVERGED");
+
+    // Mutate one seam via `ftx alter` so validation is NOT_CONVERGED (exit 2), write raw report,
+    // and feed it straight into `ftx preview --validation`.
+    run(
+        &dir,
+        &[
+            "alter",
+            "move",
+            "pattern.json",
+            "--piece",
+            "front",
+            "--vertex",
+            "side_hem",
+            "--dy",
+            "-20",
+            "--out",
+            "damaged.json",
+        ],
+        0,
+    );
+    let fail = run(
+        &dir,
+        &[
+            "validate",
+            "damaged.json",
+            "--measurements",
+            "m.json",
+            "--fit",
+            "fit.json",
+            "--out",
+            "reports/validation.json",
+        ],
+        2,
+    );
+    let fail_saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("reports/validation.json")).unwrap())
+            .unwrap();
+    assert_eq!(fail_saved, fail["result"]);
+    assert_eq!(fail_saved["status"], "NOT_CONVERGED");
+    run(
+        &dir,
+        &[
+            "preview",
+            "damaged.json",
+            "--validation",
+            "reports/validation.json",
+            "--out",
+            "damaged.png",
+        ],
+        0,
+    );
+    assert!(dir.join("damaged.png").is_file());
+}

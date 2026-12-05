@@ -294,9 +294,12 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   `{pattern, fit_spec, structure_errors, solved}`; exit 0, or 2 with structure errors (the reference exits
   1). An unknown program or style key, a fez style out of range and a missing measurement are refusals
   (exit 3) and write nothing.
-- `ftx validate PATTERN --measurements M --fit F [--json]`: the flat validation of `ftx-pattern`, the
+- `ftx validate PATTERN --measurements M --fit F [--out FILE] [--json]`: the flat validation of `ftx-pattern`, the
   reference's text table, exit 0 CONVERGED, 2 NOT_CONVERGED, 3 BLOCKED. `--fit` is required, as in the
-  reference: without it no ease is checked; the refusal names a `fit_spec.json` beside the pattern.
+  reference: without it no ease is checked; the refusal names a `fit_spec.json` beside the pattern. When
+  `--out FILE` is given (spec 01 §9.7), the raw validation report JSON (`indent 1` + newline, directly
+  readable by `ftx preview --validation`) is written atomically to a regular file for all three statuses,
+  refusing symlinks, directories and trailing directory syntax.
 - `ftx round WS [--pattern P] [--measurements M] [--sim|--stills] [--arm-deg DEG] [--skinning lbs|dqs]
   [--compression F] [--elastic-hold-steps N] [--res WxH] [--export] [--json]`: a new immutable round with separate construction, physics,
   manufacturing and measurement bases. `--stills` implies simulation and adds six native PNG
