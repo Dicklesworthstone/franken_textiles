@@ -447,6 +447,7 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
                 out.push_str("<div class=\"downloads\">");
                 for (name, label) in [
                     ("pattern.json", "Pattern"),
+                    ("preview.png", "Construction preview PNG"),
                     ("fabric_override.json", "Material override receipt"),
                     ("fabric.source.json", "Material override source"),
                     ("fit_spec.json", "Fit contract"),
@@ -1558,6 +1559,43 @@ mod tests {
         assert!(
             linked_html
                 .contains("<a href=\"rounds/001/fabric.source.json\">Material override source</a>")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_png_download_link_renders_only_when_present() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "ftx_report_preview_png_{}_{stamp}",
+            std::process::id()
+        ));
+        let r0 = dir.join("rounds/000");
+        let r1 = dir.join("rounds/001");
+        std::fs::create_dir_all(&r0).unwrap();
+        std::fs::create_dir_all(&r1).unwrap();
+        std::fs::write(r0.join("pattern.json"), "{}\n").unwrap();
+        std::fs::write(r0.join("preview.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(r1.join("pattern.json"), "{}\n").unwrap();
+
+        let html = render(
+            &dir,
+            &[
+                json!({"round": 0, "dir": "rounds/000"}),
+                json!({"round": 1, "dir": "rounds/001"}),
+            ],
+        )
+        .unwrap();
+        assert!(
+            html.contains("<a href=\"rounds/000/preview.png\">Construction preview PNG</a>"),
+            "missing preview.png link for round 0"
+        );
+        assert!(
+            !html.contains("rounds/001/preview.png"),
+            "round 1 without preview.png should not link it"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
