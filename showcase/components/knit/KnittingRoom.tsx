@@ -402,13 +402,14 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
   const [settings, setSettings] = useState<PulloverSettings>(data.request);
   const [shown, setShown] = useState({ pieces: data.pieces, seams: data.seams, ms: null as number | null, live: false });
   const [setIn, setSetIn] = useState<{ bake: SetInBake; ms: number | null; live: boolean }>({ bake: data.setIn, ms: null, live: false });
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [refusal, setRefusal] = useState<(Refusal & { construction: Construction; settings: PulloverSettings }) | null>(null);
   const [busy, setBusy] = useState(false);
   const ask = useMemo(() => latest(), []);
   const askPieces = useMemo(() => studio.latest(), []);
   useEffect(() => {
     // The opening settings are the baked pullovers': nothing to run until the reader changes one.
-    if (settings === data.request || construction !== "setin") return;
+    if (construction !== "setin") return;
+    if (settings === data.request) { setBusy(false); setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
@@ -427,7 +428,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
           ms: performance.now() - t0, live: true });
       } catch (e) {
         const code = (e as { code?: string }).code ?? "refused";
-        if (!stale && code !== "superseded" && code !== "engine_unavailable") setRefusal({ code, message: (e as Error).message });
+        if (!stale && code !== "superseded" && code !== "engine_unavailable") setRefusal({ construction: "setin", settings, code, message: (e as Error).message });
       } finally {
         if (!stale) setBusy(false);
       }
@@ -436,7 +437,8 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
   }, [settings, construction, askPieces, data.request]);
   useEffect(() => {
     // The opening settings are the baked pullover's: nothing to run until the reader changes one.
-    if (settings === data.request || construction !== "drop") return;
+    if (construction !== "drop") return;
+    if (settings === data.request) { setBusy(false); setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       setBusy(true);
@@ -444,7 +446,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
       if (!reply || stale) return;
       if (!reply.ok) {
         setBusy(false);
-        if (reply.code !== "engine_unavailable") setRefusal({ code: reply.code, message: reply.message });
+        if (reply.code !== "engine_unavailable") setRefusal({ construction: "drop", settings, code: reply.code, message: reply.message });
         return;
       }
       const names = ["back", "front", "left_sleeve", "right_sleeve"];
@@ -461,7 +463,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
         setShown({ pieces: Object.fromEntries(names.map(n => [n, compactPiece(docs[n])])), seams: seamViews(docs, assembly.seams ?? []), ms: reply.ms, live: true });
       } catch (e) {
         // The engine answered, but this browser could not unpack its archive (no DecompressionStream).
-        if (!stale) setRefusal({ code: "archive_unreadable", message: `This browser could not unpack the engine's files: ${(e as Error).message}` });
+        if (!stale) setRefusal({ construction: "drop", settings, code: "archive_unreadable", message: `This browser could not unpack the engine's files: ${(e as Error).message}` });
       } finally {
         if (!stale) setBusy(false);
       }
@@ -469,10 +471,12 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
     return () => { stale = true; clearTimeout(timer); };
   }, [settings, construction, ask, data.request]);
   const set = (k: keyof PulloverSettings, v: number) => setSettings(s => ({ ...s, [k]: v }));
-  const pick = (c: Construction) => { setRefusal(null); setConstruction(c); };
+  const pick = (c: Construction) => { setBusy(false); setRefusal(null); setConstruction(c); };
+  const activeRefusal = refusal && refusal.construction === construction && refusal.settings === settings ? refusal : null;
+  const isBusy = busy && !activeRefusal && engine !== "failed";
   const board = construction === "setin" ? setInShown(setIn.bake) : shown;
   const sleeveLabel = construction === "setin" ? "Sleeve, cuff to underarm" : "Sleeve length";
-  return <div className="kn-pullover" data-busy={busy || undefined} data-construction={construction}>
+  return <div className="kn-pullover" data-busy={isBusy || undefined} data-construction={construction}>
     <PulloverBoard key={construction} pieces={board.pieces} seams={board.seams} />
     <div className="kn-pullover-controls">
       <div className="kn-seg kn-construction" role="group" aria-label="Construction">
@@ -483,8 +487,8 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
         <label className="kn-slider" key={k}><span>{label}<b>{settings[k]} mm</b></span>
           <input type="range" min={min} max={max} step={10} value={settings[k]} aria-label={label} aria-valuetext={`${settings[k]} mm`}
             onChange={e => set(k, Number(e.target.value))} /></label>)}
-      {refusal && <p className="kn-refused" role="alert"><b>The engine refuses this pullover.</b> {refusal.message}
-        <small>{refusal.code} · the drawing is the last pullover it accepted</small></p>}
+      {activeRefusal && <p className="kn-refused" role="alert"><b>The engine refuses this pullover.</b> {activeRefusal.message}
+        <small>{activeRefusal.code} · the drawing is the last pullover it accepted</small></p>}
       {construction === "setin" ? <SetInFacts b={setIn.bake} />
         : <p className="kn-fine">The engine&rsquo;s seamed-pullover drafter: straight armholes and a sleeve whose head is as wide
           as the front and back armholes together, necklines held on the needles. It checks every seam itself, stitch by
