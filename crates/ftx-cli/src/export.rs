@@ -249,11 +249,7 @@ pub(super) fn cmd_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
     make_dir(&out)?;
     let mut written = Vec::new();
     for (path, bytes) in destinations {
-        if let Some(parent) = path.parent() {
-            make_dir(parent)?;
-        }
-        std::fs::write(&path, bytes)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))?;
+        crate::write_regular_atomic(&path, bytes)?;
         if path != manifest_path {
             written.push(path.display().to_string());
         }

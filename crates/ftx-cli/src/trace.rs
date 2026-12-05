@@ -611,11 +611,7 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     ));
     publish(out, &artifacts)?;
     if let Some(file) = px_external {
-        if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-            make_dir(parent)?;
-        }
-        std::fs::write(file, &px_bytes)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", file.display())))?;
+        crate::write_regular_atomic(file, &px_bytes)?;
     }
     let files = json!({"draft": draft.display().to_string(), "mask": mask.display().to_string(),
                        "polygons": px.display().to_string(),"overlay":overlay.display().to_string(),"labels":label_dir.display().to_string()});

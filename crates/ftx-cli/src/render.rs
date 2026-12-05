@@ -47,8 +47,7 @@ pub(super) fn cmd_render(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let mut written = serde_json::Map::new();
     for (name, png) in rendered {
         let path = dir.join(&name);
-        std::fs::write(&path, png)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))?;
+        crate::write_regular_atomic(&path, &png)?;
         let view = name
             .trim_start_matches("still_")
             .trim_end_matches(".png")
@@ -81,6 +80,11 @@ fn compare(
     (width, height): (usize, usize),
     shading: Shading,
 ) -> Result<(Value, i32, String), Refusal> {
+    if out.as_os_str().is_empty() {
+        return Err(bad_input(
+            "the comparison output directory must not be empty",
+        ));
+    }
     if crate::round::regular(out, true)? {
         return Err(bad_input("the comparison output directory must be new"));
     }
@@ -404,6 +408,24 @@ mod tests {
         assert!(err.message.contains("regular file"), "{err}");
         assert_eq!(fs::read(&victim).unwrap(), b"untouched");
         assert!(!dir.join("still_front.png").exists());
+
+        // Empty --out on --compare refuses fail-closed before reading either drape directory.
+        let empty_compare: Vec<String> = [
+            "render",
+            root.join("missing_a").to_str().unwrap(),
+            "--compare",
+            root.join("missing_b").to_str().unwrap(),
+            "--view",
+            "front",
+            "--out",
+            "",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let err = cmd_render(&crate::parse(&empty_compare).unwrap()).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("empty"), "{err}");
 
         let _ = fs::remove_dir_all(&root);
     }

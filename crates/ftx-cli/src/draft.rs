@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ftx_core::Refusal;
+use ftx_core::{Refusal, RefusalCode};
 use ftx_export::PyJson;
 use ftx_pattern::Pattern;
 use ftx_pattern::draft::{PROGRAMS, draft};
@@ -266,7 +266,6 @@ fn draft_workspace(args: &Args, program: &str) -> Result<(Value, i32, String), R
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use ftx_core::RefusalCode;
     use std::os::unix::fs::symlink;
 
     #[test]
