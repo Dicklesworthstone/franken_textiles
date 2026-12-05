@@ -168,6 +168,41 @@ fn write_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), Ref
     workspace::write_new(&dir.join(name), bytes)
 }
 
+fn preflight_new_file_output(raw_out: &str, subcommand: &str) -> Result<PathBuf, Refusal> {
+    if raw_out.trim().is_empty() {
+        return Err(bad_input(format!(
+            "`ftx knit {subcommand}` --out must not be empty"
+        )));
+    }
+    let path = PathBuf::from(raw_out);
+    if crate::round::has_trailing_dir_syntax(&path) || path.file_name().is_none() {
+        return Err(bad_input(format!(
+            "{}: --out must name a new regular file",
+            path.display()
+        )));
+    }
+    match crate::round::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_symlink() || m.is_dir() => Err(bad_input(format!(
+            "{}: --out must name a new regular file",
+            path.display()
+        ))),
+        Ok(_) => Err(workspace::io_error(
+            &path,
+            std::io::Error::new(std::io::ErrorKind::AlreadyExists, "file already exists"),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(e) => Err(workspace::io_error(&path, e)),
+    }
+}
+
+fn write_new_file_output(path: &std::path::Path, bytes: &[u8]) -> Result<String, Refusal> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        crate::make_dir(parent)?;
+    }
+    workspace::write_new(path, bytes)?;
+    Ok(path.display().to_string())
+}
+
 fn read_utf8(path: &std::path::Path, label: &str) -> Result<String, Refusal> {
     let bytes = crate::read_regular_bounded(path, MAX_KNIT_FILE_BYTES, label)?;
     String::from_utf8(bytes).map_err(|e| bad_input(format!("{}: {e}", path.display())))
@@ -1853,6 +1888,11 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
         }
     };
     known_options(args, "knit texture", allowed)?;
+    let out_target = args
+        .options
+        .get("out")
+        .map(|raw| preflight_new_file_output(raw, "texture"))
+        .transpose()?;
     let doc: KnitDoc = serde_json::from_str(&read_utf8(
         Path::new(&args.positional[2]),
         "knit pattern document",
@@ -2042,15 +2082,10 @@ fn cmd_knit_texture(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let mut overlaid = apply_stitch_texture(&doc, &texture, &zone, &profile)?;
     overlaid.report.notes.extend(auto_scope_notes);
     let pattern_sha256 = overlaid.doc.canonical_sha256()?;
-    let out_path = if let Some(raw_out) = args.options.get("out") {
-        if raw_out.trim().is_empty() {
-            return Err(bad_input("`ftx knit texture` --out must not be empty"));
-        }
-        let path = PathBuf::from(raw_out);
+    let out_path = if let Some(path) = out_target {
         let bytes = serde_json::to_vec_pretty(&overlaid.doc)
             .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
-        workspace::write_new(&path, &bytes)?;
-        Some(path.display().to_string())
+        Some(write_new_file_output(&path, &bytes)?)
     } else {
         None
     };
@@ -2733,6 +2768,11 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
         3,
         "ftx knit import-rve RVE_CARD.json [--out NEW_FILE.json] [--json]",
     )?;
+    let out_target = args
+        .options
+        .get("out")
+        .map(|raw| preflight_new_file_output(raw, "import-rve"))
+        .transpose()?;
     let card_path = PathBuf::from(&args.positional[2]);
     let txt = read_utf8(&card_path, "offline fs-homog RVE knit card")?;
     let (card, material) = import_rve_card_json(&txt)?;
@@ -2754,26 +2794,8 @@ fn cmd_knit_import_rve(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let material_sha256 = resolved.sha256().to_string();
     let frozen_selection = serde_json::to_value(resolved.frozen_selection())
         .map_err(|e| Refusal::new(RefusalCode::InvalidDocument, e.to_string()))?;
-    let out_path = if let Some(out) = args.options.get("out") {
-        if out.trim().is_empty() {
-            return Err(bad_input("`ftx knit import-rve` --out must not be empty"));
-        }
-        let p = PathBuf::from(out);
-        if let Some(parent) = p.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", parent.display())))?;
-        }
-        use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&p)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", p.display())))?;
-        f.write_all(&material_bytes)
-            .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", p.display())))?;
-        Some(p.display().to_string())
+    let out_path = if let Some(path) = out_target {
+        Some(write_new_file_output(&path, &material_bytes)?)
     } else {
         None
     };
@@ -8352,5 +8374,150 @@ mod tests {
                 "{argv:?}: expected '{expected}' in '{err}'"
             );
         }
+    }
+
+    #[test]
+    fn knit_texture_and_import_rve_preflight_out_paths_and_create_nested_parents() {
+        use ftx_pattern::material_catalog::rve_import::{RVE_CARD_SCHEMA, RveKnitCard};
+        use ftx_pattern::material_knit::{KnitBendingParameters, KnitMembraneParameters};
+
+        let root = fresh_dir("knit-out-preflight");
+        let existing_dir = root.join("existing_dir");
+        std::fs::create_dir(&existing_dir).unwrap();
+        let existing_file = root.join("occupied.json");
+        std::fs::write(&existing_file, b"keep\n").unwrap();
+        let stray_parent = root.join("stray_parent");
+        let trailing = format!("{}/out.json/", stray_parent.display());
+
+        let mut invalid_outputs = vec![
+            "".to_string(),
+            "   ".to_string(),
+            ".".to_string(),
+            "..".to_string(),
+            existing_dir.display().to_string(),
+            trailing,
+        ];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = root.join("out_link.json");
+            symlink(root.join("never.json"), &link).unwrap();
+            invalid_outputs.push(link.display().to_string());
+        }
+
+        let missing_input = root.join("missing.json").display().to_string();
+        for bad in &invalid_outputs {
+            let tex_args = parse(&[
+                "knit".to_string(),
+                "texture".to_string(),
+                missing_input.clone(),
+                "--texture".to_string(),
+                "seed".to_string(),
+                "--out".to_string(),
+                bad.clone(),
+            ])
+            .unwrap();
+            let err = cmd_knit(&tex_args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "texture --out {bad:?}: {err}"
+            );
+
+            let rve_args = parse(&[
+                "knit".to_string(),
+                "import-rve".to_string(),
+                missing_input.clone(),
+                "--out".to_string(),
+                bad.clone(),
+            ])
+            .unwrap();
+            let err = cmd_knit(&rve_args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "import-rve --out {bad:?}: {err}"
+            );
+        }
+        assert!(!stray_parent.exists());
+
+        // Existing regular files refuse create-only up front with RefusalCode::Io without touching them.
+        for argv in [
+            vec![
+                "knit".to_string(),
+                "texture".to_string(),
+                missing_input.clone(),
+                "--texture".to_string(),
+                "seed".to_string(),
+                "--out".to_string(),
+                existing_file.display().to_string(),
+            ],
+            vec![
+                "knit".to_string(),
+                "import-rve".to_string(),
+                missing_input,
+                "--out".to_string(),
+                existing_file.display().to_string(),
+            ],
+        ] {
+            let err = cmd_knit(&parse(&argv).unwrap()).unwrap_err();
+            assert_eq!(err.code, RefusalCode::Io, "{argv:?}: {err}");
+        }
+        assert_eq!(std::fs::read(&existing_file).unwrap(), b"keep\n");
+
+        // Valid nested --out creates missing parent directories cleanly and writes exact SHA bytes.
+        let card = RveKnitCard {
+            schema: RVE_CARD_SCHEMA.to_string(),
+            id: "rve-nested-out-test".to_string(),
+            name: Some("Nested Output RVE Test".to_string()),
+            frankensim_rve_sha256: "3".repeat(64),
+            accessed_on: Some("2026-12-05".to_string()),
+            specimen: None,
+            conditioning: None,
+            evidence: Evidence::Estimate,
+            hill_mandel_residual: 1.5e-7,
+            membrane: KnitMembraneParameters {
+                q11: 180.0,
+                q22: 95.0,
+                q12: 32.0,
+                q66: 48.0,
+                c1111: 900.0,
+                c2222: 420.0,
+                c1122: 180.0,
+                e1_jam: 0.45,
+                e2_jam: 0.75,
+                gamma_jam: 0.65,
+                kappa_jam: 1.5,
+            },
+            bending: Some(KnitBendingParameters {
+                d_plus: [1.4e-5, 1.1e-5],
+                d_minus: [0.9e-5, 0.8e-5],
+                d12: 2.0e-6,
+                d66: 5.0e-6,
+                kappa0: [12.0, -8.0, 0.0],
+                delta_kappa: 5.0,
+            }),
+            hysteresis: None,
+            rest_pore_fraction: 0.14,
+            pore_strain_slope: 0.25,
+            areal_density_kg_m2: Some(0.24),
+            thickness_m: Some(0.0018),
+            coupon_provenance: None,
+        };
+        let card_path = root.join("card.json");
+        std::fs::write(&card_path, serde_json::to_vec_pretty(&card).unwrap()).unwrap();
+        let nested_out = root.join("nested/sub/material.json");
+        let ok_args = parse(&[
+            "knit".to_string(),
+            "import-rve".to_string(),
+            card_path.display().to_string(),
+            "--out".to_string(),
+            nested_out.display().to_string(),
+        ])
+        .unwrap();
+        let (res, code, _) = cmd_knit(&ok_args).unwrap();
+        assert_eq!(code, 0);
+        let written = std::fs::read(&nested_out).unwrap();
+        assert_eq!(res["material_record_sha256"], sha256_hex(&written));
     }
 }
