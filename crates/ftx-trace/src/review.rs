@@ -1,14 +1,18 @@
-//! Native review images for spec 04 §10.9/10.13. These are pixel diagnostics, never cutting files.
+//! Native review images for spec 04 §10.9/10.13 and the round's flat preview (§11.8). These are pixel
+//! diagnostics, never cutting files.
 //! The existing export stroke font and nearest-pixel sampling deliberately replace OpenCV's
 //! TrueType/antialiasing/cubic rasterizer. Geometry and audit documents are not modified.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ftx_core::{
-    Refusal, RefusalCode, Vec2, pole, polyline,
+    Refusal, RefusalCode, Vec2, pole, polyline, py,
     text::{Anchor, ascii_text, stroke_text},
 };
-use ftx_pattern::doc::{PatternDoc, Piece};
+use ftx_pattern::{
+    Pattern, Report,
+    doc::{PatternDoc, Piece},
+};
 use serde_json::Value;
 
 use crate::{
@@ -600,6 +604,193 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
     canvas.png()
 }
 
+/// Spec 04 §9.4's seam family colours (RGB fractions), the order the 3D views use, so 2D and 3D match.
+const SEAM_RGB: [[f64; 3]; 10] = [
+    [0.95, 0.75, 0.1],
+    [0.1, 0.8, 0.9],
+    [0.95, 0.3, 0.8],
+    [0.3, 0.95, 0.3],
+    [1.0, 0.5, 0.1],
+    [0.6, 0.5, 1.0],
+    [0.0, 0.5, 0.45],
+    [0.9, 0.2, 0.2],
+    [0.5, 0.3, 0.1],
+    [0.15, 0.3, 0.9],
+];
+
+/// The round's flat preview, `preview.png` (spec 04 §11.8), for anyone who reads pixels rather than
+/// SVG: every instance at 1.6 px/mm on shelves aimed at about 16:10, outlines in ink, seams in their
+/// family colours and failing seams in red (220, 30, 30), drawn last and wider, and instance ids at
+/// the outline mean. A failing seam is a seam row with status FAIL or ERROR or a failed truing end,
+/// as in the diagnostic SVG, so red means the same in both. A header names the flat status, UNSCALED
+/// when the pattern is, and says the picture is not for cutting. Pixels only: nothing is modified.
+///
+/// # Errors
+/// A BLOCKED report (its geometry is not trustworthy), missing, degenerate or non-finite outlines,
+/// or the review pixel/point budget.
+pub fn flat_preview(pattern: &Pattern, report: &Report) -> Result<Vec<u8>, Refusal> {
+    const PX: f64 = 1.6;
+    const GAP: f64 = 25.0;
+    const INK: [u8; 3] = [48, 40, 40];
+    const FAIL: [u8; 3] = [30, 30, 220];
+    let Report::Full { seams, truing, .. } = report else {
+        return Err(bad(
+            "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
+        ));
+    };
+    let mut points = 0usize;
+    let mut count = |pts: &[Vec2]| -> Result<(), Refusal> {
+        checked(pts)?;
+        points = points.saturating_add(pts.len());
+        if points > MAX_POINTS {
+            return Err(budget());
+        }
+        Ok(())
+    };
+    let mut shapes = Vec::with_capacity(pattern.instances.len());
+    for inst in &pattern.instances {
+        let outline = inst
+            .outline(80)
+            .map_err(|e| geometry(format!("{}: {e}", inst.id)))?;
+        count(&outline)?;
+        let (lo, hi) = outline.iter().fold(
+            (
+                Vec2::new(f64::INFINITY, f64::INFINITY),
+                Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(lo, hi), p| {
+                (
+                    Vec2::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    Vec2::new(hi.x.max(p.x), hi.y.max(p.y)),
+                )
+            },
+        );
+        if outline.len() < 3 || hi.x <= lo.x || hi.y <= lo.y {
+            return Err(geometry(format!("{} has no drawable outline", inst.id)));
+        }
+        shapes.push((inst, outline, lo, hi - lo));
+    }
+    if shapes.is_empty() {
+        return Err(geometry("the pattern has no instances to preview"));
+    }
+    // Shelf rows aiming at roughly 16:10 overall; the first row is on top.
+    let total_w: f64 = shapes.iter().map(|s| s.3.x + GAP).sum();
+    let max_w = shapes.iter().map(|s| s.3.x).fold(0.0, f64::max);
+    let max_h = shapes.iter().map(|s| s.3.y).fold(0.0, f64::max);
+    let n_rows = py::round((total_w / (1.6 * max_h)).sqrt(), 0).max(1.0);
+    let row_w = (max_w + GAP).max(total_w / n_rows);
+    let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new()];
+    let mut x = 0.0;
+    for (k, s) in shapes.iter().enumerate() {
+        if !rows[rows.len() - 1].is_empty() && x + s.3.x + GAP > 1.05 * row_w {
+            rows.push(Vec::new());
+            x = 0.0;
+        }
+        rows.last_mut().expect("a row").push((k, x));
+        x += s.3.x + GAP;
+    }
+    let row_h: Vec<f64> = rows
+        .iter()
+        .map(|r| r.iter().map(|&(k, _)| shapes[k].3.y).fold(0.0, f64::max))
+        .collect();
+    let mut offsets = vec![Vec2::ZERO; shapes.len()];
+    for (r, row) in rows.iter().enumerate() {
+        let y: f64 = row_h[r + 1..].iter().map(|h| h + GAP).sum();
+        for &(k, x) in row {
+            offsets[k] = Vec2::new(x + GAP, y) - shapes[k].2;
+        }
+    }
+    let used = rows
+        .iter()
+        .flatten()
+        .map(|&(k, x)| x + shapes[k].3.x)
+        .fold(0.0, f64::max);
+    let w = ((used + 2.0 * GAP) * PX).max(520.0);
+    let h = (row_h.iter().sum::<f64>() + GAP * (rows.len() - 1) as f64 + 2.0 * GAP + 30.0) * PX;
+    if !(w.is_finite() && h.is_finite()) || w > 8192.0 || h > 8192.0 {
+        return Err(budget());
+    }
+    let mut canvas = Canvas::new(w as usize, h as usize)?;
+    let h = h as usize as f64;
+    let at = |k: usize, q: Vec2| {
+        let o = offsets[k];
+        Vec2::new((q.x + o.x) * PX, h - (q.y + o.y + GAP) * PX)
+    };
+    for (k, s) in shapes.iter().enumerate() {
+        let ring: Vec<Vec2> = s.1.iter().chain(s.1.first()).map(|&q| at(k, q)).collect();
+        canvas.path(&ring, INK, 1);
+    }
+    let mut failed = BTreeSet::new();
+    for row in seams
+        .iter()
+        .filter(|s| matches!(s.status.as_str(), "FAIL" | "ERROR"))
+    {
+        failed.extend(row.seam.as_str());
+    }
+    for row in truing.iter().filter(|s| s.status == "FAIL") {
+        failed.extend(row.seam.as_str());
+    }
+    let family = |id: &str| id.rsplit_once('_').map_or(id, |(stem, _)| stem).to_string();
+    let families: BTreeSet<String> = pattern
+        .seams()
+        .iter()
+        .filter_map(|s| s.id().map(family))
+        .collect();
+    let colours: BTreeMap<String, [u8; 3]> = families
+        .into_iter()
+        .enumerate()
+        .map(|(i, f)| {
+            let [r, g, b] = SEAM_RGB[i % SEAM_RGB.len()].map(|v| py::round(v * 255.0, 0) as u8);
+            (f, [b, g, r])
+        })
+        .collect();
+    // Two passes, so a passing seam that shares an edge cannot hide a failure.
+    for failing in [false, true] {
+        for seam in pattern.seams() {
+            let Some(id) = seam.id() else { continue };
+            if failed.contains(id) != failing {
+                continue;
+            }
+            let (colour, radius) = if failing {
+                (FAIL, 3)
+            } else {
+                (colours[&family(id)], 2)
+            };
+            for side in ["a", "b"] {
+                let Some((inst, edges)) = seam.side_ref(side).and_then(|r| pattern.side(r).ok())
+                else {
+                    continue;
+                };
+                let Some(k) = shapes.iter().position(|s| s.0.id == inst.id) else {
+                    continue;
+                };
+                for edge in edges {
+                    let pts = inst
+                        .edge_dense(&edge, 60)
+                        .map_err(|e| geometry(format!("{}/{edge}: {e}", inst.id)))?;
+                    count(&pts)?;
+                    let pts: Vec<Vec2> = pts.into_iter().map(|q| at(k, q)).collect();
+                    canvas.path(&pts, colour, radius);
+                }
+            }
+        }
+    }
+    for (k, s) in shapes.iter().enumerate() {
+        let mean = s.1.iter().fold(Vec2::ZERO, |a, p| a + *p) / s.1.len() as f64;
+        text_ok(&s.0.id)?;
+        canvas.label(&s.0.id, at(k, mean) + Vec2::new(0.0, 7.5), 15.0, INK, true);
+    }
+    let unscaled = pattern.raw()["meta"]["scale_status"] == "UNSCALED";
+    let head = format!(
+        "{}{} - red: failing seam - not for cutting",
+        report.status(),
+        if unscaled { " UNSCALED" } else { "" }
+    );
+    text_ok(&head)?;
+    canvas.label(&head, Vec2::new(8.0, 22.0), 11.0, INK, false);
+    canvas.png()
+}
+
 /// One source-text crop. The ID is data, not a trusted filename; callers must choose safe paths.
 #[derive(Debug)]
 pub struct LabelCrop {
@@ -1116,5 +1307,53 @@ mod tests {
         assert_eq!(img.w, 1600);
         assert!(img.h > 240);
         assert!(!img.data.as_chunks::<3>().0.contains(&GREY));
+    }
+
+    #[test]
+    fn flat_preview_turns_failing_seams_red_and_refuses_a_blocked_pattern() {
+        use ftx_pattern::{Measurements, alter, validate};
+        let doc: Value = serde_json::from_slice(
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/oracle/draft/programs.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let case = doc["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "zouave_bolero-920")
+            .unwrap();
+        let (raw, fit) = (&case["output"]["pattern"], &case["output"]["fit_spec"]);
+        let m = Measurements(case["input"]["measurements"].clone());
+        let pixels = |png: &[u8], colour: [u8; 3]| {
+            let img = load_png(png).unwrap();
+            img.data
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|p| **p == colour)
+                .count()
+        };
+        let pattern = Pattern::new(raw.clone());
+        let report = validate(&pattern, fit, &m);
+        let png = flat_preview(&pattern, &report).unwrap();
+        assert_eq!(png, flat_preview(&pattern, &report).unwrap());
+        assert_eq!(pixels(&png, [30, 30, 220]), 0);
+        // seams in their family colours: the first family is (242, 191, 26) as BGR
+        assert!(pixels(&png, [26, 191, 242]) > 100);
+        assert_eq!(pattern.raw(), raw);
+        let damaged = alter::move_vertex(raw, "front", "side_hem", 0.0, -20.0).unwrap();
+        let damaged = Pattern::new(damaged);
+        let report = validate(&damaged, fit, &m);
+        assert!(pixels(&flat_preview(&damaged, &report).unwrap(), [30, 30, 220]) > 100);
+        let blocked = Report::Blocked {
+            status: "BLOCKED".into(),
+            structure_errors: vec!["front: no vertex c9".into()],
+        };
+        let err = flat_preview(&pattern, &blocked).unwrap_err();
+        assert!(err.message.contains("BLOCKED"), "{}", err.message);
     }
 }

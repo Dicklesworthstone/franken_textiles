@@ -51,6 +51,17 @@ fn text(dir: &Path, file: &str) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap()
 }
 
+/// Pixels of the flat preview PNG in the failing-seam red, (220, 30, 30).
+fn red_pixels(dir: &Path, file: &str) -> usize {
+    let img = ftx_trace::raster::load_png(&std::fs::read(dir.join(file)).unwrap()).unwrap();
+    img.data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|p| **p == [30, 30, 220])
+        .count()
+}
+
 fn run(dir: &Path, options: &[&str], code: i32) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
         .current_dir(dir)
@@ -112,6 +123,9 @@ fn completed_export_round_has_portable_previews_and_downloadable_files() {
     assert!(html.contains("_LETTER.pdf"));
     assert!(html.contains("_master_mm.svg"));
     assert_eq!(r["result"]["preview"], "rounds/000/preview.svg");
+    // the same review as pixels, for readers that cannot open SVG (spec 04 §11.8 preview.png)
+    assert_eq!(r["result"]["preview_png"], "rounds/000/preview.png");
+    assert_eq!(red_pixels(&dir, "ws/rounds/000/preview.png"), 0);
     assert_eq!(r["result"], read(&dir, "ws/rounds/000/round.json"));
 }
 
@@ -133,6 +147,8 @@ fn successive_reviews_keep_old_failures_visible_after_a_corrected_round() {
     assert_eq!(text(&dir, "ws/rounds/000/preview.svg"), first);
     assert_eq!(text(&dir, "ws/rounds/000/round.json"), record);
     assert!(!text(&dir, "ws/rounds/001/preview.svg").contains("data-failing=\"true\""));
+    assert!(red_pixels(&dir, "ws/rounds/000/preview.png") > 100);
+    assert_eq!(red_pixels(&dir, "ws/rounds/001/preview.png"), 0);
     let html = text(&dir, "ws/report.html");
     assert!(html.contains("Round 0 — NOT_CONVERGED"));
     assert!(html.contains("Round 1 — CONVERGED"));
@@ -161,6 +177,21 @@ fn unready_and_blocked_rounds_publish_explanations_not_cutting_approval() {
     let svg = text(&dir, "ws/rounds/001/preview.svg");
     assert!(svg.contains("BLOCKED — UNSCALED"));
     assert!(!svg.contains("data-instance="));
+    // no pixels drawn from untrustworthy geometry, and the round says so
+    assert!(!dir.join("ws/rounds/001/preview.png").exists());
+    assert_eq!(r["result"]["preview_png"], Value::Null);
+    assert!(
+        r["result"]["auto_notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n
+                .as_str()
+                .unwrap()
+                .starts_with("preview.png not drawn: a BLOCKED pattern")),
+        "{}",
+        r["result"]["auto_notes"]
+    );
     assert!(text(&dir, "ws/report.html").contains("&lt;unsafe-id&gt;"));
 }
 

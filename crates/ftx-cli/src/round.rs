@@ -671,6 +671,18 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
         let svg = ftx_export::diagnostic_svg(&pattern, &validation, dark)?;
         write_new(&rd.join(file), svg.as_bytes())?;
     }
+    // The same review as pixels (spec 04 §11.8's preview.png) for readers that cannot open SVG. A
+    // BLOCKED pattern or a preview over budget is noted, not fatal: the SVG explains it.
+    let preview_png = match ftx_trace::review::flat_preview(&pattern, &validation) {
+        Ok(png) => {
+            write_new(&rd.join("preview.png"), &png)?;
+            Some(format!("rounds/{n:03}/preview.png"))
+        }
+        Err(refusal) => {
+            notes.push(format!("preview.png not drawn: {}", refusal.message));
+            None
+        }
+    };
     let (sim, sim_basis, viewer, budget_stop) = if wants_sim {
         simulate(
             args,
@@ -749,7 +761,8 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
         "auto_notes":notes, "status":state, "basis":basis, "readiness":ready, "exports":exports,
         "pattern_meta":raw["meta"], "fabric_override":fabric.as_ref().map(|f| f.receipt().clone()),
         "validation":val, "images":images, "rendering":rendering, "video":null, "viewer":viewer, "sim":sim, "at":at,
-        "preview":format!("rounds/{n:03}/preview.svg"), "preview_dark":format!("rounds/{n:03}/preview_dark.svg")});
+        "preview":format!("rounds/{n:03}/preview.svg"), "preview_dark":format!("rounds/{n:03}/preview_dark.svg"),
+        "preview_png":preview_png});
     if let Some(body) = validation_body {
         entry["validation_body"] = body;
     }
@@ -770,6 +783,9 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     text.push_str(&format!("\nROUND STATUS: {state} (flat: {}; sim: {sim_basis}; exports: {export_basis}; measurements: {})\nround dir: {}",
         validation.status(), ready["status"].as_str().unwrap_or("NOT_CHECKED"), rd.display()));
     text.push_str(&format!("\nreport: {}", ws.join("report.html").display()));
+    if let Some(png) = &preview_png {
+        text.push_str(&format!("\npreview: {}", ws.join(png).display()));
+    }
     if render_size.is_some() {
         text.push_str(&format!(
             "\nSTILLS: {}",
