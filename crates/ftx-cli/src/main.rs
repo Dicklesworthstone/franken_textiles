@@ -1060,7 +1060,9 @@ fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if !args.options.contains_key("fit") {
         let beside = std::path::Path::new(pattern_path).with_file_name("fit_spec.json");
         let mut refusal = bad_input("--fit is required: without a fit spec no ease is checked");
-        refusal = if beside.is_file() {
+        refusal = if beside != std::path::Path::new(pattern_path)
+            && round::regular(&beside, false).ok() == Some(true)
+        {
             refusal.repair(format!(
                 "the fit spec ftx draft wrote beside the pattern: --fit {}",
                 beside.display()
@@ -4505,6 +4507,94 @@ mod tests {
             assert_eq!(
                 import::cmd_import(&import_fifo).unwrap_err().code,
                 RefusalCode::InvalidDocument
+            );
+        }
+    }
+
+    #[test]
+    fn cmd_validate_missing_fit_suggests_only_regular_sibling_fit_spec() {
+        let dir = std::env::temp_dir().join(format!(
+            "ftx-cli-validate-fit-hint-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pattern = dir.join("pattern.json");
+        let measurements = dir.join("measurements.json");
+        let sibling_fit = dir.join("fit_spec.json");
+        std::fs::write(
+            &pattern,
+            r#"{"schema":"fabric-pattern/1","units":"mm","pieces":[],"seams":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(&measurements, r#"{"schema":"fabric-measurements/1"}"#).unwrap();
+
+        let args = parse(
+            &[
+                "validate",
+                pattern.to_str().unwrap(),
+                "--measurements",
+                measurements.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+
+        // Without fit_spec.json beside pattern.json, fall back to the generic guidance.
+        let absent = cmd_validate(&args).unwrap_err();
+        assert_eq!(absent.code, RefusalCode::InvalidDocument);
+        assert!(absent.message.contains("--fit is required"));
+        assert!(
+            absent.repairs[0].contains("ftx draft writes fit_spec.json"),
+            "unexpected repair: {:?}",
+            absent.repairs
+        );
+
+        // A regular fit_spec.json beside pattern.json is suggested directly.
+        std::fs::write(&sibling_fit, r#"{"schema":"fabric-fit/1"}"#).unwrap();
+        let regular = cmd_validate(&args).unwrap_err();
+        assert!(
+            regular.repairs[0].contains(&format!("--fit {}", sibling_fit.display())),
+            "expected sibling fit suggestion, got {:?}",
+            regular.repairs
+        );
+
+        // A symlinked fit_spec.json beside pattern.json must never be suggested as ftx draft's file.
+        #[cfg(unix)]
+        {
+            let linked_dir = dir.join("linked");
+            std::fs::create_dir_all(&linked_dir).unwrap();
+            let linked_pattern = linked_dir.join("pattern.json");
+            std::fs::write(
+                &linked_pattern,
+                r#"{"schema":"fabric-pattern/1","units":"mm","pieces":[],"seams":[]}"#,
+            )
+            .unwrap();
+            let symlink_fit = linked_dir.join("fit_spec.json");
+            std::os::unix::fs::symlink(&sibling_fit, &symlink_fit).unwrap();
+            let linked_args = parse(
+                &[
+                    "validate",
+                    linked_pattern.to_str().unwrap(),
+                    "--measurements",
+                    measurements.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let refused = cmd_validate(&linked_args).unwrap_err();
+            assert!(
+                refused.repairs[0].contains("ftx draft writes fit_spec.json"),
+                "symlinked fit_spec.json must not be suggested: {:?}",
+                refused.repairs
+            );
+            assert!(
+                !refused.repairs[0].contains(&symlink_fit.display().to_string()),
+                "symlinked path leaked into repair: {:?}",
+                refused.repairs
             );
         }
     }

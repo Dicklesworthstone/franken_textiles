@@ -23,20 +23,48 @@ fn built(doc: &Value) -> Result<Pattern, Refusal> {
     }
 }
 
-/// `message` (the reference's) with the ids there are as a repair, and an instance id (`sleeve.R`) pointed at
-/// its piece: alterations change the piece as drafted.
-fn unknown(message: String, what: &str, wanted: &str, have: &[&str]) -> Refusal {
+#[derive(Clone, Copy)]
+enum UnknownKind {
+    Piece,
+    Edge,
+    Vertex,
+}
+
+fn id_list(what: &str, have: &[&str]) -> String {
+    if have.is_empty() {
+        format!("{what}: none")
+    } else {
+        format!("{what}: {}", have.join(", "))
+    }
+}
+
+/// `message` (the reference's) with the ids there are as a repair, and a `.R`/`.L` instance or
+/// unfolded-half id pointed at the drafted name: alterations change the piece as drafted.
+fn unknown(message: String, kind: UnknownKind, what: &str, wanted: &str, have: &[&str]) -> Refusal {
     let mut refusal = invalid(message);
-    if let Some(stem) = [".R", ".L"]
+    let suffixes: &[&str] = match kind {
+        UnknownKind::Piece | UnknownKind::Edge => &[".R", ".L"],
+        UnknownKind::Vertex => &[".L"],
+    };
+    if let Some(stem) = suffixes
         .iter()
         .find_map(|s| wanted.strip_suffix(s))
         .filter(|stem| have.contains(stem))
     {
-        refusal = refusal.repair(format!(
-            "{wanted} is an instance of {stem}; alterations change the piece as drafted: give {stem}"
-        ));
+        let hint = match kind {
+            UnknownKind::Piece => format!(
+                "{wanted} is an instance of {stem}; alterations change the piece as drafted: give {stem}"
+            ),
+            UnknownKind::Edge => format!(
+                "{wanted} is an unfolded half of edge {stem}; alterations change the drafted edge: give {stem}"
+            ),
+            UnknownKind::Vertex => format!(
+                "{wanted} is the reflected half of vertex {stem}; alterations change the drafted vertex: give {stem}"
+            ),
+        };
+        refusal = refusal.repair(hint);
     }
-    refusal.repair(format!("{what}: {}", have.join(", ")))
+    refusal.repair(id_list(what, have))
 }
 
 fn piece_mut<'a>(doc: &'a mut Value, pid: &str) -> Result<&'a mut Value, Refusal> {
@@ -48,7 +76,13 @@ fn piece_mut<'a>(doc: &'a mut Value, pid: &str) -> Result<&'a mut Value, Refusal
         Some(i) => Ok(&mut pieces[i]),
         None => {
             let have: Vec<&str> = pieces.iter().filter_map(|p| p["id"].as_str()).collect();
-            Err(unknown(format!("no piece '{pid}'"), "pieces", pid, &have))
+            Err(unknown(
+                format!("no piece '{pid}'"),
+                UnknownKind::Piece,
+                "pieces",
+                pid,
+                &have,
+            ))
         }
     }
 }
@@ -56,7 +90,7 @@ fn piece_mut<'a>(doc: &'a mut Value, pid: &str) -> Result<&'a mut Value, Refusal
 /// A repair listing the pattern's seam ids.
 fn seam_list(pattern: &Pattern) -> String {
     let ids: Vec<&str> = pattern.seams().iter().filter_map(|s| s.id()).collect();
-    format!("seams: {}", ids.join(", "))
+    id_list("seams", &ids)
 }
 
 /// The ids of a piece's edges, in loop order.
@@ -102,6 +136,7 @@ fn vertex_mut<'a>(piece: &'a mut Value, vid: &str) -> Result<&'a mut Value, Refu
         let have: Vec<&str> = have.iter().map(String::as_str).collect();
         unknown(
             format!("no vertex '{vid}'"),
+            UnknownKind::Vertex,
             &format!("{pid}'s vertices"),
             vid,
             &have,
@@ -293,6 +328,7 @@ pub fn move_control(
         .ok_or_else(|| {
             unknown(
                 format!("{pid}: no edge '{eid}'"),
+                UnknownKind::Edge,
                 &format!("{pid}'s edges"),
                 eid,
                 &edge_ids(piece),
@@ -390,12 +426,17 @@ pub fn transfer_curve(
     let pattern = built(source)?;
     let instance = pattern.instance(iid).ok_or_else(|| {
         let have: Vec<&str> = pattern.instances.iter().map(|i| i.id.as_str()).collect();
-        invalid(format!("no instance '{iid}'"))
-            .repair(format!("instances of the source: {}", have.join(", ")))
+        invalid(format!("no instance '{iid}'")).repair(id_list("instances of the source", &have))
     })?;
-    let points = instance
-        .edge_dense(src_edge, TRANSFER_DENSE)
-        .map_err(|e| invalid(e.to_string()))?;
+    let points = instance.edge_dense(src_edge, TRANSFER_DENSE).map_err(|e| {
+        let refusal = invalid(e.to_string());
+        if instance.edge(src_edge).is_err() {
+            let have: Vec<&str> = instance.edges.iter().map(|e| e.id.as_str()).collect();
+            refusal.repair(id_list(&format!("{iid}'s edges"), &have))
+        } else {
+            refusal
+        }
+    })?;
     let p0 = points[0];
     let p1 = points[points.len() - 1];
     Refusal::finite("source chord squared length", (p1 - p0).norm2())?;
@@ -426,6 +467,7 @@ pub fn transfer_curve(
             let have: Vec<&str> = have.iter().map(String::as_str).collect();
             unknown(
                 format!("{pid}: no edge '{dst_edge}'"),
+                UnknownKind::Edge,
                 &format!("{pid}'s edges"),
                 dst_edge,
                 &have,
@@ -948,6 +990,24 @@ mod tests {
             )
         );
         assert_eq!(
+            refused(move_control(&doc, "panel", "right.R", 0, 1.0, 0.0)).1,
+            [
+                "right.R is an unfolded half of edge right; alterations change the drafted edge: give right",
+                "panel's edges: bottom, right, top, left"
+            ]
+        );
+        assert_eq!(
+            refused(move_vertex(&doc, "panel", "a.L", 1.0, 0.0)).1,
+            [
+                "a.L is the reflected half of vertex a; alterations change the drafted vertex: give a",
+                "panel's vertices: a, b, c, d"
+            ]
+        );
+        assert_eq!(
+            refused(move_vertex(&doc, "panel", "a.R", 1.0, 0.0)).1,
+            ["panel's vertices: a, b, c, d"]
+        );
+        assert_eq!(
             refused(move_control(&doc, "panel", "top", 0, 1.0, 0.0)),
             (
                 "move-control needs a quadratic or cubic Bézier edge; panel/top is a straight line"
@@ -966,6 +1026,28 @@ mod tests {
         assert_eq!(
             refused(cap_ease(&doc, "panel", &["nope".to_string()], 1.1)).1,
             ["seams: side"]
+        );
+        let seam_free = document(vec![rectangle("band", 20.0)]);
+        assert_eq!(
+            refused(true_seam(&seam_free, "sides", "end")),
+            ("no seam 'sides'".into(), vec!["seams: none".into()])
+        );
+        let (src_edge_msg, src_edge_repairs) =
+            refused(transfer_curve(&doc, &doc, "panel.R/nope", "band/right"));
+        assert!(
+            src_edge_msg.contains("panel.R: no edge 'nope'"),
+            "{src_edge_msg}"
+        );
+        assert_eq!(
+            src_edge_repairs,
+            ["panel.R's edges: bottom, right, top, left"]
+        );
+        assert_eq!(
+            refused(transfer_curve(&doc, &doc, "panel.R/right", "band/right.R")).1,
+            [
+                "right.R is an unfolded half of edge right; alterations change the drafted edge: give right",
+                "band's edges: bottom, right, top, left"
+            ]
         );
     }
 
