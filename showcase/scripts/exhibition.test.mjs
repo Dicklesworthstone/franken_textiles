@@ -702,7 +702,8 @@ test("a failed 3D package plays the selected cut's chapters and can retry the li
     assert.match(await eased.locator(".construction-still").getAttribute("src"),/construction-eased-join\.jpg/);
     await eased.getByRole("button",{name:"Play construction film"}).click();
     await page.waitForFunction(()=>document.querySelector(".sd-sewn-board video")?.currentTime>0.1);
-    assert.match(await eased.locator("video").getAttribute("src"),/construction-eased\.mp4/);
+    // In a box this size the 1080p copy plays; a box wider than 1920 device pixels gets the 4K film.
+    assert.match(await eased.locator("video").getAttribute("src"),/construction-eased(-1080)?\.mp4/);
     assert.equal(await dress.getByRole("button",{name:"Waist profile"}).count(),0);
     await page.unroute("**/sundress/light-shirting.json*");
     await dress.getByRole("button",{name:"Retry 3D"}).click();

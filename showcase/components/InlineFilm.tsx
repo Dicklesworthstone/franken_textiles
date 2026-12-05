@@ -24,10 +24,14 @@ function playsUhd() {
     } catch { return true; } // No answer: try the 4K film. watchFilm steps down if it fails or stutters.
   })();
 }
-/** The film to play here: the 4K one where the device decodes it smoothly, otherwise the 1080p copy. */
-export async function filmSource(id: string) {
+/** The film to play in `box`: the 1080p copy wherever the box shows no more device pixels than it holds
+ *  (a 4K preview in a 400 px card decoded four times the pixels for nothing and made scrolling stutter);
+ *  otherwise the 4K one where the device decodes it smoothly. */
+export async function filmSource(id: string, box?: Element | null) {
   const smaller = id+"-1080";
-  return filmFile(revisions[`${smaller}.mp4`] && !await playsUhd() ? smaller : id);
+  if (!revisions[`${smaller}.mp4`]) return filmFile(id);
+  const shown = box ? box.getBoundingClientRect().width * (window.devicePixelRatio || 1) : Infinity;
+  return filmFile(shown <= 1920 || !await playsUhd() ? smaller : id);
 }
 /** Step a playing 4K film down to its 1080p copy if it cannot be decoded, or if it keeps dropping a third of its frames. */
 export function watchFilm(el: HTMLVideoElement, id: string, resume = () => { void el.play().catch(()=>{}); }) {
@@ -139,7 +143,8 @@ export default function InlineFilm({ id, title, controls = false, requested = fa
     let path: string | undefined, live = true;
     let pendingPlay: Promise<void> | undefined;
     let playingSource: string | null = null;
-    void filmSource(id).then(source => { if (!live) return; path=source; arm(); sync(); });
+    // A player someone opened (controls) keeps the 4K film, for full screen; a preview takes the copy its box needs.
+    void filmSource(id, controls ? null : el).then(source => { if (!live) return; path=source; arm(); sync(); });
     const unwatch = watchFilm(el, id, sync);
     function pause() {
       if (el.paused) return;

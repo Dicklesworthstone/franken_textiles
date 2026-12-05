@@ -45,7 +45,7 @@ export function ConstructionMotion({garment, hero=false}:{garment:Garment;hero?:
     const save=(navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData;
     let visible=false, live=true;
     source.current=undefined;
-    void filmSource(base).then(path=>{if(live){source.current=path;sync();}});
+    void filmSource(base,el).then(path=>{if(live){source.current=path;sync();}});
     const unwatch=watchFilm(el,base);
     function sync(){
       if(!visible||document.hidden||!(manual.current??(!reduced.matches&&!save))){el.pause();return;}
