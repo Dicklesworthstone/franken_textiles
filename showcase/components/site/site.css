@@ -17,8 +17,9 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 /* ---------- header ---------- */
 .ft-head{position:sticky;top:0;z-index:40;background:var(--paper);color:var(--ink);border-bottom:1px solid var(--rule-paper);
   transition:background-color .25s,box-shadow .25s}
-.ft-head[data-stuck]{background:color-mix(in srgb,var(--paper) 88%,transparent);
-  -webkit-backdrop-filter:saturate(1.5) blur(14px);backdrop-filter:saturate(1.5) blur(14px);box-shadow:0 12px 30px -22px #16232b66}
+.ft-head[data-stuck]{box-shadow:0 12px 30px -22px #16232b66}
+/* No backdrop blur: at 88 % paper it showed almost nothing through, and re-blurring the films and 3D views
+   passing under it on every scrolled frame cost smoothness (and flickers in Safari). */
 .ft-bar{display:flex;align-items:center;gap:24px;height:var(--head-h)}
 .ft-head .wordmark{margin-right:auto}
 .ft-nav{display:flex;align-items:center;gap:clamp(14px,1.8vw,28px);font-size:14.5px}
@@ -504,8 +505,10 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 @media(min-width:1280px) and (hover:hover){
   /* It keeps to the window's edge on every width: the opening and the drape room run full bleed, so a rail
      set against the centred column would land on their copy on a very wide screen. */
-  .ft-rail{display:block;position:fixed;z-index:30;top:50%;left:clamp(16px,1.1vw,28px);translate:0 -50%;color:#d5cfc2;mix-blend-mode:difference}
-  .ft-rail ol{list-style:none;margin:0;padding:4px 0;border-left:1.5px solid currentColor}
+  /* A paper tab, readable over dark bands and light ones alike. It used mix-blend-mode:difference, which
+     flipped it between light and dark every time a band scrolled under it: a flash at each band's edge. */
+  .ft-rail{display:block;position:fixed;z-index:30;top:50%;left:clamp(16px,1.1vw,28px);translate:0 -50%;color:var(--ink)}
+  .ft-rail ol{list-style:none;margin:0;padding:4px 6px 4px 0;border:1px solid #cfc8b8;border-left:1.5px solid currentColor;border-radius:0 6px 6px 0;background:#fffdf7}
   .ft-rail a{display:flex;align-items:center;gap:10px;height:24px;color:inherit}
   /* Each mark sits in a box of one width, so the labels beside them line up. */
   .ft-rail i{flex:none;width:24px;height:3px;background:linear-gradient(currentColor,currentColor) 0 50%/8px 1.5px no-repeat;transition:background-size .3s var(--ease-out)}
@@ -513,10 +516,11 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
   .ft-rail a[aria-current] i{background-size:24px 3px}
   .ft-rail a>span{display:none;gap:9px;font:500 11px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;white-space:nowrap}
   .ft-rail a>span b{font-weight:500;color:#8a8475}
-  .ft-rail-now{margin:10px 0 0 -5px;writing-mode:vertical-rl;font:500 11px/1 var(--mono);letter-spacing:.14em}
+  .ft-rail-now{margin:10px 0 0 -5px;padding:6px 3px;writing-mode:vertical-rl;font:500 11px/1 var(--mono);letter-spacing:.14em;
+    background:#fffdf7;border:1px solid #cfc8b8;border-radius:4px}
   .ft-rail-now b{font-weight:500}
   /* Under the pointer or the keyboard it opens into a small table of contents. */
-  .ft-rail:hover,.ft-rail:focus-within{mix-blend-mode:normal;color:var(--ink)}
+  .ft-rail:hover,.ft-rail:focus-within{color:var(--ink)}
   .ft-rail:hover ol,.ft-rail:focus-within ol{padding:10px 18px 10px 0;border:1px solid #cfc8b8;border-left:1.5px solid var(--ink);border-radius:0 6px 6px 0;background:#fffdf7;box-shadow:var(--lift)}
   .ft-rail:hover a>span,.ft-rail:focus-within a>span{display:flex}
   .ft-rail:hover a:hover,.ft-rail:hover a[aria-current],.ft-rail:focus-within a[aria-current]{color:var(--rust)}
