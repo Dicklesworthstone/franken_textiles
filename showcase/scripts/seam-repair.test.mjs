@@ -110,11 +110,14 @@ test("seam repair studio matches native CLI for original, broken, and repaired s
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
-    // The two visual-fitting cases are told on the how-it-works page, each under its own anchor.
+    // The two visual-fitting cases and the flat check are told on the how-it-works page, each under its own anchor.
     await page.setViewportSize({ width: 1120, height: 820 });
     await page.goto(new URL("/how-it-works/", site).href, { waitUntil: "domcontentloaded" });
-    for (const anchor of ["visual-fitting", "full-hand-bolero", "raised-arm-start"])
+    for (const anchor of ["visual-fitting", "full-hand-bolero", "raised-arm-start", "flat-check"])
       assert.equal(await page.locator(`#${anchor}`).count(), 1, anchor);
+    // its two pictures are the real previews, linked at full size
+    for (const name of ["flat-check-labels", "flat-check-repaired"])
+      assert.equal(await page.locator(`#flat-check a[href="/fittings/${name}.png"] img[src="/fittings/${name}.webp"]`).count(), 1, name);
     assert.deepEqual(errors, []);
   } finally {
     await page.close();

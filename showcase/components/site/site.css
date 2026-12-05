@@ -98,6 +98,8 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-section-top{display:flex;align-items:flex-end;justify-content:space-between;gap:20px 40px;margin-bottom:clamp(26px,3.4vw,48px)}
 .ft-section-top>p{margin:0 0 6px;max-width:40ch;font-size:15px;line-height:1.6;color:var(--ink-soft)}
 .ft-section-top>p a,.ft-text-link{font-weight:600;color:var(--ink);white-space:nowrap;text-decoration:underline;text-decoration-color:#b9b2a1;text-underline-offset:4px}
+/* a sentence-long link wraps instead of pushing the page sideways on a phone (it scrolled 787 px wide at 390) */
+.ft-text-link{white-space:normal}
 .ft-section-top>p a:hover,.ft-text-link:hover{color:var(--rust);text-decoration-color:currentColor}
 .ft-section-top .arrow,.ft-text-link .arrow,.ft-step-link .arrow{margin-left:6px;width:.9em}
 .section-title>span{color:#b66544}
@@ -205,6 +207,12 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-fitting-wide figcaption{font-size:13.5px;line-height:1.5;color:#4c585c}
 .ft-fitting-wide figcaption strong{display:block;font:500 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink);margin-bottom:3px}
 @media(max-width:640px){.ft-fitting-wide{grid-template-columns:1fr}}
+.ft-fitting-stack{display:grid;gap:18px;margin:0 0 18px}
+.ft-fitting-stack figure{margin:0;display:flex;flex-direction:column;gap:8px}
+.ft-fitting-stack a{display:block;border:1px solid #e3ddcf;border-radius:6px;overflow:hidden;background:#fff}
+.ft-fitting-stack img{display:block;width:100%;height:auto}
+.ft-fitting-stack figcaption{font-size:13.5px;line-height:1.5;color:#4c585c}
+.ft-fitting-stack figcaption strong{display:block;font:500 11px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--ink);margin-bottom:3px}
 .ft-knuckle-card{display:flex;align-items:center;gap:18px;margin:20px 0;padding:14px 16px;background:var(--paper-2);border:1px solid var(--rule-paper);border-left:3px solid #2b5a4d;border-radius:3px}
 .ft-knuckle-card img{width:min(32vw,132px);height:auto;flex-shrink:0;border-radius:2px;border:1px solid #c8c0af}
 .ft-knuckle-card figcaption{font-size:14.5px;line-height:1.58;color:#394644}

@@ -34,6 +34,24 @@ ftx inspect-pixel work/rounds/000 --view front --pixel 597,415 --json
 ftx round work --pattern shorter/pattern.json --stills --self-contact-mm 2 --hands knuckle
 ftx viewer work/rounds/001/sim --check-contact --json`;
 
+// Run with the bolero from /get-started/ (ftx at 79b04160); the printed lines are copied from that run.
+const flatCmd = `# make the front's side seam 20 mm too long, on purpose
+ftx alter move bolero/pattern.json --piece front --vertex side_hem --dy -20 --out long.json
+
+# a round checks it flat and draws it; failing seams are red
+ftx round work --pattern long.json --measurements m.json --fit bolero/fit_spec.json
+>   - front.R/side is 20.0 mm too long for the declared ratio 1.000
+> ROUND STATUS: NOT_CONVERGED (flat: NOT_CONVERGED; ...)
+> preview: work/rounds/000/preview.png
+
+# name every corner and edge that the alteration commands take
+ftx preview long.json --labels --validation work/rounds/000/validation.json --out names.png
+
+# move the named corner back up and check again
+ftx alter move long.json --piece front --vertex side_hem --dy 20 --out fixed.json
+ftx round work --pattern fixed.json --measurements m.json --fit bolero/fit_spec.json
+> ROUND STATUS: CONVERGED (flat: CONVERGED; ...)`;
+
 const crates = [
   ["ftx-core", "Units, deterministic maths, curves, polygons, schemas and structured refusals."],
   ["ftx-pattern", "The pattern model, validation, alteration, drafting and the sourced material catalogue."],
@@ -139,6 +157,37 @@ export default function HowItWorks() {
         <div className="ft-hero-actions"><a className="ft-text-link" href="/patterns/bolero.pdf" download>Print this bolero at actual size</a>
           <a className="ft-text-link" href="/exhibits/poses/bolero-start.json" download>Download the revised placements</a>
           <a className="ft-text-link" href="/sections/studies/?chest=54&arm=90&surface=cloth#drape-room">Turn the raised-arm bolero</a></div>
+      </div>
+    </div></section>
+
+    <section id="flat-check" className="ft-block"><div className="wrap ft-block-grid">
+      <div className="ft-block-head"><p className="kicker">A flat check you can see</p><h2>When a seam is too long.</h2>
+        <p>The bolero from Get started, with the front&rsquo;s side seam made 20 mm too long on purpose.</p></div>
+      <div className="ft-prose">
+        <div className="ft-fitting-stack">
+          <figure>
+            <a href="/fittings/flat-check-labels.png"><img src="/fittings/flat-check-labels.webp" width="857" height="460" loading="lazy"
+              alt="The bolero back and right front drawn flat. Both side seams are red. Every corner carries its name in dark red, such as side_hem at the foot of each side seam, and every edge its name in blue."/></a>
+            <figcaption><strong>First round · not converged</strong>The side seams that failed are red. With labels, every
+              corner and edge carries the name the alteration commands take, drawn in capitals: the front&rsquo;s side seam
+              ends at <code>side_hem</code>.</figcaption>
+          </figure>
+          <figure>
+            <a href="/fittings/flat-check-repaired.png"><img src="/fittings/flat-check-repaired.webp" width="857" height="460" loading="lazy"
+              alt="The same two pieces after the repair. Both side seams are now green, the shoulders pink and the armholes yellow and blue, and nothing is red."/></a>
+            <figcaption><strong>Second round · converged</strong><code>side_hem</code> moved 20 mm back up. Edges that are sewn
+              together share a colour, and nothing is red.</figcaption>
+          </figure>
+        </div>
+        <p>Every round checks the flat pattern before anything is sewn. It walks each seam, compares the two sides and draws
+          the pattern as <code>preview.png</code>, with each seam that failed in red. Here the front&rsquo;s side seam
+          measured 123.5 mm against the back&rsquo;s 103.5 mm. <code>ftx preview --labels</code> draws the same picture with
+          the name of every corner and edge, so the change can be made without opening the pattern file: move
+          <code>side_hem</code> on the front up 20 mm. The next round passed.</p>
+        <CodeBlock title="Check flat, look, alter, check again" code={flatCmd}/>
+        <div className="ft-hero-actions"><a className="ft-text-link" href="/altering/">Try alterations in your browser
+          <span aria-hidden="true" className="arrow"/></a>
+          <a className="ft-text-link" href="/get-started/#command-line">Make this bolero first <span aria-hidden="true" className="arrow"/></a></div>
       </div>
     </div></section>
 

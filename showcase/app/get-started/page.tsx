@@ -28,6 +28,9 @@ ftx draft zouave_bolero --measurements m.json --out bolero
 const check = `
 ftx validate bolero/pattern.json --measurements m.json --fit bolero/fit_spec.json
 > STATUS: CONVERGED
+
+# draw it, with the name of every corner and edge
+ftx preview bolero/pattern.json --labels --out bolero/names.png
 `;
 const exportAll = `
 ftx export all bolero/pattern.json --out bolero/files
@@ -48,20 +51,27 @@ ftx materials thermal-transient \\
 const commands = [
   ["ftx draft", "Draft a bolero, trousers or a fez to measurements or a fitted Anny body."],
   ["ftx validate", "Walk every seam and check every fit point on the flat pattern."],
+  ["ftx preview", "Draw a pattern as a picture, failing seams in red; --labels names every corner and edge that ftx alter takes. Every round also writes one."],
   ["ftx alter", "Slash and spread, move a vertex, true a seam, ease a sleeve cap, or transfer a curve."],
   ["ftx import garmentcode", "Convert evaluated GarmentCode panels (with explicit circular-arc tolerances) to native pattern.json."],
-  ["ftx trace", "Trace a PNG, JPEG or WebP pattern sheet in pure Rust; pair with ftx annotate, scale-fit and audit."],
+  ["ftx trace", "Trace a PNG, JPEG or WebP pattern sheet in pure Rust, or trace again from a mask you painted over; pair with ftx annotate, scale-fit and audit."],
   ["ftx body", "Fit the Anny 0.6.1 body model to tape measurements or multi-frame reports (supports --skinning lbs|dqs)."],
   ["ftx place", "Preview wrapped and pre-sewn starting placements as stills in seconds, without running the solver."],
   ["ftx drape", "Sew a pattern or multi-garment outfit with IPC contact, friction, --time-subdivision and --hands knuckle."],
   ["ftx render", "Draw a finished drape's six stills. --shading legible adds a second set for reading folds and hems: a drawing aid that describes no fabric."],
   ["ftx inspect-pixel", "Map any rendered PNG pixel deterministically back to its physical panel and nearest flat pattern edge."],
   ["ftx viewer", "Build an offline 3D fold-up HTML page or audit every recorded frame with --check-contact."],
+  ["ftx outfit", "Put several finished drapes on one body and draw four stills and a report."],
+  ["ftx sim-points", "Say how far each fit point rose between the flat draft and the finished drape."],
   ["ftx qualify", "Run three chest qualification bands (−20 / 0 / +20 mm) around a fitted torso collider."],
   ["ftx export", "Write tiled PDFs, copy-shop & projector PDFs, SVG, DXF, HPGL, cutter, GarmentCode and DST + 51 check rules."],
+  ["ftx check", "Run the acceptance checks again on a folder of exported files."],
   ["ftx round", "Run the measurement gate, flat checks, drape/stills and exports in one immutable numbered directory."],
+  ["ftx report", "Rebuild a workspace's report page from its saved rounds."],
   ["ftx measure", "Manage measurements, generate ChArUco sheets, calibrate lenses, scale photos and fit bodies from frames."],
   ["ftx materials / ftx-materials", "Inspect 449 sourced fabrics, apply wash shrinkage, run thermal/strip/cylinder physics and plan production."],
+  ["ftx knit", "Draft knitted panels, tubes, pullovers or drawn outlines to a gauge, check them on a machine model, and write Knitout, Kniterate, AYAB or hand-knitting charts."],
+  ["ftx dye", "Plan length-wise yarn dyeing for a knit and write the dye program, for dip baths or piezo heads."],
 ] as const;
 
 export default function GetStarted() {
@@ -91,7 +101,7 @@ export default function GetStarted() {
         <div><p className="ft-step-label"><b>01</b><span>Get the source and build the tool.</span></p><CodeBlock title="Build" code={build}/></div>
         <div><p className="ft-step-label"><b>02</b><span>Draft a bolero from synthetic reference measurements.</span></p>
           <CodeBlock title="Draft" code={draft}/></div>
-        <div><p className="ft-step-label"><b>03</b><span>Check it flat. Every seam is walked and each fit point is compared with the body.</span></p>
+        <div><p className="ft-step-label"><b>03</b><span>Check it flat. Every seam is walked and each fit point is compared with the body. Then look at it: failing seams are drawn red, and the names are the ones the alteration commands take.</span></p>
           <CodeBlock title="Check" code={check}/></div>
         <div><p className="ft-step-label"><b>04</b><span>Write every file: tiled PDFs, copy-shop and projector sheets, SVG, DXF, HPGL, cutter and embroidery files.</span></p>
           <CodeBlock title="Export" code={exportAll}/></div>
@@ -134,7 +144,7 @@ export default function GetStarted() {
 
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">Reference</p><h2>The commands.</h2>
-        <p>Each prints plain text, or a stable JSON envelope with <code>--json</code>. Run <code>ftx --help</code> or <code>ftx-materials --help</code> for every option.</p></div>
+        <p>Each prints plain text, or a stable JSON envelope with <code>--json</code>. Run <code>ftx --help</code> or <code>ftx-materials --help</code> for every option, and <code>ftx help draft</code> for one command&rsquo;s. A misspelt option is refused with the nearest spelling.</p></div>
       <dl className="ft-rows">{commands.map(([name, text]) => <div key={name}><dt><code>{name}</code></dt><dd>{text}</dd></div>)}</dl>
     </div></section>
 

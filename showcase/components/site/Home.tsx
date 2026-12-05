@@ -42,7 +42,7 @@ const garments = [
 ] as const;
 
 const loop = [
-  ["Look", "Every simulated try is drawn as six pictures from fixed viewpoints, with a second set made for reading folds and hems."],
+  ["Look", "Every try is drawn: the flat pattern with each failing seam in red and, on request, every corner and edge named; the simulated garment as six pictures from fixed viewpoints."],
   ["Point", "Pick any pixel on a picture. The tool answers with the pattern piece and the edge that pixel belongs to."],
   ["Change", "Shorten, widen or redraft that edge, sew it again, and compare the two tries from the same camera."],
 ] as const;
@@ -136,7 +136,8 @@ export default function Home() {
         <h2 id="agent-title">Look at the drape. Change the flat pattern.</h2>
         <p>FrankenTextiles is built to be driven by an assistant that can see. It draws each try, says which pattern edge any spot in the picture came from, and keeps every round so two cuts can be compared.</p>
         <ol className="hm-loop-steps">{loop.map(([name, text]) => <li key={name}><strong>{name}</strong><span>{text}</span></li>)}</ol>
-        <a className="hm-link" href="/how-it-works/#visual-fitting">Read how a sleeve was shortened this way <Arrow/></a>
+        <div className="hm-loop-links"><a className="hm-link" href="/how-it-works/#visual-fitting">Read how a sleeve was shortened this way <Arrow/></a>
+          <a className="hm-link" href="/how-it-works/#flat-check">See a seam fail, named and fixed on the flat <Arrow/></a></div>
       </div>
       <div className="hm-loop-figure" role="group" aria-label="One sleeve, two tries, seen from the same camera">
         <figure>
