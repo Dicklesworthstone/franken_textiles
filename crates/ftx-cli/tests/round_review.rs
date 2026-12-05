@@ -302,17 +302,64 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(red_pixels(&dir, "env.png") > 100);
+    // Non-report JSON documents (including ones carrying a top-level string `status`, such as
+    // round.json, readiness.json, or a saved `ftx validate --json` refusal) must be refused
+    // without writing a misleading zero-red-seam preview.
+    let refused_validate = ftx(&[
+        "validate",
+        "pattern.json",
+        "--measurements",
+        "measurements.json",
+        "--json",
+    ]);
+    assert_ne!(refused_validate.status.code(), Some(0));
+    std::fs::write(dir.join("validate_refusal.json"), &refused_validate.stdout).unwrap();
+    for (wrong_input, out_name) in [
+        ("fit.json", "wrong_fit.png"),
+        ("ws/rounds/000/round.json", "wrong_round.png"),
+        ("ws/rounds/000/readiness.json", "wrong_readiness.png"),
+        ("validate_refusal.json", "wrong_refusal.png"),
+    ] {
+        let out = ftx(&[
+            "preview",
+            "pattern.json",
+            "--validation",
+            wrong_input,
+            "--out",
+            out_name,
+        ]);
+        assert_ne!(out.status.code(), Some(0), "{wrong_input} must be refused");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("not a validation report"),
+            "{wrong_input}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !dir.join(out_name).exists(),
+            "{wrong_input} must not write {out_name}"
+        );
+    }
+    // A full validation report blocked solely on missing measurements (valid structure) still
+    // marks failing seams red.
+    let mut missing_meas_val = read(&dir, "ws/rounds/000/validation.json");
+    missing_meas_val["status"] = json!("BLOCKED");
+    missing_meas_val["missing_measurements"] = json!(["chest"]);
+    save(&dir, "missing_meas_validation.json", &missing_meas_val);
     let out = ftx(&[
         "preview",
         "pattern.json",
         "--validation",
-        "fit.json",
+        "missing_meas_validation.json",
         "--out",
-        "wrong.png",
+        "missing_meas.png",
     ]);
-    assert_ne!(out.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not a validation report"));
-    assert!(!dir.join("wrong.png").exists());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(red_pixels(&dir, "missing_meas.png") > 100);
     // without a validation nothing is red
     assert_eq!(
         ftx(&["preview", "pattern.json", "--out", "plain.png"])

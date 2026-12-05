@@ -1513,19 +1513,38 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
     }
     let out = PathBuf::from(super::required(args, "out")?);
     let path = &args.positional[1];
-    let (raw, _) = read_json(path)?;
+    let (raw, _) = super::fold::pattern_document(Path::new(path))?;
     let validation = match args.options.get("validation") {
         Some(file) => {
             let (v, _) = read_json(file)?;
-            // `ftx validate --json` wraps the report in the CLI envelope.
+            // `ftx validate --json` wraps the report in the CLI envelope (`result`), or emits
+            // `refusal` when validation itself could not run.
             let v = if v["schema"] == "ftx-cli/1" && v["command"] == "validate" {
+                if v.get("refusal").is_some() && v.get("result").is_none() {
+                    return Err(bad_input(format!(
+                        "{file}: saved `ftx validate --json` refusal is not a validation report, \
+                         so no seam could be marked"
+                    ))
+                    .repair(
+                        "fix the validation refusal first, or pass a round's validation.json",
+                    ));
+                }
                 v["result"].clone()
             } else {
                 v
             };
-            if !v["status"].is_string() {
+            let valid_status = matches!(
+                v["status"].as_str(),
+                Some("CONVERGED" | "NOT_CONVERGED" | "BLOCKED")
+            );
+            let is_report = v.is_object()
+                && valid_status
+                && ((v["seams"].is_array() && v["truing"].is_array())
+                    || v["structure_errors"].is_array());
+            if !is_report {
                 return Err(bad_input(format!(
-                    "{file}: not a validation report (it has no status), so no seam could be marked"
+                    "{file}: not a validation report (expected status with seams/truing or \
+                     structure_errors), so no seam could be marked"
                 ))
                 .repair(
                     "pass a round's validation.json, or save `ftx validate PATTERN --measurements M \

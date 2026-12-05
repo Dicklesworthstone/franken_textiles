@@ -646,11 +646,28 @@ pub fn flat_preview(
         None => "NOT_CHECKED",
         Some(v) => v["status"].as_str().unwrap_or("UNKNOWN"),
     };
-    if status == "BLOCKED" || validation.is_some_and(|v| v.get("structure_errors").is_some()) {
+    let has_structure_errors = !pattern.structure_errors().is_empty()
+        || validation.is_some_and(|v| {
+            v.get("structure_errors")
+                .is_some_and(|e| !e.is_null() && e.as_array().is_none_or(|a| !a.is_empty()))
+        });
+    if has_structure_errors
+        || (status == "BLOCKED" && validation.is_none_or(|v| !v["seams"].is_array()))
+    {
         return Err(bad(
             "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
         ));
     }
+    if pattern.instances.len() > MAX_PIECES {
+        return Err(budget());
+    }
+    let unscaled = pattern.raw()["meta"]["scale_status"] == "UNSCALED";
+    let head = format!(
+        "{status}{} - red: failing seam - not for cutting",
+        if unscaled { " UNSCALED" } else { "" }
+    );
+    text_ok(&head)?;
+    let head_w = ascii_text(&head).len() as f64 * 11.0 + 16.0;
     let mut points = 0usize;
     let mut count = |pts: &[Vec2]| -> Result<(), Refusal> {
         checked(pts)?;
@@ -718,13 +735,14 @@ pub fn flat_preview(
         .flatten()
         .map(|&(k, x)| x + shapes[k].3.x)
         .fold(0.0, f64::max);
-    let w = ((used + 2.0 * GAP) * PX).max(520.0);
+    let w = ((used + 2.0 * GAP) * PX).max(520.0).max(head_w);
     let h = (row_h.iter().sum::<f64>() + GAP * (rows.len() - 1) as f64 + 2.0 * GAP + 30.0) * PX;
-    if !(w.is_finite() && h.is_finite()) || w > 8192.0 || h > 8192.0 {
+    let (cw, ch) = (w.ceil(), h.ceil());
+    if !(cw.is_finite() && ch.is_finite()) || cw > 8192.0 || ch > 8192.0 {
         return Err(budget());
     }
-    let mut canvas = Canvas::new(w as usize, h as usize)?;
-    let h = h as usize as f64;
+    let mut canvas = Canvas::new(cw as usize, ch as usize)?;
+    let h = canvas.0.h as f64;
     let at = |k: usize, q: Vec2| {
         let o = offsets[k];
         Vec2::new((q.x + o.x) * PX, h - (q.y + o.y + GAP) * PX)
@@ -745,7 +763,9 @@ pub fn flat_preview(
     {
         failed.extend(row["seam"].as_str());
     }
-    for row in report_rows("truing").filter(|r| r["status"] == "FAIL") {
+    for row in
+        report_rows("truing").filter(|r| matches!(r["status"].as_str(), Some("FAIL" | "ERROR")))
+    {
         failed.extend(row["seam"].as_str());
     }
     let family = |id: &str| id.rsplit_once('_').map_or(id, |(stem, _)| stem).to_string();
@@ -863,12 +883,6 @@ pub fn flat_preview(
             }
         }
     }
-    let unscaled = pattern.raw()["meta"]["scale_status"] == "UNSCALED";
-    let head = format!(
-        "{status}{} - red: failing seam - not for cutting",
-        if unscaled { " UNSCALED" } else { "" }
-    );
-    text_ok(&head)?;
     canvas.label(&head, Vec2::new(8.0, 22.0), 11.0, INK, false);
     canvas.png()
 }
@@ -1445,5 +1459,97 @@ mod tests {
         let blocked = json!({"status": "BLOCKED", "structure_errors": ["front: no vertex c9"]});
         let err = flat_preview(&pattern, Some(&blocked), false).unwrap_err();
         assert!(err.message.contains("BLOCKED"), "{}", err.message);
+
+        // Structurally broken patterns refuse even when no validation report is passed.
+        let mut broken_raw = raw.clone();
+        broken_raw["pieces"][0]["edges"][0]["from"] = json!("missing_v");
+        let broken_pattern = Pattern::new(broken_raw);
+        assert!(
+            flat_preview(&broken_pattern, None, false)
+                .unwrap_err()
+                .message
+                .contains("BLOCKED")
+        );
+
+        // A full report blocked solely on missing measurements (valid structure) still draws
+        // failing seams in red, matching diagnostic_svg.
+        let mut missing_meas = report.clone();
+        missing_meas["status"] = json!("BLOCKED");
+        missing_meas["missing_measurements"] = json!(["chest"]);
+        let blocked_missing = flat_preview(&damaged, Some(&missing_meas), false).unwrap();
+        assert!(pixels(&blocked_missing, [30, 30, 220]) > 100);
+
+        // An empty structure_errors list does not falsely block a valid report.
+        let mut empty_struct = report.clone();
+        empty_struct["structure_errors"] = json!([]);
+        assert!(
+            pixels(
+                &flat_preview(&damaged, Some(&empty_struct), false).unwrap(),
+                [30, 30, 220]
+            ) > 100
+        );
+
+        // Narrow unscaled patterns widen the canvas so the full "not for cutting" header fits.
+        let narrow = Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "meta": {"scale_status": "UNSCALED"},
+            "pieces": [{
+                "id": "swatch",
+                "name": "SWATCH",
+                "cut": {"qty": 1},
+                "vertices": {"a": [0, 0], "b": [60, 0], "c": [60, 60], "d": [0, 60]},
+                "edges": [
+                    {"id": "b", "from": "a", "to": "b"},
+                    {"id": "r", "from": "b", "to": "c"},
+                    {"id": "t", "from": "c", "to": "d"},
+                    {"id": "l", "from": "d", "to": "a"}
+                ],
+                "grain": [[10, 10], [10, 50]]
+            }],
+            "seams": []
+        }));
+        let narrow_report = json!({
+            "status": "NOT_CONVERGED",
+            "seams": [],
+            "truing": []
+        });
+        let narrow_png = flat_preview(&narrow, Some(&narrow_report), false).unwrap();
+        let narrow_img = load_png(&narrow_png).unwrap();
+        let expected_head = "NOT_CONVERGED UNSCALED - red: failing seam - not for cutting";
+        assert!(
+            narrow_img.w >= expected_head.len() * 11 + 16,
+            "narrow preview width {} clips header '{}'",
+            narrow_img.w,
+            expected_head
+        );
+
+        // Excessive piece count is refused against the piece budget.
+        let mut many_pieces = Vec::with_capacity(MAX_PIECES + 1);
+        for idx in 0..=MAX_PIECES {
+            many_pieces.push(json!({
+                "id": format!("p{idx}"),
+                "name": format!("P{idx}"),
+                "cut": {"qty": 1},
+                "vertices": {"a": [0, 0], "b": [20, 0], "c": [20, 20], "d": [0, 20]},
+                "edges": [
+                    {"id": "b", "from": "a", "to": "b"},
+                    {"id": "r", "from": "b", "to": "c"},
+                    {"id": "t", "from": "c", "to": "d"},
+                    {"id": "l", "from": "d", "to": "a"}
+                ],
+                "grain": [[5, 5], [5, 15]]
+            }));
+        }
+        let too_many = Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "pieces": many_pieces,
+            "seams": []
+        }));
+        assert_eq!(
+            flat_preview(&too_many, None, false).unwrap_err().code,
+            RefusalCode::BudgetExceeded
+        );
     }
 }
