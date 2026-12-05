@@ -643,12 +643,7 @@ pub fn flat_preview(
     const GAP: f64 = 25.0;
     const INK: [u8; 3] = [48, 40, 40];
     const FAIL: [u8; 3] = [30, 30, 220];
-    let has_structure_errors = !pattern.structure_errors().is_empty()
-        || validation.is_some_and(|v| {
-            v.get("structure_errors")
-                .is_some_and(|e| !e.is_null() && e.as_array().is_none_or(|a| !a.is_empty()))
-        });
-    if has_structure_errors {
+    if !pattern.structure_errors().is_empty() {
         return Err(bad(
             "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
         ));
@@ -666,7 +661,7 @@ pub fn flat_preview(
                     "validation is not a validation report (expected status CONVERGED, NOT_CONVERGED or BLOCKED)",
                 ));
             };
-            if s == "BLOCKED" && !v["seams"].is_array() {
+            if s == "BLOCKED" && v["structure_errors"].is_array() {
                 return Err(bad(
                     "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
                 ));
@@ -675,6 +670,15 @@ pub fn flat_preview(
                 return Err(bad(
                     "validation is not a validation report (expected seams and truing lists)",
                 ));
+            }
+            if v.get("structure_errors")
+                .is_some_and(|e| !e.is_null() && e.as_array().is_none_or(|a| !a.is_empty()))
+            {
+                return Err(bad(if s == "BLOCKED" {
+                    "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json"
+                } else {
+                    "validation is not a validation report (unexpected structure_errors for non-BLOCKED status)"
+                }));
             }
             s
         }
@@ -1580,13 +1584,18 @@ mod tests {
             RefusalCode::BudgetExceeded
         );
 
-        // Non-report JSON documents (round.json, readiness.json, fit.json, or a CONVERGED object
-        // missing seams/truing) are refused directly by flat_preview.
+        // Non-report JSON documents (round.json, readiness.json, fit.json, bare BLOCKED, or
+        // CONVERGED objects with missing seams/truing or unexpected structure_errors) are refused
+        // directly by flat_preview as non-reports rather than as BLOCKED patterns.
         for bad_report in [
             json!({"points": []}),
             json!({"round": 0, "status": "NOT_CONVERGED", "basis": {"flat": "NOT_CONVERGED"}}),
             json!({"status": "NOT_READY", "blocking": []}),
+            json!({"status": "BLOCKED"}),
+            json!({"structure_errors": "oops"}),
             json!({"status": "CONVERGED", "structure_errors": []}),
+            json!({"status": "CONVERGED", "structure_errors": ["fake"]}),
+            json!({"status": "CONVERGED", "seams": [], "truing": [], "structure_errors": ["fake"]}),
             json!({"status": "CONVERGED", "seams": []}),
         ] {
             let err = flat_preview(&damaged, Some(&bad_report), false).unwrap_err();

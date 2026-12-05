@@ -895,6 +895,7 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if out.as_os_str().is_empty()
         || round::has_trailing_dir_syntax(&out)
         || out.file_name().is_none()
+        || std::fs::symlink_metadata(&out).is_ok_and(|m| m.is_dir())
     {
         return Err(bad_input(format!(
             "{}: --out must name a regular file",
@@ -4955,10 +4956,16 @@ mod tests {
             assert!(!never.exists());
         }
 
-        // `ftx alter` also rejects empty, dot, and trailing-dir-syntax `--out` before creating parents.
+        // `ftx alter` also rejects empty, dot, existing-dir, and trailing-dir-syntax `--out` before creating parents.
         let alter_stray = dir.join("alter_stray_parent");
         let alter_trailing = format!("{}/altered.json/", alter_stray.display());
-        for bad_out in ["", ".", "..", alter_trailing.as_str()] {
+        for bad_out in [
+            "",
+            ".",
+            "..",
+            existing_dir.to_str().unwrap(),
+            alter_trailing.as_str(),
+        ] {
             let args = parse(
                 &[
                     "alter",
