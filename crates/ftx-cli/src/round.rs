@@ -673,7 +673,7 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
     // The same review as pixels (spec 04 §11.8's preview.png) for readers that cannot open SVG. A
     // BLOCKED pattern or a preview over budget is noted, not fatal: the SVG explains it.
-    let preview_png = match ftx_trace::review::flat_preview(&pattern, &validation) {
+    let preview_png = match ftx_trace::review::flat_preview(&pattern, Some(&val), false) {
         Ok(png) => {
             write_new(&rd.join("preview.png"), &png)?;
             Some(format!("rounds/{n:03}/preview.png"))
@@ -1501,6 +1501,40 @@ pub(super) fn cmd_report(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let out = ws.join("report.html");
     let text = format!("wrote {}", out.display());
     Ok((json!({"report": out, "rounds": entries.len()}), 0, text))
+}
+
+/// `ftx preview PATTERN --out PNG [--validation V] [--labels]`: a round's flat picture for one
+/// pattern (spec 04 §11.8), failing seams red when a `validation.json` is given, and with `--labels`
+/// the vertex and edge ids alterations take, to look at before moving a point. Never replaces a file.
+pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    known_options(args, "preview", &["out", "validation", "labels"])?;
+    if args.positional.len() != 2 {
+        return Err(bad_input("ftx preview needs exactly one pattern"));
+    }
+    let out = PathBuf::from(super::required(args, "out")?);
+    let path = &args.positional[1];
+    let (raw, _) = read_json(path)?;
+    let validation = match args.options.get("validation") {
+        Some(v) => Some(read_json(v)?.0),
+        None => None,
+    };
+    let pattern = Pattern::new(raw);
+    let errors = pattern.structure_errors();
+    if !errors.is_empty() {
+        return Err(bad_input(format!(
+            "{path}: the pattern is BLOCKED, so there is no trustworthy outline to draw: {}",
+            errors.join("; ")
+        )));
+    }
+    let labels = args.options.contains_key("labels");
+    let png = ftx_trace::review::flat_preview(&pattern, validation.as_ref(), labels)?;
+    write_new(&out, &png)?;
+    let text = format!("wrote {}", out.display());
+    Ok((
+        json!({"out": out, "labels": labels, "validation": args.options.get("validation")}),
+        0,
+        text,
+    ))
 }
 
 #[cfg(test)]

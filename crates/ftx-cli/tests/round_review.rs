@@ -227,3 +227,66 @@ fn a_round_judged_by_a_fit_contract_without_points_says_no_ease_was_checked() {
         "{notes}"
     );
 }
+
+#[test]
+fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() {
+    let dir = setup("zouave_bolero");
+    let ftx = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_ftx"))
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let original = read(&dir, "pattern.json");
+    save(
+        &dir,
+        "pattern.json",
+        &alter::move_vertex(&original, "front", "side_hem", 0.0, -20.0).unwrap(),
+    );
+    run(&dir, &[], 2);
+    let out = ftx(&[
+        "preview",
+        "pattern.json",
+        "--validation",
+        "ws/rounds/000/validation.json",
+        "--labels",
+        "--out",
+        "labelled.png",
+        "--json",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(r["result"]["labels"], true);
+    assert!(red_pixels(&dir, "labelled.png") > 100);
+    let img =
+        ftx_trace::raster::load_png(&std::fs::read(dir.join("labelled.png")).unwrap()).unwrap();
+    // vertex dots and ids in (170, 30, 30)
+    assert!(
+        img.data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|p| **p == [30, 30, 170])
+            .count()
+            > 200
+    );
+    // without a validation nothing is red
+    assert_eq!(
+        ftx(&["preview", "pattern.json", "--out", "plain.png"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(red_pixels(&dir, "plain.png"), 0);
+    // an existing picture is never replaced
+    let before = std::fs::read(dir.join("plain.png")).unwrap();
+    let again = ftx(&["preview", "pattern.json", "--labels", "--out", "plain.png"]);
+    assert_ne!(again.status.code(), Some(0));
+    assert_eq!(std::fs::read(dir.join("plain.png")).unwrap(), before);
+}

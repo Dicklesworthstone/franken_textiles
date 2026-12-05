@@ -65,6 +65,8 @@ const USAGE: &str = "usage:
   ftx draft PROGRAM --measurements M --ws WS [--style S.json] [--fabric F.json | --material-bindings B.json] [--update-measurements] [--as-of DATE] [--no-priors] [--json]
             [--model PATH] [--body-fit REPORT] (draft from a tape-fitted or accepted body; MODEL_FIT, not new measurements)
   ftx validate PATTERN --measurements M --fit F [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
+  ftx preview PATTERN --out PNG [--validation VALIDATION.json] [--labels] [--json]
+            (the round's flat picture; --labels names every vertex and edge, the ids alter takes)
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
             [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
@@ -365,6 +367,8 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 || round::BOOLEAN_OPTIONS.contains(&name)
                 || trace::BOOLEAN_OPTIONS.contains(&name)
                 || (name == "seams" && command == Some("outfit"))
+                // --labels takes a file in audit
+                || (name == "labels" && command == Some("preview"))
             {
                 if inline.is_some() {
                     return Err(format!("--{name} is a switch and takes no value (got {a})"));
@@ -2449,6 +2453,7 @@ fn main() -> ExitCode {
         Some("inspect-pixel") => emit("inspect-pixel", args.json, inspect_pixel::run(&args)),
         Some("viewer") => emit("viewer", args.json, fold::cmd_viewer(&args)),
         Some("report") => emit("report", args.json, round::cmd_report(&args)),
+        Some("preview") => emit("preview", args.json, round::cmd_preview(&args)),
         Some("sim-points") => emit("sim-points", args.json, fold::sim_points(&args)),
         Some("outfit") => emit("outfit", args.json, outfit::cmd_outfit(&args)),
         Some("validate") => emit("validate", args.json, cmd_validate(&args)),

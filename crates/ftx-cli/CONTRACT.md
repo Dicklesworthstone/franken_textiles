@@ -88,7 +88,7 @@ garment fit.
 **Purpose.** The `ftx` binary (plan §14): the reference's `fab` commands, so the skill's scripts can call
 FrankenTextiles subsystem by subsystem as each reaches parity. It provides `ftx draft`, `ftx validate`,
 `ftx drape`, `ftx qualify`, `ftx body`, `ftx alter`, `ftx measure`, `ftx export`, `ftx check`, `ftx trace`,
-`ftx annotate`, `ftx scale-fit`, `ftx audit`, `ftx render`, `ftx viewer`, `ftx report`, `ftx sim-points`,
+`ftx annotate`, `ftx scale-fit`, `ftx audit`, `ftx render`, `ftx viewer`, `ftx report`, `ftx preview`, `ftx sim-points`,
 `ftx outfit`, `ftx materials` and immutable `ftx round` workspaces with their local review.
 
 **Garment pose and continuation.** `ftx drape` and `ftx round --sim|--stills` accept
@@ -349,6 +349,11 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   when the active path is absent, or archives it when the replacement is already active.
 - `ftx report WS [--json]`: regenerates `WS/report.html` from existing `WS/rounds.jsonl` without creating
   a new round directory.
+- `ftx preview PATTERN --out PNG [--validation V] [--labels] [--json]`: the round's flat picture
+  (`preview.png`, spec 04 §11.8) for one pattern: failing seams red when a `validation.json` is given,
+  and with `--labels` every vertex and edge id that `ftx alter` takes (the skill's `preview --labels`).
+  Pixels, not a cutting file; refuses a BLOCKED pattern and never replaces an existing file. Every round
+  also writes `preview.png` (`round.json` `preview_png`) beside its SVG previews.
 - `ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]`: rebuilds `fold_viewer.html` from an existing
   simulation directory (`fold.pc2`, `mesh_map.json`, `body.obj`, `sim_report.json`) without re-running
   the cloth solver. Native qualification bands use the pattern saved alongside their `sim/` folder,

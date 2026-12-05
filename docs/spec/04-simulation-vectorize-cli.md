@@ -1685,6 +1685,12 @@ Old entries without `status` fall back to the validation status.
 - **Colours:** seams in family colours at width 4; failing seams (validation FAIL or ERROR) in red (220, 30, 30) at
   width 6. Instance ids are drawn at the outline mean. Light background white; `--dark` uses (24, 26, 34).
 - The family palette and index rule match §9.4, but here the families are taken over **all** pattern seams (§16).
+- **Labels (the skill after the pin: `report.py preview --labels`, `fab preview P --out PNG --labels`).** On each
+  unmirrored instance, every edge's `from` vertex that does not end in `.L` gets a dot (radius 3 px) and its id, set
+  in from the vertex towards the area centroid by `min(8, 0.04 · larger bbox side)` mm, in (170, 30, 30). Every
+  edge whose id does not end in `.L` gets its id (`.R` dropped) at its arclength midpoint, set in by the same
+  distance to the left of travel (inside a CCW loop), in (25, 80, 190). Text is about 7 px/mm with a halo. Round
+  previews stay unlabelled. Port: `ftx preview PATTERN --out PNG [--validation V] [--labels]`.
 
 ### 11.9 `imagegen`
 

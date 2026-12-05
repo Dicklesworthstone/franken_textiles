@@ -10,7 +10,7 @@ use ftx_core::{
     text::{Anchor, ascii_text, stroke_text},
 };
 use ftx_pattern::{
-    Pattern, Report,
+    Pattern,
     doc::{PatternDoc, Piece},
 };
 use serde_json::Value;
@@ -621,23 +621,36 @@ const SEAM_RGB: [[f64; 3]; 10] = [
 /// The round's flat preview, `preview.png` (spec 04 §11.8), for anyone who reads pixels rather than
 /// SVG: every instance at 1.6 px/mm on shelves aimed at about 16:10, outlines in ink, seams in their
 /// family colours and failing seams in red (220, 30, 30), drawn last and wider, and instance ids at
-/// the outline mean. A failing seam is a seam row with status FAIL or ERROR or a failed truing end,
-/// as in the diagnostic SVG, so red means the same in both. A header names the flat status, UNSCALED
-/// when the pattern is, and says the picture is not for cutting. Pixels only: nothing is modified.
+/// the outline mean. `validation` is a `validation.json` report (the round passes its own); a failing
+/// seam is a seam row with status FAIL or ERROR or a failed truing end, as in the diagnostic SVG, so
+/// red means the same in both. Without one nothing is red and the header says NOT_CHECKED. The header
+/// names the flat status, UNSCALED when the pattern is, and says the picture is not for cutting.
+///
+/// `labels` adds the names alterations take (the skill's `preview --labels`, after the pin): on each
+/// unmirrored instance a dot and the id at every vertex, set in towards the area centroid, and every
+/// edge's id inside its middle (`.R` dropped, `.L` twins unnamed). Pixels only: nothing is modified.
 ///
 /// # Errors
 /// A BLOCKED report (its geometry is not trustworthy), missing, degenerate or non-finite outlines,
-/// or the review pixel/point budget.
-pub fn flat_preview(pattern: &Pattern, report: &Report) -> Result<Vec<u8>, Refusal> {
+/// or the review pixel/point/text budget.
+pub fn flat_preview(
+    pattern: &Pattern,
+    validation: Option<&Value>,
+    labels: bool,
+) -> Result<Vec<u8>, Refusal> {
     const PX: f64 = 1.6;
     const GAP: f64 = 25.0;
     const INK: [u8; 3] = [48, 40, 40];
     const FAIL: [u8; 3] = [30, 30, 220];
-    let Report::Full { seams, truing, .. } = report else {
+    let status = match validation {
+        None => "NOT_CHECKED",
+        Some(v) => v["status"].as_str().unwrap_or("UNKNOWN"),
+    };
+    if status == "BLOCKED" || validation.is_some_and(|v| v.get("structure_errors").is_some()) {
         return Err(bad(
             "a BLOCKED pattern has no trustworthy geometry to preview; see validation.json",
         ));
-    };
+    }
     let mut points = 0usize;
     let mut count = |pts: &[Vec2]| -> Result<(), Refusal> {
         checked(pts)?;
@@ -721,14 +734,19 @@ pub fn flat_preview(pattern: &Pattern, report: &Report) -> Result<Vec<u8>, Refus
         canvas.path(&ring, INK, 1);
     }
     let mut failed = BTreeSet::new();
-    for row in seams
-        .iter()
-        .filter(|s| matches!(s.status.as_str(), "FAIL" | "ERROR"))
+    let report_rows = |key: &str| {
+        validation
+            .and_then(|v| v[key].as_array())
+            .into_iter()
+            .flatten()
+    };
+    for row in
+        report_rows("seams").filter(|r| matches!(r["status"].as_str(), Some("FAIL" | "ERROR")))
     {
-        failed.extend(row.seam.as_str());
+        failed.extend(row["seam"].as_str());
     }
-    for row in truing.iter().filter(|s| s.status == "FAIL") {
-        failed.extend(row.seam.as_str());
+    for row in report_rows("truing").filter(|r| r["status"] == "FAIL") {
+        failed.extend(row["seam"].as_str());
     }
     let family = |id: &str| id.rsplit_once('_').map_or(id, |(stem, _)| stem).to_string();
     let families: BTreeSet<String> = pattern
@@ -780,10 +798,74 @@ pub fn flat_preview(pattern: &Pattern, report: &Report) -> Result<Vec<u8>, Refus
         text_ok(&s.0.id)?;
         canvas.label(&s.0.id, at(k, mean) + Vec2::new(0.0, 7.5), 15.0, INK, true);
     }
+    if labels {
+        const VERTEX: [u8; 3] = [30, 30, 170];
+        const EDGE: [u8; 3] = [190, 80, 25];
+        for (k, s) in shapes.iter().enumerate().filter(|(_, s)| !s.0.mirrored) {
+            let (inst, ring) = (s.0, &s.1);
+            // The area centroid: the sample mean leans towards densely sampled curves.
+            let (mut a, mut c) = (0.0, Vec2::ZERO);
+            for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let cross = p.cross(*q);
+                a += cross / 2.0;
+                c += (*p + *q) * cross;
+            }
+            let centre = if a.abs() < 1e-9 {
+                ring.iter().fold(Vec2::ZERO, |m, p| m + *p) / ring.len() as f64
+            } else {
+                c / (6.0 * a)
+            };
+            let inset = (0.04 * s.3.x.max(s.3.y)).min(8.0);
+            for edge in &inst.edges {
+                if !edge.from.ends_with(".L")
+                    && let Some(p) = inst.verts.get(&edge.from)
+                {
+                    let u = centre - p;
+                    let label = p + if u.norm() > 0.0 {
+                        u.normalized() * inset
+                    } else {
+                        Vec2::ZERO
+                    };
+                    text_ok(&edge.from)?;
+                    canvas.dot(at(k, p), 3, VERTEX);
+                    canvas.label(
+                        &edge.from,
+                        at(k, label) + Vec2::new(0.0, 5.5),
+                        11.0,
+                        VERTEX,
+                        true,
+                    );
+                }
+                if edge.id.ends_with(".L") {
+                    continue;
+                }
+                let pts = inst
+                    .edge_dense(&edge.id, 60)
+                    .map_err(|e| geometry(format!("{}/{}: {e}", inst.id, edge.id)))?;
+                count(&pts)?;
+                let s3 = polyline::at_fractions(&pts, &[0.49, 0.5, 0.51]);
+                let t = s3[2] - s3[0];
+                // Left of travel is inside a CCW loop.
+                let inward = if t.norm() > 0.0 {
+                    Vec2::new(-t.y, t.x).normalized()
+                } else {
+                    Vec2::ZERO
+                };
+                let name = edge.id.strip_suffix(".R").unwrap_or(&edge.id);
+                text_ok(name)?;
+                canvas.label(
+                    name,
+                    at(k, s3[1] + inward * inset) + Vec2::new(0.0, 5.5),
+                    11.0,
+                    EDGE,
+                    true,
+                );
+            }
+        }
+    }
     let unscaled = pattern.raw()["meta"]["scale_status"] == "UNSCALED";
     let head = format!(
-        "{}{} - red: failing seam - not for cutting",
-        report.status(),
+        "{status}{} - red: failing seam - not for cutting",
         if unscaled { " UNSCALED" } else { "" }
     );
     text_ok(&head)?;
@@ -1338,22 +1420,30 @@ mod tests {
                 .count()
         };
         let pattern = Pattern::new(raw.clone());
-        let report = validate(&pattern, fit, &m);
-        let png = flat_preview(&pattern, &report).unwrap();
-        assert_eq!(png, flat_preview(&pattern, &report).unwrap());
+        let report = serde_json::to_value(validate(&pattern, fit, &m)).unwrap();
+        let png = flat_preview(&pattern, Some(&report), false).unwrap();
+        assert_eq!(png, flat_preview(&pattern, Some(&report), false).unwrap());
         assert_eq!(pixels(&png, [30, 30, 220]), 0);
         // seams in their family colours: the first family is (242, 191, 26) as BGR
         assert!(pixels(&png, [26, 191, 242]) > 100);
         assert_eq!(pattern.raw(), raw);
+        // no report: nothing is red; labels add the vertex dots and ids in their own colours
+        let plain = flat_preview(&pattern, None, false).unwrap();
+        assert_eq!(pixels(&plain, [30, 30, 220]), 0);
+        assert_eq!(pixels(&plain, [30, 30, 170]), 0);
+        let labelled = flat_preview(&pattern, None, true).unwrap();
+        assert!(pixels(&labelled, [30, 30, 170]) > 200);
+        assert!(pixels(&labelled, [190, 80, 25]) > 200);
         let damaged = alter::move_vertex(raw, "front", "side_hem", 0.0, -20.0).unwrap();
         let damaged = Pattern::new(damaged);
-        let report = validate(&damaged, fit, &m);
-        assert!(pixels(&flat_preview(&damaged, &report).unwrap(), [30, 30, 220]) > 100);
-        let blocked = Report::Blocked {
-            status: "BLOCKED".into(),
-            structure_errors: vec!["front: no vertex c9".into()],
-        };
-        let err = flat_preview(&pattern, &blocked).unwrap_err();
+        let report = serde_json::to_value(validate(&damaged, fit, &m)).unwrap();
+        let red = pixels(
+            &flat_preview(&damaged, Some(&report), false).unwrap(),
+            [30, 30, 220],
+        );
+        assert!(red > 100);
+        let blocked = json!({"status": "BLOCKED", "structure_errors": ["front: no vertex c9"]});
+        let err = flat_preview(&pattern, Some(&blocked), false).unwrap_err();
         assert!(err.message.contains("BLOCKED"), "{}", err.message);
     }
 }
