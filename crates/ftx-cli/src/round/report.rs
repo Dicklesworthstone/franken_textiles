@@ -38,8 +38,8 @@ fn table(out: &mut String, title: &str, rows: &Value, columns: &[(&str, &str)]) 
     out.push_str("</tr></thead><tbody>");
     for row in rows {
         let class = match row["status"].as_str().unwrap_or("") {
-            "PASS" | "EASY" | "CONVERGED" => "pass",
-            "FAIL" | "ERROR" | "TIGHT" | "UNMEASURABLE" => "fail",
+            "PASS" | "IN_BAND" | "EASY" | "CONVERGED" => "pass",
+            "FAIL" | "ERROR" | "LOW" | "HIGH" | "TIGHT" | "UNMEASURABLE" => "fail",
             _ => "",
         };
         let _ = write!(out, "<tr class=\"{class}\">");
@@ -49,6 +49,64 @@ fn table(out: &mut String, title: &str, rows: &Value, columns: &[(&str, &str)]) 
         out.push_str("</tr>");
     }
     out.push_str("</tbody></table></div>");
+}
+
+fn landmarks_table(out: &mut String, landmarks: &Value) {
+    let Some(map) = landmarks.as_object().filter(|m| !m.is_empty()) else {
+        return;
+    };
+    let metric = |v: &Value, decimals: usize| {
+        v.as_f64()
+            .filter(|x| x.is_finite())
+            .map_or_else(|| "—".to_string(), |x| fnum(x, decimals))
+    };
+    out.push_str(
+        "<h4>Drape landmarks</h4><div class=\"scroll\"><table><thead><tr>\
+         <th>Landmark</th><th>Ring strain mean (%)</th><th>Ring strain max (%)</th>\
+         <th>Contact</th><th>Reading</th></tr></thead><tbody>",
+    );
+    for (name, row) in map {
+        let reading = row["reading"].as_str().unwrap_or("");
+        let class = match reading {
+            "EASY" => "pass",
+            "TIGHT" | "UNMEASURABLE" => "fail",
+            _ => "",
+        };
+        let _ = write!(
+            out,
+            "<tr class=\"{class}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            xml_escape(name),
+            metric(&row["ring_strain_mean_pct"], 2),
+            metric(&row["ring_strain_max_pct"], 2),
+            metric(&row["contact_frac"], 2),
+            cell(&row["reading"]),
+        );
+    }
+    out.push_str("</tbody></table></div>");
+}
+
+fn export_failures(out: &mut String, failures: &Value) {
+    for value in failures.as_array().into_iter().flatten() {
+        if let Some(obj) = value.as_object()
+            && let Some(check) = obj.get("check").and_then(Value::as_str)
+        {
+            let file = obj.get("file").and_then(Value::as_str).unwrap_or("");
+            let detail = obj.get("detail").and_then(Value::as_str).unwrap_or("");
+            let _ = writeln!(
+                out,
+                "<p class=\"item\">FAIL {} [{}]{}</p>",
+                xml_escape(check),
+                xml_escape(file),
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", xml_escape(detail))
+                }
+            );
+        } else {
+            let _ = writeln!(out, "<p class=\"item\">{}</p>", cell(value));
+        }
+    }
 }
 
 fn static_equilibrium(out: &mut String, eq: &Value) {
@@ -491,7 +549,7 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             &[
                 ("label", "Point"),
                 ("body_mm", "Body"),
-                ("sigma_mm", "Body σ"),
+                ("body_sigma_mm", "Body σ"),
                 ("finished_mm", "Finished"),
                 ("ease_mm", "Ease"),
                 ("target_mm", "Target min / nom / max"),
@@ -521,7 +579,8 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
                 ("end", "End"),
                 ("line", "Line"),
                 ("angle_sum_deg", "Angle sum"),
-                ("target_deg", "Target"),
+                ("deviation_deg", "Deviation"),
+                ("message", "Diagnostic"),
                 ("status", "Status"),
             ],
         );
@@ -879,6 +938,7 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             list(&mut out, &sim["gating"]);
             out.push_str("<strong>Advisory flags</strong>");
             list(&mut out, &sim["advisory"]);
+            landmarks_table(&mut out, &sim["landmarks"]);
             if let Some(dir) = round_dir(&entry["dir"]) {
                 if sim.get("refusal").is_some() {
                     link(
@@ -1009,7 +1069,7 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
         }
         out.push_str("<h3>Manufacturing files</h3>");
         let _ = write!(out, "<p>{}</p>", cell(&entry["basis"]["exports"]));
-        list(&mut out, &entry["exports"]["failures"]);
+        export_failures(&mut out, &entry["exports"]["failures"]);
         if !entry["exports"].is_null()
             && let Some(dir) = round_dir(&entry["dir"])
         {
@@ -1598,5 +1658,104 @@ mod tests {
             "round 1 without preview.png should not link it"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn points_sigma_truing_deviation_landmarks_and_export_failures_render_actual_schema_fields() {
+        let entry = json!({
+            "round": 0,
+            "status": "NOT_CONVERGED",
+            "validation": {
+                "points": [
+                    {
+                        "label": "Chest ease",
+                        "body_mm": 540.0,
+                        "body_sigma_mm": 3.5,
+                        "finished_mm": 610.0,
+                        "ease_mm": 70.0,
+                        "target_mm": [40, 70, 100],
+                        "status": "IN_BAND"
+                    },
+                    {
+                        "label": "Hem width",
+                        "body_mm": 540.0,
+                        "body_sigma_mm": 2.0,
+                        "finished_mm": 520.0,
+                        "ease_mm": -20.0,
+                        "target_mm": [20, 40, 60],
+                        "status": "LOW"
+                    }
+                ],
+                "truing": [
+                    {
+                        "seam": "side_R",
+                        "end": "end",
+                        "line": "hem / hem",
+                        "angle_sum_deg": 162.5,
+                        "deviation_deg": -17.5,
+                        "message": "smooth corner <hem>",
+                        "status": "FAIL"
+                    }
+                ]
+            },
+            "sim": {
+                "settled": true,
+                "self_contact": {"enabled": true},
+                "gating": [],
+                "advisory": [],
+                "landmarks": {
+                    "chest": {
+                        "ring_strain_mean_pct": 0.45,
+                        "ring_strain_max_pct": 1.25,
+                        "contact_frac": 0.62,
+                        "reading": "EASY"
+                    },
+                    "waist_<band>": {
+                        "ring_strain_mean_pct": 2.85,
+                        "ring_strain_max_pct": 4.1,
+                        "contact_frac": 0.96,
+                        "reading": "TIGHT"
+                    }
+                }
+            },
+            "exports": {
+                "pass": false,
+                "failures": [
+                    {
+                        "check": "pdf.page_size",
+                        "file": "bolero_<A4>.pdf",
+                        "ok": false,
+                        "detail": "page 1 mismatch"
+                    },
+                    "legacy plain failure"
+                ]
+            }
+        });
+        let html = render(Path::new("."), &[entry]).unwrap();
+        // Body σ reads body_sigma_mm and row classes colour IN_BAND green / LOW red.
+        assert!(html.contains(
+            "<tr class=\"pass\"><td>Chest ease</td><td>540</td><td>3.5</td><td>610</td><td>70</td><td>40 / 70 / 100</td><td>IN_BAND</td></tr>"
+        ));
+        assert!(html.contains(
+            "<tr class=\"fail\"><td>Hem width</td><td>540</td><td>2</td><td>520</td><td>-20</td><td>20 / 40 / 60</td><td>LOW</td></tr>"
+        ));
+        // Truing table displays real deviation_deg and escaped message instead of blank target_deg.
+        assert!(html.contains("<th>Deviation</th><th>Diagnostic</th><th>Status</th>"));
+        assert!(html.contains(
+            "<tr class=\"fail\"><td>side_R</td><td>end</td><td>hem / hem</td><td>162.5</td><td>-17.5</td><td>smooth corner &lt;hem&gt;</td><td>FAIL</td></tr>"
+        ));
+        // Sim landmarks table renders strain, contact, and reading with escaping and classes.
+        assert!(html.contains("<h4>Drape landmarks</h4>"));
+        assert!(html.contains(
+            "<tr class=\"pass\"><td>chest</td><td>0.45</td><td>1.25</td><td>0.62</td><td>EASY</td></tr>"
+        ));
+        assert!(html.contains(
+            "<tr class=\"fail\"><td>waist_&lt;band&gt;</td><td>2.85</td><td>4.1</td><td>0.96</td><td>TIGHT</td></tr>"
+        ));
+        // Export failure objects render readably instead of raw escaped JSON blobs.
+        assert!(html.contains(
+            "<p class=\"item\">FAIL pdf.page_size [bolero_&lt;A4&gt;.pdf] page 1 mismatch</p>"
+        ));
+        assert!(html.contains("<p class=\"item\">legacy plain failure</p>"));
     }
 }
