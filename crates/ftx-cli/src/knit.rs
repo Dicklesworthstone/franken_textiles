@@ -4947,6 +4947,20 @@ mod tests {
             request
                 .options
                 .insert("out".into(), destination.to_str().unwrap().into());
+            // The base request is the panel's; a tube or pullover takes no panel shaping options.
+            if options
+                .iter()
+                .any(|(key, value)| *key == "style" && *value != "panel")
+            {
+                for key in [
+                    "width-mm",
+                    "armhole-mm",
+                    "armhole-inset-mm",
+                    "neck-depth-mm",
+                ] {
+                    request.options.remove(key);
+                }
+            }
             for (key, value) in *options {
                 request.options.insert((*key).into(), (*value).into());
             }
