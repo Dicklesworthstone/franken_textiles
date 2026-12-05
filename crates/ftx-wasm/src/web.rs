@@ -543,6 +543,21 @@ pub fn alter_pattern(
         .map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// Render the flat construction preview PNG (spec 04 §11.8), optionally marking failing seams
+/// from a validation report and drawing vertex/edge alteration IDs (`labels = true`).
+///
+/// # Errors
+/// Invalid, oversized, or BLOCKED pattern/validation inputs, or the review pixel budget.
+#[wasm_bindgen]
+pub fn flat_preview_png(
+    input: &str,
+    validation: Option<String>,
+    labels: bool,
+) -> Result<Vec<u8>, JsError> {
+    crate::alteration::flat_preview_png(input, validation.as_deref(), labels)
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// The tape form's rows as JSON text. `args`: `{program, stature_cm, age_months, nappies}` (program null for
 /// someone else's pattern); `today`: `YYYY-MM-DD`.
 ///

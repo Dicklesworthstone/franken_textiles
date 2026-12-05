@@ -860,3 +860,104 @@ fn browser_round_refuses_malformed_fit_spec_unknown_body_mode_and_non_object_tap
         );
     }
 }
+
+#[test]
+fn flat_preview_png_matches_trace_review_highlights_failures_and_refuses_bad_reports() {
+    let req = json!({"body": {"mode": "chart", "stature_cm": 92}, "program": "zouave_bolero"});
+    let round = ftx_wasm::page::run(&req.to_string(), TODAY, CREATED).unwrap();
+    let pattern_text = String::from_utf8(
+        round
+            .files
+            .iter()
+            .find(|(name, _)| name == "pattern.json")
+            .unwrap()
+            .1
+            .clone(),
+    )
+    .unwrap();
+    let validation_text = String::from_utf8(
+        round
+            .files
+            .iter()
+            .find(|(name, _)| name == "validation.json")
+            .unwrap()
+            .1
+            .clone(),
+    )
+    .unwrap();
+    let pattern = ftx_pattern::Pattern::new(serde_json::from_str(&pattern_text).unwrap());
+    let validation: Value = serde_json::from_str(&validation_text).unwrap();
+
+    let labelled =
+        ftx_wasm::alteration::flat_preview_png(&pattern_text, Some(&validation_text), true)
+            .unwrap();
+    let expected = ftx_trace::review::flat_preview(&pattern, Some(&validation), true).unwrap();
+    assert_eq!(labelled, expected);
+
+    let count_bgr = |png: &[u8], colour: [u8; 3]| -> usize {
+        let img = ftx_trace::raster::load_png(png).unwrap();
+        img.data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|px| **px == colour)
+            .count()
+    };
+    assert_eq!(count_bgr(&labelled, [30, 30, 220]), 0);
+    assert!(count_bgr(&labelled, [30, 30, 170]) > 200);
+    assert!(count_bgr(&labelled, [190, 80, 25]) > 200);
+
+    // Move front/side_hem so the side seam fails, re-run the browser round, and check red seam pixels.
+    let altered = serde_json::from_str::<Value>(
+        &ftx_wasm::alteration::apply(
+            &pattern_text,
+            &json!({"op": "move", "piece": "front", "vertex": "side_hem", "dx": 0.0, "dy": -20.0})
+                .to_string(),
+            None,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let damaged_text = altered["pattern_json"].as_str().unwrap();
+    let damaged_req = json!({
+        "body": {"mode": "chart", "stature_cm": 92},
+        "pattern": serde_json::from_str::<Value>(damaged_text).unwrap(),
+    });
+    let damaged_round = ftx_wasm::page::run(&damaged_req.to_string(), TODAY, CREATED).unwrap();
+    let damaged_validation = String::from_utf8(
+        damaged_round
+            .files
+            .iter()
+            .find(|(name, _)| name == "validation.json")
+            .unwrap()
+            .1
+            .clone(),
+    )
+    .unwrap();
+    let damaged_png =
+        ftx_wasm::alteration::flat_preview_png(damaged_text, Some(&damaged_validation), true)
+            .unwrap();
+    assert!(count_bgr(&damaged_png, [30, 30, 220]) > 100);
+
+    // Omitted validation succeeds with zero failing-seam red pixels.
+    let unchecked = ftx_wasm::alteration::flat_preview_png(damaged_text, None, true).unwrap();
+    assert_eq!(count_bgr(&unchecked, [30, 30, 220]), 0);
+
+    // Non-validation JSON (fit spec, readiness, round record) and BLOCKED reports refuse fail-closed.
+    for bad in [
+        json!({}),
+        json!({"status": "READY"}),
+        json!({"status": "NOT_CONVERGED", "validation": {}}),
+        json!({"status": "CONVERGED"}),
+    ] {
+        let err =
+            ftx_wasm::alteration::flat_preview_png(&pattern_text, Some(&bad.to_string()), true)
+                .unwrap_err();
+        assert!(err.message.contains("validation report"), "{bad} -> {err}");
+    }
+    let blocked = json!({"status": "BLOCKED", "structure_errors": ["front: bad edge"]});
+    let err =
+        ftx_wasm::alteration::flat_preview_png(&pattern_text, Some(&blocked.to_string()), true)
+            .unwrap_err();
+    assert!(err.message.contains("BLOCKED"), "{err}");
+}

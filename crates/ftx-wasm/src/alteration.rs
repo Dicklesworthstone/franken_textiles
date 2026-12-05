@@ -103,6 +103,50 @@ pub fn targets(input: &str) -> Result<String, Refusal> {
     Ok(catalogue(&value, &pattern).to_string())
 }
 
+/// Render the flat construction preview PNG (spec 04 §11.8) for the checked pattern,
+/// optionally highlighting failing seams from a validation report and drawing the vertex/edge
+/// IDs alterations take (`labels = true`). Pixels only: neither the pattern nor the validation
+/// report is modified, and no physical fit or cutting approval is claimed.
+///
+/// # Errors
+/// Oversized, malformed, or structurally BLOCKED pattern/validation inputs, or the review pixel
+/// and point budgets.
+pub fn flat_preview_png(
+    input: &str,
+    validation: Option<&str>,
+    labels: bool,
+) -> Result<Vec<u8>, Refusal> {
+    let (_, _, pattern) = document(input)?;
+    let report = match validation {
+        Some(text) => {
+            if text.len() > 4 * 1024 * 1024 {
+                return Err(Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "validation report exceeds 4 MiB",
+                ));
+            }
+            let value: Value = serde_json::from_str(text)
+                .map_err(|e| invalid(format!("validation report JSON: {e}")))?;
+            let valid_status = matches!(
+                value["status"].as_str(),
+                Some("CONVERGED" | "NOT_CONVERGED" | "BLOCKED")
+            );
+            let is_report = value.is_object()
+                && valid_status
+                && ((value["seams"].is_array() && value["truing"].is_array())
+                    || value["structure_errors"].is_array());
+            if !is_report {
+                return Err(invalid(
+                    "validation must be a validation report with status and seams/truing or structure_errors",
+                ));
+            }
+            Some(value)
+        }
+        None => None,
+    };
+    ftx_trace::review::flat_preview(&pattern, report.as_ref(), labels)
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "kebab-case", deny_unknown_fields)]
 enum Operation {

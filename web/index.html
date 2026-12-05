@@ -359,6 +359,13 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     <p>Choose one operation on the checked pattern. Piece coordinates are in millimetres, with y pointing up.
       Each accepted change keeps the pattern's source and adds its explanation to the history, then checks
       seams, fit and exports again with the current body inputs.</p>
+    <p class="row">
+      <button id="alterLabelPreviewBtn" type="button" disabled>Show vertex &amp; edge map (PNG)</button>
+      <a id="alterLabelPreviewDownload" class="hidden" style="align-self:center" download="preview_labels.png">Download labelled preview (.png)</a>
+    </p>
+    <div id="alterLabelPreviewBox" class="sheet hidden" style="margin-bottom:10px">
+      <img id="alterLabelPreview" alt="Pattern pieces with vertex and edge IDs and failing seams highlighted in red">
+    </div>
     <p class="row"><label>Operation <select id="alterOperation">
       <option value="slash-spread">Slash and spread</option><option value="move">Move a vertex</option>
       <option value="move-control">Move a curve control</option>
@@ -469,6 +476,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   const usesSelectedBody = () => $("draftFromBody").checked;
   let alterationBase = null, alterationRequest = 0, alterationBusy = false;
   let alterationSource = null, alterationSourceTargets = null, alterationSourceRequest = 0, alterationSourceBusy = false;
+  let flatPreviewRequest = 0, flatPreviewBusy = false, flatPreviewUrl = null;
   let photoEvidence = null, photoImportProblem = null, photoToken = new URL(location.href).searchParams.get("photoImport");
   function clearPhotoImport() {if(photoToken)window.opener=null;photoEvidence=photoToken=photoImportProblem=null;$("photoImportNote").hidden=true;}
   let nextRequest = 0, roundRequest = 0, bodyRequest = 0, foldRequest = 0, fieldsRequest = 0;
@@ -1357,12 +1365,22 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     foldRequest = ++nextRequest; folding = false;
     dropFold(); dropBodyCheck(); foldButton(); status("");
   }
+  function dropFlatPreview() {
+    flatPreviewRequest = ++nextRequest; flatPreviewBusy = false;
+    if (flatPreviewUrl) URL.revokeObjectURL(flatPreviewUrl);
+    flatPreviewUrl = null;
+    $("alterLabelPreview").removeAttribute("src");
+    $("alterLabelPreviewBox").classList.add("hidden");
+    $("alterLabelPreviewDownload").removeAttribute("href");
+    $("alterLabelPreviewDownload").classList.add("hidden");
+  }
   function invalidateRound(keepAlteration = false, keepBodyAssociation = false) {
     alterationRequest = ++nextRequest; alterationBusy = false;
     if (keepAlteration !== true) {
       alterationBase = null; alterationSource = alterationSourceTargets = null;
       alterationSourceRequest = ++nextRequest; alterationSourceBusy = false;
       $("alterSourceFile").value = "";
+      dropFlatPreview();
     }
     alterationControls();
     roundRequest = ++nextRequest; foldable = false; bodyCheckable = false;
@@ -1425,6 +1443,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const op = $("alterOperation").value || "slash-spread";
     const missingControl = op === "move-control" && !$("alterControl").value;
     $("alterApply").disabled = !ready || dead || !alterationBase || alterationBusy || (op === "transfer-curve" && alterationSourceBusy) || missingControl;
+    $("alterLabelPreviewBtn").disabled = !ready || dead || !alterationBase || alterationBusy || flatPreviewBusy;
     $("alterOperation").value = op;
     $("alterPieceBox").classList.toggle("hidden", op === "true-seam");
     for (const [id, name] of [["alterSpread","slash-spread"],["alterMove","move"],["alterMoveControl","move-control"],["alterTrue","true-seam"],["alterCap","cap-ease"],["alterTransfer","transfer-curve"]]) {
@@ -1432,6 +1451,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
   }
   function offerAlterations(sources, request) {
+    dropFlatPreview();
     if (!sources || typeof sources.pattern !== "string" || typeof sources.fit !== "string" || !sources.targets) {
       alterationBase = null; alterationControls(); return;
     }
@@ -1491,11 +1511,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       alterationSourceBusy = true; alterationControls(); showError(e.message);
     }
   });
+  $("alterLabelPreviewBtn").addEventListener("click", () => {
+    if (!alterationBase || alterationBusy || flatPreviewBusy || dead || !ready) return;
+    const request = flatPreviewRequest = ++nextRequest;
+    flatPreviewBusy = true; alterationControls();
+    $("errorBox").classList.add("hidden");
+    $("alterStatus").textContent = "Rendering labelled vertex and edge map…";
+    worker.postMessage({ type: "flatPreview", request, round: alterationBase.request, labels: true });
+  });
   $("alterApply").addEventListener("click", () => {
     if (!alterationBase || alterationBusy || (alterationSourceBusy && $("alterOperation").value === "transfer-curve") || dead || !ready) return;
     alterationEdited();
     try {
       const operation = alterationOperation();
+      if (flatPreviewBusy) { flatPreviewRequest = ++nextRequest; flatPreviewBusy = false; }
       alterationBusy = true; alterationControls(); $("go").disabled = true;
       $("errorBox").classList.add("hidden"); $("alterStatus").textContent = "Checking the alteration…";
       worker.postMessage({type:"alter",request:alterationRequest,round:alterationBase.request,operation:JSON.stringify(operation),
@@ -1513,11 +1542,12 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const msg = ev.data;
     if (dead) return;
     const expected = { fields: fieldsRequest, result: roundRequest, bodyReady: bodyRequest, bodyChecked: bodyCheckRequest,
-      foldProgress: foldRequest, folded: foldRequest, altered: alterationRequest, alterSourceReady: alterationSourceRequest };
+      foldProgress: foldRequest, folded: foldRequest, altered: alterationRequest, alterSourceReady: alterationSourceRequest,
+      flatPreviewReady: flatPreviewRequest };
     if (msg.type in expected && msg.request !== expected[msg.type]) return;
     if (msg.type === "error" && !msg.fatal) {
       const request = { fields: fieldsRequest, run: roundRequest, body: bodyRequest, fold: foldRequest, inspectBody: bodyCheckRequest,
-        alter: alterationRequest, alterSource: alterationSourceRequest }[msg.op];
+        alter: alterationRequest, alterSource: alterationSourceRequest, flatPreview: flatPreviewRequest }[msg.op];
       if (request !== undefined && msg.request !== request) return;
     }
     if (msg.type === "progress") status(msg.text);
@@ -1571,8 +1601,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       alterationSourceTargets = msg.targets; alterationSourceBusy = false;
       alterationSourceOptions(); alterationControls();
       $("alterStatus").textContent = "Curve source checked. Choose its physical instance and edge.";
+    } else if (msg.type === "flatPreviewReady") {
+      if (!alterationBase || msg.round !== alterationBase.request || !(msg.png instanceof Uint8Array)) return;
+      flatPreviewBusy = false;
+      if (flatPreviewUrl) URL.revokeObjectURL(flatPreviewUrl);
+      flatPreviewUrl = URL.createObjectURL(new Blob([msg.png], { type: "image/png" }));
+      $("alterLabelPreview").src = flatPreviewUrl;
+      $("alterLabelPreviewBox").classList.remove("hidden");
+      $("alterLabelPreviewDownload").href = flatPreviewUrl;
+      $("alterLabelPreviewDownload").classList.remove("hidden");
+      alterationControls();
+      $("alterStatus").textContent = "Labelled map ready: vertex IDs in crimson, edge IDs in blue, failing seams in red (diagnostic only, not for cutting).";
     } else if (msg.type === "altered") {
       if (!alterationBase || msg.round !== alterationBase.request || typeof msg.pattern !== "string" || typeof msg.fit !== "string") return;
+      dropFlatPreview();
       previousAlteration = {pattern:alterationBase.pattern};
       editedBodyProgram = bodyProgram();
       editedPattern = msg.pattern; editedFit = msg.fit;
@@ -1799,6 +1841,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (msg.op === "alter") {
         alterationBusy = false; alterationControls(); $("go").disabled = dead || !ready;
         $("alterStatus").textContent = "Alteration refused; the working pattern is unchanged. Correct the operation or Draft and check it again.";
+      }
+      if (msg.op === "flatPreview") {
+        flatPreviewBusy = false; alterationControls();
+        $("alterStatus").textContent = "Labelled map could not be drawn; see error above.";
       }
       if (msg.op === "alterSource") { alterationSourceBusy = true; alterationControls(); }
       if (msg.op === "fold") folding = false;

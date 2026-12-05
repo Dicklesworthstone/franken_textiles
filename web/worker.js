@@ -107,6 +107,7 @@ onmessage = async (ev) => {
           && (data.pieces || []).some((p) => truthy(p.placement) && p.sim !== false);
         const measurements = text(round.file("measurements.json"));
         const fit = text(round.file("fit_spec.json"));
+        const validation = text(round.file("validation.json"));
         if (foldable) {
           docs = { request: msg.request, pattern, measurements, fit };
         }
@@ -119,7 +120,7 @@ onmessage = async (ev) => {
           try {
             if (typeof ftx.alteration_targets !== "function") throw Error("Rebuild the browser bundle to use direct alterations.");
             const targets = JSON.parse(ftx.alteration_targets(pattern));
-            alterationRound = { request: msg.request, pattern, fit, targets };
+            alterationRound = { request: msg.request, pattern, fit, targets, validation };
             alterationSources = { pattern, fit, targets };
           } catch (e) {
             if (e instanceof WebAssembly.RuntimeError) throw e;
@@ -129,6 +130,13 @@ onmessage = async (ev) => {
         return postMessage({ type: "result", request: msg.request, res, blobs, foldable,
           bodyCheckable: !!bodyRound, roundSources, alterationSources, alterationUnavailable }, Object.values(blobs).map((b) => b.buffer));
       } finally { round.free(); }
+    }
+    if (msg.type === "flatPreview") {
+      if (!alterationRound || msg.round !== alterationRound.request) throw Error("The pattern changed; run a current round first.");
+      if (typeof ftx.flat_preview_png !== "function") throw Error("Rebuild web/pkg via ./tools/build_web.sh to render labelled PNG previews.");
+      const labels = msg.labels !== false;
+      const png = ftx.flat_preview_png(alterationRound.pattern, alterationRound.validation ?? undefined, labels);
+      return postMessage({ type: "flatPreviewReady", request: msg.request, round: alterationRound.request, labels, png }, [png.buffer]);
     }
     if (msg.type === "alterSource") {
       if (typeof msg.source !== "string") throw Error("Choose an original source pattern JSON file.");
