@@ -1515,7 +1515,25 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
     let path = &args.positional[1];
     let (raw, _) = read_json(path)?;
     let validation = match args.options.get("validation") {
-        Some(v) => Some(read_json(v)?.0),
+        Some(file) => {
+            let (v, _) = read_json(file)?;
+            // `ftx validate --json` wraps the report in the CLI envelope.
+            let v = if v["schema"] == "ftx-cli/1" && v["command"] == "validate" {
+                v["result"].clone()
+            } else {
+                v
+            };
+            if !v["status"].is_string() {
+                return Err(bad_input(format!(
+                    "{file}: not a validation report (it has no status), so no seam could be marked"
+                ))
+                .repair(
+                    "pass a round's validation.json, or save `ftx validate PATTERN --measurements M \
+                     --fit F --json`",
+                ));
+            }
+            Some(v)
+        }
         None => None,
     };
     let pattern = Pattern::new(raw);

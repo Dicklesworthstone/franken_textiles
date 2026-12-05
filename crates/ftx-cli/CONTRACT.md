@@ -350,7 +350,8 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
 - `ftx report WS [--json]`: regenerates `WS/report.html` from existing `WS/rounds.jsonl` without creating
   a new round directory.
 - `ftx preview PATTERN --out PNG [--validation V] [--labels] [--json]`: the round's flat picture
-  (`preview.png`, spec 04 §11.8) for one pattern: failing seams red when a `validation.json` is given,
+  (`preview.png`, spec 04 §11.8) for one pattern: failing seams red when a `validation.json` (or saved `ftx validate --json` output) is given, a
+  document without a report status refused,
   and with `--labels` every vertex and edge id that `ftx alter` takes (the skill's `preview --labels`).
   Pixels, not a cutting file; refuses a BLOCKED pattern and never replaces an existing file. Every round
   also writes `preview.png` (`round.json` `preview_png`) beside its SVG previews.

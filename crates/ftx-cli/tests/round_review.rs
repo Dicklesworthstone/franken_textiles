@@ -276,6 +276,43 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
             .count()
             > 200
     );
+    // `ftx validate --json` output works as it is; a document that is no report is refused
+    let validated = ftx(&[
+        "validate",
+        "pattern.json",
+        "--measurements",
+        "measurements.json",
+        "--fit",
+        "fit.json",
+        "--json",
+    ]);
+    std::fs::write(dir.join("validated.json"), &validated.stdout).unwrap();
+    let out = ftx(&[
+        "preview",
+        "pattern.json",
+        "--validation",
+        "validated.json",
+        "--out",
+        "env.png",
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(red_pixels(&dir, "env.png") > 100);
+    let out = ftx(&[
+        "preview",
+        "pattern.json",
+        "--validation",
+        "fit.json",
+        "--out",
+        "wrong.png",
+    ]);
+    assert_ne!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not a validation report"));
+    assert!(!dir.join("wrong.png").exists());
     // without a validation nothing is red
     assert_eq!(
         ftx(&["preview", "pattern.json", "--out", "plain.png"])
