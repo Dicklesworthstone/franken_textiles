@@ -22,7 +22,9 @@
 // LIVE_STEP_S (or one trunk channel at most TRUNK_SPEED_DEG_S x LIVE_STEP_S) toward the target (session.advance /
 // advance_pose: the checked moving-body step), and posts the cloth as soon as that step is accepted. A new target
 // replaces the old one between steps. At the target the steps continue with the form still (the cloth swings and
-// settles) until no cloth point moved faster than QUIET_M_S over the step, or SETTLE_CAP steps passed.
+// settles) until every accepted substep stayed below QUIET_M_S for QUIET_STEPS consecutive still moves,
+// or SETTLE_CAP steps passed. Current engines supply actual endpoint velocities; older engines use
+// displacement over each returned substep, never a whole-move average that can hide a reversing swing.
 //
 // A page that wants another pose while a sew is running terminates this worker and starts a new one.
 // Positions are xyz in metres in the solver's frame (z up, the wearer facing -y).
@@ -160,7 +162,8 @@ async function resumeFrom(wasm, state, sources, { header, data, patternText, set
 // 50°/s is an arm raised at an everyday pace. Measured 2026-12-01 in Node (one thread, lined wool, 35° -> 80° then
 // settling): 1.5°, 3° and 5° a step took 84, 69 and 72 s in all; 2.5° keeps the updates frequent. The trunk
 // (a bend, turn or side bend: the session's pose channels) moves at 40°/s.
-const LIVE_STEP_S = 0.05, LIVE_SPEED_DEG_S = 50, TRUNK_SPEED_DEG_S = 40, QUIET_M_S = 0.004, SETTLE_CAP = 40;
+const LIVE_STEP_S = 0.05, LIVE_SPEED_DEG_S = 50, TRUNK_SPEED_DEG_S = 40;
+const QUIET_M_S = 0.004, QUIET_STEPS = 3, SETTLE_CAP = 40;
 // The session's present pose (arms, then each pose channel) and cloth (solver frame), the target being walked to,
 // and whether the loop runs. `channels` are the session summary's (empty with an engine or form without them).
 let at = [35, 35], atExtra = [], channels = [], baseArm = 35, lastCloth = new Float32Array(0), live = null, looping = false;
@@ -170,6 +173,39 @@ const toward = (from, to, speed = LIVE_SPEED_DEG_S) =>
   Math.abs(to - from) <= speed * LIVE_STEP_S ? to : from + Math.sign(to - from) * speed * LIVE_STEP_S;
 const yieldToMessages = () => new Promise(resolve => setTimeout(resolve, 0));
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+// `advance` returns [elapsed seconds, xyz...] for every accepted substep. Prefer the solver's
+// velocities when present; float32 replay displacements are only a fallback for staged older engines.
+// An incomplete or malformed speed receipt cannot establish quietness.
+function moveSpeed(samples, previous, solver) {
+  const n = previous.length, stride = n + 1, count = samples.length / stride;
+  if (!n || n % 3 || !Number.isInteger(count) || count < 1) return Infinity;
+  if (typeof solver.last_move === "function") {
+    try {
+      const report = JSON.parse(solver.last_move());
+      if (Object.prototype.hasOwnProperty.call(report, "max_speed_m_s")) {
+        const speeds = report.max_speed_m_s;
+        if (!Array.isArray(speeds) || speeds.length !== count
+          || speeds.some(speed => !Number.isFinite(speed) || speed < 0)) return Infinity;
+        return Math.max(...speeds);
+      }
+    } catch { return Infinity; }
+  }
+  let time = 0, speed = 0;
+  for (let offset = 0; offset < samples.length; offset += stride) {
+    const nextTime = samples[offset], dt = nextTime - time;
+    if (!Number.isFinite(dt) || dt <= 0) return Infinity;
+    const next = samples.subarray(offset + 1, offset + stride);
+    for (let i = 0; i < n; i += 3) {
+      const displacement = Math.hypot(next[i] - previous[i], next[i + 1] - previous[i + 1], next[i + 2] - previous[i + 2]);
+      if (!Number.isFinite(displacement)) return Infinity;
+      speed = Math.max(speed, displacement / dt);
+    }
+    previous = next;
+    time = nextTime;
+  }
+  return speed;
+}
 
 // The next step toward the target. A channel was baked with the arms at the base angle, so the trunk and the arms
 // are never both away from rest: arms that must move first wait for the trunk to come back straight, and a trunk
@@ -191,7 +227,7 @@ function nextPose(target, targetExtra) {
 async function liveLoop() {
   if (looping) return;
   looping = true;
-  let settled = 0, clothTime = 0;
+  let settled = 0, quietSteps = 0, clothTime = 0;
   while (session && live) {
     const step = nextPose(live.target, live.extra);
     const next = step.arms, nextExtra = step.extra;
@@ -210,20 +246,17 @@ async function liveLoop() {
     const wall = (performance.now() - began) / 1000;
     const n = lastCloth.length, stride = n + 1, substeps = samples.length / stride;
     const cloth = samples.slice(samples.length - n);
-    let fastest = 0;
-    for (let i = 0; i < n; i += 3) {
-      const dx = cloth[i] - lastCloth[i], dy = cloth[i + 1] - lastCloth[i + 1], dz = cloth[i + 2] - lastCloth[i + 2];
-      fastest = Math.max(fastest, Math.hypot(dx, dy, dz));
-    }
-    const speed = fastest / LIVE_STEP_S;
+    const speed = moveSpeed(samples, lastCloth, session);
+    quietSteps = still && speed < QUIET_M_S ? quietSteps + 1 : 0;
+    const quiet = quietSteps >= QUIET_STEPS;
     at = next;
     atExtra = nextExtra;
     lastCloth = cloth.slice();
     clothTime += LIVE_STEP_S;
     postMessage({ type: "state", left: at[0], right: at[1], extra: atExtra, cloth, wall, clothTime, speed, substeps, settling: still }, [cloth.buffer]);
-    if (still && (speed < QUIET_M_S || settled >= SETTLE_CAP)) {
+    if (still && (quiet || settled >= SETTLE_CAP)) {
       live = null;
-      postMessage({ type: "rest", left: at[0], right: at[1], extra: atExtra, quiet: speed < QUIET_M_S, speed, clothTime });
+      postMessage({ type: "rest", left: at[0], right: at[1], extra: atExtra, quiet, speed, clothTime });
       break;
     }
     await yieldToMessages();

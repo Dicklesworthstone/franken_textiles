@@ -86,9 +86,18 @@ publishes atomically, including solver history, final arms and diagnostics; a la
 refusal leaves the previous session intact. `last_move.body_sample_times_s` records
 crossed segment endpoints, while ordinary accepted sample times remain relative
 to the whole move. Moves confined to one sample interval retain their original
-arithmetic and report format. Carried starts and intermediate tolerances keep
+arithmetic and replay layout. Carried starts and intermediate tolerances keep
 their existing roles. This is consistency with the baked approximation, not new
 anatomical accuracy or empirical garment fit.
+
+The live-session receipt retains the solver's instantaneous maximum cloth speed
+for every accepted substep in `last_move.max_speed_m_s`, before viewer rounding.
+The posing room requires three consecutive still-body moves whose entire speed
+arrays stay below its existing 4 mm/s threshold. Older staged engines use every
+returned substep's displacement and duration as an explicitly weaker fallback.
+Reversing motion, malformed speed evidence and the 40-move stopping cap cannot
+establish quietness. This interactive stopping rule remains separate from the
+ordinary drape's 1 mm/s numerical gate and from physical fit.
 
 **Independent initial arm poses.** Optional `FoldSettings.arm_pose` contains finite
 `left_abduction_deg` and `right_abduction_deg` in 0..=180, overriding the common angle.

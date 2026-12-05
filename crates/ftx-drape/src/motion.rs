@@ -57,6 +57,10 @@ pub struct MotionSample {
     pub body: Vec<Vec3>,
     /// Converged implicit solve at this substep, before any qualified endpoint mass/impulse transfer.
     pub solve: SolveReport,
+    /// Maximum instantaneous cloth speed at this solved endpoint (m/s), before any qualified
+    /// endpoint mass/impulse transfer. Taken from the solver's velocities, not displacement
+    /// averaged over the requested move or rounded viewer positions.
+    pub max_speed_m_s: f64,
     /// Cumulative accepted irreversible membrane work in retained triangle order, joules.
     /// Present only when explicitly captured and a permanent membrane law is bound. This includes
     /// work before the motion request; heat consumers must subtract their initial accepted baseline.
@@ -670,6 +674,7 @@ fn advance_body_inner<S: Clone>(
             cloth: trial.x.clone(),
             body: new_c.body.vertices.clone(),
             solve,
+            max_speed_m_s: trial.v.iter().map(|v| v.norm()).fold(0.0, f64::max),
             membrane_plastic_dissipation_j: if capture.plastic {
                 trial.membrane_plastic_dissipation_j()?
             } else {

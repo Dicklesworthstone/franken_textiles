@@ -1226,8 +1226,9 @@ impl Session {
 
     /// The last accepted move's work: `trials` and `substeps`, and per accepted substep its solver
     /// report's `newton_iterations`, `ccd_limited`, `halvings`, `line_search_failures`, `factorizations`
-    /// and `pcg_iterations`; null before the first. Moves crossing baked samples additionally retain
-    /// their shared path boundaries in `body_sample_times_s`.
+    /// and `pcg_iterations`, plus its instantaneous maximum cloth speed in `max_speed_m_s`;
+    /// null before the first. Moves crossing baked samples additionally retain their shared path
+    /// boundaries in `body_sample_times_s`. Speeds come from the solver before replay rounding.
     #[must_use]
     pub fn last_move(&self) -> &Value {
         &self.last_move
@@ -1345,6 +1346,7 @@ impl Session {
             "line_search_failures": per_substep(|r| r.line_search_failures),
             "factorizations": per_substep(|r| r.factorizations),
             "pcg_iterations": per_substep(|r| r.pcg_iterations),
+            "max_speed_m_s": report.samples.iter().map(|s| s.max_speed_m_s).collect::<Vec<_>>(),
         });
         if fractions.len() > 1 {
             self.last_move["body_sample_times_s"] =
@@ -1747,6 +1749,16 @@ mod tests {
                 json!([0.125, 0.25])
             );
             assert_eq!(session.last_move()["trials"], json!(trials));
+            assert_eq!(
+                session.last_move()["max_speed_m_s"],
+                json!(
+                    report
+                        .samples
+                        .iter()
+                        .map(|s| s.max_speed_m_s)
+                        .collect::<Vec<_>>()
+                )
+            );
             assert_eq!(
                 format!("{:?}", session.scene.solver),
                 format!("{independent:?}")
