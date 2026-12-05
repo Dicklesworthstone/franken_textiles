@@ -21,7 +21,7 @@ interface Checks { status: string; basis: Record<string, string>; summary: { poi
 interface Result { pieces: Piece[]; checks: Checks; why: string[] }
 interface Opening { engine: { stamp: string }; drafted: { pieces: Piece[]; checks: Checks }; opening: Result & { tool: Kind; values: Record<string, number>; op: Op } }
 type Step = { op: Op; label: string };
-type Refusal = { code: string; message: string };
+type Refusal = { key: string; code: string; message: string };
 
 function useOpening() {
   const [data, setData] = useState<Opening | null | "failed">(null);
@@ -170,29 +170,33 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
     // The drafted bolero and the opening step are baked; anything else is replayed by the engine.
     if (key === draftedKey) { setShown({ ...data.drafted, why: [], key, ms: null, live: false }); setRefusal(null); return; }
     if (key === openingKey && !shown.live) { setShown({ ...first, key, ms: null, live: false }); setRefusal(null); return; }
+    if (key === shown.key) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("replay", { ops });
       if (!reply || stale) return;
-      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ code: reply.code, message: reply.message }); return; }
+      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ key, code: reply.code, message: reply.message }); return; }
       setRefusal(null);
       const r = reply.result as Result;
       setShown({ ...r, key, ms: reply.ms, live: true });
       setWhy(w => ({ ...w, ...Object.fromEntries(r.why.map((text, i) => [JSON.stringify(ops.slice(0, i + 1)), text])) }));
     }, 300);
     return () => { stale = true; clearTimeout(timer); };
-    // `shown.live` only decides whether the baked opening may be reused; it must not re-trigger a run.
+    // `shown.live`/`shown.key` only decide whether the cached/baked state may be reused; they must not re-trigger a run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ask, data]);
 
-  const busy = shown.key !== key && !refusal;
+  const activeRefusal = refusal?.key === key ? refusal : null;
+  const synced = shown.key === key && !activeRefusal;
+  const busy = !synced && !activeRefusal && state !== "failed";
   const c = shown.checks;
   const failingSeams = c.seams.filter(s => s.status !== "PASS");
   const failing = new Set(failingSeams.flatMap(s => [s.a, s.b].map(seamSide).map(x => `${x.piece}/${x.edge}`)));
   const fixable = failingSeams.filter(s => SEAMS[s.seam]);
   const choose = (k: Kind) => { setKind(k); setValues(defaults(toolOf(k))); setTrying(true); };
-  const keep = () => { if (trying) setSteps(s => [...s, { op: tool.make(values), label: describe(kind, values) }]); setTrying(false); };
+  const keep = () => { if (!synced) return; if (trying) setSteps(s => [...s, { op: tool.make(values), label: describe(kind, values) }]); setTrying(false); };
   const fix = (seam: string) => {
+    if (!synced) return;
     setSteps(s => [...s, ...(trying ? [{ op: tool.make(values), label: describe(kind, values) }] : []),
       { op: { op: "true-seam", seam, end: "end" }, label: `Trued the ${SEAMS[seam].toLowerCase()}` }]);
     setTrying(false);
@@ -227,14 +231,14 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
               <input type="range" min={p.min} max={p.max} step={p.step} value={values[p.key]} aria-label={p.label}
                 aria-valuetext={`${values[p.key]} ${p.unit === "%" ? "percent" : "millimetres"}`}
                 onChange={e => { const v = Number(e.target.value); setValues(s => ({ ...s, [p.key]: v })); }} /></label>)}
-            <div className="al-actions"><button type="button" className="al-primary" onClick={keep} disabled={busy || !!refusal}>Keep this change</button>
+            <div className="al-actions"><button type="button" className="al-primary" onClick={keep} disabled={!synced}>Keep this change</button>
               <button type="button" onClick={undo}>Don&rsquo;t</button></div>
           </div> : <p className="al-hint">Choose a change above{steps.length ? ", or undo the last step" : ""}.</p>}
-          {fixable.length > 0 && !busy && <div className="al-fixes">
+          {fixable.length > 0 && synced && <div className="al-fixes">
             <p>The engine can true a seam: move the end of one edge along the seam until the two edges match again.</p>
             {fixable.map(s => <button key={s.seam} type="button" onClick={() => fix(s.seam)}>True the {SEAMS[s.seam].toLowerCase()}</button>)}
           </div>}
-          {refusal && <p className="al-refused" role="alert"><b>The engine refuses {refusal.code.startsWith("step") ? refusal.code : "this"}.</b> {refusal.message}
+          {activeRefusal && <p className="al-refused" role="alert"><b>The engine refuses {activeRefusal.code.startsWith("step") ? activeRefusal.code : "this"}.</b> {activeRefusal.message}
             <small>the drawing and checks are the last ones it accepted</small></p>}
           <ol className="al-steps" aria-label="Steps kept">
             <li data-done>Drafted the bolero for the 92 cm reference wearer</li>
