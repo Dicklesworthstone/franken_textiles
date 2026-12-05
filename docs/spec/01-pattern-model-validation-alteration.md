@@ -723,7 +723,9 @@ structure checks themselves (the CLI does, after writing).
 - `history(doc, op, args, why)`: `meta` is created if absent; `meta.history` is created if absent and
   `{op, args, why}` appended; `meta.origin = "VECTOR_EDIT"` (inserted after `history` if new).
   `meta.source` is never touched.
-- `piece(doc, pid)`: first piece with that id, else KeyError `no piece '{pid}'`.
+- `piece(doc, pid)`: first piece with that id, else KeyError `no piece '{pid}'`. (Port: the refusal keeps
+  this message, and those for an unknown vertex, edge, seam or source instance, word for word, and adds
+  the ids there are as repairs; an instance id such as `sleeve.R` is pointed at its piece `sleeve`.)
 - `shift_marks(piece, fn)`: if the piece has a grain (either form) it becomes
   `[fn(p0), fn(p1)]` (always the pair form afterwards); every item of `internal`, `decor` and
   `trace_marks` has each point of `pts` replaced by `fn(point)`. Notches (fractions), drills and

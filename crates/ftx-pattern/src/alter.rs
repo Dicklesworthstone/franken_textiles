@@ -23,13 +23,50 @@ fn built(doc: &Value) -> Result<Pattern, Refusal> {
     }
 }
 
+/// `message` (the reference's) with the ids there are as a repair, and an instance id (`sleeve.R`) pointed at
+/// its piece: alterations change the piece as drafted.
+fn unknown(message: String, what: &str, wanted: &str, have: &[&str]) -> Refusal {
+    let mut refusal = invalid(message);
+    if let Some(stem) = [".R", ".L"]
+        .iter()
+        .find_map(|s| wanted.strip_suffix(s))
+        .filter(|stem| have.contains(stem))
+    {
+        refusal = refusal.repair(format!(
+            "{wanted} is an instance of {stem}; alterations change the piece as drafted: give {stem}"
+        ));
+    }
+    refusal.repair(format!("{what}: {}", have.join(", ")))
+}
+
 fn piece_mut<'a>(doc: &'a mut Value, pid: &str) -> Result<&'a mut Value, Refusal> {
-    doc.get_mut("pieces")
+    let pieces = doc
+        .get_mut("pieces")
         .and_then(Value::as_array_mut)
-        .ok_or_else(|| invalid("pieces must be an array"))?
-        .iter_mut()
-        .find(|p| p["id"].as_str() == Some(pid))
-        .ok_or_else(|| invalid(format!("no piece '{pid}'")))
+        .ok_or_else(|| invalid("pieces must be an array"))?;
+    match pieces.iter().position(|p| p["id"].as_str() == Some(pid)) {
+        Some(i) => Ok(&mut pieces[i]),
+        None => {
+            let have: Vec<&str> = pieces.iter().filter_map(|p| p["id"].as_str()).collect();
+            Err(unknown(format!("no piece '{pid}'"), "pieces", pid, &have))
+        }
+    }
+}
+
+/// A repair listing the pattern's seam ids.
+fn seam_list(pattern: &Pattern) -> String {
+    let ids: Vec<&str> = pattern.seams().iter().filter_map(|s| s.id()).collect();
+    format!("seams: {}", ids.join(", "))
+}
+
+/// The ids of a piece's edges, in loop order.
+fn edge_ids(piece: &Value) -> Vec<&str> {
+    piece["edges"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|e| e["id"].as_str())
+        .collect()
 }
 
 fn point(value: &Value) -> Result<Vec2, Refusal> {
@@ -55,11 +92,21 @@ fn rounded(p: Vec2) -> Vec2 {
 }
 
 fn vertex_mut<'a>(piece: &'a mut Value, vid: &str) -> Result<&'a mut Value, Refusal> {
-    piece
+    let pid = piece["id"].as_str().unwrap_or("the piece").to_string();
+    let vertices = piece
         .get_mut("vertices")
         .and_then(Value::as_object_mut)
-        .and_then(|v| v.get_mut(vid))
-        .ok_or_else(|| invalid(format!("no vertex '{vid}'")))
+        .ok_or_else(|| invalid(format!("no vertex '{vid}'")))?;
+    let have: Vec<String> = vertices.keys().cloned().collect();
+    vertices.get_mut(vid).ok_or_else(|| {
+        let have: Vec<&str> = have.iter().map(String::as_str).collect();
+        unknown(
+            format!("no vertex '{vid}'"),
+            &format!("{pid}'s vertices"),
+            vid,
+            &have,
+        )
+    })
 }
 
 fn map_vertices(piece: &mut Value, f: &impl Fn(Vec2) -> Vec2) -> Result<(), Refusal> {
@@ -243,7 +290,14 @@ pub fn move_control(
                 .iter()
                 .position(|edge| edge["id"].as_str() == Some(eid))
         })
-        .ok_or_else(|| invalid(format!("{pid}: no edge '{eid}'")))?;
+        .ok_or_else(|| {
+            unknown(
+                format!("{pid}: no edge '{eid}'"),
+                &format!("{pid}'s edges"),
+                eid,
+                &edge_ids(piece),
+            )
+        })?;
     let edge = &piece["edges"][edge_index];
     let vertex = |field: &str| {
         let id = edge[field]
@@ -256,10 +310,25 @@ pub fn move_control(
     let count = match edge["curve"]["type"].as_str() {
         Some("quad") => 1,
         Some("cubic") => 2,
-        _ => {
-            return Err(invalid(
-                "move-control needs a quadratic or cubic Bézier edge",
+        other => {
+            let bendable: Vec<&str> = piece["edges"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .filter(|e| matches!(e["curve"]["type"].as_str(), Some("quad" | "cubic")))
+                .filter_map(|e| e["id"].as_str())
+                .collect();
+            let refusal = invalid(format!(
+                "move-control needs a quadratic or cubic Bézier edge; {pid}/{eid} is {}",
+                other.map_or("a straight line".to_string(), |t| format!("a {t} curve"))
             ));
+            return Err(if bendable.is_empty() {
+                refusal.repair(format!(
+                    "{pid} has no Bézier edge: move a vertex (alter move) instead"
+                ))
+            } else {
+                refusal.repair(format!("{pid}'s Bézier edges: {}", bendable.join(", ")))
+            });
         }
     };
     let controls = edge["curve"]["c"]
@@ -319,9 +388,11 @@ pub fn transfer_curve(
     let (iid, src_edge) = edge_ref(src_ref)?;
     let (pid, dst_edge) = edge_ref(dst_ref)?;
     let pattern = built(source)?;
-    let instance = pattern
-        .instance(iid)
-        .ok_or_else(|| invalid(format!("no instance '{iid}'")))?;
+    let instance = pattern.instance(iid).ok_or_else(|| {
+        let have: Vec<&str> = pattern.instances.iter().map(|i| i.id.as_str()).collect();
+        invalid(format!("no instance '{iid}'"))
+            .repair(format!("instances of the source: {}", have.join(", ")))
+    })?;
     let points = instance
         .edge_dense(src_edge, TRANSFER_DENSE)
         .map_err(|e| invalid(e.to_string()))?;
@@ -340,14 +411,26 @@ pub fn transfer_curve(
         controls.push([py::round(t, 5), py::round(h, 5)]);
     }
     let mut out = doc.clone();
-    let edge = piece_mut(&mut out, pid)?
+    let edges = piece_mut(&mut out, pid)?
         .get_mut("edges")
         .and_then(Value::as_array_mut)
         .ok_or_else(|| invalid("edges must be an array"))?;
-    let edge = edge
+    let have: Vec<String> = edges
+        .iter()
+        .filter_map(|e| e["id"].as_str().map(str::to_string))
+        .collect();
+    let edge = edges
         .iter_mut()
         .find(|e| e["id"].as_str() == Some(dst_edge))
-        .ok_or_else(|| invalid(format!("{pid}: no edge '{dst_edge}'")))?;
+        .ok_or_else(|| {
+            let have: Vec<&str> = have.iter().map(String::as_str).collect();
+            unknown(
+                format!("{pid}: no edge '{dst_edge}'"),
+                &format!("{pid}'s edges"),
+                dst_edge,
+                &have,
+            )
+        })?;
     edge["curve"] = json!({"type": "poly", "c": controls});
     history(
         &mut out,
@@ -452,7 +535,7 @@ pub fn true_seam(doc: &Value, seam_id: &str, end: &str) -> Result<Value, Refusal
         .seams()
         .iter()
         .find(|s| s.id() == Some(seam_id))
-        .ok_or_else(|| invalid(format!("no seam '{seam_id}'")))?;
+        .ok_or_else(|| invalid(format!("no seam '{seam_id}'")).repair(seam_list(&pattern)))?;
     let m = &seam.0;
     let band = if m.contains_key("ratio_band") {
         m.get("ratio_band")
@@ -563,6 +646,11 @@ pub fn cap_ease(doc: &Value, pid: &str, seams: &[String], target: f64) -> Result
             .iter()
             .filter(|s| s.id() == Some(id.as_str()))
             .count();
+        if count == 0 {
+            return Err(
+                invalid(format!("expected one seam '{id}', found 0")).repair(seam_list(&pattern))
+            );
+        }
         if count != 1 {
             return Err(invalid(format!("expected one seam '{id}', found {count}")));
         }
@@ -817,6 +905,68 @@ mod tests {
         let mut collapsed = source.clone();
         collapsed["pieces"][0]["vertices"]["c"] = json!([100, 0]);
         assert!(move_control(&collapsed, "panel", "right", 0, 0.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_name_that_is_not_there_is_refused_with_the_names_there_are() {
+        let mut panel = rectangle("panel", 50.0);
+        panel["cut"] = json!({"qty": 2});
+        panel["edges"][1]["curve"] = json!({"type": "quad", "c": [[0.5, 0.1]]});
+        let mut doc = document(vec![panel, rectangle("band", 20.0)]);
+        doc["seams"] = json!([{"id": "side", "a": "panel.R/left", "b": "panel.L/left"}]);
+        let refused = |r: Result<Value, Refusal>| {
+            let e = r.unwrap_err();
+            (e.message, e.repairs)
+        };
+        // the reference's messages, the names there are as repairs
+        assert_eq!(
+            refused(move_vertex(&doc, "pannel", "a", 1.0, 0.0)),
+            (
+                "no piece 'pannel'".into(),
+                vec!["pieces: panel, band".into()]
+            )
+        );
+        assert_eq!(
+            refused(move_vertex(&doc, "panel.R", "a", 1.0, 0.0)).1,
+            [
+                "panel.R is an instance of panel; alterations change the piece as drafted: give panel",
+                "pieces: panel, band"
+            ]
+        );
+        assert_eq!(
+            refused(move_vertex(&doc, "panel", "z", 1.0, 0.0)),
+            (
+                "no vertex 'z'".into(),
+                vec!["panel's vertices: a, b, c, d".into()]
+            )
+        );
+        assert_eq!(
+            refused(move_control(&doc, "panel", "rite", 0, 1.0, 0.0)),
+            (
+                "panel: no edge 'rite'".into(),
+                vec!["panel's edges: bottom, right, top, left".into()]
+            )
+        );
+        assert_eq!(
+            refused(move_control(&doc, "panel", "top", 0, 1.0, 0.0)),
+            (
+                "move-control needs a quadratic or cubic Bézier edge; panel/top is a straight line"
+                    .into(),
+                vec!["panel's Bézier edges: right".into()]
+            )
+        );
+        assert_eq!(
+            refused(move_control(&doc, "band", "top", 0, 1.0, 0.0)).1,
+            ["band has no Bézier edge: move a vertex (alter move) instead"]
+        );
+        assert_eq!(
+            refused(true_seam(&doc, "sides", "end")),
+            ("no seam 'sides'".into(), vec!["seams: side".into()])
+        );
+        assert_eq!(
+            refused(cap_ease(&doc, "panel", &["nope".to_string()], 1.1)).1,
+            ["seams: side"]
+        );
     }
 
     #[test]
