@@ -217,7 +217,7 @@ const USAGE: &str = "usage:
       TARGET: svg pdf letter a4 copyshop projector dxf astm aama flat-dxf hpgl cutter garmentcode embroidery all
   ftx check DIR [--pattern-ref PATTERN] [--json]
   ftx trace IMAGE.png|.jpg|.webp --out DIR [--crop X,Y,W,H] [--channel auto|bgdist|dark|light|gray|sat|r|g|b|edge]
-            [--invert|--no-invert] [--threshold N] [--bg R,G,B] [--stroke PX] [--close 3] [--open PX] [--corner-deg 35]
+            [--invert|--no-invert] [--threshold otsu|adaptive] [--bg R,G,B] [--stroke PX] [--close 3] [--open PX] [--corner-deg 35]
             [--soft-deg 70] [--simplify-frac 0.003] [--smooth 1.2] [--min-area-frac 0.01]
             [--erase X,Y,W,H ...] [--no-dashes] [--px-out FILE] [--json]
   ftx trace IMAGE --mask EDITED_MASK.png --out NEW_DIR [--crop X,Y,W,H as before] [piece options] [--json]
@@ -513,7 +513,13 @@ fn known_options(args: &Args, command: &str, allowed: &[&str]) -> Result<(), Ref
             if !near.is_empty() {
                 refusal = refusal.repair(format!("did you mean --{}?", near.join(" or --")));
             }
-            Err(refusal.repair(format!("options: --{}", allowed.join(", --"))))
+            if allowed.is_empty() {
+                Err(refusal
+                    .repair("this command takes no options (except --json)")
+                    .repair(usage_for(&args.positional)))
+            } else {
+                Err(refusal.repair(format!("options: --{}", allowed.join(", --"))))
+            }
         }
         None => Ok(()),
     }
@@ -560,7 +566,15 @@ fn required<'a>(args: &'a Args, name: &str) -> Result<&'a str, Refusal> {
 
 fn fit_spec(args: &Args) -> Result<Value, Refusal> {
     match args.options.get("fit") {
-        Some(p) => Ok(read_json(p)?.0),
+        Some(p) => {
+            let spec = read_json(p)?.0;
+            if !spec.is_object() || !spec["points"].is_array() {
+                return Err(bad_input(format!(
+                    "{p}: fit spec must be an object with a points list"
+                )));
+            }
+            Ok(spec)
+        }
         None => Ok(json!({"points": []})),
     }
 }
@@ -4597,5 +4611,99 @@ mod tests {
                 refused.repairs
             );
         }
+    }
+
+    #[test]
+    fn known_options_on_zero_option_command_reports_no_options_instead_of_dangling_prefix() {
+        let args = parse(&argv(&["report", "ws", "--foo", "bar"])).unwrap();
+        let refusal = known_options(&args, "report", &[]).unwrap_err();
+        assert_eq!(refusal.code, RefusalCode::InvalidDocument);
+        assert_eq!(refusal.message, "ftx report has no option --foo");
+        assert!(
+            refusal.repairs.iter().all(|repair| repair != "options: --"),
+            "dangling options prefix leaked into repairs: {:?}",
+            refusal.repairs
+        );
+        assert_eq!(
+            refusal.repairs[0],
+            "this command takes no options (except --json)"
+        );
+        assert!(
+            refusal.repairs[1].contains("ftx report WS"),
+            "expected command usage in repairs: {:?}",
+            refusal.repairs
+        );
+        assert!(usage_for(&argv(&["trace"])).contains("--threshold otsu|adaptive"));
+    }
+
+    #[test]
+    fn cmd_validate_refuses_malformed_or_swapped_fit_spec_instead_of_silent_converged() {
+        let dir = std::env::temp_dir().join(format!(
+            "ftx-cli-validate-bad-fit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pattern = dir.join("pattern.json");
+        let measurements = dir.join("measurements.json");
+        std::fs::write(
+            &pattern,
+            r#"{"schema":"fabric-pattern/1","style":"PANEL","units":"mm","pieces":[{"id":"p1","name":"P1","cut":{"qty":1},"grain":[[10,10],[10,90]],"vertices":{"a":[0,0],"b":[100,0],"c":[100,100],"d":[0,100]},"edges":[{"id":"e1","from":"a","to":"b"},{"id":"e2","from":"b","to":"c"},{"id":"e3","from":"c","to":"d"},{"id":"e4","from":"d","to":"a"}]}],"seams":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(&measurements, r#"{"chest":540}"#).unwrap();
+
+        for (name, body) in [
+            ("empty.json", "{}"),
+            ("array.json", "[]"),
+            ("swapped_meas.json", r#"{"chest":540}"#),
+            ("bad_points_str.json", r#"{"points":"oops"}"#),
+            ("bad_points_null.json", r#"{"points":null}"#),
+        ] {
+            let bad_fit = dir.join(name);
+            std::fs::write(&bad_fit, body).unwrap();
+            let args = parse(
+                &[
+                    "validate",
+                    pattern.to_str().unwrap(),
+                    "--measurements",
+                    measurements.to_str().unwrap(),
+                    "--fit",
+                    bad_fit.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let refusal = cmd_validate(&args).unwrap_err();
+            assert_eq!(refusal.code, RefusalCode::InvalidDocument, "{name}");
+            assert!(
+                refusal
+                    .message
+                    .contains("fit spec must be an object with a points list"),
+                "{name} -> {refusal}"
+            );
+        }
+
+        // An explicit empty points list remains accepted (reference parity).
+        let empty_points = dir.join("empty_points.json");
+        std::fs::write(&empty_points, r#"{"schema":"fabric-fit/1","points":[]}"#).unwrap();
+        let ok_args = parse(
+            &[
+                "validate",
+                pattern.to_str().unwrap(),
+                "--measurements",
+                measurements.to_str().unwrap(),
+                "--fit",
+                empty_points.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let (result, code, _) = cmd_validate(&ok_args).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(result["status"], "CONVERGED");
     }
 }
