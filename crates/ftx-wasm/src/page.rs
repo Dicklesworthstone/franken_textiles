@@ -297,7 +297,8 @@ fn base_body_file(body: &PyJson, today: &str) -> Result<Value, String> {
     let get = |k: &str| body.get(k).cloned().unwrap_or(PyJson::Null);
     let mode = match get("mode") {
         PyJson::Str(s) => s,
-        _ => "chart".into(),
+        PyJson::Null => "chart".into(),
+        other => return Err(format!("unknown body mode {}", py_str(&other))),
     };
     if mode == "file" {
         let data = get("measurements").to_value();
@@ -310,6 +311,9 @@ fn base_body_file(body: &PyJson, today: &str) -> Result<Value, String> {
         }
         // Uploaded records are authoritative; cached predictions cannot choose the round's body/gate.
         return fuse(&data, true).map_err(msg);
+    }
+    if mode != "chart" && mode != "tape" {
+        return Err(format!("unknown body mode {}", py::repr_str(&mode)));
     }
     let stature = number(&get("stature_cm"))? * 10.0;
     if !(500.0..=2200.0).contains(&stature) {
@@ -363,27 +367,34 @@ fn base_body_file(body: &PyJson, today: &str) -> Result<Value, String> {
         )
         .map_err(msg)?,
     );
-    if let Some(PyJson::Dict(tape)) = body.get("tape") {
-        for (name, value) in tape {
-            if matches!(value, PyJson::Null) || matches!(value, PyJson::Str(s) if s.is_empty()) {
-                continue;
+    match body.get("tape") {
+        None | Some(PyJson::Null) => {}
+        Some(PyJson::Dict(tape)) => {
+            for (name, value) in tape {
+                if matches!(value, PyJson::Null) || matches!(value, PyJson::Str(s) if s.is_empty())
+                {
+                    continue;
+                }
+                let name = canonical_name(name);
+                if catalogue().get(&name).is_none() {
+                    return Err(format!("unknown measurement {}", py::repr_str(&name)));
+                }
+                let deg = unit(&name) == "deg";
+                let v = if deg {
+                    number(value)?
+                } else {
+                    number(value)? * 10.0
+                };
+                if !v.is_finite() || v <= 0.0 {
+                    return Err(format!("{name}: {} is not a measurement", py_str(value)));
+                }
+                let s = sigma(&name).filter(|&s| s != 0.0).unwrap_or(10.0);
+                records.push(
+                    make_record(&name, v, s, "MEASURED_TAPE", method, None, "").map_err(msg)?,
+                );
             }
-            let name = canonical_name(name);
-            if catalogue().get(&name).is_none() {
-                return Err(format!("unknown measurement {}", py::repr_str(&name)));
-            }
-            let deg = unit(&name) == "deg";
-            let v = if deg {
-                number(value)?
-            } else {
-                number(value)? * 10.0
-            };
-            if !v.is_finite() || v <= 0.0 {
-                return Err(format!("{name}: {} is not a measurement", py_str(value)));
-            }
-            let s = sigma(&name).filter(|&s| s != 0.0).unwrap_or(10.0);
-            records.push(make_record(&name, v, s, "MEASURED_TAPE", method, None, "").map_err(msg)?);
         }
+        Some(_) => return Err("tape measurements must be an object".into()),
     }
     let raw = json!({"schema": "fabric-measurements/1", "wearer": wearer, "taken_on": today,
         "records": records, "fused": {}});
@@ -562,7 +573,11 @@ fn run_selected(
     let mut validation_body = None;
     let mut draft_validation = None;
     let (data, data_doc, spec) = if truthy(&pattern_in.to_value()) {
-        let spec = Some(field("fit_spec").to_value()).filter(truthy);
+        let spec = match field("fit_spec").to_value() {
+            Value::Null => None,
+            spec if spec.is_object() && spec["points"].is_array() => Some(spec),
+            _ => return Err("fit spec must be an object with a points list".into()),
+        };
         (pattern_in.to_value(), pattern_in, spec)
     } else {
         let program = match field("program") {

@@ -780,3 +780,83 @@ fn the_page_round_takes_the_command_line_export_options() {
     let err = ftx_wasm::page::run(&unscaled.to_string(), TODAY, CREATED).unwrap_err();
     assert!(err.contains("seam allowance"), "{err}");
 }
+
+#[test]
+fn browser_round_refuses_malformed_fit_spec_unknown_body_mode_and_non_object_tape() {
+    let pattern = json!({
+        "schema": "fabric-pattern/1",
+        "style": "PANEL",
+        "units": "mm",
+        "pieces": [{
+            "id": "p1",
+            "name": "P1",
+            "cut": {"qty": 1},
+            "grain": [[10, 10], [10, 90]],
+            "vertices": {"a": [0, 0], "b": [100, 0], "c": [100, 100], "d": [0, 100]},
+            "edges": [
+                {"id": "e1", "from": "a", "to": "b"},
+                {"id": "e2", "from": "b", "to": "c"},
+                {"id": "e3", "from": "c", "to": "d"},
+                {"id": "e4", "from": "d", "to": "a"}
+            ]
+        }],
+        "seams": []
+    });
+
+    // Omitted and null fit_spec still fall back to default_fit_spec.
+    for extra in [None, Some(Value::Null)] {
+        let mut req = json!({
+            "body": {"mode": "chart", "stature_cm": 92},
+            "pattern": pattern,
+        });
+        if let Some(v) = extra {
+            req["fit_spec"] = v;
+        }
+        let round = ftx_wasm::page::run(&req.to_string(), TODAY, CREATED).unwrap();
+        assert_eq!(round.page.to_value()["basis"]["flat"], "CONVERGED");
+    }
+
+    // Swapped or malformed fit_spec must refuse rather than silently validating zero points.
+    for bad in [
+        json!({}),
+        json!([]),
+        json!("fit"),
+        json!({"schema": "fabric-measurements/1", "records": []}),
+        json!({"points": "oops"}),
+        json!({"points": null}),
+    ] {
+        let req = json!({
+            "body": {"mode": "chart", "stature_cm": 92},
+            "pattern": pattern,
+            "fit_spec": bad,
+        });
+        let err = ftx_wasm::page::run(&req.to_string(), TODAY, CREATED).unwrap_err();
+        assert!(
+            err.contains("fit spec must be an object with a points list"),
+            "{bad} -> {err}"
+        );
+    }
+
+    // Unknown or mistyped body modes must refuse instead of falling through to tape/chart.
+    for bad_mode in [json!("charts"), json!("files"), json!(123), json!(false)] {
+        let req = json!({
+            "body": {"mode": bad_mode, "stature_cm": 92},
+            "program": "fez",
+        });
+        let err = ftx_wasm::page::run(&req.to_string(), TODAY, CREATED).unwrap_err();
+        assert!(err.contains("unknown body mode"), "{bad_mode} -> {err}");
+    }
+
+    // Non-object tape payloads must refuse instead of silently dropping all readings.
+    for bad_tape in [json!([54, 53]), json!("chest=54"), json!(54)] {
+        let req = json!({
+            "body": {"mode": "tape", "stature_cm": 92, "tape": bad_tape},
+            "program": "fez",
+        });
+        let err = ftx_wasm::page::run(&req.to_string(), TODAY, CREATED).unwrap_err();
+        assert!(
+            err.contains("tape measurements must be an object"),
+            "{bad_tape} -> {err}"
+        );
+    }
+}
