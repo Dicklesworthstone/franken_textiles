@@ -640,6 +640,14 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     if let Some(note) = own.as_ref().and_then(|s| fit_notes(s, &spec)) {
         notes.push(note);
     }
+    // Port note: the reference judges an empty contract CONVERGED without saying nothing was measured.
+    if spec["points"].as_array().is_some_and(Vec::is_empty) {
+        notes.push(
+            "the fit contract has no points: no ease is checked, so the flat verdict rests on seams, \
+             truing and completeness alone; add points to fit_spec.json to judge fit"
+                .into(),
+        );
+    }
     if unscaled {
         notes.push(
             "pattern is UNSCALED (1 unit = 1 px): establish scale before judging fit or simulating"

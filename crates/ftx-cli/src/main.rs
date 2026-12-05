@@ -1,7 +1,7 @@
 //! `ftx`: the FrankenTextiles command line (plan §14). It mirrors the reference's `fab` commands so the
 //! skill can call it subsystem by subsystem as each reaches parity. This first cut has:
 //!
-//! - `ftx validate PATTERN --measurements M [--fit F] [--json]`: the flat validation (seam walk, truing,
+//! - `ftx validate PATTERN --measurements M --fit F [--json]`: the flat validation (seam walk, truing,
 //!   points of measure), bit-exact with the reference.
 //! - `ftx drape PATTERN --measurements M --out DIR [--fit F] [--sew N] [--drape N] [--elastic-ea N]
 //!   [--model PATH] [--self-contact-mm MM] [--self-mu MU] [--json]`: an Anny body fitted to the wearer's
@@ -64,7 +64,7 @@ const USAGE: &str = "usage:
   ftx draft zouave_bolero|zouave_trousers|fez --measurements M --out DIR [--style S.json] [--fabric F.json | --material-bindings B.json] [--json]
   ftx draft PROGRAM --measurements M --ws WS [--style S.json] [--fabric F.json | --material-bindings B.json] [--update-measurements] [--as-of DATE] [--no-priors] [--json]
             [--model PATH] [--body-fit REPORT] (draft from a tape-fitted or accepted body; MODEL_FIT, not new measurements)
-  ftx validate PATTERN --measurements M [--fit F] [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
+  ftx validate PATTERN --measurements M --fit F [--model PATH] [--body-fit REPORT] [--flat-body] [--json]
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
             [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
@@ -551,11 +551,11 @@ fn nearest_options<'a>(name: &str, allowed: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
+/// The option's value, or a refusal carrying the command's usage entry (as a parse error does).
 fn required<'a>(args: &'a Args, name: &str) -> Result<&'a str, Refusal> {
-    args.options
-        .get(name)
-        .map(String::as_str)
-        .ok_or_else(|| bad_input(format!("--{name} is required")))
+    args.options.get(name).map(String::as_str).ok_or_else(|| {
+        bad_input(format!("--{name} is required")).repair(usage_for(&args.positional))
+    })
 }
 
 fn fit_spec(args: &Args) -> Result<Value, Refusal> {
@@ -888,7 +888,9 @@ fn cmd_alter(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 .parse()
                 .map_err(|_| bad_input(format!("--{k} must be a number"))),
             (None, Some(d)) => Ok(d),
-            (None, None) => Err(bad_input(format!("--{k} is required"))),
+            (None, None) => {
+                Err(bad_input(format!("--{k} is required")).repair(usage_for(&args.positional)))
+            }
         }
     };
     let result = match op {
@@ -1053,6 +1055,24 @@ fn cmd_validate(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let pattern_path = &args.positional[1];
     let (pat, _) = fold::pattern_document(std::path::Path::new(pattern_path))?;
     let (meas, _) = read_json(required(args, "measurements")?)?;
+    // Required as in the reference (spec 01 9.7): with no fit spec no ease is checked, and a pattern
+    // whose seams pass would read CONVERGED with nothing measured.
+    if !args.options.contains_key("fit") {
+        let beside = std::path::Path::new(pattern_path).with_file_name("fit_spec.json");
+        let mut refusal = bad_input("--fit is required: without a fit spec no ease is checked");
+        refusal = if beside.is_file() {
+            refusal.repair(format!(
+                "the fit spec ftx draft wrote beside the pattern: --fit {}",
+                beside.display()
+            ))
+        } else {
+            refusal.repair(
+                "ftx draft writes fit_spec.json beside pattern.json; for a pattern with no drafting \
+                 program, ftx round writes the role-based default to WS/fit_spec.json",
+            )
+        };
+        return Err(refusal.repair(usage_for(&args.positional)));
+    }
     let spec = fit_spec(args)?;
     let selected = ["model", "body-fit", "flat-body"]
         .iter()
@@ -2449,6 +2469,20 @@ mod tests {
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    #[test]
+    fn a_missing_required_option_is_refused_with_the_command_s_usage() {
+        let validate = parse(&argv(&["validate", "p.json"])).unwrap();
+        let refusal = required(&validate, "measurements").unwrap_err();
+        assert_eq!(refusal.message, "--measurements is required");
+        assert_eq!(refusal.repairs, [usage_for(&argv(&["validate"]))]);
+        assert!(refusal.repairs[0].contains("ftx validate PATTERN --measurements M"));
+        // the subcommand's entry alone, not move-control's
+        let alter = parse(&argv(&["alter", "move", "p.json", "--piece", "a"])).unwrap();
+        let usage = &required(&alter, "vertex").unwrap_err().repairs[0];
+        assert!(usage.starts_with("usage:\n  ftx alter move PATTERN --piece P --vertex V"));
+        assert!(!usage.contains("move-control"));
     }
 
     #[test]

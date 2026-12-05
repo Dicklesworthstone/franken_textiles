@@ -109,6 +109,20 @@ fn drafts_validate_and_export_like_the_reference() {
             0,
         );
         assert_eq!(v["result"]["status"], "CONVERGED", "{program}");
+        // no fit spec, no ease checked: refused (the reference requires --fit), pointing at the draft's
+        let unfit = run(
+            &dir,
+            &["validate", "d/pattern.json", "--measurements", "m.json"],
+            3,
+        );
+        assert_eq!(
+            unfit["refusal"]["message"],
+            "--fit is required: without a fit spec no ease is checked"
+        );
+        assert_eq!(
+            unfit["refusal"]["repairs"][0],
+            "the fit spec ftx draft wrote beside the pattern: --fit d/fit_spec.json"
+        );
         let e = run(
             &dir,
             &[

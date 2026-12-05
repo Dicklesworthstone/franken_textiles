@@ -177,3 +177,22 @@ fn failed_physics_is_distinct_from_flat_success_in_the_review() {
     assert!(!html.contains("Original accepted body fit"));
     assert!(!dir.join("ws/rounds/000/sim/sim_report.json").exists());
 }
+
+#[test]
+fn a_round_judged_by_a_fit_contract_without_points_says_no_ease_was_checked() {
+    let dir = setup("zouave_bolero");
+    let mut fit = read(&dir, "fit.json");
+    fit["points"] = json!([]);
+    save(&dir, "fit.json", &fit);
+    let r = run(&dir, &[], 0);
+    // the reference's verdict (validation of no points), with the basis said out loud
+    assert_eq!(r["result"]["basis"]["flat"], "CONVERGED");
+    let notes = read(&dir, "ws/rounds/000/round.json")["auto_notes"].clone();
+    assert!(
+        notes.as_array().unwrap().iter().any(|n| n
+            .as_str()
+            .unwrap()
+            .starts_with("the fit contract has no points: no ease is checked")),
+        "{notes}"
+    );
+}
