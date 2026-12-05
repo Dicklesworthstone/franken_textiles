@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { fullControls } from "./atelier3d/viewControls";
 import SiteHeader from "./site/SiteHeader";
 import SiteFooter from "./site/SiteFooter";
 import Crumbs from "./site/Crumbs";
@@ -138,7 +139,6 @@ function RveViewport({ state }: { state: RveState }) {
     camera.up.set(0, 0, 1);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
     controls.target.set(0, 0, 0);
 
     scene.add(new THREE.AmbientLight(0xfff4e2, 1.35));
@@ -161,12 +161,13 @@ function RveViewport({ state }: { state: RveState }) {
     // The document's `contacts` are not drawn: those points lie 0.5 mm from one course and 1.0-1.2 mm from the
     // other in this geometry, so they are not where the drawn yarns touch.
 
-    let raf = 0;
-    const render = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(render);
-    };
+    // Painted when the camera moves, not every frame: an endless loop kept the GPU busy, and the page
+    // stuttering, while the reader scrolled past. The shared controls give it the site's camera grammar
+    // (a plain wheel scrolls the page; Ctrl/⌘ + wheel or a pinch zooms).
+    const render = () => renderer.render(scene, camera);
+    controls.update();
+    const view = fullControls(controls, renderer.domElement, { paint: render });
+    controls.addEventListener("change", render);
     render();
 
     const onResize = () => {
@@ -175,12 +176,14 @@ function RveViewport({ state }: { state: RveState }) {
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
+      render();
     };
     window.addEventListener("resize", onResize);
 
     return () => {
-      cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
+      controls.removeEventListener("change", render);
+      view.dispose();
       controls.dispose();
       renderer.dispose();
     };
