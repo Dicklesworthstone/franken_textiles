@@ -113,7 +113,7 @@ function GateRoom({ data, state }: { data: GateData; state: EngineState }) {
   // What is on show: the baked list and gate until the reader changes something, then the engine's.
   const [shown, setShown] = useState<{ fields: Field[]; gate: Gate; ms: number | null; live: boolean; key: string }>(
     { ...data.programs[GATE_DEFAULTS.program], ms: null, live: false, key: "" });
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [refusal, setRefusal] = useState<(Refusal & { for: GateSettings }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const ask = useMemo(() => engine.latest(), []);
@@ -136,7 +136,7 @@ function GateRoom({ data, state }: { data: GateData; state: EngineState }) {
       const reply = await ask("gate", { ...gateRequest(settings), fields: shown.key === wearerKey ? null : fieldsRequest(settings) });
       if (!reply || stale) return;
       setBusy(false);
-      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ code: reply.code, message: reply.message }); return; }
+      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ for: settings, code: reply.code, message: reply.message }); return; }
       setRefusal(null);
       setShown(s => ({ fields: reply.result.fields ?? s.fields, gate: reply.result, ms: reply.ms, live: true, key: wearerKey }));
     }, 380);
@@ -169,7 +169,9 @@ function GateRoom({ data, state }: { data: GateData; state: EngineState }) {
   const ready = r.status === "READY";
   const stale = r.advisories.find(a => a.startsWith("STALE"));
   const others = r.advisories.filter(a => !a.startsWith("STALE") && !shown.fields.some(f => a.startsWith(`${f.name}:`) || a.startsWith(`optional — ${f.name}:`)));
-  return <div className="ms-gate" data-busy={busy || undefined}>
+  const activeRefusal = refusal?.for === settings ? refusal : null;
+  const isBusy = busy && !activeRefusal && state !== "failed";
+  return <div className="ms-gate" data-busy={isBusy || undefined}>
     <div className="ms-gate-controls">
       <div className="ms-field"><span>Garment</span>
         <div className="ms-seg" role="group" aria-label="Garment">
@@ -203,7 +205,7 @@ function GateRoom({ data, state }: { data: GateData; state: EngineState }) {
         </dl>
         {stale && <p className="ms-stale"><b>Taken too long ago.</b> {stale.replace(/^STALE: m/, "M")}</p>}
       </div>
-      {refusal && <p className="ms-refused" role="alert"><b>The engine refuses this wearer.</b> {refusal.message}<small>{refusal.code} · the list shown is the last one it accepted</small></p>}
+      {activeRefusal && <p className="ms-refused" role="alert"><b>The engine refuses this wearer.</b> {activeRefusal.message}<small>{activeRefusal.code} · the list shown is the last one it accepted</small></p>}
       {/* On a narrow screen the verdict above scrolls away while readings are typed; this line stays pinned. */}
       <p className="ms-pin" data-ready={ready || undefined} aria-hidden="true">
         <b>{ready ? "Ready to draft" : "Not ready"}</b>{ready ? "every needed measurement is good enough" : `${blocking} of ${must.length} needed still missing or imprecise`}</p>
@@ -249,7 +251,12 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   const [W, H] = PHOTO_SIZE;
 
   useEffect(() => {
-    if (settings === PHOTO_DEFAULTS || settings === shown.for) { setRefusal(null); return; }
+    if (settings === PHOTO_DEFAULTS) {
+      if (shown.for !== PHOTO_DEFAULTS) setShown({ ...data.result, ms: null, live: false, for: PHOTO_DEFAULTS });
+      setRefusal(null);
+      return;
+    }
+    if (settings === shown.for) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("photo", { url: PHOTO_URL, ...photoRequest(settings) });
@@ -362,7 +369,12 @@ function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
   const svg = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    if (settings === RIG_DEFAULTS || settings === shown.for) { setRefusal(null); return; }
+    if (settings === RIG_DEFAULTS) {
+      if (shown.for !== RIG_DEFAULTS) setShown({ report: data.report, ms: null, live: false, for: RIG_DEFAULTS });
+      setRefusal(null);
+      return;
+    }
+    if (settings === shown.for) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("triangulate", rigRequest(settings));
