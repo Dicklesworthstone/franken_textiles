@@ -137,7 +137,7 @@ pub fn flat_preview_png(
                     || (value["status"] == "BLOCKED" && value["structure_errors"].is_array()));
             if !is_report {
                 return Err(invalid(
-                    "validation must be a validation report with status and seams/truing or structure_errors",
+                    "validation must be a validation report with status and seams/truing or BLOCKED structure_errors",
                 ));
             }
             Some(value)

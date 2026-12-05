@@ -380,10 +380,17 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
         Some(0)
     );
     assert_eq!(red_pixels(&dir, "nested/sub/plain.png"), 0);
-    // trailing directory syntax refuses without creating parent directories
+    // trailing directory syntax and existing directories refuse without creating parent directories
     let bad_dir = ftx(&["preview", "pattern.json", "--out", "stray_parent/out.png/"]);
     assert_ne!(bad_dir.status.code(), Some(0));
     assert!(!dir.join("stray_parent").exists());
+    let existing_dir = ftx(&["preview", "pattern.json", "--out", "nested"]);
+    assert_ne!(existing_dir.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&existing_dir.stderr).contains("--out must name a regular file"),
+        "{}",
+        String::from_utf8_lossy(&existing_dir.stderr)
+    );
     // an existing picture is never replaced
     let before = std::fs::read(dir.join("nested/sub/plain.png")).unwrap();
     let again = ftx(&[
@@ -402,5 +409,29 @@ fn preview_draws_a_pattern_with_the_ids_alter_takes_and_never_replaces_a_file() 
     assert_eq!(
         std::fs::read(dir.join("nested/sub/plain.png")).unwrap(),
         before
+    );
+
+    // Passing a malformed --fit on an existing workspace (which already has ws/fit_spec.json)
+    // must refuse fail-closed rather than silently comparing a non-fit document and creating a round.
+    save(&dir, "bad_fit.json", &json!({"not_a_fit_spec": true}));
+    let bad_fit = ftx(&["round", "ws", "--fit", "bad_fit.json", "--json"]);
+    assert_eq!(
+        bad_fit.status.code(),
+        Some(3),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&bad_fit.stdout),
+        String::from_utf8_lossy(&bad_fit.stderr)
+    );
+    let bad_fit_out: Value = serde_json::from_slice(&bad_fit.stdout).unwrap();
+    assert!(
+        bad_fit_out["refusal"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("fit spec must be an object with a points list"),
+        "{bad_fit_out}"
+    );
+    assert!(
+        !dir.join("ws/rounds/001").exists(),
+        "refused --fit must not create a new round directory"
     );
 }

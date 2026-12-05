@@ -143,9 +143,12 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(|e| io(path, e))?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| io(path, e))
+    if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(io(path, e));
+    }
+    Ok(())
 }
 
 pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), Refusal> {
@@ -574,6 +577,11 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .as_ref()
         .map(|p| read_json(&p.to_string_lossy()).map(|v| v.0))
         .transpose()?;
+    if let Some(s) = &own
+        && (!s.is_object() || !s["points"].is_array())
+    {
+        return Err(bad_input("fit spec must be an object with a points list"));
+    }
     let fp = ws.join("fit_spec.json");
     let existing_fit = regular(&fp, false)?;
     let spec = if existing_fit {
@@ -1512,7 +1520,11 @@ pub(super) fn cmd_preview(args: &Args) -> Result<(Value, i32, String), Refusal> 
         return Err(bad_input("ftx preview needs exactly one pattern"));
     }
     let out = PathBuf::from(super::required(args, "out")?);
-    if out.as_os_str().is_empty() || has_trailing_dir_syntax(&out) || out.file_name().is_none() {
+    if out.as_os_str().is_empty()
+        || has_trailing_dir_syntax(&out)
+        || out.file_name().is_none()
+        || symlink_metadata(&out).is_ok_and(|m| m.is_dir())
+    {
         return Err(bad_input(format!(
             "{}: --out must name a regular file",
             out.display()

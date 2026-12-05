@@ -157,8 +157,10 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
   const [kind, setKind] = useState<Kind>(first.tool);
   const [values, setValues] = useState<Record<string, number>>(first.values);
   const [trying, setTrying] = useState(true);
+  const [pendingFix, setPendingFix] = useState<Step | null>(null);
   const tool = toolOf(kind);
-  const ops = useMemo(() => [...steps.map(s => s.op), ...(trying ? [tool.make(values)] : [])], [steps, trying, tool, values]);
+  const ops = useMemo(() => [...steps.map(s => s.op), ...(pendingFix ? [pendingFix.op] : trying ? [tool.make(values)] : [])],
+    [steps, pendingFix, trying, tool, values]);
   const key = JSON.stringify(ops);
   const draftedKey = "[]", openingKey = JSON.stringify([first.op]);
   const [shown, setShown] = useState<Result & { key: string; ms: number | null; live: boolean }>({ ...first, key: openingKey, ms: null, live: false });
@@ -180,9 +182,14 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
       const r = reply.result as Result;
       setShown({ ...r, key, ms: reply.ms, live: true });
       setWhy(w => ({ ...w, ...Object.fromEntries(r.why.map((text, i) => [JSON.stringify(ops.slice(0, i + 1)), text])) }));
+      if (pendingFix) {
+        const accepted = pendingFix;
+        setSteps(s => [...s, accepted]);
+        setPendingFix(null);
+      }
     }, 300);
     return () => { stale = true; clearTimeout(timer); };
-    // `shown.live`/`shown.key` only decide whether the cached/baked state may be reused; they must not re-trigger a run.
+    // `shown.live`/`shown.key`/`pendingFix` only decide caching or promotion for this `key`; `key` already encodes every op.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ask, data]);
 
@@ -193,15 +200,17 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
   const failingSeams = c.seams.filter(s => s.status !== "PASS");
   const failing = new Set(failingSeams.flatMap(s => [s.a, s.b].map(seamSide).map(x => `${x.piece}/${x.edge}`)));
   const fixable = failingSeams.filter(s => SEAMS[s.seam]);
-  const choose = (k: Kind) => { setKind(k); setValues(defaults(toolOf(k))); setTrying(true); };
+  const choose = (k: Kind) => { setPendingFix(null); setKind(k); setValues(defaults(toolOf(k))); setTrying(true); };
   const keep = () => { if (!synced) return; if (trying) setSteps(s => [...s, { op: tool.make(values), label: describe(kind, values) }]); setTrying(false); };
   const fix = (seam: string) => {
     if (!synced) return;
-    setSteps(s => [...s, ...(trying ? [{ op: tool.make(values), label: describe(kind, values) }] : []),
-      { op: { op: "true-seam", seam, end: "end" }, label: `Trued the ${SEAMS[seam].toLowerCase()}` }]);
-    setTrying(false);
+    if (trying) {
+      setSteps(s => [...s, { op: tool.make(values), label: describe(kind, values) }]);
+      setTrying(false);
+    }
+    setPendingFix({ op: { op: "true-seam", seam, end: "end" }, label: `Trued the ${SEAMS[seam].toLowerCase()}` });
   };
-  const undo = () => { if (trying) setTrying(false); else setSteps(s => s.slice(0, -1)); };
+  const undo = () => { if (pendingFix) setPendingFix(null); else if (trying) setTrying(false); else setSteps(s => s.slice(0, -1)); };
   const verdict = c.status === "CONVERGED" ? "Every flat check passes"
     : [c.summary?.seams_failing ? `${c.summary.seams_failing} seam${c.summary.seams_failing === 1 ? "" : "s"} no longer match` : null,
       c.summary?.points_out_of_band ? `${c.summary.points_out_of_band} ease${c.summary.points_out_of_band === 1 ? "" : "s"} out of band` : null,
@@ -243,11 +252,12 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
           <ol className="al-steps" aria-label="Steps kept">
             <li data-done>Drafted the bolero for the 92 cm reference wearer</li>
             {steps.map((s, i) => <li key={i} data-done><b>{s.label}</b><small>{why[JSON.stringify(steps.slice(0, i + 1).map(x => x.op))] ?? "…"}</small></li>)}
-            {trying && <li data-trying><b>Trying: {describe(kind, values)}</b><small>{why[key] ?? (busy ? "…" : "")}</small></li>}
+            {pendingFix ? <li data-trying><b>Trying: {pendingFix.label}</b><small>{why[key] ?? (busy ? "…" : "")}</small></li>
+              : trying && <li data-trying><b>Trying: {describe(kind, values)}</b><small>{why[key] ?? (busy ? "…" : "")}</small></li>}
           </ol>
           <div className="al-actions">
-            <button type="button" onClick={undo} disabled={!steps.length && !trying}>Undo</button>
-            <button type="button" onClick={() => { setSteps([]); setTrying(false); }} disabled={!steps.length && !trying}>Back to the draft</button>
+            <button type="button" onClick={undo} disabled={!steps.length && !trying && !pendingFix}>Undo</button>
+            <button type="button" onClick={() => { setSteps([]); setPendingFix(null); setTrying(false); }} disabled={!steps.length && !trying && !pendingFix}>Back to the draft</button>
           </div>
           <EngineNote state={state} ms={shown.ms} live={shown.live} />
         </div>

@@ -243,22 +243,23 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   const [settings, setSettings] = useState<PhotoSettings>(PHOTO_DEFAULTS);
   // `for` is the settings the shown answer belongs to; until the engine answers newer ones, it is dimmed.
   const [shown, setShown] = useState({ ...data.result, ms: null as number | null, live: false, for: PHOTO_DEFAULTS });
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [refusal, setRefusal] = useState<(Refusal & { for: PhotoSettings }) | null>(null);
   const ask = useMemo(() => engine.latest(), []);
   const stage = useRef<HTMLDivElement>(null);
   const [W, H] = PHOTO_SIZE;
 
   useEffect(() => {
-    if (settings === PHOTO_DEFAULTS) return;
+    if (settings === PHOTO_DEFAULTS || settings === shown.for) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("photo", { url: PHOTO_URL, ...photoRequest(settings) });
       if (!reply || stale) return;
-      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ code: reply.code, message: reply.message }); return; }
+      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ for: settings, code: reply.code, message: reply.message }); return; }
       setRefusal(null);
       setShown({ ...reply.result, ms: reply.ms, live: true, for: settings });
     }, 16);
     return () => { stale = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, ask]);
 
   // Dragging an end: pointer position to image pixels (the photo is drawn at its own aspect).
@@ -286,7 +287,8 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
   };
 
   const rec = shown.record, scale = shown.scale;
-  const pending = shown.for !== settings && !refusal;
+  const activeRefusal = refusal?.for === settings ? refusal : null;
+  const pending = shown.for !== settings && !activeRefusal && state !== "failed";
   const [a, b] = [settings.a, settings.b];
   const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
   const terms = [["Placing the two points", rec.sigma_terms_mm.click], ["Fitting the sheet’s edges", rec.sigma_terms_mm.homography],
@@ -327,7 +329,7 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
       <label className="ms-slider"><span>How far the piece sits above the paper&rsquo;s plane<b>{settings.depthMm} mm</b></span>
         <input type="range" min={0} max={60} step={5} value={settings.depthMm} aria-label="How far the piece sits above the paper's plane" aria-valuetext={`${settings.depthMm} millimetres`}
           onChange={e => { const v = Number(e.target.value); setSettings(s => ({ ...s, depthMm: v })); }} /></label>
-      {refusal && <p className="ms-refused" role="alert"><b>The engine refuses this measurement.</b> {refusal.message}<small>{refusal.code}</small></p>}
+      {activeRefusal && <p className="ms-refused" role="alert"><b>The engine refuses this measurement.</b> {activeRefusal.message}<small>{activeRefusal.code}</small></p>}
       <EngineNote state={state} ms={shown.ms} live={shown.live} />
       <p className="ms-fine">A photo measures a straight length on the sheet&rsquo;s plane. Two points cannot measure a girth, and the
         result joins the tape readings as a photo estimate with its own uncertainty, never as a tape measurement.</p>
@@ -355,21 +357,22 @@ function ellipse(rows: number[][]) {
 function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
   const [settings, setSettings] = useState<RigSettings>(RIG_DEFAULTS);
   const [shown, setShown] = useState({ report: data.report, ms: null as number | null, live: false, for: RIG_DEFAULTS });
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const [refusal, setRefusal] = useState<(Refusal & { for: RigSettings }) | null>(null);
   const ask = useMemo(() => engine.latest(), []);
   const svg = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    if (settings === RIG_DEFAULTS) return;
+    if (settings === RIG_DEFAULTS || settings === shown.for) { setRefusal(null); return; }
     let stale = false;
     const timer = setTimeout(async () => {
       const reply = await ask("triangulate", rigRequest(settings));
       if (!reply || stale) return;
-      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ code: reply.code, message: reply.message }); return; }
+      if (!reply.ok) { if (reply.code !== "engine_unavailable") setRefusal({ for: settings, code: reply.code, message: reply.message }); return; }
       setRefusal(null);
       setShown({ report: reply.result, ms: reply.ms, live: true, for: settings });
     }, 16);
     return () => { stale = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings, ask]);
 
   const setAngle = (i: number, deg: number) => setSettings(s => {
@@ -410,7 +413,9 @@ function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
       : `Photo ${PHONES[worst.i]} is ${fmt(worst.err, 0)} px off the point found from it; the limit is 3 px.`)
     : rep.status === "UNOBSERVABLE" ? "The lines of sight from A and B are too nearly parallel to cross at a definite point. Move the phones apart."
     : null;
-  return <div className="ms-rig" data-status={rep.status} data-busy={(shown.for !== settings && !refusal) || undefined}>
+  const activeRefusal = refusal?.for === settings ? refusal : null;
+  const pending = shown.for !== settings && !activeRefusal && state !== "failed";
+  return <div className="ms-rig" data-status={rep.status} data-busy={pending || undefined}>
     <figure className="ms-rig-stage">
       <svg ref={svg} viewBox={`${-VIEW} ${-VIEW} ${2 * VIEW} ${2 * VIEW}`} role="img"
         aria-label={`Seen from above: the child in the middle, three phones on a 2 m circle at ${settings.angles.map((a, i) => `${PHONES[i]} ${a}°`).join(", ")}. ${verdict}.`}>
@@ -484,7 +489,7 @@ function RigRoom({ data, state }: { data: RigData; state: EngineState }) {
           <input type="range" min={-170} max={170} step={1} value={a} aria-label={`Phone ${PHONES[i]} position around the child`} aria-valuetext={`${a} degrees`}
             onChange={ev => setAngle(i, Number(ev.target.value))} /></label>)}
       </details>
-      {refusal && <p className="ms-refused" role="alert"><b>The engine refuses this input.</b> {refusal.message}<small>{refusal.code}</small></p>}
+      {activeRefusal && <p className="ms-refused" role="alert"><b>The engine refuses this input.</b> {activeRefusal.message}<small>{activeRefusal.code}</small></p>}
       <EngineNote state={state} ms={shown.ms} live={shown.live} />
     </div>
   </div>;
