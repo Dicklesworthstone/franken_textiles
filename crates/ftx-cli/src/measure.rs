@@ -13,7 +13,7 @@ mod video_decode;
 mod video_masks;
 
 use super::{Args, bad_input, known_options, read_json, required};
-use ftx_core::{Refusal, RefusalCode};
+use ftx_core::Refusal;
 use ftx_measure::{
     NAMES, ReadinessOptions, canonical_name, catalogue, date_day, definition, fuse,
     garment_catalogue, make_record, parse_value, priors_for, readiness, reference_wearer, unit,
@@ -21,10 +21,7 @@ use ftx_measure::{
 };
 use serde_json::{Value, json};
 use std::{
-    fs::OpenOptions,
-    io::Write,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -92,52 +89,13 @@ pub(super) fn date(args: &Args, key: &str) -> Result<String, Refusal> {
     }
     Ok(date)
 }
-fn io_error(path: &Path, e: std::io::Error) -> Refusal {
-    Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display()))
-}
 fn write_json(path: &str, value: &Value) -> Result<(), Refusal> {
     // Serialize and validate the destination before touching the filesystem. Rename a private
     // same-dir file so an in-place `add` cannot truncate the original evidence on failure, while
     // refusing symlinks, directories and trailing directory syntax without leaking temp files.
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = Path::new(path);
     let mut bytes = serde_json::to_vec_pretty(value).map_err(|e| bad_input(e.to_string()))?;
     bytes.push(b'\n');
-    crate::round::regular(path, false)?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| bad_input("output must name a file"))?
-        .to_string_lossy();
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    loop {
-        let temp = parent.join(format!(
-            ".{name}.ftx-{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = match options.open(&temp) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(io_error(&temp, e)),
-        };
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| io_error(&temp, e))?;
-        drop(file);
-        std::fs::rename(&temp, path).map_err(|e| io_error(path, e))?;
-        return Ok(());
-    }
+    crate::write_regular_atomic(Path::new(path), &bytes)
 }
 fn checked(value: &Value) -> Result<(), Refusal> {
     let errors = validate(value);
@@ -517,6 +475,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ftx_core::RefusalCode;
 
     fn scratch(label: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -565,6 +524,11 @@ mod tests {
             write_json(&format!("{}/out.json/.", stray_dot.display()), &json!({})).unwrap_err();
         assert_eq!(err.code, RefusalCode::InvalidDocument);
         assert!(!stray_dot.exists());
+
+        for bad in ["", ".", ".."] {
+            let err = write_json(bad, &json!({})).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?} -> {err}");
+        }
 
         #[cfg(unix)]
         {

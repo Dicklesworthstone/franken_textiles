@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ftx_core::{Refusal, RefusalCode};
+use ftx_core::Refusal;
 use ftx_export::PyJson;
 use ftx_pattern::Pattern;
 use ftx_pattern::draft::{PROGRAMS, draft};
@@ -61,9 +61,9 @@ fn save_body(dir: &std::path::Path, evidence: &BodyDraftEvidence) -> Result<(), 
     workspace::write_json(&dir.join("validation.json"), &evidence.validation)
 }
 
-fn write(path: &PathBuf, v: &Value) -> Result<(), Refusal> {
-    std::fs::write(path, PyJson::from_value(v).dumps(Some(1)) + "\n")
-        .map_err(|e| Refusal::new(RefusalCode::Io, format!("{}: {e}", path.display())))
+fn write(path: &std::path::Path, v: &Value) -> Result<(), Refusal> {
+    let body = PyJson::from_value(v).dumps(Some(1)) + "\n";
+    crate::write_regular_atomic(path, body.as_bytes())
 }
 
 /// Writes `pattern.json` and `fit_spec.json` into `--out` (replacing them, as the reference does) and prints
@@ -116,6 +116,9 @@ pub(super) fn cmd_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
         None => None,
     };
     let out = PathBuf::from(required(args, "out")?);
+    if out.as_os_str().is_empty() {
+        return Err(bad_input("--out must name a directory"));
+    }
     let input = super::fabric::load(args)?;
     let (mut pat, spec, body) = prepare(args, program, &meas, style.as_ref())?;
     let fabric = input.map(|input| input.apply(&mut pat)).transpose()?;
@@ -184,6 +187,9 @@ pub(super) fn cmd_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
 /// Prepare all input and geometry before adopting a wearer or reserving a persistent round.
 fn draft_workspace(args: &Args, program: &str) -> Result<(Value, i32, String), Refusal> {
     let root = PathBuf::from(required(args, "ws")?);
+    if root.as_os_str().is_empty() {
+        return Err(bad_input("--ws must name a directory"));
+    }
     crate::round::regular(&root, true)?;
     let date = super::measure::date(args, "as-of")?;
     let evidence = workspace::evidence(required(args, "measurements")?, args)?;
@@ -203,10 +209,13 @@ fn draft_workspace(args: &Args, program: &str) -> Result<(Value, i32, String), R
     }
     let errs = Pattern::new(pat.clone()).structure_errors();
     let readiness = ftx_measure::round_readiness(&pat, &evidence.value, &date);
-    // Do not silently repair or replace an unreadable existing workspace contract.
+    // Do not silently repair or replace an unreadable or malformed existing workspace contract.
     let contract = root.join("fit_spec.json");
     if crate::round::regular(&contract, false)? {
-        workspace::read(&contract)?;
+        let existing = workspace::read(&contract)?;
+        if !existing.is_object() || !existing["points"].is_array() {
+            return Err(bad_input("fit spec must be an object with a points list"));
+        }
     }
     let ws = workspace::Workspace::open(&root)?;
     let note = ws.adopt(&evidence, update)?;
@@ -257,6 +266,7 @@ fn draft_workspace(args: &Args, program: &str) -> Result<(Value, i32, String), R
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use ftx_core::RefusalCode;
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -345,5 +355,39 @@ mod tests {
         assert!(err.message.contains("regular file"), "{}", err.message);
         assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
         assert!(!ws_fit_link.join("rounds").exists());
+
+        // Empty --out/--ws and malformed existing ws/fit_spec.json refuse fail-closed before mutation.
+        for flag in ["--out", "--ws"] {
+            let args = crate::parse(&[
+                "draft".into(),
+                "fez".into(),
+                "--measurements".into(),
+                meas_path.to_string_lossy().into_owned(),
+                flag.into(),
+                String::new(),
+            ])
+            .unwrap();
+            assert_eq!(
+                cmd_draft(&args).unwrap_err().code,
+                RefusalCode::InvalidDocument
+            );
+        }
+
+        let ws_bad_fit = root.join("ws_bad_fit");
+        std::fs::create_dir(&ws_bad_fit).unwrap();
+        std::fs::write(ws_bad_fit.join("fit_spec.json"), br#"{"not_a_fit":1}"#).unwrap();
+        let args = crate::parse(&[
+            "draft".into(),
+            "fez".into(),
+            "--measurements".into(),
+            meas_path.to_string_lossy().into_owned(),
+            "--ws".into(),
+            ws_bad_fit.to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        let err = cmd_draft(&args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("points list"), "{}", err.message);
+        assert!(!ws_bad_fit.join("rounds").exists());
     }
 }

@@ -202,6 +202,9 @@ pub(super) fn cmd_export(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
     let pattern_path = &args.positional[2];
     let out = PathBuf::from(super::required(args, "out")?);
+    if out.as_os_str().is_empty() {
+        return Err(bad_input("--out must name a directory"));
+    }
     let flag = |k: &str| args.options.contains_key(k);
     let opts = ExportOptions {
         unfold: flag("unfold"),
@@ -395,5 +398,17 @@ mod tests {
                 .join(format!("{}_master_mm.svg", ctx.style))
                 .exists()
         );
+
+        let empty_out = crate::parse(&[
+            "export".into(),
+            "svg".into(),
+            pat_path.to_string_lossy().into_owned(),
+            "--out".into(),
+            String::new(),
+        ])
+        .unwrap();
+        let err = cmd_export(&empty_out).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("directory"), "{}", err.message);
     }
 }
