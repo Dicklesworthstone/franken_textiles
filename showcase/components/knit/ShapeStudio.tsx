@@ -8,7 +8,7 @@
 // reason; no other shape is shown in its place.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createWorkerEngine, type EngineState } from "../site/workerEngine";
-import { CLASSIC_EASE_MM, PRESETS, applyMeasures, bodiceFromTape, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, type FromTape, type Preset, type Pt, type Stitch } from "./shapes";
+import { CLASSIC_EASE_MM, PRESETS, applyMeasures, bodiceFromTape, compactStitches, knittedMeasure, presetOf, startHandles, strokeOutline, outlineRequest, worstEdgeMidpointMm, type FromTape, type Preset, type Pt, type Stitch } from "./shapes";
 import { PREVIEW_GAUGE } from "./requests";
 import { readArchive } from "./engine";
 import ShapeShare, { type SharedShape } from "./ShapeShare";
@@ -89,7 +89,8 @@ function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[]
     return { by, lag };
   }, [result, f]);
   const line = outline.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(-y).toFixed(1)}`).join("") + "Z";
-  const worst = f?.rows[f.worst_course - 1];
+  const worst = f?.rows.find(r => r.course === f.worst_course);
+  const worstMidX = worst ? worstEdgeMidpointMm(worst) : null;
   return <>
     {paths && CLASSES.map(([k, cls]) => paths.by[k] && <path key={k} className={cls} d={paths.by[k]} />)}
     <path className="ks-line" d={line} />
@@ -103,8 +104,8 @@ function Fabric({ result, outline }: { result: ShapeResult | null; outline: Pt[]
         {row.knitted_mm.map(([a, b], i) => <line key={i} x1={a} x2={b} y1={y} y2={y} />)}
       </g>;
     })}
-    {f && worst && f.max_edge_error_mm > f.wale_pitch_mm / 2 && <g className="ks-worst">
-      <circle cx={(worst.knitted_mm[0][0] + worst.target_mm[0][0]) / 2} cy={-(f.hem_y_mm + worst.y_mm)} r={6} />
+    {f && worst && worstMidX !== null && f.max_edge_error_mm > f.wale_pitch_mm / 2 && <g className="ks-worst">
+      <circle cx={worstMidX} cy={-(f.hem_y_mm + worst.y_mm)} r={6} />
     </g>}
   </>;
 }
@@ -501,7 +502,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         <span className="ks-key" data-k="dec">Decrease</span>
         <span className="ks-key" data-k="inc">Cast-on increase</span>
         <span className="ks-key" data-k="held">Loops to finish by hand</span>
-        {["stranded_fair_isle", "horizontal_stripes"].includes(result?.texture?.texture_name ?? "") && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
+        {(["stranded_fair_isle", "horizontal_stripes"].includes(result?.texture?.texture_name ?? "") || Boolean(result?.stitches.some(s => s[3]))) && <span className="ks-key" data-k="contrast">Contrast yarn</span>}
         {!!result?.texture?.float_warnings.length && <span className="ks-key" data-k="float">Float warning</span>}
         <span className="ks-key" data-k="lag">Knitting lags the line</span>
       </figcaption>

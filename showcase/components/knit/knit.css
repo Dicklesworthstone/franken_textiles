@@ -227,8 +227,6 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ks-st-edge{fill:none;stroke:#4a443a;stroke-width:.8;stroke-linecap:round}
 .ks-st-contrast{fill:none;stroke:#246678;stroke-width:.85;stroke-linecap:round;stroke-linejoin:round}
 .ks-float-warning line{stroke:#bd523d;stroke-width:1.2;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}
-.ks-key[data-k="contrast"]::before{background:#246678}
-.ks-key[data-k="float"]::before{background:#bd523d}
 .ks-line{fill:none;stroke:#1d272d;stroke-width:1.1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .ks-lag{fill:none;stroke:#d0331f;stroke-width:2.2;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .ks-worst circle{fill:none;stroke:#d0331f;stroke-width:1.5;vector-effect:non-scaling-stroke}
@@ -245,6 +243,8 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ks-key[data-k=dec]::before{border-top-color:#b4472f}
 .ks-key[data-k=inc]::before{border-top-color:#3f7a4a}
 .ks-key[data-k=held]::before{border-top:3px solid #c68a12}
+.ks-key[data-k=contrast]::before{border-top:2.5px solid #246678}
+.ks-key[data-k=float]::before{border-top:2px dashed #bd523d}
 .ks-key[data-k=lag]::before{border-top:3px solid #d0331f}
 
 .ks-panel{display:grid;gap:12px}

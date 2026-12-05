@@ -33,7 +33,7 @@ for (const file of ["shapes", "requests"]) {
   });
   source[file] = exports;
 }
-const { PRESETS, startHandles, outlineRequest, compactStitches } = source.shapes;
+const { PRESETS, startHandles, outlineRequest, compactStitches, worstEdgeMidpointMm } = source.shapes;
 const gauge = { ...source.requests.PREVIEW_GAUGE };
 const yarn = { skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10 };
 const rectangle = [[0, 0], [100, 0], [100, 200], [0, 200]];
@@ -116,4 +116,32 @@ test("compactStitches classifies hand-knit purls, split increases, trimmed held 
     [2, 1, 0, 1],
     [2, 2, 0, 1],
   ]);
+});
+
+test("worstEdgeMidpointMm locates asymmetric right and neckline lags and handles empty rows", () => {
+  assert.equal(worstEdgeMidpointMm({ knitted_mm: [], target_mm: [] }), null);
+  // Symmetric lag keeps the left-edge midpoint on ties.
+  assert.equal(
+    worstEdgeMidpointMm({ knitted_mm: [[-50, 50]], target_mm: [[-56, 56]] }),
+    -53,
+  );
+  // Asymmetric right-edge lag must mark the right edge, not the zero-error left edge.
+  assert.equal(
+    worstEdgeMidpointMm({ knitted_mm: [[-50, 40]], target_mm: [[-50, 54]] }),
+    47,
+  );
+  // Split-shoulder neckline inner edge lag on second span.
+  assert.equal(
+    worstEdgeMidpointMm({
+      knitted_mm: [[-60, -20], [26, 60]],
+      target_mm: [[-60, -20], [16, 60]],
+    }),
+    21,
+  );
+});
+
+test("knit.css paints contrast and float legend swatches via visible border-top rules", () => {
+  const css = readFileSync(resolve(root, "showcase/components/knit/knit.css"), "utf8");
+  assert.match(css, /\.ks-key\[data-k=contrast\]::before\{[^}]*border-top:/);
+  assert.match(css, /\.ks-key\[data-k=float\]::before\{[^}]*border-top:/);
 });

@@ -492,6 +492,26 @@ export function compactStitches(patternJson: string): Stitch[] {
   });
 }
 
+/** Midpoint (mm) of the worst knitted-vs-target edge lag on a fidelity row, across all spans and both sides. */
+export function worstEdgeMidpointMm(row: { knitted_mm: [number, number][]; target_mm: [number, number][] }): number | null {
+  if (!row.knitted_mm.length || !row.target_mm.length) return null;
+  let bestErr = -1;
+  let bestMid: number | null = null;
+  for (let i = 0; i < row.knitted_mm.length; i++) {
+    const k = row.knitted_mm[i];
+    const t = row.target_mm[Math.min(i, row.target_mm.length - 1)];
+    if (!t) continue;
+    for (const side of [0, 1] as const) {
+      const err = Math.abs(k[side] - t[side]);
+      if (err > bestErr) {
+        bestErr = err;
+        bestMid = (k[side] + t[side]) / 2;
+      }
+    }
+  }
+  return bestMid;
+}
+
 /** The knitting page's request for an outline (the same gauge, machine and yarn as the rest of the page). */
 export function outlineRequest(outline: Pt[], rib: number, name: string, gauge: object, yarnId = "merino-200tex",
   machine = "kniterate-7e", carrierId = "1") {
