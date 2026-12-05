@@ -1,11 +1,12 @@
 //! Draft a flat knit panel and draw its course-by-course fidelity at the supplied gauge.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use ftx_core::Refusal;
 use ftx_pattern::knit::{
-    GaugeSpec, OutlineFidelity, OutlinePanelSpec, SVG_OUTLINE_FLATNESS_MM, StitchTexture,
+    GaugeSpec, KnitDoc, OutlineFidelity, OutlinePanelSpec, SVG_OUTLINE_FLATNESS_MM, StitchTexture,
     TextureZone, draft_outline_panel_with_texture, parse_svg_outline_path,
 };
 use serde::Deserialize;
@@ -95,7 +96,7 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
         .map(serde_json::to_vec_pretty)
         .transpose()
         .map_err(decode)?;
-    let overlay = overlay_svg(&request.panel.outline_mm, report);
+    let overlay = overlay_svg(&request.panel.outline_mm, report, &draft.doc);
     let mut files = vec!["pattern.knit.json", "fidelity.json", "overlay.svg"];
     if texture_report.is_some() {
         files.push("texture_report.json");
@@ -133,7 +134,7 @@ pub(super) fn cmd_knit_outline(args: &Args) -> Result<(Value, i32, String), Refu
     Ok((result, 0, summary))
 }
 
-fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
+fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity, doc: &KnitDoc) -> String {
     let (pitch, h) = (f.wale_pitch_mm, f.course_height_mm);
     let pad = pitch.max(h);
     let knitted_x = f
@@ -163,10 +164,36 @@ fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
     let width = x_hi - x_lo;
     let height = y_top - y_bottom;
     let line = pitch.min(h) * 0.18;
+    let row_top_by_course: BTreeMap<u32, f64> = f
+        .rows
+        .iter()
+        .map(|row| (row.course, -(f.hem_y_mm + row.y_mm + h / 2.0)))
+        .collect();
+    let primary_yarn = doc
+        .stitches
+        .iter()
+        .find(|s| !s.yarn_id.is_empty())
+        .map(|s| s.yarn_id.as_str());
+    let mut contrast_cells: BTreeSet<(u32, i32)> = BTreeSet::new();
+    for st in &doc.stitches {
+        if st.course == 0 || !row_top_by_course.contains_key(&st.course) {
+            continue;
+        }
+        let is_contrast =
+            primary_yarn.is_some_and(|primary| st.yarn_id != primary) || st.carrier_ids.len() > 1;
+        if is_contrast {
+            contrast_cells.insert((st.course, st.wale));
+        }
+    }
+    let desc_cells = if contrast_cells.is_empty() {
+        "Each blue cell is one knitted stitch."
+    } else {
+        "Each blue cell is one knitted stitch; teal cells mark contrast or plated yarn."
+    };
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x_lo} {} {width} {height}">
 <title>Outline fidelity at blocked gauge</title>
-<desc>Each blue cell is one knitted stitch. The dashed line is the target outline. Orange marks course {}, the worst edge error ({:.3} mm).</desc>
+<desc>{desc_cells} The dashed line is the target outline. Orange marks course {}, the worst edge error ({:.3} mm).</desc>
 <defs><pattern id="wale" patternUnits="userSpaceOnUse" x="{}" y="{}" width="{pitch}" height="{h}"><rect width="{pitch}" height="{h}" fill="#97cddd"/><path d="M0 0 H{pitch} M0 0 V{h}" stroke="#327486" stroke-width="{line}"/></pattern></defs>
 "##,
         -y_top, f.worst_course, f.max_edge_error_mm, f.origin_x_mm, -f.hem_y_mm
@@ -180,8 +207,28 @@ fn overlay_svg(points: &[[f64; 2]], f: &OutlineFidelity) -> String {
                 r - l
             )
             .unwrap();
-            if row.course == f.worst_course {
+            if row.course == f.worst_course && contrast_cells.is_empty() {
                 writeln!(svg, r##"<path data-worst-course="{}" d="M{l} {} H{r}" stroke="#b74210" stroke-width="{}"/>"##, row.course, y + h / 2.0, 3.0 * line).unwrap();
+            }
+        }
+    }
+    if !contrast_cells.is_empty() {
+        for (course, wale) in &contrast_cells {
+            let y = row_top_by_course[course];
+            let x = f.origin_x_mm + f64::from(*wale) * pitch;
+            writeln!(
+                svg,
+                r##"<rect x="{x}" y="{y}" width="{pitch}" height="{h}" fill="#235c73" fill-opacity="0.72"/>"##
+            )
+            .unwrap();
+        }
+        for row in &f.rows {
+            if row.course != f.worst_course {
+                continue;
+            }
+            let y_mid = -(f.hem_y_mm + row.y_mm);
+            for &[l, r] in &row.knitted_mm {
+                writeln!(svg, r##"<path data-worst-course="{}" d="M{l} {y_mid} H{r}" stroke="#b74210" stroke-width="{}"/>"##, row.course, 3.0 * line).unwrap();
             }
         }
     }
@@ -237,7 +284,7 @@ mod tests {
         .unwrap();
         let f = &draft.fidelity;
         assert!(f.hem_y_mm > f.wale_pitch_mm);
-        let svg = overlay_svg(&request.panel.outline_mm, f);
+        let svg = overlay_svg(&request.panel.outline_mm, f, &draft.doc);
         let view_box: Vec<f64> = svg
             .split("viewBox=\"")
             .nth(1)

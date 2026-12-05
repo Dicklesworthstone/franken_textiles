@@ -33,7 +33,7 @@ for (const file of ["shapes", "requests"]) {
   });
   source[file] = exports;
 }
-const { PRESETS, startHandles, outlineRequest } = source.shapes;
+const { PRESETS, startHandles, outlineRequest, compactStitches } = source.shapes;
 const gauge = { ...source.requests.PREVIEW_GAUGE };
 const yarn = { skein_length_m: 250, skein_weight_g: 50, waste_factor_pct: 10 };
 const rectangle = [[0, 0], [100, 0], [100, 200], [0, 200]];
@@ -94,4 +94,26 @@ test("preset and free drawing links reopen the same engine request and stitch gr
     assert.equal(b.pattern_json, a.pattern_json);
     assert.deepEqual(b.fidelity, a.fidelity);
   }
+});
+
+test("compactStitches classifies hand-knit purls, split increases, trimmed held ids, and plated carriers", () => {
+  const syntheticDoc = JSON.stringify({
+    metadata: { held_neck_stitch_ids: " 4 , 99 " },
+    stitches: [
+      { id: 1, course: 0, wale: 0, bed: "front", kind: "cast_on", yarn_id: "main", carrier_ids: ["1"] },
+      { id: 2, course: 1, wale: 0, bed: "front", kind: "purl", yarn_id: "main", carrier_ids: ["1"] },
+      { id: 3, course: 1, wale: 1, bed: "front", kind: "split", yarn_id: "main", carrier_ids: ["1"] },
+      { id: 4, course: 2, wale: 0, bed: "front", kind: "knit", yarn_id: "main", carrier_ids: ["1"] },
+      { id: 5, course: 2, wale: 1, bed: "front", kind: "knit", yarn_id: "main", carrier_ids: ["1", "2"] },
+      { id: 6, course: 2, wale: 2, bed: "front", kind: "knit", yarn_id: "contrast", carrier_ids: ["2"] },
+    ],
+  });
+  assert.deepEqual(compactStitches(syntheticDoc), [
+    [0, 0, 3],
+    [1, 0, 1],
+    [1, 1, 4],
+    [2, 0, 5],
+    [2, 1, 0, 1],
+    [2, 2, 0, 1],
+  ]);
 });

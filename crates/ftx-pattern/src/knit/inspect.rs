@@ -1246,25 +1246,37 @@ fn evaluate_machine_compatibility(
     }
 
     if profile.backend_kind == MachineBackendKind::BrotherAyab
+        && doc.metadata.contains_key("upper_branch_carriers")
+    {
+        blockers.push(
+            "Brother AYAB manual carriage workflow supports at most two split shoulders (3+ upper branches via upper_branch_carriers are unsupported)"
+                .to_string(),
+        );
+    }
+    if profile.backend_kind == MachineBackendKind::BrotherAyab
         && !dimensions.is_tubular
         && !uses_back
         && !is_divided_hem
         && !has_plated_stitches
         && ayab_unsupported_kinds.is_empty()
     {
-        let hem_join = doc
-            .metadata
-            .get("hem_join_course")
-            .and_then(|raw| raw.parse::<u32>().ok());
-        let shoulder_start = doc
-            .metadata
-            .get("shoulder_start_course")
-            .and_then(|raw| raw.parse::<u32>().ok());
+        let mut bad_shoulder_start = false;
+        let shoulder_start = match doc.metadata.get("shoulder_start_course") {
+            Some(raw) => match raw.parse::<u32>() {
+                Ok(v) if v > 0 => Some(v),
+                _ => {
+                    bad_shoulder_start = true;
+                    blockers.push(format!(
+                        "Brother AYAB split-shoulder schedule requires a valid positive shoulder_start_course (got '{raw}')"
+                    ));
+                    None
+                }
+            },
+            None => None,
+        };
         let mut course_state: BTreeMap<u32, (BTreeSet<&str>, BTreeSet<i32>)> = BTreeMap::new();
         for stitch in &doc.stitches {
-            if stitch.kind == LoopKind::Slip
-                || hem_join.is_some_and(|join| stitch.course <= join)
-                || shoulder_start.is_some_and(|sh| stitch.course >= sh)
+            if stitch.kind == LoopKind::Slip || shoulder_start.is_some_and(|sh| stitch.course >= sh)
             {
                 continue;
             }
@@ -1286,10 +1298,34 @@ fn evaluate_machine_compatibility(
                         })
             })
             .count();
+        let ayab_has_short_rows = !doc.short_row_turns.is_empty();
         if fair_isle_courses > 0 {
-            advisories.push(format!(
-                "2-color Fair Isle detected ({fair_isle_courses} courses): Brother AYAB exports a 1-bit needle-selection PNG and checklist for KC-I + MC carriage mode (Feeder A primary, Feeder B contrast)"
-            ));
+            if doc.passes.is_empty() {
+                blockers.push(
+                    "Brother AYAB 2-color Fair Isle requires explicit source carrier passes (doc.passes) to synchronize Feeder A and Feeder B"
+                        .to_string(),
+                );
+            }
+            if ayab_has_short_rows {
+                blockers.push(
+                    "Brother AYAB 2-color Fair Isle does not support short-row turns without a verified holding-cam schedule"
+                        .to_string(),
+                );
+            }
+            if !doc.passes.is_empty()
+                && !ayab_has_short_rows
+                && !bad_shoulder_start
+                && !doc.metadata.contains_key("upper_branch_carriers")
+            {
+                advisories.push(format!(
+                    "2-color Fair Isle detected ({fair_isle_courses} courses): Brother AYAB exports a 1-bit needle-selection PNG and checklist for KC-I + MC carriage mode (Feeder A primary, Feeder B contrast)"
+                ));
+            }
+        } else if ayab_has_short_rows && doc.passes.is_empty() {
+            blockers.push(
+                "Brother AYAB short-row turns require explicit source carrier passes (doc.passes) with one endpoint per course"
+                    .to_string(),
+            );
         }
     }
 
@@ -2612,6 +2648,136 @@ mod tests {
                     && a.contains("fractional cam settings")),
             "expected Kniterate fractional cam KCode advisory, got {:?}",
             frac_row.advisories
+        );
+    }
+
+    #[test]
+    fn inspection_blocks_ayab_fair_isle_short_rows_missing_passes_bad_shoulder_and_three_branches()
+    {
+        use super::super::ir::{CourseDir, ShortRowTurn};
+        use super::super::texture::{StitchTexture, TextureZone, apply_stitch_texture};
+
+        let kh930 = MachineProfile::brother_kh930_ayab();
+        let base =
+            crate::knit::draft_calibration_swatch(&kh930, "synthetic-main", 8, 6, &[6.0]).unwrap();
+        let mut fair_isle = apply_stitch_texture(
+            &base,
+            &StitchTexture::StrandedFairIsle {
+                secondary_carrier: CarrierId("B".into()),
+                secondary_yarn_id: "synthetic-contrast".into(),
+                motif_rows: vec!["#.".into(), ".#".into()],
+                max_float_stitches: Some(4),
+                trap_long_floats: true,
+                tile_wales: true,
+                tile_courses: true,
+            },
+            &TextureZone {
+                start_course: Some(2),
+                end_course: Some(5),
+                start_wale: None,
+                end_wale: None,
+                preserve_selvedge_wales: 0,
+            },
+            &kh930,
+        )
+        .unwrap()
+        .doc;
+        fair_isle.wearer_age_class = WearerAgeClass::Adult;
+
+        // 1) Fair Isle with an adult unanchored short-row turn must block Brother AYAB and omit KC-I + MC advisory.
+        let mut fi_short_row = fair_isle.clone();
+        fi_short_row.short_row_turns.push(ShortRowTurn {
+            course: 3,
+            turn_wale: 4,
+            dir_after: CourseDir::Minus,
+            anchored: false,
+        });
+        let r1 = inspect_knit_doc(
+            &fi_short_row,
+            &KnitInspectOptions {
+                machines: vec![kh930.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let row1 = &r1.machine_compatibility[0];
+        assert!(!row1.hardware_compatible);
+        assert!(
+            row1.blockers
+                .iter()
+                .any(|b| b.contains("Fair Isle") && b.contains("short-row")),
+            "expected Fair Isle short-row blocker, got {:?}",
+            row1.blockers
+        );
+        assert!(
+            !row1.advisories.iter().any(|a| a.contains("KC-I + MC")),
+            "blocked Fair Isle short-row doc must not emit KC-I + MC advisory: {:?}",
+            row1.advisories
+        );
+
+        // 2) Fair Isle with missing doc.passes must block Brother AYAB.
+        let mut fi_no_passes = fair_isle.clone();
+        fi_no_passes.passes.clear();
+        let r2 = inspect_knit_doc(
+            &fi_no_passes,
+            &KnitInspectOptions {
+                machines: vec![kh930.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let row2 = &r2.machine_compatibility[0];
+        assert!(!row2.hardware_compatible);
+        assert!(
+            row2.blockers.iter().any(|b| b.contains("doc.passes")),
+            "expected missing doc.passes blocker, got {:?}",
+            row2.blockers
+        );
+
+        // 3) Malformed shoulder_start_course metadata must block Brother AYAB fail-closed.
+        let mut bad_shoulder = fair_isle.clone();
+        bad_shoulder
+            .metadata
+            .insert("shoulder_start_course".into(), "not-a-course".into());
+        let r3 = inspect_knit_doc(
+            &bad_shoulder,
+            &KnitInspectOptions {
+                machines: vec![kh930.id.clone()],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let row3 = &r3.machine_compatibility[0];
+        assert!(!row3.hardware_compatible);
+        assert!(
+            row3.blockers
+                .iter()
+                .any(|b| b.contains("shoulder_start_course")),
+            "expected malformed shoulder_start_course blocker, got {:?}",
+            row3.blockers
+        );
+
+        // 4) 3+ upper branches (upper_branch_carriers) must block Brother AYAB explicitly.
+        let mut three_branches = base;
+        three_branches
+            .metadata
+            .insert("upper_branch_carriers".into(), "A,B,A".into());
+        let r4 = inspect_knit_doc(
+            &three_branches,
+            &KnitInspectOptions {
+                machines: vec![kh930.id],
+                ..KnitInspectOptions::default()
+            },
+        )
+        .unwrap();
+        let row4 = &r4.machine_compatibility[0];
+        assert!(!row4.hardware_compatible);
+        assert!(
+            row4.blockers
+                .iter()
+                .any(|b| b.contains("upper_branch_carriers")),
+            "expected upper_branch_carriers blocker, got {:?}",
+            row4.blockers
         );
     }
 }

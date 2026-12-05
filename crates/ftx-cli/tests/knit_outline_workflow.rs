@@ -327,6 +327,11 @@ fn native_textures_replay_portable_graphs_reports_and_machine_checks() {
         if name == "plain" {
             assert!(!out.join("texture_report.json").exists());
             assert_eq!(native["result"]["files"].as_array().unwrap().len(), 3);
+            let svg = fs::read_to_string(out.join("overlay.svg")).unwrap();
+            assert!(
+                !svg.contains("#235c73"),
+                "{name} overlay must omit contrast tint"
+            );
         } else {
             let report: Value =
                 serde_json::from_slice(&fs::read(out.join("texture_report.json")).unwrap())
@@ -334,6 +339,18 @@ fn native_textures_replay_portable_graphs_reports_and_machine_checks() {
             assert_eq!(report, portable["texture_report"], "{name}");
             assert!(report["modified_stitches"].as_u64().unwrap() > 0);
             assert_eq!(native["result"]["files"].as_array().unwrap().len(), 4);
+            let svg = fs::read_to_string(out.join("overlay.svg")).unwrap();
+            if matches!(name, "stripes" | "fair-isle" | "shoulders") {
+                assert!(
+                    svg.contains(r##"fill="#235c73""##),
+                    "{name} colourwork overlay.svg must draw contrast stitch cells"
+                );
+            } else {
+                assert!(
+                    !svg.contains("#235c73"),
+                    "{name} single-yarn texture overlay must omit contrast tint"
+                );
+            }
         }
         let verified = Command::new(env!("CARGO_BIN_EXE_ftx"))
             .args(["knit", "verify"])

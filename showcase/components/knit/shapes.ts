@@ -466,13 +466,29 @@ export type Stitch = [number, number, number, number?];
 
 /** Compacts the engine's knit document into what the drawing needs. */
 export function compactStitches(patternJson: string): Stitch[] {
-  const doc = JSON.parse(patternJson) as { stitches: { id: number; course: number; wale: number; bed: string; kind: string; yarn_id?: string }[]; metadata: Record<string, string> };
-  const held = new Set((doc.metadata.held_neck_stitch_ids ?? "").split(",").filter(Boolean).map(Number));
-  const primaryYarn = doc.stitches[0]?.yarn_id;
+  const doc = JSON.parse(patternJson) as {
+    stitches: { id: number; course: number; wale: number; bed: string; kind: string; yarn_id?: string; carrier_ids?: string[] }[];
+    metadata: Record<string, string>;
+  };
+  const held = new Set(
+    (doc.metadata.held_neck_stitch_ids ?? "")
+      .split(",")
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(Number),
+  );
+  const primaryYarn = doc.stitches.find(s => typeof s.yarn_id === "string" && s.yarn_id.length > 0)?.yarn_id;
   return doc.stitches.map(s => {
-    const k = held.has(s.id) ? 5 : s.kind === "bind_off" ? 6 : s.kind === "decrease" ? 2 : s.kind === "cast_on" ? (s.course === 0 ? 3 : 4)
-      : s.bed === "back" ? 1 : 0;
-    return s.yarn_id && s.yarn_id !== primaryYarn ? [s.course, s.wale, k, 1] : [s.course, s.wale, k];
+    const k = held.has(s.id) ? 5
+      : s.kind === "bind_off" ? 6
+      : s.kind === "decrease" ? 2
+      : s.kind === "cast_on" ? (s.course === 0 ? 3 : 4)
+      : (s.kind === "increase" || s.kind === "split") ? 4
+      : (s.kind === "purl" || s.bed === "back") ? 1
+      : 0;
+    const isContrast = (Boolean(primaryYarn) && Boolean(s.yarn_id) && s.yarn_id !== primaryYarn)
+      || (Array.isArray(s.carrier_ids) && s.carrier_ids.length > 1);
+    return isContrast ? [s.course, s.wale, k, 1] : [s.course, s.wale, k];
   });
 }
 
