@@ -54,7 +54,7 @@
 .dr-readings small{font:400 .55em var(--serif)}
 .dr-timeline{padding:7px clamp(10px,1.6vw,25px);display:flex;gap:12px;align-items:center;min-height:43px}
 .dr-timeline>button{border:0;border-radius:50%;background:#202c33;color:#fff4e0;width:30px;height:30px;display:grid;place-items:center;flex-shrink:0}
-.dr-timeline input{flex:1;min-width:0;accent-color:var(--rust);height:20px;margin:0}
+.dr-timeline input{flex:1;min-width:0;accent-color:#a24628;height:20px;margin:0}
 .dr-timeline>span{color:#564f46;letter-spacing:.015em;font-size:10px;text-align:right;min-width:8em}
 .dr-fallback{font-size:12px;padding:10px 18px;margin:0}.dr-fallback a,.dr-method a{text-decoration:underline;text-underline-offset:3px}
 .dr-method{grid-column:2;margin-top:12px;color:#d3d6d2;font-size:13px;line-height:1.5}

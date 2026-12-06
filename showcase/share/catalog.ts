@@ -3,7 +3,7 @@ export type Section = (typeof sections)[number];
 export const isSection = (value: string): value is Section => sections.some(section => section === value);
 
 // One share card per page. `title` and `caption` also name and describe the section and workbench pages;
-// `headline` is the card's own line, with the one [bracketed] word drawn in signal green. Every word on a
+// `headline` is the card's own line, with the one [bracketed] word set in rust italic. Every word on a
 // card must be true of the page it links to: no invented numbers, no speed claims.
 export interface Plate {
   title: [string, string];

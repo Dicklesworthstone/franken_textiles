@@ -62,8 +62,9 @@ function Mat({ summary, extent, plotKey }: { summary: Summary; extent: [number, 
   const [W, H] = extent;
   return <svg className="ld-mat" viewBox={`-10 -10 ${W + 20} ${H + 20}`} role="img" aria-label={`${summary.title}: the pattern pieces drawn by the engine, at true relative scale on a 10 mm grid`}>
     <defs>
-      <pattern id="ld-grid10" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="rgba(74,222,128,.10)" strokeWidth=".4"/></pattern>
-      <pattern id="ld-grid50" width="50" height="50" patternUnits="userSpaceOnUse"><rect width="50" height="50" fill="url(#ld-grid10)"/><path d="M50 0H0V50" fill="none" stroke="rgba(74,222,128,.22)" strokeWidth=".7"/></pattern>
+      {/* pattern paper: a faint 10 mm square and a firmer 50 mm one */}
+      <pattern id="ld-grid10" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="#e2dacb" strokeWidth=".4"/></pattern>
+      <pattern id="ld-grid50" width="50" height="50" patternUnits="userSpaceOnUse"><rect width="50" height="50" fill="url(#ld-grid10)"/><path d="M50 0H0V50" fill="none" stroke="#c9bea9" strokeWidth=".7"/></pattern>
     </defs>
     <rect x="-10" y="-10" width={W + 20} height={H + 20} fill="url(#ld-grid50)"/>
     <g ref={host} key={plotKey} className="ld-plot" dangerouslySetInnerHTML={{ __html: inner }}/>

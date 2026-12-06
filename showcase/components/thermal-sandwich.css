@@ -9,12 +9,12 @@
 .th-stage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 18px;border-bottom:1px solid #2a3b45;font:500 10px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#d6dcd8}
 .th-stage-head strong{color:var(--peach);font-weight:600}
 .th-explode-bar{display:flex;align-items:center;gap:10px;text-transform:none;letter-spacing:0;font:500 12px var(--sans);color:#e6e1d4}
-.th-explode-bar input{width:110px;accent-color:var(--peach,#4ade80);cursor:pointer}
+.th-explode-bar input{width:110px;accent-color:#ffba8c;cursor:pointer}
 .th-visual-split{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:0;border-bottom:1px solid #2a3b45}
 .th-iso-wrap{position:relative;padding:18px 16px;background:radial-gradient(ellipse at 50% 42%,#243540 0%,#17232a 85%);display:grid;place-items:center;min-height:360px}
 .th-iso-svg{display:block;width:100%;height:auto;max-height:390px}
 .th-profile-wrap{padding:18px 18px 14px;background:#141f26;border-left:1px solid #2a3b45;display:flex;flex-direction:column;justify-content:space-between;gap:10px}
-.th-profile-wrap h2{margin:0;font:500 10px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--peach,#4ade80)}
+.th-profile-wrap h2{margin:0;font:500 10px/1.4 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#ffbd95}
 .th-profile-svg{display:block;width:100%;height:auto}
 .th-profile-note{margin:0;font-size:12px;line-height:1.5;color:#b2bfbe}
 .th-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#1c2a33}
@@ -22,9 +22,9 @@
 .th-kpis>div:last-child{border-right:0}
 .th-kpis dt{font:500 10px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#aab8b8;margin-bottom:4px}
 .th-kpis dd{margin:0;font:400 clamp(17px,1.42vw,23px)/1.14 var(--serif);font-variant-numeric:tabular-nums;white-space:nowrap;color:#fff7ea}
-.th-kpis dd small{display:block;margin-top:3px;font:500 11px/1.35 var(--mono);color:var(--peach,#4ade80)}
+.th-kpis dd small{display:block;margin-top:3px;font:500 11px/1.35 var(--mono);color:#ffbd95}
 .th-refusal-banner{padding:20px 22px;background:#3a1e1a;border-top:2px solid #e67e56;color:#fdece4;display:grid;gap:8px}
-.th-refusal-banner .mono{color:var(--peach,#4ade80);letter-spacing:.12em}
+.th-refusal-banner .mono{color:#ffbd95;letter-spacing:.12em}
 .th-refusal-banner h3{margin:0;font:400 26px/1.1 var(--serif);color:#fff6ef}
 .th-refusal-banner p{margin:0;font-size:13.5px;line-height:1.55;color:#f3d5c8;max-width:62ch}
 .th-refusal-banner code{font:500 12px var(--mono);background:#251210;padding:2px 6px;border-radius:3px;color:#ffd0b0}

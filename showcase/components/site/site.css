@@ -1,7 +1,7 @@
 /* Site shell (header, menu, footer) and the editorial sections and pages.
    Base tokens (--ink, --paper, --rust, --serif, --sans, --mono) come from app/style.css. */
 :root{
-  --paper-2:#efeadd;--paper-3:#e4dccb;--rule-paper:#d6d0c2;--ink-soft:#4c585c;--forest:#0f2418;--peach:#4ade80;
+  --paper-2:#efeadd;--paper-3:#e4dccb;--rule-paper:#d6d0c2;--ink-soft:#4c585c;--forest:#213634;--peach:#ffba8c;
   --head-h:68px;--ease-out:cubic-bezier(.2,.7,.2,1);
 }
 html:has(.ft-head){scroll-padding-top:calc(var(--head-h) + 20px)}
@@ -58,7 +58,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
   font-size:14px;font-weight:600}
 .ft-close span{font-size:20px;line-height:1}
 .ft-sheet-body{display:grid;gap:34px;padding-top:30px}
-.ft-sheet h2.mono{margin:0 0 6px;color:var(--peach,#4ade80);letter-spacing:.16em}
+.ft-sheet h2.mono{margin:0 0 6px;color:#ffbd95;letter-spacing:.16em}
 .ft-sheet ul{list-style:none;margin:0;padding:0}
 .ft-sheet li a{display:grid;gap:3px;padding:13px 0;border-bottom:1px solid #2c3a43}
 .ft-sheet li strong{font:400 30px/1.05 var(--serif);letter-spacing:-.03em}
@@ -76,7 +76,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-foot-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.5fr);gap:34px clamp(20px,3vw,48px);align-items:start;
   font-size:14px;padding-block:clamp(28px,3.4vw,46px);
   border-top:1.5px solid transparent;border-image:repeating-linear-gradient(90deg,#55646b 0 9px,transparent 9px 15px) 1}
-.ft-foot h2.mono{margin:0 0 12px;color:var(--peach,#4ade80);letter-spacing:.16em}
+.ft-foot h2.mono{margin:0 0 12px;color:#ffbd95;letter-spacing:.16em}
 .ft-foot ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}
 .ft-foot-nav a{color:#e6e2d7;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:4px;transition:text-decoration-color .2s,color .2s}
 .ft-foot-nav a:hover{color:#fff;text-decoration-color:var(--peach)}
@@ -150,7 +150,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-case-tabs button{display:grid;gap:4px;text-align:left;padding:14px 18px;border:1px solid #394d58;border-radius:4px;background:#1d2b33;color:#e7e3d6;transition:border-color .18s,background-color .18s}
 .ft-case-tabs button:hover{border-color:var(--peach)}
 .ft-case-tabs button[aria-selected=true]{background:#f7f4ed;color:var(--ink);border-color:#f7f4ed}
-.ft-case-tabs button .mono{color:var(--peach,#4ade80)}
+.ft-case-tabs button .mono{color:#ffbd95}
 .ft-case-tabs button[aria-selected=true] .mono{color:var(--rust)}
 .ft-case-tabs button strong{font:400 clamp(24px,2.2vw,32px)/1.06 var(--serif)}
 .ft-case-tabs button small{font-size:14px;line-height:1.45;color:#bcc8c6}
@@ -286,7 +286,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 
 /* ---------- code ---------- */
 .ft-code{position:relative;margin:0;background:var(--dark);color:#e9e5d9;border-radius:5px;overflow:hidden;box-shadow:0 22px 50px -30px #16232bb3}
-.ft-code figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;border-bottom:1px solid #2c3a43;color:var(--peach,#4ade80);letter-spacing:.14em}
+.ft-code figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 18px;border-bottom:1px solid #2c3a43;color:#ffbd95;letter-spacing:.14em}
 .ft-code pre{margin:0;padding:18px;overflow:auto;font:400 13px/1.75 var(--mono);tab-size:2}
 /* A block placed inside prose must not take the prose's inline-code chip (a pale box behind every line). */
 .ft-code pre code{font:inherit;background:none;padding:0;border-radius:0;color:inherit}
@@ -442,7 +442,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 /* ---------- the index, on a wide screen ---------- */
 .ft-sheet-body>section:first-child ul{counter-reset:exhibit}
 .ft-sheet-body>section:first-child li{counter-increment:exhibit}
-.ft-sheet-body>section:first-child li a::before{content:counter(exhibit,decimal-leading-zero);font:500 11px/1.4 var(--mono);letter-spacing:.14em;color:var(--peach,#4ade80)}
+.ft-sheet-body>section:first-child li a::before{content:counter(exhibit,decimal-leading-zero);font:500 11px/1.4 var(--mono);letter-spacing:.14em;color:#ffbd95}
 .ft-sheet li a{transition:padding-left .3s var(--ease-out)}
 .ft-sheet li a:hover{padding-left:8px}
 @media(min-width:1081px){
@@ -459,7 +459,7 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-sheet-here ol{list-style:none;margin:8px 0 0;padding:0 0 18px;border-bottom:1px dashed #44535c;columns:2;column-gap:22px;counter-reset:here}
 .ft-sheet-here li{break-inside:avoid;counter-increment:here}
 .ft-sheet .ft-sheet-here li a{display:flex;align-items:baseline;gap:10px;min-height:40px;padding:9px 0;border:0;font-size:15.5px;line-height:1.3;color:#e9e4d6}
-.ft-sheet-here li a::before{content:counter(here,decimal-leading-zero);flex:none;font:500 11px/1 var(--mono);letter-spacing:.1em;color:var(--peach,#4ade80)}
+.ft-sheet-here li a::before{content:counter(here,decimal-leading-zero);flex:none;font:500 11px/1 var(--mono);letter-spacing:.1em;color:#ffbd95}
 .ft-sheet-here li a:hover{color:var(--peach)}
 @media(min-width:700px){.ft-sheet-here ol{columns:4}}
 /* Where the rail is drawn it already does this job. */
@@ -557,8 +557,8 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
 .ft-code pre{background:
   linear-gradient(90deg,var(--dark) 45%,#16232b00) 0 0/30px 100% no-repeat local,
   linear-gradient(270deg,var(--dark) 45%,#16232b00) 100% 0/30px 100% no-repeat local,
-  linear-gradient(90deg,var(--peach,#4ade80)3d,var(--peach,#4ade80)00) 0 0/14px 100% no-repeat scroll,
-  linear-gradient(270deg,var(--peach,#4ade80)3d,var(--peach,#4ade80)00) 100% 0/14px 100% no-repeat scroll;
+  linear-gradient(90deg,#ffbd953d,#ffbd9500) 0 0/14px 100% no-repeat scroll,
+  linear-gradient(270deg,#ffbd953d,#ffbd9500) 100% 0/14px 100% no-repeat scroll;
   /* Where scrollbars take up room (Windows, Linux) the default one is a white track across the dark box. */
   scrollbar-width:thin;scrollbar-color:#536670 transparent}
 
@@ -575,64 +575,3 @@ body:has(.capture) :is(.ft-head,.ft-foot,.skip){display:none}
   .construction-hero .construction-copy>:nth-child(n+5){animation-delay:.24s}
   @keyframes ft-settle{from{opacity:0;transform:translateY(12px)}}
 }
-
-/* =====================================================================================================
-   LAB SHELL (2026-12-06): the FrankenSuite look for the header, index sheet and footer on every page: a dark
-   instrument panel, green life-force accent, micro-labels, glass and a faint grid. Overrides the paper shell
-   above; exhibit pages below the header keep their own surfaces.
-   ===================================================================================================== */
-.ft-head{background:rgba(5,11,7,.94);color:var(--lab-text);border-bottom:1px solid var(--lab-line)}
-.ft-head[data-stuck]{box-shadow:0 18px 40px -26px #000c}
-.ft-head .wordmark,.ft-sheet .wordmark,.ft-foot .wordmark{color:var(--lab-text);font-family:var(--display)}
-.ft-head .wordmark>span:last-child,.ft-sheet .wordmark>span:last-child,.ft-foot .wordmark>span:last-child{color:var(--lab-muted)}
-.ft-head .mark i,.ft-sheet .mark i,.ft-foot .mark i{background:linear-gradient(180deg,var(--glow),var(--green-deep));box-shadow:0 0 12px #22c55e55}
-.ft-nav{font-size:13.5px;font-weight:600;letter-spacing:.01em}
-.ft-nav a{color:var(--lab-muted)}
-.ft-nav a::after{background:var(--green);height:2px;box-shadow:0 0 10px var(--green)}
-.ft-nav a:hover,.ft-nav a[aria-current]{color:var(--lab-text)}
-.ft-nav-rule{background:var(--lab-line-2)}
-.ft-source{color:var(--lab-muted)}
-.ft-source:hover{background:#ffffff10;color:var(--lab-text)}
-.ft-cta{height:40px;border-radius:12px;background:var(--green);color:#03140a;font-weight:700;box-shadow:0 0 0 1px #4ade8055,0 10px 30px -10px #22c55e88}
-.ft-cta:hover{background:var(--glow)}
-.ft-menu{border-color:var(--lab-line-2);color:var(--lab-text);border-radius:12px}
-.ft-index{background:#ffffff08;border-color:var(--lab-line-2);color:var(--lab-text);border-radius:12px}
-.ft-index:hover,.ft-index[aria-expanded=true]{border-color:var(--green);box-shadow:0 0 0 1px #22c55e44,0 8px 24px -12px #22c55e88}
-.ft-index-dots i{background:var(--green)}
-.ft-index small{color:var(--lab-dim)}
-.ft-thread{background:repeating-linear-gradient(90deg,var(--green) 0 9px,transparent 9px 14px);filter:drop-shadow(0 0 4px #22c55eaa)}
-
-.ft-sheet,.ft-sheet::backdrop{background:var(--lab-bg)}
-.ft-sheet{background-image:var(--lab-grid)}
-.ft-sheet-top{border-color:var(--lab-line)}
-.ft-close{border-color:var(--lab-line-2);border-radius:12px;color:var(--lab-text)}
-.ft-sheet h2.mono,.ft-foot h2.mono{color:var(--green);letter-spacing:.3em;font-size:11px}
-.ft-sheet li a{border-color:var(--lab-line)}
-.ft-sheet li strong{font:700 24px/1.1 var(--display);letter-spacing:-.025em;color:var(--lab-text)}
-.ft-sheet li small{color:var(--lab-muted)}
-.ft-sheet li a[aria-current] strong,.ft-sheet li a:hover strong{color:var(--glow)}
-.ft-sheet-body>section:first-child li a::before{color:var(--green)}
-
-.ft-foot{position:relative;overflow:hidden;background:var(--lab-bg);background-image:radial-gradient(60% 80% at 10% 0%,#22c55e1f,transparent 60%),radial-gradient(40% 60% at 95% 100%,#fb7d5b14,transparent 60%),var(--lab-grid);
-  color:var(--lab-text);border-top:1px solid var(--lab-line)}
-.ft-foot-line{font:800 clamp(40px,5.6vw,92px)/.95 var(--display);letter-spacing:-.05em;color:var(--lab-text)}
-.ft-foot-line em{font-style:normal;color:var(--green);text-shadow:0 0 40px #22c55e55}
-.ft-foot-note{color:var(--lab-muted)}
-.ft-foot-nav{border-image:repeating-linear-gradient(90deg,#22c55e66 0 9px,transparent 9px 15px) 1}
-.ft-foot-nav a{color:#cfe0d4}
-.ft-foot-nav a:hover{color:#fff;text-decoration-color:var(--green)}
-.ft-foot-privacy p{color:var(--lab-muted)}
-.ft-foot-base{border-color:var(--lab-line)}
-.ft-foot-base p{color:var(--lab-dim)}
-.ft-foot-top{color:var(--lab-muted)}
-.ft-foot-top:hover{color:var(--glow)}
-
-/* Page heroes (how it works, get started): the same dark lab band as the home page's opening. */
-.ft-hero{position:relative;background:var(--lab-bg);background-image:radial-gradient(55% 90% at 0% 0%,#22c55e24,transparent 60%),radial-gradient(40% 70% at 100% 100%,#fb7d5b14,transparent 60%),var(--lab-grid);
-  color:var(--lab-text);border-bottom:1px solid var(--lab-line)}
-.ft-hero h1{font:800 clamp(46px,6.6vw,104px)/.95 var(--display);letter-spacing:-.05em}
-.ft-hero h1 em{font-style:normal;color:var(--green);text-shadow:0 0 40px #22c55e55}
-.ft-hero p{color:var(--lab-muted)}
-.ft-hero .mono,.ft-hero .kicker{color:var(--green)}
-.ft-hero .primary{background:var(--green);color:#03140a;border-radius:12px}.ft-hero .primary:hover{background:var(--glow)}
-.ft-hero a:not(.primary){color:var(--lab-text)}

@@ -67,7 +67,7 @@ p.ms-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ms-rows{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}
 .ms-rows li{display:grid;grid-template-columns:minmax(0,1fr) 128px 150px 150px;gap:6px 16px;align-items:center;padding:12px 14px;
   border:1px solid #e3dccd;border-left:4px solid #cfc8b8;border-radius:8px;background:#fffdf8}
-.ms-rows li[data-tone=block]{border-left-color:var(--rust)}
+.ms-rows li[data-tone=block]{border-left-color:#a24628}
 .ms-rows li[data-tone=soft]{border-left-color:#b5822a}
 .ms-rows li[data-tone=ok]{border-left-color:#3f7f3a}
 .ms-row-name h3{margin:0;font:600 14.5px/1.3 var(--sans)}
@@ -106,7 +106,7 @@ p.ms-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ms-length-tag,.ms-photo-panel :is(.ms-big,.ms-big-sub,.ms-terms),.ms-rig :is(.ms-verdict,.ms-reproj,.ms-inset){transition:opacity .15s}
 .ms-length-tag[data-busy],.ms-photo-panel[data-busy] :is(.ms-big,.ms-big-sub,.ms-terms),.ms-rig[data-busy] :is(.ms-verdict,.ms-reproj,.ms-inset){opacity:.5}
 .ms-handle{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;padding:0;border:2px solid #f4e9c8;border-radius:50%;
-  background:var(--rust)cc;box-shadow:0 0 0 4px #1d272d66;cursor:grab;touch-action:none}
+  background:#a24628cc;box-shadow:0 0 0 4px #1d272d66;cursor:grab;touch-action:none}
 .ms-handle::after{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:#fff}
 .ms-handle:active{cursor:grabbing}
 .ms-handle:focus-visible{outline:3px solid #f4e9c8;outline-offset:3px}
@@ -120,7 +120,7 @@ p.ms-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ms-terms{list-style:none;margin:0 0 16px;padding:0;display:grid;gap:8px}
 .ms-terms li{display:grid;grid-template-columns:minmax(0,1fr) 64px;gap:2px 10px;font-size:12.5px;align-items:center}
 .ms-terms span{grid-column:1/-1;color:#58605b}
-.ms-terms i{display:block;height:8px;min-width:2px;border-radius:4px;background:var(--rust);transition:width .2s}
+.ms-terms i{display:block;height:8px;min-width:2px;border-radius:4px;background:#a24628;transition:width .2s}
 .ms-terms b{font:500 12px var(--mono);text-align:right}
 
 /* 03 The phones */
@@ -130,7 +130,7 @@ p.ms-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 /* The diagram's units are centimetres. */
 .ms-floor{fill:none;stroke:#cfc6b4;stroke-width:1.2;stroke-dasharray:5 5}
 .ms-floor-tag{font:500 12px var(--mono);letter-spacing:.06em;fill:#8a8272}
-.ms-ray{stroke:var(--rust);stroke-width:1.8}
+.ms-ray{stroke:#a24628;stroke-width:1.8}
 .ms-ray[data-check]{stroke:#2f5d62;stroke-dasharray:6 4.5}
 .ms-ray[data-bad]{stroke:#c0392b;stroke-width:2.6}
 .ms-child ellipse{fill:#d8cdb8;stroke:#8a8272;stroke-width:1.2}
@@ -140,12 +140,12 @@ p.ms-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .ms-phone:active{cursor:grabbing}
 .ms-phone-hit{fill:transparent}
 .ms-phone rect{fill:#1d272d}
-.ms-phone .ms-lens{fill:var(--rust)}
+.ms-phone .ms-lens{fill:#a24628}
 .ms-phone[data-check] rect{fill:#2f5d62}
 .ms-phone text{font:600 17px var(--sans);fill:#1d272d}
-.ms-phone:hover rect{fill:var(--rust)}
+.ms-phone:hover rect{fill:#a24628}
 .ms-inset circle{fill:#fffdf8;stroke:#cfc6b4;stroke-width:1.2}
-.ms-inset ellipse{fill:var(--rust)33;stroke:var(--rust);stroke-width:1.6}
+.ms-inset ellipse{fill:#a2462833;stroke:#a24628;stroke-width:1.6}
 .ms-inset-axis{stroke:#e3dccd;stroke-width:.8}
 .ms-inset-none{stroke:#c0392b;stroke-width:4;fill:none}
 .ms-inset-bar{stroke:#1d272d;stroke-width:2}

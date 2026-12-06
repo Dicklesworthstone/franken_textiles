@@ -1,11 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource/dm-sans/latin-400.css";
-import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
-import "@fontsource/dm-sans/latin-700.css";
-import "@fontsource/dm-sans/latin-800.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
-import "@fontsource/ibm-plex-mono/latin-600.css";
 import "@fontsource/instrument-serif/latin-400.css";
 import "@fontsource/instrument-serif/latin-400-italic.css";
 import "./style.css";
@@ -24,7 +20,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { themeColor: "#050b07" };
+export const viewport: Viewport = { themeColor: "#f7f4ed", colorScheme: "light" };
 
 // Describes the project to search engines. It states only what the repository itself states.
 const structured = {

@@ -12,12 +12,12 @@
   transition:background-color .15s,color .15s}
 .view-tools button:first-child{border-radius:8px 8px 0 0}
 .view-tools button:last-of-type{border-bottom:0;border-radius:0 0 8px 8px}
-.view-tools button:hover{background:#f1ebdd;color:var(--rust)}
-.view-tools button:focus-visible{outline:2px solid var(--rust);outline-offset:-2px}
+.view-tools button:hover{background:#f1ebdd;color:#a24628}
+.view-tools button:focus-visible{outline:2px solid #a24628;outline-offset:-2px}
 .view-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .view-tools-dark{border-color:#4a5a63;background:#16232bf0}
 .view-tools-dark button{border-bottom-color:#33434c;color:#f3efe3}
-.view-tools-dark button:hover{background:#243640;color:var(--peach,#4ade80)}
+.view-tools-dark button:hover{background:#243640;color:#ffba8c}
 /* The help line sits beside the buttons, away from the edge they hug. */
 .view-hint{position:absolute;bottom:0;margin:0;padding:8px 12px;border-radius:8px;background:#16232be8;color:#f3efe3;font:500 12px/1.35 "DM Sans",system-ui,sans-serif;
   white-space:nowrap;pointer-events:none;opacity:1;transition:opacity .6s}

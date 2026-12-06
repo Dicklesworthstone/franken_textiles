@@ -4,7 +4,8 @@ import "./home.css";
 
 // The home page below its opening (components/home/Hero.tsx, via ExhibitionCover): the live engine first, then
 // the pipeline, the garments, posing, everything else it does, why it is different, the files it writes and
-// how to start. A scroll narrative in the FrankenSuite lab style; every number and command on it is real.
+// how to start. Paper and ink like the rest of the site, with one dark band for the assistant loop; every number
+// and command on it is real.
 
 const pipeline = [
   { n: "01", title: "Measure", sub: "Tape or photo", text: "A few tape readings, a size chart, or a photo with a sheet of A4 in frame.", img: "/media/index/measuring.webp", href: "/measuring/" },
@@ -129,7 +130,7 @@ export default function Home() {
       <LiveDraft/>
     </div></section>
 
-    <section className="lb-sec" id="pipeline" aria-labelledby="pipeline-title"><div className="wrap">
+    <section className="lb-sec lb-alt" id="pipeline" aria-labelledby="pipeline-title"><div className="wrap">
       <Head id="pipeline-title" tag="The pipeline" title="Tape measure to" accent="cut cloth" text="Six steps, one engine, all on your own computer."/>
       <ol className="lb-pipe">{pipeline.map(s => <li key={s.n} data-reveal>
         <a href={s.href}>
@@ -147,8 +148,8 @@ export default function Home() {
       <ul className="lb-garment-list">{garments.map(g => <li key={g.name} data-reveal>
         <a className="lb-garment" href={g.href}>
           <span className="lb-garment-img"><img src={`/media/home/${g.image}.webp`} alt="" width={960} height={1200} loading="lazy" decoding="async"/></span>
-          <span className="lb-garment-tags">{g.tags.map(t => <span key={t} className="micro">{t}</span>)}</span>
           <strong>{g.name}</strong>
+          <span className="lb-garment-tags micro">{g.tags.join(" · ")}</span>
           <span className="lb-garment-note">{g.note}</span>
         </a>
         <a className="lb-pdf" href={g.pdf} download>Pattern PDF ↓</a>
@@ -156,7 +157,7 @@ export default function Home() {
       <p className="lb-after"><a className="lb-link" href="/sections/wardrobe/">The whole wardrobe →</a></p>
     </div></section>
 
-    <section className="lb-sec lb-pose" id="pose" aria-labelledby="pose-title"><div className="wrap lb-split">
+    <section className="lb-sec lb-alt lb-pose" id="pose" aria-labelledby="pose-title"><div className="wrap lb-split">
       <div data-reveal>
         <p className="lb-tag micro">Live in your browser</p>
         <h2 id="pose-title">Move an arm. The jacket <em>follows</em>.</h2>
@@ -165,7 +166,7 @@ export default function Home() {
         <ul className="lb-specs">
           <li><b>81</b><span>poses ready to try</span></li><li><b>5</b><span>flat pieces</span></li><li><b>WASM</b><span>solver in your tab</span></li>
         </ul>
-        <a className="lab-btn lab-btn-primary" href="/studies/pose/">Open the posing room →</a>
+        <a className="lb-btn" href="/studies/pose/">Open the posing room <span aria-hidden="true" className="arrow"/></a>
       </div>
       <div className="lb-pose-figure" role="group" aria-label="The same jacket sewn in two poses" data-reveal>
         <figure><img src="/media/home/pose-arms-down.webp" width={816} height={768} loading="lazy" decoding="async"
@@ -200,7 +201,7 @@ export default function Home() {
         <p className="lb-intro">Every try is drawn. Point at any pixel and the tool names the pattern piece and edge it came from. Change
           that edge, sew again, and compare both tries from the same camera.</p>
         <div className="lb-term" role="group" aria-label="A seam made too long on purpose, caught and fixed from the command line">
-          <div className="lb-term-bar"><i/><i/><i/><span className="micro">ftx · one round at a time</span></div>
+          <div className="lb-term-bar"><span className="micro">ftx · one round at a time</span></div>
           <pre tabIndex={0}>{agentCmd.map(([k, line], i) => <span key={i} className={`lb-t-${k === "$" ? "cmd" : k === "!" ? "bad" : k === "✓" ? "ok" : "out"}`}>
             <span className="lb-t-k" aria-hidden="true">{k}</span>{line}{"\n"}</span>)}</pre>
         </div>
@@ -220,7 +221,7 @@ export default function Home() {
     <section className="lb-sec" id="compare" aria-labelledby="compare-title"><div className="wrap">
       <Head id="compare-title" tag="Why it is different" title="Everything, in" accent="one place"
         text="Patterns, bodies, physics and machine files usually live in separate tools. Here they share one engine."/>
-      <div className="lb-table-wrap" data-reveal>
+      <div className="lb-table-wrap" role="region" aria-label="Capabilities compared" tabIndex={0} data-reveal>
         <table className="lb-table">
           <thead><tr><th scope="col"><span className="micro">Capability</span></th>{compareCols.map(c => <th key={c} scope="col" data-us={c === "FrankenTextiles" || undefined}>{c}</th>)}</tr></thead>
           <tbody>{compareRows.map(([label, ...marks]) => <tr key={label}><th scope="row">{label}</th>
@@ -230,7 +231,7 @@ export default function Home() {
       <p className="lb-legend micro" aria-hidden="true"><span className="lb-mark" data-mark="yes"/>Yes <span className="lb-mark" data-mark="part"/>Partly <span className="lb-mark" data-mark="no"/>No</p>
     </div></section>
 
-    <section className="lb-sec" id="formats" aria-labelledby="formats-title"><div className="wrap">
+    <section className="lb-sec lb-alt" id="formats" aria-labelledby="formats-title"><div className="wrap">
       <Head id="formats-title" tag="Output" title="One pattern." accent="Every machine"
         text="Every round writes the files people and machines need, checked before they are handed over."/>
       <ul className="lb-formats">{formats.map(([k, name, note]) => <li key={name} data-reveal>
@@ -249,13 +250,13 @@ export default function Home() {
       </li>)}</ul>
       <div className="lb-start-cli" data-reveal>
         <div className="lb-term">
-          <div className="lb-term-bar"><i/><i/><i/><span className="micro">Command line</span></div>
+          <div className="lb-term-bar"><span className="micro">Command line</span></div>
           <pre tabIndex={0}>{startCmd.map(line => <span key={line} className="lb-t-cmd"><span className="lb-t-k" aria-hidden="true">$</span>{line}{"\n"}</span>)}</pre>
         </div>
         <div className="lb-start-links">
-          <a className="lab-btn lab-btn-primary" href="/get-started/">Get started →</a>
-          <a className="lab-btn" href="/how-it-works/">How it works</a>
-          <a className="lab-btn lab-btn-ghost" href={repo}>Source on GitHub ↗</a>
+          <a className="lb-btn" href="/get-started/">Get started <span aria-hidden="true" className="arrow"/></a>
+          <a className="lb-link" href="/how-it-works/">How it works</a>
+          <a className="lb-link" href={repo}>Source on GitHub <span aria-hidden="true" className="arrow arrow-diagonal"/></a>
         </div>
       </div>
     </div></section>

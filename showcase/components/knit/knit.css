@@ -83,7 +83,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-legend{display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin:14px 0 0;padding:0;font-size:12.5px;color:#4c585c}
 .kn-legend li::before{content:"";display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:6px;vertical-align:middle;background:#5a5247}
 .kn-legend li[style]::before{background:var(--k)}
-.kn-legend li[data-k=inc]::before{background:#3f7f3a}.kn-legend li[data-k=dec]::before{background:var(--rust)}.kn-legend li[data-k=tuck]::before{background:#b5822a}
+.kn-legend li[data-k=inc]::before{background:#3f7f3a}.kn-legend li[data-k=dec]::before{background:#a24628}.kn-legend li[data-k=tuck]::before{background:#b5822a}
 .kn-panel{min-width:0;border:1px solid #ddd6c8;border-radius:10px;background:#fffdf8;padding:clamp(16px,1.6vw,22px)}
 .kn-panel h3{font:400 26px/1.1 var(--serif);margin:0 0 12px}
 .kn-residuals{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px}
@@ -106,7 +106,8 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-code{margin:0;padding:10px 0;list-style:none;border-radius:8px;background:#1d272d;color:#cfd6d3;font:500 12px/1.65 var(--mono);overflow:hidden}
 .kn-code li{padding:0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .kn-code li span{display:inline-block;min-width:4.2em;color:#8d9a9c}
-.kn-code li[data-now]{background:var(--rust)55;color:#fff}
+.kn-code li[data-now]{background:#a2462855;color:#fff}
+.kn-code li[data-now] span{color:#d8c6bd}
 .kn-bed-stats{margin:0;display:grid;gap:8px;align-content:start}
 .kn-checks{border:1px solid #ddd6c8;border-radius:10px;background:#fffdf8;padding:clamp(16px,1.6vw,22px)}
 .kn-checks h3{font:400 24px/1.1 var(--serif);margin:0 0 10px}
@@ -448,7 +449,7 @@ p.kn-placeholder[data-failed]{min-height:0;margin:0;padding:18px;font-size:14px;
 .kn-pair-canvas-wrap{border-radius:8px;background:#faf6ee;padding:8px 8px 4px;overflow:hidden}
 .kn-pair-canvas-wrap canvas{display:block;max-width:100%}
 .kn-pair-edges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.kn-pair-edge{margin:0;padding:12px;border:1px solid #d8d0c0;border-left:3px solid var(--edge-color,var(--rust));border-radius:8px;background:#fffdf8;min-width:0}
+.kn-pair-edge{margin:0;padding:12px;border:1px solid #d8d0c0;border-left:3px solid var(--edge-color,#a24628);border-radius:8px;background:#fffdf8;min-width:0}
 .kn-pair-edge legend{padding:0 4px;font-size:12.5px;color:#3f4b50}
 .kn-pair-sides{margin-top:4px;margin-bottom:10px}
 .kn-pair-sides button{min-height:30px;padding:0 9px;font-size:12px}

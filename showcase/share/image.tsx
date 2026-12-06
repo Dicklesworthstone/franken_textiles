@@ -1,22 +1,22 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ReactNode } from "react";
 import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { plates, type Plate, type PlateId } from "./catalog";
 
 // A note drawn over a picture, in the picture's own pixels (after any crop): an outlined box, a measured line
 // with its two ends, and a label at a point. Marks repeat a result the page itself computes; never invent one.
-type Mark = { box?: [x: number, y: number, w: number, h: number]; line?: [x1: number, y1: number, x2: number, y2: number]; label?: string; at?: [x: number, y: number]; tone?: "green" | "coral" };
-// brightness lifts a render made on a mid-grey studio backdrop to the light-table paper of the other cards.
+type Mark = { box?: [x: number, y: number, w: number, h: number]; line?: [x1: number, y1: number, x2: number, y2: number]; label?: string; at?: [x: number, y: number]; tone?: "chalk" | "rust" };
+// brightness scales a render's lightness and lifts its colour a little (saturation 1.3); 1 keeps the lightness of
+// a pale render on a mid-grey studio backdrop, which a lift would wash out against the paper card.
 type Artwork = { file: string; crop?: [left: number, top: number, width: number, height: number]; contain?: string; preserveOutline?: boolean; position?: string; brightness?: number; marks?: Mark[] };
 const raisedArmStudy = "public/fittings/bolero-raised-start.png";
 // The photo workbench's sample: the sheet the engine found by its edges and the sleeve length it read
 // (public/exhibits/measure/photo.json: corners, request a/b and result 199.9 ± 1.1 mm).
 const sleeveMarks: Mark[] = [
-  { box: [155.5, 185.5, 294, 416], label: "A4 · found by its edges", at: [155.5, 160], tone: "green" },
-  { line: [878, 245, 878, 525], label: "199.9 ± 1.1 mm", at: [726, 372], tone: "coral" },
+  { box: [155.5, 185.5, 294, 416], label: "A4 · found by its edges", at: [155.5, 160], tone: "chalk" },
+  { line: [878, 245, 878, 525], label: "199.9 ± 1.1 mm", at: [726, 372], tone: "rust" },
 ];
 const art: Record<string, Artwork> = {
   "full-hand-cut": {file:"public/media/construction-bolero-full-hand-cut.jpg"},
@@ -78,9 +78,9 @@ const art: Record<string, Artwork> = {
   "pose-up": {file:"public/media/home/pose-one-arm-up.webp",crop:[0,0,816,768]},
   "flat-check-failing": {file:"public/fittings/flat-check-labels.png",crop:[0,52,1894,612],contain:"#ffffff",preserveOutline:true},
   "flat-check-trued": {file:"public/fittings/flat-check-repaired.png",crop:[0,52,1893,612],contain:"#ffffff",preserveOutline:true},
-  "bolero-on-form": {file:"public/about/bolero-on-anny-92cm.jpg",crop:[0,0,450,513],brightness:1.1},
-  "bolero-on-form-side": {file:"public/about/bolero-on-anny-92cm.jpg",crop:[400,0,400,513],brightness:1.1},
-  "trousers-on-form": {file:"public/about/trousers-on-anny-92cm.jpg",crop:[0,0,450,513],brightness:1.1},
+  "bolero-on-form": {file:"public/about/bolero-on-anny-92cm.jpg",crop:[0,0,450,513],brightness:1},
+  "bolero-on-form-side": {file:"public/about/bolero-on-anny-92cm.jpg",crop:[400,0,400,513],brightness:1},
+  "trousers-on-form": {file:"public/about/trousers-on-anny-92cm.jpg",crop:[0,0,450,513],brightness:1},
   // Exhibit stages captured by scripts/render-exhibit-cards.mjs, trimmed of the page edge.
   "tiling-floor": {file:"public/media/cards/tiling.webp",crop:[30,0,780,560]},
   "sewing-pieces": {file:"public/media/cards/sewing.webp",crop:[46,0,748,560]},
@@ -91,18 +91,19 @@ const art: Record<string, Artwork> = {
   "wash-piece": {file:"public/media/cards/wash.webp",crop:[10,4,820,552]},
 };
 
-// FrankenSuite tokens, as on the site: a dark instrument panel, green signal, coral thread.
-const ink = { bg: "#050b07", text: "#ecf5ee", muted: "#9fb3a6", dim: "#5f7568", green: "#22c55e", glow: "#4ade80", coral: "#fb7d5b" };
+// The site's own tokens (app/style.css, construction.css): paper and ink, a rust accent, a warm hairline.
+const ink = { paper: "#f7f4ed", card: "#fffdf8", text: "#202c33", soft: "#3b4649", muted: "#5d676a", rule: "#d3ccbe", rust: "#a24628", brown: "#87402f" };
 const fontSpecs = [
-  ["Sans","dm-sans",500],
-  ["Sans","dm-sans",700],
-  ["Sans","dm-sans",800],
-  ["Mono","ibm-plex-mono",500],
+  ["Serif","instrument-serif",400,"normal"],
+  ["Serif","instrument-serif",400,"italic"],
+  ["Sans","dm-sans",400,"normal"],
+  ["Sans","dm-sans",600,"normal"],
+  ["Mono","ibm-plex-mono",500,"normal"],
 ] as const;
 const bytes = (file: string) => readFile(join(process.cwd(), file));
-const fonts = () => Promise.all(fontSpecs.map(async ([name,family,weight])=>({
-  name, weight, style:"normal" as const,
-  data:await bytes(`node_modules/@fontsource/${family}/files/${family}-latin-${weight}-normal.woff`),
+const fonts = () => Promise.all(fontSpecs.map(async ([name,family,weight,style])=>({
+  name, weight, style,
+  data:await bytes(`node_modules/@fontsource/${family}/files/${family}-latin-${weight}-${style}.woff`),
 })));
 
 async function picture(key: string, width: number, height: number, whole=false) {
@@ -120,16 +121,17 @@ async function picture(key: string, width: number, height: number, whole=false) 
   if(brightness) img=sharp(await img.modulate({brightness,saturation:1.3}).png().toBuffer());
   const fit=(whole||preserveOutline)&&contain?"contain":"cover";
   const data=await img.resize(width,height,{fit,position:position??"centre",background:contain??"#202927"}).flatten({background:"#f0ede2"}).jpeg({quality:92}).toBuffer();
-  const photo=<img alt="" width={width} height={height} style={{borderRadius:7}} src={"data:image/jpeg;base64,"+data.toString("base64")}/>;
+  const photo=<img alt="" width={width} height={height} style={{borderRadius:4}} src={"data:image/jpeg;base64,"+data.toString("base64")}/>;
   if(!marks) return photo;
   // Where a source pixel lands in the cell (sharp centres both cover and contain).
   const s=fit==="cover"?Math.max(width/w,height/h):Math.min(width/w,height/h);
   const X=(x:number)=>x*s+(width-w*s)/2, Y=(y:number)=>y*s+(height-h*s)/2;
   return (
-    <div style={{display:"flex",position:"relative",width,height,overflow:"hidden",borderRadius:7}}>
+    <div style={{display:"flex",position:"relative",width,height,overflow:"hidden",borderRadius:4}}>
       {photo}
       {marks.map((m,i)=>{
-        const tone=m.tone==="coral"?ink.coral:ink.glow;
+        // chalk: a pale line that reads on the dark cloth the photo examples sit on
+        const tone=m.tone==="rust"?"#c4532c":ink.paper, label=m.tone==="rust"?ink.paper:ink.text;
         return (
           <div key={i} style={{display:"flex",position:"absolute",left:0,top:0,width,height}}>
             {m.box&&<div style={{display:"flex",position:"absolute",left:X(m.box[0]),top:Y(m.box[1]),width:m.box[2]*s,height:m.box[3]*s,border:`2px solid ${tone}`,borderRadius:2}}/>}
@@ -138,7 +140,7 @@ async function picture(key: string, width: number, height: number, whole=false) 
               <circle cx={X(m.line[0])} cy={Y(m.line[1])} r="7" fill="none" stroke={tone} strokeWidth="2.5"/>
               <circle cx={X(m.line[2])} cy={Y(m.line[3])} r="7" fill="none" stroke={tone} strokeWidth="2.5"/>
             </svg>}
-            {m.label&&m.at&&<div style={{display:"flex",position:"absolute",left:X(m.at[0]),top:Y(m.at[1]),padding:"3px 8px",borderRadius:4,background:tone,color:"#06120a",fontFamily:"Mono",fontSize:13,fontWeight:500,letterSpacing:.4}}>{m.label}</div>}
+            {m.label&&m.at&&<div style={{display:"flex",position:"absolute",left:X(m.at[0]),top:Y(m.at[1]),padding:"3px 8px",borderRadius:3,background:tone,color:label,fontFamily:"Mono",fontSize:13,fontWeight:500,letterSpacing:.4}}>{m.label}</div>}
           </div>
         );
       })}
@@ -146,7 +148,7 @@ async function picture(key: string, width: number, height: number, whole=false) 
   );
 }
 
-// "Sew it before you [cut] it." -> words, the bracketed one in signal green.
+// "Sew it before you [cut] it." -> words, the bracketed one set in rust italic.
 function words(headline: string) {
   return headline.split(" ").map(word=>{
     const m=/^(.*)\[(.+)\](.*)$/.exec(word);
@@ -157,17 +159,11 @@ export const plainHeadline = (headline: string) => headline.replace(/[[\]]/g,"")
 
 function Headline({text,size}:{text:string;size:number}) {
   return (
-    <div style={{display:"flex",flexWrap:"wrap",columnGap:Math.round(size*.25),rowGap:Math.round(size*.04),fontSize:size,fontWeight:800,lineHeight:1,letterSpacing:-size*.045,color:ink.text}}>
+    <div style={{display:"flex",flexWrap:"wrap",columnGap:Math.round(size*.22),rowGap:0,fontFamily:"Serif",fontSize:size,fontWeight:400,lineHeight:.98,letterSpacing:-size*.035,color:ink.text}}>
       {words(text).map((w,i)=>(
         <div key={i} style={{display:"flex"}}>
           {w.lead&&<span style={{display:"flex"}}>{w.lead}</span>}
-          {w.accent&&<span style={{display:"flex",position:"relative",color:ink.green}}>
-            {w.accent}
-            {/* a running stitch of coral thread under the green word */}
-            <div style={{display:"flex",position:"absolute",left:2,right:2,bottom:-Math.round(size*.12),height:4,overflow:"hidden",gap:7}}>
-              {Array.from({length:Math.ceil(w.accent.length*size*.62/18)},(_,k)=><div key={k} style={{display:"flex",width:11,height:4,flexShrink:0,borderRadius:2,background:ink.coral}}/>)}
-            </div>
-          </span>}
+          {w.accent&&<span style={{display:"flex",fontStyle:"italic",color:ink.rust,paddingRight:Math.round(size*.03)}}>{w.accent}</span>}
           {w.tail&&<span style={{display:"flex"}}>{w.tail}</span>}
         </div>
       ))}
@@ -178,8 +174,8 @@ function Headline({text,size}:{text:string;size:number}) {
 const Arrow = ({color}:{color:string}) => (
   <svg width="18" height="12" viewBox="0 0 18 12"><path d="M0 5h14.5L10.5 1.2 11.7 0 18 6l-6.3 6-1.2-1.2L14.5 7H0z" fill={color}/></svg>
 );
-// Micro-label: IBM Plex Mono, upper case, wide tracking. A "→" is drawn, since the font's latin cut lacks it.
-function Micro({text,size=14,color=ink.muted,track=.3}:{text:string;size?:number;color?:string;track?:number}) {
+// Small label: IBM Plex Mono, upper case, tracked. A "→" is drawn, since the font's latin cut lacks it.
+function Micro({text,size=14,color=ink.muted,track=.14}:{text:string;size?:number;color?:string;track?:number}) {
   const parts=text.split("→");
   return (
     <div style={{display:"flex",alignItems:"center",fontFamily:"Mono",fontSize:size,fontWeight:500,letterSpacing:size*track,textTransform:"uppercase",color}}>
@@ -191,28 +187,11 @@ function Micro({text,size=14,color=ink.muted,track=.3}:{text:string;size?:number
   );
 }
 
-// A dashed stitch line between two bolts, drawn as separate dashes (Satori has no stroke-dasharray).
+// A running stitch in rust thread, drawn as separate dashes (Satori has no stroke-dasharray).
 const Stitch = ({count}:{count:number}) => (
-  <div style={{display:"flex",alignItems:"center",gap:7}}>
-    <div style={{display:"flex",width:7,height:7,borderRadius:4,background:ink.glow,boxShadow:`0 0 10px ${ink.glow}`}}/>
-    {Array.from({length:count},(_,k)=><div key={k} style={{display:"flex",width:12,height:2,borderRadius:1,background:ink.green,opacity:.75}}/>)}
-    <div style={{display:"flex",width:7,height:7,borderRadius:4,background:ink.glow,boxShadow:`0 0 10px ${ink.glow}`}}/>
+  <div style={{display:"flex",alignItems:"center",gap:6}}>
+    {Array.from({length:count},(_,k)=><div key={k} style={{display:"flex",width:10,height:2,borderRadius:1,background:ink.rust,opacity:.8}}/>)}
   </div>
-);
-
-// One L of the HUD frame at an image corner.
-function Corner({x,y,flipX,flipY}:{x:number;y:number;flipX?:boolean;flipY?:boolean}) {
-  const arm=30, t=2;
-  return (
-    <div style={{display:"flex",position:"absolute",left:x-(flipX?arm:0),top:y-(flipY?arm:0),width:arm,height:arm}}>
-      <div style={{display:"flex",position:"absolute",[flipY?"bottom":"top"]:0,left:0,width:arm,height:t,background:ink.green,opacity:.6}}/>
-      <div style={{display:"flex",position:"absolute",[flipX?"right":"left"]:0,top:0,width:t,height:arm,background:ink.green,opacity:.6}}/>
-    </div>
-  );
-}
-
-const Bolt = ({style}:{style:Record<string,number>}) => (
-  <div style={{display:"flex",position:"absolute",width:5,height:5,borderRadius:3,background:ink.glow,opacity:.8,...style}}/>
 );
 
 // The project-wide facts every card carries (counted 2026-12-05: 663,771 lines in crates/**/*.rs; 4,972 #[test]).
@@ -221,9 +200,9 @@ const facts = "660K+ lines of Rust · 4,900+ tests";
 async function compose(id: PlateId,height: number) {
   const p:Plate=plates[id];
   const layout=p.layout??"single";
-  const W=1200, margin=52, top=96;
-  const panel={left:516,top,width:W-margin-516,height:height-top-78};
-  const pad=9, gutter=8;
+  const W=1200, margin=52, top=108;
+  const panel={left:520,top,width:W-margin-520,height:height-top-70};
+  const pad=8, gutter=8;
   const artW=panel.width-2*pad-2, artH=panel.height-2*pad-2;
   const cells:[number,number][]=
     layout==="pair"?[[(artW-gutter)/2,artH],[(artW-gutter)/2,artH]]:
@@ -234,58 +213,49 @@ async function compose(id: PlateId,height: number) {
     layout==="contact"?(()=>{const big=Math.round((artH-gutter)*.6),half=(artW-gutter)/2;return [[artW,big],[half,artH-big-gutter],[half,artH-big-gutter]] as [number,number][];})():
     [[artW,artH]];
   const [renderFonts,images]=await Promise.all([fonts(),Promise.all(p.images.map((image,i)=>picture(image,Math.floor(cells[i][0]),Math.floor(cells[i][1]),layout==="single")))]);
-  // Each picture in its cell, with the plate's label for it (if any) on a small dark chip at the lower left.
+  // Each picture in its cell, with the plate's label for it (if any) on a small paper chip at the lower left.
   const framed=images.map((img,i)=>(
     <div key={i} style={{display:"flex",position:"relative"}}>
       {img}
-      {p.labels?.[i]&&<div style={{display:"flex",position:"absolute",left:8,bottom:8,padding:"4px 8px 4px 9px",borderRadius:4,background:"rgba(5,11,7,0.82)"}}><Micro text={p.labels[i]} size={10} color={ink.text} track={.16}/></div>}
+      {p.labels?.[i]&&<div style={{display:"flex",position:"absolute",left:8,bottom:8,padding:"4px 8px 4px 9px",borderRadius:3,border:`1px solid ${ink.rule}`,background:"rgba(255,253,248,0.94)"}}><Micro text={p.labels[i]} size={10} color={ink.text} track={.1}/></div>}
     </div>
   ));
   const plain=plainHeadline(p.headline);
-  const size=plain.length<=20?76:plain.length<=26?70:plain.length<=32?64:58;
-  const grid:ReactNode[]=[];
-  for(let x=48;x<W;x+=48) grid.push(<div key={"x"+x} style={{display:"flex",position:"absolute",left:x,top:0,width:1,height,background:ink.green,opacity:.06}}/>);
-  for(let y=48;y<height;y+=48) grid.push(<div key={"y"+y} style={{display:"flex",position:"absolute",left:0,top:y,width:W,height:1,background:ink.green,opacity:.06}}/>);
+  const size=plain.length<=20?92:plain.length<=26?84:plain.length<=32?78:72;
   return new ImageResponse(
-    <div style={{display:"flex",position:"relative",width:W,height,overflow:"hidden",background:ink.bg,color:ink.text,fontFamily:"Sans"}}>
-      {grid}
-      {/* glow orbs; Satori cuts a gradient off where its box leaves the canvas, so both are placed inside it */}
-      <div style={{display:"flex",position:"absolute",left:0,top:0,width:W,height,backgroundImage:`radial-gradient(circle 540px at 170px 110px, rgba(34,197,94,0.18) 0%, rgba(34,197,94,0.06) 45%, rgba(34,197,94,0) 100%), radial-gradient(circle 560px at ${W-80}px ${height+20}px, rgba(251,125,91,0.10) 0%, rgba(251,125,91,0.03) 45%, rgba(251,125,91,0) 100%)`}}/>
-      <div style={{display:"flex",position:"absolute",left:0,top:0,width:W,height:2,background:"linear-gradient(90deg, rgba(34,197,94,0) 0%, #22c55e 30%, #4ade80 55%, #fb7d5b 85%, rgba(251,125,91,0) 100%)",opacity:.8}}/>
-      <Corner x={18} y={18}/><Corner x={W-18} y={18} flipX/><Corner x={18} y={height-18} flipY/><Corner x={W-18} y={height-18} flipX flipY/>
-
-      <div style={{display:"flex",position:"absolute",left:margin,top:36,right:margin,height:34,alignItems:"center",justifyContent:"space-between"}}>
-        <div style={{display:"flex",alignItems:"center",gap:12}}>
-          <svg width="38" height="28" viewBox="0 0 36 26" style={{filter:"drop-shadow(0 0 8px rgba(74,222,128,0.55))"}}><path fill={ink.green} d="M0 22L8 2h4L4 22zm8 3L17 1h6l-9 24zm10-2L26 3h4l-8 20zm8-3l6-15h4l-6 15z"/></svg>
-          <span style={{display:"flex",fontSize:27,fontWeight:800,letterSpacing:-1.1,color:ink.text}}>FrankenTextiles</span>
+    <div style={{display:"flex",position:"relative",width:W,height,overflow:"hidden",background:ink.paper,color:ink.text,fontFamily:"Sans"}}>
+      <div style={{display:"flex",position:"absolute",left:margin,top:30,right:margin,height:34,alignItems:"center",justifyContent:"space-between"}}>
+        <div style={{display:"flex",alignItems:"center",gap:11}}>
+          <svg width="36" height="26" viewBox="0 0 36 26"><path fill="#c36842" d="M0 22L8 2h4L4 22zm8 3L17 1h6l-9 24zm10-2L26 3h4l-8 20zm8-3l6-15h4l-6 15z"/></svg>
+          <span style={{display:"flex",fontSize:26,fontWeight:600,letterSpacing:-1.3,color:ink.text}}>FrankenTextiles</span>
         </div>
-        <Micro text="franken-textiles.com" size={13} color={ink.dim}/>
+        <Micro text="franken-textiles.com" size={13} color={ink.muted}/>
       </div>
+      <div style={{display:"flex",position:"absolute",left:margin,top:80,right:margin,height:1,background:ink.rule}}/>
 
-      <div style={{display:"flex",position:"absolute",left:margin,top:top+8,width:panel.left-margin-34,height:height-top-8-42,flexDirection:"column",alignItems:"flex-start"}}>
-        <div style={{display:"flex",alignItems:"center",gap:10,padding:"7px 14px 7px 12px",borderRadius:999,border:"1px solid rgba(74,222,128,0.35)",background:"rgba(34,197,94,0.08)"}}>
-          <div style={{display:"flex",width:8,height:8,borderRadius:4,background:ink.glow,boxShadow:`0 0 10px ${ink.glow}`}}/>
-          <Micro text={p.category} size={13} color={ink.glow} track={.26}/>
+      <div style={{display:"flex",position:"absolute",left:margin,top:top+6,width:panel.left-margin-40,height:height-top-6-36,flexDirection:"column",alignItems:"flex-start"}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div style={{display:"flex",width:22,height:2,background:ink.brown}}/>
+          <Micro text={p.category} size={12.5} color={ink.brown}/>
         </div>
-        <div style={{display:"flex",marginTop:26}}><Headline text={p.headline} size={size}/></div>
-        <div style={{display:"flex",marginTop:Math.round(size*.42),fontSize:21,fontWeight:500,lineHeight:1.42,letterSpacing:-.2,color:ink.muted}}>{p.caption}</div>
+        <div style={{display:"flex",marginTop:18}}><Headline text={p.headline} size={size}/></div>
+        <div style={{display:"flex",marginTop:Math.round(size*.3),fontSize:20,fontWeight:400,lineHeight:1.45,color:ink.soft}}>{p.caption}</div>
         <div style={{display:"flex",flexGrow:1}}/>
-        <Stitch count={13}/>
-        <div style={{display:"flex",marginTop:13}}><Micro text={facts} size={13} color={ink.dim} track={.2}/></div>
+        <Stitch count={14}/>
+        <div style={{display:"flex",marginTop:12}}><Micro text={facts} size={12} color={ink.muted}/></div>
       </div>
 
-      <div style={{display:"flex",position:"absolute",left:panel.left,top:panel.top,width:panel.width,height:panel.height,padding:pad,borderRadius:16,border:"1px solid rgba(74,222,128,0.38)",background:"#0b1710",boxShadow:"0 0 0 5px rgba(34,197,94,0.05), 0 26px 90px rgba(34,197,94,0.22)"}}>
-        <Bolt style={{left:2,top:2}}/><Bolt style={{right:2,top:2}}/><Bolt style={{left:2,bottom:2}}/><Bolt style={{right:2,bottom:2}}/>
+      <div style={{display:"flex",position:"absolute",left:panel.left,top:panel.top,width:panel.width,height:panel.height,padding:pad,borderRadius:8,border:`1px solid ${ink.rule}`,background:ink.card,boxShadow:"0 24px 48px -26px rgba(46,40,31,0.45)"}}>
         <div style={{display:"flex",position:"relative",flexDirection:layout==="contact"||layout==="stack"||layout==="quad"?"column":"row",gap:gutter,width:artW,height:artH}}>
           {layout==="contact"?[framed[0],<div key="row" style={{display:"flex",gap:gutter}}>{framed[1]}{framed[2]}</div>]:
             layout==="quad"?[<div key="r1" style={{display:"flex",gap:gutter}}>{framed[0]}{framed[1]}</div>,<div key="r2" style={{display:"flex",gap:gutter}}>{framed[2]}{framed[3]}</div>]:
-            layout==="inset"?[framed[0],<div key="inset" style={{display:"flex",position:"absolute",left:12,top:12,padding:3,borderRadius:9,background:"#fbfaf6",boxShadow:"0 10px 28px rgba(5,11,7,0.35)"}}>{framed[1]}</div>]:
+            layout==="inset"?[framed[0],<div key="inset" style={{display:"flex",position:"absolute",left:12,top:12,padding:4,borderRadius:6,border:`1px solid ${ink.rule}`,background:ink.card,boxShadow:"0 12px 28px -8px rgba(46,40,31,0.35)"}}>{framed[1]}</div>]:
             framed}
         </div>
       </div>
-      <div style={{display:"flex",position:"absolute",left:panel.left+2,top:panel.top+panel.height+14,width:panel.width,alignItems:"center",gap:10}}>
-        <div style={{display:"flex",width:8,height:8,background:ink.coral,transform:"rotate(45deg)"}}/>
-        <Micro text={p.specimen} size={13} color={ink.muted} track={.2}/>
+      <div style={{display:"flex",position:"absolute",left:panel.left+2,top:panel.top+panel.height+18,width:panel.width,alignItems:"center",gap:12}}>
+        <div style={{display:"flex",width:26,height:2,background:ink.rust}}/>
+        <Micro text={p.specimen} size={12.5} color={ink.soft} track={.06}/>
       </div>
     </div>, {width:W,height,fonts:renderFonts}
   );

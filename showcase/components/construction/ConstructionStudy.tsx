@@ -113,16 +113,16 @@ export default function ConstructionStudy({hero=false,choices=hero?opening:all,v
     return <section id="construction" className="construction-study construction-hero" aria-labelledby={id}>
       <div className="construction-copy">
         <p className="construction-eyebrow">Made-to-measure pattern making</p>
-        <h1 id={id}>From flat pattern <em>to sewn garment.</em></h1>
-        <p className="construction-pitch">FrankenTextiles drafts a sewing pattern to your measurements, sews it on a body in simulation so you can see how it hangs, and prints the pieces at full size.</p>
+        <h1 id={id}>Sew it before you <em>cut it.</em></h1>
+        <p className="construction-pitch">FrankenTextiles drafts a sewing pattern to your measurements, checks every seam, sews it onto a body with real cloth physics, and writes the files your printer, projector or cutter needs.</p>
         <div className="construction-cta">
-          <a className="construction-primary" href={workbench("index")}>Draft a pattern <span aria-hidden="true" className="arrow arrow-diagonal"/></a>
-          <a className="construction-secondary" href="/how-it-works/">See how it works</a>
+          <a className="construction-primary" href="#live">Draft a pattern live <span aria-hidden="true" className="arrow arrow-down"/></a>
+          <a className="construction-secondary" href={workbench("index")}>Open the workbench</a>
         </div>
         <ul className="construction-facts">
           <li>Free to use, with public source code</li>
           <li>Runs in your browser, nothing uploaded</li>
-          <li>Prints on A4, Letter or one large sheet</li>
+          <li>Prints on A4, Letter, A0 or a projector</li>
         </ul>
       </div>
       <div className="construction-exhibit">
