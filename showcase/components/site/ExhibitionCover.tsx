@@ -1,6 +1,6 @@
-import ConstructionStudy from "../construction/ConstructionStudy";
+import Hero from "../home/Hero";
 
-// The home page's opening: the words and the construction film (ConstructionStudy's hero form).
+// The home page's opening: components/home/Hero.tsx (the line, the construction film and the numbers).
 export function ExhibitionCover(){
-  return <ConstructionStudy hero/>;
+  return <Hero/>;
 }

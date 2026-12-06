@@ -7,7 +7,7 @@
 .rl-steps button:hover{border-color:var(--rl-ink)}
 .rl-steps button[aria-pressed=true]{background:var(--rl-ink);border-color:var(--rl-ink);color:#fff8ee}
 .rl-steps button .mono{font-size:10px;letter-spacing:.1em;color:var(--rl-copper)}
-.rl-steps button[aria-pressed=true] .mono{color:#ffbd95}
+.rl-steps button[aria-pressed=true] .mono{color:var(--peach,#4ade80)}
 .rl-steps button strong{font:600 13.5px/1.3 var(--sans)}
 .rl-steps button small{grid-column:2/-1;font-size:12px;line-height:1.4;color:#55605d}
 .rl-steps button[aria-pressed=true] small{color:#d0d8d5}
@@ -57,7 +57,7 @@
 .rl-metrics dd[data-state=pass]{color:#285a3c}
 .rl-metrics dd small{display:block;margin-top:2px;font:500 10.5px/1.35 var(--mono);color:#5d6664}
 .rl-cli{padding:10px 16px;border-top:1px solid #d5d0c2;background:#202b32;color:#e6e1d5;font:400 11.5px/1.55 var(--mono);overflow-x:auto;white-space:nowrap}
-.rl-cli span{color:#ffbd95}
+.rl-cli span{color:var(--peach,#4ade80)}
 
 @media(max-width:860px){.repair-lab{grid-template-columns:minmax(0,1fr)}.rl-controls{border-right:0;border-bottom:1px solid var(--rl-line)}.rl-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.rl-metrics>div{border-bottom:1px solid #d5d0c2}}
 @media(max-width:440px){.rl-metrics{grid-template-columns:minmax(0,1fr)}}

@@ -11,7 +11,7 @@ export const exhibits: SiteLink[] = [
   { href: "/studies/wrap-skirt/", thumb: "wrap-skirt", label: "Wrap skirt overlap", note: "Check front overlap, tie reach, and neutral vs seated Anny slices" },
   { href: "/measuring/", thumb: "measuring", label: "Measuring", note: "See which measurements a garment needs, measure from a photo, and find a point on a child who won't stand still" },
   { href: "/altering/", thumb: "altering", label: "Altering", note: "Lengthen, widen or ease a bolero piece and watch every seam and ease check run again" },
-  { href: "/fitting/", thumb: "fitting", label: "Fitting the body", note: "Fit a child's body to more and more of a tape, and see what it guesses and what it cannot match" },
+  { href: "/fitting/", thumb: "fitting", label: "Fitting the body", note: "Fit a child's 3D body to a tape measure, from a few readings to a full set" },
   { href: "/sections/studies/#drape-room", thumb: "drape-room", label: "Drape room", note: "Sew five flat pieces onto a fitted body" },
   { href: "/studies/pose/", thumb: "pose", label: "Posing room", note: "Drag an arm and the solver sews the bolero on again in your browser" },
   { href: "/studies/trousers/", thumb: "trousers", label: "Trouser study", note: "Bend knees, test elastic grip, and slice through sewn folds" },
@@ -52,20 +52,23 @@ export const workbenches: SiteLink[] = [
 ];
 
 export const project: SiteLink[] = [
-  { href: "/how-it-works/", label: "How it works", note: "From a tape measure to cut cloth, and what each result does and does not claim" },
+  { href: "/how-it-works/", label: "How it works", note: "From a tape measure to cut cloth, step by step" },
   { href: "/get-started/", label: "Get started", note: "Open a workbench or build the command-line tool" },
 ];
 
 // The named sections of the home page, in reading order: `id` is the section's anchor there. The menu's
 // "On this page" list is drawn from this.
 export const homeSections = [
-  ["construction", "From flat pattern to sewn garment"],
-  ["steps", "Three steps"],
-  ["garments", "Garments made this way"],
-  ["pose", "Pose the figure"],
-  ["agent", "With an AI assistant"],
-  ["workbenches", "Try it in your browser"],
-  ["limits", "What it does not claim"],
+  ["construction", "Sew it before you cut it"],
+  ["live", "Draft a pattern live"],
+  ["pipeline", "Tape measure to cut cloth"],
+  ["garments", "Sewn in simulation"],
+  ["pose", "Pose the body"],
+  ["capabilities", "Everything in the box"],
+  ["agent", "Built for an AI that can see"],
+  ["compare", "Why it is different"],
+  ["formats", "Every file format"],
+  ["workbenches", "Get started"],
 ] as const;
 
 // Header shows the five core destinations; the full exhibition index lives in the menu and the footer.

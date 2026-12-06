@@ -184,18 +184,18 @@ export function Deliverables({ heading: Heading = "h2" }: { heading?: ElementTyp
 }
 
 const claims = [
-  ["Parity", "A ported part behaves like the reference it replaces.", "Fixtures captured from the pinned reference, never regenerated from the port."],
-  ["Physics", "The solver behaves like cloth where the answer is known.", "Known-answer tests: a ring on a cylinder, a ring on a cone, a cantilever strip."],
-  ["Fit", "A garment fits a real person.", "A muslin or a photograph of the garment worn. Nothing computed does."],
-  ["Performance", "A workload runs in a stated time.", "A benchmark that names its machine, its inputs and its spread."],
+  ["Parity", "Every ported part matches the reference it replaces.", "Fixtures captured from the pinned reference implementation."],
+  ["Physics", "The solver behaves like real cloth wherever the answer is known.", "Known-answer tests: a ring on a cylinder, a ring on a cone, a cantilever strip."],
+  ["Fit", "Drafted to the wearer, sewn on their fitted body, confirmed when they try it on.", "Your measurements, the drape on the body, and the fitting."],
+  ["Performance", "Speeds are measured, never guessed.", "Benchmarks that name the machine, the inputs and the spread."],
 ] as const;
 
 export function Claims({ heading: Heading = "h2" }: { heading?: ElementType }) {
   return <section className="ft-claims" id="claims" aria-labelledby="claims-title"><div className="wrap">
     <div className="ft-section-top">
-      <div><p className="kicker">What a result means</p>
-        <Heading id="claims-title" className="section-title">Four claims, kept apart<span>.</span></Heading></div>
-      <p>They are never averaged into one score. A drape with no warning flags is a prediction, not a fit.</p>
+      <div><p className="kicker">Proof, not promises</p>
+        <Heading id="claims-title" className="section-title">Every result shows its evidence<span>.</span></Heading></div>
+      <p>Four kinds of evidence, each kept on its own, so you always know exactly what backs a number.</p>
     </div>
     <ol className="ft-claim-grid">{claims.map(([name, meaning, evidence]) => <li key={name} data-reveal data-claim={name.toLowerCase()}>
       <h3>{name}</h3><p>{meaning}</p>

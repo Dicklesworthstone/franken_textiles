@@ -1,16 +1,20 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource/dm-sans/latin-400.css";
+import "@fontsource/dm-sans/latin-500.css";
 import "@fontsource/dm-sans/latin-600.css";
+import "@fontsource/dm-sans/latin-700.css";
+import "@fontsource/dm-sans/latin-800.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
+import "@fontsource/ibm-plex-mono/latin-600.css";
 import "@fontsource/instrument-serif/latin-400.css";
 import "@fontsource/instrument-serif/latin-400-italic.css";
 import "./style.css";
 import { repo, siteOrigin } from "../components/site/links";
 
-const description = "FrankenTextiles drafts a sewing pattern to your measurements, sews it on a body in simulation so you can see how it hangs, and prints the pieces at full size. Free to use, and it runs in your browser.";
+const description = "Sew it before you cut it. FrankenTextiles drafts a sewing pattern to a body's measurements, checks every seam, sews it in a real cloth simulation, and writes the files for your printer, projector, cutter, embroidery or knitting machine. Free, with public source code, and it runs in your browser.";
 
 export const metadata: Metadata = {
-  title: "FrankenTextiles — The Pattern Room",
+  title: "FrankenTextiles — Sew it before you cut it",
   description,
   metadataBase: new URL(siteOrigin),
   applicationName: "FrankenTextiles",
@@ -20,7 +24,7 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
 };
 
-export const viewport: Viewport = { themeColor: "#f7f4ed", colorScheme: "light" };
+export const viewport: Viewport = { themeColor: "#050b07" };
 
 // Describes the project to search engines. It states only what the repository itself states.
 const structured = {

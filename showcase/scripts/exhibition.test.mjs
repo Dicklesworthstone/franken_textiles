@@ -793,15 +793,15 @@ test("the menu lands the keyboard on a section of the home page, and the atelier
     const settled = id => phone.waitForFunction(target =>
       !document.querySelector("dialog.ft-sheet[open]") && document.activeElement?.id === target, id);
     await phone.getByRole("button", { name: "Menu" }).click();
-    await sheet.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Garments made this way" }).press("Enter");
+    await sheet.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Sewn in simulation" }).press("Enter");
     await settled("garments");
     await phone.keyboard.press("Tab");
     assert.equal(await phone.evaluate(() => !!document.activeElement?.closest("#garments")), true,
       "After an entry that points into this page, the next Tab continues inside that section");
     // The click usually lands on a child of the link, which once left the sheet open over the scrolled page.
     await phone.getByRole("button", { name: "Menu" }).click();
-    await sheet.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Three steps" }).click();
-    await settled("steps");
+    await sheet.getByRole("navigation", { name: "On this page" }).getByRole("link", { name: "Tape measure to cut cloth" }).click();
+    await settled("pipeline");
     // The home page is a short introduction: every part of the catalogue is reached from it by a link.
     const sections = await phone.locator("main > section").count();
     assert.ok(sections <= 7, `${sections} sections on the home page`);

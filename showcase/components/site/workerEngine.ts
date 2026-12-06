@@ -17,6 +17,7 @@ export function createWorkerEngine(url: string) {
   let next = 1;
   const pending = new Map<number, Pending>();
   const listeners = new Set<(state: EngineState) => void>();
+  const progress = new Set<(loaded: number, total: number) => void>();
   let state: EngineState = "idle";
   const setState = (s: EngineState) => { state = s; listeners.forEach(f => f(s)); };
 
@@ -42,6 +43,7 @@ export function createWorkerEngine(url: string) {
         return;
       }
       worker.onmessage = ({ data }) => {
+        if (data.type === "progress") { progress.forEach(f => f(data.loaded, data.total)); return; }
         if (data.type === "ready") { setState("ready"); resolve(); return; }
         if (data.type === "loadError") { fail(data.message); return; }
         const job = pending.get(data.request);
@@ -73,6 +75,8 @@ export function createWorkerEngine(url: string) {
     engineState: () => state,
     engineFailure: () => failure,
     onEngineState(f: (s: EngineState) => void) { listeners.add(f); return () => { listeners.delete(f); }; },
+    /** Download progress of the engine itself, from workers that report it (`{type: "progress", loaded, total}`). */
+    onProgress(f: (loaded: number, total: number) => void) { progress.add(f); return () => { progress.delete(f); }; },
     /** Keeps only the newest call's answer: a slider moved twice must not show the first answer last. */
     latest() {
       let ticket = 0;

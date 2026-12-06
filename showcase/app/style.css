@@ -1,4 +1,9 @@
-:root{--ink:#202c33;--dark:#16232b;--paper:#f7f4ed;--lime:#ffba8c;--muted:#bbbfbc;--rule:#465059;--rust:#a24628;--serif:"Instrument Serif",Georgia,serif;--sans:"DM Sans",Arial,sans-serif;--mono:"IBM Plex Mono",monospace}
+/* The display face is DM Sans 800 under its own name, scaled so headings set for the old condensed serif keep
+   roughly their measure (the FrankenSuite look: heavy, tight sans headings with one accent word). Italic maps to
+   the same upright face, so an accent word changes colour, not slant. */
+@font-face{font-family:"FT Display";src:url("../node_modules/@fontsource/dm-sans/files/dm-sans-latin-800-normal.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;size-adjust:74%}
+@font-face{font-family:"FT Display";src:url("../node_modules/@fontsource/dm-sans/files/dm-sans-latin-800-normal.woff2") format("woff2");font-weight:100 900;font-style:italic;font-display:swap;size-adjust:74%}
+:root{--ink:#18231c;--dark:#08120c;--paper:#f6f5f0;--lime:#4ade80;--muted:#bbbfbc;--rule:#465059;--rust:#157a3a;--serif:"FT Display","DM Sans",Arial,sans-serif;--sans:"DM Sans",Arial,sans-serif;--mono:"IBM Plex Mono",monospace}
 .garment-patterns{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem 1.3rem;padding:.65rem 0;font-size:.9rem;line-height:1.5}
 .garment-patterns a{text-decoration:underline;text-underline-offset:.23em}
 .card .garment-patterns{padding:.3rem .1rem .9rem}
@@ -11,7 +16,7 @@ a{color:inherit;text-decoration:none}
 button,input{font:inherit}
 button{color:inherit;cursor:pointer}
 button:disabled{cursor:wait;opacity:.55}
-a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #eb7848;outline-offset:4px}
+a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #22c55e;outline-offset:4px}
 .skip{position:fixed;top:-6rem;left:1rem;z-index:10;background:var(--lime);color:var(--ink);padding:12px}
 .skip:focus{top:1rem}
 .wrap{width:min(1440px,100%);margin:auto;padding-inline:clamp(22px,5.3vw,88px)}
@@ -21,7 +26,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible{ou
 .wordmark{display:inline-flex;align-items:center;font-weight:600;font-size:23px;letter-spacing:-1.45px;white-space:nowrap}
 .wordmark>span:last-child{font-weight:400}
 .mark{height:28px;width:27px;display:grid;grid-template-columns:repeat(4,1fr);gap:2px;align-items:center;transform:skewX(-19deg);margin:0 14px 0 4px}
-.mark i{display:block;height:19px;background:#c36842;border-radius:1px}
+.mark i{display:block;height:19px;background:#22c55e;border-radius:1px}
 .mark i:nth-child(2){height:27px;translate:0 -2px}.mark i:nth-child(3){height:23px;translate:0 2px}.mark i:nth-child(4){height:15px}
 .watch:hover{color:var(--lime)}
 .arrow{position:relative;display:inline-block;width:1em;height:.65em;vertical-align:middle}
@@ -62,7 +67,7 @@ a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible{ou
 .kicker,.mono{font:500 11px/1.5 var(--mono);letter-spacing:.09em;text-transform:uppercase}
 p.kicker{display:flex;align-items:center;gap:10px;color:var(--rust);margin:0;font:500 11px/1.5 var(--mono);letter-spacing:.15em}
 p.kicker::before{content:"";width:22px;height:2px;background:currentColor}
-.hero-copy p.kicker,.films p.kicker{color:#ffbd95}
+.hero-copy p.kicker,.films p.kicker{color:#4ade80}
 .hero-copy h1,h2,h3,.film-list strong{font:400 1em/1 var(--serif);letter-spacing:-.036em;margin:0}
 /* Headings break into even lines and paragraphs avoid a stranded last word, where the browser can. */
 h1,h2,h3,.section-title{text-wrap:balance}
@@ -267,3 +272,16 @@ h3{font-size:clamp(29px,2.45vw,41px);margin:5px 0 8px}
  .player-foot p{max-width:55%}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.thumb .inline-film,.material-cover .inline-film,.workbench-shelves>a,.inline-transport,.film-filters button{transition:none;transform:none}}
+
+/* ---------- Lab theme (FrankenSuite look): the dark instrument-panel surfaces of the header, footer, home page
+   and page heroes. Light exhibit pages keep --paper/--ink. ---------- */
+:root{
+  --lab-bg:#050b07;--lab-bg-2:#08120c;--lab-bg-3:#0c1a11;--lab-panel:rgba(13,28,18,.72);--lab-panel-solid:#0b170f;
+  --lab-line:rgba(74,222,128,.14);--lab-line-2:rgba(74,222,128,.3);
+  --lab-text:#ecf5ee;--lab-muted:#9fb3a6;--lab-dim:#80998a;
+  --green:#22c55e;--glow:#4ade80;--green-deep:#15803d;--coral:#fb7d5b;
+  --display:"DM Sans",Arial,sans-serif;
+  --lab-grid:linear-gradient(rgba(74,222,128,.05) 1px,transparent 1px) 0 0/48px 48px,linear-gradient(90deg,rgba(74,222,128,.05) 1px,transparent 1px) 0 0/48px 48px;
+}
+::selection{background:#22c55e55;color:inherit}
+.micro{font:600 11px/1.2 var(--mono);letter-spacing:.3em;text-transform:uppercase}
