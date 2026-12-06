@@ -46,7 +46,14 @@ fn review_out_dir(out: &Path) -> Result<(), Refusal> {
     if out.as_os_str().is_empty() {
         return Err(bad_input("--out must name a directory"));
     }
-    crate::round::regular(out, true)?;
+    if !crate::round::regular(out, true)?
+        && (crate::has_trailing_dot_dir(out) || out.file_name().is_none())
+    {
+        return Err(bad_input(format!(
+            "{}: --out must name a directory",
+            out.display()
+        )));
+    }
     Ok(())
 }
 
@@ -755,6 +762,8 @@ mod tests {
             );
         }
 
+        let nonexistent_dot = format!("{}/sub/.", stray_parent.display());
+        let nonexistent_dotdot = format!("{}/sub/..", stray_parent.display());
         let occupied_audit = root.join("occupied_audit");
         std::fs::create_dir(&occupied_audit).unwrap();
         std::fs::write(occupied_audit.join("round0_audit.json"), b"keep\n").unwrap();
@@ -763,6 +772,8 @@ mod tests {
             victim.to_str().unwrap(),
             dir_link.to_str().unwrap(),
             occupied_audit.to_str().unwrap(),
+            nonexistent_dot.as_str(),
+            nonexistent_dotdot.as_str(),
         ] {
             let args = crate::parse(
                 &[
@@ -794,6 +805,8 @@ mod tests {
             victim.to_str().unwrap(),
             dir_link.to_str().unwrap(),
             occupied_trace.to_str().unwrap(),
+            nonexistent_dot.as_str(),
+            nonexistent_dotdot.as_str(),
         ] {
             let args = crate::parse(
                 &[
