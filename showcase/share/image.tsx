@@ -29,7 +29,8 @@ const art: Record<string, Artwork> = {
   "bolero-refused": {file:"public/fittings/raised-start-refused.webp",crop:[0,96,1200,390]},
   "bolero-back-cut": {file:raisedArmStudy,crop:[1541,72,434,360],contain:"#f5f1e7",preserveOutline:true},
   "eased-dress": {file:"public/media/construction-eased.jpg"},
-  "eased-dress-tall": {file:"public/media/construction-eased.jpg",crop:[450,0,2940,2160]},
+  // centred on the dress, and clear of the film frame's caption letters at x < 480
+  "eased-dress-tall": {file:"public/media/construction-eased.jpg",crop:[484,0,2872,2160]},
   "eased-flat": {file:"public/media/construction-eased-cut.jpg",crop:[960,200,1920,1760],contain:"#ece8df",preserveOutline:true},
   "eased-cut": {file:"public/media/construction-eased-cut.jpg"},
   "eased-join": {file:"public/media/construction-eased-join.jpg"},
