@@ -522,13 +522,12 @@ export function KnitPiece3D({
             <p className="kn-3d-note">
               Every vertex is one loop centre from <code>ftx-drape::knit::mesh_knit_doc</code>, coloured by stitch type
               and yarn. Open necklines, thumb/prong tops and divided-hem crotches stay true free boundaries (red line);
-              no triangles ever span a gap. Blocked-gauge rest mesh only — not draped or fitted.
+              no triangle ever spans a gap. This is the piece at rest at its blocked gauge; the drape follows below.
             </p>
           </>
         ) : (
           <p className="kn-3d-note">
-            Change a shape in Shape Studio above to mesh its stitch graph live in this tab. Unsupported topologies
-            refuse cleanly instead of drawing a bounding rectangle.
+            Change a shape in Shape Studio above to mesh its stitch graph live in this tab.
           </p>
         )}
       </aside>
@@ -912,10 +911,8 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
           </div>
         </dl>
         <p className="kn-3d-note">
-          Every frame is an accepted state from <code>ftx-drape::knit::drape_knit_doc</code> on the pinned Anny 0.6.1
-          public-prior 92 cm child ({manifest.arm_abduction_deg}° arms, {active.material_scope}). Precomputed off-page
-          because coupled knit contact solves take tens of seconds; replayed here at full mesh resolution. This is a
-          numerical cloth drape, not a physical fit claim.
+          Every frame is an accepted state from <code>ftx-drape::knit::drape_knit_doc</code> on the Anny 0.6.1 92 cm
+          child ({manifest.arm_abduction_deg}° arms, {active.material_scope}), replayed here at full mesh resolution.
         </p>
       </aside>
     </div>

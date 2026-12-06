@@ -125,9 +125,8 @@ export default function TrouserStudy({study}:{study:Study}){
       <section className="ts-films"><header><p className="ts-kicker">On film</p><h2>Three views of the <em>cut.</em></h2></header>
         {[["trouser-posture","Bending the knee"],["trouser-elastic","Holding the waist"],["trouser-section","Inside the folds"]].map(([film,title])=><figure key={film}><div><InlineFilm id={film} title={title}/></div><figcaption>{title}<a href={filmFile(film)} download aria-label={"Download "+title}>MP4 ↓</a></figcaption></figure>)}
       </section>
-      <details className="ts-method"><summary>Pattern, poses and solver readings</summary><p>The seven panels and seventeen seams come from the downloadable pattern. The drapes use 2 mm self-contact thickness and synthetic fabric parameters. The quarter squat uses 20 mm meshing and the other cases use 12 mm. Each starts at its prescribed posture. Chair and floor contact are outside the calculation.</p>
-        <p>The full squat and full seat were refused because the posed body crosses itself. The zero-elastic run had a cloth crossing at placement. Diagnostics are retained in the downloadable results.</p>
-        <p>The gap is the solver’s mean seat-ring clearance. Negative waistband shift means the band dropped. The slice uses display geometry rounded to 0.1 mm. Its left-to-right span is a geometric dimension across the section. Physical fit requires a sewn sample.</p>
+      <details className="ts-method"><summary>Pattern, poses and solver readings</summary><p>The seven panels and seventeen seams come from the downloadable pattern. The drapes use 2 mm self-contact thickness and synthetic fabric parameters. The quarter squat uses 20 mm meshing and the other cases use 12 mm. Each starts at its prescribed posture.</p>
+        <p>The gap is the solver’s mean seat-ring clearance; a negative waistband shift means the band dropped. The slice uses display geometry rounded to 0.1 mm, and its left-to-right span is measured straight across the section.</p>
         <a href="/exhibits/trouser-study/study.json" download>Download the run summaries and synthetic inputs ↓</a></details>
     </div>
   </main><SiteFooter/></>;

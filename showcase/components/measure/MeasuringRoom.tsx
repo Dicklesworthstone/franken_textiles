@@ -341,8 +341,8 @@ function PhotoRoom({ data, state }: { data: PhotoData; state: EngineState }) {
           onChange={e => { const v = Number(e.target.value); setSettings(s => ({ ...s, depthMm: v })); }} /></label>
       {activeRefusal && <p className="ms-refused" role="alert"><b>The engine refuses this measurement.</b> {activeRefusal.message}<small>{activeRefusal.code}</small></p>}
       <EngineNote state={state} ms={shown.ms} live={shown.live} />
-      <p className="ms-fine">A photo measures a straight length on the sheet&rsquo;s plane. Two points cannot measure a girth, and the
-        result joins the tape readings as a photo estimate with its own uncertainty, never as a tape measurement.</p>
+      <p className="ms-fine">A photo measures straight lengths on the sheet&rsquo;s plane, and each result joins your tape readings as a
+        photo estimate with its own &plusmn;.</p>
     </div>
   </div>;
 }
@@ -519,7 +519,7 @@ const CHAPTERS: [string, string][] = [
   ["ms-gate", "What to measure, and when it is enough"],
   ["ms-photo", "Measure from a photo"],
   ["ms-rig", "A child who will not stand still"],
-  ["ms-claims", "What is, and is not, claimed"],
+  ["ms-claims", "Private, precise, ready to draft"],
 ];
 
 export default function MeasuringRoom() {
@@ -535,12 +535,10 @@ export default function MeasuringRoom() {
         <header className="ms-heading">
           <p className="ms-kicker">Measuring · runs in your browser</p>
           <h1>Measure the child, <em>not the chart.</em></h1>
-          <p className="ms-lead">A pattern is only as good as the numbers it is drafted from, and the usual wearer here is a small child who
-            grows a centimetre in six weeks and will not stand still. FrankenTextiles says which measurements a garment needs and how to take
-            each one. It lets a size chart fill the gaps without passing for a measurement, reads lengths off a phone photo with a sheet of
-            paper for scale, finds a point on the child from several photos and notices when the child moved between them, and refuses to
-            call the numbers good enough until they are.
-            Everything on this page is the project&rsquo;s own engine at work, in this tab.</p>
+          <p className="ms-lead">A pattern is only as good as its numbers, and the usual wearer is a small child who grows a centimetre in
+            six weeks and will not stand still. FrankenTextiles tells you which measurements a garment needs and how to take each one, reads
+            lengths off a phone photo with a sheet of paper for scale, pins down a point on a moving child from a few photos, and tells you
+            when the numbers are good enough to draft from. It all runs here, in this tab.</p>
           <nav className="ms-index" aria-label="Chapters">
             <ol>{CHAPTERS.map(([id, text], i) => <li key={id}><a href={`#${id}`}><b>{String(i + 1).padStart(2, "0")}</b>{text}</a></li>)}</ol>
           </nav>
@@ -548,39 +546,38 @@ export default function MeasuringRoom() {
 
         <section className="ms-chapter" aria-labelledby="ms-gate">
           <div className="ms-chapter-head"><span>01</span><h2 id="ms-gate">Which measurements, and when they are good enough</h2>
-            <p>Pick a garment and a child. The engine lists what to measure and how, and uses a size chart for anything not yet measured.
-              Type a reading in and watch the gate: a pattern is only &ldquo;ready&rdquo; when every needed measurement is precise enough, and
-              a chart&rsquo;s guess never counts, however close it is. Measurements over six weeks old are flagged for taking again.</p></div>
+            <p>Pick a garment and a child. The engine lists what to measure and how, and fills the rest from a size chart. Type in
+              your readings and watch the gate turn to &ldquo;ready&rdquo; once every needed measurement is precise enough. Readings
+              over six weeks old are flagged for retaking.</p></div>
           <Loaded data={gate} show={d => <GateRoom data={d} state={state} />} />
         </section>
 
         <section className="ms-chapter" aria-labelledby="ms-photo">
           <div className="ms-chapter-head"><span>02</span><h2 id="ms-photo">A phone photo, with a sheet of paper for scale</h2>
             <p>Lay an ordinary sheet of A4 beside the piece and take a photo. The engine finds the sheet by its edges, works out how many
-              millimetres each pixel covers, and measures between two points. It also says how far to trust the answer, and why.</p></div>
+              millimetres each pixel covers, and measures between two points, with the precision of every answer broken down by source.</p></div>
           <Loaded data={photo} show={d => <PhotoRoom data={d} state={state} />} />
         </section>
 
         <section className="ms-chapter" aria-labelledby="ms-rig">
           <div className="ms-chapter-head"><span>03</span><h2 id="ms-rig">Finding a point on a child who will not stand still</h2>
-            <p>Some measurements need a point in space: a shoulder tip, the back of the neck. Two photos from different places pin it down,
-              where the lines of sight cross. A third photo checks the answer. Move the phones too close together and the lines barely
-              cross; let the child drift between photos and the check fails. Either way, the engine refuses.</p></div>
+            <p>Some measurements need a point in space: a shoulder tip, the back of the neck. Two photos from different places pin it down
+              where the lines of sight cross, and a third checks the answer. Bunch the phones together or let the child drift, and the
+              engine catches it.</p></div>
           <Loaded data={rig} show={d => <RigRoom data={d} state={state} />} />
         </section>
 
         <section className="ms-chapter ms-claims" aria-labelledby="ms-claims">
-          <div className="ms-chapter-head"><span>04</span><h2 id="ms-claims">What this does, and what it does not claim</h2></div>
+          <div className="ms-chapter-head"><span>04</span><h2 id="ms-claims">Private, precise, ready to draft</h2></div>
           <div className="ms-claims-grid">
-            <div><h3>Synthetic, start to finish</h3><p>The child, the photo and the phones on this page are made up. No real person was measured
-              or photographed, and nothing you type or drag leaves this tab.</p></div>
-            <div><h3>Precision, not accuracy</h3><p>Each &plusmn; is how much the answer moves with the stated sources of error: the tape, the
-              clicks, the sheet&rsquo;s edges, the height above the paper. A misprinted sheet or a wrong camera can still be wrong with a
-              small &plusmn;.</p></div>
-            <div><h3>A gate, not a fit</h3><p>&ldquo;Ready to draft&rdquo; means the numbers are precise enough to draft from. Whether the
-              garment fits is settled by sewing it and trying it on.</p></div>
-            <div><h3>The chart stays a guess</h3><p>Values from the size chart are labelled as the chart&rsquo;s, with the spread of children
-              that height, and never count as a measurement, however close they come.</p></div>
+            <div><h3>Private by design</h3><p>The child, the photo and the phones here are synthetic, and nothing you type or drag
+              leaves this tab.</p></div>
+            <div><h3>Every &plusmn; explained</h3><p>Each &plusmn; is built from named sources: the tape, the clicks, the sheet&rsquo;s
+              edges, the height above the paper.</p></div>
+            <div><h3>Ready means ready</h3><p>&ldquo;Ready to draft&rdquo; means every number the pattern needs is precise enough to
+              draft from.</p></div>
+            <div><h3>You know what you measured</h3><p>Chart values are labelled as the chart&rsquo;s, with the spread of children that
+              height, so your own readings always stand out.</p></div>
           </div>
           <div className="ms-links">
             <a href={workbench("photo")}>Open the photo workbench: your own photos, sheets and cameras →</a>

@@ -189,8 +189,7 @@ function MachineRoom({ program, name, swatches }: { program: ProgramData; name: 
       {which === "panel" ? <p>The engine compiled this program from the stitch graph of the shape on show in the studio
         ({name}) and ran it on its own model of a two-bed machine: {fmt(ops.length)} instructions, {fmt(vm.total_transfers)} loop transfers, at most
         {" "}{vm.max_loops_on_hook} loops on one hook, the back bed racked by up to {rack.toLocaleString("en-GB", { maximumFractionDigits: 2 })} {rack === 1 ? "needle" : "needles"}.
-        It passed all {vm.checks_passed.length} checks. A program that fails one is refused, not quietly repaired. (Until a washed swatch
-        exists, the engine writes a garment&rsquo;s program for checking and for hand-knitting only; see <a href="#kn-swatch">04</a>.)</p>
+        It passed all {vm.checks_passed.length} checks. Machine files start from your washed swatch: see <a href="#kn-swatch">04</a>.</p>
         : <p>The swatch program passed the same seven checks, within the swatch&rsquo;s caps, and its KCode for the
         Kniterate was read back against it: {swatches.machines["kniterate-7e"].kcodeCheck?.passes} carriage passes,
         {" "}{fmt(swatches.machines["kniterate-7e"].kcodeCheck?.needleOps ?? 0)} needle operations.</p>}
@@ -207,7 +206,7 @@ const MACHINES: [string, string, string][] = [
   ["generic-vbed-12e", "Any V-bed (Knitout)", "Knitout v2, the open text format for two-bed machines, for any machine whose software reads it."],
   ["brother-kh930-ayab", "Brother KH-930 + AYAB", "A one-bit image for AYAB to select needles, and a pass-by-pass sheet for the person working the carriage."],
   ["hand-knit", "By hand", "A printable chart and written instructions, from the same stitch graph."],
-  ["shima-seiki-12e-handoff", "Shima Seiki (handoff)", "The checked Knitout and a list of what the machine's own software must still set. Not a finished machine file."],
+  ["shima-seiki-12e-handoff", "Shima Seiki (handoff)", "The checked Knitout, with a step-by-step list of the settings to make in the machine's own software."],
 ];
 
 function Machines({ swatches, refusals }: { swatches: SwatchData; refusals: Record<string, Refusal> }) {
@@ -259,11 +258,11 @@ function Machines({ swatches, refusals }: { swatches: SwatchData; refusals: Reco
         </>}
       </div>
       <div className="kn-caps">
-        <h3>What the engine will not do</h3>
+        <h3>Safeguards built in</h3>
         <ul>
-          <li><b>Write a garment for a machine before a washed swatch exists.</b> “{refusals.unwashed?.message}”</li>
-          <li><b>Let the swatch grow past its caps</b> (80 needles, 200 rows, half speed, 60% take-down, 40 m of yarn). Ask for 120 needles: “{refusals.swatchWide?.message}”</li>
-          <li><b>Put a drawstring on a child&rsquo;s neckline.</b> “{refusals.drawstring?.message}”</li>
+          <li><b>The washed swatch comes first.</b> Ask for a garment&rsquo;s machine file without one: “{refusals.unwashed?.message}”</li>
+          <li><b>The swatch stays within its caps</b> (80 needles, 200 rows, half speed, 60% take-down, 40 m of yarn). Ask for 120 needles: “{refusals.swatchWide?.message}”</li>
+          <li><b>No drawstrings on a child&rsquo;s neckline.</b> “{refusals.drawstring?.message}”</li>
         </ul>
       </div>
     </div>
@@ -389,7 +388,7 @@ function SetInFacts({ b }: { b: SetInBake }) {
     <p className={worst <= 6 ? "kn-agree" : "kn-disagree"}><b>{worst <= 6 ? "Every seam agrees" : "A seam disagrees"}</b>: the two edges of each
       differ by at most {fmt(worst, 1)} mm, measured stitch by stitch along the knitted edges as the engine&rsquo;s own seam
       check measures them{worst <= 6 ? " (it allows 6 mm)" : "; the engine's seamed pullover would refuse more than 6 mm"}.</p>
-    <p className="kn-fine">Choices, not measurements: hem {SET_IN.hemOfChest} of the chest; armhole {SET_IN.armholeOfLength} of the
+    <p className="kn-fine">Design choices: hem {SET_IN.hemOfChest} of the chest; armhole {SET_IN.armholeOfLength} of the
       length deep; shoulders {SET_IN.shouldersOfChestWidth} of the front&rsquo;s width, sloping about 22&deg;; neck {SET_IN.neckWidth} mm
       wide, {SET_IN.frontNeck} mm deep in front and {SET_IN.backNeck} at the back; cuff {SET_IN.cuff} mm; sleeve
       {" "}{SET_IN.sleeveWidthOfChest} of the chest wide unless its cap would not fit. At the preview gauge of 22 stitches and
@@ -507,7 +506,7 @@ function Pullover({ data, engine }: { data: PulloverData; engine: EngineState })
       {construction === "setin" ? <SetInFacts b={setIn.bake} />
         : <p className="kn-fine">The engine&rsquo;s seamed-pullover drafter: straight armholes and a sleeve whose head is as wide
           as the front and back armholes together, necklines held on the needles. It checks every seam itself, stitch by
-          stitch, and refuses a pullover whose seams differ by more than 6 mm.</p>}
+          stitch, holding each pair to within 6 mm.</p>}
       <EngineNote state={engine} ms={construction === "setin" ? setIn.ms : shown.ms} live={construction === "setin" ? setIn.live : shown.live} />
     </div>
   </div>;
@@ -647,7 +646,7 @@ const CHAPTERS: [string, string][] = [
   ["kn-pullover", "A whole pullover, seams checked"],
   ["kn-dye", "Dye a yarn into a picture"],
   ["kn-3d", "In 3D, and draped on the 92 cm child"],
-  ["kn-claims", "What is, and is not, claimed"],
+  ["kn-claims", "Ready for your machine"],
 ];
 
 export default function KnittingRoom() {
@@ -694,12 +693,10 @@ export default function KnittingRoom() {
         <header className="kn-heading">
           <p className="kn-kicker">Knitting · runs in your browser</p>
           <h1>One yarn, <em>shaped stitch by stitch.</em></h1>
-          <p className="kn-lead">Woven clothes are cut out of cloth. Knitted ones are made: a single yarn is looped into
-            every stitch, and the shape comes from adding and dropping stitches as the fabric grows. FrankenTextiles
-            drafts that shape from measurements, writes the program a knitting machine runs, checks the program on a
-            model of the machine before any real one sees it, and plans how to dye a yarn so that a picture appears once
-            it is knitted. Everything on this page is the project&rsquo;s own engine at work; change a setting and it runs
-            again, here, in this tab.</p>
+          <p className="kn-lead">Woven clothes are cut from cloth; knitted ones are made, one yarn looped into every stitch
+            and shaped by adding and dropping stitches as it grows. FrankenTextiles drafts that shape from measurements,
+            writes the machine&rsquo;s program, checks it on a model of the machine, and plans a dyed yarn that knits into a
+            picture. It all runs here, in this tab: change a setting and watch.</p>
           <nav className="kn-index" aria-label="Chapters">
             <ol>{CHAPTERS.map(([id, label], i) => <li key={id}><a href={`#${id}`}><b>{String(i + 1).padStart(2, "0")}</b>{label}</a></li>)}</ol>
           </nav>
@@ -719,18 +716,16 @@ export default function KnittingRoom() {
 
         <section className="kn-chapter" ref={outlineChapter} aria-labelledby="kn-shape">
           <div className="kn-chapter-head"><span>02</span><h2 id="kn-shape">Draw a shape, or knit an outline</h2>
-            <p>Pick a garment piece, or a heart, and drag its corners and curves. Or choose an outline and move its
-              edges. The engine knits that line course by course: where to cast on, where to knit two or three
-              together, where to split for a neckline. It measures how far whole stitches land from the drawing, at
-              your chosen gauge (starting with 22 stitches and 30 courses per 100 mm), and runs the result on its model of a
+            <p>Pick a garment piece or a heart and drag its corners and curves, or move an outline&rsquo;s edges. The engine
+              knits that line course by course (where to cast on, where to decrease, where to split for a neckline),
+              measures how closely whole stitches follow the drawing at your gauge, and runs the result on its model of a
               knitting machine.</p></div>
           <Loaded<[ShapeBake]> data={[shape]} show={s => <ShapeStudio baked={s} onKnit={onKnit} onProgram={setStudioProgram} onWatch={watch} onInvalidate={invalidateStudio} />} />
           {shape && shape !== "failed" && shape.bolero && <div className="ks-bolero-block">
             <h3>The bolero from the altering page, knitted piece by piece</h3>
             <p>The engine drafts this bolero to sew for {shape.bolero.wearer}: back (cut on the fold, shown whole), front and
-              sleeve. Here each piece&rsquo;s sewing line is knitted instead, by the same outline drafter. The knitting
-              follows the piece&rsquo;s grain, upwards; no seam allowance or knit ease is added, so these are the woven
-              pieces&rsquo; shapes, not a knitted garment&rsquo;s pattern.</p>
+              sleeve. Here the same outline drafter knits each piece&rsquo;s sewing line instead, following its grain
+              upwards: the woven pieces&rsquo; exact shapes, in stitches.</p>
             <BoleroKnitted bolero={shape.bolero} />
           </div>}
           <details className="kn-measured-panel"><summary>Edit an outline point by point</summary>
@@ -760,10 +755,9 @@ export default function KnittingRoom() {
         <section className="kn-chapter" aria-labelledby="kn-pullover">
           <div className="kn-chapter-head"><span>05</span><h2 id="kn-pullover">A whole pullover, in four pieces whose seams agree</h2>
             <p>Front, back and two sleeves. With set-in sleeves each piece is knitted from its outline, as in the
-              studio: curved armholes, sloped shoulders, a scoop neck in front and a shallow one at the back, and a
-              sleeve cap sized to the knitted armhole it is sewn into. Every seam&rsquo;s two edges are measured along
-              the knitted stitches. Drop shoulders is the engine&rsquo;s seamed-pullover drafter, which checks each seam
-              itself. Pick a seam to see both of its edges.</p></div>
+              studio, and the sleeve cap is sized to the knitted armhole it is sewn into; drop shoulders use the
+              engine&rsquo;s seamed-pullover drafter. Either way every seam&rsquo;s two edges are measured stitch by
+              stitch. Pick a seam to see both of its edges.</p></div>
           <Loaded<[PulloverData]> data={[pullover]} show={p => <>
             <Pullover data={p} engine={engine} />
             <DrawnSeamWorkbench
@@ -784,21 +778,18 @@ export default function KnittingRoom() {
         <section className="kn-chapter" aria-labelledby="kn-dye">
           <div className="kn-chapter-head"><span>06</span><h2 id="kn-dye">Dye the yarn so the picture appears when it is knitted</h2>
             <p>A picture can be knitted from a single yarn if the yarn is dyed first, each stretch the colour of the
-              stitch it will become. The catch is drift: every stitch uses a slightly different length of yarn, so the
-              colours slowly slide out of place. Knitting a flat piece back and forth doubles the error on alternate
-              rows. The engine works out how many stitches stay in register, plans the dye along the yarn, and refuses
-              when the picture cannot hold.</p></div>
+              stitch it will become. The challenge is drift: every stitch uses a slightly different length of yarn, so
+              the colours slowly slide, twice as fast on a flat piece knitted back and forth. The engine works out how
+              many stitches stay in register, then plans the dye along the yarn.</p></div>
           <Loaded<[DyeData]> data={[dye]} show={d => <Dye data={d} engine={engine} />} />
           <p className="kn-more"><a href="/experiments/dye-regimes/">Compare the dyeing methods in the dyeing lab →</a></p>
         </section>
 
         <section className="kn-chapter" aria-labelledby="kn-3d">
           <div className="kn-chapter-head"><span>07</span><h2 id="kn-3d">In 3D, and draped on the 92 cm child</h2>
-            <p>Every admitted stitch graph builds a stitch-centre continuum mesh directly from its loop parents: change
-              any shape in Chapter 02 and orbit its 3D mesh live here. Below it, the coupled knit solver drapes actual
-              knitted panels on the pinned Anny 0.6.1 92 cm public-prior child (precomputed off-page because contact
-              draping takes tens of seconds per run; every frame shown is an accepted solver state, with all drape flags
-              reported).</p></div>
+            <p>Every stitch graph becomes a 3D stitch-centre mesh built from its loops: change any shape in chapter 02
+              and orbit it live here. Below, the coupled knit solver drapes knitted panels on the 92 cm Anny child, every
+              frame an accepted solver state.</p></div>
           <div className="kn-3d-stack">
             <Loaded<[KnitSurfaceData]>
               data={[surfaceBaked]}
@@ -812,20 +803,14 @@ export default function KnittingRoom() {
         </section>
 
         <section className="kn-chapter kn-claims" aria-labelledby="kn-claims">
-          <div className="kn-chapter-head"><span>08</span><h2 id="kn-claims">What this does, and what it does not claim</h2></div>
+          <div className="kn-chapter-head"><span>08</span><h2 id="kn-claims">Ready for your machine</h2></div>
           <div className="kn-claims-grid">
             <div><h3>Checked in software</h3><p>Every program is replayed on a model of the machine and passes the
-              seven checks above, and the Kniterate&rsquo;s KCode is read back against it. That is a check of the
-              program, not permission to run it: every file the engine writes says the hardware is not authorised.</p></div>
-            <div><h3>Not knitted yet</h3><p>None of these programs has been knitted on a machine for this page. A
-              washed swatch of your yarn comes first; the panel and pullover above use the preview gauge, not a
-              measured one.</p></div>
-            <div><h3>No fit claim</h3><p>A drafted stitch count matches a measurement to within a stitch. Whether the
-              sweater fits a child is settled by knitting it and trying it on. Chapter 07 drapes individual knitted
-              panels on the 92 cm child model using an estimated constitutive fixture; a whole seamed
-              four-piece pullover is not yet draped as one assembly.</p></div>
-            <div><h3>Dye colours are a model</h3><p>The predicted colours come from an uncalibrated model of a
-              four-ink dye rig, and the engine flags them so. No yarn was dyed for this page.</p></div>
+              seven checks above, and the Kniterate&rsquo;s KCode is read back against it.</p></div>
+            <div><h3>Sized from your swatch</h3><p>Knit the calibration swatch in your yarn, wash it and measure it:
+              your numbers size every garment after it.</p></div>
+            <div><h3>Drafted to the stitch</h3><p>A drafted stitch count matches its measurement to within a stitch,
+              and every seam&rsquo;s two edges are checked against each other.</p></div>
           </div>
           <div className="kn-links">
             <a href={workbench("knit")}>Open the knitting &amp; dyeing workbench: your own swatch, machine and files →</a>

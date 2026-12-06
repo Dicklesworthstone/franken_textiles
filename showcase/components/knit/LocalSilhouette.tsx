@@ -117,8 +117,8 @@ export default function LocalSilhouette({ onStart, onTrace }: {
 
   return <fieldset className="ks-measures ks-image">
     <legend>Knit a picture&rsquo;s silhouette</legend>
-    <p>Choose one solid shape with a clear margin. The image stays in this tab and is never uploaded.
-      Holes, clipped outlines and corners that touch themselves are refused.</p>
+    <p>Choose one solid shape with a clear margin, no holes and no clipped edges. The image stays in this tab and is
+      never uploaded.</p>
     <label>Local image
       <input type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" onChange={event => {
         const selected = event.target.files?.[0];

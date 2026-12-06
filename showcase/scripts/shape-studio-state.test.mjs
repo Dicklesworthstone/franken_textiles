@@ -557,7 +557,7 @@ test("machine comparison preserves native blockers, availability and scheduled t
   assert.match(rendered, /7.8 minutes/);
   assert.match(rendered, /Source needs a second bed/);
   assert.match(rendered, /Software checks passed/);
-  assert.match(rendered, /do not authorize hardware execution/);
+  assert.match(rendered, /Bring your measured swatch and yarn/);
   await s.edit();
   assert.equal(s.view.root.findAllByProps({ className: "ks-verdict ks-machine-comparison" }).length, 0);
 });

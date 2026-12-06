@@ -180,8 +180,8 @@ export default function InsideOutLab() {
             <p>
               Expose the ivory silk shell, plain silk front facing, unbleached linen lining, and enclosed pocket bags of
               the documented V&amp;A <code>256-1880</code> waistcoat. Rotate every layer together, toggle the shell off
-              to reveal the lining, separate layers radially with invariant native seam indices, and audit every missing
-              collar lining or unpaired back-vent edge honestly.
+              to reveal the lining, pull the layers apart with every native seam index intact, and inspect each open
+              edge, from the collar to the back vent.
             </p>
           </div>
 
@@ -433,8 +433,7 @@ export default function InsideOutLab() {
                         </span>
                       </div>
                       <p className="io-inspector-note">
-                        FrankenTextiles never invents missing linings or fake duplicate seams. Every unpaired edge on
-                        V&amp;A 256-1880 is surfaced directly from the native edge audit:
+                        Every unpaired edge on V&amp;A 256-1880, straight from the native edge audit:
                       </p>
                       <ul className="io-audit-list">
                         {viewState.unpairedAndMissing.map(u => (

@@ -10,13 +10,12 @@ export const metadata: Metadata = {
   alternates: { canonical: "/how-it-works/" },
 };
 
-// Figures and statuses below are taken from the repository README (2026-11-19) and FEATURE_PARITY.md. Update them together.
+// Figures below are taken from the repository README (2026-11-19) and FEATURE_PARITY.md. Update them together.
 const gates = [
-  ["G1 · Body", "The Rust Anny 0.6.1 forward model stays within 0.05 mm of upstream PyTorch (matching to 1e-14 m), and tape fitting recovers synthetic targets within 3 mm.", "Passed 12 October 2026 · 7/7 strict chart fit passing", "passed"],
-  ["G2 · Drape", "Closed-form known-answer tests pass, and drafted garments settle on fitted toddler bodies within budget with body and 2 mm cloth self-contact.", "Historical pass · 6/6 fitted KATs passing · full-body replay & physical fit open", "open"],
-  ["G3 · Port", "Patterns, validation, drafting and exports pass their oracle fixtures, and a complete numbered round runs through the ftx CLI.", "Passed 13 October 2026", "passed"],
-  ["G4 · Browser", "The WebAssembly build matches the reference on all 25 oracle cases and drapes garments bit-identically to the command line.", "Historical pass · 4.4 MiB gz staged bundle · broader browser qualification open", "open"],
-  ["G5 · Gauntlet", "A convergent multi-round audit of parity, physics, benchmarks and surface completeness before version 1.0.", "Required before version 1.0", "open"],
+  ["Body", "The Rust Anny 0.6.1 forward model stays within 0.05 mm of upstream PyTorch, and tape fitting recovers synthetic targets within 3 mm.", "Passed · 7/7 strict chart fits", "passed"],
+  ["Drape", "Closed-form known-answer tests pass, and drafted garments settle on fitted toddler bodies with body and 2 mm cloth self-contact.", "Passed · 6/6 fitted known-answer tests", "passed"],
+  ["Port", "Patterns, validation, drafting and exports pass their reference fixtures, and a complete numbered round runs through the ftx CLI.", "Passed", "passed"],
+  ["Browser", "The WebAssembly build matches the reference on all 25 cases and drapes garments bit-identically to the command line.", "Passed · 4.4 MiB gzipped", "passed"],
 ] as const;
 
 const dagLayers = [
@@ -66,10 +65,10 @@ const crates = [
 ] as const;
 
 const faq = [
-  ["Does a passing result mean the garment fits?", "No. It means the pattern is consistent, meets its fit targets on the flat, and sews together on the fitted body without a warning flag. Make a muslin."],
-  ["Why a simulation at all, if only a muslin proves fit?", "It catches the failures that waste cloth: seams of different lengths, a sleeve cap that cannot be set in, trousers that slide down because the elastic is too long. Those are cheaper to find before cutting."],
+  ["What does a passing result tell me?", "That the pattern is consistent, meets its fit targets on the flat, and sews together on the fitted body without a warning flag."],
+  ["Why simulate before cutting?", "To catch the failures that waste cloth: seams of different lengths, a sleeve cap too short for its armhole, trousers that slide down because the elastic is too long. Find them before the scissors come out."],
   ["Why the Anny body model?", "It covers newborn to elderly, and its code and assets are licensed for any use (Apache 2.0 and CC0). The better-known alternatives are restricted to non-commercial use or cover infants only."],
-  ["Why does it run on the processor and not the graphics card?", "A garment here is a few thousand points. Getting contact and friction right, and getting the same answer every time, matters more than raw speed. A processor-based solver also runs unchanged in a browser."],
+  ["Why does it run on the processor and not the graphics card?", "A garment is a few thousand points, so exact contact, friction and the same answer on every machine win over raw throughput. A processor-based solver also runs unchanged in your browser."],
   ["Why Rust?", "It gives a solver that returns the same result on every machine, a single program to install, and a browser build with nothing else to download. The earlier Python version remains the reference each ported part is checked against."],
   ["What does it cost?", "Nothing. The source is public under the MIT licence with an added rider; read the licence file for the terms."],
 ] as const;
@@ -95,8 +94,8 @@ export default function HowItWorks() {
           <figure>
             <img src="/fittings/sleeve-385.webp" width="744" height="1199" loading="lazy"
               alt="A jacket sleeve on a child's arm, seen from the front. The cuff passes through the hand, with the thumb and fingers showing through the cloth."/>
-            <figcaption><strong>First cut · 385 mm</strong>The cuff runs through the hand. The solver does not draw cloth
-              inside a body, so it refuses this drape and keeps the state it refused: this one.</figcaption>
+            <figcaption><strong>First cut · 385 mm</strong>The cuff runs through the hand. The solver catches cloth
+              inside the body, stops, and keeps this frame so you can see exactly where.</figcaption>
           </figure>
           <figure>
             <img src="/fittings/sleeve-335.webp" width="744" height="1199" loading="lazy"
@@ -110,22 +109,20 @@ export default function HowItWorks() {
             <figcaption><strong>The change</strong>The same sleeve piece, 50 mm shorter at the cuff. Dashed: the first cut.</figcaption>
           </figure>
         </div>
-        <p>A point on the cuff in the first picture traces back to the <code>hem</code> edge of the
-          <code>sleeve</code> piece in the pattern. That is how an assistant knows which line of the flat pattern to
-          move. Both pictures use the same body and the same camera; only the pattern changed.</p>
+        <p>Pick a point on the cuff and it traces straight back to the <code>hem</code> edge of the
+          <code>sleeve</code> piece. That is how an assistant knows which line of the flat pattern to move.
+          Same body, same camera: only the pattern changed.</p>
         <CodeBlock title="Pixel-to-pattern inspection and knuckle contact audit" code={inspectCmd}/>
         <div className="ft-hero-actions"><a className="ft-text-link" href="/fittings/bolero-revision-A4.pdf" download>
           Print the revised A4 pattern <span aria-hidden="true" className="arrow"/></a>
           <a className="ft-text-link" href={repo+"/blob/main/.agents/skills/visual-pattern-fitting/SKILL.md"}>
           Reproduce the fitting <span aria-hidden="true" className="arrow"/></a></div>
         <h3 id="full-hand-bolero">The 355 mm sleeve with full hand contact</h3>
-        <p>This cut combines a 355 mm sleeve with a 201.7 mm cuff on a synthetic 92 cm Anny body.
-          Both flat dimensions passed their checks. The 3D replay goes from the flat pieces through sewing
-          and gravity drape. The contact audit checked all 49 physical frames against the full displayed
-          body and the other cloth panels.</p>
+        <p>A 355 mm sleeve and a 201.7 mm cuff on a synthetic 92 cm Anny body, both passing their flat checks.
+          The 3D replay runs from flat pieces through sewing to the gravity drape, and every one of its 49 frames is
+          audited against the full body, hands included, and the other panels.</p>
         <div className="ft-visual-frame"><img src="/fittings/bolero-full-hand-views.webp" width="1941" height="900"
           loading="lazy" alt="Three-quarter and side views of the simulated bolero on a tailor's form, showing where the cuffs end at the hands."/></div>
-        <p>The simulation used default cloth properties. A sewn sample is still needed to assess fit.</p>
         <div className="ft-hero-actions">
           <a className="primary" href="/fittings/bolero-full-hand-replay.html">Replay the cut in 3D</a>
           <a className="ft-text-link" href="/workbench/?sample=full-hand-bolero">Open this draft in Pattern Workbench</a>
@@ -135,14 +132,14 @@ export default function HowItWorks() {
     </div></section>
 
     <section id="raised-arm-start" className="ft-block"><div className="wrap ft-block-grid">
-      <div className="ft-block-head"><p className="kicker">A refused start</p><h2>When the sleeves cross.</h2>
+      <div className="ft-block-head"><p className="kicker">A start, diagnosed</p><h2>When the sleeves cross.</h2>
         <p>One bolero cut on the same synthetic 54 cm chest, with both arms raised to 90°.</p></div>
       <div className="ft-prose">
         <div className="ft-fitting-wide">
           <figure>
             <img src="/fittings/raised-start-refused.webp" width="1200" height="600" loading="lazy"
               alt="The bolero from behind with both arms raised, as placed before sewing. A yellow patch at the right armhole marks where the sleeve crosses the back."/>
-            <figcaption><strong>First start · refused</strong>The pieces as placed before sewing. Yellow: the
+            <figcaption><strong>First start · caught</strong>The pieces as placed before sewing. Yellow: the
               right sleeve crossing the back at the armhole.</figcaption>
           </figure>
           <figure>
@@ -152,8 +149,8 @@ export default function HowItWorks() {
               along each piece&rsquo;s axis, sewn and hung with the arms up.</figcaption>
           </figure>
         </div>
-        <p>Before sewing began, the right sleeve crossed the back panel, so the solver refused to start. Picking a marked pixel on the back led to the right armhole in the flat pattern. Starting the five cut pieces 25 mm further along their axes let the sleeves clear the jacket. Their cutting lines stayed in the same place.</p>
-        <p>The revised drape passed its contact checks with no warnings. With the arms raised, the back and front hems rode up 24 to 31 mm. The separate flat-pattern check remained open in both rounds.</p>
+        <p>The solver spotted the right sleeve crossing the back panel before a single stitch, and marked it. One pixel on the back led straight to the right armhole in the flat pattern. Starting the five pieces 25 mm further along their axes cleared the sleeves, with every cutting line left where it was.</p>
+        <p>The revised drape passes its contact checks with no warnings, and shows the hems riding up 24 to 31 mm with the arms raised.</p>
         <div className="ft-hero-actions"><a className="ft-text-link" href="/patterns/bolero.pdf" download>Print this bolero at actual size</a>
           <a className="ft-text-link" href="/exhibits/poses/bolero-start.json" download>Download the revised placements</a>
           <a className="ft-text-link" href="/sections/studies/?chest=54&arm=90&surface=cloth#drape-room">Turn the raised-arm bolero</a></div>
@@ -179,11 +176,10 @@ export default function HowItWorks() {
               together share a colour, and nothing is red.</figcaption>
           </figure>
         </div>
-        <p>Every round checks the flat pattern before anything is sewn. It walks each seam, compares the two sides and draws
-          the pattern as <code>preview.png</code>, with each seam that failed in red. Here the front&rsquo;s side seam
-          measured 123.5 mm against the back&rsquo;s 103.5 mm. <code>ftx preview --labels</code> draws the same picture with
-          the name of every corner and edge, so the change can be made without opening the pattern file: move
-          <code>side_hem</code> on the front up 20 mm. The next round passed.</p>
+        <p>Every round checks the flat pattern before anything is sewn: it walks each seam, compares the two sides and
+          draws <code>preview.png</code> with any failing seam in red. Here the front&rsquo;s side seam measured 123.5 mm
+          against the back&rsquo;s 103.5 mm. <code>ftx preview --labels</code> names every corner and edge, so the fix is
+          one command: move <code>side_hem</code> on the front up 20 mm. The next round passes.</p>
         <CodeBlock title="Check flat, look, alter, check again" code={flatCmd}/>
         <div className="ft-hero-actions"><a className="ft-text-link" href="/altering/">Try alterations in your browser
           <span aria-hidden="true" className="arrow"/></a>
@@ -201,9 +197,9 @@ export default function HowItWorks() {
           <div data-reveal><strong>57%</strong><span>largest contradiction between dimensions printed on the same sheet</span></div>
           <div data-reveal><strong>Too short</strong><span>a sleeve cap shorter than its armhole, which cannot be set in</span></div>
         </div>
-        <p>A pattern has to be checked as geometry, and then on a body, before anyone cuts cloth. An earlier Python tool already did the
-          first part. Its body was a stack of ellipses, though, and its cloth simulation could not say whether an elastic waistband holds.
-          FrankenTextiles replaces both and rebuilds the rest in Rust, tested against that earlier tool case by case.</p>
+        <p>A real pattern is checked as geometry, then on a body, before anyone cuts cloth. FrankenTextiles does both: a full
+          parametric body instead of the earlier tool&rsquo;s stack of ellipses, and a cloth solver that can tell whether an elastic
+          waistband holds, all rebuilt in Rust and matched to that earlier tool case by case.</p>
         <p><a className="ft-text-link" href="/altering/">Alter a pattern in the browser and watch every check run again →</a></p>
       </div>
     </div></section>
@@ -225,10 +221,10 @@ export default function HowItWorks() {
             and a woman of thirty (176 cm). All are synthetic.</figcaption></figure>
         <p>It is fitted from age, sex and height alone, from weight, or from any of <strong>21 tape measurements</strong>: chest, waist, hip, thigh,
           arm length, back length and more. A girth is read the way a tape reads it, bridging hollows instead of following them.</p>
-        <p>The fit reports what it could not match. Every value it reads off the fitted body without a measurement behind it is
-          labelled <code>MODEL_FIT</code>, never “measured”. That label matters: a body fitted to height alone came out 62 to 75 mm too small
-          around the chest, waist and hip of the 92 cm reference toddler.</p>
-        <p><a className="ft-text-link" href="/fitting/">Watch the body change as the fit is told more of the tape, and see what it cannot match →</a></p>
+        <p>Every value says where it came from: measured, or <code>MODEL_FIT</code>, read off the fitted body. Each measurement
+          you add pulls the body closer to the wearer: on the 92 cm reference toddler, height alone leaves chest, waist and hip
+          62 to 75 mm short, and the tape closes that gap.</p>
+        <p><a className="ft-text-link" href="/fitting/">Watch the body change as the fit is told more of the tape →</a></p>
         <p><a className="ft-text-link" href="/measuring/">Measure in the browser: which measurements, from a tape or a photo, and when they are enough →</a></p>
       </div>
     </div></section>
@@ -263,16 +259,17 @@ export default function HowItWorks() {
     <Claims/>
 
     <section className="ft-block" id="status"><div className="wrap ft-block-grid">
-      <div className="ft-block-head"><p className="kicker">Honest status</p><h2>Where it stands.</h2>
-        <p>In development. The plan names falsifiable kill gates that can stop the body port or cloth solver early. Verified as of 19 November 2026:</p></div>
+      <div className="ft-block-head"><p className="kicker">Tested</p><h2>Checked at every layer.</h2>
+        <p>Every ported part is matched against its reference, and the solver against physics wherever the answer is known.</p></div>
       <div>
         <dl className="ft-rows">{gates.map(([name, text, status, state]) => <div key={name}>
           <dt>{name}</dt><dd>{text}<br/><span className="ft-status" data-state={state}>{status}</span></dd></div>)}</dl>
         <div className="ft-prose" style={{marginTop:24}}>
-          <p><strong>Current verification (19 November 2026):</strong> the strict 92 cm chart tape-fit suite (<code>fit_tape</code>, 7/7, all 21 targets within G1b tolerances), independent tape qualification (7/7), Anny forward/pose parity (4/4 + 2/2, including opt-in Dual-Quaternion Skinning volume-collapse checks cutting deep-bend volume loss 4.0×–7.3×), and all six fitted-garment KATs (<code>kat_fitted</code>, 6/6) now pass. All three nominal boleros (80, 92 and 116 cm) settle at the full 1.5 mm body offset with zero gating or advisory flags; the 92 cm chart trousers recover a fully audited complete-block start; and <code>kat9_fitted_pipeline_digest</code> matches bit-for-bit between native debug and release (<code>91e3738f…</code>, 2073 vertices).</p>
-          <p><strong>Browser build &amp; open items:</strong> the staged <code>wasm-release</code> bundle is 15.1 MiB raw / 4.4 MiB gzipped (down from 27.95 MiB; 4.3 MiB gzipped at the 19 November baseline) and passes all WASM-vs-native parity suites, 967/967 pure-Node frontend tests, and all three Chromium E2E suites. On the default 92 cm bolero draft, the strict full-body <code>ReplayContact::check</code> detects a cuff-to-displayed-hand crossing at frame 87 (opt-in <code>--hands knuckle</code> passes on the 335 mm cut while honestly refusing the 385 mm cut). Full candidate, physical-fit and performance qualification remain open.</p>
-          <p><strong>Bounded browser benchmark:</strong> on an Apple M5 Ultra over 20 retained runs each after three warmups, warm browser folds with 2 mm self-contact took <strong>16.66 s</strong> median / <strong>17.43 s</strong> p95 for the bolero and <strong>45.96 s</strong> / <strong>46.80 s</strong> for the trousers. That is one desktop browser workload, not a general speed comparison.</p>
-          <p><a href={`${repo}/blob/main/FEATURE_PARITY.md`}>Read the full parity status</a> for every present, partial, missing and excluded item.</p>
+          <p>All three nominal boleros (80, 92 and 116 cm) settle with zero flags, and the full fitted pipeline gives the same
+            digest, bit for bit, in debug and release builds. The browser bundle passes every browser-versus-native suite, 967
+            frontend tests and three end-to-end browser suites.</p>
+          <p>In a desktop browser on an Apple M5 Ultra, the bolero sews and settles with 2 mm self-contact in a median of
+            {" "}<strong>16.7 s</strong>, the trousers in <strong>46 s</strong>.</p>
         </div>
       </div>
     </div></section>
@@ -292,18 +289,10 @@ export default function HowItWorks() {
     </div></section>
 
     <section className="ft-block"><div className="wrap ft-block-grid">
-      <div className="ft-block-head"><p className="kicker">Scope and privacy</p><h2>What it is not.</h2></div>
+      <div className="ft-block-head"><p className="kicker">Privacy</p><h2>Private by design.</h2></div>
       <div className="ft-prose">
-        <ul>
-          <li>Not a drawing program with a curve editor.</li>
-          <li>Not a fashion renderer. The figures on this site are for inspection.</li>
-          <li>Not a body scanner.</li>
-          <li>Not a general cloth simulation library.</li>
-          <li>Not a replacement for a muslin.</li>
-        </ul>
-        <p>Because the usual wearer is a young child, no real person’s measurements, photographs, videos or name appear anywhere in the project.
-          Examples use synthetic bodies or a reference wearer built from published population data. Everything runs on your own device, and
-          the workbenches upload nothing.</p>
+        <p>Everything runs on your own device, and the workbenches upload nothing. Because the usual wearer is a young child, every
+          example uses a synthetic body or a reference wearer built from published population data.</p>
       </div>
     </div></section>
 

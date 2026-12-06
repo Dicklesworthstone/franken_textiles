@@ -501,10 +501,9 @@ export default function RemnantBoard({ draft, draftPdf }: { draft?: CutDraft; dr
       <div className="cut-controls remnant-controls">
         <h3>Cut a second garment from the real remnant</h3>
         {draft ? <p>Job 1 uses your draft. <strong>{draft.label}</strong></p> : <p>
-          Job 1 cuts a garment on an individually identified finite sheet and emits a frozen{" "}
-          <code>residual_json</code> receipt carrying the exact stock ID and exterior cut polygons as{" "}
-          <code>occupied_mm</code>. Job 2 plans strictly inside the surviving cloth — never cutting
-          inside Job 1 or silently pulling a fresh roll.
+          Cut one garment from a named sheet, then plan the next from exactly what is left. Job 1 hands
+          Job 2 a <code>residual_json</code> receipt of every cut-out, so the second garment is planned in the
+          surviving cloth instead of a fresh roll.
         </p>}
 
         {draft && <label>Sheet length

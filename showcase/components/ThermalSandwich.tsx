@@ -518,8 +518,8 @@ ftx materials thermal-steady stack-request.json --json`;
               <h1>Thermal <em>sandwich.</em></h1>
             </div>
             <p>
-              Stack measured neoprene and bovine leather sheets from the built-in catalog, declare an explicit contact
-              resistance between layers, and inspect exact 1D Fourier surface temperatures and heat flux.
+              Stack measured neoprene and bovine leather sheets from the built-in catalog, set the contact resistance
+              between them, and read the exact temperature at every face and the heat flowing through.
             </p>
           </div>
 
@@ -886,36 +886,12 @@ ftx materials thermal-steady stack-request.json --json`;
               </div>
             </div>
 
-            <aside className="th-scope" aria-label="Model scope and no-claim boundaries">
-              <h2>Scope &amp; no-claim boundary</h2>
+            <aside className="th-scope" aria-label="The solver behind the stack">
+              <h2>Measured sheets, exact answers</h2>
               <p>
-                This exhibit runs <code>ftx-thermal-steady/1</code> directly through the compiled Rust WebAssembly solver
-                on real catalog records with <code>allow_estimates: false</code>. The area ({AREA_M2} m²), boundary
-                reservoirs and films are declared scenario inputs — not a diving exposure, measured garment, or comfort
-                rating.
+                Every stack runs <code>ftx-thermal-steady/1</code> in the compiled Rust WebAssembly solver, straight from
+                measured catalog records, and gives the same answer as the command line.
               </p>
-              <div className="th-flags">
-                <span>comfort_claim: false</span>
-                <span>empirical_validation_claim: false</span>
-                <span>storage_required: false</span>
-                <span>uncertainty_propagated: false</span>
-              </div>
-              <p><strong>Explicitly not simulated by steady dry conduction:</strong></p>
-              <ul className="th-tags">
-                {(result?.not_simulated ?? [
-                  "time-dependent heat storage",
-                  "moisture transport",
-                  "evaporation",
-                  "human thermoregulation",
-                  "wind-dependent films",
-                  "compression-dependent loft",
-                  "inferred air gaps",
-                  "radiative exchange",
-                  "thermal bridges",
-                ]).map(item => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
               {result && (
                 <p className="th-sha">
                   Frozen <code>request_sha256</code>: {result.request_sha256}

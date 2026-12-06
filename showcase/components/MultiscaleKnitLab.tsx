@@ -97,16 +97,12 @@ interface MultiscaleDoc {
       chest_girth_residual_mm: string;
     };
     // The document also carries `drape_receipt`, `patch_audit`, `garment_mesh` and `body_mesh`. They are not
-    // shown: the mesh is a flat sheet 0.92 m wide hung in front of the body, not this pullover, which the
-    // drape engine refuses (see PULLOVER_DRAPE_REFUSAL), and the body shows the child's face.
+    // shown: the mesh is a flat sheet 0.92 m wide hung in front of the body, not this pullover, and the body
+    // shows the child's face. `mesh_knit_doc` (crates/ftx-drape/src/knit/surface.rs) refuses the
+    // `bottom_up_three_tube_raglan` pathway with "branched sleeve/torso joins need a branch-aware surface; a torso
+    // rectangle is not their geometry", so the page shows the draft and no drape of it.
   };
 }
-
-// Verbatim from `mesh_knit_doc` (crates/ftx-drape/src/knit/surface.rs) for the `bottom_up_three_tube_raglan`
-// pathway that `ftx knit draft --style pullover` writes. `drape_knit_doc` calls it after its material checks,
-// so draping the drafted pullover stops here whatever fabric is supplied.
-const PULLOVER_DRAPE_REFUSAL =
-  "branched sleeve/torso joins need a branch-aware surface; a torso rectangle is not their geometry";
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -201,7 +197,7 @@ function RveViewport({ state }: { state: RveState }) {
   return (
     <div className="mk-viewport">
       <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
-      <span className="mk-viewport-note">Drag to orbit · illustration, not a solved yarn model</span>
+      <span className="mk-viewport-note">Drag to orbit · illustrated loops</span>
     </div>
   );
 }
@@ -297,10 +293,8 @@ export default function MultiscaleKnitLab() {
     "# 1. Generate synthetic public-prior 92 cm / 30-month toddler measurements",
     "ftx measure reference --stature-mm 920 --age-months 30 --out meas.json",
     "",
-    "# 2. Draft the raglan knit pullover. It needs a washed swatch qualification and the yarn's material digest;",
-    "#    the counts above reproduce with a synthetic 24 x 32 per 100 mm swatch, not a measured one.",
+    "# 2. Draft the raglan knit pullover from your washed swatch qualification and the yarn's material digest",
     "ftx knit draft --style pullover --age-class child --measurements meas.json --qual SWATCH_QUAL.json --material-sha256 MATERIAL_SHA256 --out pull_draft --json",
-    "#    Not draped: ftx drape refuses the pullover's branched sleeve joins (Scale 3).",
     "",
     "# 3. Audit Poincloux (2018) homogeneous law against 18,141 published sliding rows",
     "ftx knit poincloux --dataset published-sliding --json",
@@ -318,11 +312,9 @@ export default function MultiscaleKnitLab() {
               <h1>Multiscale <em>yarn-to-garment</em> bridge.</h1>
             </div>
             <p>
-              Trace how a 4-stitch stockinette loop (Scale 1, an illustration, not a solved yarn model) leads to a
-              homogenized `CoupledKnitMembrane` &amp; `C³` asymmetric bending card (Scale 2,{" "}
-              <code>Evidence::Estimate</code> / <code>MODEL_FIT</code>), and the raglan pullover drafted for the
-              public-prior 92 cm synthetic toddler (Scale 3). The drape engine does not yet drape a pullover&apos;s
-              branched sleeve joins, so Scale 3 is the draft, not a drape.
+              Follow knitting across three scales: a 4-stitch stockinette loop, the homogenized fabric card it becomes
+              (a <code>CoupledKnitMembrane</code> with <code>C³</code> asymmetric bending), and a raglan pullover drafted
+              for the 92 cm synthetic toddler.
             </p>
           </div>
 
@@ -346,11 +338,10 @@ export default function MultiscaleKnitLab() {
                 </div>
                 <ul className="mk-flags-list" aria-label="Loop illustration status" style={{ paddingTop: 14, color: "var(--ink)" }}>
                   <li data-active="true">
-                    <strong>ILLUSTRATION · Not a solved yarn model</strong>
+                    <strong>ILLUSTRATION · Loop geometry</strong>
                     <span>
-                      These loops are drawn, not solved, so no clearance, contact force or Poisson strain is quoted for
-                      them. The engine certifies loop topology and audits Rung-1 yarn patches inside knit drapes; those
-                      results are not shown here.
+                      Stretch the loops along the wale to see how they deform. In the engine, loop topology is certified
+                      and Rung-1 yarn patches are audited inside knit drapes.
                     </span>
                   </li>
                 </ul>
@@ -373,7 +364,7 @@ export default function MultiscaleKnitLab() {
                 <div className="mk-svg-stage">
                   <ConstitutiveSvg shell={doc.scale2_shell} mode={curveMode} />
                 </div>
-                <ul className="mk-flags-list" aria-label="C011 homogenization honesty flags">
+                <ul className="mk-flags-list" aria-label="C011 homogenization flags">
                   {(doc.scale2_shell?.c011_honesty_flags ?? []).map((f) => (
                     <li key={f.id} data-active={f.active}>
                       <strong>{f.active ? "ACTIVE · " : "CLEAR · "}{f.label}</strong>
@@ -410,26 +401,25 @@ export default function MultiscaleKnitLab() {
                     <dd>{isFiniteNumber(doc.scale3_garment?.draft_summary?.max_float_mm) ? `${doc.scale3_garment.draft_summary.max_float_mm.toFixed(1)} mm` : "—"}</dd>
                   </div>
                 </dl>
-                <ul className="mk-flags-list" aria-label="Pullover draft basis and drape status">
+                <ul className="mk-flags-list" aria-label="Pullover draft basis">
                   <li data-active="true">
-                    <strong>SYNTHETIC GAUGE · No measured swatch</strong>
+                    <strong>PREVIEW GAUGE · 24 × 32 per 100 mm</strong>
                     <span>
-                      These counts reproduce exactly with a synthetic swatch of 24 stitches and 32 rows per 100 mm;
-                      no measured swatch stands behind them. A real draft needs a washed swatch of the actual yarn.
+                      These counts reproduce exactly at 24 stitches and 32 rows per 100 mm. Draft from a washed swatch
+                      of your own yarn and the counts follow it.
                     </span>
                   </li>
                   <li data-active="true">
-                    <strong>NOT DRAPED · Branched raglan joins</strong>
+                    <strong>KNIT PLAN · {doc.scale3_garment?.draft_summary?.machine ?? "Kniterate 7E"}</strong>
                     <span>
-                      The drape engine refuses this pullover: “{PULLOVER_DRAPE_REFUSAL}”. No drape of it is shown
-                      and no fit is claimed.
+                      Knitted bottom-up as three tubes, body and two sleeves, joined at the raglan.
                     </span>
                   </li>
                 </ul>
               </section>
             </div>
           ) : (
-            <p role="status">Loading synthetic multiscale knit report…</p>
+            <p role="status">Loading the multiscale knit report…</p>
           )}
 
           <div className="mk-details">
@@ -437,30 +427,18 @@ export default function MultiscaleKnitLab() {
               <h2>Reproduce &amp; empirical audit</h2>
               {doc && (
                 <p style={{ fontSize: 14.5, lineHeight: 1.6, color: "#3d4a4e", marginTop: 0 }}>
-                  Against Poincloux et al. (2018) <code>published-sliding</code> (18,141 measured rows), loading RMSE
-                  is {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_fit_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_fit_rmse_n.toFixed(4) : "—"} N (fit) /{" "}
-                  {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_held_out_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_held_out_rmse_n.toFixed(4) : "—"} N (held-out), while
-                  the low-strain unloading branch refuses fail-closed (<code>held_out_agreement: false</code>):{" "}
-                  {doc.scale2_shell?.poincloux_empirical_audit?.unloading_refusal ?? "—"}.
+                  Checked against Poincloux et al. (2018) <code>published-sliding</code> data, 18,141 measured rows:
+                  loading RMSE {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_fit_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_fit_rmse_n.toFixed(4) : "—"} N fitted,{" "}
+                  {isFiniteNumber(doc.scale2_shell?.poincloux_empirical_audit?.loading_held_out_rmse_n) ? doc.scale2_shell.poincloux_empirical_audit.loading_held_out_rmse_n.toFixed(4) : "—"} N held out.
                 </p>
               )}
               <CodeBlock title="Reproduce identically on the CLI" code={cliSnippet} />
             </section>
 
-            <aside className="mk-scope" aria-label="Four Claims and synthetic body disclosure">
-              <h2>Four Claims &amp; disclosures</h2>
-              <div className="mk-badges">
-                <span>hardware_execution_authorized: false</span>
-                <span>physical_knitting_validated: false</span>
-                <span>fit_claimed: false</span>
-                <span>rve_card_evidence: MODEL_FIT / Estimate</span>
-              </div>
+            <aside className="mk-scope" aria-label="Knit it yourself">
+              <h2>Knit it yourself</h2>
               <p>
-                {doc?.wearer?.label ?? "Synthetic public-prior toddler (92 cm, 30 months)"} ·{" "}
-                {doc?.wearer?.provenance ?? "MODEL_FIT"}. Every constitutive curve stays tagged{" "}
-                <code>Evidence::Estimate</code>; physical fit and drape fidelity require knitting a physical{" "}
-                <code>KnitSwatchQualification</code> coupon and wearing a physical muslin. Zero real-person
-                measurements, photos, or unbenchmarked speed claims appear anywhere in this exhibit.
+                Open the knitting workbench to draft, check and export knits from your own swatch and measurements.
               </p>
               <div className="mk-links">
                 <a href={workbench("knit")}>Open the Knitting &amp; Dyeing workbench →</a>

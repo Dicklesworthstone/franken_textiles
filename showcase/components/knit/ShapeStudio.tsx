@@ -541,7 +541,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         <legend>Or knit it to measurements</legend>
         <div className="ks-tape">
           <button type="button" onClick={fillFromChild}>Use the 92 cm child&rsquo;s measurements</button>
-          <small>The child on the <a href="/fitting/">fitting page</a>: chart values for a 92 cm toddler, not a measured child.</small>
+          <small>The child on the <a href="/fitting/">fitting page</a>: chart values for a 92 cm toddler.</small>
         </div>
         {tape && tape.handles === handles && <div className="ks-from" data-from="chart-child">
           <table>
@@ -552,9 +552,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
             })}</tbody>
           </table>
           <p>Ease: {CLASSIC_EASE_MM} mm on chest and hip, the middle of the 50&ndash;100 mm the Craft Yarn Council calls a classic
-            fit. The other additions are choices. The head is {fmt(tape.head)} mm round: the neck opening, front and back
-            together, has to stretch over it, which is why toddler pullovers often button at a shoulder. Whether it fits is
-            for a muslin or the child to say, not this page.</p>
+            fit. The other additions are design choices. The head is {fmt(tape.head)} mm round: the neck opening, front and
+            back together, has to stretch over it, which is why toddler pullovers often button at a shoulder.</p>
         </div>}
         {tapeError && <p className="ks-tape-error" role="alert">{tapeError}</p>}
         {preset.measures.map(m => {
@@ -606,7 +605,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
           {result.texture.trapped_float_cells > 0 && ` The engine changed ${fmt(result.texture.trapped_float_cells)} motif cells to trap floats.`}</p>
         {!!result.texture.float_warnings.length && <p role="status">{result.texture.float_warnings.length} float warnings; marked courses need review before export.</p>}
         {result.texture.notes.map((note, i) => <p key={i}>{note}</p>)}
-        <p>The stitch map uses your stated gauge. Swatch the chosen texture to check its dimensions.</p>
+        <p>The stitch map uses your gauge; a swatch of the texture confirms its size.</p>
       </section>}
       <label className="ks-machine-target">Export target
         <select aria-label="Export target" value={machine} onChange={e => selectMachine(e.target.value as StudioMachine)}>
@@ -646,8 +645,8 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
         this gauge. Each course an edge can move in by {f?.max_narrow_per_course ?? 2} stitches (a decrease), or out by
         casting on: {f?.max_widen_per_course ?? 2} where the course ends, since the yarn is already there,
         {f?.max_widen_at_course_start !== undefined ? <> and {f.max_widen_at_course_start} where it starts, as far as the yarn may float to reach the first new stitch</> : null}.
-        A line that turns faster is followed a few courses early or late, keeping inside it, the red marks show where, and past {mm(f?.tolerance_mm ?? 200 / gauge.wales_per_100mm)} from
-        the line the shape is refused rather than bent.</p>}
+        A line that turns faster is followed a few courses early or late, staying inside it (the red marks show where); a shape
+        more than {mm(f?.tolerance_mm ?? 200 / gauge.wales_per_100mm)} from the line is refused, never bent.</p>}
       <p className="ks-engine" data-state={state}>{state === "loading" ? "Loading the engine…" : current?.live ? `Knitted in this tab in ${current.ms !== null ? (current.ms < 1000 ? `${fmt(current.ms)} ms` : `${fmt(current.ms / 1000, 1)} s`) : "…"} by the project’s engine.` : state === "failed" ? "The engine could not check the current shape. No previous result is used for it." : current ? "Made in advance by the same engine. Drag a handle to knit it again in this tab." : "Your outline is waiting to be knitted."}</p>
     </div>
   </div>;

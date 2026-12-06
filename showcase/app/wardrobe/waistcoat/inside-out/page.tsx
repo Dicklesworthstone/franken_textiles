@@ -5,7 +5,7 @@ import { siteName } from "../../../../components/site/links";
 export const metadata: Metadata = {
   title: `Turn a lined garment inside out — ${siteName}`,
   description:
-    "Rotate the shell, plain silk facing, linen lining, and pocket bags of V&A 256-1880 together, separate layers without changing seam indices, and audit missing collar linings honestly.",
+    "Turn the shell, plain silk facing, linen lining and pocket bags of V&A 256-1880 together, then separate the layers to see what sits underneath.",
   alternates: { canonical: "/wardrobe/waistcoat/inside-out/" },
 };
 

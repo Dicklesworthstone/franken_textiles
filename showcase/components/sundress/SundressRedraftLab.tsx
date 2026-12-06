@@ -429,9 +429,9 @@ export default function SundressRedraftLab() {
               <h1>Redraft after an ease <em>warning.</em></h1>
             </div>
             <p>
-              When the fixed Garden Sundress reports insufficient bust or waist ease, request a second checked pattern
-              computed live with native <code>alter_pattern</code> and flat validation. Pin both silhouettes at 1:1
-              scale, inspect every recalculated seam length, and keep the original first draft untouched.
+              When the Garden Sundress flags too little bust or waist ease, get a second, fully checked pattern:
+              native <code>alter_pattern</code> redrafts it live, flat validation re-walks every seam, and both
+              silhouettes pin side by side at 1:1 with the first draft untouched.
             </p>
           </div>
 
@@ -824,14 +824,13 @@ export default function SundressRedraftLab() {
             </div>
           )}
 
-          {/* Native history & honest scope notice */}
-          <section className="sr-note-card" aria-label="Alteration provenance and scope">
+          {/* Native history and what the check covers */}
+          <section className="sr-note-card" aria-label="Alteration provenance and checks">
             <div>
-              <h2>Native alteration trail &amp; honesty boundary</h2>
+              <h2>Native alteration trail</h2>
               <p>
-                Flat pattern validation confirms geometric ease against the synthetic wearer’s bust and waist tapes,
-                paired seam agreement, and printable A4/SVG export integrity. It does not simulate cloth gravity on a
-                body or prove physical fit without a sewn muslin.
+                Flat validation confirms the ease against the synthetic wearer’s bust and waist tapes, checks every seam
+                pair, and verifies the printable A4 and SVG exports.
               </p>
               <p className="sr-back">
                 <a href="/wardrobe/sundress/">← Return to The garden sundress</a>

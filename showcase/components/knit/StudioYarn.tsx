@@ -82,8 +82,8 @@ export function StudioMachineComparison({ report }: { report: StudioInspection }
       {!!row.blockers.length && <ul aria-label={`${row.machine_name} blockers`}>{row.blockers.map((reason, i) => <li key={i}>{reason}</li>)}</ul>}
       {row.advisories.map((note, i) => <p key={i}>{note}</p>)}
     </details>)}
-    <p>Software checks do not authorize hardware execution or establish physical knitting or wearer fit.
-      Production targets require their measured swatch and material evidence in the <a href="/workbench/knit.html">knitting workbench</a>.</p>
+    <p>Ready to knit it for real? Bring your measured swatch and yarn to the <a href="/workbench/knit.html">knitting workbench</a> to
+      prepare production files.</p>
   </section>;
 }
 const fmtMachine = (n: number) => n.toLocaleString("en-GB", { maximumFractionDigits: 1 });
@@ -103,7 +103,7 @@ export function StudioYarnEstimate({ report }: { report: StudioInspection }) {
       <div><dt>Hand knitting time</dt><dd>Unavailable<small>depends on the knitter and finishing work</small></dd></div>
     </dl>
     <p>Length basis: {[...new Set(bom.entries.map(entry => entry.estimate_basis.replaceAll("_", " ")))].join("; ") || "unavailable"}.
-      Weight uses the yarn label you entered. The engine does not infer human hand-knitting time from machine carriage motion.</p>
+      Weight uses the yarn label you entered.</p>
     {!!hand?.blockers.length && <p>{hand.blockers.join(" ")}</p>}
     {!!hand?.advisories.length && <p>{hand.advisories.join(" ")}</p>}
     {!hand && <p>The engine did not supply a hand-knitting inspection for this document.</p>}

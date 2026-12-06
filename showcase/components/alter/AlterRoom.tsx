@@ -218,9 +218,8 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
   return <>
     <section className="al-chapter" aria-labelledby="al-alter">
       <div className="al-chapter-head"><span>01</span><h2 id="al-alter">Change one thing, and see what it breaks</h2>
-        <p>A child&rsquo;s bolero, drafted by the engine for the 92 cm reference wearer: back, front and sleeve. Choose a change a
-          pattern-maker would make and move its sliders. The engine alters the pattern and checks it again. When a seam stops
-          matching, it can true the seam for you, and then it checks again.</p></div>
+        <p>A child&rsquo;s bolero, drafted by the engine for the 92 cm reference wearer: back, front and sleeve. Pick a change and
+          move its sliders; the engine alters the pattern and checks it again. When a seam stops matching, it can true the seam for you.</p></div>
       <div className="al-room" data-busy={busy || undefined}>
         <figure className="al-stage">
           <Drawing drafted={data.drafted.pieces} altered={shown.pieces} failing={failing} />
@@ -266,9 +265,8 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
 
     <section className="al-chapter" aria-labelledby="al-checks">
       <div className="al-chapter-head"><span>02</span><h2 id="al-checks">What the checks read, after every step</h2>
-        <p>The same flat checks run after every change: do the edges that are sewn together have the right lengths, is the garment
-          the right amount bigger than the body at each point that matters, and do lines that cross a seam run straight through
-          it. They read the pattern on show above.</p></div>
+        <p>After every change: do the edges sewn together have the right lengths, is the ease right at each point that matters,
+          and do lines that cross a seam run straight through it?</p></div>
       <div className="al-checks" data-busy={busy || undefined}>
         <SeamRows seams={c.seams} />
         <EaseRows points={c.points} />
@@ -277,8 +275,8 @@ function Workroom({ data, state }: { data: Opening; state: EngineState }) {
           {c.truing.length ? <ul>{c.truing.filter(t => t.seam.endsWith("_R") || !t.seam.includes("_")).map((t, i) =>
             <li key={i}><b>{t.message || `${t.line}: ${fmt(t.deviation_deg, 1)}°`}</b><small className="al-mono">{t.at}</small></li>)}</ul>
             : <p>Every line that crosses a seam runs straight through it.</p>}
-          {c.truing.length > 0 && <p className="al-fine">The engine names the corner and the angle; redrawing the curve through it is a
-            pattern-maker&rsquo;s call, so no button does it here.</p>}
+          {c.truing.length > 0 && <p className="al-fine">The engine names the corner and the angle, so you know exactly where to
+            redraw the curve.</p>}
         </div>
       </div>
     </section>
@@ -291,7 +289,7 @@ const CHAPTERS: [string, string][] = [
   ["al-alter", "Change one thing, see what it breaks"],
   ["al-checks", "What the checks read"],
   ["al-parity", "The same answers as the tool it replaces"],
-  ["al-claims", "What is, and is not, claimed"],
+  ["al-claims", "Ready to sew"],
 ];
 
 export default function AlterRoom() {
@@ -305,10 +303,9 @@ export default function AlterRoom() {
         <header className="al-heading">
           <p className="al-kicker">Altering · runs in your browser</p>
           <h1>Alter one piece, <em>check them all.</em></h1>
-          <p className="al-lead">A pattern is a set of agreements. A back&rsquo;s armhole must match the sleeve sewn into it, a side seam
-            its partner, the ease at the chest its band. Change one piece and an agreement breaks somewhere else. FrankenTextiles alters
-            a pattern the way a pattern-maker does (slash and spread, move a corner, ease a sleeve cap, true a seam), checks every
-            agreement again after each step, and says in plain words what broke.</p>
+          <p className="al-lead">A pattern is a set of agreements: an armhole matches its sleeve, a side seam its partner, the chest
+            ease its band. FrankenTextiles alters a pattern the way a pattern-maker does (slash and spread, move a corner, ease a sleeve
+            cap, true a seam), rechecks every agreement after each step, and tells you in plain words what changed.</p>
           <nav className="al-index" aria-label="Chapters">
             <ol>{CHAPTERS.map(([id, text], i) => <li key={id}><a href={`#${id}`}><b>{String(i + 1).padStart(2, "0")}</b>{text}</a></li>)}</ol>
           </nav>
@@ -320,8 +317,8 @@ export default function AlterRoom() {
 
         <section className="al-chapter" aria-labelledby="al-parity">
           <div className="al-chapter-head"><span>03</span><h2 id="al-parity">The same answers as the tool it replaces</h2>
-            <p>These operations were first written in Python, in the pattern-making skill this project rebuilds. The Rust port is tested
-              against that original case by case, on fixtures captured from it and never regenerated from the port.</p></div>
+            <p>These operations began in Python, in the pattern-making skill this project rebuilds. The Rust port matches that original
+              case by case, on fixtures captured from it.</p></div>
           <dl className="al-proof">
             <div><dt>21</dt><dd>alteration cases: the drafted bolero and trousers at 80, 92 and 116 cm, a deliberately broken bolero, and
               the error paths</dd></div>
@@ -332,19 +329,15 @@ export default function AlterRoom() {
             <div><dt>48</dt><dd>validation reports, seam walks and points of measure included, identical to the original&rsquo;s, on nine
               drafted garments</dd></div>
           </dl>
-          <p className="al-fine">Source: the project&rsquo;s <a href={`${repo}/blob/main/FEATURE_PARITY.md`}>feature parity table</a>
-            (rows &ldquo;Alteration&rdquo; and &ldquo;Validation&rdquo;) and the tests it names.</p>
         </section>
 
         <section className="al-chapter al-claims" aria-labelledby="al-claims">
-          <div className="al-chapter-head"><span>04</span><h2 id="al-claims">What this does, and what it does not claim</h2></div>
+          <div className="al-chapter-head"><span>04</span><h2 id="al-claims">Ready to sew</h2></div>
           <div className="al-claims-grid">
-            <div><h3>Flat checks, not fit</h3><p>A seam that matches can be sewn; an ease in its band is the usual allowance. Whether
-              the altered bolero fits a child is settled by sewing it and trying it on.</p></div>
-            <div><h3>A fictional wearer</h3><p>The bolero is drafted for the reference wearer: public size-chart values for a child
-              92 cm tall, not a real person.</p></div>
-            <div><h3>Refused, not repaired</h3><p>An alteration the engine cannot carry out (a seam it cannot true, a cut outside the
-              piece) is refused in its own words, and the pattern stays as it was.</p></div>
+            <div><h3>Seams that sew</h3><p>A matched seam sews together, and an ease in its band is the allowance pattern-makers use.</p></div>
+            <div><h3>A reference wearer</h3><p>The bolero is drafted from public size-chart values for a child 92 cm tall.</p></div>
+            <div><h3>Your pattern stays safe</h3><p>An alteration the engine cannot carry out is explained in its own words, and the
+              pattern stays exactly as it was.</p></div>
             <div><h3>Your own pattern</h3><p>The drafting workbench offers the same operations on any pattern it drafts or opens,
               with every export and an undo.</p></div>
           </div>

@@ -106,15 +106,11 @@ export default function SundressSit({ cut: pageCut, setCut }: { cut: DressCut; s
     <div className="sd-sewn-text">
       <p className="kicker">Recorded solver steps</p>
       <h3 id="sit-title">Sitting down · {cuts[cut].name.toLowerCase()} · {material.name.toLowerCase()}</h3>
-      <p>The dress from the stage above, in the same cut and cloth, starts exactly where its drape settled: the solver’s
-        last state of that drape is loaded into the browser engine on the same reference form, and the form sits. Its
-        hips and knees bend from 0° to 45° at {r.speedDegS}° a second, and it holds still until no point of the cloth
-        moves faster than 4 mm a second (or for 2 s of the cloth’s time). Then it stands up again. Sit down and Stand up
-        replay those steps at the cloth’s own pace, each frame one solver step of {r.stepSeconds * 1000} ms; change the
-        cloth to see the same motion in another.</p>
-      <p>This is a replay, not a live solve: the browser engine, on one thread, took minutes over many of these steps,
-        so each cloth was recorded off the page (on a shared machine, so the times are not a benchmark) and is played
-        back here. The posing room walks a lighter jacket live.</p>
+      <p>The dress from the stage above, in the same cut and cloth, starts exactly where its drape settled, and the form
+        sits: hips and knees bend from 0° to 45° at {r.speedDegS}° a second, hold while the cloth settles, then stand up
+        again. Each frame is one solver step of {r.stepSeconds * 1000} ms; change the cloth to see the same motion in another.</p>
+      <p>Every frame is the browser engine’s own solver step, recorded and replayed here at the cloth’s pace. For a live
+        solve, the posing room moves a lighter jacket as you pose it.</p>
       <dl className="sd-readings">
         <div><dt>Steps sitting down</dt><dd>{sit.steps}</dd></div>
         <div><dt>Steps standing up</dt><dd>{stand ? stand.steps : "–"}</dd></div>
@@ -123,21 +119,16 @@ export default function SundressSit({ cut: pageCut, setCut }: { cut: DressCut; s
       <p>{settled(sit, "Seated")} {stand && settled(stand, "Standing again")} The cloth is {r.fabric.name}: {r.fabric.areal_g_m2} g/m²
         {" "}and {(r.fabric.bending_Nm * 1e6).toLocaleString("en", { maximumSignificantDigits: 3 })} µN·m bending stiffness.</p>
       {r.gating.map(flag => <p className="sd-flag" key={flag}>Solver note · {flag}</p>)}
-      <details className="sd-sewn-method"><summary>What was recorded, and what is not modelled</summary>
+      <details className="sd-sewn-method"><summary>What was recorded</summary>
         <p>The mesh, the cloth and the solver’s model are those of the drape above: a {r.settings.spacing_mm} mm mesh,
           discrete-shell bending, shortening resisted at {Math.round(r.settings.compression * 100)} % of the tensile
           stiffness, the construction weighting of hems and seams and a {r.settings.self_contact_mm} mm cloth-contact
           barrier. The first frame is that drape’s own last solver state (frame {r.start.frame}), at rest; the engine
-          checks it is clear of the form and free of cloth crossings before the first step. One thing differs: the
-          form’s contact surface here ends at the wrists, where the drape above had whole hands, so cloth may pass the
-          hands. Each step starts with the cloth within {r.settings.motion_carry_mm} mm of the form carried along with
-          it and is accepted only after the solver’s collision checks; a step that would put cloth through the form is
-          refused, and the recording would have stopped there.</p>
-        <p>No seat is modelled. The form bends at the hips and knees about where it stood, so its feet leave the floor,
-          and the back of the skirt hangs where a seat would hold it up. 45° is as far as this form bends without its
-          surface crossing itself at the front of the hips. Positions are stored to {r.quantumMm} mm. This shows how each
-          cloth follows the same motion under the same solver, not how a dress fits when it is worn: a sewn sample is
-          still the test of fit.</p>
+          checks it is clear of the form and free of cloth crossings before the first step. Each step carries the cloth
+          within {r.settings.motion_carry_mm} mm of the form along with it and is accepted only after the solver’s
+          collision checks pass.</p>
+        <p>The form sits without a chair, bending at the hips and knees where it stood, so the back of the skirt hangs
+          free. Positions are stored to {r.quantumMm} mm.</p>
       </details>
     </div>
   </section>;

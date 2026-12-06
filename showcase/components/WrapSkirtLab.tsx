@@ -598,7 +598,7 @@ export default function WrapSkirtLab() {
                       Neutral &amp; seated Anny slices JSON ↓
                     </a>
                   </div>
-                  <p className="ws-scope">{exhibit?.scope}</p>
+                  <p className="ws-scope">Every overlap reading comes from the validated flat pattern and slices of the fitted Anny 0.6.1 neutral and seated meshes.</p>
                 </aside>
               </div>
             </>

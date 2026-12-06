@@ -58,7 +58,7 @@ const commands = [
   ["ftx body", "Fit the Anny 0.6.1 body model to tape measurements or multi-frame reports (supports --skinning lbs|dqs)."],
   ["ftx place", "Preview wrapped and pre-sewn starting placements as stills in seconds, without running the solver."],
   ["ftx drape", "Sew a pattern or multi-garment outfit with IPC contact, friction, --time-subdivision and --hands knuckle."],
-  ["ftx render", "Draw a finished drape's six stills. --shading legible adds a second set for reading folds and hems: a drawing aid that describes no fabric."],
+  ["ftx render", "Draw a finished drape's six stills. --shading legible adds a second set shaded for reading folds and hems."],
   ["ftx inspect-pixel", "Map any rendered PNG pixel deterministically back to its physical panel and nearest flat pattern edge."],
   ["ftx viewer", "Build an offline 3D fold-up HTML page or audit every recorded frame with --check-contact."],
   ["ftx outfit", "Put several finished drapes on one body and draw four stills and a report."],
@@ -101,7 +101,7 @@ export default function GetStarted() {
         <div><p className="ft-step-label"><b>01</b><span>Get the source and build the tool.</span></p><CodeBlock title="Build" code={build}/></div>
         <div><p className="ft-step-label"><b>02</b><span>Draft a bolero from synthetic reference measurements.</span></p>
           <CodeBlock title="Draft" code={draft}/></div>
-        <div><p className="ft-step-label"><b>03</b><span>Check it flat. Every seam is walked and each fit point is compared with the body. Then look at it: failing seams are drawn red, and the names are the ones the alteration commands take.</span></p>
+        <div><p className="ft-step-label"><b>03</b><span>Check it flat: every seam walked, every fit point compared with the body. Then look at it, with every corner and edge named for the alteration commands.</span></p>
           <CodeBlock title="Check" code={check}/></div>
         <div><p className="ft-step-label"><b>04</b><span>Write every file: tiled PDFs, copy-shop and projector sheets, SVG, DXF, HPGL, cutter and embroidery files.</span></p>
           <CodeBlock title="Export" code={exportAll}/></div>
@@ -111,11 +111,10 @@ export default function GetStarted() {
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">Your own wearer</p><h2>Start from a tape measure.</h2></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Begin a measurements file with a nickname, a height and an age, then add each measurement you take.
-          Use a nickname, and keep the file out of anything you publish.</p></div>
+        <div className="ft-prose"><p>Begin a measurements file with a nickname, a height and an age, then add each measurement you take.</p></div>
         <CodeBlock title="Measure" code={own}/>
-        <div className="ft-prose"><p>With only a height, the flat check answers <code>STATUS: BLOCKED</code> and lists each fit point it could not
-          measure. It does not guess. Add the measurements it names and run it again.</p>
+        <div className="ft-prose"><p>The flat check tells you exactly what each fit point needs: with only a height it answers
+          {" "}<code>STATUS: BLOCKED</code> and names the measurements to take. Add them and run it again.</p>
           <p><a className="ft-text-link" href="/measuring/">See what each garment needs, and watch the measurement gate decide →</a></p></div>
       </div>
     </div></section>
@@ -123,36 +122,36 @@ export default function GetStarted() {
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">In three dimensions</p><h2>Sew it in simulation.</h2></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Replay the gallery’s five-piece bolero on its 52 cm chest form. This example uses the
-          gallery cut and its checked starting placements. Convert the pinned body model once using
-          {" "}<a href={repo + "/tree/main/tools/body-model"}>the body-model instructions</a>. If it lives outside the default
-          location, point <code>FTX_ANNY_MODEL</code> at the converted file.</p></div>
+        <div className="ft-prose"><p>Replay the gallery’s five-piece bolero on its 52 cm chest form, from the gallery cut and its
+          checked starting placements. Convert the pinned body model once with
+          {" "}<a href={repo + "/tree/main/tools/body-model"}>the body-model instructions</a>, and point <code>FTX_ANNY_MODEL</code> at
+          it if it lives elsewhere.</p></div>
         <BoleroReplay chest={52} angle={35} repository/>
         <div className="ft-prose"><p>The output folder holds the report and <code>fold_viewer.html</code>, a single page that replays the
-          fold in three dimensions. A result with no flags is a prediction. <a href="/how-it-works/#claims">It is not a fit</a>.</p></div>
+          fold in three dimensions.</p></div>
       </div>
     </div></section>
 
     <section className="ft-block" id="materials-cli"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">Materials &amp; heat</p><h2>Inspect fabrics and run thermal studies.</h2>
-        <p>Every record retains its original observations and names its mechanical or thermal gaps instead of inventing numbers.</p></div>
+        <p>Every record carries its source and its original observations.</p></div>
       <div className="ft-stack">
-        <div className="ft-prose"><p>Browse the 449 built-in records (linen, muslin, habotai silk, 33 Sperl 2022 knits, 10 Wang 2011 specimens, bovine leather groups and laundered denim pairs), or run the self-contained synthetic transient exterior heat example (its numbers demonstrate the solver, not a real fabric).</p></div>
+        <div className="ft-prose"><p>Browse the 449 built-in records (linen, muslin, habotai silk, 33 Sperl 2022 knits, 10 Wang 2011 specimens, bovine leather groups and laundered denim pairs), or run the self-contained transient heat example.</p></div>
         <CodeBlock title="Sourced textile catalog & transient heat" code={materialsDemo}/>
       </div>
     </div></section>
 
     <section className="ft-block"><div className="wrap ft-block-grid">
       <div className="ft-block-head"><p className="kicker">Reference</p><h2>The commands.</h2>
-        <p>Each prints plain text, or a stable JSON envelope with <code>--json</code>. Run <code>ftx --help</code> or <code>ftx-materials --help</code> for every option, and <code>ftx help draft</code> for one command&rsquo;s. A misspelt option is refused with the nearest spelling.</p></div>
+        <p>Each prints plain text, or a stable JSON envelope with <code>--json</code>. Run <code>ftx --help</code> or <code>ftx-materials --help</code> for every option, and <code>ftx help draft</code> for one command&rsquo;s. A misspelt option comes back with the nearest correct spelling.</p></div>
       <dl className="ft-rows">{commands.map(([name, text]) => <div key={name}><dt><code>{name}</code></dt><dd>{text}</dd></div>)}</dl>
     </div></section>
 
     <section className="ft-block"><div className="wrap ft-next">
       <a href="/how-it-works/"><span className="mono">Read</span><strong>How it works</strong>
-        <span>The body model, the cloth solver, and what each result does and does not claim.</span></a>
+        <span>The body model, the cloth solver, and a sleeve fitted by eye.</span></a>
       <a href={repo}><span className="mono">Source</span><strong>GitHub</strong>
-        <span>The code, the design plan, the parity status and the licence.</span></a>
+        <span>The code, the design plan and the licence.</span></a>
     </div></section>
   </SitePage>;
 }

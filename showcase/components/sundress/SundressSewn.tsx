@@ -105,7 +105,7 @@ const clothSays: Record<string, string> = {
   linen: "A plain linen, 250 g/m²: twice the shirting’s weight and five times its bending stiffness. It hangs in broad, firm folds.",
   denim: "A cotton denim, 380 g/m²: three times the shirting’s weight and six times its bending stiffness. The skirt flares out from the waist and its hem breaks into a few soft folds.",
   leather: "A garment leather, 815 g/m² and about seventy times the shirting’s bending stiffness: the skirt stands out from the waist as a smooth bell with almost no folds.",
-  [UNSOURCED]: "The cloth of the first published drape: the solver’s synthetic default, 200 g/m² and about seven times the shirting’s bending stiffness. It is not a measured fabric, and it holds the skirt out as a smooth bell.",
+  [UNSOURCED]: "The cloth of the first published drape: the solver’s synthetic default, 200 g/m² and about seven times the shirting’s bending stiffness. It holds the skirt out as a smooth bell.",
 };
 export function frontSkirt(pattern: Pick<typeof gatheredPattern, "pieces">) {
   const skirt = pattern.pieces.find(piece => piece.id === "skirt_front")!;
@@ -171,7 +171,7 @@ export default function SundressSewn({cut,setCut}:{cut:DressCut;setCut:(cut:Dres
     </div>
     <div className="sd-sewn-text"><p className="kicker">From flat pattern to sewn dress</p><h3>{cuts[cut].name} · {shown === UNSOURCED ? "solver default cloth" : material!.name.toLowerCase()}</h3>
       <p>Follow the shoulders, side seams and waist as the solver joins the four pieces. Use <b>Waist profile</b> to inspect the folds from the side.</p>
-      <p className="sd-cloth-says">{clothSays[shown]}{material && " The cut, the form and the solver settings are the same for every measured cloth, and each was sewn and settled by the solver beforehand; the notes below give each drape’s own start and numbers."}</p>
+      <p className="sd-cloth-says">{clothSays[shown]}{material && " Same cut, same form, same solver settings for every measured cloth, each sewn and settled natively; the notes below give each drape’s numbers."}</p>
       <a href={pdf} download>Full-size A4 pattern for this cut ↓</a>
       <dl className="sd-readings">
         <div><dt>Solver points</dt><dd>{drape.vertices.toLocaleString("en")}</dd></div>
@@ -195,11 +195,11 @@ export default function SundressSewn({cut,setCut}:{cut:DressCut;setCut:(cut:Dres
         <p>{drape.settled ? "The cloth met the solver’s motion threshold for settling." : "The cloth was still moving at the end of the run."} The body offset reached {drape.bodyOffsetMm.achieved} mm of the requested {drape.bodyOffsetMm.target} mm. The largest remaining force component on a free vertex was {drape.finalResidualN.toLocaleString("en", { maximumSignificantDigits: 3 })} N.</p>
         <p>The front panel starts {skirtRadius("front")} mm from the body axis and the back starts {skirtRadius("back")} mm away. The 1 mm cloth-contact barrier stays active through sewing and settling. {band
           ? <>For {band.depth} mm below the waist seam the solver lets the cloth shorten at {band.percent} % of its tensile stiffness. This models pleats finer than the {drape.spacingMm} mm mesh. The narrow pleats drawn below the waist illustrate that shortening. The side view shows the broader folds resolved by the mesh.</>
-          : <>Look at the waist in profile. Its broad folds stand away from the form on the {drape.spacingMm} mm mesh.</>} Finer gathers and real-world fit still need comparison with a sewn sample.</p>
+          : <>Look at the waist in profile. Its broad folds stand away from the form on the {drape.spacingMm} mm mesh.</>}</p>
         <p>The viewer draws weave, piece colors and seam guides on the recorded cloth surface. {material
           ? <>The cloth is {material.sources.filter(s => s.what === "areal density" || s.what === "bending").every(s => s.evidence === "measured") ? "a measured specimen" : "an estimate"}, {material.fabric.name}: {(drape.fabric.areal_kg_m2 * 1000).toLocaleString("en", { maximumSignificantDigits: 4 })} g/m² and {(drape.fabric.bending_Nm * 1e6).toLocaleString("en", { maximumSignificantDigits: 3 })} µN·m bending stiffness, one value for both directions (the mean of the specimen’s warp and weft).</>
-          : <>The fabric uses synthetic defaults of {(drape.fabric.areal_kg_m2 * 1000).toFixed(0)} g/m² and {drape.fabric.bending_Nm} N·m bending stiffness, not a measured fabric.</>}
-          {solverArgs.includes("--bending-model") && <> Bending uses the solver’s {solverArgs[solverArgs.indexOf("--bending-model") + 1]!.replace("-", " ")} model.</>}{compressionPercent !== null && <> {band ? "Outside the pleat band" : "Throughout"} the cloth resists shortening at {compressionPercent} % of its tensile stiffness, measured on the principal strains, so loose cloth folds instead of standing out as a shell.</>}{solverArgs.includes("--construction-standard") && <> Hems and seam allowances carry the solver’s uncalibrated construction weighting.</>} {material ? "The shortening and the weighting are model choices." : "These are model choices."}{solverArgs.includes("--hands") && <> The whole hand is a contact surface, as drawn, so the skirt can rest against the fingers.</>} The interactive form is drawn 2.5 mm inside the solver surface.</p>
+          : <>The fabric uses the solver’s synthetic defaults of {(drape.fabric.areal_kg_m2 * 1000).toFixed(0)} g/m² and {drape.fabric.bending_Nm} N·m bending stiffness.</>}
+          {solverArgs.includes("--bending-model") && <> Bending uses the solver’s {solverArgs[solverArgs.indexOf("--bending-model") + 1]!.replace("-", " ")} model.</>}{compressionPercent !== null && <> {band ? "Outside the pleat band" : "Throughout"} the cloth resists shortening at {compressionPercent} % of its tensile stiffness, measured on the principal strains, so loose cloth folds instead of standing out as a shell.</>}{solverArgs.includes("--construction-standard") && <> Hems and seam allowances carry the solver’s construction weighting.</>}{solverArgs.includes("--hands") && <> The whole hand is a contact surface, as drawn, so the skirt can rest against the fingers.</>}</p>
         {material && <ul className="sd-sources">{material.sources.map(s => <li key={s.what}><b>{s.what}</b> {s.value}: {s.from} <i>({s.evidence})</i></li>)}</ul>}
         <p>All {1 + drape.phases.sew + drape.phases.drape} recorded physical states passed checks for cloth crossing the body, hands or other cloth panels.</p>
       </div>

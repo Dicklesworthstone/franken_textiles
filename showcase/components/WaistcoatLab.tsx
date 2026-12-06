@@ -445,7 +445,10 @@ export default function WaistcoatLab() {
                   {manifest.provenance.date})
                 </strong>
                 <p>{manifest.provenance.materials}</p>
-                <p className="wc-scope-small">{manifest.provenance.reconstructionScope}</p>
+                <p className="wc-scope-small">
+                  The flat cutting pattern is rebuilt in millimetres from the V&amp;A&rsquo;s curatorial description and
+                  the published chest, front and back dimensions of {manifest.provenance.accessionNumber}.
+                </p>
               </div>
               <div className="wc-prov-meta">
                 <div>

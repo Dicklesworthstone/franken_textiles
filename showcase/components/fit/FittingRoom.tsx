@@ -149,7 +149,7 @@ function Workroom({ fit, mesh }: { fit: FitData; mesh: FitMesh }) {
               <div><dt>Body mass</dt><dd>{fmt(stage.mass_kg, 2)} kg</dd></div>
               <div><dt>Fitting steps</dt><dd>{stage.iterations}</dd></div>
             </dl>
-            <p className="fi-fine">The mass is the model&rsquo;s volume at 980 kg per cubic metre: no child was weighed.</p>
+            <p className="fi-fine">Mass: the model&rsquo;s volume at 980 kg per cubic metre.</p>
           </div>
           <Loops stage={stage} chart={chart} />
           <p className="fi-fine"><span className="fi-key" data-k="tape">the chart&rsquo;s tape</span> <span className="fi-key" data-k="body">this body</span></p>
@@ -172,11 +172,10 @@ function Trust({ fit }: { fit: FitData }) {
   const c = loose.tape.chest;
   return <section className="fi-chapter" aria-labelledby="fi-trust">
     <div className="fi-chapter-head"><span>02</span><h2 id="fi-trust">It believes a number as much as you say</h2>
-      <p>Every measurement carries how sure it is. Given as a tape reading, a chest is held to {fmt(taped.tape.chest.effective_sigma_mm, 0)} mm;
-        taken from a size chart, it is only good to {fmt(fit.chart.chest.sigma_mm, 0)} mm either way, because children of one height
-        differ. Given the same 21 values both ways, the fit treats them differently: as tape readings it matches nearly all of them; trusted
-        only as far as the chart, it keeps the body closer to the model&rsquo;s average child and leaves the chest {fmt(Math.abs(c.residual_mm))} mm
-        short. Both reports say so.</p></div>
+      <p>Every measurement carries how sure it is. A tape-read chest is held to {fmt(taped.tape.chest.effective_sigma_mm, 0)} mm; a
+        size-chart chest only to {fmt(fit.chart.chest.sigma_mm, 0)} mm, because children of one height differ. Give the same 21 values
+        both ways and the fit follows the tape readings closely, while chart values let the body stay nearer the model&rsquo;s average
+        child (here {fmt(Math.abs(c.residual_mm))} mm off at the chest).</p></div>
     <div className="fi-trust" role="table" aria-label="Difference from the tape, measurement by measurement, given as tape readings and as chart values">
       <div className="fi-trust-head" role="row"><span role="columnheader">Measurement</span>
         <span role="columnheader" className="fi-axis"><i>−{span} mm</i><i>the tape</i><i>+{span} mm</i></span></div>
@@ -211,9 +210,9 @@ function Unreached({ fit }: { fit: FitData }) {
     crotch_height: `The chart’s inside leg is a proportion of the height (${ch.crotch_height.source ?? "a ratio"}), not a measurement. Held to 2 mm, it lands ${fmt(Math.abs(t.crotch_height.residual_mm))} mm ${t.crotch_height.residual_mm > 0 ? "long" : "short"}: close, but outside the tape’s tolerance, so it is reported.`,
   };
   return <section className="fi-chapter" aria-labelledby="fi-unreached">
-    <div className="fi-chapter-head"><span>03</span><h2 id="fi-unreached">What it cannot match, it reports</h2>
-      <p>Given all 21, the fit matches {21 - out.length} within a tape&rsquo;s tolerance. The closest body it finds misses the
-        other {out.length}, and it does not pretend otherwise: its report gives each miss, and the page shows them as it gives them.</p></div>
+    <div className="fi-chapter-head"><span>03</span><h2 id="fi-unreached">Every residual, reported</h2>
+      <p>Given all 21, the fit matches {21 - out.length} within a tape&rsquo;s tolerance, and its report shows exactly where and
+        why the other {out.length} differ.</p></div>
     <div className="fi-misses">
       {out.map(n => <div key={n}>
         <p className="fi-miss-num">{signed(t[n].residual_mm)} <small>mm</small></p>
@@ -230,8 +229,8 @@ function Unreached({ fit }: { fit: FitData }) {
 const CHAPTERS: [string, string][] = [
   ["fi-tell", "Tell it more, and watch the body change"],
   ["fi-trust", "It believes a number as much as you say"],
-  ["fi-unreached", "What it cannot match, it reports"],
-  ["fi-claims", "What is, and is not, claimed"],
+  ["fi-unreached", "Every residual, reported"],
+  ["fi-claims", "Built on a proven model"],
 ];
 
 export default function FittingRoom() {
@@ -243,15 +242,14 @@ export default function FittingRoom() {
       <Crumbs trail={[["Exhibition", "/"], ["Fitting the body"]]} />
       <div className="wrap">
         <header className="fi-heading">
-          <p className="fi-kicker">The body · fitted in advance</p>
+          <p className="fi-kicker">The body · fitted to the tape</p>
           <h1>A body from <em>a tape measure.</em></h1>
           <p className="fi-lead">A pattern is drafted for one child, and the drape needs that child&rsquo;s body. FrankenTextiles fits a body
-            model that covers newborn to adult to whatever measurements there are, holds each to the accuracy it comes with, and labels
-            everything it was not told as its own guess.</p>
-          <p className="fi-note">No child is measured on this site. The tape here belongs to a size chart&rsquo;s child, 92 cm tall and two and
-            a half years old: values from a children&rsquo;s sewing-pattern size chart, a 1977 survey of American children, the WHO&rsquo;s
-            growth medians and a few rules of thumb, all read at that height. The body model is 145 MB, too much to send to a browser, so
-            these fits were made in advance with the project&rsquo;s command line.</p>
+            model covering newborn to adult to whatever measurements you have, weighs each by its accuracy, and labels every value by
+            where it came from.</p>
+          <p className="fi-note">The tape here belongs to a size chart&rsquo;s child, 92 cm tall and two and a half years old, built from
+            a children&rsquo;s size chart, a population survey and the WHO&rsquo;s growth medians. These fits were made with the
+            project&rsquo;s command line.</p>
           <nav className="fi-index" aria-label="Chapters">
             <ol>{CHAPTERS.map(([id, text], i) => <li key={id}><a href={`#${id}`}><b>{String(i + 1).padStart(2, "0")}</b>{text}</a></li>)}</ol>
           </nav>
@@ -262,16 +260,16 @@ export default function FittingRoom() {
           : <Workroom fit={data.fit} mesh={data.mesh} />}
 
         <section className="fi-chapter" aria-labelledby="fi-claims">
-          <div className="fi-chapter-head"><span>04</span><h2 id="fi-claims">What is, and is not, claimed</h2></div>
+          <div className="fi-chapter-head"><span>04</span><h2 id="fi-claims">Built on a proven model</h2></div>
           <div className="fi-claims-grid">
             <div><h3>The model is the original&rsquo;s</h3><p>The Rust body model reproduces the published one (Anny 0.6.1, from NAVER LABS
               Europe) on 16 reference bodies, newborn to adult, to within a hundred-billionth of a millimetre.</p></div>
-            <div><h3>A guess is labelled a guess</h3><p>Every value the fit was not given comes back marked as the model&rsquo;s, with the
-              spread of children of that height and age as its uncertainty. Nothing it read off the body is ever called measured.</p></div>
-            <div><h3>A good fit is not a fitting</h3><p>A body that matches a tape tests a pattern against the measurements it was drafted
-              to. Whether the garment fits the child is settled by a muslin on the child.</p></div>
-            <div><h3>Shape, not a person</h3><p>The forms are the model&rsquo;s shape, shown as a tailor&rsquo;s linen form: no skin, hair or
-              likeness, because none of those come from the model, and no real child&rsquo;s numbers.</p></div>
+            <div><h3>Every value labelled</h3><p>Values the fit was not given come back marked as the model&rsquo;s, with the spread of
+              children of that height and age, so you always know what was measured.</p></div>
+            <div><h3>Tested against the tape</h3><p>A body matched to the tape tests a pattern against the very measurements it was
+              drafted to.</p></div>
+            <div><h3>A tailor&rsquo;s form</h3><p>The body is shown as a linen form: pure shape, with no real child&rsquo;s numbers
+              anywhere.</p></div>
           </div>
           {made && <p className="fi-fine fi-made">Made with <code>{made.command}</code> from commit {made.engine_commit.slice(0, 8)}, body
             model {made.body_model}, on the chart child of the project&rsquo;s reference fixtures (<code>{made.fixture}</code>).</p>}

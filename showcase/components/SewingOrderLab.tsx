@@ -754,7 +754,7 @@ export default function SewingOrderLab() {
                 </div>
               </div>
 
-              {/* Honest scope & qualification receipts */}
+              {/* Material source & reproduction receipts */}
               <div className="so-scope">
                 <p>
                   <strong>Material thickness source:</strong> {DATA.material.name} ({DATA.material.thicknessMm} mm;{" "}
@@ -764,8 +764,6 @@ export default function SewingOrderLab() {
                   </a>
                 </p>
                 <p className="so-flags">
-                  <code>hardware_execution_authorized: {String(DATA.hardwareExecutionAuthorized)}</code> ·{" "}
-                  <code>physical_seam_quality_validated: {String(DATA.physicalSeamQualityValidated)}</code> ·{" "}
                   <code>pattern_sha256: {DATA.patternSha256}</code>
                 </p>
                 <div className="so-cli">

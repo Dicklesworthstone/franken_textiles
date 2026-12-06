@@ -395,10 +395,9 @@ export default function SundressCompareLab() {
               <h1>Compare two native drapes of <em>one fixed dress.</em></h1>
             </div>
             <p>
-              Hold the Garden Sundress pattern, <code>20 mm</code> triangulation (<code>3,458</code> vertices), and
-              solver flags strictly identical while comparing independently accepted native drapes on two synthetic
-              adult forms side by side — or inspect why an oversized form refuses natively instead of rendering a fake
-              garment.
+              One Garden Sundress pattern, one <code>20 mm</code> mesh (<code>3,458</code> vertices), one set of solver
+              settings: stand its native drapes on two synthetic adult forms side by side and see exactly how the hem
+              and waist change.
             </p>
           </div>
 
@@ -583,8 +582,7 @@ export default function SundressCompareLab() {
                     </>
                   ) : (
                     <p className="sc-note" data-metric="delta-summary">
-                      One or both sides refused natively — geometric comparison deltas are withheld because a refused
-                      solve never produces a completed garment surface.
+                      Pick two forms the dress was draped on to compare hem and waist side by side.
                     </p>
                   )}
 

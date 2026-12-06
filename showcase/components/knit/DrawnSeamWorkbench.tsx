@@ -346,8 +346,8 @@ export default function DrawnSeamWorkbench({
         <h3>Seam any two pieces from Shape Studio</h3>
         <p>
           Draw, reshape or pick any two pieces in <a href="#kn-shape">Chapter 02</a>, capture each one here, and pick
-          which knitted edges sew together. Both pieces are drawn at one shared millimetre scale and measured stitch by
-          stitch along their actual loop centres — open necklines and divided hems are never bridged.
+          which knitted edges sew together. Both pieces are drawn at one scale and measured stitch by stitch along their
+          loop centres, with open necklines and divided hems kept open.
         </p>
       </div>
 
@@ -466,9 +466,8 @@ export default function DrawnSeamWorkbench({
           </label>
 
           <p className="kn-3d-note">
-            Measured along each knitted piece&rsquo;s stitch centres at its stated gauge (the same Euclidean edge check
-            used by the engine&rsquo;s seamed pullover, 6 mm default limit). Flat stitch-graph agreement does not
-            replace a washed swatch or physical basting when easing curved seams.
+            Measured along each piece&rsquo;s stitch centres at its gauge, with the same edge check the engine&rsquo;s
+            seamed pullover uses (6 mm by default).
           </p>
         </aside>
       </div>

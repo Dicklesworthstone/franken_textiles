@@ -283,7 +283,7 @@ export default function Exhibition({section}: {section?: string}) {
             <div>
               <span className="mono">One dress, two figures</span>
               <h3>Compare two drapes of one dress</h3>
-              <p>Stand the same sundress on two figures side by side, at the same scale, and compare where the hem falls and how the waist sits. A figure it does not fit is shown as refused, not faked.</p>
+              <p>Stand the same sundress on two figures side by side, at the same scale, and compare where the hem falls and how the waist sits.</p>
             </div>
             <span className="thermal-callout-cta">Compare the two <Arrow diagonal/></span>
           </a>
@@ -322,7 +322,7 @@ export default function Exhibition({section}: {section?: string}) {
             <div>
               <span className="mono">Stick, then slip</span>
               <h3>Friction sled</h3>
-              <p>Pull a weighted swatch across a surface and watch it hold, then slide. The surfaces are synthetic examples; a fabric with no measured friction value cannot be chosen.</p>
+              <p>Pull a weighted swatch across a surface and watch it hold, then slide, right at the friction threshold.</p>
             </div>
             <span className="thermal-callout-cta">Pull the sled <Arrow diagonal/></span>
           </a>
@@ -331,7 +331,7 @@ export default function Exhibition({section}: {section?: string}) {
             <div>
               <span className="mono">Continuous yarn dyeing</span>
               <h3>Why flatbed photo-knitting tears</h3>
-              <p>Compare circular vs flatbed boustrophedon drift and piezo DOD vs dip-bath wicking across the 5-regime Pareto frontier.</p>
+              <p>See why a picture knitted from pre-dyed yarn shears on a flatbed, and which of five dyeing regimes keeps it sharp.</p>
             </div>
             <span className="thermal-callout-cta">Compare regimes <Arrow diagonal/></span>
           </a>
@@ -340,7 +340,7 @@ export default function Exhibition({section}: {section?: string}) {
             <div>
               <span className="mono">Stockinette loops · Rung 2 shell · Pullover draft</span>
               <h3>Multiscale yarn-to-garment bridge</h3>
-              <p>Follow an illustrated 4-stitch stockinette loop through a homogenized jamming hull to a raglan pullover drafted for a synthetic toddler.</p>
+              <p>Follow knitting across three scales: a stockinette loop, the stretch limits of the fabric it makes, and a raglan pullover drafted for a toddler.</p>
             </div>
             <span className="thermal-callout-cta">Inspect the scales <Arrow diagonal/></span>
           </a>

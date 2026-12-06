@@ -92,7 +92,7 @@ export function StudioTextureControls({ value, onChange }: {
     </>}
     {value.kind === "horizontal_stripes" && <p>Alternate two rows of each colour. Both yarns use the gauge above.
       On a divided hem, stripes begin after the two lower sections join; those sections keep their original yarn.
-      If the machine check refuses a yarn return between stripes, shorten the textured range.</p>}
+      If the machine check flags a yarn return between stripes, shorten the textured range.</p>}
     {value.kind === "stranded_fair_isle" && <>
       <p>Paint this repeating 8 × 8 motif. Row 1 is at the bottom. Both colours use the gauge and yarn label above.
         The contrast colour ends before split shoulders.</p>
@@ -111,7 +111,7 @@ export function StudioTextureControls({ value, onChange }: {
       <button type="button" className="ks-motif-reset" onClick={() => onChange(current => ({ ...current, motif_rows: [...DEFAULT_STUDIO_TEXTURE.motif_rows] }))}>Reset motif</button>
       <label className="ks-washed"><input type="checkbox" aria-label="Trap long motif floats" checked={value.trap_long_floats}
         onChange={e => { const trap_long_floats = e.target.checked; onChange(current => ({ ...current, trap_long_floats })); }} /> Let the engine add contrast dots to trap long floats.</label>
-      <p>Untrapped floats are shown on the shape. The machine check can refuse the export; trapping changes the painted motif and reports every changed cell.</p>
+      <p>Untrapped floats are marked on the shape. Trapping adds contrast dots to the motif and reports every changed cell.</p>
     </>}
   </fieldset>;
 }
