@@ -27,5 +27,9 @@ parallel = ["dep:rayon"]
 name = "exp1_knit_rve_bolero"
 harness = false
 
+[[bench]]
+name = "nedo_vs_newton"
+harness = false
+
 [lints]
 workspace = true
