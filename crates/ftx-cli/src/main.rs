@@ -320,13 +320,17 @@ struct Args {
 fn parse(argv: &[String]) -> Result<Args, String> {
     let command = argv
         .iter()
+        .take_while(|a| a.as_str() != "--")
         .find(|a| a.as_str() != "--json")
         .map(String::as_str);
     let (mut positional, mut options, mut values, mut json) =
         (Vec::new(), BTreeMap::new(), Vec::new(), false);
     let mut it = argv.iter();
     while let Some(a) = it.next() {
-        if a == "--json" {
+        if a == "--" {
+            positional.extend(it.cloned());
+            break;
+        } else if a == "--json" {
             json = true;
         } else if let Some(flag) = a.strip_prefix("--") {
             // `--name=value` (the GNU long-option form) is `--name value`, the value taken as written
@@ -335,6 +339,9 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 Some((name, value)) => (name, Some(value)),
                 None => (flag, None),
             };
+            if name.is_empty() {
+                return Err(format!("invalid option {a}"));
+            }
             if name == "json" {
                 return Err(format!("--json is a switch and takes no value (got {a})"));
             }
@@ -2540,16 +2547,17 @@ fn emit(command: &str, json_out: bool, outcome: Result<(Value, i32, String), Ref
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if argv.iter().any(|a| a == "--version") {
+    let option_tokens = &argv[..argv.iter().position(|a| a == "--").unwrap_or(argv.len())];
+    if option_tokens.iter().any(|a| a == "--version") {
         println!("ftx {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
     // `ftx --help` (whole usage; the skill's `ftx_has` greps it), `ftx drape --help`, `ftx help drape`
-    if argv.is_empty() || argv[0] == "help" || argv.iter().any(|a| a == "--help") {
+    if argv.is_empty() || argv[0] == "help" || option_tokens.iter().any(|a| a == "--help") {
         let words = if argv.first().is_some_and(|a| a == "help") {
             &argv[1..]
         } else {
-            &argv[..]
+            option_tokens
         };
         println!("{}", usage_for(words));
         return ExitCode::SUCCESS;
@@ -2557,16 +2565,17 @@ fn main() -> ExitCode {
     let args = match parse(&argv) {
         Ok(a) => a,
         Err(e) => {
-            let usage = usage_for(&argv);
+            let usage = usage_for(option_tokens);
             let mut refusal = bad_input(e.clone());
-            if let Some(hint) = misspelt_in(&argv, &e, &usage) {
+            if let Some(hint) = misspelt_in(option_tokens, &e, &usage) {
                 refusal = refusal.repair(hint);
             }
             return emit(
-                argv.iter()
+                option_tokens
+                    .iter()
                     .find(|a| a.as_str() != "--json")
                     .map_or("ftx", String::as_str),
-                argv.iter().any(|a| a == "--json"),
+                option_tokens.iter().any(|a| a == "--json"),
                 Err(refusal.repair(usage)),
             );
         }
@@ -2696,6 +2705,40 @@ mod tests {
                 .err()
                 .unwrap()
                 .contains("needs a value")
+        );
+        // `--` ends option parsing so `--`-prefixed filenames stay positional (matching ftx-materials),
+        // and `--=value` with an empty option name is refused.
+        let sep = parse(&argv(&[
+            "materials",
+            "study",
+            "--adopt",
+            "cotton",
+            "--out",
+            "out.json",
+            "--",
+            "--pattern.json",
+            "--study.json",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(
+            sep.positional,
+            [
+                "materials",
+                "study",
+                "--pattern.json",
+                "--study.json",
+                "--json"
+            ]
+        );
+        assert_eq!(sep.options["adopt"], "cotton");
+        assert_eq!(sep.options["out"], "out.json");
+        assert!(!sep.json);
+        assert!(
+            parse(&argv(&["drape", "--=oops"]))
+                .err()
+                .unwrap()
+                .contains("invalid option")
         );
     }
 
