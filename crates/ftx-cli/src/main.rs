@@ -1895,7 +1895,16 @@ fn cmd_drape_bound(
     let material_probe = Pattern::new(pat.clone());
     ftx_drape::garment::simulation_scope(&material_probe)?;
     let material = ftx_drape::material::resolve(&material_probe, &opts)?;
-    let patch_source = if args.options.contains_key("audit-patch") {
+    let patch_source = if let Some(zone) = args.options.get("audit-patch") {
+        let normalized = zone.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "all" | "boundary" | "selvedge") {
+            return Err(bad_input(format!(
+                "--audit-patch '{zone}' must be one of all, boundary, or selvedge"
+            ))
+            .repair(
+                "select all or an actual topological boundary; do not infer collar, hem, cuff or armhole from global height",
+            ));
+        }
         let record =
             ftx_pattern::textile_import::resolve_fabric(&pat["fabric"])?.ok_or_else(|| {
                 bad_input("--audit-patch requires a source-bearing coupled knit material")
@@ -5054,6 +5063,63 @@ mod tests {
         reserve_output(&with_slash, "drape").unwrap();
         assert!(root.join("nested/run2").is_dir());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn drape_preflights_invalid_audit_patch_zone_before_measurements_and_output() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "ftx-drape-audit-patch-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let pattern = root.join("pat.json");
+        std::fs::write(
+            &pattern,
+            serde_json::to_vec(&json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "fabric": {"areal_g_m2": 180.0, "tensile_N_m": 200.0, "bending_Nm": 1e-4},
+                "pieces": [{
+                    "id": "p1",
+                    "cut": {"qty": 1},
+                    "vertices": {"a": [0, 0], "b": [100, 0], "c": [100, 100], "d": [0, 100]},
+                    "edges": [
+                        {"id": "e0", "from": "a", "to": "b"},
+                        {"id": "e1", "from": "b", "to": "c"},
+                        {"id": "e2", "from": "c", "to": "d"},
+                        {"id": "e3", "from": "d", "to": "a"}
+                    ],
+                    "placement": {"part": "torso", "side": "front"}
+                }],
+                "seams": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let out = root.join("never_created");
+        let args = parse(
+            &[
+                "drape",
+                pattern.to_str().unwrap(),
+                "--measurements",
+                root.join("missing_measurements.json").to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+                "--audit-patch",
+                "collar",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let err = cmd_drape(&args).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument, "{err}");
+        assert!(err.message.contains("--audit-patch 'collar'"), "{err}");
+        assert!(!out.exists(), "invalid --audit-patch must not create --out");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
