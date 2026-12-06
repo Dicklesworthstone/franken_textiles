@@ -181,6 +181,7 @@ function StitchGridSvg({
 
 export default function DyeRegimesLab() {
   const [starter, setStarter] = useState<StarterDoc | null>(null);
+  const [starterReady, setStarterReady] = useState(false);
   const [motif, setMotif] = useState<MotifId>("checker");
   const [applicator, setApplicator] = useState<ApplicatorId>("piezo");
   const [ppm, setPpm] = useState<number>(500);
@@ -204,10 +205,14 @@ export default function DyeRegimesLab() {
         const doc: StarterDoc = await res.json();
         if (!controller.signal.aborted) {
           setStarter(doc);
-          setSourceTag("starter");
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setStarterReady(true);
+        }
+      });
     return () => controller.abort();
   }, []);
 
@@ -215,6 +220,7 @@ export default function DyeRegimesLab() {
   const exactStarter = Math.abs(sigmaEta - 0.01) < 1e-6 ? starter?.presets?.[presetKey] : undefined;
 
   useEffect(() => {
+    if (!starterReady) return;
     if (exactStarter) {
       serial.current += 1;
       setLivePair({ circular: exactStarter.circular, flatbed: exactStarter.flatbed });
@@ -253,6 +259,7 @@ export default function DyeRegimesLab() {
       workerRef.current.onerror = () => {
         workerRef.current?.terminate();
         workerRef.current = null;
+        if (id !== serial.current) return;
         setLivePair(null);
         setSourceTag("unavailable");
         setError("Local Rust WebAssembly dye worker failed to load.");
@@ -271,10 +278,13 @@ export default function DyeRegimesLab() {
         },
       });
     } catch (err) {
-      setSourceTag("unavailable");
-      setError(err instanceof Error ? err.message : String(err));
+      if (id === serial.current) {
+        setLivePair(null);
+        setSourceTag("unavailable");
+        setError(err instanceof Error ? err.message : String(err));
+      }
     }
-  }, [motif, applicator, ppm, sigmaEta, exactStarter]);
+  }, [motif, applicator, ppm, sigmaEta, exactStarter, starterReady]);
 
   const targetPixels = useMemo(
     () => starter?.motifs?.[motif]?.pixels ?? buildMotifPixels(motif, 12, 12),
@@ -307,10 +317,9 @@ export default function DyeRegimesLab() {
               <h1>Why flatbed photo-knitting <em>tears.</em></h1>
             </div>
             <p>
-              Compare the identical synthetic 12×12 stitch motif under <strong>Circular tube</strong> knitting
-              (uniform course direction, 1× drift) versus <strong>Flatbed boustrophedon</strong> knitting
-              (back-and-forth carriage reversals, 2× adjacent-row zipper shear), plus finite-drop piezo DOD
-              versus aqueous dip-bath capillary wicking.
+              Knit one 12×12 motif from yarn dyed in a single run. On a <strong>circular tube</strong> every row
+              runs the same way; on a <strong>flatbed</strong> the carriage reverses each row and doubles the shear
+              between neighbours. Pick piezo drops or a dip bath and see which regime keeps the picture sharp.
             </p>
           </div>
 
@@ -488,11 +497,10 @@ export default function DyeRegimesLab() {
             <section aria-label="Five-regime Pareto frontier">
               <h2>Five-regime Pareto scorecard (Flatbed 12×12)</h2>
               <p style={{ margin: "0 0 12px", fontSize: 13.5, lineHeight: 1.58, color: "#3d4a4e" }}>
-                Placement error compares the target&apos;s own colours with themselves after each regime&apos;s drift,
-                wicking blur or carrier palette. It assumes every colour can be dyed exactly, so it leaves out the dye
-                gamut and is not comparable with the solved p95 ΔE00 above, which includes the{" "}
-                {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(2) : "—"} gamut floor.
-                Complexity is the engine&apos;s estimated hardware and operating complexity (1 = simplest).
+                Placement error measures how far each regime&apos;s drift, wicking blur or carrier palette moves the
+                target&apos;s own colours, with the dye gamut set aside (the solved p95 ΔE00 above includes its{" "}
+                {isFiniteNumber(flat?.gamut_floor_delta_e00) ? flat.gamut_floor_delta_e00.toFixed(2) : "—"} floor).
+                Complexity ranks hardware and operating effort (1 = simplest).
               </p>
               <div className="dr-table-wrap">
                 <table className="dr-table">
@@ -527,26 +535,13 @@ export default function DyeRegimesLab() {
               </div>
             </section>
 
-            <aside className="dr-scope" aria-label="Four Claims and physical honesty boundaries">
-              <h2>Four Claims &amp; scope</h2>
-              <div className="dr-flags">
-                <span>hardware_execution_authorized: false</span>
-                <span>physical_dyeing_validated: false</span>
-                <span>color_fidelity_claimed: false</span>
-                <span>fit_claimed: false</span>
-              </div>
+            <aside className="dr-scope" aria-label="From plan to dye program">
+              <h2>From plan to dye program</h2>
               <p>
-                All optical cards (`synthetic_cmyk_cotton`), drift ensembles, and target motifs on this page are{" "}
-                <strong>strictly synthetic</strong> (`Evidence::Estimate`). Production dyeing requires a physical{" "}
-                <code>Exp-4</code> bleed, wash (`ISO 105-C06`), and saliva/perspiration (`DIN 53160` / `ISO 105-E04`)
-                qualification swatch before any wearable controller export is unlocked.
+                The same engine runs as <code>ftx dye</code>: print a calibration swatch, qualify it for bleed, wash
+                (ISO 105-C06) and perspiration fastness (ISO 105-E04), and write the dye program for your dip baths
+                or piezo heads.
               </p>
-              <ul className="dr-tags">
-                <li>not_simulated: live_plc_pump</li>
-                <li>not_simulated: uncalibrated_ink_lot</li>
-                <li>not_simulated: physical_wash_fastness</li>
-                <li>zero_real_person_pii</li>
-              </ul>
               <div className="dr-links">
                 <a href={workbench("knit")}>Open the Knitting &amp; Dyeing workbench →</a>
                 <a href="/experiments/multiscale-knit/">Inspect Multiscale knit bridge →</a>

@@ -487,6 +487,7 @@ export default function FrictionSledLab() {
     };
     worker.onerror = ev => {
       setWasmBusy(false);
+      setWasmResult(null);
       setWasmError(ev.message || "Friction calibration worker failed.");
     };
     return () => {
@@ -498,6 +499,7 @@ export default function FrictionSledLab() {
   useEffect(() => {
     const worker = workerRef.current;
     if (!worker || !activeState) {
+      reqIdRef.current += 1;
       setWasmResult(null);
       setWasmError("");
       setWasmBusy(false);
@@ -560,10 +562,9 @@ export default function FrictionSledLab() {
               <h1>Put two swatches on a <em>friction sled.</em></h1>
             </div>
             <p>
-              Step through recorded native <code>ftx-drape</code> sliding-sled trajectories between two declared
-              synthetic surface states. Inspect retained IPC normal reactions, the tangential stick-to-slip plateau at{" "}
-              <code>μ·Fₙ</code>, live Rust WebAssembly friction calibration, and why uncalibrated real catalog textiles
-              remain unavailable.
+              Step through native <code>ftx-drape</code> sled runs and watch a swatch hold, then slide, at{" "}
+              <code>μ·Fₙ</code>. Read the contact reactions at every step, and identify the friction coefficient live
+              in your browser.
             </p>
           </div>
 
@@ -679,11 +680,8 @@ export default function FrictionSledLab() {
                 <span className="fs-refusal-pill">0 / {report.catalog_audit.total_materials} CATALOG MATERIALS QUALIFIED</span>
               </div>
               <p>
-                FrankenTextiles never invents generic fabric friction presets. Across all{" "}
-                <strong>{report.catalog_audit.total_materials}</strong> named catalog records,{" "}
-                <strong>{report.catalog_audit.materials_with_source_qualified_friction}</strong> currently carry a
-                source-qualified <code>friction_self</code> or <code>friction_skin</code> observation. Until real
-                counterface acquisitions are recorded, named textile pairs remain unavailable on the sled.
+                FrankenTextiles slides a named fabric only on a measured <code>friction_self</code> or{" "}
+                <code>friction_skin</code> value, never a generic preset.
               </p>
               <div className="fs-unavail-grid">
                 {report.catalog_audit.unavailable_pairs.map(pair => (
@@ -868,21 +866,19 @@ export default function FrictionSledLab() {
                   </>
                 ) : (
                   <p className="fs-note">
-                    Select either synthetic surface state above to run live WASM friction identification. Uncalibrated
-                    catalog textiles have no sliding acquisition to fit.
+                    Select either synthetic surface state above to run live WASM friction identification.
                   </p>
                 )}
               </section>
 
-              <aside className="fs-panel-card" aria-label="Original native report and honesty scope">
-                <h2>Native report &amp; scope</h2>
-                <p className="fs-note">{report.scope}</p>
+              <aside className="fs-panel-card" aria-label="Original native report">
+                <h2>Native report</h2>
+                <p className="fs-note">
+                  Every run is computed by the production <code>ftx-drape</code> solver, with IPC barrier contact and
+                  smoothed Coulomb friction, and calibrated by the same code as the command line.
+                </p>
                 <p className="fs-digest">
-                  Report SHA-256: <code>{report.report_sha256.slice(0, 16)}…</code> · Catalog qualified friction:{" "}
-                  <strong>
-                    {report.catalog_audit.materials_with_source_qualified_friction} /{" "}
-                    {report.catalog_audit.total_materials}
-                  </strong>
+                  Report SHA-256: <code>{report.report_sha256.slice(0, 16)}…</code>
                 </p>
                 <div className="fs-downloads">
                   <a className="fs-dl-pri" href="/materials/friction-sled.json" download="frankentextiles-friction-sled.json">

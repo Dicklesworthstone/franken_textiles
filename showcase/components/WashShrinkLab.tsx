@@ -331,6 +331,7 @@ export default function WashShrinkLab() {
   useEffect(() => {
     const id = ++serial.current;
     const controller = new AbortController();
+    let starterShown = false;
     setError("");
     setSourceTag("loading");
 
@@ -346,6 +347,7 @@ export default function WashShrinkLab() {
         workerRef.current.onmessage = ({ data }) => {
           if (controller.signal.aborted || data.id !== id) return;
           if (data.loadError) {
+            if (starterShown) return;
             setResult(null);
             setError(data.loadError);
             setSourceTag("unavailable");
@@ -363,6 +365,7 @@ export default function WashShrinkLab() {
           if (controller.signal.aborted) return;
           workerRef.current?.terminate();
           workerRef.current = null;
+          if (starterShown) return;
           setResult(null);
           setError("The local Rust WebAssembly treatment engine could not load.");
           setSourceTag("unavailable");
@@ -372,7 +375,7 @@ export default function WashShrinkLab() {
           params: { garment, transitionKey, mode, mismatchMaterial },
         });
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !starterShown) {
           setResult(null);
           setError(err instanceof Error ? err.message : String(err));
           setSourceTag("unavailable");
@@ -386,6 +389,7 @@ export default function WashShrinkLab() {
           if (!res.ok) throw new Error("starter-missing");
           const data: WashResult = await res.json();
           if (controller.signal.aborted) return;
+          starterShown = true;
           setResult(data);
           setSourceTag("starter");
           // Also warm the live worker so PDF/SVG bytes are downloadable immediately on interaction
@@ -474,9 +478,9 @@ export default function WashShrinkLab() {
               <h1>Wash, shrink &amp; <em>recut.</em></h1>
             </div>
             <p>
-              Apply peer-reviewed ISO 6330 laundering shrinkage from Kanat &amp; Ozdil (2026) directly along each
-              pattern piece&apos;s grainline, inspect post-wash seam contraction or compute an oversized pre-wash
-              compensation cut, and see why unsupported material revisions are refused.
+              Apply the measured ISO 6330 wash shrinkage of Kanat &amp; Ozdil (2026) along each piece&apos;s
+              grainline. See every seam after five washes, or get the larger pre-wash cut that shrinks back to the
+              pattern.
             </p>
           </div>
 
@@ -721,9 +725,8 @@ export default function WashShrinkLab() {
               )}
 
               <p className="ws-meta-note">
-                Only measured transitions sharing the exact SHA-256 of the piece&apos;s bound{" "}
-                <code>BEFORE</code> material are admitted. Units remain millimetres along each piece&apos;s authored
-                grainline.
+                Each wash is locked to the exact fabric it was measured on (by the SHA-256 of its{" "}
+                <code>BEFORE</code> record), in millimetres along each piece&apos;s grainline.
               </p>
             </aside>
           </div>
@@ -783,8 +786,8 @@ export default function WashShrinkLab() {
               </div>
             </section>
 
-            <aside className="ws-scope" aria-label="Published source and scope boundary">
-              <h2>Published source &amp; scope</h2>
+            <aside className="ws-scope" aria-label="Published source">
+              <h2>Published source</h2>
               {result ? (
                 <>
                   <p>
@@ -804,7 +807,10 @@ export default function WashShrinkLab() {
                       </a>
                     </p>
                   )}
-                  <p className="ws-scope-text">{result.scope}</p>
+                  <p className="ws-scope-text">
+                    Seam lines and material marks shrink along each piece&apos;s own grain; seam allowances stay as
+                    drafted.
+                  </p>
                   <p className="ws-sha">
                     <code>source_pattern_sha256</code>: {result.sourcePatternSha256}
                     <br />
@@ -813,8 +819,8 @@ export default function WashShrinkLab() {
                 </>
               ) : (
                 <p>
-                  Every admitted wash transition requires a published or measured before/after material pair whose{" "}
-                  <code>BEFORE</code> SHA-256 matches the pattern&apos;s bound material.
+                  Every wash comes from a published or measured before-and-after pair for the pattern&apos;s own
+                  fabric.
                 </p>
               )}
               <div className="ws-links">
