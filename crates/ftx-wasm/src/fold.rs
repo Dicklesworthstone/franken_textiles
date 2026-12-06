@@ -9,7 +9,7 @@ use ftx_body::{
     pose_deltas, pose_deltas_with_thumbs, skin_mesh, tape_targets,
 };
 use ftx_drape::{
-    run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape, viewer},
+    run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_with_nedo, viewer},
     two_start::TwoStartOptions,
 };
 use ftx_pattern::Pattern;
@@ -176,6 +176,7 @@ pub fn fold_up(
             two_start,
             ..FoldSettings::default()
         },
+        None,
         None,
         progress,
     )
@@ -380,6 +381,7 @@ pub fn fold_up_with_body_fit(
             ..FoldSettings::default()
         },
         Some(source),
+        None,
         progress,
     )
 }
@@ -398,8 +400,46 @@ pub fn fold_up_configured(
     source: Option<&BodyFitSource<'_>>,
     progress: impl FnMut(&str),
 ) -> Result<Fold, String> {
+    fold_up_with_nedo(
+        model,
+        pattern,
+        measurements,
+        fit_spec,
+        settings,
+        source,
+        None,
+        progress,
+    )
+}
+
+/// As [`fold_up_configured`], optionally attaching validated [`ftx_drape::NedoWeights`] when
+/// `settings.newton_strategy` selects [`ftx_drape::NewtonStrategy::Nedo`].
+///
+/// # Errors
+/// Invalid settings, missing or corrupt NeDO weights when `NewtonStrategy::Nedo` is requested,
+/// an inconsistent accepted source, unavailable geometry or a refused solve.
+#[allow(clippy::too_many_arguments)]
+pub fn fold_up_with_nedo(
+    model: &AnnyModel,
+    pattern: &Value,
+    measurements: &Value,
+    fit_spec: &Value,
+    settings: FoldSettings,
+    source: Option<&BodyFitSource<'_>>,
+    nedo_weights: Option<std::sync::Arc<ftx_drape::NedoWeights>>,
+    progress: impl FnMut(&str),
+) -> Result<Fold, String> {
     if source.is_some_and(|source| source.arm_deg != settings.arm_abduction_deg) {
         return Err("accepted source arm angle must match the configured garment pose".into());
+    }
+    if matches!(
+        settings.newton_strategy,
+        ftx_drape::NewtonStrategy::Nedo { .. }
+    ) && nedo_weights.is_none()
+    {
+        return Err(
+            "FoldSettings selected NewtonStrategy::Nedo without loading local NeDO weights".into(),
+        );
     }
     fold_on_source(
         model,
@@ -408,6 +448,7 @@ pub fn fold_up_configured(
         fit_spec,
         settings,
         source,
+        nedo_weights,
         progress,
     )
 }
@@ -433,6 +474,7 @@ fn validate_browser_schedule(
             max_shifts,
         } => pcg_iters <= 256 && max_shifts <= 16,
         ftx_drape::NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+        ftx_drape::NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
     };
     if !strategy_within_budget {
         return Err("configured newton_strategy exceeds the browser solver work budget".into());
@@ -452,6 +494,7 @@ fn fold_on_source(
     fit_spec: &Value,
     options: FoldSettings,
     source: Option<&BodyFitSource<'_>>,
+    nedo_weights: Option<std::sync::Arc<ftx_drape::NedoWeights>>,
     mut progress: impl FnMut(&str),
 ) -> Result<Fold, String> {
     let FoldSettings {
@@ -646,9 +689,19 @@ fn fold_on_source(
         arm_pose: pose.arm_pose,
     };
     let mut run = if let Some(policy) = comparison {
-        ftx_drape::two_start::drape(&pat, fit_spec, &body, &opts, &policy, &mut progress)
+        let mut refused = None;
+        ftx_drape::two_start::drape_observed_with_nedo(
+            &pat,
+            fit_spec,
+            &body,
+            &opts,
+            &policy,
+            nedo_weights,
+            &mut progress,
+            &mut refused,
+        )
     } else {
-        drape(&pat, fit_spec, &body, &opts, &mut progress)
+        drape_with_nedo(&pat, fit_spec, &body, &opts, nedo_weights, &mut progress)
     }
     .map_err(m)?;
     if !hand_collider.is_wrist() {
@@ -694,6 +747,7 @@ fn finalize_browser_fold(
 mod tests {
     use super::*;
     use ftx_body::{BodyParams, TapeResidual};
+    use ftx_drape::run::drape;
 
     #[test]
     fn configured_fold_retains_bounded_time_subdivision_policy() {
@@ -1457,5 +1511,60 @@ mod tests {
                 .unwrap_err()
                 .contains("browser solver work budget")
         );
+
+        // NeDO browser budget admits 1..=128 iterations and refuses 0 or >128.
+        opts.newton_strategy = ftx_drape::NewtonStrategy::nedo_default();
+        assert!(validate_browser_schedule(&opts, None).is_ok());
+
+        opts.newton_strategy = ftx_drape::NewtonStrategy::Nedo {
+            iterations: 129,
+            polish: ftx_drape::NedoPolish::ProjectedNewton,
+            truncation: ftx_drape::NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        assert!(
+            validate_browser_schedule(&opts, None)
+                .unwrap_err()
+                .contains("browser solver work budget")
+        );
+
+        // FoldSettings omits default strategy and round-trips NeDO cleanly.
+        let default_json = serde_json::to_value(FoldSettings::default()).unwrap();
+        assert!(default_json.get("newton_strategy").is_none());
+        let nedo_settings = FoldSettings {
+            newton_strategy: ftx_drape::NewtonStrategy::nedo_default(),
+            ..FoldSettings::default()
+        };
+        let encoded = serde_json::to_string(&nedo_settings).unwrap();
+        let decoded: FoldSettings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.newton_strategy, nedo_settings.newton_strategy);
+
+        // validate_nedo_weights validates synthetic .ftxnedo and refuses corrupt/oversized bytes.
+        let n_params = ftx_drape::nedo::expected_param_count(8, 1);
+        let params: Vec<f32> = (0..n_params)
+            .map(|i| ((i % 7) as f32 - 3.0) * 0.01)
+            .collect();
+        let bytes = ftx_drape::NedoWeights::from_raw_params(
+            8,
+            1,
+            1e-4,
+            1e-5,
+            params,
+            ftx_drape::nedo::NedoUpstreamProvenance {
+                repo: "wasm-test".into(),
+                commit: "test".into(),
+                checkpoint: "synth".into(),
+                checkpoint_sha256: "0".repeat(64),
+                license: "Apache-2.0".into(),
+            },
+        )
+        .unwrap()
+        .to_ftxnedo_bytes(true)
+        .unwrap();
+        let info = crate::validate_nedo_weights(&bytes).unwrap();
+        assert_eq!(info["schema"], "ftx-nedo-weights-inspect/1");
+        assert_eq!(info["param_count"], n_params);
+        assert!(crate::validate_nedo_weights(b"corrupt").is_err());
     }
 }

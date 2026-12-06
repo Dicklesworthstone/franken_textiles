@@ -9,6 +9,9 @@
 //! energy discrepancy. The requested Newton-correction tolerance is unchanged. A static solve
 //! minimises `Ψ − Σ mᵢ g·xᵢ` the same way. Units: metres, kilograms, seconds.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use ftx_core::{Refusal, RefusalCode, Vec2, Vec3};
 use ftx_pattern::material_response::{CompiledMembrane, StrainDomain};
 use serde::{Deserialize, Serialize};
@@ -20,6 +23,10 @@ use crate::elements::{
     BendingModel, CompressionModel, ElasticSegment, Hinge, Local, Membrane, MembraneElement,
 };
 use crate::integrator::{GeneralizedAlphaParams, TimeIntegrator};
+use crate::nedo::{
+    AxisFrame, DEFAULT_DAT_GAMMA, DatSnapshot, MeshGraph, NedoPolish, NedoRuntime, NedoTruncation,
+    NedoWeights, forward_step, validate_component_ranges,
+};
 use crate::par;
 use crate::sparse::advanced::{
     Precond, SteihaugConfig, eisenstat_walker, ilu0_spd_shifted, steihaug_cg,
@@ -702,6 +709,21 @@ pub struct SolveReport {
     pub roundoff_steps: usize,
     /// Preconditioned conjugate-gradient iterations, failed attempts included.
     pub pcg_iterations: usize,
+    /// NeDO neural optimizer iterations taken (omitted from JSON when zero).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub nedo_iterations: usize,
+    /// True only when [`NedoPolish::FixedIterations`] accepted a penetration-free neural iterate
+    /// without running second-order Newton-tolerance certification (omitted from JSON when false).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nedo_fixed_budget: bool,
+}
+
+const fn is_zero_usize(v: &usize) -> bool {
+    *v == 0
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 // Hager–Zhang, SIAM J. Optim. 16 (2005), §4, (4.1) and T2. This is an approximate
@@ -791,6 +813,27 @@ pub enum NewtonStrategy {
         /// Maximum CG matvecs per outer trust-region step (`0` chooses `2 * nfree.max(32)`).
         cg_iters: usize,
     },
+    /// Neural Deformable Optimizer (Zhou et al. 2026): gradient-only graph neural optimizer with
+    /// penetration-free DAT/ACCD truncation and configurable second-order polish.
+    ///
+    /// Requires loaded weights via [`Solver::set_nedo_weights`]; refuses fail-closed when absent.
+    Nedo {
+        /// Neural optimizer iterations per solve (`1..=512`; default `30`, matching upstream).
+        iterations: usize,
+        /// Post-neural safeguarding / exact-convergence polish (default: [`NedoPolish::ProjectedNewton`]).
+        #[serde(default)]
+        polish: NedoPolish,
+        /// Contact truncation strategy (default: [`NedoTruncation::Dat`]).
+        #[serde(default)]
+        truncation: NedoTruncation,
+        /// Whether to warm-start dynamic implicit-Euler solves from the truncated inertial predictor.
+        #[serde(default = "default_true")]
+        inertial_predictor: bool,
+        /// Whether to retain the best-energy iterate across the neural burst and recover from
+        /// catastrophic energy spikes.
+        #[serde(default = "default_true")]
+        monotone_guard: bool,
+    },
 }
 
 impl NewtonStrategy {
@@ -814,6 +857,30 @@ impl NewtonStrategy {
         }
     }
 
+    /// Default parameters for [`NewtonStrategy::Nedo`] with exact `ProjectedNewton` polish.
+    #[must_use]
+    pub const fn nedo_default() -> Self {
+        Self::Nedo {
+            iterations: 30,
+            polish: NedoPolish::ProjectedNewton,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        }
+    }
+
+    /// Opt-in fixed-iteration [`NewtonStrategy::Nedo`] rollout mode (no second-order polish).
+    #[must_use]
+    pub const fn nedo_fixed_default() -> Self {
+        Self::Nedo {
+            iterations: 30,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        }
+    }
+
     /// Whether this is the legacy default [`NewtonStrategy::ProjectedNewton`].
     #[must_use]
     pub const fn is_default(&self) -> bool {
@@ -823,7 +890,8 @@ impl NewtonStrategy {
     /// Validate strategy parameters before meshing or solving.
     ///
     /// # Errors
-    /// [`RefusalCode::OutOfRange`] on invalid trust-region radii or zero `AdaptiveIlu` CG cap.
+    /// [`RefusalCode::OutOfRange`] on invalid trust-region radii, zero `AdaptiveIlu` CG cap,
+    /// or out-of-range NeDO iteration count.
     pub fn validate(&self) -> Result<(), Refusal> {
         match *self {
             Self::ProjectedNewton => Ok(()),
@@ -861,6 +929,15 @@ impl NewtonStrategy {
                     return Err(Refusal::new(
                         RefusalCode::OutOfRange,
                         "trust-region radii must be finite with 0 < min_radius <= initial_radius <= max_radius",
+                    ));
+                }
+                Ok(())
+            }
+            Self::Nedo { iterations, .. } => {
+                if !(1..=512).contains(&iterations) {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!("NeDO iterations {iterations} must lie in 1..=512"),
                     ));
                 }
                 Ok(())
@@ -926,6 +1003,14 @@ pub struct Solver {
     // Additive parallel Prandtl–Ishlinskii knit yarn-slip hysteresis (`FTX-K09`).
     knit_hysteresis: Option<knit_hysteresis::Field>,
     pub(crate) liquid_mass: Option<crate::liquid_mass::Binding>,
+    /// Loaded NeDO weights (shared via `Arc` so transactional `Solver::clone()` is cheap).
+    nedo_weights: Option<Arc<NedoWeights>>,
+    /// Recurrent NeDO state (cached `Arc<MeshGraph>`, history, scratch), cloned transactionally.
+    nedo_runtime: Option<NedoRuntime>,
+    /// Coordinate-frame adapter for NeDO inference (default: z-up <-> y-up canonical SO(3)).
+    nedo_axis_frame: AxisFrame,
+    /// Optional per-garment vertex ranges for multi-layer outfit independent `log_scale`.
+    nedo_component_ranges: Option<Vec<Range<usize>>>,
 }
 
 /// The relative residual an inexact dynamic Newton direction is solved to.
@@ -1210,7 +1295,68 @@ impl Solver {
             membrane_plasticity: None,
             knit_hysteresis: None,
             liquid_mass: None,
+            nedo_weights: None,
+            nedo_runtime: None,
+            nedo_axis_frame: AxisFrame::YUpCanonical,
+            nedo_component_ranges: None,
         }
+    }
+
+    /// Installs validated NeDO weights on this solver (required for [`NewtonStrategy::Nedo`]).
+    ///
+    /// Resets any prior NeDO recurrent history if the weight payload digest changed.
+    pub fn set_nedo_weights(&mut self, weights: Arc<NedoWeights>) {
+        let changed = self
+            .nedo_weights
+            .as_ref()
+            .is_none_or(|cur| cur.payload_sha256() != weights.payload_sha256());
+        self.nedo_weights = Some(weights);
+        if changed {
+            self.nedo_runtime = None;
+        }
+    }
+
+    /// Removes loaded NeDO weights and clears recurrent NeDO state.
+    pub fn clear_nedo_weights(&mut self) {
+        self.nedo_weights = None;
+        self.nedo_runtime = None;
+    }
+
+    /// Returns currently installed NeDO weights, if any.
+    #[must_use]
+    pub fn nedo_weights(&self) -> Option<&Arc<NedoWeights>> {
+        self.nedo_weights.as_ref()
+    }
+
+    /// Resets NeDO's recurrent gradient/update history and `log_scale` back to `initial_scale`.
+    pub fn reset_nedo_history(&mut self) {
+        self.nedo_runtime = None;
+    }
+
+    /// Sets the coordinate-frame adapter used by [`NewtonStrategy::Nedo`] (default:
+    /// [`AxisFrame::YUpCanonical`]). Changing the frame resets NeDO history.
+    pub fn set_nedo_axis_frame(&mut self, frame: AxisFrame) {
+        if self.nedo_axis_frame != frame {
+            self.nedo_axis_frame = frame;
+            self.nedo_runtime = None;
+        }
+    }
+
+    /// Configures per-garment contiguous vertex ranges for multi-layer outfit NeDO solves
+    /// (independent `log_scale` and gradient RMS per garment with shared weights & joint DAT).
+    ///
+    /// # Errors
+    /// [`RefusalCode::InvalidDocument`] if `ranges` does not partition `0..self.x.len()`.
+    pub fn set_nedo_component_ranges(
+        &mut self,
+        ranges: Option<Vec<Range<usize>>>,
+    ) -> Result<(), Refusal> {
+        if let Some(ref rs) = ranges {
+            validate_component_ranges(self.x.len(), rs)?;
+        }
+        self.nedo_component_ranges = ranges;
+        self.nedo_runtime = None;
+        Ok(())
     }
 
     /// Adds contact with a static body. The cloth must start clear of it (IPC needs an
@@ -2306,6 +2452,133 @@ impl Solver {
         (g, sink.finish())
     }
 
+    /// Hessian-free exact gradient `∇G(x)` over free DOFs (and per-vertex 3D vector) for NeDO
+    /// iterations: skips all sparse `Coo`/`Csr`/`CsrFill` allocation, PSD projection, contact
+    /// Hessian blocks, and LDLᵀ factorization while matching [`Solver::assemble_ctx`]'s gradient
+    /// element-for-element in the exact same accumulation order.
+    fn gradient_ctx(&self, x: &[Vec3], ctx: StepContext<'_>) -> Vec<f64> {
+        let x_eval_buf = match ctx {
+            StepContext::GeneralizedAlpha { x0, params, .. } => Some(
+                x.iter()
+                    .zip(x0)
+                    .map(|(&xn, &xo)| params.eval_pos(xn, xo))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let x_el = x_eval_buf.as_deref().unwrap_or(x);
+        let dynamic = ctx.is_dynamic();
+        let mut g = vec![0.0; self.nfree];
+
+        let mut add_grad = |vs: &[usize], grad: &[f64]| {
+            for (a, &value) in grad.iter().enumerate().take(3 * vs.len()) {
+                if let Some(fa) = self.free[3 * vs[a / 3] + a % 3] {
+                    g[fa] += value;
+                }
+            }
+        };
+
+        let n_membranes = self.model.membranes.len();
+        let n_hinges = self.model.hinges.len();
+        let membranes = par::map(n_membranes, |i| {
+            let mut grad = self
+                .membrane_plasticity
+                .as_ref()
+                .and_then(|field| field.local(i, x_el, dynamic))
+                .unwrap_or_else(|| self.model.membrane_elastic_local(i, x_el))
+                .grad;
+            if let Some(extra) = self
+                .relaxation
+                .as_ref()
+                .and_then(|field| field.local(i, x_el, ctx.time_step()))
+            {
+                for (a, b) in grad.iter_mut().zip(extra.grad) {
+                    *a += b;
+                }
+            }
+            if let Some(extra) = self
+                .knit_hysteresis
+                .as_ref()
+                .and_then(|field| field.local(i, x_el))
+            {
+                for (a, b) in grad.iter_mut().zip(extra.grad) {
+                    *a += b;
+                }
+            }
+            grad
+        });
+        let hinges = par::map(n_hinges, |i| self.model.hinge_local(i, x_el).grad);
+
+        for (e, grad) in self.model.membranes.iter().zip(&membranes) {
+            add_grad(&e.v, grad);
+        }
+        for (h, grad) in self.model.hinges.iter().zip(&hinges) {
+            add_grad(&h.v, grad);
+        }
+        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+            let l = self
+                .plasticity
+                .as_ref()
+                .and_then(|field| field.local(i, x_el, dynamic))
+                .unwrap_or_else(|| self.model.panel_patch_local(i, x_el));
+            add_grad(&p.v, &l.grad);
+        }
+        for e in &self.model.elastics {
+            let l = e.local(x_el);
+            add_grad(&e.v, &l.grad);
+        }
+        if let Some(damping) = ctx.damping() {
+            for (i, e) in self.model.membranes.iter().enumerate() {
+                if let Some(l) = damping.air_drag_local(i, e.v, x) {
+                    add_grad(&e.v, &l.grad);
+                }
+                if let Some(l) = damping.rayleigh_membrane_local(&self.model, i, x) {
+                    add_grad(&e.v, &l.grad);
+                }
+            }
+            for (i, h) in self.model.hinges.iter().enumerate() {
+                if let Some(l) = damping.rayleigh_bending_local(&self.model, i, x) {
+                    add_grad(&h.v, &l.grad);
+                }
+            }
+            for (i, patch) in self.model.panel_bending_patches().iter().enumerate() {
+                if let Some(l) = damping.rayleigh_panel_local(&self.model, i, x) {
+                    add_grad(&patch.v, &l.grad);
+                }
+            }
+        }
+        for (i, &m) in self.model.mass.iter().enumerate() {
+            for k in 0..3 {
+                let Some(f) = self.free[3 * i + k] else {
+                    continue;
+                };
+                match ctx {
+                    StepContext::ImplicitEuler { xt, h, .. } => {
+                        g[f] += m * (x[i][k] - xt[i][k]) / (h * h);
+                    }
+                    StepContext::GeneralizedAlpha { xt, h, params, .. } => {
+                        let cm = params.mass_coeff(h);
+                        g[f] += cm * m * (x[i][k] - xt[i][k]);
+                    }
+                    StepContext::Static => {
+                        g[f] -= m * self.gravity[k];
+                    }
+                }
+            }
+        }
+        if let Some(c) = &self.contact {
+            let (_e, cgrad) = c.gradient(x, dynamic);
+            for (v, cg) in cgrad.iter().enumerate() {
+                for k in 0..3 {
+                    if let Some(f) = self.free[3 * v + k] {
+                        g[f] += cg[k];
+                    }
+                }
+            }
+        }
+        g
+    }
+
     fn symbolic(&mut self, a: &Csr) -> Result<&SymbolicLdlt, Refusal> {
         if self.dynamic_contact()
             && self.pattern.as_ref().is_some_and(|p| {
@@ -2442,10 +2715,18 @@ impl Solver {
 
     /// Projected Newton (or configured [`NewtonStrategy`]) on the potential from the current positions.
     fn minimize(&mut self, inertia: Option<(&[Vec3], f64)>) -> Result<SolveReport, Refusal> {
-        self.minimize_ctx(StepContext::from_inertia(inertia))
+        self.minimize_ctx_with_opts(StepContext::from_inertia(inertia), false)
     }
 
     fn minimize_ctx(&mut self, ctx: StepContext<'_>) -> Result<SolveReport, Refusal> {
+        self.minimize_ctx_with_opts(ctx, false)
+    }
+
+    fn minimize_ctx_with_opts(
+        &mut self,
+        ctx: StepContext<'_>,
+        allow_inertial_predictor: bool,
+    ) -> Result<SolveReport, Refusal> {
         let count = self.model.panel_bending_patches().len();
         if count != self.cached_panel_count {
             self.symbolic = None;
@@ -2454,21 +2735,446 @@ impl Solver {
             self.element_pattern = None;
             self.cached_panel_count = count;
         }
-        if let NewtonStrategy::TrustRegionSteihaug {
-            initial_radius,
-            max_radius,
-            min_radius,
-            cg_iters,
-        } = self.newton_strategy
-        {
-            return self.minimize_trust_region(
-                ctx,
+        match self.newton_strategy {
+            NewtonStrategy::TrustRegionSteihaug {
                 initial_radius,
                 max_radius,
                 min_radius,
                 cg_iters,
-            );
+            } => self.minimize_trust_region(ctx, initial_radius, max_radius, min_radius, cg_iters),
+            NewtonStrategy::Nedo {
+                iterations,
+                polish,
+                truncation,
+                inertial_predictor,
+                monotone_guard,
+            } => self.minimize_nedo(
+                ctx,
+                iterations,
+                polish,
+                truncation,
+                inertial_predictor && allow_inertial_predictor,
+                monotone_guard,
+                !allow_inertial_predictor,
+            ),
+            NewtonStrategy::ProjectedNewton | NewtonStrategy::AdaptiveIlu { .. } => {
+                self.minimize_projected_newton(ctx)
+            }
         }
+    }
+
+    /// Neural Deformable Optimizer (NeDO) with penetration-free per-vertex DAT / ACCD
+    /// certification, constitutive domain safeguarding, and configurable second-order polish.
+    #[allow(clippy::too_many_arguments)]
+    fn minimize_nedo(
+        &mut self,
+        ctx: StepContext<'_>,
+        iterations: usize,
+        polish: NedoPolish,
+        truncation: NedoTruncation,
+        use_inertial_predictor: bool,
+        monotone_guard: bool,
+        is_followup_round: bool,
+    ) -> Result<SolveReport, Refusal> {
+        if !(1..=512).contains(&iterations) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("NeDO iterations {iterations} must lie in 1..=512"),
+            ));
+        }
+        let Some(weights) = self.nedo_weights.clone() else {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "NewtonStrategy::Nedo requires loaded weights via Solver::set_nedo_weights",
+            )
+            .repair("Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` to a converted `.ftxnedo` file (see tools/nedo/PIN.md)."));
+        };
+
+        let mut rep = SolveReport {
+            energy_start: self.potential_ctx(&self.x, ctx)?,
+            ..SolveReport::default()
+        };
+        let mut energy = rep.energy_start;
+        if self.nfree == 0 {
+            rep.converged = true;
+            rep.energy_end = energy;
+            return Ok(rep);
+        }
+
+        // Ensure cached 1-ring MeshGraph and recurrent history match current topology & frame.
+        let need_rebuild = match &self.nedo_runtime {
+            None => true,
+            Some(rt) => {
+                rt.graph.num_verts() != self.x.len()
+                    || rt.axis_frame != self.nedo_axis_frame
+                    || rt.component_ranges != self.nedo_component_ranges
+            }
+        };
+        if need_rebuild {
+            let graph = Arc::new(MeshGraph::from_cloth_model(&self.model)?);
+            let runtime = NedoRuntime::new(
+                graph,
+                weights.initial_scale(),
+                self.nedo_axis_frame,
+                self.nedo_component_ranges.clone(),
+            )?;
+            self.nedo_runtime = Some(runtime);
+        } else if is_followup_round && let Some(rt) = self.nedo_runtime.as_mut() {
+            // Entering a refreshed friction lag round: keep learned log_scale, drop stale displacement.
+            rt.history.clear_last_update();
+        }
+
+        let dat_query_radius = self
+            .contact
+            .as_ref()
+            .map_or(0.02, |c| (4.0 * c.params.dhat).max(0.02));
+        let mut dat_snapshot = match (&self.contact, truncation) {
+            (Some(c), NedoTruncation::Dat) => Some(DatSnapshot::build(
+                c,
+                &self.x,
+                dat_query_radius,
+                DEFAULT_DAT_GAMMA,
+            )),
+            _ => None,
+        };
+
+        let mut best_x = self.x.clone();
+        let mut best_energy = energy;
+
+        // Optional penetration-free, energy-decreasing inertial predictor warm-start (round 0 only).
+        // Matches upstream `zhojyu/nedo` (`predictor_gravity = False` default: pure velocity extrapolation
+        // `x + h*v`, plus full `xt = x + h*v + h^2*g` only when it strictly lowers the incremental potential,
+        // avoiding tensile shocks on pinned cloth while solving free fall in one step).
+        if use_inertial_predictor
+            && !is_followup_round
+            && let StepContext::ImplicitEuler { h, xt, .. } = ctx
+        {
+            let vel_target: Vec<Vec3> = self
+                .x
+                .iter()
+                .zip(&self.v)
+                .map(|(&xi, &vi)| xi + vi * h)
+                .collect();
+            for candidate_target in [&vel_target[..], xt] {
+                let target_dx: Vec<Vec3> = candidate_target
+                    .iter()
+                    .zip(&self.x)
+                    .enumerate()
+                    .map(|(i, (&t, &cur))| {
+                        Vec3::new(
+                            if self.free[3 * i].is_some() {
+                                t.x - cur.x
+                            } else {
+                                0.0
+                            },
+                            if self.free[3 * i + 1].is_some() {
+                                t.y - cur.y
+                            } else {
+                                0.0
+                            },
+                            if self.free[3 * i + 2].is_some() {
+                                t.z - cur.z
+                            } else {
+                                0.0
+                            },
+                        )
+                    })
+                    .collect();
+                if target_dx.iter().all(|d| d.norm2() == 0.0) {
+                    continue;
+                }
+                let (step_dx, needs_refresh, _) =
+                    self.project_nedo_step(&target_dx, ctx, dat_snapshot.as_ref())?;
+                if step_dx.iter().all(|d| d.norm2() == 0.0) {
+                    continue;
+                }
+                let trial: Vec<Vec3> = self
+                    .x
+                    .iter()
+                    .zip(&step_dx)
+                    .map(|(&xi, &d)| xi + d)
+                    .collect();
+                if let Ok(trial_e) = self.potential_ctx(&trial, ctx)
+                    && trial_e < energy
+                {
+                    self.x = trial;
+                    energy = trial_e;
+                    best_energy = energy;
+                    best_x = self.x.clone();
+                    if let Some(c) = &self.contact
+                        && truncation == NedoTruncation::Dat
+                        && needs_refresh
+                    {
+                        dat_snapshot = Some(DatSnapshot::build(
+                            c,
+                            &self.x,
+                            dat_query_radius,
+                            DEFAULT_DAT_GAMMA,
+                        ));
+                    }
+                }
+            }
+        }
+
+        let free_mask: Vec<[bool; 3]> = (0..self.x.len())
+            .map(|i| {
+                [
+                    self.free[3 * i].is_some(),
+                    self.free[3 * i + 1].is_some(),
+                    self.free[3 * i + 2].is_some(),
+                ]
+            })
+            .collect();
+
+        let mut runtime = self.nedo_runtime.take().expect("initialized NeDO runtime");
+
+        let scale = ctx.scale();
+        let mut stagnant_iters = 0usize;
+        let mut early_stationary = false;
+
+        let loop_res: Result<(), Refusal> = (|| {
+            for _ in 0..iterations {
+                let g_free = self.gradient_ctx(&self.x, ctx);
+                if g_free.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        "NeDO gradient is non-finite",
+                    ));
+                }
+                let res_inf = max_abs_or_nan(&g_free);
+                rep.residual = res_inf;
+                if res_inf == 0.0 {
+                    rep.last_step = 0.0;
+                    early_stationary = true;
+                    break;
+                }
+                let g_world = self.displacement(&g_free);
+                let pred_dx = forward_step(
+                    &weights,
+                    &runtime.graph,
+                    &g_world,
+                    &free_mask,
+                    runtime.axis_frame,
+                    &mut runtime.history,
+                    &mut runtime.scratch,
+                )?;
+
+                // Zero fixed components before truncation.
+                let masked_dx: Vec<Vec3> = pred_dx
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &d)| {
+                        Vec3::new(
+                            if free_mask[i][0] { d.x } else { 0.0 },
+                            if free_mask[i][1] { d.y } else { 0.0 },
+                            if free_mask[i][2] { d.z } else { 0.0 },
+                        )
+                    })
+                    .collect();
+
+                let (mut actual_dx, needs_refresh, clipped) =
+                    self.project_nedo_step(&masked_dx, ctx, dat_snapshot.as_ref())?;
+                rep.ccd_limited += usize::from(clipped);
+
+                // Constitutive domain & finiteness backtracking guard (never accept an out-of-domain state).
+                let mut accepted_trial: Option<(Vec<Vec3>, f64)> = None;
+                let mut domain_scale = 1.0_f64;
+                for _ in 0..16 {
+                    let trial: Vec<Vec3> = self
+                        .x
+                        .iter()
+                        .zip(&actual_dx)
+                        .map(|(&xi, &d)| xi + d * domain_scale)
+                        .collect();
+                    match self.potential_ctx(&trial, ctx) {
+                        Ok(e) => {
+                            accepted_trial = Some((trial, e));
+                            break;
+                        }
+                        Err(err) if err.code == RefusalCode::OutOfRange => {
+                            domain_scale *= 0.5;
+                            rep.halvings += 1;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+                if domain_scale < 1.0 {
+                    for d in &mut actual_dx {
+                        *d = *d * domain_scale;
+                    }
+                }
+
+                let (trial_x, trial_energy) = match accepted_trial {
+                    Some(pair) => pair,
+                    None => {
+                        // Trial could not stay inside characterized domain: keep current x and damp scale.
+                        actual_dx.fill(Vec3::ZERO);
+                        runtime
+                            .history
+                            .record_applied_update(&actual_dx, runtime.axis_frame)?;
+                        runtime.history.damp_log_scale(-1.0);
+                        rep.nedo_iterations += 1;
+                        continue;
+                    }
+                };
+
+                // Catastrophic spike guard: if energy jumps far above best_energy, roll back to
+                // best_x and damp log_scale instead of drifting away from the basin.
+                let spike_limit = best_energy + 10.0 * best_energy.abs().max(1.0);
+                if monotone_guard && trial_energy > spike_limit {
+                    self.x = best_x.clone();
+                    energy = best_energy;
+                    runtime.history.clear_last_update();
+                    runtime.history.damp_log_scale(-1.0);
+                    if let Some(c) = &self.contact
+                        && truncation == NedoTruncation::Dat
+                    {
+                        dat_snapshot = Some(DatSnapshot::build(
+                            c,
+                            &self.x,
+                            dat_query_radius,
+                            DEFAULT_DAT_GAMMA,
+                        ));
+                    }
+                    rep.nedo_iterations += 1;
+                    continue;
+                }
+
+                self.x = trial_x;
+                energy = trial_energy;
+                rep.nedo_iterations += 1;
+                let step_inf = actual_dx.iter().fold(0.0_f64, |m, d| {
+                    m.max(d.x.abs()).max(d.y.abs()).max(d.z.abs())
+                });
+                rep.last_step = step_inf;
+                runtime
+                    .history
+                    .record_applied_update(&actual_dx, runtime.axis_frame)?;
+
+                let mut escalated = false;
+                if let Some(c) = self.contact.as_mut()
+                    && c.escalate_barrier_if_crushed(&self.x)
+                {
+                    energy = self.potential_ctx(&self.x, ctx)?;
+                    best_x = self.x.clone();
+                    best_energy = energy;
+                    escalated = true;
+                }
+                if let Some(c) = &self.contact
+                    && truncation == NedoTruncation::Dat
+                    && (needs_refresh || escalated)
+                {
+                    dat_snapshot = Some(DatSnapshot::build(
+                        c,
+                        &self.x,
+                        dat_query_radius,
+                        DEFAULT_DAT_GAMMA,
+                    ));
+                }
+
+                if energy < best_energy {
+                    best_energy = energy;
+                    best_x = self.x.clone();
+                    stagnant_iters = 0;
+                } else {
+                    stagnant_iters += 1;
+                }
+
+                // When polishing with second-order Newton, hand off early once NeDO's displacement
+                // shrinks below tolerance or plateaus so we don't waste neural passes near the floor.
+                if polish != NedoPolish::FixedIterations
+                    && ((step_inf / scale < 0.25 * self.tol && res_inf < 1e-6)
+                        || stagnant_iters >= 6)
+                {
+                    break;
+                }
+            }
+            Ok(())
+        })();
+
+        self.nedo_runtime = Some(runtime);
+        loop_res?;
+
+        if monotone_guard && energy > best_energy {
+            self.x = best_x;
+            energy = best_energy;
+        }
+        rep.energy_end = energy;
+
+        if early_stationary {
+            rep.converged = true;
+            return Ok(rep);
+        }
+
+        match polish {
+            NedoPolish::FixedIterations => {
+                let g_final = self.gradient_ctx(&self.x, ctx);
+                if g_final.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        "NeDO final gradient is non-finite",
+                    ));
+                }
+                rep.residual = max_abs_or_nan(&g_final);
+                rep.energy_end = self.potential_ctx(&self.x, ctx)?;
+                rep.nedo_fixed_budget = true;
+                rep.converged = true;
+                Ok(rep)
+            }
+            NedoPolish::ProjectedNewton => {
+                let polish_rep = self.minimize_projected_newton(ctx)?;
+                Ok(merge_nedo_and_polish(rep, polish_rep))
+            }
+            NedoPolish::TrustRegion => {
+                let polish_rep = self.minimize_trust_region(ctx, 0.05, 0.5, 1e-12, 0)?;
+                Ok(merge_nedo_and_polish(rep, polish_rep))
+            }
+        }
+    }
+
+    /// Applies per-vertex DAT (when enabled), exact additive CCD (`Contact::step_bound`), and
+    /// dihedral branch-cut capping to a candidate NeDO displacement `dx`.
+    fn project_nedo_step(
+        &self,
+        dx: &[Vec3],
+        ctx: StepContext<'_>,
+        dat_snapshot: Option<&DatSnapshot>,
+    ) -> Result<(Vec<Vec3>, bool, bool), Refusal> {
+        let mut clipped = false;
+        let mut needs_refresh = false;
+        let mut step_dx = if let (Some(c), Some(snap)) = (&self.contact, dat_snapshot) {
+            let proj = snap.project(c, &self.x, dx);
+            clipped |= proj.clipped;
+            needs_refresh |= proj.needs_refresh;
+            proj.applied_dx
+        } else {
+            dx.to_vec()
+        };
+
+        // Exact thickness-aware additive CCD certification + dihedral branch-cut guard.
+        let ccd_alpha = self
+            .contact
+            .as_ref()
+            .map_or(1.0, |c| c.step_bound(&self.x, &step_dx));
+        if !ccd_alpha.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "NeDO CCD step bound became non-finite",
+            ));
+        }
+        let p_free = self.pack_free(&step_dx);
+        let dih_alpha = self.dihedral_step_bound(&p_free, ctx);
+        let alpha = ccd_alpha.min(dih_alpha);
+        if alpha < 1.0 {
+            clipped = true;
+            for d in &mut step_dx {
+                *d = *d * alpha;
+            }
+        }
+        Ok((step_dx, needs_refresh, clipped))
+    }
+
+    fn minimize_projected_newton(&mut self, ctx: StepContext<'_>) -> Result<SolveReport, Refusal> {
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -3681,7 +4387,7 @@ impl Solver {
             }
             self.x = carried;
         }
-        let mut rep = match self.minimize_ctx(ctx) {
+        let mut rep = match self.minimize_ctx_with_opts(ctx, guess.is_none()) {
             Ok(rep) => rep,
             Err(e) => {
                 self.x = x0;
@@ -3715,6 +4421,8 @@ impl Solver {
             rep.halvings += again.halvings;
             rep.roundoff_steps += again.roundoff_steps;
             rep.pcg_iterations += again.pcg_iterations;
+            rep.nedo_iterations += again.nedo_iterations;
+            rep.nedo_fixed_budget |= again.nedo_fixed_budget;
             rep.converged = again.converged;
             rep.energy_end = again.energy_end;
             rep.residual = again.residual;
@@ -3945,6 +4653,8 @@ impl Solver {
             rep.halvings += again.halvings;
             rep.roundoff_steps += again.roundoff_steps;
             rep.pcg_iterations += again.pcg_iterations;
+            rep.nedo_iterations += again.nedo_iterations;
+            rep.nedo_fixed_budget |= again.nedo_fixed_budget;
             rep.converged = again.converged;
             rep.energy_end = again.energy_end;
             rep.residual = again.residual;
@@ -4267,6 +4977,18 @@ impl Solver {
             ));
         }
         self.check_static_air_load()?;
+        if matches!(
+            self.newton_strategy,
+            NewtonStrategy::Nedo {
+                polish: NedoPolish::FixedIterations,
+                ..
+            }
+        ) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                "static equilibrium requires certified convergence (ProjectedNewton or TrustRegion polish), not NedoPolish::FixedIterations",
+            ));
+        }
         let mut trial = self.clone();
         trial.audit_self_contact()?;
         let rep = trial.minimize(None)?;
@@ -6744,6 +7466,416 @@ mod strategy_and_integrator_tests {
             "failed Generalized-alpha warm start must leave solver.x unchanged at x0"
         );
     }
+
+    fn test_nedo_weights() -> Arc<NedoWeights> {
+        let n = crate::nedo::expected_param_count(8, 1);
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        let params: Vec<f32> = (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                (((s >> 40) as f32) / (1u64 << 24) as f32 - 0.5) * 0.2
+            })
+            .collect();
+        let prov = crate::nedo::NedoUpstreamProvenance {
+            repo: "synthetic".to_owned(),
+            commit: "unit-test".to_owned(),
+            checkpoint: "unit-test".to_owned(),
+            checkpoint_sha256: "0".repeat(64),
+            license: "Apache-2.0".to_owned(),
+        };
+        Arc::new(NedoWeights::from_raw_params(8, 1, 1e-4, 1e-5, params, prov).unwrap())
+    }
+
+    fn flat_body_plate(z: f64, half: f64) -> Body {
+        // Outward-wound closed thin slab below `z` so contact tests work cleanly.
+        let z_bot = z - 0.05;
+        let verts = vec![
+            Vec3::new(-half, -half, z_bot),
+            Vec3::new(half, -half, z_bot),
+            Vec3::new(half, half, z_bot),
+            Vec3::new(-half, half, z_bot),
+            Vec3::new(-half, -half, z),
+            Vec3::new(half, -half, z),
+            Vec3::new(half, half, z),
+            Vec3::new(-half, half, z),
+        ];
+        let tris = vec![
+            [4, 5, 6],
+            [4, 6, 7], // top (+z)
+            [0, 2, 1],
+            [0, 3, 2], // bottom (-z)
+            [0, 1, 5],
+            [0, 5, 4], // front (-y)
+            [2, 3, 7],
+            [2, 7, 6], // back (+y)
+            [1, 2, 6],
+            [1, 6, 5], // right (+x)
+            [3, 0, 4],
+            [3, 4, 7], // left (-x)
+        ];
+        Body::new(verts, tris, 0.01).expect("valid plate body")
+    }
+
+    fn nedo_test_grid(
+        nx: usize,
+        ny: usize,
+        spacing: f64,
+        mem: Membrane,
+        bend: f64,
+        density: f64,
+    ) -> (ClothModel, Vec<Vec3>) {
+        let (rest2d, tris) = grid(
+            spacing * (nx as f64),
+            spacing * (ny as f64),
+            nx,
+            ny,
+            Vec2::ZERO,
+        );
+        let x: Vec<Vec3> = rest2d.iter().map(|p| Vec3::new(p.x, p.y, 0.0)).collect();
+        let model = ClothModel::new(rest2d, &tris, mem, bend, density).expect("valid grid");
+        (model, x)
+    }
+
+    #[test]
+    fn gradient_ctx_matches_assemble_ctx_across_physics() {
+        let (mut model, mut x) = nedo_test_grid(
+            2,
+            2,
+            0.04,
+            Membrane::orthotropic(120.0, 90.0, 0.2, 35.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        // Deform slightly out of plane so both membrane and bending gradients are non-trivial.
+        for (i, p) in x.iter_mut().enumerate() {
+            p.x *= 1.02;
+            p.z += 0.015 + 0.004 * ((i % 3) as f64) - 0.002 * ((i / 3) as f64);
+        }
+        model.bending_model = BendingModel::DiscreteShells;
+        let mut fixed = vec![[false; 3]; x.len()];
+        fixed[0] = [true; 3];
+        fixed[2] = [true, false, true];
+
+        let mut solver = Solver::new(model, x.clone(), &fixed, Vec3::new(0.0, 0.0, -9.81));
+        solver.damping = DampingOptions {
+            air_drag: Some(crate::AirDrag::default()),
+            rayleigh_membrane_s: 0.002,
+            rayleigh_bending_s: 0.001,
+        };
+        let body = flat_body_plate(0.009, 0.5);
+        let cparams = ContactParams {
+            dhat: 0.005,
+            thickness: 0.001,
+            kappa: 100.0,
+            mu: 0.4,
+            eps_v: 0.01,
+        };
+        solver = solver.with_contact(body, cparams).expect("clear start");
+        let h = 0.01;
+        let x0 = x.clone();
+        // Move slightly to produce non-zero friction slip.
+        let mut x1 = x.clone();
+        for (i, p) in x1.iter_mut().enumerate() {
+            if !fixed[i][0] {
+                p.x += 0.001;
+            }
+            if !fixed[i][2] {
+                p.z -= 0.001;
+            }
+        }
+        solver.contact.as_mut().unwrap().update_lag(&x0, &x1, h);
+
+        let xt: Vec<Vec3> = x0
+            .iter()
+            .map(|&p| p + Vec3::new(0.0, 0.0, -9.81 * h * h))
+            .collect();
+        let damp_ie = DampingStep::build(
+            &solver.model,
+            solver.damping,
+            &x0,
+            h,
+            VelocityMap::ImplicitEuler {
+                x0: &x0,
+                inv_h: 1.0 / h,
+            },
+        )
+        .unwrap();
+        let ctx_ie = StepContext::ImplicitEuler {
+            xt: &xt,
+            h,
+            damping: damp_ie.as_ref(),
+        };
+        let (g_ass, _) = solver.assemble_ctx(&x1, ctx_ie, false, false);
+        let g_fast = solver.gradient_ctx(&x1, ctx_ie);
+        assert_eq!(g_ass.len(), g_fast.len());
+        let max_diff_ie = g_ass
+            .iter()
+            .zip(&g_fast)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_diff_ie <= 1e-12,
+            "ImplicitEuler gradient_ctx diff {max_diff_ie}"
+        );
+
+        // Static context.
+        let (g_ass_s, _) = solver.assemble_ctx(&x1, StepContext::Static, false, false);
+        let g_fast_s = solver.gradient_ctx(&x1, StepContext::Static);
+        let max_diff_s = g_ass_s
+            .iter()
+            .zip(&g_fast_s)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_diff_s <= 1e-12, "Static gradient_ctx diff {max_diff_s}");
+
+        // Generalized-alpha context.
+        let ga_params = GeneralizedAlphaParams::new(0.4).unwrap();
+        let ctx_ga = StepContext::GeneralizedAlpha {
+            x0: &x0,
+            xt: &xt,
+            h,
+            params: ga_params,
+            damping: None,
+        };
+        let (g_ass_ga, _) = solver.assemble_ctx(&x1, ctx_ga, false, false);
+        let g_fast_ga = solver.gradient_ctx(&x1, ctx_ga);
+        let max_diff_ga = g_ass_ga
+            .iter()
+            .zip(&g_fast_ga)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_diff_ga <= 1e-12,
+            "GeneralizedAlpha gradient_ctx diff {max_diff_ga}"
+        );
+    }
+
+    #[test]
+    fn dat_local_clipping_preserves_distant_vertex_motion_and_thickness_gap() {
+        let (model, mut x) = nedo_test_grid(
+            1,
+            1,
+            0.1,
+            Membrane::orthotropic(100.0, 100.0, 0.2, 40.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        // Place vertex 0 very close to the plate (z = 0.0025), vertices 1..3 tilted high (z = 0.05).
+        x[0].z = 0.0025;
+        x[1].z = 0.05;
+        x[2].z = 0.05;
+        x[3].z = 0.05;
+        let fixed = vec![[false; 3]; x.len()];
+        let body = flat_body_plate(0.0, 0.5);
+        let thickness = 0.001;
+        let params = ContactParams {
+            dhat: 0.005,
+            thickness,
+            kappa: 100.0,
+            mu: 0.0,
+            eps_v: 0.01,
+        };
+        let solver = Solver::new(model, x.clone(), &fixed, Vec3::new(0.0, 0.0, -9.81))
+            .with_contact(body, params)
+            .expect("clear start");
+        let contact = solver.contact.as_ref().unwrap();
+        let snap = DatSnapshot::build(contact, &x, 0.04, DEFAULT_DAT_GAMMA);
+
+        // Propose downward step of -0.01 m on all 4 vertices: v0 would penetrate plate, v3 is far above.
+        let dx = vec![Vec3::new(0.0, 0.0, -0.01); 4];
+        let proj = snap.project(contact, &x, &dx);
+        assert!(proj.clipped, "vertex 0 must be clipped by DAT");
+        let next: Vec<Vec3> = x
+            .iter()
+            .zip(&proj.applied_dx)
+            .map(|(&a, &b)| a + b)
+            .collect();
+        // Vertex 0 stays strictly above plate + thickness!
+        assert!(
+            next[0].z > thickness,
+            "DAT must keep clipped vertex strictly above thickness ({} <= {thickness})",
+            next[0].z
+        );
+        // Distant vertex 3 moves the full -0.01 m (not stalled by vertex 0 as global ACCD would)!
+        assert!(
+            (proj.applied_dx[3].z - (-0.01)).abs() <= 1e-12,
+            "distant vertex should not be stalled by local contact (got {})",
+            proj.applied_dx[3].z
+        );
+        assert!(contact.first_intersection(&next).is_none());
+        assert!(contact.min_gap(&next, 0.05).unwrap() > 0.0);
+    }
+
+    #[test]
+    fn nedo_solver_missing_weights_and_static_fixed_refuse_fail_closed() {
+        let (model, x) = nedo_test_grid(
+            1,
+            1,
+            0.05,
+            Membrane::orthotropic(100.0, 100.0, 0.2, 40.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        let mut fixed = vec![[false; 3]; x.len()];
+        fixed[0] = [true; 3];
+        fixed[1] = [true; 3];
+        let mut solver = Solver::new(model, x.clone(), &fixed, Vec3::new(0.0, 0.0, -9.81));
+        solver.newton_strategy = NewtonStrategy::nedo_default();
+        let err = solver.step(0.01).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert_eq!(solver.x, x);
+
+        solver.set_nedo_weights(test_nedo_weights());
+        solver.newton_strategy = NewtonStrategy::nedo_fixed_default();
+        let err = solver.static_solve().unwrap_err();
+        assert_eq!(err.code, RefusalCode::OutOfRange);
+    }
+
+    #[test]
+    fn nedo_solver_hanging_cloth_polish_matches_projected_newton() {
+        let (model, x) = nedo_test_grid(
+            2,
+            2,
+            0.04,
+            Membrane::orthotropic(120.0, 100.0, 0.2, 40.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        let mut fixed = vec![[false; 3]; x.len()];
+        fixed[0] = [true; 3];
+        fixed[1] = [true; 3];
+        fixed[2] = [true; 3];
+        let g = Vec3::new(0.0, 0.0, -9.81);
+
+        let mut ref_solver = Solver::new(model.clone(), x.clone(), &fixed, g);
+        let mut nedo_pn = Solver::new(model.clone(), x.clone(), &fixed, g);
+        nedo_pn.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 8,
+            polish: NedoPolish::ProjectedNewton,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        nedo_pn.set_nedo_weights(test_nedo_weights());
+
+        let mut nedo_tr = Solver::new(model, x, &fixed, g);
+        nedo_tr.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 8,
+            polish: NedoPolish::TrustRegion,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        nedo_tr.set_nedo_weights(test_nedo_weights());
+
+        for _ in 0..3 {
+            let r_ref = ref_solver.step(0.01).unwrap();
+            let r_pn = nedo_pn.step(0.01).unwrap();
+            let r_tr = nedo_tr.step(0.01).unwrap();
+            assert!(r_ref.converged && r_pn.converged && r_tr.converged);
+            assert!(r_pn.nedo_iterations > 0);
+            assert!(!r_pn.nedo_fixed_budget);
+            assert!(r_tr.nedo_iterations > 0);
+            let max_err_pn = ref_solver
+                .x
+                .iter()
+                .zip(&nedo_pn.x)
+                .map(|(a, b)| (*a - *b).norm())
+                .fold(0.0_f64, f64::max);
+            let max_err_tr = ref_solver
+                .x
+                .iter()
+                .zip(&nedo_tr.x)
+                .map(|(a, b)| (*a - *b).norm())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                max_err_pn <= 1e-5,
+                "NeDO+PN drifted {max_err_pn} m from ProjectedNewton"
+            );
+            assert!(
+                max_err_tr <= 1e-5,
+                "NeDO+TR drifted {max_err_tr} m from ProjectedNewton"
+            );
+        }
+    }
+
+    #[test]
+    fn nedo_solver_contact_drape_with_thickness_stays_penetration_free_and_deterministic() {
+        let (model, mut x) = nedo_test_grid(
+            2,
+            2,
+            0.04,
+            Membrane::orthotropic(120.0, 100.0, 0.2, 40.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        for p in &mut x {
+            p.z = 0.012;
+        }
+        let fixed = vec![[false; 3]; x.len()];
+        let body = flat_body_plate(0.0, 0.5);
+        let params = ContactParams {
+            dhat: 0.004,
+            thickness: 0.001,
+            kappa: 200.0,
+            mu: 0.3,
+            eps_v: 0.01,
+        };
+
+        let make = |polish| {
+            let mut s = Solver::new(model.clone(), x.clone(), &fixed, Vec3::new(0.0, 0.0, -9.81))
+                .with_contact(body.clone(), params)
+                .unwrap();
+            s.newton_strategy = NewtonStrategy::Nedo {
+                iterations: 10,
+                polish,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            };
+            s.set_nedo_weights(test_nedo_weights());
+            s
+        };
+
+        // 1. Certified ProjectedNewton polish + determinism check.
+        let mut s1 = make(NedoPolish::ProjectedNewton);
+        let mut s2 = make(NedoPolish::ProjectedNewton);
+        for _ in 0..5 {
+            let r1 = s1.step(0.01).unwrap();
+            let r2 = s2.step(0.01).unwrap();
+            assert_eq!(s1.x, s2.x, "NeDO must be bit-identical across runs");
+            assert_eq!(r1.nedo_iterations, r2.nedo_iterations);
+            let c = s1.contact.as_ref().unwrap();
+            assert!(c.first_intersection(&s1.x).is_none());
+            assert!(c.min_gap(&s1.x, 0.1).unwrap() > 0.0);
+        }
+
+        // 2. FixedIterations rollout: zero crossings, strictly positive gap, honest fixed-budget flag.
+        let mut sf = make(NedoPolish::FixedIterations);
+        for _ in 0..5 {
+            let rf = sf.step(0.01).unwrap();
+            assert!(rf.nedo_fixed_budget);
+            assert_eq!(
+                rf.factorizations, 0,
+                "FixedIterations must do zero LDLT factorizations"
+            );
+            assert!(rf.residual.is_finite());
+            let c = sf.contact.as_ref().unwrap();
+            assert!(c.first_intersection(&sf.x).is_none());
+            assert!(c.min_gap(&sf.x, 0.1).unwrap() > 0.0);
+        }
+    }
+}
+
+/// Merges telemetry from a NeDO neural phase and its subsequent exact second-order polish.
+fn merge_nedo_and_polish(nedo: SolveReport, mut polish: SolveReport) -> SolveReport {
+    polish.energy_start = nedo.energy_start;
+    polish.nedo_iterations += nedo.nedo_iterations;
+    polish.ccd_limited += nedo.ccd_limited;
+    polish.halvings += nedo.halvings;
+    polish
 }
 
 /// Infinity norm of a slice that propagates any `NaN` rather than absorbing it into `0.0`.

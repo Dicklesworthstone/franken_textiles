@@ -40,6 +40,10 @@ const SIM_OPTIONS: &[&str] = &[
     "subdivision-max-halvings",
     "subdivision-max-trials",
     "newton-strategy",
+    "nedo-weights",
+    "nedo-iterations",
+    "nedo-polish",
+    "nedo-truncation",
     "integrator",
     "rho-inf",
     "bending-model",
@@ -434,6 +438,10 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "subdivision-max-halvings",
             "subdivision-max-trials",
             "newton-strategy",
+            "nedo-weights",
+            "nedo-iterations",
+            "nedo-polish",
+            "nedo-truncation",
             "integrator",
             "rho-inf",
             "bending-model",
@@ -513,6 +521,7 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
     };
     if wants_sim {
         let run_options = super::drape_options(args)?;
+        super::load_nedo_weights(args, &run_options)?;
         super::two_start::options(args, &run_options)?;
         super::drape_pose(args)?;
         super::parse_thumb_pose(args)?;
@@ -1077,7 +1086,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
         DEFAULT_BAND_HEIGHT_MM, QUALIFY_DRAPE_STEPS, QUALIFY_EASES, QUALIFY_SEW_STEPS,
         band_fit_spec, band_pattern_from_girth, evaluate_band, fabric_key,
     };
-    use ftx_drape::run::{DrapeBody, drape, viewer};
+    use ftx_drape::run::{DrapeBody, drape_with_nedo, viewer};
 
     known_options(
         args,
@@ -1101,6 +1110,10 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             "hands",
             "compression",
             "newton-strategy",
+            "nedo-weights",
+            "nedo-iterations",
+            "nedo-polish",
+            "nedo-truncation",
             "integrator",
             "rho-inf",
             "bending-model",
@@ -1143,6 +1156,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     opts.sew_steps = QUALIFY_SEW_STEPS;
     opts.drape_steps = QUALIFY_DRAPE_STEPS;
     opts.validate()?;
+    let nedo_weights = super::load_nedo_weights(args, &opts)?;
 
     let input = super::fabric::load(args)?;
     let (data, meas_bytes, mut pat, published, _ws_lock) = if let Some(ws) = ws_arg.as_deref() {
@@ -1290,7 +1304,14 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             super::reserve_drape_output(&sim_dir)?;
             let pattern = Pattern::new(bpat);
             let started = std::time::Instant::now();
-            let mut run = drape(&pattern, &spec, &body, &opts, |line| eprintln!("{line}"))?;
+            let mut run = drape_with_nedo(
+                &pattern,
+                &spec,
+                &body,
+                &opts,
+                nedo_weights.clone(),
+                |line| eprintln!("{line}"),
+            )?;
             run.report["body_contact_proxy"] =
                 skin.contact_proxy_basis_with_rest_and_skinning(&rest_skin, skinning);
             let mut report = run.report.clone();

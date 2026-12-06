@@ -2,6 +2,8 @@
 //! pattern, place and start it on a body, sew and drape it, record the fold-up, and read the metrics and
 //! flags into a `sim_report.json`-shaped report (spec 04 §6.11).
 
+use std::sync::Arc;
+
 use ftx_core::np::percentile;
 use ftx_core::py::round;
 use ftx_core::{Refusal, RefusalCode, Vec3, det, receipt::sha256_hex};
@@ -24,6 +26,7 @@ use crate::garment::{
 use crate::integrator::TimeIntegrator;
 use crate::metrics::{MIN_FRAMES, MetricsInput, metrics};
 use crate::nearest::NearestTree;
+use crate::nedo::{NedoPolish, NedoWeights};
 use crate::scene::{
     Fabric, PartFrames, PhaseAudit, PhaseReport, RefusedSubstep, RejectedEndpoint, Scene,
     SceneBuildOptions, casings_at_cut_length, elastic_casings, run_phase_audited,
@@ -496,7 +499,31 @@ pub fn drape(
     opts: &DrapeOptions,
     progress: impl FnMut(&str),
 ) -> Result<DrapeRun, Refusal> {
-    drape_observed(pattern, fit_spec, body, opts, progress, &mut None)
+    drape_observed_with_nedo(pattern, fit_spec, body, opts, None, progress, &mut None)
+}
+
+/// [`drape`] with optional pre-loaded NeDO neural optimizer weights (required when
+/// `opts.newton_strategy` is [`NewtonStrategy::Nedo`]).
+///
+/// # Errors
+/// As [`drape`], plus fail-closed refusal if `NewtonStrategy::Nedo` is requested without weights.
+pub fn drape_with_nedo(
+    pattern: &Pattern,
+    fit_spec: &Value,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    nedo_weights: Option<Arc<NedoWeights>>,
+    progress: impl FnMut(&str),
+) -> Result<DrapeRun, Refusal> {
+    drape_observed_with_nedo(
+        pattern,
+        fit_spec,
+        body,
+        opts,
+        nedo_weights,
+        progress,
+        &mut None,
+    )
 }
 
 fn effective_arm_deg(body: &DrapeBody) -> Result<f64, Refusal> {
@@ -528,10 +555,34 @@ pub fn drape_observed(
     fit_spec: &Value,
     body: &DrapeBody,
     opts: &DrapeOptions,
+    progress: impl FnMut(&str),
+    refused: &mut Option<RefusedRun>,
+) -> Result<DrapeRun, Refusal> {
+    drape_observed_with_nedo(pattern, fit_spec, body, opts, None, progress, refused)
+}
+
+/// [`drape_observed`] with optional pre-loaded NeDO weights.
+///
+/// # Errors
+/// As [`drape_observed`], plus immediate refusal when `NewtonStrategy::Nedo` is requested without
+/// weights.
+pub fn drape_observed_with_nedo(
+    pattern: &Pattern,
+    fit_spec: &Value,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    nedo_weights: Option<Arc<NedoWeights>>,
     mut progress: impl FnMut(&str),
     refused: &mut Option<RefusedRun>,
 ) -> Result<DrapeRun, Refusal> {
     *refused = None;
+    if matches!(opts.newton_strategy, NewtonStrategy::Nedo { .. }) && nedo_weights.is_none() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "NewtonStrategy::Nedo requires loaded NeDO weights",
+        )
+        .repair("Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` to a converted `.ftxnedo` file (see tools/nedo/PIN.md)."));
+    }
     let arm_deg = effective_arm_deg(body)?;
     let scope = simulation_scope(pattern)?;
     let material = crate::material::resolve(pattern, opts)?;
@@ -544,8 +595,14 @@ pub fn drape_observed(
         simulated = casings_at_cut_length(pattern, &elastics);
         &simulated
     };
-    let (scene, display_contact) =
+    let (mut scene, display_contact) =
         start_scene(pattern, body, &material, &elastics, &mut progress, refused)?;
+    if let Some(weights) = nedo_weights {
+        scene.solver.set_nedo_weights(weights);
+        if let Some(ranges) = contiguous_outfit_component_ranges(&scene) {
+            let _ = scene.solver.set_nedo_component_ranges(Some(ranges));
+        }
+    }
     drape_from_start(
         pattern,
         fit_spec,
@@ -914,6 +971,60 @@ fn start_scene(
     Ok((scene, display_contact))
 }
 
+/// When a multi-garment outfit pattern (`outfit.rs`, `"{garment_id}::{instance}"`) welds into
+/// contiguous vertex ranges per garment, returns those ranges so NeDO assigns independent per-garment
+/// `log_scale` and gradient RMS with shared weights and joint DAT (Paper Algorithm 1).
+fn contiguous_outfit_component_ranges(scene: &Scene) -> Option<Vec<std::ops::Range<usize>>> {
+    let mut garment_prefixes: Vec<&str> = Vec::new();
+    let mut instance_group: Vec<usize> = Vec::with_capacity(scene.mesh.instances.len());
+    for id in &scene.mesh.instances {
+        let (prefix, _) = id.split_once("::")?;
+        let idx = match garment_prefixes.iter().position(|&p| p == prefix) {
+            Some(i) => i,
+            None => {
+                garment_prefixes.push(prefix);
+                garment_prefixes.len() - 1
+            }
+        };
+        instance_group.push(idx);
+    }
+    if garment_prefixes.len() < 2 {
+        return None;
+    }
+    let nv = scene.solver.x.len();
+    let mut welded_group = vec![None::<usize>; nv];
+    for (v, &w) in scene.weld.iter().enumerate() {
+        let g = instance_group[scene.mesh.owner[v]];
+        if welded_group[w].is_some_and(|prev| prev != g) {
+            return None;
+        }
+        welded_group[w] = Some(g);
+    }
+    contiguous_group_ranges(&welded_group, garment_prefixes.len())
+}
+
+fn contiguous_group_ranges(
+    welded_group: &[Option<usize>],
+    expected_groups: usize,
+) -> Option<Vec<std::ops::Range<usize>>> {
+    if expected_groups < 2 || welded_group.is_empty() {
+        return None;
+    }
+    let nv = welded_group.len();
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    while start < nv {
+        let g = welded_group[start]?;
+        let mut end = start + 1;
+        while end < nv && welded_group[end] == Some(g) {
+            end += 1;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    (ranges.len() == expected_groups).then_some(ranges)
+}
+
 /// [`drape_observed`] from the started scene on: the fold-up record, the sewing, draping and settling
 /// phases, and the report.
 #[allow(clippy::too_many_arguments)]
@@ -1258,6 +1369,24 @@ fn static_equilibrium(scene: &Scene, policy: &StaticEquilibriumOptions, material
         let mut trial = scene.solver.clone();
         trial.tol = policy.correction_tolerance_m;
         trial.max_newton = policy.max_newton_iterations;
+        // Static equilibrium always requires certified second-order convergence, even when the
+        // preceding dynamic rollout opted into fixed-budget neural steps.
+        if let NewtonStrategy::Nedo {
+            iterations,
+            polish: NedoPolish::FixedIterations,
+            truncation,
+            inertial_predictor,
+            monotone_guard,
+        } = trial.newton_strategy
+        {
+            trial.newton_strategy = NewtonStrategy::Nedo {
+                iterations,
+                polish: NedoPolish::ProjectedNewton,
+                truncation,
+                inertial_predictor,
+                monotone_guard,
+            };
+        }
         let solve = trial.static_solve().map_err(|mut refusal| {
             if refusal.code == RefusalCode::NotConverged {
                 refusal.repairs = vec![
@@ -1451,6 +1580,43 @@ fn add_numerical_report(
     });
     if !opts.newton_strategy.is_default() {
         report["numerical"]["newton_strategy"] = json!(opts.newton_strategy);
+    }
+    if let NewtonStrategy::Nedo {
+        polish, truncation, ..
+    } = opts.newton_strategy
+    {
+        let mut nedo_iterations_total = 0usize;
+        let mut fixed_budget_steps = 0usize;
+        let mut max_final_residual_n = 0.0_f64;
+        for sample in sew.samples.iter().chain(&drape.samples) {
+            if let Some(partition) = &sample.time_subdivision {
+                for sub in &partition.accepted {
+                    nedo_iterations_total += sub.step.solve.nedo_iterations;
+                    fixed_budget_steps += usize::from(sub.step.solve.nedo_fixed_budget);
+                    max_final_residual_n = max_final_residual_n.max(sub.step.solve.residual);
+                }
+            } else {
+                nedo_iterations_total += sample.solve.nedo_iterations;
+                fixed_budget_steps += usize::from(sample.solve.nedo_fixed_budget);
+                max_final_residual_n = max_final_residual_n.max(sample.solve.residual);
+            }
+        }
+        let mut nedo_entry = json!({
+            "polish": polish,
+            "truncation": truncation,
+            "nedo_iterations_total": nedo_iterations_total,
+            "fixed_budget_steps": fixed_budget_steps,
+            "max_final_residual_n": max_final_residual_n,
+            "weights_sha256": scene
+                .and_then(|s| s.solver.nedo_weights())
+                .map(|w| w.payload_sha256()),
+        });
+        if fixed_budget_steps > 0 {
+            nedo_entry["no_claim"] = json!(
+                "Fixed-iteration NeDO steps certify penetration-free DAT/ACCD and constitutive-domain admission only; they are not Newton-tolerance equilibrium certificates or physical fit claims."
+            );
+        }
+        report["numerical"]["nedo"] = nedo_entry;
     }
     if !opts.integrator.is_default() {
         report["numerical"]["integrator"] = json!(opts.integrator);
@@ -2927,6 +3093,142 @@ mod knit_material_report_tests {
                 .is_some_and(|flag| flag.contains("NaN m/s")),
             "expected NaN speed in gating flag, got {:?}",
             report["gating"]
+        );
+    }
+
+    #[test]
+    fn nedo_numerical_report_is_opt_in_and_carries_honest_no_claim_for_fixed_budget() {
+        let mut default_report = json!({"flags": [], "gating": []});
+        let step_default = crate::scene::PhaseStep {
+            solve: crate::SolveReport {
+                converged: true,
+                iterations: 3,
+                ..crate::SolveReport::default()
+            },
+            max_speed_m_s: 0.01,
+            contact: None,
+            time_subdivision: None,
+        };
+        let phase_default = PhaseReport {
+            steps: 1,
+            samples: vec![step_default],
+            ..PhaseReport::default()
+        };
+        add_numerical_report(
+            &mut default_report,
+            None,
+            &PhaseReport::default(),
+            &phase_default,
+            &DrapeOptions::default(),
+            None,
+            0.0,
+        );
+        assert!(default_report["numerical"].get("nedo").is_none());
+        assert!(default_report["numerical"].get("newton_strategy").is_none());
+
+        let step_nedo_polished = crate::scene::PhaseStep {
+            solve: crate::SolveReport {
+                converged: true,
+                iterations: 2,
+                nedo_iterations: 4,
+                nedo_fixed_budget: false,
+                residual: 1e-6,
+                ..crate::SolveReport::default()
+            },
+            max_speed_m_s: 0.005,
+            contact: None,
+            time_subdivision: None,
+        };
+        let opts_polished = DrapeOptions {
+            newton_strategy: NewtonStrategy::nedo_default(),
+            ..DrapeOptions::default()
+        };
+        assert!(opts_polished.validate().is_ok());
+        let mut polished_report = json!({"flags": [], "gating": []});
+        add_numerical_report(
+            &mut polished_report,
+            None,
+            &PhaseReport::default(),
+            &PhaseReport {
+                steps: 1,
+                samples: vec![step_nedo_polished],
+                ..PhaseReport::default()
+            },
+            &opts_polished,
+            None,
+            0.0,
+        );
+        assert_eq!(
+            polished_report["numerical"]["nedo"]["nedo_iterations_total"],
+            4
+        );
+        assert_eq!(
+            polished_report["numerical"]["nedo"]["fixed_budget_steps"],
+            0
+        );
+        assert!(
+            polished_report["numerical"]["nedo"]
+                .get("no_claim")
+                .is_none()
+        );
+
+        let step_nedo_fixed = crate::scene::PhaseStep {
+            solve: crate::SolveReport {
+                converged: true,
+                iterations: 0,
+                nedo_iterations: 4,
+                nedo_fixed_budget: true,
+                residual: 0.02,
+                ..crate::SolveReport::default()
+            },
+            max_speed_m_s: 0.005,
+            contact: None,
+            time_subdivision: None,
+        };
+        let opts_fixed = DrapeOptions {
+            newton_strategy: NewtonStrategy::nedo_fixed_default(),
+            ..DrapeOptions::default()
+        };
+        assert!(opts_fixed.validate().is_ok());
+        let mut fixed_report = json!({"flags": [], "gating": []});
+        add_numerical_report(
+            &mut fixed_report,
+            None,
+            &PhaseReport::default(),
+            &PhaseReport {
+                steps: 1,
+                samples: vec![step_nedo_fixed],
+                ..PhaseReport::default()
+            },
+            &opts_fixed,
+            None,
+            0.0,
+        );
+        assert_eq!(fixed_report["numerical"]["nedo"]["fixed_budget_steps"], 1);
+        assert!(fixed_report["numerical"]["nedo"]["no_claim"].is_string());
+
+        let mut bad_opts = DrapeOptions::default();
+        bad_opts.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 0,
+            polish: crate::NedoPolish::ProjectedNewton,
+            truncation: crate::NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        assert!(bad_opts.validate().is_err());
+
+        // Outfit contiguous component ranges: single garment -> None, multi-garment -> ranges.
+        assert_eq!(
+            contiguous_group_ranges(&[Some(0), Some(0), Some(0)], 1),
+            None
+        );
+        assert_eq!(
+            contiguous_group_ranges(&[Some(0), Some(0), Some(1), Some(1), Some(1)], 2),
+            Some(vec![0..2, 2..5])
+        );
+        assert_eq!(
+            contiguous_group_ranges(&[Some(0), Some(1), Some(0)], 2),
+            None
         );
     }
 }

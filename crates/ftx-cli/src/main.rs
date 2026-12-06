@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use ftx_body::{
     AnnyModel, BodyFrames, FREE, HandCollider, Legs, Pose, PosedBody, RestBody, SkinMesh,
@@ -51,9 +52,12 @@ use ftx_core::receipt::sha256_hex;
 use ftx_core::{Refusal, RefusalCode};
 use ftx_drape::animation::{mesh_map, pc2, seam_colours, strain_colours};
 use ftx_drape::collider::{SurfaceAudit, audit_surface};
-use ftx_drape::run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_observed, viewer};
+use ftx_drape::nedo::NedoWeights;
+use ftx_drape::run::{
+    DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_observed_with_nedo, viewer,
+};
 use ftx_drape::stepping::SubdivisionOptions;
-use ftx_drape::{NewtonStrategy, TimeIntegrator};
+use ftx_drape::{NedoPolish, NedoTruncation, NewtonStrategy, TimeIntegrator};
 use ftx_pattern::{Measurements, Pattern, alter, format_table, validate};
 use serde_json::{Value, json};
 
@@ -72,7 +76,7 @@ const USAGE: &str = "usage:
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
             [--left-arm-deg DEG --right-arm-deg DEG] (independent initial arms; overrides --arm-deg)
             [--time-step-s SECONDS] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6] [--spread-clearance-mm 3] [--spread-seam-pp 1.5] [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
-            [--newton-strategy projected|adaptive-ilu|trust-region] [--newton-tol-m-s M/S] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
+            [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH] [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations] [--nedo-truncation dat|global-accd] [--newton-tol-m-s M/S] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
             [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
             [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]] [--self-stick-slip-mus F --self-stick-slip-muk F [--self-stick-slip-v F]]
             [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
@@ -87,7 +91,7 @@ const USAGE: &str = "usage:
             [--left-arm-deg DEG --right-arm-deg DEG] (both in 0..=180 degrees from vertical)
             [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300] (independent frictionless comparison)
             [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
-            [--newton-strategy projected|adaptive-ilu|trust-region] [--newton-tol-m-s M/S] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
+            [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH] [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations] [--nedo-truncation dat|global-accd] [--newton-tol-m-s M/S] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
             [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
             [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]] [--self-stick-slip-mus F --self-stick-slip-muk F [--self-stick-slip-v F]]
             [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
@@ -97,10 +101,11 @@ const USAGE: &str = "usage:
             (ftx-knit/1 requires --fabric with a source-bearing coupled knit material; swatch gauge does not supply a mechanical law)
             [--res 960x540] (size of the pictures a refused drape leaves under DIR/refused)
   ftx drape OUTFIT.json --measurements M --out NEW_DIR --self-contact-mm MM [--model PATH] [--json]
+  ftx nedo inspect WEIGHTS [--json]
   ftx qualify (--ws WS | --measurements M --out DIR) [--pattern P] [--fabric F.json | --material-bindings B.json] [--model PATH] [--body-fit REPORT] [--arm-deg DEG]
               [--left-arm-deg DEG --right-arm-deg DEG]
               [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON]
-              [--compression F] [--newton-strategy projected|adaptive-ilu|trust-region] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
+              [--compression F] [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH] [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations] [--nedo-truncation dat|global-accd] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
               [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
               [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]]
               [--construction-standard] [--hem-width-mm MM] [--hem-mass-mult F] [--hem-bending-mult F] [--seam-width-mm MM] [--seam-mass-mult F] [--seam-bending-mult F] [--json]
@@ -1328,12 +1333,66 @@ fn drape_options(args: &Args) -> Result<DrapeOptions, Refusal> {
             "projected" => NewtonStrategy::ProjectedNewton,
             "adaptive-ilu" => NewtonStrategy::adaptive_ilu_default(),
             "trust-region" => NewtonStrategy::trust_region_default(),
+            "nedo" => NewtonStrategy::nedo_default(),
+            "nedo-fixed" => NewtonStrategy::nedo_fixed_default(),
             _ => {
                 return Err(bad_input(
-                    "--newton-strategy must be projected, adaptive-ilu or trust-region",
+                    "--newton-strategy must be projected, adaptive-ilu, trust-region, nedo or nedo-fixed",
                 ));
             }
         };
+    }
+    if let NewtonStrategy::Nedo {
+        iterations,
+        polish,
+        truncation,
+        ..
+    } = &mut opts.newton_strategy
+    {
+        if let Some(v) = args.options.get("nedo-iterations") {
+            let n: usize = v
+                .parse()
+                .map_err(|_| bad_input("--nedo-iterations must be a positive integer"))?;
+            if n == 0 || n > 1024 {
+                return Err(bad_input(
+                    "--nedo-iterations must be a positive integer in 1..=1024",
+                ));
+            }
+            *iterations = n;
+        }
+        if let Some(v) = args.options.get("nedo-polish") {
+            *polish = match v.as_str() {
+                "projected-newton" => NedoPolish::ProjectedNewton,
+                "trust-region" => NedoPolish::TrustRegion,
+                "fixed-iterations" => NedoPolish::FixedIterations,
+                _ => {
+                    return Err(bad_input(
+                        "--nedo-polish must be projected-newton, trust-region or fixed-iterations",
+                    ));
+                }
+            };
+        }
+        if let Some(v) = args.options.get("nedo-truncation") {
+            *truncation = match v.as_str() {
+                "dat" => NedoTruncation::Dat,
+                "global-accd" => NedoTruncation::GlobalAccd,
+                _ => {
+                    return Err(bad_input("--nedo-truncation must be dat or global-accd"));
+                }
+            };
+        }
+    } else if let Some(key) = [
+        "nedo-weights",
+        "nedo-iterations",
+        "nedo-polish",
+        "nedo-truncation",
+    ]
+    .iter()
+    .find(|k| args.options.contains_key(**k))
+    {
+        return Err(bad_input(format!(
+            "--{key} requires --newton-strategy nedo or nedo-fixed"
+        )));
     }
     if let Some(integrator) = args.options.get("integrator") {
         opts.integrator = match integrator.as_str() {
@@ -1747,6 +1806,109 @@ pub(crate) fn write_drape_output(
     workspace::write_new(&out.join("sim_report.json"), &bytes)
 }
 
+/// Maximum size of a NeDO weight file loaded through CLI (16 MiB; pinned `2026-12-05.ftxnedo` is ~423 KiB).
+const MAX_NEDO_WEIGHTS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Resolves and validates NeDO weights when `NewtonStrategy::Nedo` is active; returns `Ok(None)`
+/// otherwise. Refuses fail-closed if weights are missing, non-regular, oversized, or corrupt.
+pub(crate) fn load_nedo_weights(
+    args: &Args,
+    opts: &DrapeOptions,
+) -> Result<Option<Arc<NedoWeights>>, Refusal> {
+    if !matches!(opts.newton_strategy, NewtonStrategy::Nedo { .. }) {
+        if args.options.contains_key("nedo-weights") {
+            return Err(bad_input(
+                "--nedo-weights requires --newton-strategy nedo or nedo-fixed",
+            ));
+        }
+        return Ok(None);
+    }
+    let path = args
+        .options
+        .get("nedo-weights")
+        .cloned()
+        .or_else(|| {
+            std::env::var("FTX_NEDO_WEIGHTS")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .ok_or_else(|| {
+            bad_input(
+                "NeDO solver strategy requires weights via --nedo-weights PATH or FTX_NEDO_WEIGHTS",
+            )
+            .repair(
+                "convert upstream checkpoints/2026-12-05.pt with tools/nedo/convert_nedo.py or pass --nedo-weights PATH",
+            )
+        })?;
+    let bytes = read_regular_bounded(
+        std::path::Path::new(&path),
+        MAX_NEDO_WEIGHTS_BYTES,
+        "NeDO weights",
+    )?;
+    let weights = NedoWeights::from_auto_bytes(&bytes)?;
+    Ok(Some(Arc::new(weights)))
+}
+
+/// `ftx nedo inspect WEIGHTS [--json]`: verify container integrity and print weight metadata.
+fn cmd_nedo(args: &Args) -> Result<(Value, i32, String), Refusal> {
+    known_options(args, "nedo", &[])?;
+    match args.positional.get(1).map(String::as_str) {
+        Some("inspect") => {
+            if args.positional.len() != 3 {
+                return Err(
+                    bad_input("ftx nedo inspect requires exactly one weight file")
+                        .repair("usage: ftx nedo inspect WEIGHTS [--json]"),
+                );
+            }
+            let path = &args.positional[2];
+            let bytes = read_regular_bounded(
+                std::path::Path::new(path),
+                MAX_NEDO_WEIGHTS_BYTES,
+                "NeDO weights",
+            )?;
+            let file_sha256 = sha256_hex(&bytes);
+            let weights = NedoWeights::from_auto_bytes(&bytes)?;
+            let h = weights.header();
+            let result = json!({
+                "schema": "ftx-nedo-inspect/1",
+                "path": path,
+                "file_bytes": bytes.len(),
+                "file_sha256": file_sha256,
+                "format_version": h.format_version,
+                "architecture": h.architecture,
+                "width": h.width,
+                "depth": h.depth,
+                "input_dim": h.input_dim,
+                "initial_scale": h.initial_scale,
+                "layer_norm_eps": h.layer_norm_eps,
+                "compression": h.compression,
+                "param_count": h.param_count,
+                "payload_sha256": h.payload_sha256,
+                "upstream": h.upstream,
+            });
+            let text = format!(
+                "NeDO weights: {} ({} bytes)\n  architecture: {} (width={}, depth={}, input_dim={}, params={})\n  initial_scale: {:e}, layer_norm_eps: {:e}\n  payload_sha256: {}\n  upstream: {} @ {} ({})",
+                path,
+                bytes.len(),
+                h.architecture,
+                h.width,
+                h.depth,
+                h.input_dim,
+                h.param_count,
+                h.initial_scale,
+                h.layer_norm_eps,
+                h.payload_sha256,
+                h.upstream.repo,
+                h.upstream.commit,
+                h.upstream.checkpoint,
+            );
+            Ok((result, 0, text))
+        }
+        _ => Err(bad_input("unknown ftx nedo subcommand")
+            .repair("usage: ftx nedo inspect WEIGHTS [--json]")),
+    }
+}
+
 fn cmd_drape(args: &Args) -> Result<(Value, i32, String), Refusal> {
     cmd_drape_bound(args, None)
 }
@@ -1772,6 +1934,10 @@ fn cmd_drape_bound(
             "subdivision-max-halvings",
             "subdivision-max-trials",
             "newton-strategy",
+            "nedo-weights",
+            "nedo-iterations",
+            "nedo-polish",
+            "nedo-truncation",
             "integrator",
             "rho-inf",
             "bending-model",
@@ -1839,6 +2005,7 @@ fn cmd_drape_bound(
         ],
     )?;
     let opts = drape_options(args)?;
+    let nedo_weights = load_nedo_weights(args, &opts)?;
     let pair = two_start::options(args, &opts)?;
     let pose = drape_pose(args)?;
     let thumbs = parse_thumb_pose(args)?;
@@ -1863,6 +2030,7 @@ fn cmd_drape_bound(
             pattern_path,
             &pat,
             &opts,
+            nedo_weights,
             pose,
             thumbs,
             skinning,
@@ -1985,29 +2153,32 @@ fn cmd_drape_bound(
     let started = std::time::Instant::now();
     let mut refused = None;
     let mut run = if let Some(prepared) = &outfit {
-        prepared.drape_observed(
+        prepared.drape_observed_with_nedo(
             &spec,
             &body,
             &opts,
+            nedo_weights.clone(),
             |line| eprintln!("{line}"),
             &mut refused,
         )
     } else if let Some(policy) = pair {
-        ftx_drape::two_start::drape_observed(
+        ftx_drape::two_start::drape_observed_with_nedo(
             &pattern,
             &spec,
             &body,
             &opts,
             &policy,
+            nedo_weights.clone(),
             |line| eprintln!("{line}"),
             &mut refused,
         )
     } else {
-        drape_observed(
+        drape_observed_with_nedo(
             &pattern,
             &spec,
             &body,
             &opts,
+            nedo_weights.clone(),
             |line| eprintln!("{line}"),
             &mut refused,
         )
@@ -2595,6 +2766,7 @@ fn main() -> ExitCode {
         Some("round") => emit("round", args.json, round::cmd_round(&args)),
         Some("qualify") => emit("qualify", args.json, round::cmd_qualify(&args)),
         Some("drape") => emit("drape", args.json, cmd_drape(&args)),
+        Some("nedo") => emit("nedo", args.json, cmd_nedo(&args)),
         Some("body") => emit("body", args.json, cmd_body(&args)),
         Some("alter") => emit("alter", args.json, cmd_alter(&args)),
         Some("measure") => emit("measure", args.json, measure::run(&args)),
@@ -5165,6 +5337,154 @@ mod tests {
         assert_eq!(err.code, RefusalCode::InvalidDocument, "{err}");
         assert!(err.message.contains("--audit-patch 'collar'"), "{err}");
         assert!(!out.exists(), "invalid --audit-patch must not create --out");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nedo_cli_flags_and_inspect_round_trip_and_refuse_misuse() {
+        // Default nedo and nedo-fixed options parse cleanly.
+        let nedo = drape_options(
+            &parse(
+                &[
+                    "drape",
+                    "--newton-strategy",
+                    "nedo",
+                    "--nedo-iterations",
+                    "6",
+                    "--nedo-polish",
+                    "trust-region",
+                    "--nedo-truncation",
+                    "global-accd",
+                ]
+                .map(String::from),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            nedo.newton_strategy,
+            NewtonStrategy::Nedo {
+                iterations: 6,
+                polish: NedoPolish::TrustRegion,
+                truncation: NedoTruncation::GlobalAccd,
+                inertial_predictor: true,
+                monotone_guard: true,
+            }
+        );
+
+        let fixed = drape_options(
+            &parse(&["drape", "--newton-strategy", "nedo-fixed"].map(String::from)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fixed.newton_strategy, NewtonStrategy::nedo_fixed_default());
+
+        // NeDO sub-options without --newton-strategy nedo|nedo-fixed must refuse fail-closed.
+        for bad in [
+            vec!["drape", "--nedo-iterations", "4"],
+            vec!["drape", "--nedo-polish", "fixed-iterations"],
+            vec!["drape", "--nedo-truncation", "dat"],
+            vec!["drape", "--nedo-weights", "w.ftxnedo"],
+            vec![
+                "drape",
+                "--newton-strategy",
+                "nedo",
+                "--nedo-iterations",
+                "0",
+            ],
+            vec![
+                "drape",
+                "--newton-strategy",
+                "nedo",
+                "--nedo-polish",
+                "bogus",
+            ],
+            vec![
+                "drape",
+                "--newton-strategy",
+                "nedo",
+                "--nedo-truncation",
+                "bogus",
+            ],
+        ] {
+            let parsed = parse(&bad.into_iter().map(String::from).collect::<Vec<_>>()).unwrap();
+            assert!(drape_options(&parsed).is_err(), "expected refusal");
+        }
+
+        // `ftx round` without --sim refuses --nedo-weights.
+        let round_no_sim =
+            parse(&["round", "absent-ws", "--nedo-weights", "w.ftxnedo"].map(String::from))
+                .unwrap();
+        let err = round::cmd_round(&round_no_sim).unwrap_err();
+        assert!(
+            err.message
+                .contains("--nedo-weights requires --sim or --stills"),
+            "{err}"
+        );
+
+        // Write a synthetic .ftxnedo file and inspect + load it through cmd_nedo / load_nedo_weights.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("ftx-cli-nedo-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let weights_path = root.join("synth.ftxnedo");
+        let n_params = ftx_drape::nedo::expected_param_count(8, 1);
+        let params: Vec<f32> = (0..n_params)
+            .map(|i| ((i % 13) as f32 - 6.0) * 0.01)
+            .collect();
+        let bytes = NedoWeights::from_raw_params(
+            8,
+            1,
+            1e-4,
+            1e-5,
+            params,
+            ftx_drape::nedo::NedoUpstreamProvenance {
+                repo: "synthetic-cli-test".into(),
+                commit: "test".into(),
+                checkpoint: "synth".into(),
+                checkpoint_sha256: "0".repeat(64),
+                license: "Apache-2.0".into(),
+            },
+        )
+        .unwrap()
+        .to_ftxnedo_bytes(true)
+        .unwrap();
+        std::fs::write(&weights_path, &bytes).unwrap();
+
+        let inspect_args =
+            parse(&["nedo", "inspect", weights_path.to_str().unwrap()].map(String::from)).unwrap();
+        let (val, code, text) = cmd_nedo(&inspect_args).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(val["schema"], "ftx-nedo-inspect/1");
+        assert_eq!(val["width"], 8);
+        assert_eq!(val["depth"], 1);
+        assert_eq!(val["param_count"], n_params);
+        assert!(text.contains("width=8"), "{text}");
+
+        // load_nedo_weights loads explicit --nedo-weights and refuses corrupt bytes.
+        let drape_args = parse(
+            &[
+                "drape",
+                "--newton-strategy",
+                "nedo",
+                "--nedo-weights",
+                weights_path.to_str().unwrap(),
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let opts = drape_options(&drape_args).unwrap();
+        let loaded = load_nedo_weights(&drape_args, &opts).unwrap().unwrap();
+        assert_eq!(loaded.width(), 8);
+
+        let corrupt = root.join("corrupt.ftxnedo");
+        std::fs::write(&corrupt, b"NOT_A_VALID_NEDO_FILE").unwrap();
+        let bad_inspect =
+            parse(&["nedo", "inspect", corrupt.to_str().unwrap()].map(String::from)).unwrap();
+        assert!(cmd_nedo(&bad_inspect).is_err());
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use ftx_core::{Refusal, Vec3};
 use ftx_drape::motion::{MotionOptions, MotionReport, advance_body, advance_body_carried};
-use ftx_drape::run::{ContactState, DrapeBody, DrapeOptions, DrapeState, drape, resume};
+use ftx_drape::run::{ContactState, DrapeBody, DrapeOptions, DrapeState, drape_with_nedo, resume};
 use ftx_drape::scene::{PartFrames, Scene};
 use ftx_drape::stepping::SubdivisionOptions;
 use ftx_drape::{
@@ -783,7 +783,45 @@ impl Session {
         progress: impl FnMut(&str),
     ) -> Result<Self, String> {
         let base = body.base_arm_deg();
-        Self::start_posed(body, pattern, fit_spec, settings, base, base, progress)
+        Self::start_posed_with_nedo(
+            body, pattern, fit_spec, settings, base, base, None, progress,
+        )
+    }
+
+    /// As [`Session::start`], loading validated local NeDO weights before sewing and draping.
+    ///
+    /// # Errors
+    /// Oversized or corrupt weight bytes, or any refusal of [`Session::start_posed_with_nedo`].
+    pub fn start_with_nedo(
+        body: PosableBody,
+        pattern: &Value,
+        fit_spec: &Value,
+        settings: SessionSettings,
+        nedo_weight_bytes: &[u8],
+        progress: impl FnMut(&str),
+    ) -> Result<Self, String> {
+        if nedo_weight_bytes.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+            return Err(format!(
+                "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+                nedo_weight_bytes.len(),
+                crate::MAX_NEDO_WEIGHTS_BYTES
+            ));
+        }
+        let weights = std::sync::Arc::new(
+            ftx_drape::NedoWeights::from_auto_bytes(nedo_weight_bytes)
+                .map_err(|r| r.to_string())?,
+        );
+        let base = body.base_arm_deg();
+        Self::start_posed_with_nedo(
+            body,
+            pattern,
+            fit_spec,
+            settings,
+            base,
+            base,
+            Some(weights),
+            progress,
+        )
     }
 
     /// Sews and drapes `pattern` on `body` with the left and right arm at these sampled angles (degrees
@@ -800,12 +838,46 @@ impl Session {
         settings: SessionSettings,
         left_deg: f64,
         right_deg: f64,
+        progress: impl FnMut(&str),
+    ) -> Result<Self, String> {
+        Self::start_posed_with_nedo(
+            body, pattern, fit_spec, settings, left_deg, right_deg, None, progress,
+        )
+    }
+
+    /// As [`Session::start_posed`], optionally attaching validated [`ftx_drape::NedoWeights`].
+    ///
+    /// # Errors
+    /// As [`Session::start_posed`], plus missing weights if `settings.newton_strategy` is `Nedo`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_posed_with_nedo(
+        body: PosableBody,
+        pattern: &Value,
+        fit_spec: &Value,
+        settings: SessionSettings,
+        left_deg: f64,
+        right_deg: f64,
+        nedo_weights: Option<std::sync::Arc<ftx_drape::NedoWeights>>,
         mut progress: impl FnMut(&str),
     ) -> Result<Self, String> {
         let (options, motion, carry_m) = session_options(settings)?;
+        if matches!(options.newton_strategy, NewtonStrategy::Nedo { .. }) && nedo_weights.is_none()
+        {
+            return Err(
+                "SessionSettings selected NewtonStrategy::Nedo without loading local NeDO weights"
+                    .into(),
+            );
+        }
         let pattern = Pattern::new(pattern.clone());
         let run = on_body(&body, left_deg, right_deg, |drape_body| {
-            drape(&pattern, fit_spec, drape_body, &options, &mut progress)
+            drape_with_nedo(
+                &pattern,
+                fit_spec,
+                drape_body,
+                &options,
+                nedo_weights,
+                &mut progress,
+            )
         })?;
         let frames = json!({"count": run.fold.frames.len(), "fold": run.fold.fold, "zip": run.fold.zip,
                             "sew": run.fold.sew, "drape": run.fold.drape});
@@ -871,6 +943,37 @@ impl Session {
             carry_m,
             last_move: Value::Null,
         })
+    }
+
+    /// Loads and verifies local `.ftxnedo` or `NEDW` NeDO weights into this live session's solver
+    /// (zero network uploads) and returns the verified header metadata JSON.
+    ///
+    /// # Errors
+    /// Oversized, unrecognized, or corrupt weight bytes.
+    pub fn load_nedo_weights(&mut self, bytes: &[u8]) -> Result<Value, String> {
+        if bytes.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+            return Err(format!(
+                "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+                bytes.len(),
+                crate::MAX_NEDO_WEIGHTS_BYTES
+            ));
+        }
+        let weights = ftx_drape::NedoWeights::from_auto_bytes(bytes).map_err(|r| r.to_string())?;
+        let summary = json!({
+            "schema": "ftx-nedo-weights-inspect/1",
+            "header": weights.header(),
+            "param_count": weights.param_count(),
+            "payload_sha256": weights.payload_sha256(),
+        });
+        self.scene
+            .solver
+            .set_nedo_weights(std::sync::Arc::new(weights));
+        Ok(summary)
+    }
+
+    /// Removes any loaded NeDO weights from this live session's solver.
+    pub fn clear_nedo_weights(&mut self) {
+        self.scene.solver.clear_nedo_weights();
     }
 
     /// The cloth's state, from which [`Session::resume_posed`] continues exactly as this session will.
@@ -946,6 +1049,7 @@ fn session_options(
             max_shifts,
         } => pcg_iters <= 256 && max_shifts <= 16,
         NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+        NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
     };
     if !strategy_within_budget {
         return Err("configured newton_strategy exceeds the browser solver work budget".into());

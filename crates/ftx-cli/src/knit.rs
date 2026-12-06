@@ -35,8 +35,8 @@ use ftx_drape::dye::{
     stretch_and_pore_from_drape_receipt,
 };
 use ftx_drape::knit::{
-    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc,
-    poincloux_uniaxial_curve,
+    KnitDrapeOptions, PoinclouxParams, audit_solver_knit_patch, drape_knit_doc_with_nedo,
+    mesh_knit_doc, poincloux_uniaxial_curve,
 };
 use ftx_export::dye::{export_exp4_bleed_swatch_kit, verify_and_export_dye_program_with_receipt};
 use ftx_export::knit::{
@@ -2344,6 +2344,7 @@ pub(super) fn cmd_drape_knit(
     pattern_path: &str,
     pat: &Value,
     opts: &ftx_drape::run::DrapeOptions,
+    nedo_weights: Option<std::sync::Arc<ftx_drape::nedo::NedoWeights>>,
     pose: ftx_body::Pose,
     thumbs: Option<ftx_body::ThumbPose>,
     skinning: ftx_body::SkinningMode,
@@ -2446,7 +2447,7 @@ pub(super) fn cmd_drape_knit(
     };
 
     let started = std::time::Instant::now();
-    let drape_res = drape_knit_doc(&doc, &body, &knit_opts)?;
+    let drape_res = drape_knit_doc_with_nedo(&doc, &body, &knit_opts, nedo_weights)?;
 
     let patch_audit = if let Some(zone) = audit_zone {
         Some(audit_solver_knit_patch(
@@ -7254,6 +7255,7 @@ mod tests {
             pat_path.to_str().unwrap(),
             &pat_val,
             &bad_opts,
+            None,
             ftx_body::Pose::a_pose(35.0),
             None,
             ftx_body::SkinningMode::LinearBlend,

@@ -5,6 +5,7 @@
 //! diagnostic samples that same continuum model; it does not run an independent yarn-level RVE.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ftx_core::{Refusal, RefusalCode, Vec3, det};
 use ftx_pattern::knit::KnitDoc;
@@ -15,10 +16,11 @@ use ftx_pattern::materials::{Evidence, Mechanics};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::cloth::{ClothModel, Solver};
+use crate::cloth::{ClothModel, NewtonStrategy, Solver};
 use crate::contact::Body;
 use crate::elements::Membrane;
 use crate::material::KnitMaterial;
+use crate::nedo::NedoWeights;
 use crate::run::{DrapeBody, DrapeOptions, GRAVITY};
 use crate::stepping::SubdivisionOptions;
 
@@ -835,6 +837,31 @@ pub fn drape_knit_doc(
     body: &DrapeBody,
     opts: &KnitDrapeOptions,
 ) -> Result<KnitDrapeResult, Refusal> {
+    drape_knit_doc_with_nedo(doc, body, opts, None)
+}
+
+/// [`drape_knit_doc`] with optional pre-loaded NeDO neural optimizer weights.
+///
+/// # Errors
+/// As [`drape_knit_doc`], plus immediate refusal when `NewtonStrategy::Nedo` is requested without
+/// weights.
+pub fn drape_knit_doc_with_nedo(
+    doc: &KnitDoc,
+    body: &DrapeBody,
+    opts: &KnitDrapeOptions,
+    nedo_weights: Option<Arc<NedoWeights>>,
+) -> Result<KnitDrapeResult, Refusal> {
+    if matches!(opts.drape_opts.newton_strategy, NewtonStrategy::Nedo { .. })
+        && nedo_weights.is_none()
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "NewtonStrategy::Nedo requires loaded NeDO weights",
+        )
+        .repair(
+            "Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` (see tools/nedo/PIN.md).",
+        ));
+    }
     doc.validate()?;
     check_material_gauge(doc, &opts.material)?;
     let mut material = resolve_material(&opts.material, &opts.drape_opts)?;
@@ -919,6 +946,9 @@ pub fn drape_knit_doc(
     solver.tol = options.tol;
     solver.pcg_iters = options.pcg_iters;
     solver.newton_strategy = options.newton_strategy;
+    if let Some(weights) = nedo_weights {
+        solver.set_nedo_weights(weights);
+    }
     solver.integrator = options.integrator;
     solver.damping = options.damping;
     if let Some(policy) = options.adaptive_barrier {

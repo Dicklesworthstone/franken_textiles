@@ -124,14 +124,19 @@ JSON; `"palm"`, `"knuckle"` and `"full"` native sleeve colliders forwarding into
 and recorded on `sim_report.json["hand_collider"]` only when non-default, wired across both browser
 workbenches, workers and round handoffs), `newton_strategy`
 (`ProjectedNewton` default omitted from JSON;
-`AdaptiveIlu` and `TrustRegionSteihaug`), `integrator` (`ImplicitEuler` default omitted from
+`AdaptiveIlu`, `TrustRegionSteihaug`, and `Nedo`), `integrator` (`ImplicitEuler` default omitted from
 JSON; `GeneralizedAlpha { rho_inf }`), opt-in physics/damping options including `damping.air_drag`
 with optional uniform world-space ambient wind `air_velocity_m_s` (omitted when `[0, 0, 0]`;
 uncalibrated drag coefficients, no airflow/fit claim), and schedule/tolerance overrides (`step_s`, `sew_steps`,
 `drape_steps`, `newton_tol_m_s`, capped at `sew + drape + settle <= 512`), forwarding them directly
 into `ftx_drape::run::DrapeOptions` while preserving legacy wire JSON when default; `session::SessionSettings`
 on `WebDrapeSession` likewise accepts opt-in `newton_strategy` (refusing `pcg_iters > 256`, `max_shifts > 16`,
-or `cg_iters > 4096` before meshing) and `integrator`. `thermal::microclimate` / wasm32
+`cg_iters > 4096`, or NeDO `iterations == 0 || iterations > 128` before meshing) and `integrator`.
+Local `.ftxnedo` (`FTXNEDO1`) and upstream `NEDW` v1 (raw or gzipped) weight files are verified purely in
+local browser memory (16 MiB cap, zero uploads, SHA-256 / CRC32 + finiteness checked fail-closed) via
+`validate_nedo_weights`, `fold_up_with_nedo`, and `WebDrapeSession::{start_with_nedo, load_nedo_weights, clear_nedo_weights}`;
+fixed-iteration NeDO rollouts publish their residual and explicit `no_claim` without certifying Newton equilibrium
+or physical garment fit. `thermal::microclimate` / wasm32
 `thermal_microclimate` delegates to `ftx_drape::thermal::microclimate::evaluate_json`
 (`ftx-microclimate/1`, 16 MiB cap, `Evidence::Estimate` convection + gray-diffuse enclosure), and
 `materials::lower_visco` / wasm32 `material_lower_visco` delegates to

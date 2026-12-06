@@ -47,6 +47,34 @@ pub fn web_wasm_interface_stamp() -> String {
     WASM_INTERFACE_STAMP.to_owned()
 }
 
+/// Maximum admitted NeDO weight binary size in the browser (16 MiB; pinned `2026-12-05.ftxnedo` is ~423 KiB).
+pub const MAX_NEDO_WEIGHTS_BYTES: usize = 16 * 1024 * 1024;
+
+/// Validate a local `.ftxnedo` or `NEDW` (raw or gzipped) NeDO weight binary completely in
+/// local memory (zero uploads) and return its verified header metadata and SHA-256 payload digest.
+///
+/// # Errors
+/// Fails closed on oversized buffers, unrecognized format, truncated payload, SHA-256 / CRC32
+/// mismatch, or any non-finite weight parameter.
+pub fn validate_nedo_weights(bytes: &[u8]) -> Result<serde_json::Value, ftx_core::Refusal> {
+    if bytes.len() > MAX_NEDO_WEIGHTS_BYTES {
+        return Err(ftx_core::Refusal::new(
+            ftx_core::RefusalCode::BudgetExceeded,
+            format!(
+                "NeDO weight binary ({} bytes) exceeds browser {MAX_NEDO_WEIGHTS_BYTES}-byte limit",
+                bytes.len()
+            ),
+        ));
+    }
+    let weights = ftx_drape::NedoWeights::from_auto_bytes(bytes)?;
+    Ok(serde_json::json!({
+        "schema": "ftx-nedo-weights-inspect/1",
+        "header": weights.header(),
+        "param_count": weights.param_count(),
+        "payload_sha256": weights.payload_sha256(),
+    }))
+}
+
 /// Import evaluated GarmentCode JSON without files or network access. Returns the native pattern
 /// and review report, including hashes of the exact input texts. The additional `pattern_json`,
 /// `report_json` and optional `fit_spec_json` strings match native artifact bytes, preserving Rust's

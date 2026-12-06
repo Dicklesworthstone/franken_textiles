@@ -930,6 +930,71 @@ pub fn fold_up_configured(
     .map_err(|e| JsError::new(&e))
 }
 
+/// Validate local `.ftxnedo` or `NEDW` NeDO weights in memory without uploads and return JSON metadata.
+///
+/// # Errors
+/// Oversized, unrecognized, truncated, or corrupt weight bytes.
+#[wasm_bindgen]
+pub fn validate_nedo_weights(bytes: &[u8]) -> Result<String, JsError> {
+    crate::validate_nedo_weights(bytes)
+        .map(|value| value.to_string())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// As [`fold_up_configured`], supplying local `.ftxnedo` or `NEDW` weight bytes for `NewtonStrategy::Nedo`.
+///
+/// # Errors
+/// Oversized/corrupt weight bytes, invalid settings, or a refused fold.
+#[wasm_bindgen]
+pub fn fold_up_with_nedo(
+    body: &WebBody,
+    pattern: &str,
+    measurements: &str,
+    fit_spec: &str,
+    settings_json: &str,
+    body_fit: Option<String>,
+    nedo_weights: &[u8],
+) -> Result<WebFold, JsError> {
+    if nedo_weights.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+        return Err(JsError::new(&format!(
+            "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+            nedo_weights.len(),
+            crate::MAX_NEDO_WEIGHTS_BYTES
+        )));
+    }
+    let weights = std::sync::Arc::new(
+        ftx_drape::NedoWeights::from_auto_bytes(nedo_weights)
+            .map_err(|e| JsError::new(&e.to_string()))?,
+    );
+    let settings: fold::FoldSettings = serde_json::from_str(settings_json)
+        .map_err(|e| JsError::new(&format!("fold settings: {e}")))?;
+    let source = body_fit.as_deref().map(|report| fold::BodyFitSource {
+        model_sha256: &body.source_sha256,
+        report,
+        arm_deg: settings.arm_abduction_deg,
+    });
+    let parse = |s: &str| -> Result<serde_json::Value, JsError> {
+        serde_json::from_str(s).map_err(|e| JsError::new(&e.to_string()))
+    };
+    fold::fold_up_with_nedo(
+        &body.inner,
+        &parse(pattern)?,
+        &parse(measurements)?,
+        &parse(fit_spec)?,
+        settings,
+        source.as_ref(),
+        Some(weights),
+        ftx_progress,
+    )
+    .map(|mut inner| {
+        inner.report["body"]["model_sha256"] = serde_json::json!(body.source_sha256);
+        inner.report["measurements_sha256"] =
+            serde_json::json!(ftx_core::receipt::sha256_hex(measurements.as_bytes()));
+        WebFold { inner }
+    })
+    .map_err(|e| JsError::new(&e))
+}
+
 /// Local source-locked sewing plan, including explicit multi-pass, reverse-feed and backtack recipes.
 ///
 /// # Errors
@@ -1195,5 +1260,52 @@ impl WebDrapeSession {
     #[must_use]
     pub fn last_move(&self) -> String {
         self.inner.last_move().to_string()
+    }
+
+    /// As the constructor, loading validated local `.ftxnedo` or `NEDW` weights for `NewtonStrategy::Nedo`.
+    ///
+    /// # Errors
+    /// Oversized/corrupt weights, malformed inputs, or a refused drape.
+    pub fn start_with_nedo(
+        body_header: &str,
+        body_data: &[u8],
+        pattern: &str,
+        fit_spec: &str,
+        settings_json: &str,
+        nedo_weights: &[u8],
+    ) -> Result<WebDrapeSession, JsError> {
+        let parse = |name: &str, text: &str| -> Result<serde_json::Value, JsError> {
+            serde_json::from_str(text).map_err(|e| JsError::new(&format!("{name}: {e}")))
+        };
+        let settings = serde_json::from_str(settings_json)
+            .map_err(|e| JsError::new(&format!("session settings: {e}")))?;
+        let body = crate::session::PosableBody::parse(body_header, body_data)
+            .map_err(|e| JsError::new(&e))?;
+        crate::session::Session::start_with_nedo(
+            body,
+            &parse("pattern", pattern)?,
+            &parse("fit specification", fit_spec)?,
+            settings,
+            nedo_weights,
+            ftx_progress,
+        )
+        .map(|inner| WebDrapeSession { inner })
+        .map_err(|e| JsError::new(&e))
+    }
+
+    /// Load and verify local `.ftxnedo` or `NEDW` weights into this live session's solver.
+    ///
+    /// # Errors
+    /// Oversized, unrecognized, or corrupt weight bytes.
+    pub fn load_nedo_weights(&mut self, bytes: &[u8]) -> Result<String, JsError> {
+        self.inner
+            .load_nedo_weights(bytes)
+            .map(|value| value.to_string())
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Detach loaded NeDO weights from this live session's solver.
+    pub fn clear_nedo_weights(&mut self) {
+        self.inner.clear_nedo_weights();
     }
 }

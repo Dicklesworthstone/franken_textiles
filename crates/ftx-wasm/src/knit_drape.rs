@@ -109,6 +109,7 @@ impl KnitDrapeSettings {
                 max_shifts,
             } => pcg_iters <= 256 && max_shifts <= 16,
             NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+            NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
         };
         if !strategy_within_budget {
             return Err(budget(

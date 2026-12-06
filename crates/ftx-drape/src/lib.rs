@@ -37,6 +37,7 @@ pub mod material;
 pub mod metrics;
 pub mod motion;
 pub mod nearest;
+pub mod nedo;
 pub mod outfit;
 mod par;
 pub mod point_cache;
@@ -69,6 +70,7 @@ pub use garment::{
 };
 pub use integrator::TimeIntegrator;
 pub use nearest::{Nearest, NearestTree};
+pub use nedo::{AxisFrame, NedoPolish, NedoTruncation, NedoWeights};
 pub use scene::SceneBuildOptions;
 pub use start::{
     PartFrame, SelfRepulsionOptions, StartState, WrapPlacement, relax_with_repulsion, start_state,

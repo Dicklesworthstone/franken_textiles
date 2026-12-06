@@ -203,6 +203,7 @@ impl Scenario {
                 max_shifts,
             } => pcg_iters <= 256 && max_shifts <= 16,
             crate::NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+            crate::NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
         };
         if !(3..=32_768).contains(&self.max_mesh_points)
             || !(1..=64_000_000).contains(&self.max_vertex_frames)

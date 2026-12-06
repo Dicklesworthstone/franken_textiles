@@ -7,11 +7,13 @@
 //! of a unique equilibrium, and never establish fit on a real wearer.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_pattern::Pattern;
 use serde_json::{Value, json};
 
+use crate::nedo::NedoWeights;
 use crate::run::{DrapeBody, DrapeOptions, DrapeRun};
 
 /// Explicit review policy for two sewing paths. All distances are millimetres.
@@ -377,6 +379,26 @@ pub fn drape_observed(
     body: &DrapeBody,
     opts: &DrapeOptions,
     policy: &TwoStartOptions,
+    progress: impl FnMut(&str),
+    refused: &mut Option<crate::run::RefusedRun>,
+) -> Result<DrapeRun, Refusal> {
+    drape_observed_with_nedo(
+        pattern, fit_spec, body, opts, policy, None, progress, refused,
+    )
+}
+
+/// [`drape_observed`] with optional pre-loaded NeDO weights.
+///
+/// # Errors
+/// As for [`drape_observed`].
+#[allow(clippy::too_many_arguments)]
+pub fn drape_observed_with_nedo(
+    pattern: &Pattern,
+    fit_spec: &Value,
+    body: &DrapeBody,
+    opts: &DrapeOptions,
+    policy: &TwoStartOptions,
+    nedo_weights: Option<Arc<NedoWeights>>,
     mut progress: impl FnMut(&str),
     refused: &mut Option<crate::run::RefusedRun>,
 ) -> Result<DrapeRun, Refusal> {
@@ -387,11 +409,19 @@ pub fn drape_observed(
             "two-start {name}: {} sewing steps",
             options.sew_steps
         ));
-        crate::run::drape_observed(pattern, fit_spec, body, options, &mut progress, refused)
-            .map_err(|mut r| {
-                r.message = format!("two-start {name}: {}", r.message);
-                r
-            })
+        crate::run::drape_observed_with_nedo(
+            pattern,
+            fit_spec,
+            body,
+            options,
+            nedo_weights.clone(),
+            &mut progress,
+            refused,
+        )
+        .map_err(|mut r| {
+            r.message = format!("two-start {name}: {}", r.message);
+            r
+        })
     };
     let mut primary = solve("primary", opts)?;
     let alternate = solve(

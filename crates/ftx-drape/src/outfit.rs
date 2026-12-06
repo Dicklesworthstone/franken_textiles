@@ -2,6 +2,7 @@
 //! Namespacing prevents accidental inter-garment welds; placement and pair friction are never guessed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ftx_core::{Refusal, RefusalCode, receipt::sha256_hex};
 use ftx_pattern::{
@@ -10,6 +11,7 @@ use ftx_pattern::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::nedo::NedoWeights;
 use crate::run::{DrapeBody, DrapeOptions, DrapeRun};
 
 /// Source-pattern composition, not completed frozen garment meshes.
@@ -452,10 +454,33 @@ impl Prepared {
         progress: impl FnMut(&str),
         refused: &mut Option<crate::run::RefusedRun>,
     ) -> Result<DrapeRun, Refusal> {
+        self.drape_observed_with_nedo(fit_spec, body, options, None, progress, refused)
+    }
+
+    /// Drape the outfit with optional pre-loaded NeDO weights.
+    ///
+    /// # Errors
+    /// As for [`Self::drape`], plus missing-weights refusal when `NewtonStrategy::Nedo` is selected.
+    pub fn drape_observed_with_nedo(
+        &self,
+        fit_spec: &Value,
+        body: &DrapeBody,
+        options: &DrapeOptions,
+        nedo_weights: Option<Arc<NedoWeights>>,
+        progress: impl FnMut(&str),
+        refused: &mut Option<crate::run::RefusedRun>,
+    ) -> Result<DrapeRun, Refusal> {
         *refused = None;
         check_options(options)?;
-        let mut run =
-            crate::run::drape_observed(&self.pattern, fit_spec, body, options, progress, refused)?;
+        let mut run = crate::run::drape_observed_with_nedo(
+            &self.pattern,
+            fit_spec,
+            body,
+            options,
+            nedo_weights,
+            progress,
+            refused,
+        )?;
         let owners = run
             .scene
             .mesh
