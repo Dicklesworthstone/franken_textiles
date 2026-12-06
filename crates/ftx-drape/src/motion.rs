@@ -369,6 +369,16 @@ pub(crate) fn advance_body_coupled_with_carry<S: Clone>(
     )
 }
 
+fn max_vertex_speed(velocities: &[Vec3]) -> f64 {
+    velocities.iter().map(|v| v.norm()).fold(0.0, |acc, speed| {
+        if acc.is_nan() || speed.is_nan() {
+            f64::NAN
+        } else {
+            acc.max(speed)
+        }
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn advance_body_inner<S: Clone>(
     solver: &mut Solver,
@@ -674,7 +684,7 @@ fn advance_body_inner<S: Clone>(
             cloth: trial.x.clone(),
             body: new_c.body.vertices.clone(),
             solve,
-            max_speed_m_s: trial.v.iter().map(|v| v.norm()).fold(0.0, f64::max),
+            max_speed_m_s: max_vertex_speed(&trial.v),
             membrane_plastic_dissipation_j: if capture.plastic {
                 trial.membrane_plastic_dissipation_j()?
             } else {
@@ -715,4 +725,25 @@ fn advance_body_inner<S: Clone>(
     *solver = work;
     *state = coupled;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_vertex_speed_never_hides_nan_velocity_as_quiet() {
+        assert_eq!(max_vertex_speed(&[]), 0.0);
+        assert_eq!(
+            max_vertex_speed(&[Vec3::new(3.0, 4.0, 0.0), Vec3::new(0.0, 1.0, 0.0)]),
+            5.0
+        );
+        assert!(
+            max_vertex_speed(&[Vec3::new(0.0, 0.0, 0.0), Vec3::new(f64::NAN, 0.0, 0.0)]).is_nan()
+        );
+        assert!(
+            max_vertex_speed(&[Vec3::new(0.0, 0.0, f64::INFINITY), Vec3::new(1.0, 0.0, 0.0)])
+                .is_infinite()
+        );
+    }
 }

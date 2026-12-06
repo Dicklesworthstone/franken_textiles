@@ -183,11 +183,16 @@ function moveSpeed(samples, previous, solver) {
   if (typeof solver.last_move === "function") {
     try {
       const report = JSON.parse(solver.last_move());
+      if (!report || typeof report !== "object" || Array.isArray(report)) return Infinity;
       if (Object.prototype.hasOwnProperty.call(report, "max_speed_m_s")) {
         const speeds = report.max_speed_m_s;
-        if (!Array.isArray(speeds) || speeds.length !== count
-          || speeds.some(speed => !Number.isFinite(speed) || speed < 0)) return Infinity;
-        return Math.max(...speeds);
+        if (!Array.isArray(speeds) || speeds.length !== count) return Infinity;
+        let fastest = 0;
+        for (const speed of speeds) {
+          if (typeof speed !== "number" || !Number.isFinite(speed) || speed < 0) return Infinity;
+          if (speed > fastest) fastest = speed;
+        }
+        return fastest;
       }
     } catch { return Infinity; }
   }

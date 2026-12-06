@@ -1229,7 +1229,15 @@ test("posing quietness uses all solver velocities and restarts the quiet window 
 });
 
 test("posing stop limits never turn malformed or incomplete velocity evidence into quietness", async () => {
-  const receipts = ["not JSON", ...[null, [], [0, 0], [-1], ["0"], [null]].map(max_speed_m_s => JSON.stringify({ max_speed_m_s }))];
+  const receipts = [
+    "not JSON",
+    "null",
+    "[]",
+    "0",
+    "true",
+    "\"bad\"",
+    ...[null, [], [0, 0], [-1], ["0"], [null]].map(max_speed_m_s => JSON.stringify({ max_speed_m_s })),
+  ];
   for (const lastMove of [...receipts, step => JSON.stringify({ max_speed_m_s: [step > 38 ? 0 : 0.02] })]) {
     const worker = await posingWorker({ failure: "", lastMove });
     await worker.sew({ left: 35, right: 35 });
