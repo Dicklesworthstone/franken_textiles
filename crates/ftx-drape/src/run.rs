@@ -1406,6 +1406,14 @@ fn add_knit_material_report(
     Ok(())
 }
 
+fn max_or_nan(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
 /// Preserve reference metrics; native acceptance additionally requires a quiet instantaneous tail.
 fn consecutive_quiet_steps(phase: &PhaseReport) -> usize {
     phase
@@ -1530,7 +1538,7 @@ fn add_numerical_report(
             .rev()
             .take(SETTLE_QUIET_STEPS)
             .map(|s| s.max_speed_m_s)
-            .fold(drape.max_speed, f64::max);
+            .fold(drape.max_speed, max_or_nan);
         let flag = format!(
             "not numerically settled (maximum speed over the last {SETTLE_QUIET_STEPS} steps {window_speed} m/s; need {SETTLE_QUIET_STEPS} consecutive steps <= {SETTLE_SPEED_M_S} m/s): rerun with more drape steps"
         );
@@ -1671,8 +1679,12 @@ fn add_casing_windows(
             hold["first_gravity_step"] = json!(offset + 1);
             hold["last_gravity_step"] = json!(opts.drape_steps);
             let samples = &phase.samples[offset..];
-            hold["maximum_vertex_speed_m_s"] =
-                json!(samples.iter().map(|s| s.max_speed_m_s).fold(0., f64::max));
+            hold["maximum_vertex_speed_m_s"] = json!(
+                samples
+                    .iter()
+                    .map(|s| s.max_speed_m_s)
+                    .fold(0.0, max_or_nan)
+            );
             hold["quiet_at_1_mm_s"] = json!(
                 samples
                     .iter()
@@ -2875,6 +2887,46 @@ mod knit_material_report_tests {
         assert_eq!(
             report["knit_shell"]["unavailable_assessments"],
             json!(["rib_transition_snap", "pore_grin_through"])
+        );
+    }
+
+    #[test]
+    fn numerical_window_speed_propagates_nan_instead_of_collapsing_to_finite() {
+        assert_eq!(max_or_nan(0.0, 0.02), 0.02);
+        assert!(max_or_nan(0.0, f64::NAN).is_nan());
+        assert!(max_or_nan(f64::NAN, 0.02).is_nan());
+        let step = crate::scene::PhaseStep {
+            solve: crate::SolveReport {
+                converged: true,
+                ..crate::SolveReport::default()
+            },
+            max_speed_m_s: f64::NAN,
+            contact: None,
+            time_subdivision: None,
+        };
+        let drape = PhaseReport {
+            steps: 1,
+            max_speed: 0.0,
+            samples: vec![step],
+            ..PhaseReport::default()
+        };
+        let mut report = json!({"flags": [], "gating": []});
+        add_numerical_report(
+            &mut report,
+            None,
+            &PhaseReport::default(),
+            &drape,
+            &DrapeOptions::default(),
+            None,
+            0.0,
+        );
+        assert_eq!(report["numerical"]["settled"], json!(false));
+        assert!(
+            report["gating"][0]
+                .as_str()
+                .is_some_and(|flag| flag.contains("NaN m/s")),
+            "expected NaN speed in gating flag, got {:?}",
+            report["gating"]
         );
     }
 }
