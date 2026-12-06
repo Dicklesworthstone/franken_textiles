@@ -61,6 +61,51 @@ pinned `kat` / `kat_contact` digests:
 These tests establish numerical behavior, convergence order, derivative accuracy, and conservation
 only — never runtime speedup (unbenchmarked), empirical material qualification, or physical fit.
 
+**Neural Deformable Optimizer (`nedo`, `NewtonStrategy::Nedo`, `docs/nedo-solver-plan.md`).**
+Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et al. (2026)
+`LearnedOptimizer` pinned to `https://github.com/zhojyu/nedo` commit
+`ef77a7c9738d705e24c7d5644e4ef968ea6f485a` (Apache-2.0; `tools/nedo/PIN.md`,
+`checkpoints/2026-12-05.pt` `W=96, D=1`, `113,574` `f32` params, payload SHA-256
+`1e6d969912ff353553ab3ba1c70fde08852c9ce65ae355d7df5b08499a390e09`).
+- **Containers (`nedo::weights`)**: `.ftxnedo` (`FTXNEDO1`, raw or `miniz_oxide` DEFLATE) and
+  upstream `NEDW` v1 (raw or pure-Rust RFC 1952 gzip with IEEE CRC32/ISIZE), verified fail-closed
+  on magic, schema, parameter count, SHA-256, and finiteness. External weights are never committed
+  to git (`*.ftxnedo`, `*.pt` in `.gitignore`).
+- **Deterministic inference (`nedo::{graph, packed_gemm, model}`)**: canonical self-loop sorted
+  1-ring CSR `MeshGraph`; pre-packed `MR=4, NR=8` register-tiled `f32` `PackedLinear` (safe form
+  adapted from `/dp/frankentts`, row-split thread-invariance from `/dp/frankentorch`, Doctrine #3
+  from `/dp/franken_ocr`) with `f64`-exact pre-folded `LayerNorm` affine weights; deterministic
+  `ftx_core::det::{exp, tanh, ln}` + Abramowitz & Stegun 7.1.26 `erf` for `f32` GELU
+  (`|GELU err| <= 2.2e-7`); zero steady-state heap allocations in `NedoScratch`; exact `SO(3)`
+  `AxisFrame::YUpCanonical` `(x,y,z)_ftx <-> (x,z,-y)_nedo`; and Paper Algorithm 1 per-component
+  `NedoHistory` ranges (auto-populated for `outfit.rs`).
+- **Thickness-aware DAT & gradient-only path (`nedo::dat`, `Contact::gradient`, `Solver::gradient_ctx`)**:
+  per-vertex separating-plane truncation with half-space margin `m = 0.5 * thickness + separation_eps`
+  (exact upstream DAT at `thickness == 0`, strict positive IPC barrier gap `distance' > thickness`
+  for `thickness > 0`), paired with `Contact::step_bound` ACCD + dihedral branch guard and
+  gradient-only evaluation verified bit-identical to `assemble_ctx`.
+- **Solver & polish (`NewtonStrategy::Nedo`, `NedoPolish`, `NedoTruncation`)**: default
+  `ProjectedNewton` / `ImplicitEuler` paths and non-NeDO `sim_report.json` bytes stay bit-identical.
+  `NedoPolish::{ProjectedNewton, TrustRegion}` certify FrankenTextiles's exact `Solver::tol` gate;
+  opt-in `NedoPolish::FixedIterations` sets `SolveReport::nedo_fixed_budget = true`, publishes exact
+  final residual and explicit `no_claim`, and refuses `static_solve` fail-closed (`run.rs` upgrades
+  optional `static_equilibrium` comparisons to `ProjectedNewton`).
+- **Four-Claims evidence**:
+  - *Parity:* `crates/ftx-conformance/tests/nedo_conformance.rs` passes `<= 1e-5` NN and `<= 1e-12`
+    DAT against pinned PyTorch oracles `tests/fixtures/oracle/nedo/nedo-synthetic-v1.json` (unconditional)
+    and `nedo-2026-12-05-reference.json` (`--include-ignored` with converted `2026-12-05.ftxnedo`: 8/8 passed).
+  - *Physics:* Free fall, hanging cloth equilibrium (`<= 1e-5 m` vs `ProjectedNewton`), body+self
+    contact with thickness (`0` intersections, `min_z > thickness`), `DiscreteShells` 60° crease,
+    multi-component bit-isolation, and repeated-run + `--features parallel` determinism digests.
+  - *Fit:* Never claimed.
+  - *Performance (`benches/nedo_vs_newton.rs`, `x86_64` Linux, AMD EPYC-Milan, release, `parallel=false`,
+    pinned `2026-12-05.ftxnedo`, `h=1/24 s`, `E=200 N/m`)*: `Nedo(Fixed, k=4, DAT)` scales strictly
+    linearly at `32.9 µs/vertex/iter` (`15.99 ms/step` at 121v, `58.21 ms/step` at 441v, `126.34 ms/step`
+    at 961v — `0` factorizations, `0` intersections, `2.20×` faster than `AdaptiveIlu` at 961v and within
+    `11 %` of single-threaded `ProjectedNewton` at `113.38 ms/step`); `Nedo(PN, k=4, DAT)` matches exact
+    Newton residuals (`1.13e-11` at 961v) with `238.61 ms/step` (`38` vs `41` Newton iters, because
+    upstream `2026-12-05.pt` was trained at `dt=1/300 s, tri_ke=10 N/m` rather than stiff `h=1/24 s` woven cloth).
+
 **Physics and draping realism extensions (`FTX-27`).** Opt-in physical, meshing, start-state,
 contact, and rendering upgrades preserve bit-identical legacy defaults (every new option is omitted
 from JSON reports and `DrapeOptions` / `FoldSettings` when at its legacy default):

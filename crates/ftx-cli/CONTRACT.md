@@ -327,7 +327,9 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
 - `ftx qualify [WS | --ws WS | --measurements M --out DIR] [--pattern P] [--fabric F] [--model PATH]
   [--body-fit PATH] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs]
   [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--compression F]
-  [--newton-strategy projected|adaptive-ilu|trust-region] [--integrator implicit-euler|generalized-alpha]
+  [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH]
+  [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations]
+  [--nedo-truncation dat|global-accd] [--integrator implicit-euler|generalized-alpha]
   [--rho-inf F] [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal]
   [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
   [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]]
@@ -352,6 +354,12 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   when the active path is absent, or archives it when the replacement is already active.
 - `ftx report WS [--json]`: regenerates `WS/report.html` from existing `WS/rounds.jsonl` without creating
   a new round directory.
+- `ftx nedo inspect WEIGHTS [--json]`: validates a local `.ftxnedo` (`FTXNEDO1`) or upstream `NEDW` v1
+  (raw or gzipped) weight binary (16 MiB cap, SHA-256 / CRC32 + finiteness checked fail-closed) and
+  prints its architecture, parameter count, initial scale, payload SHA-256, and upstream provenance
+  (`ftx-nedo-inspect/1`). `--nedo-*` flags on `drape`, `round --sim`, and `qualify` refuse fail-closed
+  unless `--newton-strategy nedo|nedo-fixed` is selected; weights resolve via `--nedo-weights PATH` or
+  `FTX_NEDO_WEIGHTS`.
 - `ftx preview PATTERN --out PNG [--validation V] [--labels] [--json]`: the round's flat picture
   (`preview.png`, spec 04 §11.8) for one pattern: failing seams red when a `validation.json` (or
   saved `ftx validate --json` output) is given, non-report documents (such as `fit_spec.json`,

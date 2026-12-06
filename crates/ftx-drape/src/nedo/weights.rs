@@ -675,8 +675,8 @@ fn decode_finite_f32_le(raw: &[u8]) -> Result<Vec<f32>, Refusal> {
         ));
     }
     let mut out = Vec::with_capacity(raw.len() / 4);
-    for (idx, chunk) in raw.chunks_exact(4).enumerate() {
-        let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (idx, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
+        let v = f32::from_le_bytes(*chunk);
         if !v.is_finite() {
             return Err(Refusal::new(
                 RefusalCode::NonFinite,

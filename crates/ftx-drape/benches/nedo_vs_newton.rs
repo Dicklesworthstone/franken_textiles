@@ -157,7 +157,7 @@ fn run_case(
     for _ in 0..trials {
         let mut solver = build_solver(nx, ny, with_contact, strategy, weights);
         verts = solver.x.len();
-        tris = solver.model.tris.len();
+        tris = solver.model.membranes.len();
         let t0 = Instant::now();
         let mut newton_iters = 0;
         let mut nedo_iters = 0;
@@ -242,8 +242,26 @@ fn main() {
     let strategies: [(&'static str, NewtonStrategy); 5] = [
         ("ProjectedNewton", NewtonStrategy::ProjectedNewton),
         ("AdaptiveIlu", NewtonStrategy::adaptive_ilu_default()),
-        ("Nedo(PN,k=4,DAT)", NewtonStrategy::nedo_default()),
-        ("Nedo(Fixed,k=4,DAT)", NewtonStrategy::nedo_fixed_default()),
+        (
+            "Nedo(PN,k=4,DAT)",
+            NewtonStrategy::Nedo {
+                iterations: 4,
+                polish: NedoPolish::ProjectedNewton,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+        ),
+        (
+            "Nedo(Fixed,k=4,DAT)",
+            NewtonStrategy::Nedo {
+                iterations: 4,
+                polish: NedoPolish::FixedIterations,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+        ),
         (
             "Nedo(Fixed,k=8,DAT)",
             NewtonStrategy::Nedo {
@@ -256,11 +274,12 @@ fn main() {
         ),
     ];
 
-    let scenarios: [(&'static str, usize, usize, bool, usize, usize); 4] = [
+    let scenarios: [(&'static str, usize, usize, bool, usize, usize); 5] = [
         ("hang_10x10", 10, 10, false, 8, 3),
         ("contact_10x10", 10, 10, true, 8, 3),
         ("hang_20x20", 20, 20, false, 6, 3),
         ("contact_20x20", 20, 20, true, 6, 3),
+        ("hang_30x30", 30, 30, false, 4, 3),
     ];
 
     for (name, nx, ny, contact, steps, trials) in scenarios {

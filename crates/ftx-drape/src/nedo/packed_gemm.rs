@@ -212,8 +212,7 @@ fn accumulate_tile<const ROWS: usize, const ADD_RESIDUAL: bool>(
     out_rows: &mut [f32],
 ) {
     let mut acc = [[0.0_f32; NR]; ROWS];
-    for (depth, w_chunk) in panel.chunks_exact(NR).enumerate().take(k) {
-        let w: &[f32; NR] = w_chunk.try_into().expect("NR weight chunk");
+    for (depth, w) in panel.as_chunks::<NR>().0.iter().enumerate().take(k) {
         for (row, slots) in acc.iter_mut().enumerate() {
             let xv = x_rows[row * k + depth];
             for c in 0..NR {

@@ -3207,13 +3207,15 @@ mod knit_material_report_tests {
         assert_eq!(fixed_report["numerical"]["nedo"]["fixed_budget_steps"], 1);
         assert!(fixed_report["numerical"]["nedo"]["no_claim"].is_string());
 
-        let mut bad_opts = DrapeOptions::default();
-        bad_opts.newton_strategy = NewtonStrategy::Nedo {
-            iterations: 0,
-            polish: crate::NedoPolish::ProjectedNewton,
-            truncation: crate::NedoTruncation::Dat,
-            inertial_predictor: true,
-            monotone_guard: true,
+        let bad_opts = DrapeOptions {
+            newton_strategy: NewtonStrategy::Nedo {
+                iterations: 0,
+                polish: crate::NedoPolish::ProjectedNewton,
+                truncation: crate::NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+            ..DrapeOptions::default()
         };
         assert!(bad_opts.validate().is_err());
 
