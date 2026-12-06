@@ -25,6 +25,14 @@ const GARMENTS: { id: Program; name: string; note: string }[] = [
   { id: "fez", name: "Fez", note: "Cone crown, round tip" },
 ];
 const MIN = 80, MAX = 128;
+const AGES: [number, number][] = [[80, 12], [86, 18], [92, 30], [98, 36], [104, 48], [110, 60], [116, 72], [122, 84], [128, 96]];
+function ageFor(stature: number) {
+  for (let i = 1; i < AGES.length; i++) {
+    const [s0, a0] = AGES[i - 1], [s1, a1] = AGES[i];
+    if (stature <= s1) return Math.round(a0 + (a1 - a0) * (stature - s0) / (s1 - s0));
+  }
+  return AGES[AGES.length - 1][1];
+}
 const engine = createWorkerEngine("/home/draft-worker.js");
 
 function ageLabel(months: number) {
@@ -66,7 +74,8 @@ function Mat({ summary, extent, plotKey }: { summary: Summary; extent: [number, 
 function EaseBar({ p }: { p: Point }) {
   if (!p.target) return null;
   const [lo, nom, hi] = p.target;
-  const pad = (hi - lo) * 0.35, a = lo - pad, b = hi + pad, at = (v: number) => `${Math.min(100, Math.max(0, ((v - a) / (b - a)) * 100))}%`;
+  const pad = (hi - lo) * 0.35, a = lo - pad, b = hi + pad, span = b - a;
+  const at = (v: number) => span > 0 ? `${Math.min(100, Math.max(0, ((v - a) / span) * 100))}%` : "50%";
   return <span className="ld-bar" aria-hidden="true">
     <span className="ld-band" style={{ left: at(lo), right: `calc(100% - ${at(hi)})` }}/>
     <span className="ld-nom" style={{ left: at(nom) }}/>
@@ -79,6 +88,8 @@ export default function LiveDraft() {
   const [program, setProgram] = useState<Program>("zouave_bolero");
   const [stature, setStature] = useState(92);
   const [live, setLive] = useState<Partial<Record<Program, Summary>>>({});
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const [state, setState] = useState<EngineState>(engine.engineState());
   const [loaded, setLoaded] = useState<[number, number] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,7 +100,14 @@ export default function LiveDraft() {
   const inflight = useRef(false), dirty = useRef(false);
   const box = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { void fetch("/home/draft-opening.json").then(r => r.json()).then(setOpening).catch(() => setError("The first view could not load.")); }, []);
+  useEffect(() => {
+    const ctl = new AbortController();
+    void fetch("/home/draft-opening.json", { signal: ctl.signal })
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(setOpening)
+      .catch(() => { if (!ctl.signal.aborted) setError("The first view could not load."); });
+    return () => ctl.abort();
+  }, []);
   useEffect(() => engine.onEngineState(setState), []);
   useEffect(() => engine.onProgress((l, t) => setLoaded([l, t])), []);
 
@@ -111,6 +129,11 @@ export default function LiveDraft() {
 
   const request = useCallback((next: { program?: Program; stature?: number }) => {
     want.current = { ...want.current, ...next };
+    const { program: p, stature: s } = want.current;
+    if ((next.program !== undefined || next.stature !== undefined) && !inflight.current && liveRef.current[p]?.stature === s) {
+      setError(null);
+      return;
+    }
     pump();
   }, [pump]);
 
@@ -142,8 +165,10 @@ export default function LiveDraft() {
   useEffect(() => { setPlotKey(k => k + 1); }, [shown?.svg]);
 
   async function download(f: FileRow) {
-    const reply = await engine.runEngine("file", { program, stature, name: f.name });
+    if (!shown) return;
+    const reply = await engine.runEngine("file", { program: shown.program, stature: shown.stature, name: f.name });
     if (!reply.ok) { setError(reply.message); return; }
+    setError(null);
     const url = URL.createObjectURL(new Blob([reply.result.bytes]));
     const a = Object.assign(document.createElement("a"), { href: url, download: f.name });
     document.body.append(a); a.click(); a.remove();
@@ -154,11 +179,20 @@ export default function LiveDraft() {
   const pointsOk = shown ? shown.points.filter(p => p.status === "IN_BAND").length : 0;
   const checks = shown ? /(\d+)\/(\d+)/.exec(shown.exports.checks) : null;
   const engineLine = state === "ready" ? "Engine live in this tab"
-    : state === "loading" ? (loaded ? `Loading engine ${(loaded[0] / 1e6).toFixed(1)} / ${(loaded[1] / 1e6).toFixed(1)} MB` : "Loading engine…")
+    : state === "loading" ? (loaded
+      ? (loaded[0] > loaded[1]
+        ? `Loading engine ${(loaded[0] / 1e6).toFixed(1)} MB`
+        : `Loading engine ${(loaded[0] / 1e6).toFixed(1)} / ${(loaded[1] / 1e6).toFixed(1)} MB`)
+      : "Loading engine…")
     : state === "failed" ? "Engine unavailable: showing its build-time round" : "Engine standby: build-time round from the same engine";
-  const age = opening ? Math.round(shown?.age_months ?? 30) : 30;
+  const age = shown?.stature === stature ? Math.round(shown.age_months) : ageFor(stature);
 
   const stale = !!shown && shown.stature !== stature;
+  const staleMessage = !stale ? null
+    : busy ? `Drafting ${stature} cm…`
+    : state === "failed" ? `Engine unavailable for ${stature} cm`
+    : error ? `Could not draft ${stature} cm`
+    : `Drafting ${stature} cm…`;
   return <div className="ld" ref={box} data-state={state} data-busy={busy || undefined}>
     <div className="ld-top">
       <span className="ld-led" aria-hidden="true"/>
@@ -192,7 +226,7 @@ export default function LiveDraft() {
         <div className="ld-matbox" data-stale={stale || undefined}>
           {shown ? <Mat summary={shown} extent={extent} plotKey={plotKey}/> : <div className="ld-mat ld-empty"/>}
           <span className="ld-tag micro">{shown ? `${shown.stature} cm · ${isLive ? "drafted live" : "drafted at build"}` : ""}</span>
-          {stale && <span className="ld-wait micro" role="status">Drafting {stature} cm…</span>}
+          {staleMessage && <span className="ld-wait micro" role="status">{staleMessage}</span>}
         </div>
         <ol className="ld-pipe" key={stamp} aria-label="What the engine just did">
           <li><b>Draft</b>{shown?.pieces.length ?? "–"} pieces</li>
@@ -208,7 +242,7 @@ export default function LiveDraft() {
         <section aria-label="Seams">
           <header><span className="micro">Seams</span><b data-ok={seamsOk === shown?.seams.length || undefined}>{seamsOk}/{shown?.seams.length ?? 0} match</b></header>
           <ul className="ld-seams">{shown?.seams.slice(0, 8).map(s => <li key={s.seam}>
-            <span>{seamName(s.seam)}</span><span className="ld-num">{s.a.toFixed(1)}<i>↔</i>{s.b.toFixed(1)}{Math.abs(s.a - s.b) > 0.05 && <span className="ld-eased" title="One side is eased onto the other by design">eased</span>}</span>
+            <span>{seamName(s.seam)}</span><span className="ld-num">{s.a.toFixed(1)}<i>↔</i>{s.b.toFixed(1)}{s.status === "PASS" && Math.abs(s.a - s.b) > 0.05 && <span className="ld-eased" title="One side is eased onto the other by design">eased</span>}</span>
             <span className="ld-ok" data-ok={s.status === "PASS" || undefined}>{s.status === "PASS" ? "✓" : "✕"}</span></li>)}
             {shown && shown.seams.length > 8 && <li className="ld-more">+ {shown.seams.length - 8} more, all walked</li>}</ul>
         </section>
