@@ -29,6 +29,11 @@ flamegraph.svg
 /models/
 *.ftxbody
 
+# NeDO neural optimizer weights are converted locally from the pinned upstream
+# checkpoint by `tools/nedo/convert_nedo.py`; external weight binaries stay out of git.
+*.ftxnedo
+*.pt
+
 # Run workspaces, renders and drapes produced by `ftx` are user data, not source.
 /runs/
 /out/
