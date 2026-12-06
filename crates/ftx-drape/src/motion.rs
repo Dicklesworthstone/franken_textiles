@@ -616,26 +616,26 @@ fn advance_body_inner<S: Clone>(
             None => trial.step_at_body(h, Some(&previous_body)),
         };
         trial.tol = work.tol;
-        let mut max_speed_m_s = 0.0;
-        let solve = match solved {
-            Ok(r)
-                if r.converged
+        let (solve, max_speed_m_s) = match solved {
+            Ok(r) => {
+                let max_speed_m_s = if r.converged
                     && r.energy_start.is_finite()
                     && r.energy_end.is_finite()
                     && r.residual.is_finite()
                     && trial.v.iter().all(|p| p.is_finite())
-                    && {
-                        max_speed_m_s = max_vertex_speed(&trial.v);
-                        max_speed_m_s.is_finite()
-                    } =>
-            {
-                r
-            }
-            Ok(r) => {
-                report.rejected_unsolved += 1;
-                report.rejected_newton_iterations += r.iterations;
-                step = h * 0.5;
-                continue;
+                {
+                    max_vertex_speed(&trial.v)
+                } else {
+                    f64::NAN
+                };
+                if max_speed_m_s.is_finite() {
+                    (r, max_speed_m_s)
+                } else {
+                    report.rejected_unsolved += 1;
+                    report.rejected_newton_iterations += r.iterations;
+                    step = h * 0.5;
+                    continue;
+                }
             }
             Err(e)
                 if matches!(
