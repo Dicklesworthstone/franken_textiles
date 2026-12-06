@@ -42,12 +42,18 @@ fn save_new(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
     workspace::write_new(path, bytes)
 }
 
+fn review_out_dir(out: &Path) -> Result<(), Refusal> {
+    if out.as_os_str().is_empty() {
+        return Err(bad_input("--out must name a directory"));
+    }
+    crate::round::regular(out, true)?;
+    Ok(())
+}
+
 fn publish(out: &Path, files: &[(String, Vec<u8>)]) -> Result<(), Refusal> {
     // Compute every artifact before publication. Existing unrelated files in the destination
     // are allowed, but no artifact or dangling link may be replaced. JSON is written last.
-    if crate::round::symlink_metadata(out).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Err(bad_input("review output directory must not be a symlink"));
-    }
+    review_out_dir(out)?;
     for (name, _) in files {
         unused(&out.join(name))?;
     }
@@ -260,8 +266,13 @@ pub(super) fn cmd_audit(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "image",
         ],
     )?;
-    let doc = read_doc(input(args, "audit", "a pattern")?)?;
+    let pattern_path = input(args, "audit", "a pattern")?;
     let out = Path::new(required(args, "out")?);
+    review_out_dir(out)?;
+    for name in ["round0_audit.png", "round0_audit.json"] {
+        unused(&out.join(name))?;
+    }
+    let doc = read_doc(pattern_path)?;
     let labels: Option<Vec<Value>> = match args.options.get("labels") {
         None => None,
         Some(p) => Some(
@@ -426,8 +437,18 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     }
     let image = input(args, "trace", "an image")?;
     let out = Path::new(required(args, "out")?);
+    review_out_dir(out)?;
     // A previous labels directory could contain extra pieces from another run.
     unused(&out.join("labels"))?;
+    for name in ["mask.png", "overlay.png", "draft.pattern.json"] {
+        unused(&out.join(name))?;
+    }
+    let px_external = args.options.get("px-out").map(Path::new);
+    if let Some(file) = px_external {
+        crate::check_regular_output_path(file)?;
+    } else {
+        unused(&out.join("trace_px.json"))?;
+    }
     if args.options.contains_key("invert") && args.options.contains_key("no-invert") {
         return Err(bad_input(
             "argument --no-invert: not allowed with argument --invert",
@@ -531,27 +552,7 @@ pub(super) fn cmd_trace(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let px_bytes = (px_doc.to_string() + "\n").into_bytes();
     // `--px-out FILE` keeps the polygons out of DIR (the skill's wrapper, whose DIR matches vectorize.py's).
     // Never write `--px-out` before `publish(out, &artifacts)` succeeds, and never follow a symlink there.
-    let px_external = args.options.get("px-out").map(Path::new);
-    if let Some(file) = px_external {
-        if file.as_os_str().is_empty()
-            || crate::round::has_trailing_dir_syntax(file)
-            || file.file_name().is_none()
-        {
-            return Err(bad_input(
-                "--px-out must name a regular file, not a directory or symlink",
-            ));
-        }
-        match crate::round::symlink_metadata(file) {
-            Ok(m) if !m.is_file() => {
-                return Err(bad_input(
-                    "--px-out must name a regular file, not a directory or symlink",
-                ));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(workspace::io_error(file, e)),
-        }
-    } else {
+    if px_external.is_none() {
         artifacts.push(("trace_px.json".into(), px_bytes.clone()));
     }
     for (i, label) in ftx_trace::review::label_crops(&traced, &img)?
@@ -742,6 +743,108 @@ mod tests {
         .unwrap();
         let err = cmd_scale_fit(&scale_bad).unwrap_err();
         assert_eq!(err.code, RefusalCode::InvalidDocument, "{err}");
+
+        // publish, audit, and trace must refuse empty, regular-file, symlinked, or occupied
+        // --out directories and bad --px-out files before opening missing inputs.
+        for bad_dir in [Path::new(""), victim.as_path(), dir_link.as_path()] {
+            let err = publish(bad_dir, &[("out.json".into(), b"{}".to_vec())]).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "publish({bad_dir:?}): {err}"
+            );
+        }
+
+        let occupied_audit = root.join("occupied_audit");
+        std::fs::create_dir(&occupied_audit).unwrap();
+        std::fs::write(occupied_audit.join("round0_audit.json"), b"keep\n").unwrap();
+        for bad_out in [
+            "",
+            victim.to_str().unwrap(),
+            dir_link.to_str().unwrap(),
+            occupied_audit.to_str().unwrap(),
+        ] {
+            let args = crate::parse(
+                &[
+                    "audit",
+                    root.join("missing_pattern.json").to_str().unwrap(),
+                    "--out",
+                    bad_out,
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_audit(&args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "audit --out {bad_out:?}: {err}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(occupied_audit.join("round0_audit.json")).unwrap(),
+            b"keep\n"
+        );
+
+        let occupied_trace = root.join("occupied_trace");
+        std::fs::create_dir(&occupied_trace).unwrap();
+        std::fs::write(occupied_trace.join("overlay.png"), b"keep\n").unwrap();
+        for bad_out in [
+            "",
+            victim.to_str().unwrap(),
+            dir_link.to_str().unwrap(),
+            occupied_trace.to_str().unwrap(),
+        ] {
+            let args = crate::parse(
+                &[
+                    "trace",
+                    root.join("missing_sheet.png").to_str().unwrap(),
+                    "--out",
+                    bad_out,
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_trace(&args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "trace --out {bad_out:?}: {err}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(occupied_trace.join("overlay.png")).unwrap(),
+            b"keep\n"
+        );
+
+        let fresh_trace_out = root.join("fresh_trace_out");
+        for bad_px in [
+            "",
+            real_dir.to_str().unwrap(),
+            live_link.to_str().unwrap(),
+            bad_trailing_file.to_str().unwrap(),
+        ] {
+            let args = crate::parse(
+                &[
+                    "trace",
+                    root.join("missing_sheet.png").to_str().unwrap(),
+                    "--out",
+                    fresh_trace_out.to_str().unwrap(),
+                    "--px-out",
+                    bad_px,
+                ]
+                .map(String::from),
+            )
+            .unwrap();
+            let err = cmd_trace(&args).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "trace --px-out {bad_px:?}: {err}"
+            );
+        }
+        assert!(!fresh_trace_out.exists());
+        assert!(!stray_parent.exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }
