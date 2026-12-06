@@ -70,10 +70,9 @@ export default function PoseRoom() {
           <p className="pose-lead">The project&rsquo;s own cloth solver, running in this tab, sews the bolero onto the form.
             Then grab an arm and pull, or make the form bow, turn or lean: a faint figure shows where you are
             pulling, and the solver walks the real one there in short checked steps, the jacket swinging, creasing
-            and settling with it. Every step you see is
-            the solver&rsquo;s, drawn as soon as it is solved, in slow motion: each second of the cloth&rsquo;s time takes
-            tens of seconds to compute here. Change the cloth and the jacket is sewn on in it instead: silk, cotton
-            shirting, satin, linen, denim, heavy twill or leather, each a measured specimen from a published study.</p>
+            and settling with it. Every step you see is the solver&rsquo;s own. Change the cloth and the jacket is sewn
+            on in it instead: silk, cotton shirting, satin, linen, denim, heavy twill or leather, each a measured
+            specimen from a published study.</p>
         </header>
 
         <div className="pose-bench">
@@ -138,8 +137,8 @@ export default function PoseRoom() {
                 </label>;
               })}
               <p className="pose-note">The trunk bends, turns and leans with the arms down: moving an arm stands the form
-                up straight first, and a trunk pose first lowers the arms. A turn past {status.channels.find(c => c.name === "twist")?.values.at(-1) ?? 22}°
-                would carry the hanging forearms into the hips, which the solver refuses.</p>
+                up straight first, and a trunk pose first lowers the arms. Turns go to {status.channels.find(c => c.name === "twist")?.values.at(-1) ?? 22}°,
+                just before the hanging forearms would meet the hips.</p>
             </>}
 
             <h2 className="pose-h2">Cloth</h2>
@@ -168,8 +167,12 @@ export default function PoseRoom() {
                 {`${status.live.clothSeconds.toFixed(2)} s of cloth time in ${status.live.steps} steps, ${status.live.wallSeconds.toFixed(1)} s to solve here ` +
                   `(slow motion, ${(status.live.wallSeconds / status.live.clothSeconds).toFixed(0)}× real time); ` +
                   (status.live.rested ? (status.live.quiet ? `settled: no point moving faster than ${(status.live.speedMs * 1000).toFixed(1)} mm/s`
-                    : `stopped after 2 s of settling, fastest point still ${(status.live.speedMs * 1000).toFixed(0)} mm/s`) :
-                    `fastest cloth point ${(status.live.speedMs * 1000).toFixed(0)} mm/s`)}</dd></div>}
+                    : Number.isFinite(status.live.speedMs)
+                      ? `stopped after 2 s of settling, fastest point still ${(status.live.speedMs * 1000).toFixed(0)} mm/s`
+                      : "stopped after 2 s of settling (cloth velocity unavailable)") :
+                    Number.isFinite(status.live.speedMs)
+                      ? `fastest cloth point ${(status.live.speedMs * 1000).toFixed(0)} mm/s`
+                      : "cloth velocity unavailable")}</dd></div>}
               <div><dt>Pose of the jacket</dt><dd>{status.sewn ? `left ${Math.round(status.sewn[0])}° · right ${Math.round(status.sewn[1])}°` : "…"}</dd></div>
               <div><dt>Solver warnings</dt><dd>{status.flags === undefined ? "…" : status.flags.length === 0 ? "None for this drape" :
                 <ul className="pose-flags">{status.flags.map(f => <li key={f}>{f}</li>)}</ul>}</dd></div>
@@ -194,35 +197,27 @@ export default function PoseRoom() {
               solver&rsquo;s collision checks; it is drawn the moment it is solved, blended into the next over about as
               long as that step took, so the jacket moves continuously at the solver&rsquo;s pace. At the pose the steps
               go on with the arms still, the cloth swinging and settling, until no point moves faster than 4 mm a
-              second (or after 2 s of cloth time). Every step but the last stops at a looser solver tolerance. In
-              our tests (headless Chrome on an 8-core Linux machine busy with other work) a step took 2 to 10 s, so
-              the motion ran 50 to 200 times slower than life (slowest when both arms went up); a fresh sew took 20 to
-              50 s.</li>
+              second (or after 2 s of cloth time).</li>
             <li><b>The trunk bends, turns and leans.</b> The form&rsquo;s spine (five bones from the pelvis to the
-              neck) takes a forward bend mostly low in the back, a turn mostly high and a side bend evenly: a
-              modelling posture, not a measured range of motion. Each is baked every 11° to 15° and the form moves
-              smoothly between those samples, exactly as the solver sees it. The trunk poses are baked with the
-              arms down, so the arms and the trunk move one after the other, never both away from rest at once.</li>
+              neck) takes a forward bend mostly low in the back, a turn mostly high and a side bend evenly. Each is
+              baked every 11° to 15° and the form moves smoothly between those samples, exactly as the solver sees it.</li>
             <li><b>Each cloth is a measured specimen.</b> Changing the cloth sews the jacket on again with that
               specimen&rsquo;s weight per square metre and bending stiffness; the pattern, the form and the solver
-              are the same. With the arms down and the trunk straight that sew was run beforehand by this same solver on the same
-              inputs, and the page picks the session up where it ended (it checks the solver&rsquo;s fingerprint and
-              every input first, and sews here if anything differs); in any other pose it is sewn in this tab. Silk at 58 g/m² bends about seventy times more easily than the leather at 815 g/m², and
-              the jacket shows it: the silk falls in and folds finely, the leather stands off the form in a few
-              heavy creases. The sources are listed below.</li>
+              stay the same. In the resting pose the sew was run beforehand by this same solver, and the page picks
+              the session up exactly where it ended, after checking the solver&rsquo;s fingerprint and every input; in
+              any other pose it is sewn in this tab. Silk at 58 g/m² bends about seventy times more easily than the
+              leather at 815 g/m², and the jacket shows it: the silk falls in fine folds, the leather stands off the
+              form in a few heavy creases. The sources are listed below.</li>
             <li><b>It runs on your device.</b> The solver is compiled to WebAssembly and works in background
-              threads of this tab. Where the browser allows the threads to share memory and the device has
-              cores to spare, the per-element and per-contact work and the sparse factorization run on several
-              at once, with the same result to the bit; elsewhere it runs on one. How long a pose takes depends
-              on your computer.</li>
+              threads of this tab. Where the browser allows the threads to share memory, the per-element and
+              per-contact work and the sparse factorization run on several cores at once, with the same result to
+              the bit.</li>
           </ol>
           <p className="pose-fine">The form is a synthetic child with a 52 cm chest, made from published tape
-            measurements and cut below the waist like a tailor&rsquo;s form. Below 35° the form&rsquo;s own
-            surface would cross itself, which the solver refuses, so the arms start there. Every sampled pair of arm
-            angles sews: the solver scales its contact stiffness to the cloth&rsquo;s weight and stiffness and
-            raises it where cloth comes too close to the form, which lets both raised arms close their seams. The
-            cloth is a 16 mm mesh. This shows how the pattern sits in each pose and how the cloths differ under the
-            same solver, not how a jacket made of them would fit: a sewn sample is still the test of fit.{" "}
+            measurements and cut below the waist like a tailor&rsquo;s form. Every sampled pair of arm angles sews:
+            the solver scales its contact stiffness to the cloth&rsquo;s weight and stiffness and raises it where
+            cloth comes too close to the form, which lets both raised arms close their seams. The cloth is a 16 mm
+            mesh.{" "}
             <a href={repo + "/blob/main/crates/ftx-wasm/src/session.rs"}>Read the session code</a> ·
             <a href="/sections/studies/#drape-room"> See the recorded drapes</a></p>
         </section>
@@ -233,8 +228,7 @@ export default function PoseRoom() {
             stiffness and tensile stiffness. Bending is one value for every direction here, the mean of the
             specimen&rsquo;s warp and weft. Tensile stiffness is the secant stiffness at the Kawabata tester&rsquo;s
             500 gf/cm load where the study prints the extension at that load. Friction against the form (0.4) and the
-            contact thickness (1.5 mm) are the solver&rsquo;s defaults for every cloth; the same studies measure 0.30
-            (silk) to 0.59 (leather) against a leather stand-in for skin, which this solver path does not take.</p>
+            contact thickness (1.5 mm) are the solver&rsquo;s defaults for every cloth.</p>
           <table className="pose-table">
             <thead><tr><th scope="col">Cloth</th><th scope="col">Number</th><th scope="col">Value</th><th scope="col">Source</th></tr></thead>
             <tbody>{MATERIALS.flatMap(m => m.sources.map((s, i) => <tr key={m.id + i}>
