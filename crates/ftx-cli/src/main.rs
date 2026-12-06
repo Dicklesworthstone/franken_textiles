@@ -1868,6 +1868,17 @@ fn cmd_drape_bound(
             "--audit-patch-rung1 is only supported for ftx-knit/1 knit drapes",
         ));
     }
+    if let Some(zone) = args.options.get("audit-patch") {
+        let normalized = zone.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "all" | "boundary" | "selvedge") {
+            return Err(bad_input(format!(
+                "--audit-patch '{zone}' must be one of all, boundary, or selvedge"
+            ))
+            .repair(
+                "select all or an actual topological boundary; do not infer collar, hem, cuff or armhole from global height",
+            ));
+        }
+    }
     let outfit = if pat["schema"] == ftx_drape::outfit::SCHEMA {
         if args.options.contains_key("fabric")
             || args.options.contains_key("material-bindings")
@@ -1895,16 +1906,7 @@ fn cmd_drape_bound(
     let material_probe = Pattern::new(pat.clone());
     ftx_drape::garment::simulation_scope(&material_probe)?;
     let material = ftx_drape::material::resolve(&material_probe, &opts)?;
-    let patch_source = if let Some(zone) = args.options.get("audit-patch") {
-        let normalized = zone.trim().to_ascii_lowercase();
-        if !matches!(normalized.as_str(), "all" | "boundary" | "selvedge") {
-            return Err(bad_input(format!(
-                "--audit-patch '{zone}' must be one of all, boundary, or selvedge"
-            ))
-            .repair(
-                "select all or an actual topological boundary; do not infer collar, hem, cuff or armhole from global height",
-            ));
-        }
+    let patch_source = if args.options.contains_key("audit-patch") {
         let record =
             ftx_pattern::textile_import::resolve_fabric(&pat["fabric"])?.ok_or_else(|| {
                 bad_input("--audit-patch requires a source-bearing coupled knit material")
@@ -5094,7 +5096,7 @@ mod tests {
                         {"id": "e2", "from": "c", "to": "d"},
                         {"id": "e3", "from": "d", "to": "a"}
                     ],
-                    "placement": {"part": "torso", "side": "front"}
+                    "placement": {"part": "torso", "face": "front"}
                 }],
                 "seams": []
             }))
