@@ -616,13 +616,18 @@ fn advance_body_inner<S: Clone>(
             None => trial.step_at_body(h, Some(&previous_body)),
         };
         trial.tol = work.tol;
+        let mut max_speed_m_s = 0.0;
         let solve = match solved {
             Ok(r)
                 if r.converged
                     && r.energy_start.is_finite()
                     && r.energy_end.is_finite()
                     && r.residual.is_finite()
-                    && trial.v.iter().all(|p| p.is_finite()) =>
+                    && trial.v.iter().all(|p| p.is_finite())
+                    && {
+                        max_speed_m_s = max_vertex_speed(&trial.v);
+                        max_speed_m_s.is_finite()
+                    } =>
             {
                 r
             }
@@ -684,7 +689,7 @@ fn advance_body_inner<S: Clone>(
             cloth: trial.x.clone(),
             body: new_c.body.vertices.clone(),
             solve,
-            max_speed_m_s: max_vertex_speed(&trial.v),
+            max_speed_m_s,
             membrane_plastic_dissipation_j: if capture.plastic {
                 trial.membrane_plastic_dissipation_j()?
             } else {
@@ -745,5 +750,7 @@ mod tests {
             max_vertex_speed(&[Vec3::new(0.0, 0.0, f64::INFINITY), Vec3::new(1.0, 0.0, 0.0)])
                 .is_infinite()
         );
+        // Finite components whose squared norm overflows must not pass as finite speeds.
+        assert!(!max_vertex_speed(&[Vec3::new(1e200, 1e200, 1e200)]).is_finite());
     }
 }
