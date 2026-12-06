@@ -54,6 +54,7 @@ fn bytes(path: &Path, limit: u64) -> Result<Vec<u8>, Refusal> {
 }
 
 fn absent(path: &Path) -> Result<(), Refusal> {
+    crate::check_new_dir_path(path, "body")?;
     match crate::round::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(workspace::io_error(path, e)),

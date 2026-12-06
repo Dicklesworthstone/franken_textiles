@@ -169,10 +169,17 @@ fn publish_pattern(
     } else {
         "tmp"
     };
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
     for _ in 0..64 {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let stage = parent.join(format!(".ftx-pattern-{}-{id}.{suffix}", std::process::id()));
-        let mut file = match OpenOptions::new().write(true).create_new(true).open(&stage) {
+        let mut file = match options.open(&stage) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(io(e)),

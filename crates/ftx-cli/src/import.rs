@@ -53,6 +53,7 @@ pub(super) fn cmd_import(args: &Args) -> Result<(Value, i32, String), Refusal> {
         ));
     }
     let out = Path::new(required(args, "out")?);
+    crate::check_new_dir_path(out, "import garmentcode")?;
     match crate::round::symlink_metadata(out) {
         Ok(_) => {
             return Err(bad_input(format!(

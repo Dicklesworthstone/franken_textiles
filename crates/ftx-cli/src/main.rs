@@ -1684,6 +1684,23 @@ fn audit_authored_hands(
     })
 }
 
+pub(crate) fn has_trailing_dot_dir(path: &std::path::Path) -> bool {
+    let mut bytes = path.as_os_str().as_encoded_bytes();
+    while bytes.ends_with(b"/") || (cfg!(windows) && bytes.ends_with(b"\\")) {
+        bytes = &bytes[..bytes.len() - 1];
+    }
+    bytes == b"." || bytes.ends_with(b"/.") || (cfg!(windows) && bytes.ends_with(b"\\."))
+}
+
+pub(crate) fn check_new_dir_path(out: &std::path::Path, command: &str) -> Result<(), Refusal> {
+    if out.as_os_str().is_empty() || has_trailing_dot_dir(out) || out.file_name().is_none() {
+        return Err(bad_input(format!(
+            "`ftx {command}` requires a new directory path for --out"
+        )));
+    }
+    Ok(())
+}
+
 /// Claim a fresh destination before fitting/solving. A failed retry must not leave a previous
 /// successful run at the path the caller will inspect for its new result.
 pub(crate) fn reserve_drape_output(out: &std::path::Path) -> Result<(), Refusal> {
@@ -1691,6 +1708,7 @@ pub(crate) fn reserve_drape_output(out: &std::path::Path) -> Result<(), Refusal>
 }
 
 fn reserve_output(out: &std::path::Path, command: &str) -> Result<(), Refusal> {
+    check_new_dir_path(out, command)?;
     match round::symlink_metadata(out) {
         Ok(_) => {
             return Err(bad_input(format!(
@@ -4991,5 +5009,51 @@ mod tests {
             );
         }
         assert!(!alter_stray.exists());
+    }
+
+    #[test]
+    fn reserve_output_refuses_empty_and_dot_dir_paths_without_creating_parents() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("ftx-reserve-output-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+
+        let stray = root.join("stray_parent");
+        let trailing_dot = format!("{}/out/.", stray.display());
+        let trailing_dot_slash = format!("{}/out/./", stray.display());
+        let trailing_dotdot = format!("{}/out/..", stray.display());
+        for bad in [
+            "",
+            "/",
+            ".",
+            "./",
+            "..",
+            trailing_dot.as_str(),
+            trailing_dot_slash.as_str(),
+            trailing_dotdot.as_str(),
+        ] {
+            let err = reserve_output(std::path::Path::new(bad), "drape").unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}: {err}");
+        }
+        assert!(!stray.exists());
+
+        // Valid new directories (with or without a trailing slash) reserve cleanly, and
+        // subsequent attempts refuse reuse as InvalidDocument.
+        let clean = root.join("nested/run1");
+        reserve_output(&clean, "drape").unwrap();
+        assert!(clean.is_dir());
+        assert_eq!(
+            reserve_output(&clean, "drape").unwrap_err().code,
+            RefusalCode::InvalidDocument
+        );
+
+        let with_slash = PathBuf::from(format!("{}/nested/run2/", root.display()));
+        reserve_output(&with_slash, "drape").unwrap();
+        assert!(root.join("nested/run2").is_dir());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

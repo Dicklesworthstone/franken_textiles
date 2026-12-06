@@ -2909,6 +2909,7 @@ fn preflight_new_output(out: &Path, command: &str) -> Result<(), Refusal> {
             "`ftx {command}` requires a non-empty --out NEW_DIR"
         )));
     }
+    crate::check_new_dir_path(out, command)?;
     match crate::round::symlink_metadata(out) {
         Ok(_) => Err(bad_input(format!(
             "{}: {command} output already exists; use a new directory for every run",

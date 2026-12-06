@@ -79,14 +79,20 @@ pub(super) fn write_new_file(path: &str, bytes: &[u8]) -> Result<(), Refusal> {
     {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(out)
-        .map_err(io)?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(io)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(out).map_err(io)?;
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(out);
+        return Err(io(error));
+    }
+    Ok(())
 }
 
 pub(super) fn simulation_readiness(material: &ResolvedMaterial) -> Result<(), Refusal> {

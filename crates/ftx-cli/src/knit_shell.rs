@@ -41,6 +41,7 @@ pub(crate) fn cmd_knit_shell(args: &Args) -> Result<(Value, i32, String), Refusa
         ));
     }
     let out = PathBuf::from(required(args, "out")?);
+    crate::check_new_dir_path(&out, "knit shell")?;
     match crate::round::symlink_metadata(&out) {
         Ok(_) => {
             return Err(bad_input(

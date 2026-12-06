@@ -472,6 +472,7 @@ pub(super) fn cmd_outfit(args: &Args) -> Result<(Value, i32, String), Refusal> {
     ))?;
     let shading = crate::render::shading(args.options.get("shading").map(String::as_str))?;
     let output = PathBuf::from(required(args, "out")?);
+    crate::check_new_dir_path(&output, "outfit")?;
     match crate::round::symlink_metadata(&output) {
         Ok(_) => {
             return Err(bad_input(
