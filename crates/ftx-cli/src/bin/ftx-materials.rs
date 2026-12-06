@@ -276,15 +276,12 @@ fn parse_study_args<'a>(words: &[&'a str]) -> Result<StudyArgs<'a>, Refusal> {
                 out = Some(val);
                 i += 2;
             }
-            flag if flag.starts_with("--") => {
-                return Err(invalid(format!("unknown option {flag}")));
-            }
             "--" => {
                 inputs.extend_from_slice(&words[i + 1..]);
                 break;
             }
-            other if other.starts_with("--") => {
-                return Err(invalid(format!("unknown option {other}")));
+            flag if flag.starts_with("--") => {
+                return Err(invalid(format!("unknown option {flag}")));
             }
             other => {
                 inputs.push(other);
@@ -823,5 +820,20 @@ mod tests {
         assert!(
             parse_study_args(&["study", "p", "r", "--out", "a.json", "--out", "b.json"]).is_err()
         );
+        // `--` terminates option parsing so input paths starting with `--` are treated positionally.
+        let (sep_inputs, sep_adopt, sep_out) = parse_study_args(&[
+            "study",
+            "--adopt",
+            "cotton",
+            "--out",
+            "out.json",
+            "--",
+            "--pattern.json",
+            "--study.json",
+        ])
+        .unwrap();
+        assert_eq!(sep_inputs, vec!["study", "--pattern.json", "--study.json"]);
+        assert_eq!(sep_adopt, Some("cotton"));
+        assert_eq!(sep_out, Some("out.json"));
     }
 }
