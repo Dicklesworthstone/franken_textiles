@@ -8,7 +8,7 @@ use ftx_trace::calibration_sheet::{self, DEFAULT_DICTIONARY as DICTIONARY};
 use serde_json::{Value, json};
 
 use super::{no_files, numeric, option};
-use crate::{Args, known_options, required, workspace};
+use crate::{Args, bad_input, known_options, required, workspace};
 
 pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     known_options(
@@ -19,6 +19,20 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     no_files(args, "calib-sheet")?;
     let paper = option(args, "paper").unwrap_or("letter");
     let out = Path::new(required(args, "out")?);
+    crate::check_new_dir_path(out, "measure calib-sheet")?;
+    match crate::round::symlink_metadata(out) {
+        Ok(_) => {
+            return Err(bad_input(format!(
+                "{}: calibration sheet output already exists; choose a new directory",
+                out.display()
+            ))
+            .repair(
+                "choose a new output directory; existing calibration sheets are never replaced",
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(workspace::io_error(out, e)),
+    }
     let dictionary = option(args, "dictionary").unwrap_or(DICTIONARY);
     let rendered = calibration_sheet::render(
         paper,
@@ -132,5 +146,20 @@ mod tests {
             assert!(super::run(&args(&parent.join("sheet"), &extra)).is_err());
             assert!(!parent.exists());
         }
+
+        let stray = scratch();
+        for bad in [
+            String::new(),
+            ".".into(),
+            "./".into(),
+            "..".into(),
+            format!("{}/sheet/.", stray.display()),
+            format!("{}/sheet/./", stray.display()),
+            format!("{}/sheet/..", stray.display()),
+        ] {
+            let err = super::run(&args(Path::new(&bad), &[])).unwrap_err();
+            assert_eq!(err.code, RefusalCode::InvalidDocument, "{bad:?}: {err}");
+        }
+        assert!(!stray.exists());
     }
 }
