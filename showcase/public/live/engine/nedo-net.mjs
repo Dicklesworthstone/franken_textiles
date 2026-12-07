@@ -586,7 +586,9 @@ export class NedoNet {
    * @param {GPUDevice} device
    * @param {{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number, n:number,
    *          graph:{rowPtr:Uint32Array, cols:Uint32Array}, frame?:"yup"|"identity", tileVertices?:number,
-   *          buffers?:{grad?:GPUBuffer, x?:GPUBuffer, trunc?:GPUBuffer, free?:GPUBuffer}}} o
+   *          buffers?:{grad?:GPUBuffer, x?:GPUBuffer, trunc?:GPUBuffer, free?:GPUBuffer}, split?:boolean}} o
+   *   split: the update in two passes, propose (into `upd`) and `encodeApply` (x += upd · trunc), so the owner can
+   *   compute the truncation factor in between (cloth-cloth contact, self-gpu.mjs)
    */
   constructor(device, o) {
     this.device = device;
@@ -645,7 +647,7 @@ export class NedoNet {
     const stats = pipe(statsShader(), "nedo-stats");
     const net1 = pipe(net1Shader(W, TV, pw, this.eps), "nedo-net1");
     const scale = pipe(scaleShader(W, pw), "nedo-scale");
-    const update = pipe(updateShader(), "nedo-update");
+    const update = o.split ? null : pipe(updateShader(), "nedo-update");
     this.passes = [
       { p: prep, g: group(prep, [[0, this.params], [1, this.grad], [2, this.free], [3, this.rawg], [4, this.partials]]), n: this.nPrep },
       { p: stats, g: group(stats, [[0, this.params], [1, this.partials], [2, this.stats]]), n: 1 },

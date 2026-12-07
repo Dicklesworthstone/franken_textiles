@@ -453,7 +453,8 @@ export class SelfContact {
     const buf = (size, usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC) => {
       const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b;
     };
-    // the longest cloth edge at rest decides the grid pad (an edge midpoint must find triangles within q of the edge)
+    // The longest cloth edge (in the exported state) decides the grid pad: an edge's midpoint must find the triangles
+    // within q of the edge. The pad allows it 25 % stretch, beyond any the live cloth reaches.
     let longest = 0;
     const x = sim.model.x;
     for (let e = 0; e < E; e++) {
@@ -463,7 +464,7 @@ export class SelfContact {
     const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
     const margin = 0.5 * thickness + 1e-6;
     const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
-    const pad = query + 0.5 * longest + margin;
+    const pad = query + 0.5 * 1.25 * longest + margin;
     const cell = 1.5 * pad;
     const H = nextPow2(4 * T);
     this.H = H;

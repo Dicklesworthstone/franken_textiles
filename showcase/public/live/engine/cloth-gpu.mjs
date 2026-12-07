@@ -574,8 +574,8 @@ export class ClothSim {
     };
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
-    /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
     this.self = o.selfContact ? new SelfContact(device, this, o.selfContact) : null;
+    /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
     this.ready = Promise.all([this.net.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
   }
 
