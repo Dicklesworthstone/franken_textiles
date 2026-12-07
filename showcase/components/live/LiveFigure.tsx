@@ -185,7 +185,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       if (!alive) return;
       engine = await LiveEngine.create(adapter, { weights, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       if (!alive) { engine.destroy(); return; }
-      build(formHeader, garmentHeader, garmentBin, cloth.id);
+      build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header);
       Object.assign(status, { phase: "live", vertices: engine.model.n });
       publish();
       // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
@@ -224,15 +224,15 @@ export default function LiveFigure({ onStatus, command, clothId }: {
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
-    let recordUrl = "";                            // the posing room's opening this garment came from
+    let sessionUrl = "";                           // the garment header whose source.session the check resumes
     let frozen: { live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
     let checker: Worker | null = null;
 
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
       garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
-      garmentBin: Uint8Array, clothIdNow: string) {
+      garmentBin: Uint8Array, clothIdNow: string, headerFile: string) {
       if (!engine) return;
-      recordUrl = (garmentHeader as unknown as { source?: { record?: string } }).source?.record ?? "";
+      sessionUrl = (garmentHeader as unknown as { source?: { session?: object } }).source?.session ? BASE + headerFile : "";
       const display = engine.rig.surfaces.display;
       // each display vertex's dominant bone: what a pointer on it grabs
       dominant = new Uint32Array(display.vertices);
@@ -397,7 +397,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
 
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
-      if (!engine || !rigModule || !recordUrl || engine.latest.frame < 0) return;
+      if (!engine || !rigModule || !sessionUrl || engine.latest.frame < 0) return;
       const transforms = history.get(engine.latest.frame) ?? engine.transforms();
       frozen = { live: engine.latest.positions.slice(), transforms, checked: null };
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
@@ -430,7 +430,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
           publish();
         };
       }
-      checker.postMessage({ type: "certify", record: recordUrl, collision, cloth: frozen.live });
+      checker.postMessage({ type: "certify", header: sessionUrl, collision, cloth: frozen.live });
     }
     function resume() {
       if (!frozen) return;
