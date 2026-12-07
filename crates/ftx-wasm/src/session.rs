@@ -1652,6 +1652,8 @@ pub struct CertifySettings {
     /// The settling steps' Newton strategy (projected Newton by default); NeDO uses the session's
     /// loaded weights.
     pub newton_strategy: NewtonStrategy,
+    /// Opt-in repair of a state the checks refuse (absent by default: such a state is refused).
+    pub repair: Option<RepairSettings>,
 }
 
 impl Default for CertifySettings {
@@ -1662,8 +1664,161 @@ impl Default for CertifySettings {
             settle_speed_m_s: 1e-3,
             quiet_steps: 3,
             newton_strategy: NewtonStrategy::ProjectedNewton,
+            repair: None,
         }
     }
+}
+
+/// The opt-in repair of [`Session::certify`]: rounds of the production start-state relaxation with
+/// cloth–cloth and two-way body-feature separation ([`ftx_drape::start::relax_with_repulsion`], one
+/// iteration a round: one edge-length projection toward the flat rest lengths, the separation impulses,
+/// push-out to the clearance; welded members move together) until the state passes the checks. Absent
+/// fields take the defaults.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RepairSettings {
+    /// Refuse if any cloth vertex would move further than this (m; 0.01 by default, at most 0.1).
+    pub max_displacement_m: f64,
+    /// Clearance the relaxation pushes cloth to, from the body and between cloth layers (m); the
+    /// session's body offset plus [`REPAIR_MARGIN_M`] by default.
+    pub clearance_m: Option<f64>,
+}
+
+impl Default for RepairSettings {
+    fn default() -> Self {
+        Self {
+            max_displacement_m: 0.01,
+            clearance_m: None,
+        }
+    }
+}
+
+/// What the repair adds to the session's body offset when no clearance is given (m).
+pub const REPAIR_MARGIN_M: f64 = 0.5e-3;
+/// Most relaxation rounds a repair runs before it gives up.
+const REPAIR_ROUNDS: usize = 8;
+
+/// Why a cloth state is not admitted against the session's body: the checks `Solver::with_contact` admits
+/// a drape's start by (a crossing named first, as the more telling refusal), as (check, refusal).
+fn admission_refusal(
+    contact: &ftx_drape::Contact,
+    cloth: &[Vec3],
+) -> Option<(&'static str, Refusal)> {
+    if let Some(crossing) = contact.first_intersection(cloth) {
+        return Some((
+            "body_crossing",
+            Refusal::new(
+                ftx_core::RefusalCode::IntersectingStart,
+                format!("the cloth crosses the body: {crossing:?}"),
+            ),
+        ));
+    }
+    if let Some((g, pair, _)) = contact
+        .closest_pair(cloth, contact.params.dhat)
+        .filter(|(g, _, _)| g.is_nan() || *g <= 0.0)
+    {
+        return Some((
+            "body_offset",
+            Refusal::new(
+                ftx_core::RefusalCode::IntersectingStart,
+                format!(
+                    "the cloth lies {:.3} mm inside the body's offset surface ({pair:?})",
+                    -g * 1e3
+                ),
+            ),
+        ));
+    }
+    contact
+        .audit_self_contact(cloth)
+        .err()
+        .map(|refusal| ("self_contact", refusal))
+}
+
+/// The outcome of a repair: the relaxed solver positions, the rounds run, and the refusal that still
+/// stands (none when the state is admitted) or the displacement limit it broke.
+struct Repair {
+    cloth: Vec<Vec3>,
+    rounds: usize,
+    refusal: Option<(&'static str, Refusal)>,
+}
+
+/// Relaxes `cloth` (solver vertices) on `scene`'s mesh against `contact`'s body, one round at a time, until
+/// it passes [`admission_refusal`], a vertex has moved further than `max_displacement` or
+/// [`REPAIR_ROUNDS`] rounds have run.
+fn repair_state(
+    scene: &Scene,
+    contact: &ftx_drape::Contact,
+    cloth: &[Vec3],
+    clearance: f64,
+    max_displacement: f64,
+) -> Result<Repair, Refusal> {
+    let tree = ftx_drape::NearestTree::new(
+        contact.body.vertices.clone(),
+        contact.body.triangles.clone(),
+    )?;
+    let options = ftx_drape::SelfRepulsionOptions {
+        min_separation_m: clearance,
+        period: 1,
+        ..ftx_drape::SelfRepulsionOptions::default()
+    };
+    let mut mesh_positions: Vec<Vec3> = scene.weld.iter().map(|&w| cloth[w]).collect();
+    let mut repair = Repair {
+        cloth: cloth.to_vec(),
+        rounds: 0,
+        refusal: None,
+    };
+    while repair.rounds < REPAIR_ROUNDS {
+        mesh_positions = ftx_drape::start::relax_with_repulsion(
+            &scene.mesh,
+            &mesh_positions,
+            &scene.start.groups,
+            &tree,
+            1,
+            clearance,
+            &scene.start.gather_weights,
+            Some(options),
+        )?;
+        repair.rounds += 1;
+        // Welded copies share one solver vertex: its position is their mean (they move together).
+        let mut sum = vec![Vec3::ZERO; cloth.len()];
+        let mut count = vec![0usize; cloth.len()];
+        for (&w, &p) in scene.weld.iter().zip(&mesh_positions) {
+            sum[w] += p;
+            count[w] += 1;
+        }
+        repair.cloth = sum
+            .iter()
+            .zip(&count)
+            .zip(cloth)
+            .map(|((&s, &c), &original)| if c == 0 { original } else { s / c as f64 })
+            .collect();
+        let moved = repair
+            .cloth
+            .iter()
+            .zip(cloth)
+            .map(|(p, q)| (*p - *q).norm())
+            .fold(0.0, f64::max);
+        if moved > max_displacement {
+            repair.refusal = Some((
+                "repair_displacement",
+                Refusal::new(
+                    ftx_core::RefusalCode::OutOfRange,
+                    format!(
+                        "the repair moved a cloth vertex {:.2} mm, more than the {:.2} mm allowed, in round {}",
+                        moved * 1e3,
+                        max_displacement * 1e3,
+                        repair.rounds
+                    ),
+                ),
+            ));
+            return Ok(repair);
+        }
+        repair.refusal = admission_refusal(contact, &repair.cloth);
+        if repair.refusal.is_none() {
+            return Ok(repair);
+        }
+    }
+    Ok(repair)
 }
 
 /// Positions from a flat xyz array of single-precision numbers.
@@ -1986,7 +2141,10 @@ impl Session {
     /// order) and the cloth to `cloth_xyz` (solver vertices, at rest). The body must pass the moving-body
     /// step's surface audit and the cloth the checks a drape's start passes (no cloth inside the body's offset
     /// surface, no crossing, cloth–cloth contact clear when the session simulates it); otherwise the answer
-    /// is `admitted: false` with the refusal and the offending cloth vertices. An admitted state is settled
+    /// is `admitted: false` with the refusal and the offending cloth vertices. With `repair` ([`RepairSettings`])
+    /// a refused cloth is first relaxed on the copy, and admitted only if it then passes the same checks having
+    /// moved no vertex further than allowed; the answer's `repaired` says how far it moved (else `repair` says
+    /// why it still refuses). An admitted state is settled
     /// by the production solver's dynamic steps with the body standing still, until `quiet_steps`
     /// consecutive converged steps move no vertex faster than `settle_speed_m_s`, or `max_steps`. The
     /// session itself is unchanged. `clock` returns seconds (any origin).
@@ -2011,6 +2169,7 @@ impl Session {
             settle_speed_m_s,
             quiet_steps,
             newton_strategy,
+            repair,
         } = settings;
         if !step_s.is_finite() || !(1e-4..=0.1).contains(&step_s) {
             return Err("the settling step must lie between 0.0001 and 0.1 s".into());
@@ -2023,6 +2182,14 @@ impl Session {
         }
         if !settle_speed_m_s.is_finite() || settle_speed_m_s <= 0.0 {
             return Err("the settling speed must be finite and positive".into());
+        }
+        if let Some(r) = repair
+            && (!(r.max_displacement_m > 0.0 && r.max_displacement_m <= 0.1)
+                || r.clearance_m.is_some_and(|c| !(c > 0.0 && c <= 0.1)))
+        {
+            return Err(
+                "the repair's max_displacement_m and clearance_m must lie above 0 and at most 0.1 m".into(),
+            );
         }
         newton_strategy
             .validate()
@@ -2078,40 +2245,12 @@ impl Session {
         if let Err(refusal) = contact.body.refit_vertices(body) {
             return Ok(refused("body_surface", &refusal, Vec::new(), json!({})));
         }
-        // The cloth: the checks `Solver::with_contact` admits a drape's start by (a crossing named first,
-        // as the more telling refusal).
+        // The cloth: the checks `Solver::with_contact` admits a drape's start by; with `repair`, a refused
+        // state is first relaxed on the copy (bounded) and admitted only if it then passes them.
         let contact = solver.contact.as_ref().ok_or("contact")?;
-        let gap = || {
-            contact
-                .closest_pair(&cloth, contact.params.dhat)
-                .filter(|(g, _, _)| g.is_nan() || *g <= 0.0)
-        };
-        let refusal = if let Some(crossing) = contact.first_intersection(&cloth) {
-            Some((
-                "body_crossing",
-                Refusal::new(
-                    ftx_core::RefusalCode::IntersectingStart,
-                    format!("the cloth crosses the body: {crossing:?}"),
-                ),
-            ))
-        } else if let Some((g, pair, _)) = gap() {
-            Some((
-                "body_offset",
-                Refusal::new(
-                    ftx_core::RefusalCode::IntersectingStart,
-                    format!(
-                        "the cloth lies {:.3} mm inside the body's offset surface ({pair:?})",
-                        -g * 1e3
-                    ),
-                ),
-            ))
-        } else {
-            contact
-                .audit_self_contact(&cloth)
-                .err()
-                .map(|refusal| ("self_contact", refusal))
-        };
-        if let Some((check, refusal)) = refusal {
+        let mut repaired = Value::Null;
+        let mut cloth = cloth;
+        if let Some((check, refusal)) = admission_refusal(contact, &cloth) {
             let (mut offending, counts) = offending_vertices(contact, &cloth);
             // A cloth–cloth crossing is refused as "cloth triangles A and B intersect ..."; list their corners.
             if let Some(rest) = refusal.message.strip_prefix("cloth triangles ") {
@@ -2125,7 +2264,47 @@ impl Session {
                     offending.dedup();
                 }
             }
-            return Ok(refused(check, &refusal, offending, counts));
+            let Some(RepairSettings {
+                max_displacement_m,
+                clearance_m,
+            }) = repair
+            else {
+                return Ok(refused(check, &refusal, offending, counts));
+            };
+            let clearance = clearance_m.unwrap_or(contact.params.thickness + REPAIR_MARGIN_M);
+            let outcome =
+                match repair_state(&self.scene, contact, &cloth, clearance, max_displacement_m) {
+                    Ok(outcome) => outcome,
+                    // The relaxation itself refused (exhausted candidate budget, degenerate geometry).
+                    Err(why) => {
+                        let mut answer = refused(check, &refusal, offending, counts);
+                        answer["repair"] = json!({"refused": {"check": "repair_relaxation",
+                            "code": why.code, "message": why.message}, "attempt": null});
+                        return Ok(answer);
+                    }
+                };
+            let displacement: Vec<f64> = outcome
+                .cloth
+                .iter()
+                .zip(&cloth)
+                .map(|(p, q)| (*p - *q).norm())
+                .collect();
+            let summary = json!({
+                "vertices": displacement.iter().filter(|&&d| d > 0.0).count(),
+                "vertices_over_0_1_mm": displacement.iter().filter(|&&d| d > 1e-4).count(),
+                "max_displacement_m": displacement.iter().copied().fold(0.0, f64::max),
+                "rms_displacement_m": (displacement.iter().map(|d| d * d).sum::<f64>() / displacement.len().max(1) as f64).sqrt(),
+                "rounds": outcome.rounds,
+                "clearance_m": clearance,
+                "max_allowed_m": max_displacement_m,
+            });
+            if let Some((still, why)) = outcome.refusal {
+                let mut answer = refused(check, &refusal, offending, counts);
+                answer["repair"] = json!({"refused": {"check": still, "code": why.code, "message": why.message}, "attempt": summary});
+                return Ok(answer);
+            }
+            repaired = summary;
+            cloth = outcome.cloth;
         }
         solver.x = cloth;
         solver.v.fill(Vec3::ZERO);
@@ -2193,7 +2372,12 @@ impl Session {
             "flags": flags,
             "refusal": solver_refusal.map(|r| json!({"code": r.code, "message": r.message})),
             "seconds": clock() - started,
-            "no_claim": "a state the production solver settles on the synthetic body in this pose; not a fit",
+            "repaired": repaired,
+            "no_claim": if repaired.is_null() {
+                "a state the production solver settles on the synthetic body in this pose; not a fit"
+            } else {
+                "the repair moved the live state before settling (see repaired); a state the production solver settles on the synthetic body in this pose; not a fit"
+            },
         }))
     }
 }
@@ -3400,6 +3584,93 @@ mod tests {
                 && offending.iter().any(|&v| radius(v) > 0.03)
         );
         assert_eq!(session.scene.solver.x, before);
+
+        // With the opt-in repair the pushed cloth is relaxed back out (every vertex at most 10 mm) and admitted.
+        let repair = |max: f64| CertifySettings {
+            repair: Some(RepairSettings {
+                max_displacement_m: max,
+                clearance_m: None,
+            }),
+            max_steps: 512,
+            ..CertifySettings::default()
+        };
+        let repaired_ok = |report: &Value| {
+            assert_eq!(report["admitted"], true, "{report}");
+            let repaired = &report["repaired"];
+            assert!(repaired["vertices"].as_u64().unwrap() > 0, "{report}");
+            let moved = repaired["max_displacement_m"].as_f64().unwrap();
+            assert!(moved > 0.0 && moved <= 0.01, "{report}");
+            assert!(
+                report["no_claim"]
+                    .as_str()
+                    .unwrap()
+                    .contains("the repair moved the live state")
+            );
+        };
+        // The whole band shifted 15 mm off the axis is admitted once repaired; with no gravity holding it, the
+        // loose band then keeps sliding round the cylinder at a few mm/s, so it is not asked to settle.
+        let report = session
+            .certify(&body, &pushed, repair(0.01), clock)
+            .unwrap();
+        eprintln!(
+            "certify shifted band, repair up to 10 mm: admitted {} settled {} max speed {} repaired {}",
+            report["admitted"], report["settled"], report["max_speed_m_s"], report["repaired"]
+        );
+        repaired_ok(&report);
+        // A local dent: the band's -x side pressed radially 5 mm inside the cylinder. Repaired and settled.
+        let dented: Vec<f32> = cloth
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[x, y, z]| {
+                let r = f64::from(x).hypot(f64::from(y));
+                if f64::from(x) < -0.8 * r {
+                    let s = (0.025 / r) as f32;
+                    [x * s, y * s, z]
+                } else {
+                    [x, y, z]
+                }
+            })
+            .collect();
+        assert!(
+            session
+                .certify(&body, &dented, CertifySettings::default(), clock)
+                .unwrap()["admitted"]
+                == false
+        );
+        let report = session
+            .certify(&body, &dented, repair(0.01), clock)
+            .unwrap();
+        eprintln!(
+            "certify dented 5 mm in, repair up to 10 mm: admitted {} settled {} in {} steps, residual {} N, repaired {}",
+            report["admitted"],
+            report["settled"],
+            report["steps"],
+            report["residual_n"],
+            report["repaired"]
+        );
+        repaired_ok(&report);
+        assert_eq!(report["settled"], true, "{report}");
+        // A 1 mm allowance cannot undo a 5 mm push: still refused, saying why.
+        for state in [&pushed, &dented] {
+            let report = session.certify(&body, state, repair(0.001), clock).unwrap();
+            eprintln!("certify with repair up to 1 mm: {}", report["repair"]);
+            assert_eq!(report["admitted"], false, "{report}");
+            assert!(report["repair"]["refused"]["check"].is_string(), "{report}");
+        }
+        // Without a refusal there is nothing to repair.
+        let report = session.certify(&body, &cloth, repair(0.01), clock).unwrap();
+        assert_eq!(report["repaired"], Value::Null, "{report}");
+        assert_eq!(session.scene.solver.x, before);
+        // The JSON shape the page sends.
+        let parsed: CertifySettings = serde_json::from_value(
+            json!({"repair": {"max_displacement_m": 0.01, "clearance_m": 0.002}}),
+        )
+        .unwrap();
+        assert_eq!(parsed.repair.unwrap().clearance_m, Some(0.002));
+        let defaults: CertifySettings = serde_json::from_value(json!({"repair": {}})).unwrap();
+        assert_eq!(defaults.repair.unwrap().max_displacement_m, 0.01);
+        assert!(session.certify(&body, &pushed, repair(0.5), clock).is_err());
 
         // Wrong sizes and bad settings are errors, not reports.
         assert!(
