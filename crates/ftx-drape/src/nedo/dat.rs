@@ -405,6 +405,9 @@ pub struct DatSnapshot {
     pairs: Vec<Pair>,
     query_radius: f64,
     gamma: f64,
+    has_cloth_vert_pairs: bool,
+    has_cloth_tri_pairs: bool,
+    has_cloth_edge_pairs: bool,
 }
 
 /// Output of one per-vertex DAT projection step.
@@ -416,6 +419,141 @@ pub struct DatProjection {
     pub clipped: bool,
     /// Whether any vertex hit the snapshot budget sphere (caller must refresh [`DatSnapshot`]).
     pub needs_refresh: bool,
+}
+
+#[cfg(feature = "parallel")]
+const DAT_PAR_MIN_PAIRS: usize = 512;
+#[cfg(feature = "parallel")]
+const DAT_PAR_TARGET_CHUNK: usize = 256;
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn eval_dat_pair(
+    pair: Pair,
+    contact: &Contact,
+    current: &[Vec3],
+    dx: &[Vec3],
+    vert_boxes: &[(Vec3, Vec3)],
+    cloth_tri_boxes: &[(Vec3, Vec3)],
+    cloth_edge_boxes: &[(Vec3, Vec3)],
+    gamma: f64,
+    on_clip: &mut impl FnMut(usize, f64),
+) {
+    let cloth = &contact.cloth;
+    let body = &contact.body;
+    let pair_thickness = contact.pair_thickness(pair);
+    let mut clip = |v: usize, pos: Vec3, dv: Vec3, nrm: Vec3, dp: DivisionPlane| {
+        let t = plane_truncation_t(pos, dv, nrm, dp.plane, gamma, dp.margin);
+        on_clip(v, t);
+    };
+
+    match pair {
+        Pair::VertexTri { cv, bt } => {
+            if dx[cv].norm2() == 0.0 {
+                return;
+            }
+            let b_box = contact.body_tri_box(bt);
+            let b_exp = expand_box(b_box.0, b_box.1, 0.0, pair_thickness);
+            if aabbs_separated(vert_boxes[cv], b_exp) {
+                return;
+            }
+            let btri = body.triangles[bt].map(|i| body.vertices[i]);
+            if let Some(dp) =
+                vt_division_plane(current[cv], dx[cv], btri, [Vec3::ZERO; 3], pair_thickness)
+            {
+                clip(cv, current[cv], dx[cv], dp.normal, dp);
+            }
+        }
+        Pair::TriVertex { ct, bv } => {
+            let t = cloth.triangles[ct];
+            if dx[t[0]].norm2() == 0.0 && dx[t[1]].norm2() == 0.0 && dx[t[2]].norm2() == 0.0 {
+                return;
+            }
+            let pv = body.vertices[bv];
+            let b_exp = expand_box(pv, pv, 0.0, pair_thickness);
+            if aabbs_separated(b_exp, cloth_tri_boxes[ct]) {
+                return;
+            }
+            let ctri = t.map(|i| current[i]);
+            let dtri = t.map(|i| dx[i]);
+            if let Some(dp) = vt_division_plane(pv, Vec3::ZERO, ctri, dtri, pair_thickness) {
+                let neg_n = -dp.normal;
+                for k in 0..3 {
+                    clip(t[k], ctri[k], dtri[k], neg_n, dp);
+                }
+            }
+        }
+        Pair::EdgeEdge { ce, be } => {
+            let e = cloth.edges[ce];
+            if dx[e[0]].norm2() == 0.0 && dx[e[1]].norm2() == 0.0 {
+                return;
+            }
+            let b_box = contact.body_edge_box(be);
+            let b_exp = expand_box(b_box.0, b_box.1, 0.0, pair_thickness);
+            if aabbs_separated(cloth_edge_boxes[ce], b_exp) {
+                return;
+            }
+            let cea = e.map(|i| current[i]);
+            let dea = e.map(|i| dx[i]);
+            let beb = body.edges[be].map(|i| body.vertices[i]);
+            if let Some(dp) = ee_division_plane(cea, dea, beb, [Vec3::ZERO; 2], pair_thickness) {
+                for k in 0..2 {
+                    clip(e[k], cea[k], dea[k], dp.normal, dp);
+                }
+            }
+        }
+        Pair::SelfVertexTri { cv, ct } => {
+            let t = cloth.triangles[ct];
+            if dx[cv].norm2() == 0.0
+                && dx[t[0]].norm2() == 0.0
+                && dx[t[1]].norm2() == 0.0
+                && dx[t[2]].norm2() == 0.0
+            {
+                return;
+            }
+            let t_exp = pad_box(cloth_tri_boxes[ct], pair_thickness);
+            if aabbs_separated(vert_boxes[cv], t_exp) {
+                return;
+            }
+            let ctri = t.map(|i| current[i]);
+            let dtri = t.map(|i| dx[i]);
+            if let Some(dp) = vt_division_plane(current[cv], dx[cv], ctri, dtri, pair_thickness) {
+                clip(cv, current[cv], dx[cv], dp.normal, dp);
+                let neg_n = -dp.normal;
+                for k in 0..3 {
+                    clip(t[k], ctri[k], dtri[k], neg_n, dp);
+                }
+            }
+        }
+        Pair::SelfEdgeEdge { a, b } => {
+            let ea_idx = cloth.edges[a];
+            let eb_idx = cloth.edges[b];
+            if dx[ea_idx[0]].norm2() == 0.0
+                && dx[ea_idx[1]].norm2() == 0.0
+                && dx[eb_idx[0]].norm2() == 0.0
+                && dx[eb_idx[1]].norm2() == 0.0
+            {
+                return;
+            }
+            let b_exp = pad_box(cloth_edge_boxes[b], pair_thickness);
+            if aabbs_separated(cloth_edge_boxes[a], b_exp) {
+                return;
+            }
+            let cea = ea_idx.map(|i| current[i]);
+            let dea = ea_idx.map(|i| dx[i]);
+            let ceb = eb_idx.map(|i| current[i]);
+            let deb = eb_idx.map(|i| dx[i]);
+            if let Some(dp) = ee_division_plane(cea, dea, ceb, deb, pair_thickness) {
+                for k in 0..2 {
+                    clip(ea_idx[k], cea[k], dea[k], dp.normal, dp);
+                }
+                let neg_n = -dp.normal;
+                for k in 0..2 {
+                    clip(eb_idx[k], ceb[k], deb[k], neg_n, dp);
+                }
+            }
+        }
+    }
 }
 
 impl DatSnapshot {
@@ -433,11 +571,28 @@ impl DatSnapshot {
             DEFAULT_DAT_GAMMA
         };
         let pairs = contact.dat_candidates(reference, query_radius);
+        let mut has_cloth_vert_pairs = false;
+        let mut has_cloth_tri_pairs = false;
+        let mut has_cloth_edge_pairs = false;
+        for &pair in &pairs {
+            match pair {
+                Pair::VertexTri { .. } => has_cloth_vert_pairs = true,
+                Pair::TriVertex { .. } => has_cloth_tri_pairs = true,
+                Pair::EdgeEdge { .. } | Pair::SelfEdgeEdge { .. } => has_cloth_edge_pairs = true,
+                Pair::SelfVertexTri { .. } => {
+                    has_cloth_vert_pairs = true;
+                    has_cloth_tri_pairs = true;
+                }
+            }
+        }
         Self {
             reference: reference.to_vec(),
             pairs,
             query_radius,
             gamma,
+            has_cloth_vert_pairs,
+            has_cloth_tri_pairs,
+            has_cloth_edge_pairs,
         }
     }
 
@@ -461,18 +616,17 @@ impl DatSnapshot {
         let n = current.len();
         let mut fractions = vec![1.0_f64; n];
 
-        let mut vert_boxes = Vec::with_capacity(n);
-        for i in 0..n {
-            vert_boxes.push(expand_box(current[i], current[i], dx[i].norm(), 0.0));
-        }
-
+        // Precompute only the cloth primitive AABB arrays actually referenced by cached pairs.
         let cloth = &contact.cloth;
-        let body = &contact.body;
-
-        // Precompute cloth primitive AABBs only if pairs exist.
+        let mut vert_boxes = Vec::new();
+        if self.has_cloth_vert_pairs {
+            vert_boxes.reserve(n);
+            for i in 0..n {
+                vert_boxes.push(expand_box(current[i], current[i], dx[i].norm(), 0.0));
+            }
+        }
         let mut cloth_tri_boxes = Vec::new();
-        let mut cloth_edge_boxes = Vec::new();
-        if !self.pairs.is_empty() {
+        if self.has_cloth_tri_pairs {
             cloth_tri_boxes.reserve(cloth.triangles.len());
             for &[a, b, c] in &cloth.triangles {
                 let lo = min3(current[a], current[b], current[c]);
@@ -480,6 +634,9 @@ impl DatSnapshot {
                 let motion = dx[a].norm2().max(dx[b].norm2()).max(dx[c].norm2()).sqrt();
                 cloth_tri_boxes.push(expand_box(lo, hi, motion, 0.0));
             }
+        }
+        let mut cloth_edge_boxes = Vec::new();
+        if self.has_cloth_edge_pairs {
             cloth_edge_boxes.reserve(cloth.edges.len());
             for &[a, b] in &cloth.edges {
                 let lo = min2(current[a], current[b]);
@@ -489,138 +646,79 @@ impl DatSnapshot {
             }
         }
 
-        let clip =
-            |v: usize, pos: Vec3, dv: Vec3, nrm: Vec3, dp: DivisionPlane, fracs: &mut [f64]| {
-                let t = plane_truncation_t(pos, dv, nrm, dp.plane, self.gamma, dp.margin);
-                if t < fracs[v] {
-                    fracs[v] = t;
+        let eval_serial = |fractions: &mut [f64]| {
+            let mut apply = |v: usize, t: f64| {
+                if t < fractions[v] {
+                    fractions[v] = t;
                 }
             };
+            for &pair in &self.pairs {
+                eval_dat_pair(
+                    pair,
+                    contact,
+                    current,
+                    dx,
+                    &vert_boxes,
+                    &cloth_tri_boxes,
+                    &cloth_edge_boxes,
+                    self.gamma,
+                    &mut apply,
+                );
+            }
+        };
 
-        for &pair in &self.pairs {
-            let pair_thickness = contact.pair_thickness(pair);
-            match pair {
-                Pair::VertexTri { cv, bt } => {
-                    if dx[cv].norm2() == 0.0 {
-                        continue;
-                    }
-                    let b_box = contact.body_tri_box(bt);
-                    let b_exp = expand_box(b_box.0, b_box.1, 0.0, pair_thickness);
-                    if aabbs_separated(vert_boxes[cv], b_exp) {
-                        continue;
-                    }
-                    let btri = body.triangles[bt].map(|i| body.vertices[i]);
-                    if let Some(dp) = vt_division_plane(
-                        current[cv],
-                        dx[cv],
-                        btri,
-                        [Vec3::ZERO; 3],
-                        pair_thickness,
-                    ) {
-                        clip(cv, current[cv], dx[cv], dp.normal, dp, &mut fractions);
-                    }
-                }
-                Pair::TriVertex { ct, bv } => {
-                    let t = cloth.triangles[ct];
-                    if dx[t[0]].norm2() == 0.0 && dx[t[1]].norm2() == 0.0 && dx[t[2]].norm2() == 0.0
-                    {
-                        continue;
-                    }
-                    let pv = body.vertices[bv];
-                    let b_exp = expand_box(pv, pv, 0.0, pair_thickness);
-                    if aabbs_separated(b_exp, cloth_tri_boxes[ct]) {
-                        continue;
-                    }
-                    let ctri = t.map(|i| current[i]);
-                    let dtri = t.map(|i| dx[i]);
-                    if let Some(dp) = vt_division_plane(pv, Vec3::ZERO, ctri, dtri, pair_thickness)
-                    {
-                        let neg_n = -dp.normal;
-                        for k in 0..3 {
-                            clip(t[k], ctri[k], dtri[k], neg_n, dp, &mut fractions);
+        #[cfg(feature = "parallel")]
+        {
+            let threads = rayon::current_num_threads();
+            if self.pairs.len() >= DAT_PAR_MIN_PAIRS && threads >= 2 {
+                // Partition into bounded deterministic chunks, collecting only non-trivial
+                // `t < 1.0` clips per chunk and reducing in ascending chunk order so `1T == NT`
+                // produces identical IEEE-754 bits with zero per-chunk `O(n)` buffers.
+                let n_tasks = (self.pairs.len() / DAT_PAR_TARGET_CHUNK).clamp(2, threads * 2);
+                let chunk_size = self.pairs.len().div_ceil(n_tasks);
+                let chunks: Vec<&[Pair]> = self.pairs.chunks(chunk_size).collect();
+                let chunk_clips: Vec<Vec<(usize, f64)>> =
+                    crate::par::map_tasks(chunks.len(), |idx| {
+                        let mut local = Vec::new();
+                        let mut collect = |v: usize, t: f64| {
+                            if t < 1.0 {
+                                local.push((v, t));
+                            }
+                        };
+                        for &pair in chunks[idx] {
+                            eval_dat_pair(
+                                pair,
+                                contact,
+                                current,
+                                dx,
+                                &vert_boxes,
+                                &cloth_tri_boxes,
+                                &cloth_edge_boxes,
+                                self.gamma,
+                                &mut collect,
+                            );
+                        }
+                        local
+                    });
+                for clips in chunk_clips {
+                    for (v, t) in clips {
+                        if t < fractions[v] {
+                            fractions[v] = t;
                         }
                     }
                 }
-                Pair::EdgeEdge { ce, be } => {
-                    let e = cloth.edges[ce];
-                    if dx[e[0]].norm2() == 0.0 && dx[e[1]].norm2() == 0.0 {
-                        continue;
-                    }
-                    let b_box = contact.body_edge_box(be);
-                    let b_exp = expand_box(b_box.0, b_box.1, 0.0, pair_thickness);
-                    if aabbs_separated(cloth_edge_boxes[ce], b_exp) {
-                        continue;
-                    }
-                    let cea = e.map(|i| current[i]);
-                    let dea = e.map(|i| dx[i]);
-                    let beb = body.edges[be].map(|i| body.vertices[i]);
-                    if let Some(dp) =
-                        ee_division_plane(cea, dea, beb, [Vec3::ZERO; 2], pair_thickness)
-                    {
-                        for k in 0..2 {
-                            clip(e[k], cea[k], dea[k], dp.normal, dp, &mut fractions);
-                        }
-                    }
-                }
-                Pair::SelfVertexTri { cv, ct } => {
-                    let t = cloth.triangles[ct];
-                    if dx[cv].norm2() == 0.0
-                        && dx[t[0]].norm2() == 0.0
-                        && dx[t[1]].norm2() == 0.0
-                        && dx[t[2]].norm2() == 0.0
-                    {
-                        continue;
-                    }
-                    let t_exp = pad_box(cloth_tri_boxes[ct], pair_thickness);
-                    if aabbs_separated(vert_boxes[cv], t_exp) {
-                        continue;
-                    }
-                    let ctri = t.map(|i| current[i]);
-                    let dtri = t.map(|i| dx[i]);
-                    if let Some(dp) =
-                        vt_division_plane(current[cv], dx[cv], ctri, dtri, pair_thickness)
-                    {
-                        clip(cv, current[cv], dx[cv], dp.normal, dp, &mut fractions);
-                        let neg_n = -dp.normal;
-                        for k in 0..3 {
-                            clip(t[k], ctri[k], dtri[k], neg_n, dp, &mut fractions);
-                        }
-                    }
-                }
-                Pair::SelfEdgeEdge { a, b } => {
-                    let ea_idx = cloth.edges[a];
-                    let eb_idx = cloth.edges[b];
-                    if dx[ea_idx[0]].norm2() == 0.0
-                        && dx[ea_idx[1]].norm2() == 0.0
-                        && dx[eb_idx[0]].norm2() == 0.0
-                        && dx[eb_idx[1]].norm2() == 0.0
-                    {
-                        continue;
-                    }
-                    let b_exp = pad_box(cloth_edge_boxes[b], pair_thickness);
-                    if aabbs_separated(cloth_edge_boxes[a], b_exp) {
-                        continue;
-                    }
-                    let cea = ea_idx.map(|i| current[i]);
-                    let dea = ea_idx.map(|i| dx[i]);
-                    let ceb = eb_idx.map(|i| current[i]);
-                    let deb = eb_idx.map(|i| dx[i]);
-                    if let Some(dp) = ee_division_plane(cea, dea, ceb, deb, pair_thickness) {
-                        for k in 0..2 {
-                            clip(ea_idx[k], cea[k], dea[k], dp.normal, dp, &mut fractions);
-                        }
-                        let neg_n = -dp.normal;
-                        for k in 0..2 {
-                            clip(eb_idx[k], ceb[k], deb[k], neg_n, dp, &mut fractions);
-                        }
-                    }
-                }
+            } else {
+                eval_serial(&mut fractions);
             }
         }
+        #[cfg(not(feature = "parallel"))]
+        eval_serial(&mut fractions);
 
         // Apply per-vertex fractions and snapshot travel-budget sphere (`_apply_truncation`).
         let radius = self.budget_radius();
+        let radius_sq = radius * radius;
         let refresh_radius = radius * (1.0 - 1.0e-6);
+        let refresh_radius_sq = refresh_radius * refresh_radius;
         let mut applied_dx = Vec::with_capacity(n);
         let mut clipped = false;
         let mut needs_refresh = false;
@@ -634,9 +732,10 @@ impl DatSnapshot {
             let offset = current[i] - self.reference[i];
             let a = dir.norm2();
             let mut budget = 1.0_f64;
-            if (offset + dir).norm() > radius && a > 0.0 {
+            let cand_dist_sq = (offset + dir).norm2();
+            if cand_dist_sq > radius_sq && a > 0.0 {
                 let b = 2.0 * offset.dot(dir);
-                let c = offset.norm2() - radius * radius;
+                let c = offset.norm2() - radius_sq;
                 let disc = (b * b - 4.0 * a * c).max(0.0).sqrt();
                 // Cancellation-free quadratic root for outward steps.
                 let root = if b >= 0.0 {
@@ -648,7 +747,7 @@ impl DatSnapshot {
                 clipped = true;
             }
             let step = dir * budget;
-            if budget < 1.0 || (offset + step).norm() >= refresh_radius {
+            if budget < 1.0 || cand_dist_sq >= refresh_radius_sq {
                 needs_refresh = true;
             }
             applied_dx.push(step);
@@ -658,6 +757,151 @@ impl DatSnapshot {
             applied_dx,
             clipped,
             needs_refresh,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contact::{Body, ContactParams};
+
+    fn grid_mesh(nx: usize, ny: usize, spacing: f64, z: f64) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+        let mut verts = Vec::with_capacity(nx * ny);
+        for j in 0..ny {
+            for i in 0..nx {
+                verts.push(Vec3::new(i as f64 * spacing, j as f64 * spacing, z));
+            }
+        }
+        let mut tris = Vec::with_capacity(2 * (nx - 1) * (ny - 1));
+        for j in 0..(ny - 1) {
+            for i in 0..(nx - 1) {
+                let a = j * nx + i;
+                let b = a + 1;
+                let c = a + nx;
+                let d = c + 1;
+                tris.push([a, b, d]);
+                tris.push([a, d, c]);
+            }
+        }
+        (verts, tris)
+    }
+
+    fn build_two_layer_contact() -> (Contact, Contact, Vec<Vec3>, Vec<Vec3>) {
+        // 8x8 body plane at z = 0, and two stacked 8x8 cloth sheets at z = 0.005 and z = 0.011
+        // so both cloth-vs-body (VT/TV/EE) and cloth-vs-cloth (SelfVT/SelfEE) generate >512 pairs.
+        let spacing = 0.02;
+        let (body_v, body_t) = grid_mesh(8, 8, spacing, 0.0);
+        let body = Body::new(body_v.clone(), body_t.clone(), 0.01).expect("valid body mesh");
+        let body_only_mesh = Body::new(body_v, body_t, 0.01).expect("valid body mesh");
+
+        let (mut cloth_v, mut cloth_t) = grid_mesh(8, 8, spacing, 0.005);
+        let layer_offset = cloth_v.len();
+        let (top_v, top_t) = grid_mesh(8, 8, spacing, 0.011);
+        cloth_v.extend(top_v);
+        cloth_t.extend(
+            top_t
+                .into_iter()
+                .map(|[a, b, c]| [a + layer_offset, b + layer_offset, c + layer_offset]),
+        );
+
+        let params = ContactParams {
+            dhat: 2.0e-3,
+            thickness: 1.0e-3,
+            kappa: 10.0,
+            mu: 0.2,
+            eps_v: 1.0e-3,
+        };
+        let body_only = Contact::new(body_only_mesh, params, cloth_t.clone(), |a, b| {
+            (cloth_v[a] - cloth_v[b]).norm()
+        });
+        let contact = Contact::new(body, params, cloth_t, |a, b| {
+            (cloth_v[a] - cloth_v[b]).norm()
+        })
+        .with_self_contact(&cloth_v, params)
+        .expect("valid self-contact start");
+
+        // Downward + slight lateral step large enough to clip both layers against body and each other.
+        let dx: Vec<Vec3> = (0..cloth_v.len())
+            .map(|i| {
+                let phase = ((i % 7) as f64 - 3.0) * 1.5e-4;
+                if i < layer_offset {
+                    Vec3::new(phase, -phase, -0.008)
+                } else {
+                    Vec3::new(-phase, phase, -0.010)
+                }
+            })
+            .collect();
+        (body_only, contact, cloth_v, dx)
+    }
+
+    #[test]
+    fn dat_project_lazy_flags_and_thread_count_invariance() {
+        let (body_only, contact, cloth_v, dx) = build_two_layer_contact();
+
+        // Far-above body-only query: zero pairs -> all three AABB cache flags stay false.
+        let far_v: Vec<Vec3> = cloth_v
+            .iter()
+            .map(|&p| p + Vec3::new(0.0, 0.0, 5.0))
+            .collect();
+        let empty_snap = DatSnapshot::build(&body_only, &far_v, 0.002, DEFAULT_DAT_GAMMA);
+        assert_eq!(empty_snap.pair_count(), 0);
+        assert!(!empty_snap.has_cloth_vert_pairs);
+        assert!(!empty_snap.has_cloth_tri_pairs);
+        assert!(!empty_snap.has_cloth_edge_pairs);
+        let far_proj = empty_snap.project(&body_only, &far_v, &dx);
+        assert!(far_proj.clipped, "step exceeds tiny budget radius");
+        assert!(far_proj.needs_refresh);
+
+        // Dense contact + self-contact query: >512 pairs covering all cloth primitive types.
+        let snap = DatSnapshot::build(&contact, &cloth_v, 0.04, DEFAULT_DAT_GAMMA);
+        assert!(
+            snap.pair_count() >= 512,
+            "expected >= 512 candidate pairs to exercise parallel chunking, got {}",
+            snap.pair_count()
+        );
+        assert!(snap.has_cloth_vert_pairs);
+        assert!(snap.has_cloth_tri_pairs);
+        assert!(snap.has_cloth_edge_pairs);
+
+        let proj_a = snap.project(&contact, &cloth_v, &dx);
+        assert!(
+            proj_a.clipped,
+            "expected planar truncation on downward step"
+        );
+        let proj_b = snap.project(&contact, &cloth_v, &dx);
+        assert_eq!(proj_a.clipped, proj_b.clipped);
+        assert_eq!(proj_a.needs_refresh, proj_b.needs_refresh);
+        for (a, b) in proj_a.applied_dx.iter().zip(&proj_b.applied_dx) {
+            assert_eq!(a.x.to_bits(), b.x.to_bits());
+            assert_eq!(a.y.to_bits(), b.y.to_bits());
+            assert_eq!(a.z.to_bits(), b.z.to_bits());
+        }
+
+        #[cfg(feature = "parallel")]
+        {
+            let run_on = |threads: usize| {
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("rayon pool")
+                    .install(|| snap.project(&contact, &cloth_v, &dx))
+            };
+            let p1 = run_on(1);
+            let p3 = run_on(3);
+            let p4 = run_on(4);
+            for (label, other) in [("3T", &p3), ("4T", &p4)] {
+                assert_eq!(p1.clipped, other.clipped, "{label} clipped mismatch");
+                assert_eq!(
+                    p1.needs_refresh, other.needs_refresh,
+                    "{label} needs_refresh mismatch"
+                );
+                for (i, (a, b)) in p1.applied_dx.iter().zip(&other.applied_dx).enumerate() {
+                    assert_eq!(a.x.to_bits(), b.x.to_bits(), "{label} dx[{i}].x mismatch");
+                    assert_eq!(a.y.to_bits(), b.y.to_bits(), "{label} dx[{i}].y mismatch");
+                    assert_eq!(a.z.to_bits(), b.z.to_bits(), "{label} dx[{i}].z mismatch");
+                }
+            }
         }
     }
 }

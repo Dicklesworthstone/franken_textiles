@@ -152,31 +152,34 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
       - `N=441`: Baseline Rust `5.550 ms` → Pure-Safe portable `1.179 ms` (`x86-64-v3`: `0.664 ms`) → **FrankenTorch portable `0.534 ms`** (`10.4×` vs baseline, `1.52×` faster than PyTorch `0.810 ms`).
       - `N=961`: Baseline Rust `11.942 ms` → Pure-Safe portable `2.071 ms` (`x86-64-v3`: `1.387 ms`) → **FrankenTorch portable `1.165 ms`** (`10.3×` vs baseline, `1.24×` faster than PyTorch `1.450 ms`).
       - `N=2500`: Baseline Rust `29.119 ms` → Pure-Safe portable `5.924 ms` (`x86-64-v3`: `2.547 ms`) → **FrankenTorch portable `2.808 ms`** (`10.4×` vs baseline, `2.15×` faster than PyTorch `6.046 ms`).
-    - End-to-end cloth solve (`--features frankentorch`, quiet CPU `load 1.03..1.91` at `2aaef68d`,
-      1T / 4T / auto-pool, `h=1/24 s`, `E=200 N/m`; subsequent `factor_upper_tree` + rectangular-bottom
-      `dgemm_bt` + `forward_step` fusion pass verified for correctness/bit-identity and awaits a quiet
-      host for fresh wall-clock re-timing):
-      - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT + reusable `FrontScratch` + packed lower-triangle
-        `Update` + 4-col unrolled `rank1_update_block` + 3-pivot fused `apply_deferred_column` +
-        heavy-light triangular pairing accelerates `ProjectedNewton` across every size vs the
-        pre-blocked Pass-4 baseline:
-        `hang_10x10` `4.156 ms/step` (auto-pool; 4T `4.429`, `-28.1%` vs `6.159 ms`; 1T `4.503 ms`),
-        `contact_10x10` `3.458 ms/step` (auto-pool, `-19.3%` vs `4.285 ms`),
-        `hang_20x20` `20.852 ms/step` (auto-pool, `-21.6%` vs `26.597 ms`; 1T `25.763` vs `37.553 ms`,
-        `-31.4%` / `1.46×`),
-        `contact_20x20` `13.921 ms/step` (auto-pool, `-15.2%` vs `16.424 ms` 4T; 1T `18.482` vs
-        `23.764 ms`, `-22.2%` / `1.29×`),
-        `hang_30x30` `52.368 ms/step` on auto-pool (min `50.148 ms`) / `53.969 ms/step` at 4T
-        (`-25.4%` / `1.34×` vs `72.342 ms`; 1T `72.237` vs `111.252 ms`, `-35.1%` / `1.54×`), and
-        `hang_30x30 Nedo(PN, k=4, DAT)` `56.386 ms/step` at 4T (`-28.0%` / `1.39×` vs `78.322 ms`;
-        1T `96.335` vs `133.988 ms`, `-28.1%` / `1.39×`, exact `1.13e-11` residual, `39` vs `41`
-        Newton iters).
-      - `Nedo(Fixed, k=4, DAT)` runs in `1.093 ms/step` at 121v (auto-pool, `3.8×` vs `ProjectedNewton`),
-        `3.843 ms/step` at 441v (auto-pool, `5.4×` vs `20.852 ms`), `12.478 ms/step` on `contact_20x20`
-        (auto-pool, `0` intersections, `2.87e-4 N` residual), and `6.636 ms/step` at 961v (auto-pool,
-        `7.9×` vs `52.368 ms`, `0` intersections, `1.99e-3 N` residual). Pure `forward_step` auto-pool
-        medians reach `0.173 / 0.527 / 1.083 / 2.681 ms` at `N=121/441/961/2500` (`2.36× / 1.54× / 1.34× / 2.26×`
-        faster than PyTorch 2.13 CPU 4T).
+    - End-to-end cloth solve (`--features frankentorch`, quiet CPU `load 0.64..1.64`, 1T / 4T /
+      auto-pool, `h=1/24 s`, `E=200 N/m`):
+      - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT (rectangular bottom `FT_RECT_BLOCK_COLS=64` +
+        triangular top `FT_SCHUR_BLOCK_COLS=24` with heavy-light pairing) + chain-compressed
+        `factor_upper_tree` bottom-up wavefront parallelism + reusable `FrontScratch` + packed
+        lower-triangle `Update` + reciprocal 1×1 column scaling (with subnormal guard) + 4-col
+        unrolled `rank1_update_block` + 3-pivot fused `apply_deferred_column` + 3-col fused
+        `forward_block_and_panel` / `dot4_triple` `backward_panel_and_block` solves + lazy-AABB
+        deterministic parallel DAT accelerates `ProjectedNewton` and `Nedo(PN)` across every size
+        vs the pre-blocked Pass-4 baseline:
+        `hang_10x10` `4.065 ms/step` (auto-pool; 4T `4.105`, `-33.4%` vs `6.159 ms`; 1T `4.469 ms`),
+        `contact_10x10` `3.517 ms/step` (auto-pool, `-17.9%` vs `4.285 ms`; 4T `3.644 ms`; 1T `4.099 ms`),
+        `hang_20x20` `16.771 ms/step` (auto-pool, `-36.9%` / `1.59×` vs `26.597 ms` and `-19.6%` vs
+        Pass 7 `20.852 ms`; 4T `17.180 ms`; 1T `24.052` vs `37.553 ms`, `-36.0%` / `1.56×`),
+        `contact_20x20` `12.403 ms/step` at 4T (`-24.5%` / `1.32×` vs `16.424 ms`; auto-pool
+        `13.957 ms`; 1T `18.030` vs `23.764 ms`, `-24.1%` / `1.32×`),
+        `hang_30x30` `43.803 ms/step` on auto-pool (`-39.4%` / `1.65×` vs Pass 4 `72.342 ms` and
+        `-16.4%` vs Pass 7 `52.368 ms`) / `45.637 ms/step` at 4T (min `42.189 ms`, `-36.9%` /
+        `1.59×`; 1T `73.432` vs `111.252 ms`, min `69.487 ms`, `-34.0%` / `1.52×`), and
+        `hang_30x30 Nedo(PN, k=4, DAT)` `49.154 ms/step` on auto-pool (`-37.2%` / `1.59×` vs Pass 4
+        `78.322 ms`; 4T `54.339 ms`; 1T `92.314` vs `133.988 ms`, `-31.1%` / `1.45×`, exact
+        `1.13e-11` residual, `39` vs `41` Newton iters).
+      - `Nedo(Fixed, k=4, DAT)` runs in `1.443 ms/step` at 121v (4T, `2.8×` vs `ProjectedNewton`),
+        `3.407 ms/step` at 441v (4T, `5.0×` vs `17.180 ms`), `12.294 ms/step` on `contact_20x20`
+        (4T, `0` intersections, `2.87e-4 N` residual), and `7.640 ms/step` at 961v (auto-pool,
+        `5.7×` vs `43.803 ms`, `0` intersections, `1.99e-3 N` residual). Pure `forward_step` reaches
+        `0.217 / 0.612 / 1.110 / 2.658 ms` (`121/441` 4T, `961/2500` auto-pool; up to `2.27×`
+        faster than PyTorch 2.13 CPU 4T at `N=2500`).
 
 **Browser live figure (outside this crate, `ftx-ruyy`).** `showcase/public/live/engine/` is a separate WebGPU
 port, in f32, of the NeDO forward pass (checked against the PyTorch oracles) and of the membrane and quadratic-hinge

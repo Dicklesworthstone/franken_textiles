@@ -608,7 +608,13 @@ fn add_bias_residual_and_standardize_readonly_rows_f32(
             var_sum += d * d;
         }
         let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
-        for v in z_row.iter_mut() {
+        let (chunks, rem) = z_row.as_chunks_mut::<8>();
+        for chunk in chunks {
+            for v in chunk {
+                *v = (*v - mean) * inv_std;
+            }
+        }
+        for v in rem {
             *v = (*v - mean) * inv_std;
         }
     }

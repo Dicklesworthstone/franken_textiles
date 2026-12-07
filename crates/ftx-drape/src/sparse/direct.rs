@@ -1329,8 +1329,23 @@ impl SymbolicLdlt {
                         }
                         work.pivots_1x1 += 1;
                         dblocks.push(DBlock::Single(d));
-                        for i in k + 1..m {
-                            f[i + k * m] /= d;
+                        #[cfg(feature = "frankentorch")]
+                        {
+                            let col = &mut f[k * m + k + 1..(k + 1) * m];
+                            let inv_d = 1.0 / d;
+                            if inv_d.is_finite() && inv_d.abs() >= f64::MIN_POSITIVE {
+                                for x in col {
+                                    *x *= inv_d;
+                                }
+                            } else {
+                                for x in col {
+                                    *x /= d;
+                                }
+                            }
+                        }
+                        #[cfg(not(feature = "frankentorch"))]
+                        for x in &mut f[k * m + k + 1..(k + 1) * m] {
+                            *x /= d;
                         }
                         // Fully-summed columns now (their lower triangle: see `mirror_block`); the
                         // panel block after the loop. Under `frankentorch` on wide fronts, fast-path
@@ -1396,8 +1411,8 @@ impl SymbolicLdlt {
                         let inv11 = e22 / det;
                         let inv21 = -e21 / det;
                         let inv22 = e11 / det;
-                        let acol: Vec<f64> = (k + 2..m).map(|i| f[i + k * m]).collect();
-                        let bcol: Vec<f64> = (k + 2..m).map(|i| f[i + (k + 1) * m]).collect();
+                        let acol = f[k * m + k + 2..(k + 1) * m].to_vec();
+                        let bcol = f[(k + 1) * m + k + 2..(k + 2) * m].to_vec();
                         for (idx, i) in (k + 2..m).enumerate() {
                             let l1 = acol[idx] * inv11 + bcol[idx] * inv21;
                             let l2 = acol[idx] * inv21 + bcol[idx] * inv22;
@@ -1660,10 +1675,10 @@ fn rank1_update_block(f: &mut [f64], m: usize, k: usize, d: f64, inner_end: usiz
         let tail_start = jc + 3;
         let tail_len = m - tail_start;
         let st = &src[3..3 + tail_len];
-        let t0 = &mut col0[tail_start..m];
-        let t1 = &mut col1[tail_start..m];
-        let t2 = &mut col2[tail_start..m];
-        let t3 = &mut col3[tail_start..m];
+        let t0 = &mut col0[tail_start..][..tail_len];
+        let t1 = &mut col1[tail_start..][..tail_len];
+        let t2 = &mut col2[tail_start..][..tail_len];
+        let t3 = &mut col3[tail_start..][..tail_len];
         for i in 0..tail_len {
             let s = st[i];
             t0[i] -= s * c0;
@@ -1835,14 +1850,16 @@ fn pack_one_pivots_4x4(
             for off in 0..(i1 - i0) {
                 let (v0, v1, v2, v3) = (s0[off], s1[off], s2[off], s3[off]);
                 let base = (i0 + off) * b_k + p0;
-                l_rm[base] = v0;
-                l_rm[base + 1] = v1;
-                l_rm[base + 2] = v2;
-                l_rm[base + 3] = v3;
-                w_rm[base] = d0 * v0;
-                w_rm[base + 1] = d1 * v1;
-                w_rm[base + 2] = d2 * v2;
-                w_rm[base + 3] = d3 * v3;
+                let l_dst = &mut l_rm[base..base + 4];
+                l_dst[0] = v0;
+                l_dst[1] = v1;
+                l_dst[2] = v2;
+                l_dst[3] = v3;
+                let w_dst = &mut w_rm[base..base + 4];
+                w_dst[0] = d0 * v0;
+                w_dst[1] = d1 * v1;
+                w_dst[2] = d2 * v2;
+                w_dst[3] = d3 * v3;
             }
             p0 += 4;
         }
@@ -1871,10 +1888,11 @@ fn pack_one_pivots_4x4(
             let s3 = &left[c3 * m + col_offset + i0..c3 * m + col_offset + i1];
             for off in 0..(i1 - i0) {
                 let base = (i0 + off) * b_k + p0;
-                l_rm[base] = s0[off];
-                l_rm[base + 1] = s1[off];
-                l_rm[base + 2] = s2[off];
-                l_rm[base + 3] = s3[off];
+                let l_dst = &mut l_rm[base..base + 4];
+                l_dst[0] = s0[off];
+                l_dst[1] = s1[off];
+                l_dst[2] = s2[off];
+                l_dst[3] = s3[off];
             }
             p0 += 4;
         }
@@ -2378,6 +2396,36 @@ fn dot4(a: &[f64], b: &[f64]) -> f64 {
     t
 }
 
+/// Three simultaneous [`dot4`] inner products against a shared vector `b`, streaming `b` once
+/// per three columns while preserving the exact four-lane reduction order of three separate
+/// [`dot4`] calls (`0 ULP` bit-identical on every target).
+fn dot4_triple(a0: &[f64], a1: &[f64], a2: &[f64], b: &[f64]) -> (f64, f64, f64) {
+    let mut s0 = [0.0f64; 4];
+    let mut s1 = [0.0f64; 4];
+    let mut s2 = [0.0f64; 4];
+    let (ca0, ta0) = a0.as_chunks::<4>();
+    let (ca1, ta1) = a1.as_chunks::<4>();
+    let (ca2, ta2) = a2.as_chunks::<4>();
+    let (cb, tb) = b.as_chunks::<4>();
+    for (((x0, x1), x2), y) in ca0.iter().zip(ca1).zip(ca2).zip(cb) {
+        for j in 0..4 {
+            let yj = y[j];
+            s0[j] += x0[j] * yj;
+            s1[j] += x1[j] * yj;
+            s2[j] += x2[j] * yj;
+        }
+    }
+    let mut t0 = (s0[0] + s0[1]) + (s0[2] + s0[3]);
+    let mut t1 = (s1[0] + s1[1]) + (s1[2] + s1[3]);
+    let mut t2 = (s2[0] + s2[1]) + (s2[2] + s2[3]);
+    for (((&x0, &x1), &x2), &y) in ta0.iter().zip(ta1).zip(ta2).zip(tb) {
+        t0 += x0 * y;
+        t1 += x1 * y;
+        t2 += x2 * y;
+    }
+    (t0, t1, t2)
+}
+
 /// [`choose_pivot`]'s first candidate, the current column `k`, which reads only the lower triangle.
 fn diagonal_pivot(
     f: &[f64],
@@ -2704,13 +2752,11 @@ struct SolveTask {
     vars: (usize, usize),
 }
 
-/// One supernode of the forward substitution on the whole of `y`.
-fn forward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
+/// Shared in-block lower-triangular solve and 3-column fused panel update for forward
+/// substitution (`0 ULP` bit-identical to 1-column left-to-right subtraction).
+fn forward_block_and_panel(s: &SnodeNum, v: &mut [f64]) {
     let w = s.block_vars.len();
     let m = w + s.panel_vars.len();
-    v.clear();
-    v.extend(s.block_vars.iter().map(|&i| y[i]));
-    v.extend(s.panel_vars.iter().map(|&i| y[i]));
     // 1. In-block lower-triangular solve on `v[0..w]`.
     for k in 0..w {
         let vk = v[k];
@@ -2724,6 +2770,7 @@ fn forward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
     let panel = m - w;
     if panel > 0 {
         let (v_block, v_panel) = v.split_at_mut(w);
+        let v_panel = &mut v_panel[..panel];
         let mut k = 0;
         while k + 3 <= w {
             let (v0, v1, v2) = (v_block[k], v_block[k + 1], v_block[k + 2]);
@@ -2748,6 +2795,52 @@ fn forward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
             k += 1;
         }
     }
+}
+
+/// Shared 3-column fused panel inner products (`dot4_triple`) and reverse in-block upper-triangular
+/// solve for backward substitution (`0 ULP` bit-identical to per-column `dot4`).
+fn backward_panel_and_block(s: &SnodeNum, v: &mut [f64]) {
+    let w = s.block_vars.len();
+    let m = w + s.panel_vars.len();
+    // 1. Panel inner products `v[k] -= dot4(L_panel[:, k], v[w..m])`, 3 columns at a time so
+    //    `v[w..m]` is streamed once per 3 columns (bit-identical to per-column `dot4`).
+    if m > w {
+        let (v_block, v_panel) = v.split_at_mut(w);
+        let mut k = 0;
+        while k + 3 <= w {
+            let l0 = &s.l[k * m + w..(k + 1) * m];
+            let l1 = &s.l[(k + 1) * m + w..(k + 2) * m];
+            let l2 = &s.l[(k + 2) * m + w..(k + 3) * m];
+            let (d0, d1, d2) = dot4_triple(l0, l1, l2, v_panel);
+            v_block[k] -= d0;
+            v_block[k + 1] -= d1;
+            v_block[k + 2] -= d2;
+            k += 3;
+        }
+        while k < w {
+            let lk = &s.l[k * m + w..(k + 1) * m];
+            v_block[k] -= dot4(lk, v_panel);
+            k += 1;
+        }
+    }
+    // 2. In-block upper-triangular solve `v[k] -= sum_{i=k+1..w} L[i, k] * v[i]` in reverse order.
+    for k in (0..w).rev() {
+        let col = &s.l[k * m + k + 1..k * m + w];
+        let mut acc = v[k];
+        for (&l, &vi) in col.iter().zip(&v[k + 1..w]) {
+            acc -= l * vi;
+        }
+        v[k] = acc;
+    }
+}
+
+/// One supernode of the forward substitution on the whole of `y`.
+fn forward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
+    let w = s.block_vars.len();
+    v.clear();
+    v.extend(s.block_vars.iter().map(|&i| y[i]));
+    v.extend(s.panel_vars.iter().map(|&i| y[i]));
+    forward_block_and_panel(s, v);
     for (k, &i) in s.block_vars.iter().enumerate() {
         y[i] = v[k];
     }
@@ -2780,14 +2873,14 @@ fn forward_step_within(
             .iter()
             .map(|&i| if inside(i) { own[i - r0] } else { 0.0 }),
     );
-    for k in 0..w {
-        let vk = v[k];
-        let col = &s.l[k * m + k + 1..(k + 1) * m];
-        for (vi, &l) in v[k + 1..].iter_mut().zip(col) {
-            *vi -= l * vk;
-        }
-        for &p in outside.iter() {
-            out.push((s.panel_vars[p], s.l[k * m + w + p] * vk));
+    forward_block_and_panel(s, v);
+    if !outside.is_empty() {
+        for k in 0..w {
+            let vk = v[k];
+            let col = &s.l[k * m + w..(k + 1) * m];
+            for &p in outside.iter() {
+                out.push((s.panel_vars[p], col[p] * vk));
+            }
         }
     }
     for (k, &i) in s.block_vars.iter().enumerate() {
@@ -2802,21 +2895,10 @@ fn forward_step_within(
 
 /// One supernode of the backward substitution on the whole of `y`.
 fn backward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
-    let w = s.block_vars.len();
-    let m = w + s.panel_vars.len();
     v.clear();
     v.extend(s.block_vars.iter().map(|&i| y[i]));
     v.extend(s.panel_vars.iter().map(|&i| y[i]));
-    // Each column's panel rows first (they do not depend on this block's solve, and four
-    // partial sums keep the multiply-adds from forming one serial chain), then its block rows.
-    for k in (0..w).rev() {
-        let col = &s.l[k * m..(k + 1) * m];
-        let mut acc = v[k] - dot4(&col[w..], &v[w..]);
-        for (&l, &vi) in col[k + 1..w].iter().zip(&v[k + 1..w]) {
-            acc -= l * vi;
-        }
-        v[k] = acc;
-    }
+    backward_panel_and_block(s, v);
     for (k, &i) in s.block_vars.iter().enumerate() {
         y[i] = v[k];
     }
@@ -2831,8 +2913,6 @@ fn backward_step_within(
     finished: &[f64],
     v: &mut Vec<f64>,
 ) {
-    let w = s.block_vars.len();
-    let m = w + s.panel_vars.len();
     let end = r0 + own.len();
     let value = |own: &[f64], i: usize| {
         if (r0..end).contains(&i) {
@@ -2844,14 +2924,7 @@ fn backward_step_within(
     v.clear();
     v.extend(s.block_vars.iter().map(|&i| own[i - r0]));
     v.extend(s.panel_vars.iter().map(|&i| value(own, i)));
-    for k in (0..w).rev() {
-        let col = &s.l[k * m..(k + 1) * m];
-        let mut acc = v[k] - dot4(&col[w..], &v[w..]);
-        for (&l, &vi) in col[k + 1..w].iter().zip(&v[k + 1..w]) {
-            acc -= l * vi;
-        }
-        v[k] = acc;
-    }
+    backward_panel_and_block(s, v);
     for (k, &i) in s.block_vars.iter().enumerate() {
         own[i - r0] = v[k];
     }
