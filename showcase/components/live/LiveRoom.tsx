@@ -117,7 +117,7 @@ export default function LiveRoom() {
                 {cloths.map(c => <button key={c.id} type="button" aria-pressed={cloth === c.id}
                   onClick={() => { setCloth(c.id); setPose("rest"); }}>{clothName(garment, c)}</button>)}
               </div>
-              <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver in the posing room.</p>
+              <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver.</p>
             </>}
 
             <h2 className="live-h2">Check</h2>

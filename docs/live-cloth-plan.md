@@ -253,7 +253,7 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   layers the form presses together) is the open part of `ftx-ruyy.3.7`.
 - As shipped (cloth-cloth contact off), 2026-12-07: bolero 2 s, worst body clearance +0.97 mm, final CPU audit 0
   vertices inside (min +1.58 mm), and 355 cloth edges through the cloth after the poses (the audit now counts them;
-  they are inside folds and under the arms). Sundress 0.5 s (3,306 vertices, principal softening and Discrete
+  where they are has not been looked at). Sundress 0.5 s (3,306 vertices, principal softening and Discrete
   Shells): worst +1.97 mm, final min +1.93 mm, 0 inside, 0 cloth edges through the cloth. "Check this pose" on the
   sundress (staged simd128 engine, this server): settled in 37-38 steps, 141-146 s, within 8.3-9.6 mm of the live
   drape after lifting cloth by up to 1.5-1.9 mm.

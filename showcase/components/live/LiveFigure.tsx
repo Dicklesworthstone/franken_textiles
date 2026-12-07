@@ -80,7 +80,7 @@ export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof 
   bolero: { dir: "/live/bolero/" },
   // A jacket on a whole form is drawn on a torso mount, like the bolero: the form cut 6 cm below the hem.
   dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" }, mount: true },
-  // A dress on the whole woman form (legs and all, standing on the floor): its cloths are the posing room's.
+  // A dress on the whole woman's form, legs and all, standing on its own feet; its cloths' looks are materials.ts's.
   sundress: { dir: "/live/sundress/" },
 };
 const FORM_WORDS: Record<string, string> = {
