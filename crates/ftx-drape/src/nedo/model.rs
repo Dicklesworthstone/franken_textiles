@@ -20,7 +20,7 @@ use std::ops::Range;
 use ftx_core::{Refusal, RefusalCode, Vec3, det};
 
 #[cfg(feature = "frankentorch")]
-use super::ft_facade::{choose_ft_tile_v, with_worker_tile};
+use super::ft_facade::{choose_ft_tile_v, ensure_pool_configured, with_worker_tile};
 use super::graph::MeshGraph;
 use super::packed_gemm::tanh_f32_det;
 #[cfg(feature = "frankentorch")]
@@ -400,6 +400,13 @@ fn layer_norm_affine_row_f32(src: &[f32], gamma: &[f32], beta: &[f32], eps: f32,
     }
 }
 
+/// Reduces an 8-lane SIMD accumulator deterministically in fixed lane order.
+#[cfg(feature = "frankentorch")]
+#[inline(always)]
+fn hsum8_f32(a: [f32; 8]) -> f32 {
+    ((a[0] + a[4]) + (a[1] + a[5])) + ((a[2] + a[6]) + (a[3] + a[7]))
+}
+
 #[cfg(feature = "frankentorch")]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -414,32 +421,67 @@ fn bias_and_layer_norm_affine_rows_f32(
     aux_dst: &mut [f32],
 ) {
     let inv_w = 1.0_f32 / (w as f32);
+    let n8 = (w / 8) * 8;
     for ((t_row, h_row), a_row) in tmp
         .chunks_exact(w)
         .zip(hidden_dst.chunks_exact_mut(w))
         .zip(aux_dst.chunks_exact_mut(w))
     {
-        let mut sum = 0.0_f32;
-        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
-            let v = t + b;
-            *h = v;
+        let mut s8 = [0.0_f32; 8];
+        let mut j = 0;
+        while j < n8 {
+            let t = &t_row[j..j + 8];
+            let b = &bias[j..j + 8];
+            let h = &mut h_row[j..j + 8];
+            for k in 0..8 {
+                let v = t[k] + b[k];
+                h[k] = v;
+                s8[k] += v;
+            }
+            j += 8;
+        }
+        let mut sum = hsum8_f32(s8);
+        for k in n8..w {
+            let v = t_row[k] + bias[k];
+            h_row[k] = v;
             sum += v;
         }
         let mean = sum * inv_w;
-        let mut var_sum = 0.0_f32;
-        for &v in h_row.iter() {
+        let mut v8 = [0.0_f32; 8];
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            for k in 0..8 {
+                let d = h[k] - mean;
+                v8[k] += d * d;
+            }
+            j += 8;
+        }
+        let mut var_sum = hsum8_f32(v8);
+        for &v in &h_row[n8..w] {
             let d = v - mean;
             var_sum += d * d;
         }
         let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
-        for (((a, &v), &g), &b) in a_row.iter_mut().zip(h_row.iter()).zip(gamma).zip(beta) {
-            *a = ((v - mean) * inv_std) * g + b;
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            let g = &gamma[j..j + 8];
+            let b = &beta[j..j + 8];
+            let a = &mut a_row[j..j + 8];
+            for k in 0..8 {
+                a[k] = ((h[k] - mean) * inv_std) * g[k] + b[k];
+            }
+            j += 8;
+        }
+        for k in n8..w {
+            a_row[k] = ((h_row[k] - mean) * inv_std) * gamma[k] + beta[k];
         }
     }
 }
 
-/// Fused residual-add + bias + standardization (zero-alloc tile adaptation of
-/// `/dp/frankentorch`'s `add_layer_norm_forward_f32` pattern).
+/// Fused residual-add + bias + standardization with 8-way lane-parallel reductions (zero-alloc
+/// tile adaptation of `/dp/frankentorch`'s `add_layer_norm_forward_f32` pattern).
 #[cfg(feature = "frankentorch")]
 #[inline]
 fn add_bias_residual_and_standardize_rows_f32(
@@ -451,26 +493,59 @@ fn add_bias_residual_and_standardize_rows_f32(
     z_dst: &mut [f32],
 ) {
     let inv_w = 1.0_f32 / (w as f32);
+    let n8 = (w / 8) * 8;
     for ((t_row, h_row), z_row) in tmp
         .chunks_exact(w)
         .zip(hidden_inout.chunks_exact_mut(w))
         .zip(z_dst.chunks_exact_mut(w))
     {
-        let mut sum = 0.0_f32;
-        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
-            let v = *h + (t + b);
-            *h = v;
+        let mut s8 = [0.0_f32; 8];
+        let mut j = 0;
+        while j < n8 {
+            let t = &t_row[j..j + 8];
+            let b = &bias[j..j + 8];
+            let h = &mut h_row[j..j + 8];
+            for k in 0..8 {
+                let v = h[k] + (t[k] + b[k]);
+                h[k] = v;
+                s8[k] += v;
+            }
+            j += 8;
+        }
+        let mut sum = hsum8_f32(s8);
+        for k in n8..w {
+            let v = h_row[k] + (t_row[k] + bias[k]);
+            h_row[k] = v;
             sum += v;
         }
         let mean = sum * inv_w;
-        let mut var_sum = 0.0_f32;
-        for &v in h_row.iter() {
+        let mut v8 = [0.0_f32; 8];
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            for k in 0..8 {
+                let d = h[k] - mean;
+                v8[k] += d * d;
+            }
+            j += 8;
+        }
+        let mut var_sum = hsum8_f32(v8);
+        for &v in &h_row[n8..w] {
             let d = v - mean;
             var_sum += d * d;
         }
         let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
-        for (z, &v) in z_row.iter_mut().zip(h_row.iter()) {
-            *z = (v - mean) * inv_std;
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            let z = &mut z_row[j..j + 8];
+            for k in 0..8 {
+                z[k] = (h[k] - mean) * inv_std;
+            }
+            j += 8;
+        }
+        for k in n8..w {
+            z_row[k] = (h_row[k] - mean) * inv_std;
         }
     }
 }
@@ -489,26 +564,61 @@ fn add_bias_residual_and_layer_norm_affine_rows_f32(
     aux_dst: &mut [f32],
 ) {
     let inv_w = 1.0_f32 / (w as f32);
+    let n8 = (w / 8) * 8;
     for ((t_row, h_row), a_row) in tmp
         .chunks_exact(w)
         .zip(hidden_inout.chunks_exact_mut(w))
         .zip(aux_dst.chunks_exact_mut(w))
     {
-        let mut sum = 0.0_f32;
-        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
-            let v = *h + (t + b);
-            *h = v;
+        let mut s8 = [0.0_f32; 8];
+        let mut j = 0;
+        while j < n8 {
+            let t = &t_row[j..j + 8];
+            let b = &bias[j..j + 8];
+            let h = &mut h_row[j..j + 8];
+            for k in 0..8 {
+                let v = h[k] + (t[k] + b[k]);
+                h[k] = v;
+                s8[k] += v;
+            }
+            j += 8;
+        }
+        let mut sum = hsum8_f32(s8);
+        for k in n8..w {
+            let v = h_row[k] + (t_row[k] + bias[k]);
+            h_row[k] = v;
             sum += v;
         }
         let mean = sum * inv_w;
-        let mut var_sum = 0.0_f32;
-        for &v in h_row.iter() {
+        let mut v8 = [0.0_f32; 8];
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            for k in 0..8 {
+                let d = h[k] - mean;
+                v8[k] += d * d;
+            }
+            j += 8;
+        }
+        let mut var_sum = hsum8_f32(v8);
+        for &v in &h_row[n8..w] {
             let d = v - mean;
             var_sum += d * d;
         }
         let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
-        for (((a, &v), &g), &b) in a_row.iter_mut().zip(h_row.iter()).zip(gamma).zip(beta) {
-            *a = ((v - mean) * inv_std) * g + b;
+        j = 0;
+        while j < n8 {
+            let h = &h_row[j..j + 8];
+            let g = &gamma[j..j + 8];
+            let b = &beta[j..j + 8];
+            let a = &mut a_row[j..j + 8];
+            for k in 0..8 {
+                a[k] = ((h[k] - mean) * inv_std) * g[k] + b[k];
+            }
+            j += 8;
+        }
+        for k in n8..w {
+            a_row[k] = ((h_row[k] - mean) * inv_std) * gamma[k] + beta[k];
         }
     }
 }
@@ -516,9 +626,19 @@ fn add_bias_residual_and_layer_norm_affine_rows_f32(
 #[cfg(feature = "frankentorch")]
 #[inline]
 fn add_bias_gelu_inplace_f32(buf: &mut [f32], bias: &[f32], cols: usize) {
+    let n8 = (cols / 8) * 8;
     for row in buf.chunks_exact_mut(cols) {
-        for (v, &b) in row.iter_mut().zip(bias) {
-            *v = gelu_f32(*v + b);
+        let mut j = 0;
+        while j < n8 {
+            let r = &mut row[j..j + 8];
+            let b = &bias[j..j + 8];
+            for k in 0..8 {
+                r[k] = gelu_f32(r[k] + b[k]);
+            }
+            j += 8;
+        }
+        for k in n8..cols {
+            row[k] = gelu_f32(row[k] + bias[k]);
         }
     }
 }
@@ -526,15 +646,28 @@ fn add_bias_gelu_inplace_f32(buf: &mut [f32], bias: &[f32], cols: usize) {
 #[cfg(feature = "frankentorch")]
 #[inline]
 fn add_bias_silu_inplace_f32(buf: &mut [f32], bias: &[f32], cols: usize) {
+    let n8 = (cols / 8) * 8;
     for row in buf.chunks_exact_mut(cols) {
-        for (v, &b) in row.iter_mut().zip(bias) {
-            *v = silu_f32(*v + b);
+        let mut j = 0;
+        while j < n8 {
+            let r = &mut row[j..j + 8];
+            let b = &bias[j..j + 8];
+            for k in 0..8 {
+                r[k] = silu_f32(r[k] + b[k]);
+            }
+            j += 8;
+        }
+        for k in n8..cols {
+            row[k] = silu_f32(row[k] + bias[k]);
         }
     }
 }
 
 /// 1-ring CSR neighbor mean for vertices `v0..v0+m` in native `f32`, writing directly into
 /// L1-resident `mean_tile[m * w]`.
+///
+/// Register-tiles 8 channels at a time across all neighbors of each vertex before writing once to
+/// `mean_tile`, preserving the exact ascending-neighbor IEEE-754 summation order (0 ULP diff).
 #[inline]
 fn csr_neighbor_mean_tile_f32(
     graph: &MeshGraph,
@@ -544,22 +677,39 @@ fn csr_neighbor_mean_tile_f32(
     w: usize,
     mean_tile: &mut [f32],
 ) {
+    let n8 = (w / 8) * 8;
     for (local_v, dst) in mean_tile[..m * w].chunks_exact_mut(w).enumerate() {
         let i = v0 + local_v;
         let nbrs = graph.neighbors(i);
         let inv_deg = graph.inv_degree(i) as f32;
         if let Some((&first, rest)) = nbrs.split_first() {
             let f_base = (first as usize) * w;
-            dst.copy_from_slice(&normed[f_base..f_base + w]);
-            for &nbr in rest {
-                let base = (nbr as usize) * w;
-                let src_row = &normed[base..base + w];
-                for (a, &s) in dst.iter_mut().zip(src_row) {
-                    *a += s;
+            let mut j = 0;
+            while j < n8 {
+                let f_slice = &normed[f_base + j..f_base + j + 8];
+                let mut acc = [
+                    f_slice[0], f_slice[1], f_slice[2], f_slice[3], f_slice[4], f_slice[5],
+                    f_slice[6], f_slice[7],
+                ];
+                for &nbr in rest {
+                    let base = (nbr as usize) * w + j;
+                    let s = &normed[base..base + 8];
+                    for k in 0..8 {
+                        acc[k] += s[k];
+                    }
                 }
+                let out = &mut dst[j..j + 8];
+                for k in 0..8 {
+                    out[k] = acc[k] * inv_deg;
+                }
+                j += 8;
             }
-            for a in dst.iter_mut() {
-                *a *= inv_deg;
+            for k in n8..w {
+                let mut acc = normed[f_base + k];
+                for &nbr in rest {
+                    acc += normed[(nbr as usize) * w + k];
+                }
+                dst[k] = acc * inv_deg;
             }
         } else {
             dst.fill(0.0_f32);
@@ -689,7 +839,9 @@ pub fn forward_step(
     let ran_ft = if let (Some(enc2_ft), Some(dir0_ft)) =
         (weights.enc2.ft_weight(), weights.dir0_folded.ft_weight())
     {
+        ensure_pool_configured();
         let tile_v = choose_ft_tile_v(n, w);
+        let tail_m = n % tile_v;
         let tile_w = tile_v * w;
         let tile_dir = tile_v * 3;
         {
@@ -711,7 +863,7 @@ pub fn forward_step(
                 |(), chunk_idx, hidden_chunk, aux_chunk| {
                     let m = hidden_chunk.len() / w;
                     let v0 = chunk_idx * tile_v;
-                    with_worker_tile(tile_v, w, |tile| {
+                    with_worker_tile(tile_v, tail_m, w, |tile| {
                         let feat_slice = &mut tile.feat[..m * INPUT_DIM];
                         let mid_slice = &mut tile.buf_w[..m * w];
 
@@ -776,7 +928,7 @@ pub fn forward_step(
                     |(), chunk_idx, hidden_chunk, next_aux_chunk| {
                         let m = hidden_chunk.len() / w;
                         let v0 = chunk_idx * tile_v;
-                        with_worker_tile(tile_v, w, |tile| {
+                        with_worker_tile(tile_v, tail_m, w, |tile| {
                             let buf_w = &mut tile.buf_w[..m * w];
 
                             csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
@@ -829,7 +981,7 @@ pub fn forward_step(
                     |(), chunk_idx, hidden_chunk, norm_out_chunk, dir_raw_chunk| {
                         let m = hidden_chunk.len() / w;
                         let v0 = chunk_idx * tile_v;
-                        with_worker_tile(tile_v, w, |tile| {
+                        with_worker_tile(tile_v, tail_m, w, |tile| {
                             let buf_w = &mut tile.buf_w[..m * w];
 
                             csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);

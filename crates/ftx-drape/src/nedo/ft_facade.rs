@@ -20,19 +20,33 @@
 //! while differing at the `~1e-6` ULP level from the pure-safe SSE2/WASM kernel.
 
 use std::cell::RefCell;
+use std::sync::Once;
 
 use ft_core::{DType, Device, TensorMeta};
 
 use super::weights::INPUT_DIM;
+
+static FT_POOL_INIT: Once = Once::new();
+
+/// Applies FrankenTorch's physical-core global Rayon pool policy (`min(16, physical_cores)`) once
+/// per process before the first parallel NeDO dispatch, avoiding SMT hyperthread contention on
+/// AVX2+FMA GEMMs while always deferring to explicit `RAYON_NUM_THREADS` / `FT_RAYON_WIDTH`.
+#[inline]
+pub(crate) fn ensure_pool_configured() {
+    FT_POOL_INIT.call_once(|| {
+        let _ = ft_kernel_cpu::pool::configure_global_pool();
+    });
+}
 
 /// Minimum `(k, n)` dimensions routed to FrankenTorch `sgemm_reused_output`; smaller layers
 /// (`enc0` with `k=9`, `dir2`/`scale2` with `n=3`) run directly on `PackedLinear` with zero
 /// packing overhead.
 pub(crate) const FT_MIN_KN: usize = 32;
 
-/// Upper cap on cached `f32` elements retained per worker thread (~1 MiB). Covers `W = 96, tile_v = 168`
-/// (`~98k` floats = `392 KiB`) with ample headroom while avoiding pinning large RAM for huge widths.
-const MAX_CACHED_FLOATS: usize = 262_144;
+/// Upper cap on cached `f32` elements retained per worker thread (~1.25 MiB). Covers
+/// `W = 96, tile_v = 336` (`~197k` floats = `768 KiB`) with headroom while capping memory for
+/// huge synthetic widths.
+const MAX_CACHED_FLOATS: usize = 327_680;
 
 /// Pre-transposed `[K, N]` weight matrix and pre-built `TensorMeta` for zero-alloc steady-state
 /// `ft_kernel_cpu::matmul_tensor_contiguous_f32_into` calls.
@@ -109,30 +123,53 @@ impl FtWeight {
     }
 }
 
-/// Per-worker cached `TensorMeta` descriptors for full vertex tiles (`m == tile_v`, `k in {w, 4*w}`),
-/// avoiding per-tile `Vec<usize>` heap allocations inside the hot loop.
+/// Per-worker cached `TensorMeta` descriptors for both full vertex tiles (`m == tile_v`) and the
+/// uneven mesh tail tile (`m == tail_m`, when `tail_m > 0`) for `k in {w, 4*w}`, eliminating every
+/// per-tile `Vec<usize>` heap allocation inside the hot loop.
 pub(crate) struct FtTileMeta {
     tile_v: usize,
+    tail_m: usize,
     w: usize,
     meta_w: TensorMeta,
     meta_4w: TensorMeta,
+    tail_meta_w: Option<TensorMeta>,
+    tail_meta_4w: Option<TensorMeta>,
 }
 
 impl FtTileMeta {
     #[must_use]
-    pub(crate) fn new(tile_v: usize, w: usize) -> Self {
+    pub(crate) fn new(tile_v: usize, tail_m: usize, w: usize) -> Self {
+        let (tail_meta_w, tail_meta_4w) = if tail_m > 0 && tail_m != tile_v {
+            (
+                Some(TensorMeta::from_shape(
+                    vec![tail_m, w],
+                    DType::F32,
+                    Device::Cpu,
+                )),
+                Some(TensorMeta::from_shape(
+                    vec![tail_m, 4 * w],
+                    DType::F32,
+                    Device::Cpu,
+                )),
+            )
+        } else {
+            (None, None)
+        };
         Self {
             tile_v,
+            tail_m,
             w,
             meta_w: TensorMeta::from_shape(vec![tile_v, w], DType::F32, Device::Cpu),
             meta_4w: TensorMeta::from_shape(vec![tile_v, 4 * w], DType::F32, Device::Cpu),
+            tail_meta_w,
+            tail_meta_4w,
         }
     }
 
     #[inline]
-    fn ensure(&mut self, tile_v: usize, w: usize) {
-        if self.tile_v != tile_v || self.w != w {
-            *self = Self::new(tile_v, w);
+    fn ensure(&mut self, tile_v: usize, tail_m: usize, w: usize) {
+        if self.tile_v != tile_v || self.tail_m != tail_m || self.w != w {
+            *self = Self::new(tile_v, tail_m, w);
         }
     }
 
@@ -144,6 +181,13 @@ impl FtTileMeta {
             }
             if k == 4 * self.w {
                 return Some(&self.meta_4w);
+            }
+        } else if m == self.tail_m {
+            if k == self.w {
+                return self.tail_meta_w.as_ref();
+            }
+            if k == 4 * self.w {
+                return self.tail_meta_4w.as_ref();
             }
         }
         None
@@ -161,17 +205,17 @@ pub(crate) struct FtWorkerTile {
 }
 
 impl FtWorkerTile {
-    fn new(tile_v: usize, w: usize) -> Self {
+    fn new(tile_v: usize, tail_m: usize, w: usize) -> Self {
         Self {
             feat: vec![0.0_f32; tile_v * INPUT_DIM],
             buf_w: vec![0.0_f32; tile_v * w],
             tmp_w: vec![0.0_f32; tile_v * w],
             mlp_4w: vec![0.0_f32; tile_v * 4 * w],
-            meta: FtTileMeta::new(tile_v, w),
+            meta: FtTileMeta::new(tile_v, tail_m, w),
         }
     }
 
-    fn prepare(&mut self, tile_v: usize, w: usize) {
+    fn prepare(&mut self, tile_v: usize, tail_m: usize, w: usize) {
         let feat_len = tile_v * INPUT_DIM;
         let w_len = tile_v * w;
         let w4_len = tile_v * 4 * w;
@@ -187,7 +231,7 @@ impl FtWorkerTile {
         if self.mlp_4w.capacity() < w4_len {
             self.mlp_4w.resize(w4_len, 0.0);
         }
-        self.meta.ensure(tile_v, w);
+        self.meta.ensure(tile_v, tail_m, w);
     }
 }
 
@@ -195,11 +239,12 @@ thread_local! {
     static FT_WORKER_CACHE: RefCell<Option<FtWorkerTile>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` with a worker-local reusable [`FtWorkerTile`] sized for `(tile_v, w)`, avoiding
-/// per-step heap allocations when within [`MAX_CACHED_FLOATS`].
+/// Runs `f` with a worker-local reusable [`FtWorkerTile`] sized for `(tile_v, tail_m, w)`,
+/// avoiding per-step heap allocations when within [`MAX_CACHED_FLOATS`].
 #[inline]
 pub(crate) fn with_worker_tile<R>(
     tile_v: usize,
+    tail_m: usize,
     w: usize,
     f: impl FnOnce(&mut FtWorkerTile) -> R,
 ) -> R {
@@ -208,8 +253,8 @@ pub(crate) fn with_worker_tile<R>(
     if total_floats <= MAX_CACHED_FLOATS {
         let res = FT_WORKER_CACHE.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
-                let tile = guard.get_or_insert_with(|| FtWorkerTile::new(tile_v, w));
-                tile.prepare(tile_v, w);
+                let tile = guard.get_or_insert_with(|| FtWorkerTile::new(tile_v, tail_m, w));
+                tile.prepare(tile_v, tail_m, w);
                 f_opt.take().map(|func| func(tile))
             } else {
                 None
@@ -219,26 +264,27 @@ pub(crate) fn with_worker_tile<R>(
             return val;
         }
     }
-    let mut fresh = FtWorkerTile::new(tile_v, w);
+    let mut fresh = FtWorkerTile::new(tile_v, tail_m, w);
     f_opt.take().expect("closure not yet invoked")(&mut fresh)
 }
 
 /// Chooses an L2-resident, load-balanced vertex tile height for FrankenTorch `sgemm` calls.
 ///
 /// Balances four hardware constraints simultaneously:
-/// 1. Amortizes `matrixmultiply::sgemm`'s per-call `B` panel packing across `32..=168` rows.
-/// 2. Keeps per-worker `mlp_4w` (`tile_v * 4 * w * 4 B`) within `<= 256 KiB` (fits inside L2
-///    alongside packed `B`).
-/// 3. Keeps every tile call strictly below `ft_kernel_cpu`'s `PAR_MIN_FLOPS` (`16.78M` FMAs) even
-///    at `MAX_WIDTH = 512`, so outer 2-dispatch tile parallelism never triggers nested Rayon.
+/// 1. Amortizes `matrixmultiply::sgemm`'s per-call `B` panel packing across up to `336` rows at
+///    `W = 96` (cutting `B` repacking by 2× at `N = 961` and `N = 2500` on 4 physical cores).
+/// 2. Keeps per-worker `mlp_4w` (`tile_v * 4 * w * 4 B`) within `<= 512 KiB` (private L2 on Zen 3
+///    and modern server cores).
+/// 3. Keeps every tile call strictly below `ft_kernel_cpu`'s `PAR_MIN_FLOPS` (`16.78M` FMAs) and
+///    `TALL_MIN_ROWS` (`1024`) even at `MAX_WIDTH = 512`, preventing nested Rayon contention.
 /// 4. Rounds tile count to an integer multiple of `rayon::current_num_threads()` (and caps at `n`
 ///    for small meshes `n < 16` so cached `TensorMeta` still hits).
 #[must_use]
 pub(crate) fn choose_ft_tile_v(n: usize, w: usize) -> usize {
     let threads = rayon::current_num_threads().max(1);
-    let max_by_l2 = (65_536 / (4 * w).max(1)).max(8);
+    let max_by_l2 = (131_072 / (4 * w).max(1)).max(8);
     let max_by_flops = (14_000_000 / (4 * w * w).max(1)).max(8);
-    let cap = (max_by_l2.min(max_by_flops) / 8 * 8).max(8);
+    let cap = (max_by_l2.min(max_by_flops).min(1016) / 8 * 8).max(8);
     let tiles_per_thread = n.div_ceil(threads * cap).max(1);
     let total_tiles = threads * tiles_per_thread;
     let per_tile = n.div_ceil(total_tiles).div_ceil(8) * 8;
@@ -268,7 +314,9 @@ mod tests {
         packed.matmul(&x, m, &mut ref_out);
 
         let ft_w = FtWeight::maybe_from_row_major(&w, n, k).expect("large enough for ft");
-        let cache = FtTileMeta::new(m, k);
+        let cache = FtTileMeta::new(m, 9, k);
+        assert!(cache.get(9, k).is_some());
+        assert!(cache.get(9, 4 * k).is_some());
         let mut ft_out = vec![0.0_f32; m * n];
         ft_w.matmul_into(&x, m, &cache, &mut ft_out);
 
