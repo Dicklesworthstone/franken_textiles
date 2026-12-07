@@ -44,7 +44,10 @@ const clearInspectPatternHandoffBtn = document.getElementById("clearInspectPatte
 let worker = null;
 let engineReady = false;
 let reqId = 0;
-const latestRequestByKind = { swatch: 0, panel: 0, outline: 0, pullover: 0, export: 0, surface: 0, drape: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
+const latestRequestByKind = { swatch: 0, panel: 0, outline: 0, pullover: 0, export: 0, surface: 0, drape: 0, nedoWeights: 0, dye: 0, dye_export: 0, shell: 0, inspect: 0 };
+let nedoWeightsRequest = 0;
+let nedoWeightsSummary = null;
+const MAX_NEDO_WEIGHTS_BYTES = 16 * 1024 * 1024;
 const pendingOutlineRequests = new Set();
 const pendingExportRequests = new Set();
 const pendingSurfaceRequests = new Set();
@@ -1626,7 +1629,10 @@ function renderDrape(res, drapeContext) {
     : "";
   const solverTags = [];
   if (report.settings?.newton_strategy?.kind && report.settings.newton_strategy.kind !== "projected_newton") {
-    solverTags.push(report.settings.newton_strategy.kind);
+    const ns = report.settings.newton_strategy;
+    solverTags.push(ns.kind === "nedo"
+      ? `nedo(${ns.polish || "projected_newton"}, k=${ns.iterations ?? "?"})`
+      : ns.kind);
   }
   if (report.settings?.integrator?.kind && report.settings.integrator.kind !== "implicit_euler") {
     const rho = Number.isFinite(report.settings.integrator.rho_inf)
@@ -1643,8 +1649,11 @@ function renderDrape(res, drapeContext) {
   if (report.settings?.adaptive_barrier) solverTags.push("adaptive_barrier");
   if (report.settings?.time_subdivision === true) solverTags.push("time_subdivision");
   const solverSuffix = solverTags.length ? ` · solver=${solverTags.join("+")}` : "";
+  const fixedBudgetNote = report.numerical?.nedo_fixed_budget === true
+    ? ` · ${report.numerical.no_claim || "fixed-budget neural rollout (not Newton-tolerance equilibrium)"}`
+    : "";
   document.getElementById("drapeSummary").textContent =
-    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${solverSuffix}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;
+    `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${solverSuffix}${fixedBudgetNote}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;
   document.getElementById("drapePre").textContent = res.report_json;
   const downloads = document.getElementById("drapeDownloads");
   makeDownload(downloads, "knit-drape.zip", archive, "application/zip");
@@ -2060,7 +2069,19 @@ function isStaleReply(msg) {
   );
 }
 
+function clearNedoWeightsState(message = "No NeDO weights loaded", { resetInput = false } = {}) {
+  nedoWeightsRequest = 0;
+  nedoWeightsSummary = null;
+  const status = document.getElementById("drapeNedoWeightsStatus");
+  if (status) status.textContent = message;
+  if (resetInput) {
+    const input = document.getElementById("drapeNedoWeightsFile");
+    if (input) input.value = "";
+  }
+}
+
 function startWorker() {
+  clearNedoWeightsState("No NeDO weights loaded", { resetInput: true });
   const activeWorker = new Worker("knit-worker.js", { type: "module" });
   worker = activeWorker;
   activeWorker.onerror = (event) => {
@@ -2136,6 +2157,7 @@ function startWorker() {
       if (msg.kind === "dye_export") clearDyeExportResult();
       if (msg.kind === "shell") clearShellResult();
       if (msg.kind === "inspect") clearInspectResult();
+      if (msg.kind === "nedoWeights") clearNedoWeightsState("NeDO weights rejected");
       statusEl.textContent = `Refused (${msg.code}).`;
       showError(`[${msg.code}] ${msg.message}`);
     } else if (msg.type === "error") {
@@ -2157,8 +2179,26 @@ function startWorker() {
       if (msg.kind === "dye_export") clearDyeExportResult();
       if (msg.kind === "shell") clearShellResult();
       if (msg.kind === "inspect") clearInspectResult();
+      if (msg.kind === "nedoWeights") clearNedoWeightsState("NeDO weights rejected");
       statusEl.textContent = "Error.";
       showError(msg.message);
+    } else if (msg.type === "nedoWeights") {
+      if (isStaleReply(msg)) return;
+      clearError();
+      nedoWeightsRequest = msg.request;
+      nedoWeightsSummary = msg.summary || null;
+      const hdr = msg.summary?.header || {};
+      const sha = typeof msg.summary?.payload_sha256 === "string"
+        ? msg.summary.payload_sha256.slice(0, 12)
+        : "verified";
+      const status = document.getElementById("drapeNedoWeightsStatus");
+      if (status) {
+        status.textContent = `Loaded local weights (W=${hdr.width ?? "?"}, D=${hdr.depth ?? "?"}, ${msg.summary?.param_count ?? "?"} params, sha256=${sha}…)`;
+      }
+      statusEl.textContent = "Validated local NeDO weights.";
+    } else if (msg.type === "nedoWeightsCleared") {
+      if (isStaleReply(msg)) return;
+      clearNedoWeightsState();
     } else if (msg.type === "result") {
       const target = targetByRequest.get(msg.request);
       targetByRequest.delete(msg.request);
@@ -3508,6 +3548,8 @@ runDrapeBtn.addEventListener("click", async () => {
     }
     const newtonChoice = document.getElementById("drapeNewtonStrategy").value || "projected_newton";
     let newtonStrategy;
+    let useNedo = false;
+    let expectedNedoWeightsRequest = 0;
     if (newtonChoice === "projected_newton") {
       newtonStrategy = undefined;
     } else if (newtonChoice === "adaptive_ilu") {
@@ -3520,8 +3562,23 @@ runDrapeBtn.addEventListener("click", async () => {
         min_radius: 1e-12,
         cg_iters: 0,
       };
+    } else if (newtonChoice === "nedo" || newtonChoice === "nedo_fixed") {
+      const nedoIterations = parseIntRange("drapeNedoIterations", "NeDO Iterations", 1, 128);
+      if (!nedoWeightsSummary || !nedoWeightsRequest) {
+        throw new Error("Load a validated local .ftxnedo or .nedo NeDO weights file before draping with NeDO.");
+      }
+      useNedo = true;
+      expectedNedoWeightsRequest = nedoWeightsRequest;
+      newtonStrategy = {
+        kind: "nedo",
+        iterations: nedoIterations,
+        polish: newtonChoice === "nedo_fixed" ? "fixed_iterations" : "projected_newton",
+        truncation: "dat",
+        inertial_predictor: true,
+        monotone_guard: true,
+      };
     } else {
-      throw new Error("Choose a supported Newton strategy (projected_newton, adaptive_ilu, or trust_region_steihaug).");
+      throw new Error("Choose a supported Newton strategy (projected_newton, adaptive_ilu, trust_region_steihaug, nedo, or nedo_fixed).");
     }
     const integratorChoice = document.getElementById("drapeIntegrator").value || "implicit_euler";
     let integrator;
@@ -3611,9 +3668,21 @@ runDrapeBtn.addEventListener("click", async () => {
     }
     const modelBytes = new Uint8Array(await model.arrayBuffer());
     if (request !== latestRequestByKind.drape || !engineReady) return;
+    if (useNedo && (!nedoWeightsSummary || nedoWeightsRequest !== expectedNedoWeightsRequest)) {
+      throw new Error("NeDO weights changed or were cleared while preparing the drape. Re-run drape once weights are validated.");
+    }
     drapePatternByRequest.set(request, { pattern_json: resolvedPatternJson, requested_settings: settings });
     statusEl.textContent = "Simulating the source stitch surface with the selected material…";
-    worker.postMessage({ type: "drape", request, payload, model_bytes: modelBytes }, [modelBytes.buffer]);
+    worker.postMessage(
+      {
+        type: "drape",
+        request,
+        payload,
+        model_bytes: modelBytes,
+        ...(useNedo ? { nedo_weights_request: expectedNedoWeightsRequest } : {}),
+      },
+      [modelBytes.buffer],
+    );
     dispatched = true;
   } catch (err) {
     if (request !== latestRequestByKind.drape) return;
@@ -3642,11 +3711,50 @@ clearDrapePatternHandoffBtn.addEventListener("click", () => {
 function syncDrapeSolverControls() {
   document.getElementById("drapeRhoInf").disabled =
     document.getElementById("drapeIntegrator").value !== "generalized_alpha";
+  const strat = document.getElementById("drapeNewtonStrategy").value;
+  const isNedo = strat === "nedo" || strat === "nedo_fixed";
+  document.getElementById("drapeNedoIterations").disabled = !isNedo;
+  document.getElementById("drapeNedoWeightsFile").disabled = !isNedo;
 }
+
+document.getElementById("drapeNedoWeightsFile").addEventListener("change", async (event) => {
+  const file = event?.target?.files?.[0] || document.getElementById("drapeNedoWeightsFile").files?.[0];
+  clearError();
+  invalidateDrape();
+  const request = ++reqId;
+  latestRequestByKind.nedoWeights = request;
+  if (!file) {
+    clearNedoWeightsState();
+    if (worker) worker.postMessage({ type: "clearNedoWeights", request });
+    return;
+  }
+  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_NEDO_WEIGHTS_BYTES) {
+    clearNedoWeightsState("NeDO weights rejected");
+    if (worker) worker.postMessage({ type: "clearNedoWeights", request });
+    showError("Local NeDO weights file must be 1 byte to 16 MiB.");
+    return;
+  }
+  if (!engineReady || !worker) {
+    clearNedoWeightsState("Waiting for local engine…");
+    showError("Wait for the local WASM engine to finish loading before choosing NeDO weights.");
+    return;
+  }
+  try {
+    clearNedoWeightsState("Validating local NeDO weights…");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (request !== latestRequestByKind.nedoWeights || !engineReady || !worker) return;
+    worker.postMessage({ type: "nedoWeights", request, bytes }, [bytes.buffer]);
+  } catch (err) {
+    if (request !== latestRequestByKind.nedoWeights) return;
+    clearNedoWeightsState("NeDO weights rejected");
+    if (worker) worker.postMessage({ type: "clearNedoWeights", request });
+    showError(String(err?.message || err));
+  }
+});
 
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
   "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep",
-  "drapeTolerance", "drapeSelfContact", "drapeNewtonStrategy", "drapeIntegrator", "drapeRhoInf", "drapeBendingModel",
+  "drapeTolerance", "drapeSelfContact", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "drapeBendingModel",
   "drapeAirDrag", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeTimeSubdivision",
   "drapePatch", "drapePatchRung1"]) {
   const changed = () => {

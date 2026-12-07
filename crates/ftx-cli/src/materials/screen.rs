@@ -235,6 +235,7 @@ pub(super) fn study_command(
     words: &[&str],
     key: Option<&str>,
     out: Option<&str>,
+    nedo_weights: Option<&str>,
 ) -> Result<Value, Refusal> {
     let destination = match (key, out) {
         (None, None) => None,
@@ -248,6 +249,11 @@ pub(super) fn study_command(
     if let Some((_, path)) = destination {
         check_destination(path)?;
     }
+    if nedo_weights.is_some() && words.first().copied() != Some("scenario-study") {
+        return Err(super::invalid(
+            "--nedo-weights is supported only with scenario-study",
+        ));
+    }
     let mut report = match words {
         ["study", pattern, request] => study(pattern, request),
         ["study-on-body", pattern, request, body, model] => {
@@ -260,7 +266,14 @@ pub(super) fn study_command(
             scenario,
             measurements,
             model,
-        ] => super::scenario::run(pattern, request, scenario, measurements, model),
+        ] => super::scenario::run(
+            pattern,
+            request,
+            scenario,
+            measurements,
+            model,
+            nedo_weights,
+        ),
         _ => {
             return Err(super::invalid(
                 "expected study PATTERN REQUEST, study-on-body PATTERN REQUEST BODY MODEL, or scenario-study PATTERN REQUEST SCENARIO MEASUREMENTS MODEL",

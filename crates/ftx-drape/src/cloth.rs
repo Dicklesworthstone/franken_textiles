@@ -3024,6 +3024,10 @@ impl Solver {
                             .record_applied_update(&actual_dx, runtime.axis_frame)?;
                         runtime.history.damp_log_scale(-1.0);
                         rep.nedo_iterations += 1;
+                        stagnant_iters += 1;
+                        if polish != NedoPolish::FixedIterations && stagnant_iters >= 6 {
+                            break;
+                        }
                         continue;
                     }
                 };
@@ -3047,6 +3051,10 @@ impl Solver {
                         ));
                     }
                     rep.nedo_iterations += 1;
+                    stagnant_iters += 1;
+                    if polish != NedoPolish::FixedIterations && stagnant_iters >= 6 {
+                        break;
+                    }
                     continue;
                 }
 
@@ -3159,7 +3167,21 @@ impl Solver {
             let proj = snap.project(c, &self.x, dx);
             clipped |= proj.clipped;
             needs_refresh |= proj.needs_refresh;
-            proj.applied_dx
+            let mut d = proj.applied_dx;
+            // Re-enforce Dirichlet constraints: projecting onto a tilted separating plane can
+            // otherwise inject a non-zero component along a fixed axis of a partially pinned vertex.
+            for (i, di) in d.iter_mut().enumerate() {
+                if self.free[3 * i].is_none() {
+                    di.x = 0.0;
+                }
+                if self.free[3 * i + 1].is_none() {
+                    di.y = 0.0;
+                }
+                if self.free[3 * i + 2].is_none() {
+                    di.z = 0.0;
+                }
+            }
+            d
         } else {
             dx.to_vec()
         };
@@ -4021,16 +4043,7 @@ impl Solver {
             }
             return self.relaxing_step(h, body_start, None);
         }
-        let mut trial = self.clone();
-        let report = trial.step_inner(h, body_start)?;
-        if trial.v.iter().any(|v| !v.is_finite()) || trial.a.iter().any(|a| !a.is_finite()) {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "the cloth velocity or acceleration became non-finite",
-            ));
-        }
-        *self = trial;
-        Ok(report)
+        self.run_transactional_trial(|trial| trial.step_inner(h, body_start))
     }
 
     /// [`Solver::step_at_body`] whose Newton solve starts from `guess` (fixed components keep their
@@ -4065,9 +4078,42 @@ impl Solver {
         {
             return self.relaxing_step(h, body_start, Some(guess));
         }
+        self.run_transactional_trial(|trial| {
+            trial.step_inner_with_guess(h, body_start, Some(guess))
+        })
+    }
+
+    /// Clones `self` transactionally for one trial step while transferring reusable ephemeral
+    /// [`crate::nedo::NedoScratch`] buffers without copying or reallocating megabytes per step.
+    fn run_transactional_trial(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<SolveReport, Refusal>,
+    ) -> Result<SolveReport, Refusal> {
+        let scratch = self
+            .nedo_runtime
+            .as_mut()
+            .map(|rt| std::mem::take(&mut rt.scratch));
         let mut trial = self.clone();
-        let report = trial.step_inner_with_guess(h, body_start, Some(guess))?;
+        if let (Some(s), Some(rt)) = (scratch, trial.nedo_runtime.as_mut()) {
+            rt.scratch = s;
+        }
+        let report = match f(&mut trial) {
+            Ok(rep) => rep,
+            Err(e) => {
+                if let (Some(src), Some(dst)) =
+                    (trial.nedo_runtime.as_mut(), self.nedo_runtime.as_mut())
+                {
+                    dst.scratch = std::mem::take(&mut src.scratch);
+                }
+                return Err(e);
+            }
+        };
         if trial.v.iter().any(|v| !v.is_finite()) || trial.a.iter().any(|a| !a.is_finite()) {
+            if let (Some(src), Some(dst)) =
+                (trial.nedo_runtime.as_mut(), self.nedo_runtime.as_mut())
+            {
+                dst.scratch = std::mem::take(&mut src.scratch);
+            }
             return Err(Refusal::new(
                 RefusalCode::NonFinite,
                 "the cloth velocity or acceleration became non-finite",
@@ -4135,16 +4181,7 @@ impl Solver {
             }
             return self.relaxing_step(h, None, guess);
         }
-        let mut trial = self.clone();
-        let report = trial.step_inner_with_guess(h, None, guess)?;
-        if trial.v.iter().any(|v| !v.is_finite()) || trial.a.iter().any(|a| !a.is_finite()) {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "the cloth velocity or acceleration became non-finite",
-            ));
-        }
-        *self = trial;
-        Ok(report)
+        self.run_transactional_trial(|trial| trial.step_inner_with_guess(h, None, guess))
     }
 
     /// Warm-start a contact-free prescribed-holder step after the caller updates fixed positions.
@@ -4208,17 +4245,9 @@ impl Solver {
         if self.relaxation.is_some() {
             return self.relaxing_step_from_source(h, None, Some(guess), Some(accepted_positions));
         }
-        let mut trial = self.clone();
-        let report =
-            trial.step_inner_from_source(h, None, Some(guess), Some(accepted_positions))?;
-        if trial.v.iter().any(|v| !v.is_finite()) || trial.a.iter().any(|a| !a.is_finite()) {
-            return Err(Refusal::new(
-                RefusalCode::NonFinite,
-                "the cloth velocity or acceleration became non-finite",
-            ));
-        }
-        *self = trial;
-        Ok(report)
+        self.run_transactional_trial(|trial| {
+            trial.step_inner_from_source(h, None, Some(guess), Some(accepted_positions))
+        })
     }
 
     /// Verifies that a geometric warm-start `carried` (already respecting fixed DOFs, from an
@@ -7992,6 +8021,79 @@ mod strategy_and_integrator_tests {
                 s.x, resumed.x,
                 "forget_reused_factor must match fresh resumed solver bit-for-bit"
             );
+        }
+    }
+
+    #[test]
+    fn nedo_dat_preserves_partial_fixed_dofs_on_tilted_contact() {
+        // Tilted ramp whose unit normal has nonzero x and z components: DAT plane projection
+        // on a vertex pinned only in z (`fixed = [false, false, true]`) must NEVER perturb z.
+        let (rest, tris) = grid(0.08, 0.08, 2, 2, Vec2::ZERO);
+        let x0: Vec<Vec3> = rest
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, 0.03 + 0.35 * p.x))
+            .collect();
+        let mut fixed = vec![[false, false, false]; x0.len()];
+        // Pin z only on the first row so vertices can slide in x/y while holding exact z0.
+        for f in fixed.iter_mut().take(3) {
+            *f = [false, false, true];
+        }
+        let z_pinned: Vec<f64> = x0.iter().take(3).map(|p| p.z).collect();
+
+        let body = Body::new(
+            vec![
+                Vec3::new(-0.05, -0.05, 0.02 + 0.35 * -0.05),
+                Vec3::new(0.15, -0.05, 0.02 + 0.35 * 0.15),
+                Vec3::new(0.15, 0.15, 0.02 + 0.35 * 0.15),
+                Vec3::new(-0.05, 0.15, 0.02 + 0.35 * -0.05),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+            0.03,
+        )
+        .unwrap();
+        let cp = ContactParams {
+            dhat: 0.012,
+            kappa: 1e4,
+            thickness: 0.001,
+            mu: 0.2,
+            eps_v: 1e-3,
+        };
+        let model = ClothModel::new(
+            rest,
+            &tris,
+            Membrane::orthotropic(120.0, 120.0, 0.25, 45.0, 1.0),
+            1e-5,
+            0.18,
+        )
+        .unwrap();
+        let mut s = Solver::new(model, x0.clone(), &fixed, Vec3::new(6.0, 0.0, -9.81));
+        s.contact = Some(Contact::new(body, cp, tris, |a, b| (x0[a] - x0[b]).norm()));
+        s.set_nedo_weights(test_nedo_weights());
+        s.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 8,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        for _ in 0..4 {
+            let rep = s.step(1.0 / 30.0).expect("tilted DAT step");
+            assert!(rep.nedo_fixed_budget);
+            assert!(
+                s.contact
+                    .as_ref()
+                    .unwrap()
+                    .first_intersection(&s.x)
+                    .is_none(),
+                "must stay penetration-free"
+            );
+            for (i, &z0) in z_pinned.iter().enumerate() {
+                assert_eq!(
+                    s.x[i].z.to_bits(),
+                    z0.to_bits(),
+                    "partially pinned vertex {i} z-axis must never move under tilted DAT"
+                );
+            }
         }
     }
 }

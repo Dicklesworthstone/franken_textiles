@@ -1,7 +1,10 @@
 //! Bounded file adapter for the fresh-state material scenario shared by both native binaries.
+use std::sync::Arc;
+
 use ftx_body::{AnnyData, AnnyModel};
 use ftx_core::{Refusal, RefusalCode, receipt::sha256_hex};
 use ftx_drape::drafting::PreparedPatternBody;
+use ftx_drape::nedo::NedoWeights;
 use ftx_drape::study::{
     Scenario, Session,
     fitted::{BodyRequest, FittedBody},
@@ -11,6 +14,33 @@ use ftx_drape::study_input::PreparedInput;
 use ftx_export::material_study::{Request, design::fit::Context};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+
+fn load_scenario_nedo_weights(
+    any_nedo: bool,
+    path_opt: Option<&str>,
+) -> Result<Option<Arc<NedoWeights>>, Refusal> {
+    if !any_nedo {
+        if path_opt.is_some() {
+            return Err(invalid(
+                "--nedo-weights requires a scenario with options.newton_strategy set to nedo",
+            ));
+        }
+        return Ok(None);
+    }
+    let resolved = match path_opt {
+        Some(p) if !p.trim().is_empty() => p.to_owned(),
+        _ => match std::env::var("FTX_NEDO_WEIGHTS") {
+            Ok(v) if !v.trim().is_empty() => v,
+            _ => {
+                return Err(invalid(
+                    "scenario selected NewtonStrategy::Nedo; supply weights via --nedo-weights PATH or FTX_NEDO_WEIGHTS",
+                )
+                .repair("convert checkpoints/2026-12-05.pt with tools/nedo/convert_nedo.py and pass --nedo-weights PATH"));
+            }
+        },
+    };
+    Ok(Some(Arc::new(NedoWeights::from_file(&resolved)?)))
+}
 
 fn invalid(e: impl std::fmt::Display) -> Refusal {
     Refusal::new(RefusalCode::InvalidDocument, e.to_string())
@@ -111,6 +141,7 @@ pub(super) fn run(
     scenario: &str,
     measurements: &str,
     model: &str,
+    nedo_weights_path: Option<&str>,
 ) -> Result<Value, Refusal> {
     let mut remaining = 64 * 1024 * 1024;
     let source: Value = read(pattern, &mut remaining)?;
@@ -119,6 +150,13 @@ pub(super) fn run(
     if scenario_input["schema"] == "ftx-drape-scenario-matrix/1" {
         let matrix: matrix::Request = serde_json::from_value(scenario_input).map_err(invalid)?;
         matrix.validate()?;
+        let any_nedo = matrix.cases.iter().any(|case| {
+            matches!(
+                case.scenario.options.newton_strategy,
+                ftx_drape::NewtonStrategy::Nedo { .. }
+            )
+        });
+        let nedo_weights = load_scenario_nedo_weights(any_nedo, nedo_weights_path)?;
         let policies = matrix
             .cases
             .iter()
@@ -137,13 +175,26 @@ pub(super) fn run(
         let prepared = matrix.prepare(source)?;
         let body_input: Value = read(measurements, &mut remaining)?;
         let bytes = bytes(model, &mut (512 * 1024 * 1024))?;
-        return run_matrix(request, matrix, policies, prepared, body_input, bytes);
+        return run_matrix(
+            request,
+            matrix,
+            policies,
+            prepared,
+            body_input,
+            bytes,
+            nedo_weights,
+        );
     }
     if let Some(policy) = &request.comparison {
         policy.validate(&request, true)?;
     }
     let scenario: Scenario = serde_json::from_value(scenario_input).map_err(invalid)?;
     scenario.validate()?;
+    let any_nedo = matches!(
+        scenario.options.newton_strategy,
+        ftx_drape::NewtonStrategy::Nedo { .. }
+    );
+    let nedo_weights = load_scenario_nedo_weights(any_nedo, nedo_weights_path)?;
     let prepared = PreparedInput::new(source, &scenario.options)?;
     let body_input: Value = read(measurements, &mut remaining)?;
     let bytes = bytes(model, &mut (512 * 1024 * 1024))?;
@@ -181,6 +232,9 @@ pub(super) fn run(
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|body| Session::new(&scenario, body));
+    if let (Ok(session), Some(weights)) = (&mut session, &nedo_weights) {
+        session.set_nedo_weights(Arc::clone(weights))?;
+    }
     if let (Ok(session), Ok(fitted), Ok(model), Some(motion)) =
         (&mut session, &fitted, &model, &scenario.motion)
     {
@@ -227,6 +281,7 @@ fn run_matrix(
     prepared: PreparedInput,
     body_input: Value,
     bytes: Vec<u8>,
+    nedo_weights: Option<Arc<NedoWeights>>,
 ) -> Result<Value, Refusal> {
     let model_sha256 = sha256_hex(&bytes);
     let model = AnnyData::from_bytes(&bytes, false).and_then(AnnyModel::from_data);
@@ -270,6 +325,14 @@ fn run_matrix(
         .collect::<Vec<_>>();
     let mut cases = Vec::with_capacity(matrix.cases.len());
     for ((case, session), comparison) in matrix.cases.iter().zip(&mut sessions).zip(policies) {
+        if let (Ok(session), Some(weights)) = (&mut *session, &nedo_weights)
+            && matches!(
+                case.scenario.options.newton_strategy,
+                ftx_drape::NewtonStrategy::Nedo { .. }
+            )
+        {
+            session.set_nedo_weights(Arc::clone(weights))?;
+        }
         if let (Ok(session), Ok(fitted), Ok(model), Some(motion)) =
             (&mut *session, &fitted, &model, &case.scenario.motion)
         {
@@ -350,5 +413,48 @@ mod tests {
             b"0123456789abcdef"
         );
         assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn scenario_nedo_weights_loader_refuses_misuse_and_loads_valid_ftxnedo() {
+        // Non-NeDO scenario refuses explicit --nedo-weights fail-closed.
+        let err = load_scenario_nedo_weights(false, Some("/tmp/unused.ftxnedo")).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("--nedo-weights requires a scenario"));
+        assert!(load_scenario_nedo_weights(false, None).unwrap().is_none());
+
+        // Valid .ftxnedo loads cleanly when any_nedo == true.
+        let n = ftx_drape::nedo::expected_param_count(8, 1);
+        let params: Vec<f32> = (0..n).map(|i| ((i % 29) as f32 - 14.0) * 0.01).collect();
+        let w = NedoWeights::from_raw_params(
+            8,
+            1,
+            1e-4,
+            1e-5,
+            params,
+            ftx_drape::nedo::NedoUpstreamProvenance {
+                repo: "synthetic".into(),
+                commit: "test".into(),
+                checkpoint: "test".into(),
+                checkpoint_sha256: "0".repeat(64),
+                license: "Apache-2.0".into(),
+            },
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "ftx-scenario-nedo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("w.ftxnedo");
+        std::fs::write(&path, w.to_ftxnedo_bytes(true).unwrap()).unwrap();
+        let loaded = load_scenario_nedo_weights(true, Some(path.to_str().unwrap()))
+            .unwrap()
+            .expect("loaded weights");
+        assert_eq!(loaded.payload_sha256(), w.payload_sha256());
     }
 }

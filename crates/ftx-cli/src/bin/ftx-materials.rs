@@ -59,7 +59,7 @@ ftx-materials freeze ID [--allow-estimates]
 ftx-materials compare FIRST_ID SECOND_ID [--allow-estimates]
 ftx-materials screen REQUEST.json
 ftx-materials study PATTERN.json REQUEST.json [--adopt KEY --out NEW-PATTERN.json]
-ftx-materials scenario-study PATTERN.json STUDY.json SCENARIO.json MEASUREMENTS.json MODEL.ftxbody [--adopt KEY --out NEW-PATTERN.json]
+ftx-materials scenario-study PATTERN.json STUDY.json SCENARIO.json MEASUREMENTS.json MODEL.ftxbody [--adopt KEY --out NEW-PATTERN.json] [--nedo-weights PATH]
 ftx-materials study-on-body PATTERN.json STUDY.json BODY.json MODEL.ftxbody [--adopt KEY --out NEW-PATTERN.json]
 ftx-materials stock-plan PATTERN.json STOCK.json
 ftx-materials stock-identities PATTERN.json STOCK.json
@@ -247,12 +247,18 @@ struct StackInput {
     boundary_resistance_m2_k_w: f64,
 }
 
-type StudyArgs<'a> = (Vec<&'a str>, Option<&'a str>, Option<&'a str>);
+type StudyArgs<'a> = (
+    Vec<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+);
 
 fn parse_study_args<'a>(words: &[&'a str]) -> Result<StudyArgs<'a>, Refusal> {
     let mut inputs = Vec::with_capacity(words.len());
     let mut adopt: Option<&'a str> = None;
     let mut out: Option<&'a str> = None;
+    let mut nedo_weights: Option<&'a str> = None;
     let mut i = 0;
     while i < words.len() {
         match words[i] {
@@ -276,6 +282,18 @@ fn parse_study_args<'a>(words: &[&'a str]) -> Result<StudyArgs<'a>, Refusal> {
                 out = Some(val);
                 i += 2;
             }
+            "--nedo-weights" => {
+                if nedo_weights.is_some() {
+                    return Err(invalid("duplicate --nedo-weights option"));
+                }
+                let Some(&val) = words.get(i + 1) else {
+                    return Err(invalid(
+                        "--nedo-weights requires a .ftxnedo or NEDW file path",
+                    ));
+                };
+                nedo_weights = Some(val);
+                i += 2;
+            }
             "--" => {
                 inputs.extend_from_slice(&words[i + 1..]);
                 break;
@@ -289,7 +307,7 @@ fn parse_study_args<'a>(words: &[&'a str]) -> Result<StudyArgs<'a>, Refusal> {
             }
         }
     }
-    Ok((inputs, adopt, out))
+    Ok((inputs, adopt, out, nedo_weights))
 }
 
 fn run(args: &[String]) -> Result<Value, Refusal> {
@@ -323,8 +341,8 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
             screening::treatment_pattern(pattern, request, Some(out))
         }
         ["study" | "study-on-body" | "scenario-study", ..] => {
-            let (inputs, key, out) = parse_study_args(&words)?;
-            screening::study_command(&inputs, key, out)
+            let (inputs, key, out, nedo_weights) = parse_study_args(&words)?;
+            screening::study_command(&inputs, key, out, nedo_weights)
         }
         ["stock-plan", pattern, request] => finite_stock::plan(pattern, request),
         ["stock-identities", pattern, request] => finite_stock::identities(pattern, request),
@@ -802,7 +820,7 @@ mod tests {
             "{unknown}"
         );
 
-        let (inputs, adopt, out) = parse_study_args(&[
+        let (inputs, adopt, out, nedo_weights) = parse_study_args(&[
             "study",
             "--out",
             "out.json",
@@ -815,25 +833,44 @@ mod tests {
         assert_eq!(inputs, vec!["study", "pattern.json", "study.json"]);
         assert_eq!(adopt, Some("cotton"));
         assert_eq!(out, Some("out.json"));
+        assert_eq!(nedo_weights, None);
         assert!(parse_study_args(&["study", "pattern.json", "study.json", "--adopt"]).is_err());
         assert!(parse_study_args(&["study", "pattern.json", "study.json", "--out"]).is_err());
         assert!(
             parse_study_args(&["study", "p", "r", "--out", "a.json", "--out", "b.json"]).is_err()
         );
+        assert!(parse_study_args(&["scenario-study", "p", "--nedo-weights"]).is_err());
+        assert!(
+            parse_study_args(&[
+                "scenario-study",
+                "p",
+                "--nedo-weights",
+                "a.ftxnedo",
+                "--nedo-weights",
+                "b.ftxnedo",
+            ])
+            .is_err()
+        );
         // `--` terminates option parsing so input paths starting with `--` are treated positionally.
-        let (sep_inputs, sep_adopt, sep_out) = parse_study_args(&[
-            "study",
+        let (sep_inputs, sep_adopt, sep_out, sep_nedo) = parse_study_args(&[
+            "scenario-study",
             "--adopt",
             "cotton",
             "--out",
             "out.json",
+            "--nedo-weights",
+            "w.ftxnedo",
             "--",
             "--pattern.json",
             "--study.json",
         ])
         .unwrap();
-        assert_eq!(sep_inputs, vec!["study", "--pattern.json", "--study.json"]);
+        assert_eq!(
+            sep_inputs,
+            vec!["scenario-study", "--pattern.json", "--study.json"]
+        );
         assert_eq!(sep_adopt, Some("cotton"));
         assert_eq!(sep_out, Some("out.json"));
+        assert_eq!(sep_nedo, Some("w.ftxnedo"));
     }
 }

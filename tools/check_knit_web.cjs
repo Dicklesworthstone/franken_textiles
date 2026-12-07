@@ -99,6 +99,8 @@ assert(worker.includes("ftx.knit_export_json"), "worker missing knit_export_json
 assert(worker.includes("ftx.knit_shape_json"), "worker missing knit_shape_json call");
 assert(worker.includes("ftx.knit_body_json"), "worker missing knit_body_json call");
 assert(worker.includes("ftx.knit_drape_json"), "worker missing knit_drape_json call");
+assert(worker.includes("ftx.knit_drape_with_nedo"), "worker missing knit_drape_with_nedo call");
+assert(worker.includes("ftx.validate_nedo_weights"), "worker missing validate_nedo_weights call");
 assert(worker.includes("ftx.knit_surface_json"), "worker missing knit_surface_json call");
 assert(worker.includes("ftx.knit_outline_json"), "worker missing knit_outline_json call");
 assert(worker.includes("ftx.knit_pullover_json"), "worker missing knit_pullover_json call");
@@ -118,6 +120,9 @@ assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExp
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
 assert(
   html.includes('id="drapeNewtonStrategy"') &&
+  html.includes('id="drapeNedoIterations"') &&
+  html.includes('id="drapeNedoWeightsFile"') &&
+  html.includes('id="drapeNedoWeightsStatus"') &&
   html.includes('id="drapeIntegrator"') &&
   html.includes('id="drapeRhoInf"') &&
   html.includes('id="drapeBendingModel"') &&
@@ -153,7 +158,7 @@ for (const id of [
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
   ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
-  ["drapeNewtonStrategy", new Set(["projected_newton", "adaptive_ilu", "trust_region_steihaug"])],
+  ["drapeNewtonStrategy", new Set(["projected_newton", "adaptive_ilu", "trust_region_steihaug", "nedo", "nedo_fixed"])],
   ["drapeIntegrator", new Set(["implicit_euler", "generalized_alpha"])],
   ["drapeBendingModel", new Set(["quadratic", "discrete_shells"])],
   ["dyeMode", new Set(["circular", "flatbed", "auto"])],
@@ -401,6 +406,7 @@ elMap.bodyDesign_garment.value = "pullover";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
 elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
 elMap.drapeRhoInf.value = "0";
 elMap.drapeBendingModel.value = "quadratic";
@@ -1869,6 +1875,7 @@ elMap.drapePatchRung1.value = "selvedge";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
 elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
 elMap.drapeRhoInf.value = "0";
 elMap.drapeBendingModel.value = "quadratic";
@@ -1944,6 +1951,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(adaptiveDrapeReq.payload.settings.ada
 });
 assert.equal(adaptiveDrapeReq.payload.settings.time_subdivision, true);
 elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
 elMap.drapeIntegrator.handlers.change();
 assert.equal(elMap.drapeRhoInf.disabled, true);
@@ -1973,6 +1981,7 @@ assert.equal(dqsDrapeReq.payload.hand_collider, "knuckle");
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
 elMap.drapeNewtonStrategy.value = "projected_newton";
+elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
 elMap.drapeRhoInf.value = "0";
 elMap.drapeBendingModel.value = "quadratic";
@@ -2268,8 +2277,89 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.drapeOut.hidden, false);
 assert.match(elMap.drapeSummary.textContent, /solver=adaptive_ilu\+damping/);
+// NeDO knit-drape UI: selecting nedo_fixed enables NeDO controls, refuses without weights before reading body model,
+// validates local weights via worker, sends nedo_weights_request, and renders fixed-budget no-claim note honestly.
+elMap.drapeRayleighMembraneS.value = "0";
+elMap.drapeNewtonStrategy.value = "nedo_fixed";
+elMap.drapeNewtonStrategy.handlers.change();
+assert.equal(elMap.drapeNedoIterations.disabled, false, "NeDO strategy must enable drapeNedoIterations");
+assert.equal(elMap.drapeNedoWeightsFile.disabled, false, "NeDO strategy must enable drapeNedoWeightsFile");
+const postedBeforeMissingNedo = posted.length;
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, postedBeforeMissingNedo, "NeDO drape without validated weights must refuse before postMessage");
+assert.match(elMap.error.textContent, /Load a validated local \.ftxnedo or \.nedo NeDO weights file/);
+elMap.drapeNedoWeightsFile.files = [{
+  size: 12,
+  arrayBuffer: async () => new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).buffer,
+}];
+await elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+const nedoWeightsMsg = posted.at(-1);
+assert.equal(nedoWeightsMsg.type, "nedoWeights");
+assert.equal(nedoWeightsMsg.bytes.byteLength, 12);
+workerInstance.onmessage({
+  data: {
+    type: "nedoWeights",
+    kind: "nedoWeights",
+    request: nedoWeightsMsg.request,
+    summary: { header: { width: 128, depth: 3 }, param_count: 112643, payload_sha256: "e".repeat(64) },
+  },
+});
+assert.match(elMap.drapeNedoWeightsStatus.textContent, /W=128, D=3, 112643 params, sha256=eeeeeeeeeeee/);
+elMap.drapeNedoIterations.value = "10";
+await elMap.runDrape.handlers.click();
+const nedoDrapeMsg = posted.at(-1);
+assert.equal(nedoDrapeMsg.type, "drape");
+assert.equal(nedoDrapeMsg.nedo_weights_request, nedoWeightsMsg.request);
+assert.deepEqual(JSON.parse(JSON.stringify(nedoDrapeMsg.payload.settings.newton_strategy)), {
+  kind: "nedo",
+  iterations: 10,
+  polish: "fixed_iterations",
+  truncation: "dat",
+  inertial_predictor: true,
+  monotone_guard: true,
+});
+const nedoSolverReport = {
+  settled: false,
+  gating: ["nedo_fixed_budget_not_newton_converged"],
+  pattern_name: "nedo_panel",
+  pattern_sha256: "b".repeat(64),
+  settings: { newton_strategy: nedoDrapeMsg.payload.settings.newton_strategy },
+  numerical: {
+    nedo_fixed_budget: true,
+    no_claim: "fixed-budget neural rollout (not Newton-tolerance equilibrium)",
+  },
+};
+workerInstance.onmessage({
+  data: {
+    type: "result",
+    kind: "drape",
+    request: nedoDrapeMsg.request,
+    result: {
+      report: nedoSolverReport,
+      report_json: JSON.stringify(nedoSolverReport),
+      receipt_json: '{"schema":"ftx-drape-uncertainty/1"}',
+      surface_json: "{}",
+      mesh: {
+        body: { vertices_m: points, triangles: [[0, 1, 2]] },
+        garment: { triangles: [[0, 1, 2]], frames_m: [points], stitch_ids: [0, 1, 2] },
+      },
+      files: [],
+      archive_base64: Buffer.alloc(22).toString("base64"),
+      archive_sha256: "c".repeat(64),
+      hardware_execution_authorized: false,
+      physical_knitting_validated: false,
+      fit_claimed: false,
+    },
+  },
+});
+assert.equal(elMap.drapeOut.hidden, false);
+assert.match(elMap.drapeSummary.textContent, /solver=nedo\(fixed_iterations, k=10\)/);
+assert.match(elMap.drapeSummary.textContent, /fixed-budget neural rollout \(not Newton-tolerance equilibrium\)/);
+elMap.drapeNedoIterations.value = "8";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNewtonStrategy.handlers.change();
+assert.equal(elMap.drapeNedoIterations.disabled, true, "non-NeDO strategy must disable drapeNedoIterations");
+assert.equal(elMap.drapeNedoWeightsFile.disabled, true, "non-NeDO strategy must disable drapeNedoWeightsFile");
 assert.equal(elMap.drapeOut.hidden, true, "changing drapeNewtonStrategy must invalidate stale drape results");
 elMap.drapeRayleighMembraneS.value = "0";
 elMap.drapeRayleighMembraneS.handlers.change();
@@ -3898,7 +3988,7 @@ const workerApi = {
 async function loadWorker(api) {
   const messages = [];
   const scope = vm.createContext({
-    init: async () => {}, ftx: api, URL, JSON, String, Error,
+    init: async () => {}, ftx: api, URL, JSON, String, Error, Uint8Array, ArrayBuffer,
     self: {}, postMessage: (message) => messages.push(message),
   });
   vm.runInContext(workerSource, scope);
@@ -3974,6 +4064,54 @@ assert.equal(forwardedRequest.material_json, rawQualification);
 assert.deepEqual(Array.from(forwardedModel), [0, 128, 255, 1]);
 assert.equal(loadedWorker.messages.at(-1).kind, "drape");
 assert.equal(loadedWorker.messages.at(-1).result.receipt_json, drapeResult.receipt_json);
+// Worker NeDO weights validation + knit_drape_with_nedo fail-closed dispatch
+const nedoDrapeWorkerReq = {
+  type: "drape",
+  request: 991,
+  nedo_weights_request: 990,
+  payload: {
+    pattern_json: rawPattern,
+    settings: {
+      newton_strategy: {
+        kind: "nedo",
+        iterations: 8,
+        polish: "projected_newton",
+        truncation: "dat",
+        inertial_predictor: true,
+        monotone_guard: true,
+      },
+    },
+  },
+  model_bytes: new Uint8Array([0, 128, 255, 1]),
+};
+await loadedWorker.scope.self.onmessage({ data: nedoDrapeWorkerReq });
+assert.equal(loadedWorker.messages.at(-1).type, "error");
+assert.match(loadedWorker.messages.at(-1).message, /Load a validated local \.ftxnedo/);
+let forwardedNedoWeights;
+workerApi.validate_nedo_weights = (bytes) => {
+  if (bytes[0] === 0xFF) throw new Error("corrupt header");
+  return JSON.stringify({ header: { width: 128, depth: 3 }, param_count: 112643, payload_sha256: "f".repeat(64) });
+};
+workerApi.knit_drape_with_nedo = (raw, model, weights) => {
+  forwardedRequest = JSON.parse(raw);
+  forwardedModel = model;
+  forwardedNedoWeights = weights;
+  return JSON.stringify({ ok: true, result: drapeResult });
+};
+await loadedWorker.scope.self.onmessage({ data: { type: "nedoWeights", request: 990, bytes: new Uint8Array([70, 84, 88, 78]) } });
+assert.equal(loadedWorker.messages.at(-1).type, "nedoWeights");
+assert.equal(loadedWorker.messages.at(-1).summary.param_count, 112643);
+await loadedWorker.scope.self.onmessage({ data: nedoDrapeWorkerReq });
+assert.equal(loadedWorker.messages.at(-1).type, "result");
+assert.equal(loadedWorker.messages.at(-1).kind, "drape");
+assert.deepEqual(Array.from(forwardedNedoWeights), [70, 84, 88, 78]);
+// Corrupt replacement clears prior weights rather than leaving stale bytes behind.
+await loadedWorker.scope.self.onmessage({ data: { type: "nedoWeights", request: 992, bytes: new Uint8Array([0xFF, 0]) } });
+assert.equal(loadedWorker.messages.at(-1).type, "error");
+assert.equal(loadedWorker.messages.at(-1).kind, "nedoWeights");
+await loadedWorker.scope.self.onmessage({ data: nedoDrapeWorkerReq });
+assert.equal(loadedWorker.messages.at(-1).type, "error");
+assert.match(loadedWorker.messages.at(-1).message, /Load a validated local \.ftxnedo/);
 await loadedWorker.scope.self.onmessage({ data: shellExplicitReq });
 assert.equal(forwardedShellExplicit, rawExplicitAnatomy, "worker must forward explicit anatomy source text verbatim");
 assert.equal(loadedWorker.messages.at(-1).kind, "shell");

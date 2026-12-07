@@ -409,12 +409,13 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         return Ok((result, 0, text));
     }
     if matches!(action, "study" | "study-on-body" | "scenario-study") {
-        known_options(args, "materials", &["adopt", "out"])?;
+        known_options(args, "materials", &["adopt", "out", "nedo-weights"])?;
         let words: Vec<_> = args.positional[1..].iter().map(String::as_str).collect();
         let result = screen::study_command(
             &words,
             args.options.get("adopt").map(String::as_str),
             args.options.get("out").map(String::as_str),
+            args.options.get("nedo-weights").map(String::as_str),
         )?;
         let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
         return Ok((result, 0, text));

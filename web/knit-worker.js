@@ -3,7 +3,10 @@
 import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-30.1";
 
 const EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-30.1";
+const MAX_NEDO_WEIGHTS_BYTES = 16 * 1024 * 1024;
 let loadFailure = null;
+let nedoWeights = null;
+let nedoWeightsRequest = 0;
 
 const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-30.1", import.meta.url) }).then(() => {
   if ((typeof ftx.initSync === "function" || "wasm_interface_stamp" in ftx) &&
@@ -42,6 +45,34 @@ self.onmessage = async ({ data: msg }) => {
   try {
     await ready;
     if (loadFailure) throw loadFailure;
+    if (msg.type === "clearNedoWeights") {
+      nedoWeights = null;
+      nedoWeightsRequest = 0;
+      postMessage({ type: "nedoWeightsCleared", kind: "nedoWeights", request: msg.request });
+      return;
+    }
+    if (msg.type === "nedoWeights") {
+      nedoWeights = null;
+      nedoWeightsRequest = 0;
+      if (typeof ftx.validate_nedo_weights !== "function") {
+        throw new Error("Rebuild web/pkg via ./tools/build_web.sh: missing validate_nedo_weights.");
+      }
+      const bytes = msg.bytes instanceof Uint8Array
+        ? msg.bytes
+        : ArrayBuffer.isView(msg.bytes)
+          ? new Uint8Array(msg.bytes.buffer, msg.bytes.byteOffset, msg.bytes.byteLength)
+          : msg.bytes instanceof ArrayBuffer
+            ? new Uint8Array(msg.bytes)
+            : null;
+      if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_NEDO_WEIGHTS_BYTES) {
+        throw new Error("Local NeDO weights file must be 1 byte to 16 MiB.");
+      }
+      const summary = JSON.parse(ftx.validate_nedo_weights(bytes));
+      nedoWeights = bytes;
+      nedoWeightsRequest = msg.request;
+      postMessage({ type: "nedoWeights", kind: "nedoWeights", request: msg.request, summary });
+      return;
+    }
     let raw;
     if (msg.type === "swatch") {
       raw = ftx.knit_swatch_json(JSON.stringify(msg.payload));
@@ -61,7 +92,22 @@ self.onmessage = async ({ data: msg }) => {
     } else if (msg.type === "measured") {
       raw = ftx.knit_body_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
     } else if (msg.type === "drape") {
-      raw = ftx.knit_drape_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
+      const useNedo = msg.payload?.settings?.newton_strategy?.kind === "nedo";
+      if (useNedo) {
+        if (!nedoWeights || msg.nedo_weights_request !== nedoWeightsRequest) {
+          throw new Error("Load a validated local .ftxnedo or .nedo NeDO weights file before draping with NeDO.");
+        }
+        if (typeof ftx.knit_drape_with_nedo !== "function") {
+          throw new Error("Rebuild web/pkg via ./tools/build_web.sh: missing knit_drape_with_nedo.");
+        }
+        raw = ftx.knit_drape_with_nedo(
+          JSON.stringify(msg.payload),
+          msg.model_bytes || new Uint8Array(),
+          nedoWeights,
+        );
+      } else {
+        raw = ftx.knit_drape_json(JSON.stringify(msg.payload), msg.model_bytes || new Uint8Array());
+      }
     } else if (msg.type === "surface") {
       if (typeof ftx.knit_surface_json !== "function") {
         throw new Error("The loaded engine has no 3D stitch-surface mesher. Rebuild web/pkg via ./tools/build_web.sh");

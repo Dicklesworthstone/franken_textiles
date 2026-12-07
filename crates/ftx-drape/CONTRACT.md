@@ -86,22 +86,26 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
   - *Opt-in FrankenTorch backend (`--features frankentorch`, `nedo::ft_facade` single chokepoint)*:
     routes the 5 heavy tile GEMMs (`k, n >= 32`, 98.9% of FLOPs) through
     `frankentorch-kernel-cpu` (`ft_kernel_cpu::matmul_tensor_contiguous_f32_into`, pinned `=0.1.1`)
-    with pre-transposed `[K, N]` weights, load-balanced L2-resident tiles (`choose_ft_tile_v`),
-    fused residual-add+LayerNorm epilogues, runtime-dispatched AVX2+FMA (`KernelFmaAvx2`), and
-    automatic MXCSR `0x1F80` restoration — keeping `ftx-drape` `#![forbid(unsafe_code)]` and zero
-    extra deps on default / `wasm32` builds. Hardware FMA stays thread-count-invariant and within
-    `<= 1e-5` of pinned PyTorch `2026-12-05.pt` (`~1e-6` ULP difference from non-FMA SSE2/WASM).
+    with pre-transposed `[K, N]` weights, bounded worker-local L2-resident tile reuse
+    (`with_worker_tile`, `<= 1 MiB/thread`, zero steady-state allocations), load-balanced tiling
+    (`choose_ft_tile_v`, keeping `MAX_WIDTH = 512` below nested-Rayon threshold), fused
+    residual-add+LayerNorm epilogues, runtime-dispatched AVX2+FMA (`KernelFmaAvx2`), and automatic
+    MXCSR `0x1F80` restoration — keeping `ftx-drape` `#![forbid(unsafe_code)]` and zero extra deps
+    on default / `wasm32` builds. Hardware FMA stays thread-count-invariant and within `<= 1e-5` of
+    pinned PyTorch `2026-12-05.pt` (`~1e-6` ULP difference from non-FMA SSE2/WASM).
 - **Thickness-aware DAT & gradient-only path (`nedo::dat`, `Contact::gradient`, `Solver::gradient_ctx`)**:
   per-vertex separating-plane truncation with half-space margin `m = 0.5 * thickness + separation_eps`
   (exact upstream DAT at `thickness == 0`, strict positive IPC barrier gap `distance' > thickness`
-  for `thickness > 0`), paired with `Contact::step_bound` ACCD + dihedral branch guard and
-  gradient-only evaluation verified bit-identical to `assemble_ctx` (refusing penetrating contact
-  `NonFinite` fail-closed).
+  for `thickness > 0`), re-enforcing partial fixed-axis Dirichlet constraints before exact
+  `Contact::step_bound` ACCD + dihedral branch guard, and gradient-only evaluation verified
+  bit-identical to `assemble_ctx` (refusing penetrating contact `NonFinite` fail-closed).
 - **Solver & polish (`NewtonStrategy::Nedo`, `NedoPolish`, `NedoTruncation`)**: default
   `ProjectedNewton` / `ImplicitEuler` paths and non-NeDO `sim_report.json` bytes stay bit-identical.
-  `NedoPolish::{ProjectedNewton, TrustRegion}` certify FrankenTextiles's exact `Solver::tol` gate;
-  opt-in `NedoPolish::FixedIterations` sets `SolveReport::nedo_fixed_budget = true`, publishes exact
-  final residual and explicit `no_claim`, and refuses `static_solve` fail-closed (`run.rs` upgrades
+  `Solver::run_transactional_trial` transfers live `NedoScratch` buffers without copying or
+  reallocating per step while preserving exact rollback on failure. `NedoPolish::{ProjectedNewton,
+  TrustRegion}` certify FrankenTextiles's exact `Solver::tol` gate; opt-in
+  `NedoPolish::FixedIterations` sets `SolveReport::nedo_fixed_budget = true`, publishes exact final
+  residual and explicit `no_claim`, and refuses `static_solve` fail-closed (`run.rs` upgrades
   optional `static_equilibrium` comparisons to `ProjectedNewton`).
 - **Four-Claims evidence**:
   - *Parity:* `crates/ftx-conformance/tests/nedo_conformance.rs` passes `<= 1e-5` NN and `<= 1e-12`

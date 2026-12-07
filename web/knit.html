@@ -756,7 +756,16 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
         <option value="projected_newton">Projected Newton (default)</option>
         <option value="adaptive_ilu">Adaptive ILU-PCG</option>
         <option value="trust_region_steihaug">Trust-Region Steihaug CG</option>
+        <option value="nedo">NeDO + Projected Newton polish</option>
+        <option value="nedo_fixed">NeDO fixed-budget rollout</option>
       </select>
+    </label>
+    <label>NeDO Iterations (1–128)
+      <input id="drapeNedoIterations" type="number" min="1" max="128" step="1" value="8" disabled>
+    </label>
+    <label>NeDO Weights (.ftxnedo / .nedo, local only)
+      <input id="drapeNedoWeightsFile" type="file" accept=".ftxnedo,.nedo,.bin,.gz" disabled>
+      <small id="drapeNedoWeightsStatus">No NeDO weights loaded</small>
     </label>
     <label>Time Integrator
       <select id="drapeIntegrator">
