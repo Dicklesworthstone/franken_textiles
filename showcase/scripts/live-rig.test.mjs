@@ -98,3 +98,35 @@ test("a hand dragged into the chest stops at the trunk instead of passing throug
     `lowest ${(lowest * 1000).toFixed(1)} mm while pulled at the chest`);
   assert.ok(lowest >= Math.min(start, 0.01) - 0.002, `the forearm or hand entered the trunk (clearance ${lowest} m)`);
 });
+
+// The sundress's whole woman's form is the first live form whose legs are on show and can be dragged: the hip and
+// knee degrees of freedom must bend the way a body does (the wearer faces −y, z up, .L on +x).
+test("the legs bend the way a body does on every baked whole form", () => {
+  const forms = ["sundress", "dolman"].filter(g => existsSync(new URL(`../public/live/${g}/form.json`, import.meta.url)));
+  assert.ok(forms.length > 0, "no whole form baked");
+  for (const g of forms) {
+    const dir = new URL(`../public/live/${g}/`, import.meta.url);
+    const rig = parseRig(JSON.parse(readFileSync(new URL("form.json", dir), "utf8")),
+      new Uint8Array(gunzipSync(readFileSync(new URL("form.bin.gz", dir)))));
+    const poser = new Poser(rig);
+    const at = (v, bone) => forwardKinematics(rig, poser.deltas(v)).poses[rig.byName[bone]].t;
+    const zero = poser.dofs.map(() => 0);
+    const only = (name, deg) => {
+      const v = zero.slice();
+      v[poser.dofs.findIndex(d => `${d.group}.${d.kind}` === name)] = deg * Math.PI / 180;
+      return v;
+    };
+    for (const [s, out] of [["L", 1], ["R", -1]]) {
+      const knee = at(zero, `lowerleg01.${s}`), ankle = at(zero, `foot.${s}`);
+      const lift = at(only(`hip${s}.forward`, 60), `lowerleg01.${s}`).map((c, a) => c - knee[a]);
+      const fold = at(only(`knee${s}.backward`, 90), `foot.${s}`).map((c, a) => c - ankle[a]);
+      const open = at(only(`hip${s}.outward`, 30), `lowerleg01.${s}`).map((c, a) => c - knee[a]);
+      const mm = p => p.map(c => (1000 * c).toFixed(0)).join(", ");
+      console.log(`${g} ${s}: hip forward moves the knee (${mm(lift)}) mm, knee backward the ankle (${mm(fold)}) mm, ` +
+        `hip outward the knee (${mm(open)}) mm`);
+      assert.ok(lift[1] < -0.1 && lift[2] > 0.05, `${g} ${s}: hip forward lifts the knee forward`);
+      assert.ok(fold[1] > 0.1 && fold[2] > 0.05, `${g} ${s}: knee backward folds the ankle behind`);
+      assert.ok(out * open[0] > 0.1, `${g} ${s}: hip outward opens the leg to its own side`);
+    }
+  }
+});
