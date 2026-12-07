@@ -88,6 +88,7 @@ export default function HussarLab() {
         <p>Recorded <code>fold.pc2</code> SHA-256 · <code style={{ overflowWrap: "anywhere" }}>{drape.sourcePc2Sha256}</code></p>
       </details>
       <p><a href="/exhibits/hussar/dolman-summary.json" download>Download the solver summary and flags ↓</a></p>
+      <p><a href="/live/?garment=dolman">Pose the dolman live on your graphics card →</a></p>
     </details>
     <HussarWardrobe/>
     <HussarReferences />

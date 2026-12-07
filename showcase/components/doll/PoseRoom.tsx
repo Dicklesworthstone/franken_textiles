@@ -72,7 +72,8 @@ export default function PoseRoom() {
             pulling, and the solver walks the real one there in short checked steps, the jacket swinging, creasing
             and settling with it. Every step you see is the solver&rsquo;s own. Change the cloth and the jacket is sewn
             on in it instead: silk, cotton shirting, satin, linen, denim, heavy twill or leather, each a measured
-            specimen from a published study.</p>
+            specimen from a published study. With WebGPU, the <a href="/live/">live figure</a> moves the same bolero
+            in real time on your graphics card.</p>
         </header>
 
         <div className="pose-bench">
