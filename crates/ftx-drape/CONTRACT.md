@@ -86,20 +86,27 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
   - *Opt-in FrankenTorch backend (`--features frankentorch`, `nedo::ft_facade` single chokepoint)*:
     routes both the 5 heavy NeDO tile GEMMs (`k, n >= 32`, 98.9% of FLOPs) via
     `frankentorch-kernel-cpu` (`ft_kernel_cpu::matmul_tensor_contiguous_f32_into`, pinned `=0.1.1`)
-    AND supernodal sparse LDLT right-looking blocked elimination (`FT_BLOCK_NB = 24`, stack-buffered
-    1×1 micro-panel pivots) plus lower-trapezoidal trailing/Schur-complement updates
-    (`FT_SCHUR_BLOCK_COLS = 16`, 4-pivot register-tiled transpose packer `pack_one_pivots_4x4`,
-    top-of-tree `allow_parallel` heavy-light symmetric triangular pairing at
-    `>= PANEL_PARALLEL_WORK` with zero nested Rayon inside leaf subtrees) via
-    `ft_kernel_cpu::matmul_rhs_transposed_contiguous_f64_into` (`dgemm_bt`), alongside bit-exact
-    lower-triangle-only `extend-add` and contiguous `Update` column harvest (all builds). Features
+    AND supernodal sparse LDLT right-looking blocked elimination (`FT_BLOCK_NB = 16`, aligned `4 × 4`
+    with `pack_one_pivots_4x4`, stack-buffered 1×1 micro-panel pivots) plus lower-trapezoidal
+    trailing/Schur-complement updates (`FT_SCHUR_BLOCK_COLS = 16`, `FT_SCHUR_MIN_K = 8`,
+    `FT_SCHUR_MIN_WORK = 4096`, 4-pivot register-tiled transpose packer, top-of-tree
+    `allow_parallel` heavy-light symmetric triangular pairing at `>= PANEL_PARALLEL_WORK` with zero
+    nested Rayon inside leaf subtrees) via
+    `ft_kernel_cpu::matmul_rhs_transposed_contiguous_f64_into` (`dgemm_bt`). All builds (default,
+    `wasm32`, `parallel`, `frankentorch`) also share worker-local reusable `FrontScratch`
+    (`pos`, lower-triangle-zeroed dense `f` up to 8 MiB/thread, child `map`, panic-safe `PosReset`,
+    eliminating per-front `mmap`/`munmap` churn — verified with an upper-triangle `f64::NAN`-poison
+    unit test), packed lower-triangle `Update` buffers (`remaining * (remaining + 1) / 2`, halving
+    Schur stack memory and `extend-add` traffic), lower-triangle-only original-`a` scatter,
+    4-column unrolled `rank1_update_block`, 3-pivot fused `apply_deferred_column`, and contiguous
+    `L` harvest — all 0-ULP bit-identical on default builds. Also features
     AVX2 8×8 blocked pre-transposed `[K, N]` weights (`ft_kernel_cpu::transpose_2d_f32`), early
     physical-core Rayon pool auto-configuration (`ft_kernel_cpu::pool::configure_global_pool()`,
     avoiding SMT hyperthread contention on both NeDO and `ProjectedNewton` while honoring
     `RAYON_NUM_THREADS` / `FT_RAYON_WIDTH`), bounded worker-local buffer reuse (`with_worker_tile`,
-    `with_schur_pack_f64_scratch`, `with_schur_f64_scratch`, `<= 2 MiB/thread`, separate full +
-    uneven tail output buffers and cached `TensorMeta` so `reused_output == true` on 100% of
-    steady-state calls with zero heap allocs or zero-fills), load-balanced tiling
+    `with_schur_pack_f64_scratch`, capacity-reserved `with_schur_f64_scratch`, `<= 2 MiB/thread`,
+    separate full + uneven tail output buffers and cached `TensorMeta` so `reused_output == true`
+    on 100% of steady-state calls with zero heap allocs or zero-fills), load-balanced tiling
     (`choose_ft_tile_v`, up to `432` rows at `W=96` keeping 121–1728v meshes at 1 tile/thread and
     `MAX_WIDTH = 512` strictly below `PAR_MIN_FLOPS`), 8-lane SIMD-friendly LayerNorm reductions +
     read-only final-block residual LayerNorm (mirroring `add_layer_norm_forward_f32`, eliminating
@@ -143,24 +150,28 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
       - `N=441`: Baseline Rust `5.550 ms` → Pure-Safe portable `1.179 ms` (`x86-64-v3`: `0.664 ms`) → **FrankenTorch portable `0.534 ms`** (`10.4×` vs baseline, `1.52×` faster than PyTorch `0.810 ms`).
       - `N=961`: Baseline Rust `11.942 ms` → Pure-Safe portable `2.071 ms` (`x86-64-v3`: `1.387 ms`) → **FrankenTorch portable `1.165 ms`** (`10.3×` vs baseline, `1.24×` faster than PyTorch `1.450 ms`).
       - `N=2500`: Baseline Rust `29.119 ms` → Pure-Safe portable `5.924 ms` (`x86-64-v3`: `2.547 ms`) → **FrankenTorch portable `2.808 ms`** (`10.4×` vs baseline, `2.15×` faster than PyTorch `6.046 ms`).
-    - End-to-end cloth solve (`--features frankentorch`, quiet CPU post-Chromium, 4T / auto-pool,
-      `h=1/24 s`, `E=200 N/m`):
-      - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT + 4-pivot tiled packing + heavy-light triangular
-        pairing + lower-triangle `extend-add`/contiguous `Update` harvest accelerates `ProjectedNewton`
-        across every size vs pre-blocked baseline:
-        `hang_10x10` `4.390 ms/step` (4T, `-28.7%` vs `6.159 ms`), `contact_10x10` `3.594 ms/step`
-        (auto-pool, `-16.1%` vs `4.285 ms`), `hang_20x20` `20.745 ms/step` (auto-pool, `-22.0%` vs
-        `26.597 ms`; 1T `28.881` vs `37.553 ms`, `-23.1%`), `contact_20x20` `14.502 ms/step` (4T,
-        `-11.7%` vs `16.424 ms`; 1T `19.344` vs `23.764 ms`, `-18.6%`), `hang_30x30` `54.112 ms/step`
-        at 4T / `54.860 ms/step` on auto-pool (`-25.2%` / `1.34×` vs `72.342 ms`; 1T `82.158` vs
-        `111.252 ms`, `-26.1%` / `1.35×`), and `hang_30x30 Nedo(PN, k=4, DAT)` `59.407 ms/step` at 4T
-        (`-24.2%` / `1.32×` vs `78.322 ms`; 1T `101.871` vs `133.988 ms`, `-24.0%`, exact `1.13e-11`
-        residual, `39` vs `41` Newton iters).
-      - `Nedo(Fixed, k=4, DAT)` runs in `1.179 ms/step` at 121v (`3.7×` vs `ProjectedNewton`),
-        `3.344 ms/step` at 441v (auto-pool, `6.2×` vs `20.745 ms`), `14.015 ms/step` on `contact_20x20`
-        (4T, `0` intersections, `2.87e-4 N` residual), and `6.308 ms/step` at 961v (auto-pool, `8.7×`
-        vs `54.860 ms`, `0` intersections, `1.99e-3 N` residual). Pure `forward_step` auto-pool medians
-        reach `0.173 / 0.527 / 1.083 / 2.681 ms` at `N=121/441/961/2500` (`2.36× / 1.54× / 1.34× / 2.26×`
+    - End-to-end cloth solve (`--features frankentorch`, quiet CPU `load 1.03..1.91`, 1T / 4T /
+      auto-pool, `h=1/24 s`, `E=200 N/m`):
+      - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT + reusable `FrontScratch` + packed lower-triangle
+        `Update` + 4-col unrolled `rank1_update_block` + 3-pivot fused `apply_deferred_column` +
+        heavy-light triangular pairing accelerates `ProjectedNewton` across every size vs the
+        pre-blocked Pass-4 baseline:
+        `hang_10x10` `4.156 ms/step` (auto-pool; 4T `4.429`, `-28.1%` vs `6.159 ms`; 1T `4.503 ms`),
+        `contact_10x10` `3.458 ms/step` (auto-pool, `-19.3%` vs `4.285 ms`),
+        `hang_20x20` `20.852 ms/step` (auto-pool, `-21.6%` vs `26.597 ms`; 1T `25.763` vs `37.553 ms`,
+        `-31.4%` / `1.46×`),
+        `contact_20x20` `13.921 ms/step` (auto-pool, `-15.2%` vs `16.424 ms` 4T; 1T `18.482` vs
+        `23.764 ms`, `-22.2%` / `1.29×`),
+        `hang_30x30` `52.368 ms/step` on auto-pool (min `50.148 ms`) / `53.969 ms/step` at 4T
+        (`-25.4%` / `1.34×` vs `72.342 ms`; 1T `72.237` vs `111.252 ms`, `-35.1%` / `1.54×`), and
+        `hang_30x30 Nedo(PN, k=4, DAT)` `56.386 ms/step` at 4T (`-28.0%` / `1.39×` vs `78.322 ms`;
+        1T `96.335` vs `133.988 ms`, `-28.1%` / `1.39×`, exact `1.13e-11` residual, `39` vs `41`
+        Newton iters).
+      - `Nedo(Fixed, k=4, DAT)` runs in `1.093 ms/step` at 121v (auto-pool, `3.8×` vs `ProjectedNewton`),
+        `3.843 ms/step` at 441v (auto-pool, `5.4×` vs `20.852 ms`), `12.478 ms/step` on `contact_20x20`
+        (auto-pool, `0` intersections, `2.87e-4 N` residual), and `6.636 ms/step` at 961v (auto-pool,
+        `7.9×` vs `52.368 ms`, `0` intersections, `1.99e-3 N` residual). Pure `forward_step` auto-pool
+        medians reach `0.173 / 0.527 / 1.083 / 2.681 ms` at `N=121/441/961/2500` (`2.36× / 1.54× / 1.34× / 2.26×`
         faster than PyTorch 2.13 CPU 4T).
 
 **Browser live figure (outside this crate, `ftx-ruyy`).** `showcase/public/live/engine/` is a separate WebGPU

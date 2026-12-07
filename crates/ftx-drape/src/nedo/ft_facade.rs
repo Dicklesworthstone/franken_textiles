@@ -96,16 +96,18 @@ pub(crate) fn with_schur_pack_f64_scratch<R>(
     f_opt.take().expect("closure not yet invoked")(&mut l_fresh, &mut w_fresh)
 }
 
-/// Runs `f` with a worker-local reusable `Vec<f64>` scratch buffer sized for `needed` elements
-/// (avoiding per-block heap allocations during sparse LDLT Schur-complement updates).
+/// Runs `f` with a worker-local reusable `Vec<f64>` scratch buffer with capacity for at least
+/// `needed` elements (avoiding per-block heap allocations and redundant zero-fills before
+/// [`dgemm_bt_into`], which sets the exact output length per chunk).
 #[inline]
 pub(crate) fn with_schur_f64_scratch<R>(needed: usize, f: impl FnOnce(&mut Vec<f64>) -> R) -> R {
     let mut f_opt = Some(f);
     if needed <= MAX_SCHUR_CACHED_F64 {
         let res = FT_SCHUR_F64_CACHE.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
-                if guard.len() != needed {
-                    guard.resize(needed, 0.0);
+                if guard.capacity() < needed {
+                    let additional = needed - guard.len();
+                    guard.reserve(additional);
                 }
                 f_opt.take().map(|func| func(&mut guard))
             } else {
@@ -116,7 +118,7 @@ pub(crate) fn with_schur_f64_scratch<R>(needed: usize, f: impl FnOnce(&mut Vec<f
             return val;
         }
     }
-    let mut fresh = vec![0.0_f64; needed];
+    let mut fresh = Vec::with_capacity(needed);
     f_opt.take().expect("closure not yet invoked")(&mut fresh)
 }
 

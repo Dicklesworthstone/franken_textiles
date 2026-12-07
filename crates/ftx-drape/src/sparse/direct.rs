@@ -55,6 +55,8 @@
 //! `parallel` feature only changes which thread computes a front, never its
 //! operations or their order.
 
+use std::cell::RefCell;
+
 use super::Csr;
 
 /// Fill-reducing ordering strategy for [`SymbolicLdlt::analyze`].
@@ -730,24 +732,26 @@ impl SymbolicLdlt {
         let (failed, done) = self.factor_subtrees(a, opts, zero_tol, &mut updates, &mut out);
         #[cfg(not(feature = "parallel"))]
         let (failed, done): (Option<(usize, LdltError)>, Vec<bool>) = (None, Vec::new());
-        // Scratch var→local-position map, stamped and reset per supernode so
-        // the factorization stays O(front work), not O(n · supernodes).
-        let mut pos = vec![usize::MAX; self.n];
-        for sid in (0..ns).filter(|&sid| !done.get(sid).copied().unwrap_or(false)) {
-            // A task failed below this supernode: a serial pass would have stopped there.
-            if failed.as_ref().is_some_and(|(first, _)| *first < sid) {
-                break;
+        // Worker-local reusable scratch (`pos`, dense front `f`, child `map`) eliminates per-front
+        // heap/mmap churn across Newton iterations while preserving exact serial semantics.
+        with_front_scratch(self.n, |scratch| {
+            for sid in (0..ns).filter(|&sid| !done.get(sid).copied().unwrap_or(false)) {
+                // A task failed below this supernode: a serial pass would have stopped there.
+                if failed.as_ref().is_some_and(|(first, _)| *first < sid) {
+                    break;
+                }
+                let children = self.snodes[sid]
+                    .children
+                    .iter()
+                    .map(|&ch| updates[ch].take().expect("child update consumed twice"))
+                    .collect();
+                let (num, update, work) =
+                    self.factor_front(sid, a, opts, zero_tol, scratch, children, true)?;
+                updates[sid] = update;
+                out[sid] = Some((num, work));
             }
-            let children = self.snodes[sid]
-                .children
-                .iter()
-                .map(|&ch| updates[ch].take().expect("child update consumed twice"))
-                .collect();
-            let (num, update, work) =
-                self.factor_front(sid, a, opts, zero_tol, &mut pos, children, true)?;
-            updates[sid] = update;
-            out[sid] = Some((num, work));
-        }
+            Ok(())
+        })?;
         if let Some((_, error)) = failed {
             return Err(error);
         }
@@ -778,25 +782,27 @@ impl SymbolicLdlt {
         }
         let results = crate::par::map_tasks(tasks.len(), |t| {
             let (start, end) = tasks[t];
-            let mut pos = vec![usize::MAX; self.n];
             let mut local: Vec<Option<Update>> = vec![None; end + 1 - start];
             let mut fronts = Vec::with_capacity(end + 1 - start);
-            for sid in start..=end {
-                let children = self.snodes[sid]
-                    .children
-                    .iter()
-                    .map(|&ch| {
-                        local[ch - start]
-                            .take()
-                            .expect("child update consumed twice")
-                    })
-                    .collect();
-                let (num, update, work) = self
-                    .factor_front(sid, a, opts, zero_tol, &mut pos, children, false)
-                    .map_err(|e| (sid, e))?;
-                local[sid - start] = update;
-                fronts.push((num, work));
-            }
+            with_front_scratch(self.n, |scratch| {
+                for sid in start..=end {
+                    let children = self.snodes[sid]
+                        .children
+                        .iter()
+                        .map(|&ch| {
+                            local[ch - start]
+                                .take()
+                                .expect("child update consumed twice")
+                        })
+                        .collect();
+                    let (num, update, work) = self
+                        .factor_front(sid, a, opts, zero_tol, scratch, children, false)
+                        .map_err(|e| (sid, e))?;
+                    local[sid - start] = update;
+                    fronts.push((num, work));
+                }
+                Ok(())
+            })?;
             // What is left is what the roots pass up to supernodes outside the task.
             let passed: Vec<(usize, Update)> = local
                 .into_iter()
@@ -911,7 +917,7 @@ impl SymbolicLdlt {
         a: &Csr,
         opts: &LdltOptions,
         zero_tol: f64,
-        pos: &mut [usize],
+        scratch: &mut FrontScratch,
         children: Vec<Update>,
         #[allow(unused_variables)] allow_parallel: bool,
     ) -> Result<(SnodeNum, Option<Update>, FrontWork), LdltError> {
@@ -932,89 +938,111 @@ impl SymbolicLdlt {
                 delayed.extend(up.vars.iter().copied().filter(|&v| v < sym.col_start));
             }
             delayed.sort_unstable();
-            let mut fs: Vec<usize> = delayed;
-            fs.extend(sym.col_start..sym.col_start + w);
-            let wf = fs.len();
+            let wf = delayed.len() + w;
             let m = wf + sym.panel.len();
             work.m = m;
             // Local layout: fully-summed columns first, then panel rows.
-            let mut front_local: Vec<usize> = fs;
+            let mut front_local: Vec<usize> = Vec::with_capacity(m);
+            front_local.extend_from_slice(&delayed);
+            front_local.extend(sym.col_start..sym.col_start + w);
             front_local.extend(sym.panel.iter().copied());
+
+            let FrontScratch { pos, f: f_buf, map } = scratch;
+            let f_len = m * m;
+            let mut overflow_f: Vec<f64> = Vec::new();
+            let f: &mut [f64] = if f_len <= MAX_FRONT_CACHED_F64 {
+                if f_buf.len() < f_len {
+                    f_buf.resize(f_len, 0.0);
+                }
+                let slice = &mut f_buf[..f_len];
+                // Zero only the lower triangle (plus diagonal). Every operation in `factor_front`
+                // reads strictly from the lower triangle until `mirror_block` overwrites
+                // `k..wf × k..wf`'s upper triangle before full pivoting; strict upper-triangle
+                // entries outside that block are never read.
+                for c in 0..m {
+                    slice[c * m + c..(c + 1) * m].fill(0.0);
+                }
+                slice
+            } else {
+                overflow_f.resize(f_len, 0.0);
+                &mut overflow_f[..f_len]
+            };
+
             for (idx, &v) in front_local.iter().enumerate() {
                 pos[v] = idx;
             }
-            let mut f = vec![0.0f64; m * m];
-
-            // Scatter original entries of the OWN block columns (values read
-            // from the row of the eliminated column; the input contract is a
-            // numerically symmetric matrix). Delayed columns are NOT
-            // rescattered: their original entries already entered the
-            // descendant front and travel here inside its update matrix.
-            for j in sym.col_start..sym.col_start + w {
-                let c = pos[j];
-                let orig = self.perm[j];
-                let (cols, vals) = a.row(orig);
-                for (&oc, &v) in cols.iter().zip(vals) {
-                    let pi = self.iperm[oc];
-                    if pi >= j {
-                        let li = pos[pi];
-                        assert!(
-                            li != usize::MAX,
-                            "symbolic invariant: neighbor outside front"
-                        );
-                        f[li + c * m] += v;
-                        if li != c {
-                            f[c + li * m] += v;
+            {
+                let pos_guard = PosReset {
+                    pos: &mut pos[..],
+                    vars: &front_local,
+                };
+                // Scatter original entries of the OWN block columns into the lower triangle
+                // (values read from the row of the eliminated column; the input contract is a
+                // numerically symmetric matrix). Delayed columns are NOT rescattered: their
+                // original entries already entered the descendant front and travel here inside its
+                // update matrix.
+                for j in sym.col_start..sym.col_start + w {
+                    let c = pos_guard.pos[j];
+                    let orig = self.perm[j];
+                    let (cols, vals) = a.row(orig);
+                    for (&oc, &v) in cols.iter().zip(vals) {
+                        let pi = self.iperm[oc];
+                        if pi >= j {
+                            let li = pos_guard.pos[pi];
+                            assert!(
+                                li != usize::MAX,
+                                "symbolic invariant: neighbor outside front"
+                            );
+                            debug_assert!(li >= c, "front_local ordering: pi >= j implies li >= c");
+                            f[li + c * m] += v;
                         }
                     }
                 }
-            }
-            // Extend-add the children's Schur updates into the lower triangle
-            // (delayed rows/columns included — their labels are in this front by
-            // construction; upper triangle is never read before `mirror_block`).
-            for up in children {
-                let map: Vec<usize> = up
-                    .vars
-                    .iter()
-                    .map(|&v| {
-                        let li = pos[v];
+                // Extend-add the children's packed lower-triangle Schur updates into the lower
+                // triangle of `f` (delayed rows/columns included — their labels are in this front
+                // by construction; upper triangle is never read before `mirror_block`).
+                for up in children {
+                    map.clear();
+                    map.extend(up.vars.iter().map(|&v| {
+                        let li = pos_guard.pos[v];
                         assert!(
                             li != usize::MAX,
                             "assembly invariant: child var outside parent front"
                         );
                         li
-                    })
-                    .collect();
-                let q = up.vars.len();
-                if map.windows(2).all(|w| w[0] < w[1]) {
-                    for cj in 0..q {
-                        let dst_col = &mut f[map[cj] * m..];
-                        let src_col = &up.data[cj * q..(cj + 1) * q];
-                        for (&dst_r, &val) in map[cj..q].iter().zip(&src_col[cj..q]) {
-                            dst_col[dst_r] += val;
-                        }
-                    }
-                } else {
-                    for cj in 0..q {
-                        let dst_c = map[cj];
-                        let dst_col = &mut f[dst_c * m..];
-                        let src_col = &up.data[cj * q..(cj + 1) * q];
-                        for (&dst_r, &val) in map.iter().zip(src_col) {
-                            if dst_r >= dst_c {
+                    }));
+                    let q = map.len();
+                    let mut src_off = 0usize;
+                    if map.windows(2).all(|w| w[0] < w[1]) {
+                        for cj in 0..q {
+                            let col_len = q - cj;
+                            let src_col = &up.data[src_off..src_off + col_len];
+                            src_off += col_len;
+                            let dst_col = &mut f[map[cj] * m..];
+                            for (&dst_r, &val) in map[cj..q].iter().zip(src_col) {
                                 dst_col[dst_r] += val;
                             }
                         }
+                    } else {
+                        for cj in 0..q {
+                            let col_len = q - cj;
+                            let src_col = &up.data[src_off..src_off + col_len];
+                            src_off += col_len;
+                            let mc = map[cj];
+                            for (&mr, &val) in map[cj..q].iter().zip(src_col) {
+                                let (r, c) = if mr >= mc { (mr, mc) } else { (mc, mr) };
+                                f[r + c * m] += val;
+                            }
+                        }
                     }
+                    debug_assert_eq!(src_off, up.data.len());
                 }
-            }
-            for &v in &front_local {
-                pos[v] = usize::MAX;
             }
 
             // Factor the fully-summed block with restricted pivoting.
             let mut local2var = front_local;
-            let mut dblocks: Vec<DBlock> = Vec::new();
-            let mut deferred: Vec<Deferred> = Vec::new();
+            let mut dblocks: Vec<DBlock> = Vec::with_capacity(wf);
+            let mut deferred: Vec<Deferred> = Vec::with_capacity(wf);
             let mut k = 0usize;
             #[cfg(feature = "frankentorch")]
             let mut block_pivots = [(0usize, 0.0_f64); FT_BLOCK_NB];
@@ -1029,13 +1057,13 @@ impl SymbolicLdlt {
                 // column, reads only that; the full search and its swaps also read the upper one, so it
                 // is copied over first: the values the eager mirror held, bit for bit.
                 let (choice, used_diagonal_fast_path) =
-                    match diagonal_pivot(&f, m, k, opts, zero_tol) {
+                    match diagonal_pivot(f, m, k, opts, zero_tol) {
                         Some(choice) => (choice, true),
                         None => {
                             #[cfg(feature = "frankentorch")]
                             if block_len > 0 && block_end < wf {
                                 flush_ft_fully_summed_block(
-                                    &mut f,
+                                    f,
                                     m,
                                     wf,
                                     block_end,
@@ -1045,14 +1073,14 @@ impl SymbolicLdlt {
                                 block_len = 0;
                                 block_end = next_ft_block_end(k, wf);
                             }
-                            mirror_block(&mut f, m, k, wf);
-                            (choose_pivot(&f, m, wf, k, opts, zero_tol), false)
+                            mirror_block(f, m, k, wf);
+                            (choose_pivot(f, m, wf, k, opts, zero_tol), false)
                         }
                     };
                 match choice {
                     PivotChoice::One(q) => {
                         if q != k {
-                            swap_sym(&mut f, m, k, q);
+                            swap_sym(f, m, k, q);
                             local2var.swap(k, q);
                         }
                         let d = f[k + k * m];
@@ -1075,14 +1103,7 @@ impl SymbolicLdlt {
                         } else {
                             wf
                         };
-                        for jc in k + 1..inner_end {
-                            let (left, right) = f.split_at_mut(jc * m);
-                            let src = &left[k * m + jc..(k + 1) * m];
-                            let cj = d * src[0];
-                            for (x, &s) in right[jc..m].iter_mut().zip(src) {
-                                *x -= s * cj;
-                            }
-                        }
+                        rank1_update_block(f, m, k, d, inner_end);
                         deferred.push(Deferred::One { col: k, d });
                         work.flops += ((m - k) as u64) * ((m - k) as u64);
                         #[cfg(feature = "frankentorch")]
@@ -1097,7 +1118,7 @@ impl SymbolicLdlt {
                             block_len += 1;
                             if k == block_end {
                                 flush_ft_fully_summed_block(
-                                    &mut f,
+                                    f,
                                     m,
                                     wf,
                                     block_end,
@@ -1111,13 +1132,13 @@ impl SymbolicLdlt {
                     }
                     PivotChoice::Two(pq, qq) => {
                         if pq != k {
-                            swap_sym(&mut f, m, k, pq);
+                            swap_sym(f, m, k, pq);
                             local2var.swap(k, pq);
                         }
                         // After the first swap, the partner may have moved.
                         let qq = if qq == k { pq } else { qq };
                         if qq != k + 1 {
-                            swap_sym(&mut f, m, k + 1, qq);
+                            swap_sym(f, m, k + 1, qq);
                             local2var.swap(k + 1, qq);
                         }
                         let e11 = f[k + k * m];
@@ -1212,7 +1233,10 @@ impl SymbolicLdlt {
             let left = &*left;
             let panel = m - wf;
             #[cfg(feature = "frankentorch")]
-            let ran_ft_schur = if panel >= FT_SCHUR_MIN_COLS && k_elim >= FT_SCHUR_MIN_K {
+            let ran_ft_schur = if panel >= FT_SCHUR_MIN_COLS
+                && k_elim >= FT_SCHUR_MIN_K
+                && panel.saturating_mul(panel).saturating_mul(k_elim) >= FT_SCHUR_MIN_WORK
+            {
                 schur_trailing_update_frankentorch(
                     left,
                     right,
@@ -1230,29 +1254,6 @@ impl SymbolicLdlt {
             #[cfg(not(feature = "frankentorch"))]
             let ran_ft_schur = false;
             if !ran_ft_schur {
-                let update_column = |jc: usize, dst: &mut [f64]| {
-                    for p in &deferred {
-                        match p {
-                            Deferred::One { col, d } => {
-                                let k = *col;
-                                let src = &left[k * m + jc..(k + 1) * m];
-                                let cj = d * src[0];
-                                for (x, &s) in dst.iter_mut().zip(src) {
-                                    *x -= s * cj;
-                                }
-                            }
-                            Deferred::Two { col, a, b } => {
-                                let k = *col;
-                                let (aj, bj) = (a[jc - wf], b[jc - wf]);
-                                let sa = &left[k * m + jc..(k + 1) * m];
-                                let sb = &left[(k + 1) * m + jc..(k + 2) * m];
-                                for ((x, &u), &w) in dst.iter_mut().zip(sa).zip(sb) {
-                                    *x -= u * aj + w * bj;
-                                }
-                            }
-                        }
-                    }
-                };
                 // About 2^16 multiply-adds per task; a small front stays one task (serial).
                 let columns =
                     if panel.saturating_mul(panel).saturating_mul(k_elim) >= PANEL_PARALLEL_WORK {
@@ -1263,7 +1264,7 @@ impl SymbolicLdlt {
                 crate::par::for_each_chunk_mut(right, m * columns, |c, run| {
                     for (idx, column) in run.chunks_mut(m).enumerate() {
                         let jc = wf + c * columns + idx;
-                        update_column(jc, &mut column[jc..m]);
+                        apply_deferred_column(&deferred, left, m, wf, jc, &mut column[jc..m]);
                     }
                 });
             }
@@ -1271,41 +1272,36 @@ impl SymbolicLdlt {
             // Harvest L: unit-diagonal dense trapezoid, col-major m×k_elim.
             let mut l = vec![0.0f64; m * k_elim];
             for c in 0..k_elim {
-                l[c + c * m] = 1.0;
-                for i in c + 1..m {
-                    let val = f[i + c * m];
-                    if !val.is_finite() {
-                        return Err(LdltError::PivotBreakdown {
-                            orig_col: self.perm[local2var[c]],
-                            permuted_col: local2var[c],
-                            best_abs: f64::INFINITY,
-                            required: zero_tol,
-                            two_by_two_enabled: opts.allow_2x2,
-                        });
-                    }
-                    l[i + c * m] = val;
+                let src = &f[c * m + c + 1..(c + 1) * m];
+                if !src.iter().all(|v| v.is_finite()) {
+                    return Err(LdltError::PivotBreakdown {
+                        orig_col: self.perm[local2var[c]],
+                        permuted_col: local2var[c],
+                        best_abs: f64::INFINITY,
+                        required: zero_tol,
+                        two_by_two_enabled: opts.allow_2x2,
+                    });
                 }
+                l[c + c * m] = 1.0;
+                l[c * m + c + 1..(c + 1) * m].copy_from_slice(src);
                 work.nnz_l += m - c;
             }
             // Remaining rows: delayed columns (if any) then panel.
             let remaining = m - k_elim;
             // Schur complement (plus any delayed rows/columns) → parent
-            // update. A root supernode provably has an empty panel, and its
-            // delay path returned above, so remaining == 0 there.
+            // update (packed lower triangle, col-major, `remaining * (remaining + 1) / 2` entries).
+            // A root supernode provably has an empty panel, and its delay path returned above,
+            // so remaining == 0 there.
             debug_assert!(
                 sym.parent != NONE || remaining == 0,
                 "root left residual rows"
             );
             let update = if sym.parent != NONE && remaining > 0 {
-                let mut data = vec![0.0f64; remaining * remaining];
+                let mut data = Vec::with_capacity(remaining * (remaining + 1) / 2);
                 for cj in 0..remaining {
-                    // Read each lower-triangle column of `f` contiguously once and mirror into
-                    // `data`'s upper triangle (bit-identical to reading `f[max, min]`).
-                    let src_col = &f[(k_elim + cj) * m + k_elim + cj..(k_elim + cj) * m + m];
-                    data[cj * remaining + cj..(cj + 1) * remaining].copy_from_slice(src_col);
-                    for off in 1..src_col.len() {
-                        data[cj + (cj + off) * remaining] = src_col[off];
-                    }
+                    data.extend_from_slice(
+                        &f[(k_elim + cj) * m + k_elim + cj..(k_elim + cj) * m + m],
+                    );
                 }
                 work.update_len = data.len();
                 Some(Update {
@@ -1329,6 +1325,184 @@ impl SymbolicLdlt {
     }
 }
 
+/// Maximum cached dense frontal-matrix size per worker thread (`1_048_576` `f64`s = 8 MiB,
+/// covering every front up to `m = 1024` without heap allocation or `mmap`/`munmap` churn).
+const MAX_FRONT_CACHED_F64: usize = 1 << 20;
+
+/// Reusable per-worker dense-front workspace for [`SymbolicLdlt::factor`].
+struct FrontScratch {
+    /// Var → local-front-index map, maintained at `usize::MAX` between fronts.
+    pos: Vec<usize>,
+    /// Reusable dense frontal-matrix backing buffer (up to `MAX_FRONT_CACHED_F64` entries).
+    f: Vec<f64>,
+    /// Reusable child-var → parent-local-index map during `extend-add`.
+    map: Vec<usize>,
+}
+
+impl FrontScratch {
+    fn new() -> Self {
+        Self {
+            pos: Vec::new(),
+            f: Vec::new(),
+            map: Vec::new(),
+        }
+    }
+
+    fn ensure_pos(&mut self, n: usize) {
+        if self.pos.len() < n {
+            self.pos.resize(n, usize::MAX);
+        }
+    }
+}
+
+/// Panic-safe RAII guard that resets stamped `pos` slots back to `usize::MAX` on exit.
+struct PosReset<'a> {
+    pos: &'a mut [usize],
+    vars: &'a [usize],
+}
+
+impl Drop for PosReset<'_> {
+    fn drop(&mut self) {
+        for &v in self.vars {
+            self.pos[v] = usize::MAX;
+        }
+    }
+}
+
+thread_local! {
+    static FRONT_SCRATCH_CACHE: RefCell<FrontScratch> = RefCell::new(FrontScratch::new());
+}
+
+fn with_front_scratch<R>(n: usize, op: impl FnOnce(&mut FrontScratch) -> R) -> R {
+    FRONT_SCRATCH_CACHE.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            guard.ensure_pos(n);
+            op(&mut guard)
+        } else {
+            let mut fallback = FrontScratch::new();
+            fallback.ensure_pos(n);
+            op(&mut fallback)
+        }
+    })
+}
+
+/// Rank-1 lower-triangle update `F[jc..m, jc] -= L[jc..m, k] * (d * L[jc, k])` for
+/// `jc in k + 1..inner_end`, 4-column unrolled so `L[jc..m, k]` is loaded once per 4 columns
+/// with bit-identical IEEE-754 arithmetic (`0 ULP` vs the 1-column loop).
+#[inline]
+fn rank1_update_block(f: &mut [f64], m: usize, k: usize, d: f64, inner_end: usize) {
+    let mut jc = k + 1;
+    while jc + 4 <= inner_end {
+        let (left, right) = f.split_at_mut(jc * m);
+        let src = &left[k * m + jc..(k + 1) * m];
+        let s0 = src[0];
+        let s1 = src[1];
+        let s2 = src[2];
+        let s3 = src[3];
+        let c0 = d * s0;
+        let c1 = d * s1;
+        let c2 = d * s2;
+        let c3 = d * s3;
+        let (col0, rest) = right.split_at_mut(m);
+        let (col1, rest) = rest.split_at_mut(m);
+        let (col2, rest) = rest.split_at_mut(m);
+        let col3 = &mut rest[..m];
+        // Upper 3×3 lower-triangle corner of the 4-column block.
+        col0[jc] -= s0 * c0;
+        col0[jc + 1] -= s1 * c0;
+        col0[jc + 2] -= s2 * c0;
+        col1[jc + 1] -= s1 * c1;
+        col1[jc + 2] -= s2 * c1;
+        col2[jc + 2] -= s2 * c2;
+        // Shared contiguous tail rows `jc + 3..m` across all 4 columns.
+        let tail_start = jc + 3;
+        let tail_len = m - tail_start;
+        let st = &src[3..3 + tail_len];
+        let t0 = &mut col0[tail_start..m];
+        let t1 = &mut col1[tail_start..m];
+        let t2 = &mut col2[tail_start..m];
+        let t3 = &mut col3[tail_start..m];
+        for i in 0..tail_len {
+            let s = st[i];
+            t0[i] -= s * c0;
+            t1[i] -= s * c1;
+            t2[i] -= s * c2;
+            t3[i] -= s * c3;
+        }
+        jc += 4;
+    }
+    while jc < inner_end {
+        let (left, right) = f.split_at_mut(jc * m);
+        let src = &left[k * m + jc..(k + 1) * m];
+        let cj = d * src[0];
+        for (x, &s) in right[jc..m].iter_mut().zip(src) {
+            *x -= s * cj;
+        }
+        jc += 1;
+    }
+}
+
+/// Applies a front's deferred pivot updates to panel column `jc` (`dst = &mut col[jc..m]`),
+/// fusing consecutive triples of 1×1 pivots into a single register-resident pass over `dst`
+/// (matching 3-DOF cloth supernodes) with exact left-to-right IEEE-754 arithmetic (`0 ULP`).
+#[inline]
+fn apply_deferred_column(
+    deferred: &[Deferred],
+    left: &[f64],
+    m: usize,
+    wf: usize,
+    jc: usize,
+    dst: &mut [f64],
+) {
+    let len = dst.len();
+    let mut i = 0;
+    while i < deferred.len() {
+        if i + 3 <= deferred.len()
+            && let (
+                Deferred::One { col: k0, d: d0 },
+                Deferred::One { col: k1, d: d1 },
+                Deferred::One { col: k2, d: d2 },
+            ) = (&deferred[i], &deferred[i + 1], &deferred[i + 2])
+        {
+            let s0 = &left[*k0 * m + jc..*k0 * m + jc + len];
+            let s1 = &left[*k1 * m + jc..*k1 * m + jc + len];
+            let s2 = &left[*k2 * m + jc..*k2 * m + jc + len];
+            let c0 = *d0 * s0[0];
+            let c1 = *d1 * s1[0];
+            let c2 = *d2 * s2[0];
+            for r in 0..len {
+                let mut x = dst[r];
+                x -= s0[r] * c0;
+                x -= s1[r] * c1;
+                x -= s2[r] * c2;
+                dst[r] = x;
+            }
+            i += 3;
+            continue;
+        }
+        match &deferred[i] {
+            Deferred::One { col, d } => {
+                let k = *col;
+                let src = &left[k * m + jc..k * m + jc + len];
+                let cj = *d * src[0];
+                for (x, &s) in dst.iter_mut().zip(src) {
+                    *x -= s * cj;
+                }
+            }
+            Deferred::Two { col, a, b } => {
+                let k = *col;
+                let (aj, bj) = (a[jc - wf], b[jc - wf]);
+                let sa = &left[k * m + jc..k * m + jc + len];
+                let sb = &left[(k + 1) * m + jc..(k + 1) * m + jc + len];
+                for ((x, &u), &w) in dst.iter_mut().zip(sa).zip(sb) {
+                    *x -= u * aj + w * bj;
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 /// Below this many panel multiply-adds (`panel² · pivots`) a front's panel update is one task.
 const PANEL_PARALLEL_WORK: usize = 1 << 18;
 /// Multiply-adds per task of a large front's panel update.
@@ -1340,15 +1514,22 @@ const PANEL_TASK_WORK: usize = 1 << 16;
 #[cfg(feature = "frankentorch")]
 const FT_SCHUR_PARALLEL_WORK: usize = PANEL_PARALLEL_WORK;
 /// Micro-panel width for right-looking blocked elimination of wide fully-summed supernode fronts
-/// (`wf >= FT_BLOCK_NB + FT_SCHUR_MIN_COLS`) under `frankentorch`.
+/// (`wf >= FT_BLOCK_NB + FT_SCHUR_MIN_COLS`) under `frankentorch`. `16 = 4 × 4` aligns exactly
+/// with [`pack_one_pivots_4x4`], eliminating scalar remainder packing and starting blocking at
+/// `wf >= 32`.
 #[cfg(feature = "frankentorch")]
-const FT_BLOCK_NB: usize = 24;
+const FT_BLOCK_NB: usize = 16;
 /// Minimum trailing column count routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur/trailing updates.
 #[cfg(feature = "frankentorch")]
 const FT_SCHUR_MIN_COLS: usize = 16;
-/// Minimum eliminated pivot columns routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur/trailing updates.
+/// Minimum eliminated pivot columns routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur/trailing updates
+/// (aligned so 3-vertex / 9-DOF cloth supernodes with medium/large panels unlock AVX2+FMA `dgemm_bt`).
 #[cfg(feature = "frankentorch")]
-const FT_SCHUR_MIN_K: usize = 12;
+const FT_SCHUR_MIN_K: usize = 8;
+/// Minimum multiply-adds (`n_cols · n_rows · b_k`) routed to FrankenTorch `dgemm_bt`, avoiding
+/// transpose-pack overhead on tiny blocks (`16 × 16 × 8 = 2048`) while capturing `24 × 24 × 9 = 5184`+.
+#[cfg(feature = "frankentorch")]
+const FT_SCHUR_MIN_WORK: usize = 4096;
 /// Fixed column-block width (`4 * MR = 2 * NR`) for lower-triangular `dgemm_bt` updates.
 /// Keeping this constant independent of thread count makes `1T == 3T == 4T` bit-for-bit identical
 /// while minimizing upper-triangle waste and enabling balanced triangular parallel scheduling.
@@ -1553,7 +1734,10 @@ fn flush_ft_fully_summed_block(
     let b_k = pivots.len();
     let (left, rest) = f.split_at_mut(block_end * m);
     let trailing = &mut rest[..n_cols * m];
-    if n_cols >= FT_SCHUR_MIN_COLS && b_k >= FT_SCHUR_MIN_K {
+    if n_cols >= FT_SCHUR_MIN_COLS
+        && b_k >= FT_SCHUR_MIN_K
+        && n_cols.saturating_mul(n_rows).saturating_mul(b_k) >= FT_SCHUR_MIN_WORK
+    {
         crate::nedo::ft_facade::with_schur_pack_f64_scratch(
             n_rows * b_k,
             n_cols * b_k,
@@ -1576,8 +1760,29 @@ fn flush_ft_fully_summed_block(
         for (idx, column) in trailing.chunks_mut(m).enumerate() {
             let jc = block_end + idx;
             let dst = &mut column[jc..m];
-            for &(k, d) in pivots {
-                let src = &left[k * m + jc..(k + 1) * m];
+            let len = dst.len();
+            let mut p = 0;
+            while p + 3 <= pivots.len() {
+                let (k0, d0) = pivots[p];
+                let (k1, d1) = pivots[p + 1];
+                let (k2, d2) = pivots[p + 2];
+                let s0 = &left[k0 * m + jc..k0 * m + jc + len];
+                let s1 = &left[k1 * m + jc..k1 * m + jc + len];
+                let s2 = &left[k2 * m + jc..k2 * m + jc + len];
+                let c0 = d0 * s0[0];
+                let c1 = d1 * s1[0];
+                let c2 = d2 * s2[0];
+                for r in 0..len {
+                    let mut x = dst[r];
+                    x -= s0[r] * c0;
+                    x -= s1[r] * c1;
+                    x -= s2[r] * c2;
+                    dst[r] = x;
+                }
+                p += 3;
+            }
+            for &(k, d) in &pivots[p..] {
+                let src = &left[k * m + jc..k * m + jc + len];
                 let cj = d * src[0];
                 for (x, &s) in dst.iter_mut().zip(src) {
                     *x -= s * cj;
@@ -3231,5 +3436,93 @@ mod tests {
             max_rect_err < 1e-12,
             "flush_ft_fully_summed_block max_rect_err {max_rect_err} >= 1e-12"
         );
+    }
+
+    #[test]
+    fn front_scratch_ignores_nan_poisoned_upper_triangle_and_packed_updates_match() {
+        // Build an indefinite KKT saddle-point matrix that triggers 1×1 pivots, 2×2 pivots, AND
+        // delayed pivots (including unsorted child extend-add maps).
+        let n_primal = 18usize;
+        let n_dual = 6usize;
+        let n = n_primal + n_dual;
+        let mut coo = Coo::new(n, n);
+        // Zero-diagonal blocks in the primal/dual coupling force 2×2 and delayed pivots.
+        for i in 0..n_primal {
+            let diag = if i % 5 == 0 {
+                0.0
+            } else {
+                4.0 + 0.1 * (i as f64)
+            };
+            if diag != 0.0 {
+                coo.push(i, i, diag);
+            }
+            if i + 1 < n_primal {
+                coo.push(i, i + 1, -1.25);
+                coo.push(i + 1, i, -1.25);
+            }
+            if i + 3 < n_primal {
+                coo.push(i, i + 3, 0.45);
+                coo.push(i + 3, i, 0.45);
+            }
+        }
+        for c in 0..n_dual {
+            let row = n_primal + c;
+            for k in 0..3 {
+                let col = (c * 3 + k) % n_primal;
+                let w = 1.0 + 0.25 * (k as f64);
+                coo.push(row, col, w);
+                coo.push(col, row, w);
+            }
+            // Extra cross-coupling so multiple supernodes delay into a common ancestor.
+            let col2 = (c * 3 + 5) % n_primal;
+            coo.push(row, col2, -0.7);
+            coo.push(col2, row, -0.7);
+        }
+        let a = coo.assemble();
+        let sym = SymbolicLdlt::analyze(&a, DirectOrdering::Amd).unwrap();
+        let opts = LdltOptions::default();
+        let rhs: Vec<f64> = (0..n).map(|i| ((i as f64) * 0.37).sin()).collect();
+
+        // Clean zeroed scratch factorization.
+        FRONT_SCRATCH_CACHE.with(|cell| {
+            let mut g = cell.borrow_mut();
+            g.f.clear();
+            g.f.resize(n * n, 0.0);
+        });
+        let fac_clean = sym.factor(&a, &opts).expect("clean saddle-point factor");
+        assert!(
+            fac_clean.stats().pivots_2x2 > 0 || fac_clean.stats().pivots_delayed > 0,
+            "test matrix must exercise 2×2 or delayed pivots"
+        );
+        let x_clean = fac_clean.solve(&rhs);
+
+        // Pre-poison the thread-local dense front buffer with NaN so ANY unguarded read of a
+        // strict upper-triangle slot (including during scatter, packed extend-add, mirror_block,
+        // swap_sym, rank1_update_block, apply_deferred_column, L harvest, or Update harvest)
+        // immediately poisons the factorization or solution.
+        FRONT_SCRATCH_CACHE.with(|cell| {
+            let mut g = cell.borrow_mut();
+            g.f.clear();
+            g.f.resize(n * n, f64::NAN);
+        });
+        let fac_poison = sym
+            .factor(&a, &opts)
+            .expect("NaN-poisoned upper triangle must never leak into factorization");
+        let x_poison = fac_poison.solve(&rhs);
+
+        assert_eq!(fac_poison.inertia(), fac_clean.inertia());
+        assert_eq!(
+            x_poison.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            x_clean.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "NaN-poisoned scratch must yield bitwise-identical solution to clean scratch"
+        );
+        let mut ax = vec![0.0_f64; n];
+        a.spmv(&x_poison, &mut ax);
+        let rel_res = ax
+            .iter()
+            .zip(&rhs)
+            .map(|(u, v)| (u - v).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(rel_res < 1e-12, "residual {rel_res} >= 1e-12");
     }
 }
