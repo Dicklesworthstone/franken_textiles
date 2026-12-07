@@ -72,7 +72,7 @@ export default function LiveRoom() {
         <header className="live-heading">
           <p className="live-kicker">Live on your graphics card</p>
           <h1>Pose it. <em>The cloth follows.</em></h1>
-          <p className="live-lead">Grab a hand, an elbow, the head or the chest and move it. Every frame, a neural optimizer
+          <p className="live-lead">Grab a hand, an elbow, the neck or the chest and move it. Every frame, a neural optimizer
             running on your own GPU solves the garment again on the production solver&rsquo;s cloth model: the same
             stretch, shear and bending, the same lumped masses, the cloth pushed along by the form it hangs on.
             Nothing leaves your computer.</p>
@@ -97,7 +97,7 @@ export default function LiveRoom() {
             <h2>Garment</h2>
             <div className="live-chips" role="group" aria-label="Garment">
               {GARMENTS.map(x => <button key={x.id} type="button" aria-pressed={garment === x.id}
-                onClick={() => { if (x.id !== garment) { setGarment(x.id); setPose("rest"); setCloths([]); } }}>{x.name}</button>)}
+                onClick={() => { if (x.id !== garment) { setGarment(x.id); setPose("rest"); setCloths([]); setCloth("default"); } }}>{x.name}</button>)}
             </div>
             <p className="live-note">Each is the site&rsquo;s own sewn garment on {g.form}, exactly as the production solver left it.</p>
 

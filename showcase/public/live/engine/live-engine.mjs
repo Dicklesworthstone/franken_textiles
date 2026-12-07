@@ -57,9 +57,14 @@ export class LiveEngine {
    */
   static async create(adapter, o) {
     const device = await adapter.requestDevice({ label: "ftx-live" });
-    const engine = new LiveEngine(device, o, await parseFtxnedo(o.weights));
-    await engine.ready;
-    return engine;
+    try {
+      const engine = new LiveEngine(device, o, await parseFtxnedo(o.weights));
+      await engine.ready;
+      return engine;
+    } catch (error) {
+      device.destroy();  // a figure that could not start holds no GPU memory
+      throw error;
+    }
   }
 
   constructor(device, o, weights) {

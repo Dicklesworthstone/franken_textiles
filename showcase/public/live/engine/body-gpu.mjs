@@ -4,7 +4,10 @@
 //
 // Skinning follows ftx-body (kinematics.rs linear_blend_skinning): v = Σ w_k · M_k · v_rest with the bone
 // transforms M_k = pose_k ∘ rest_k⁻¹ computed on the CPU by rig.mjs. Normals are the rest vertex normals turned by
-// the blended rotation (smoothN, for the inside/outside sign near edges and vertices).
+// the blended rotation (smoothN, for the inside/outside sign near edges and vertices). The bake's derived-vertex pass
+// (rig.mjs applyDerived: trunk-cut points and cap centres rebuilt from other rows) is not applied here: those few
+// vertices are plainly skinned, at most 2 mm from the CPU surface on the baked forms (the bolero form's trunk cut in
+// "bend and turn"), far below any live garment.
 // Within one frame the body moves along the straight line from its frame-start to its frame-end positions; substep
 // s of S sees it at (s+1)/S of the way, as the production session moves a body between two poses.
 //
@@ -282,7 +285,9 @@ export class BodyCollider {
     const dims = [0, 1, 2].map(a => Math.max(1, Math.ceil((hi[a] - lo[a]) / cell)));
     this.dims = dims;
     this.nCells = dims[0] * dims[1] * dims[2];
-    this.capacity = nt * 27;
+    // Grid entries: a triangle's grown box covers about 27 cells at rest (58 % of 27 per triangle on the child form, 74 %
+    // on the adult one) and more while it moves; entries past the capacity would be dropped (contact lost), so 48.
+    this.capacity = nt * 48;
     this.gridU = buf(48, U);
     const g = new ArrayBuffer(48);
     new Float32Array(g, 0, 4).set([lo[0], lo[1], lo[2], cell]);
@@ -350,11 +355,13 @@ export class BodyCollider {
   /** Set the frame's end pose (bone matrices, 3x4 row-major per bone) and the substep count of this frame. */
   setPose(matrices, substeps) {
     const device = this.device;
+    if (!this.sim) throw new Error("attach the body to a cloth simulation before posing it");
+    if (!(substeps >= 1 && substeps <= this.subRing.length)) throw new Error(`1 to ${this.subRing.length} substeps per frame, not ${substeps}`);
     device.queue.writeBuffer(this.mats, 0, matrices);
     for (let s = 0; s < substeps; s++) {
       const u = new ArrayBuffer(32);
       new Float32Array(u, 0, 2).set([s / substeps, (s + 1) / substeps]);
-      new Uint32Array(u, 8, 3).set([this.sim ? this.sim.n : 0, this.sim ? this.sim.E : 0, this.sim ? this.sim.edgeListBase : 0]);
+      new Uint32Array(u, 8, 3).set([this.sim.n, this.sim.E, this.sim.edgeListBase]);
       device.queue.writeBuffer(this.subRing[s], 0, u);
     }
   }

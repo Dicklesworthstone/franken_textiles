@@ -45,7 +45,18 @@ export class Poser {
     const base = forwardKinematics(rig, rig.baseDeltas);
     this.basePoses = base.poses;
     const head = j => base.poses[j].t;
-    const childOf = j => rig.parents.findIndex((p, k) => p === j && k > j);
+    const sideOf = name => (/\.L$/.test(name) ? "L" : /\.R$/.test(name) ? "R" : "");
+    // Where a group's last bone leads: the mean head of its children on the same side (spine01 -> neck01, not the
+    // first-listed clavicle.L; a wrist -> the middle of its metacarpals and thumb), or its own head at a chain's end.
+    const tipOf = j => {
+      const kids = rig.parents.flatMap((p, k) => (p === j ? [k] : []));
+      const same = kids.filter(k => sideOf(rig.bones[k].name) === sideOf(rig.bones[j].name));
+      const use = same.length ? same : kids;
+      if (!use.length) return head(j);
+      const s = [0, 0, 0];
+      for (const k of use) for (let a = 0; a < 3; a++) s[a] += head(k)[a] / use.length;
+      return s;
+    };
     // The wearer faces −y with z up; .L is on +x.
     const forward = [0, -1, 0], up = [0, 0, 1];
     this.dofs = [];
@@ -54,10 +65,8 @@ export class Poser {
       const bones = spec.bones.map(n => rig.byName[n]).filter(j => j !== undefined);
       if (bones.length !== spec.bones.length) continue; // a form without legs has no hip or knee
       const j0 = bones[0];
-      // tip of the group: head of the first bone below the group's last bone (or the last bone's own head)
-      const last = bones[bones.length - 1];
-      let tipBone = childOf(last);
-      const tip = tipBone >= 0 ? head(tipBone) : head(last);
+      // tip of the group: where its last bone leads (tipOf)
+      const tip = tipOf(bones[bones.length - 1]);
       const lever = normalize(sub(tip, head(j0)));
       const side = group.endsWith("L") ? 1 : group.endsWith("R") ? -1 : 0;
       const entries = [];

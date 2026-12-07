@@ -548,12 +548,12 @@ export class NedoNet {
    */
   constructor(device, o) {
     this.device = device;
-    device.pushErrorScope("validation");
     const W = (this.W = o.W);
     const D = (this.D = o.D);
     const n = (this.n = o.n);
     const TV = (this.TV = o.tileVertices ?? 16);
     if (W % 4 !== 0) throw new Error("NeDO width must be a multiple of 4");
+    device.pushErrorScope("validation");
     this.eps = o.eps ?? 1e-5;
     this.initialScale = o.initialScale ?? 1e-4;
     this.nTiles = Math.ceil(n / TV);

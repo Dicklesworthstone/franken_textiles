@@ -10,11 +10,12 @@ import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import { fabrics } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
 
-// The live figure: the posing room's child form wearing the bolero, posed by dragging any limb, the trunk or the head,
-// with the garment solved every frame on this machine's GPU by the Neural Deformable Optimizer (NeDO). The engine
-// (public/live/engine/*.mjs) is plain ES modules loaded at run time: WebGPU compute for the cloth (the production
-// solver's membrane and bending discretisation, exported by the wasm engine), the form's skeleton and IK in
-// JavaScript, three.js (WebGL) for the picture, with the same studio, cloth and form as every other 3D view.
+// The live figure: the posing room's child form wearing the bolero (or the adult form in the dolman), posed by dragging
+// any limb, the trunk or the neck (the form is shown headless, capped at the neck), with the garment solved every frame
+// on this machine's GPU by the Neural Deformable Optimizer (NeDO). The engine (public/live/engine/*.mjs) is plain ES
+// modules loaded at run time: WebGPU compute for the cloth (the production solver's membrane and bending
+// discretisation, exported by the wasm engine), the form's skeleton and IK in JavaScript, three.js (WebGL) for the
+// picture, with the same studio, cloth and form as every other 3D view.
 
 type Vec = [number, number, number];
 interface Affine { m: Float64Array; t: Vec }
@@ -124,7 +125,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     const canvas = renderer.domElement;
     canvas.style.cssText = "width:100%;height:100%;display:block;touch-action:none";
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", "A child's tailor's form wearing a bolero. Drag a hand, an arm, the head or the chest to pose the form; the jacket follows, solved on this computer's graphics card. Drag the background to turn the view.");
+    canvas.setAttribute("aria-label", `${garmentId === "dolman" ? "An adult tailor's form wearing a hussar's dolman" : "A child's tailor's form wearing a bolero"}. Drag a hand, an arm, the neck or the chest to pose the form; the jacket follows, solved on this computer's graphics card. Drag the background to turn the view.`);
     surface.appendChild(canvas);
     prepareRenderer(renderer);
     renderer.setClearColor(0, 0);
@@ -164,8 +165,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       homeTarget.copy(fitBox.getCenter(new THREE.Vector3()));
       homeTarget.y -= size.y * 0.15;
       look.retarget(homeTarget);
-      if (!viewMoved) home();
-      look.setHome();
+      // A view the visitor has moved stays put, and keeps measuring its reach from the garment, not from where it is.
+      if (!viewMoved) { home(); look.setHome(); }
     };
     const resize = () => {
       const w = surface.clientWidth, h = surface.clientHeight;
@@ -258,7 +259,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
     let sessionUrl = "";                           // the garment header whose source.session the check resumes
-    let frozen: { live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
+    // The pose frozen for a check; `id` matches the worker's replies to this check (an older one's are ignored).
+    let frozen: { id: number; live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
+    let checks = 0;
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
 
@@ -367,10 +370,6 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const floor = shadowFloor(floorY, 0.22);
       scene.add(floor.mesh);
       disposables.push(floor);
-      homeTarget.set(centre.x, (box.max.y + cutY) / 2 + 0.02, centre.z);
-      look.retarget(homeTarget);
-      home();
-      look.setHome();
       studio.frame(new THREE.Vector3(centre.x, (box.max.y + floorY) / 2, centre.z), Math.max(0.5, (box.max.y - floorY) * 0.7));
 
       // The garment, dressed as in the posing room: the session's mesh, its flat pattern and seams.
@@ -394,8 +393,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }, Float32Array.from(flat, v => v / 1000), material.look, { sewn: toThree(meshXyz), edge: material.edge ?? "braid" });
       garment.tintAmount.value = 0;
       garment.update(toThree(meshXyz));
-      // Frame the garment, with room for raised arms: the bolero on the child form keeps the posing room's view, a
-      // jacket on an adult form is seen from further back.
+      // Frame the garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).
       fitBox = new THREE.Box3().setFromArray(toThree(meshXyz));
       fitHome();
       scene.add(garment.mesh);
@@ -501,7 +499,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     function check() {
       if (!engine || !rigModule || !sessionUrl || engine.latest.frame < 0) return;
       const transforms = history.get(engine.latest.frame) ?? engine.transforms();
-      frozen = { live: engine.latest.positions.slice(), transforms, checked: null };
+      frozen = { id: ++checks, live: engine.latest.positions.slice(), transforms, checked: null };
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
       status.check = { phase: "running", line: "starting the production solver" };
       status.showing = "live";
@@ -510,7 +508,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
         checker.onmessage = (event: MessageEvent) => {
           const reply = event.data;
-          if (!frozen) return;
+          if (!frozen || reply.id !== frozen.id) return;
           if (reply.type === "progress") status.check = { phase: "running", line: reply.line };
           else if (reply.type === "error") status.check = { phase: "error", message: reply.message };
           else if (reply.type === "certified") {
@@ -535,7 +533,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         };
       }
       // repair: the production solver may lift cloth that sits within its 1.5 mm clearance by up to 1 cm (and says so)
-      checker.postMessage({ type: "certify", header: sessionUrl, collision, cloth: frozen.live, settings: { repair: { max_displacement_m: 0.01 } } });
+      checker.postMessage({ type: "certify", id: frozen.id, header: sessionUrl, collision, cloth: frozen.live,
+        settings: { repair: { max_displacement_m: 0.01 } } });
     }
     function resume() {
       if (!frozen) return;
@@ -550,14 +549,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let statsFrom = performance.now(), framesSince = 0, clothFrom = 0, diagBusy = false;
     function tick(now: number) {
       raf = 0;
-      if (!alive || !engine || !onScreen || document.hidden) return;
-      raf = requestAnimationFrame(tick);
+      // A failed figure (device lost, or the cloth went unstable) stops: nothing is solved or drawn after it.
+      if (!alive || !engine || !onScreen || document.hidden || status.phase !== "live") return;
       if (engine.lost) {
         Object.assign(status, { phase: "failed", message: "The graphics card stopped the simulation (device lost). Reload the page to start again." });
         publish();
-        cancelAnimationFrame(raf);
         return;
       }
+      raf = requestAnimationFrame(tick);
       // The form moves in cloth time: one submitted frame is `substeps` steps of `dt`, whatever the wall clock does,
       // so a slow GPU slows the posing down with it instead of letting the form outrun the cloth.
       if (!frozen && engine.canStep()) {
