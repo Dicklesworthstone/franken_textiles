@@ -1,0 +1,447 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atelier3d/studio";
+import { fullControls } from "../atelier3d/viewControls";
+import { dressCloth } from "../atelier3d/garment";
+import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
+import { toThree } from "../doll/form";
+
+// The live figure: the posing room's child form wearing the bolero, posed by dragging any limb, the trunk or the head,
+// with the garment solved every frame on this machine's GPU by the Neural Deformable Optimizer (NeDO). The engine
+// (public/live/engine/*.mjs) is plain ES modules loaded at run time: WebGPU compute for the cloth (the production
+// solver's membrane and bending discretisation, exported by the wasm engine), the form's skeleton and IK in
+// JavaScript, three.js (WebGL) for the picture, with the same studio, cloth and form as every other 3D view.
+
+type Vec = [number, number, number];
+interface Affine { m: Float64Array; t: Vec }
+interface RigSurface { vertices: number; rows: number; k: number; base: Float32Array; tris: Uint32Array; bones: Uint32Array; weights: Float32Array }
+interface Rig { bones: { name: string; parent: number }[]; surfaces: { collision: RigSurface; display: RigSurface } }
+interface Dof { group: string; kind: string; value: number; lo: number; hi: number; index: number }
+interface Poser {
+  dofs: Dof[];
+  grab(bone: number, p: Vec): string[];
+  release(): void;
+  solve(target: Vec, dt: number): number;
+  approach(goal: number[], dt: number): boolean;
+  preset(name: string): number[];
+  chainFor(bone: number): Dof[];
+}
+interface Diagnostics { minDistance: number; maxSpeed: number; nonFinite: number; logScale: number[]; time: number }
+interface Engine {
+  rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;
+  model: { n: number; weld: Uint32Array | null };
+  latest: { positions: Float32Array; frame: number; time: number };
+  lost: false | GPUDeviceLostInfo;
+  transforms(): Affine[];
+  step(): void;
+  diagnostics(): Promise<Diagnostics>;
+  destroy(): void;
+}
+interface EngineModule {
+  webGpuAdapter(): Promise<GPUAdapter | null>;
+  LiveEngine: { create(adapter: GPUAdapter, o: object): Promise<Engine> };
+}
+interface RigModule { skin(surface: RigSurface, transforms: Affine[]): Float32Array }
+
+export type LiveCloth = { id: string; name: string; header: string; data: string };
+export type LiveStatus = {
+  phase: "checking" | "loading" | "live" | "unsupported" | "failed";
+  message?: string;
+  /** Cloth seconds per wall-clock second over the last second (1 = real time). */
+  speed?: number;
+  fps?: number;
+  vertices?: number;
+  /** Smallest distance from the cloth to the form (mm) in the last diagnostic; negative inside. */
+  clearanceMm?: number;
+  adapter?: string;
+  grabbing?: string;
+};
+export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id: string } | { kind: "reset" };
+
+const BASE = "/live/bolero/";
+const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
+const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+const bytes = async (url: string) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`could not load ${url}`);
+  return r;
+};
+
+function neckBasis([a, b, c]: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) {
+  const e1 = b.clone().sub(a).normalize();
+  const t = c.clone().sub(a);
+  const e2 = t.sub(e1.clone().multiplyScalar(e1.dot(t))).normalize();
+  const e3 = new THREE.Vector3().crossVectors(e1, e2);
+  return new THREE.Matrix4().makeBasis(e1, e2, e3);
+}
+
+export default function LiveFigure({ onStatus, command, clothId }: {
+  onStatus: (s: LiveStatus) => void;
+  command: React.MutableRefObject<((c: LiveCommand) => void) | null>;
+  clothId: string;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const report = useRef(onStatus);
+  useEffect(() => { report.current = onStatus; }, [onStatus]);
+
+  useEffect(() => {
+    const surface = host.current;
+    if (!surface) return;
+    let alive = true;
+    const status: LiveStatus = { phase: "checking" };
+    const publish = () => report.current({ ...status });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+    } catch {
+      Object.assign(status, { phase: "failed", message: "This browser could not start WebGL, which the 3D view needs." });
+      publish();
+      return;
+    }
+    const canvas = renderer.domElement;
+    canvas.style.cssText = "width:100%;height:100%;display:block;touch-action:none";
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "A child's tailor's form wearing a bolero. Drag a hand, an arm, the head or the chest to pose the form; the jacket follows, solved on this computer's graphics card. Drag the background to turn the view.");
+    surface.appendChild(canvas);
+    prepareRenderer(renderer);
+    renderer.setClearColor(0, 0);
+    const scene = new THREE.Scene();
+    const studio = lightStudio(renderer, scene, "warm");
+    const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 20);
+    const orbit = new OrbitControls(camera, canvas);
+    orbit.enableDamping = true;
+    orbit.dampingFactor = 0.12;
+    orbit.minDistance = 0.45;
+    orbit.maxDistance = 4;
+    orbit.minPolarAngle = 0.25;
+    orbit.maxPolarAngle = 1.75;
+    const homeTarget = new THREE.Vector3(0, 0.75, 0);
+    const home = () => {
+      orbit.target.copy(homeTarget);
+      camera.position.copy(homeTarget).add(new THREE.Vector3(0.55, 0.1, 1.75));
+      orbit.update();
+    };
+    home();
+    const look = fullControls(orbit, canvas, { home, turnKeys: true });
+    const resize = () => {
+      const w = surface.clientWidth, h = surface.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(surface);
+    resize();
+    const disposables: { dispose(): void }[] = [];
+
+    let engine: Engine | null = null;
+    let rigModule: RigModule | null = null;
+    let goal: number[] | null = null;
+    let raf = 0;
+
+    (async () => {
+      const { webGpuAdapter, LiveEngine } = await load<EngineModule>("/live/engine/live-engine.mjs");
+      rigModule = await load<RigModule>("/live/engine/rig.mjs");
+      const adapter = await webGpuAdapter();
+      if (!alive) return;
+      if (!adapter) {
+        Object.assign(status, { phase: "unsupported", message: "This browser has no WebGPU, which the live figure runs on." });
+        publish();
+        return;
+      }
+      status.adapter = [adapter.info?.vendor, adapter.info?.architecture].filter(Boolean).join(" ") || "WebGPU";
+      Object.assign(status, { phase: "loading" });
+      publish();
+      const manifest = await (await bytes(BASE + "manifest.json")).json();
+      const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId) ?? manifest.cloths[0];
+      const [weights, formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
+        bytes("/live/nedo-2026-12-05.ftxnedo").then(r => r.arrayBuffer()),
+        bytes(BASE + manifest.form.header).then(r => r.json()),
+        bytes(BASE + manifest.form.data).then(gunzip),
+        bytes(BASE + cloth.header).then(r => r.json()),
+        bytes(BASE + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
+      ]);
+      if (!alive) return;
+      engine = await LiveEngine.create(adapter, { weights, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
+      if (!alive) { engine.destroy(); return; }
+      build(formHeader, garmentHeader, garmentBin, cloth.id);
+      Object.assign(status, { phase: "live", vertices: engine.model.n });
+      publish();
+      raf = requestAnimationFrame(tick);
+    })().catch(error => {
+      if (!alive) return;
+      Object.assign(status, { phase: "failed", message: String(error?.message ?? error) });
+      publish();
+    });
+
+    // ---- the form, its cap and stand, and the garment -------------------------------------------------------------
+    let bodyGeometry: THREE.BufferGeometry | null = null, bodyMesh: THREE.Mesh | null = null;
+    let displayRows = new Float32Array(0);
+    let dominant = new Uint32Array(0);
+    let garment: ReturnType<typeof dressCloth> | null = null;
+    let meshOf: Uint32Array | null = null;       // display mesh vertex -> solver vertex
+    let meshPoints = new Float32Array(0);
+    let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
+    const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
+
+    function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
+      garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
+      garmentBin: Uint8Array, clothIdNow: string) {
+      if (!engine) return;
+      const display = engine.rig.surfaces.display;
+      // each display vertex's dominant bone: what a pointer on it grabs
+      dominant = new Uint32Array(display.vertices);
+      for (let v = 0; v < display.vertices; v++) {
+        let best = 0;
+        for (let s = 1; s < display.k; s++) if (display.weights[v * display.k + s] > display.weights[v * display.k + best]) best = s;
+        dominant[v] = display.bones[v * display.k + best];
+      }
+      const isArm = (v: number) => /arm|wrist|metacarpal|finger|thumb|hand|clavicle|shoulder/.test(engine!.rig.bones[dominant[v]].name);
+      bodyGeometry = new THREE.BufferGeometry();
+      displayRows = new Float32Array(3 * display.vertices);
+      bodyGeometry.setAttribute("position", new THREE.BufferAttribute(toThree(display.base), 3));
+      const floorY = formHeader.floor_mm / 1000, neckY = floorY + (formHeader.landmarks.torso.snp + 30) / 1000;
+      const at = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
+      const head = (v: number) => !isArm(v) && at.getY(v) > neckY + 0.006;
+      const kept: number[] = [];
+      for (let t = 0; t < display.tris.length; t += 3) {
+        const [a, b, c] = [display.tris[t], display.tris[t + 1], display.tris[t + 2]];
+        if (!(head(a) || head(b) || head(c))) kept.push(a, b, c);
+      }
+      bodyGeometry.setIndex(kept);
+      bodyGeometry.computeVertexNormals();
+      const plaster = formMaterial(undefined, { inset: 0.0025 });
+      bodyMesh = new THREE.Mesh(bodyGeometry, plaster);
+      bodyMesh.castShadow = bodyMesh.receiveShadow = true;
+      scene.add(bodyMesh);
+      disposables.push(bodyGeometry, plaster);
+      // The neck cap, riding on the neck ring as the trunk and neck move.
+      const box = new THREE.Box3().setFromBufferAttribute(at);
+      box.max.y = Math.min(box.max.y, neckY);
+      const neck = new THREE.Box3();
+      const ring: number[] = [];
+      for (let v = 0; v < at.count; v++) if (Math.abs(at.getY(v) - neckY) < 0.006 && !isArm(v)) { neck.expandByPoint(new THREE.Vector3().fromBufferAttribute(at, v)); ring.push(v); }
+      const walnut = new THREE.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5 });
+      disposables.push(walnut);
+      if (!neck.isEmpty()) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(1, 1.04, 0.017, 64), walnut);
+        const size = neck.getSize(new THREE.Vector3()), mid = neck.getCenter(new THREE.Vector3());
+        cap.scale.set(size.x / 2 * 1.05, 1, size.z / 2 * 1.05);
+        cap.position.set(mid.x, neckY + 0.0045, mid.z);
+        cap.castShadow = cap.receiveShadow = true;
+        scene.add(cap);
+        disposables.push(cap.geometry);
+        const p = (v: number) => new THREE.Vector3().fromBufferAttribute(at, v);
+        const pick = (score: (q: THREE.Vector3) => number) => ring.reduce((best, v) => (score(p(v)) > score(p(best)) ? v : best), ring[0]);
+        const idx: [number, number, number] = [pick(q => -q.x), pick(q => q.x), pick(q => q.z)];
+        const centroid = ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / ring.length);
+        capRig = { cap, ring, idx, restBasis: neckBasis(idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]), restCentroid: centroid, restPosition: cap.position.clone() };
+      }
+      const cutMm = formHeader.trunk_cut_above_floor_mm;
+      const cutY = cutMm == null ? box.min.y : floorY + cutMm / 1000;
+      const centre = box.getCenter(new THREE.Vector3());
+      const brass = new THREE.MeshStandardMaterial({ color: "#a08255", metalness: 0.5, roughness: 0.42 });
+      const lacquer = new THREE.MeshStandardMaterial({ color: "#423b34", roughness: 0.52 });
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, cutY - floorY, 48), brass);
+      pole.position.set(centre.x, (cutY + floorY) / 2, centre.z);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.014, 80), lacquer);
+      foot.position.set(centre.x, floorY + 0.007, centre.z);
+      for (const mesh of [pole, foot]) { mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); disposables.push(mesh.geometry); }
+      disposables.push(brass, lacquer);
+      const floor = shadowFloor(floorY, 0.22);
+      scene.add(floor.mesh);
+      disposables.push(floor);
+      homeTarget.set(centre.x, (box.max.y + cutY) / 2 + 0.02, centre.z);
+      look.retarget(homeTarget);
+      home();
+      look.setHome();
+      studio.frame(new THREE.Vector3(centre.x, (box.max.y + floorY) / 2, centre.z), Math.max(0.5, (box.max.y - floorY) * 0.7));
+
+      // The garment, dressed as in the posing room: the session's mesh, its flat pattern and seams.
+      const arr = (name: string, T: Float32ArrayConstructor | Uint32ArrayConstructor) => {
+        const a = garmentHeader.arrays[name];
+        return new T(garmentBin.buffer, garmentBin.byteOffset + a.offset, a.count);
+      };
+      const meshXyz = arr("mesh_xyz", Float32Array) as Float32Array;
+      const meshTris = arr("mesh_triangles", Uint32Array) as Uint32Array;
+      const flat = arr("mesh_pattern_mm", Float32Array) as Float32Array;
+      const m = garmentHeader.display.mesh_vertices;
+      meshOf = engine.model.weld && engine.model.weld.length === m ? engine.model.weld : null;
+      if (!meshOf && m !== engine.model.n) throw new Error(`garment mesh (${m}) and solver (${engine.model.n}) vertices do not correspond`);
+      meshPoints = new Float32Array(3 * m);
+      const material = MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
+      garment = dressCloth({
+        vertices: m, triangles: meshTris,
+        seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
+        panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
+      }, Float32Array.from(flat, v => v / 1000), material.look, { sewn: toThree(meshXyz), edge: material.edge ?? "braid" });
+      garment.tintAmount.value = 0;
+      garment.update(toThree(meshXyz));
+      scene.add(garment.mesh);
+    }
+
+    // ---- posing -------------------------------------------------------------------------------------------------
+    const pointer = new THREE.Vector2(), ray = new THREE.Raycaster(), plane = new THREE.Plane();
+    let drag: { target: Vec } | null = null;
+    const toFtx = (p: THREE.Vector3): Vec => [p.x, -p.z, p.y];
+    const aim = (event: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(pointer, camera);
+    };
+    const grabbable = (event: PointerEvent) => {
+      if (!engine || !bodyMesh || !bodyGeometry) return null;
+      aim(event);
+      const hit = ray.intersectObject(bodyMesh, false)[0];
+      if (!hit || hit.faceIndex == null || !hit.face) return null;
+      const { a, b, c } = hit.face;
+      const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
+      const near = [a, b, c].reduce((best, v) => (hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, v))
+        < hit.point.distanceToSquared(new THREE.Vector3().fromBufferAttribute(pos, best)) ? v : best), a);
+      const bone = dominant[near];
+      const name = engine.rig.bones[bone].name;
+      if (/^(root|pelvis)/.test(name) || engine.poser.chainFor(bone).length === 0) return null;
+      return { bone, name, point: hit.point.clone() };
+    };
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0 || !engine) return;
+      const g = grabbable(event);
+      if (!g) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      canvas.setPointerCapture(event.pointerId);
+      orbit.enabled = false;
+      goal = null;
+      plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), g.point);
+      engine.poser.grab(g.bone, toFtx(g.point));
+      drag = { target: toFtx(g.point) };
+      status.grabbing = g.name.replace(/\.L$/, " (left)").replace(/\.R$/, " (right)").replace(/\d+/g, "");
+      publish();
+    };
+    const move = (event: PointerEvent) => {
+      if (!drag) {
+        canvas.style.cursor = grabbable(event) ? "grab" : "";
+        return;
+      }
+      aim(event);
+      const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
+      if (p) drag.target = toFtx(p);
+      canvas.style.cursor = "grabbing";
+    };
+    const up = (event: PointerEvent) => {
+      if (!drag) return;
+      drag = null;
+      engine?.poser.release();
+      orbit.enabled = true;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      status.grabbing = undefined;
+      publish();
+    };
+    canvas.addEventListener("pointerdown", down, { capture: true });
+    canvas.addEventListener("pointermove", move);
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", up);
+
+    command.current = (c: LiveCommand) => {
+      if (!engine) return;
+      if (c.kind === "preset") goal = engine.poser.preset(c.name);
+      if (c.kind === "reset") goal = engine.poser.preset("rest");
+    };
+
+    // ---- the frame loop -----------------------------------------------------------------------------------------
+    let last = performance.now(), statsFrom = last, framesSince = 0, clothFrom = 0, diagBusy = false;
+    function tick(now: number) {
+      if (!alive || !engine) return;
+      raf = requestAnimationFrame(tick);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (engine.lost) {
+        Object.assign(status, { phase: "failed", message: "The graphics card stopped the simulation (device lost). Reload the page to start again." });
+        publish();
+        cancelAnimationFrame(raf);
+        return;
+      }
+      if (drag) engine.poser.solve(drag.target, dt);
+      else if (goal && engine.poser.approach(goal, dt)) goal = null;
+      const frame = engine.frame;
+      history.set(frame, engine.transforms());
+      engine.step();
+      // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
+      const shown = engine.latest.frame;
+      const transforms = history.get(shown) ?? history.get(frame)!;
+      for (const k of history.keys()) if (k < shown) history.delete(k);
+      if (bodyGeometry && rigModule) {
+        displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
+        const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
+        toThree(displayRows, pos.array as Float32Array);
+        pos.needsUpdate = true;
+        bodyGeometry.computeVertexNormals();
+        bodyGeometry.computeBoundingSphere();
+        if (capRig) {
+          const p = (v: number) => new THREE.Vector3().fromBufferAttribute(pos, v);
+          const centroid = capRig.ring.reduce((s, v) => s.add(p(v)), new THREE.Vector3()).multiplyScalar(1 / capRig.ring.length);
+          const turn = neckBasis(capRig.idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]).multiply(capRig.restBasis.clone().transpose());
+          capRig.cap.position.copy(capRig.restPosition).sub(capRig.restCentroid).applyMatrix4(turn).add(centroid);
+          capRig.cap.quaternion.setFromRotationMatrix(turn);
+        }
+      }
+      if (garment && shown >= 0) {
+        const x = engine.latest.positions;
+        if (meshOf) {
+          for (let i = 0; i < meshOf.length; i++) {
+            const s = meshOf[i];
+            meshPoints[3 * i] = x[3 * s]; meshPoints[3 * i + 1] = x[3 * s + 2]; meshPoints[3 * i + 2] = -x[3 * s + 1];
+          }
+          garment.update(meshPoints);
+        } else {
+          garment.update(toThree(x, meshPoints));
+        }
+      }
+      orbit.update();
+      renderer.render(scene, camera);
+      framesSince++;
+      if (now - statsFrom > 1000) {
+        const cloth = engine.latest.time;
+        status.fps = Math.round((framesSince * 1000) / (now - statsFrom));
+        status.speed = (cloth - clothFrom) / ((now - statsFrom) / 1000);
+        clothFrom = cloth;
+        statsFrom = now;
+        framesSince = 0;
+        if (!diagBusy) {
+          diagBusy = true;
+          engine.diagnostics().then(d => {
+            diagBusy = false;
+            status.clearanceMm = Number.isFinite(d.minDistance) ? d.minDistance * 1000 : undefined;
+            if (d.nonFinite) Object.assign(status, { phase: "failed", message: "The cloth simulation went unstable; reload to start again." });
+            publish();
+          }, () => { diagBusy = false; });
+        }
+        publish();
+      }
+    }
+
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      command.current = null;
+      canvas.removeEventListener("pointerdown", down, { capture: true });
+      canvas.removeEventListener("pointermove", move);
+      canvas.removeEventListener("pointerup", up);
+      canvas.removeEventListener("pointercancel", up);
+      observer.disconnect();
+      look.dispose();
+      orbit.dispose();
+      garment?.dispose();
+      for (const d of disposables) d.dispose();
+      engine?.destroy();
+      renderer.dispose();
+      canvas.remove();
+    };
+  }, [clothId, command]);
+
+  return <div ref={host} className="live-stage" />;
+}

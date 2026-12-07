@@ -4,7 +4,7 @@
 //
 // Skinning follows ftx-body (kinematics.rs linear_blend_skinning): v = Σ w_k · M_k · v_rest with the bone
 // transforms M_k = pose_k ∘ rest_k⁻¹ computed on the CPU by rig.mjs. Normals are the rest vertex normals turned by
-// the blended rotation (smooth, for the inside/outside sign near edges and vertices).
+// the blended rotation (smoothN, for the inside/outside sign near edges and vertices).
 // Within one frame the body moves along the straight line from its frame-start to its frame-end positions; substep
 // s of S sees it at (s+1)/S of the way, as the production session moves a body between two poses.
 //
@@ -19,8 +19,8 @@ struct BodyCounts { nv: u32, nt: u32, nb: u32, k: u32 };
 @group(0) @binding(2) var<storage, read> bones: array<u32>;       // nv * k
 @group(0) @binding(3) var<storage, read> weights: array<f32>;     // nv * k
 @group(0) @binding(4) var<storage, read> mats: array<vec4f>;      // 3 rows (3x4) per bone
-@group(0) @binding(5) var<storage, read_write> outPos: array<vec4f>;
-@group(0) @binding(6) var<storage, read_write> outNrm: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> body: array<vec4f>; // [start pos | end pos | start nrm | end nrm]
+@group(0) @binding(6) var<uniform> first: vec4u;                    // x = 1 on the first frame (start = end)
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
@@ -34,8 +34,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   let p = vec4f(rest[2u * i].xyz, 1.0);
   let n = vec4f(rest[2u * i + 1u].xyz, 0.0);
-  outPos[i] = vec4f(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-  outNrm[i] = vec4f(normalize(vec3f(dot(r0, n), dot(r1, n), dot(r2, n))), 0.0);
+  let pos = vec4f(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
+  let nrm = vec4f(normalize(vec3f(dot(r0, n), dot(r1, n), dot(r2, n))), 0.0);
+  let nv = B.nv;
+  // the frame's start is the previous frame's end (each thread moves only its own vertex)
+  if (first.x == 1u) { body[i] = pos; body[2u * nv + i] = nrm; }
+  else { body[i] = body[nv + i]; body[2u * nv + i] = body[3u * nv + i]; }
+  body[nv + i] = pos;
+  body[3u * nv + i] = nrm;
 }`;
 
 const GRID_COMMON = /* wgsl */ `
@@ -59,8 +65,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 const TRI_BOX = /* wgsl */ `
 fn triBox(t: u32) -> array<vec3f, 2> {
   let v = vec3u(tris[3u * t], tris[3u * t + 1u], tris[3u * t + 2u]);
-  let a0 = posStart[v.x].xyz; let b0 = posStart[v.y].xyz; let c0 = posStart[v.z].xyz;
-  let a1 = posEnd[v.x].xyz; let b1 = posEnd[v.y].xyz; let c1 = posEnd[v.z].xyz;
+  let n = BC.nv;
+  let a0 = body[v.x].xyz; let b0 = body[v.y].xyz; let c0 = body[v.z].xyz;
+  let a1 = body[n + v.x].xyz; let b1 = body[n + v.y].xyz; let c1 = body[n + v.z].xyz;
   let lo = min(min(min(a0, b0), min(c0, a1)), min(b1, c1)) - vec3f(G.info.x);
   let hi = max(max(max(a0, b0), max(c0, a1)), max(b1, c1)) + vec3f(G.info.x);
   return array<vec3f, 2>(lo, hi);
@@ -70,8 +77,7 @@ const GRID_COUNT = GRID_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<uniform> BC: BodyCounts;
 @group(0) @binding(2) var<storage, read> tris: array<u32>;
-@group(0) @binding(3) var<storage, read> posStart: array<vec4f>;
-@group(0) @binding(4) var<storage, read> posEnd: array<vec4f>;
+@group(0) @binding(3) var<storage, read> body: array<vec4f>;      // [start pos | end pos | start nrm | end nrm]
 @group(0) @binding(5) var<storage, read_write> counts: array<atomic<u32>>;
 ${TRI_BOX}
 @compute @workgroup_size(64)
@@ -115,8 +121,7 @@ const GRID_FILL = GRID_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<uniform> BC: BodyCounts;
 @group(0) @binding(2) var<storage, read> tris: array<u32>;
-@group(0) @binding(3) var<storage, read> posStart: array<vec4f>;
-@group(0) @binding(4) var<storage, read> posEnd: array<vec4f>;
+@group(0) @binding(3) var<storage, read> body: array<vec4f>;
 @group(0) @binding(5) var<storage, read> offsets: array<u32>;
 @group(0) @binding(6) var<storage, read_write> cursor: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> entries: array<u32>;
@@ -135,7 +140,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   } } }
 }`;
 
-// Per cloth vertex, at the start of a substep: closest point on the body at the substep's end, sign from the smooth
+// Per cloth vertex, at the start of a substep: closest point on the body at the substep's end, sign from the smoothN
 // normal, plane and the body's motion over the substep. Keeps a penetrating vertex's previous plane (moved with the
 // body) when its cell has no candidate, so a vertex that ends up deep inside is still pushed out.
 const CONTACT = GRID_COMMON + /* wgsl */ `
@@ -214,13 +219,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let va = tris[3u * bestTri]; let vb = tris[3u * bestTri + 1u]; let vc = tris[3u * bestTri + 2u];
   let q1 = bestBary.x * bodyAt(va, S.alpha1) + bestBary.y * bodyAt(vb, S.alpha1) + bestBary.z * bodyAt(vc, S.alpha1);
   let q0 = bestBary.x * bodyAt(va, S.alpha0) + bestBary.y * bodyAt(vb, S.alpha0) + bestBary.z * bodyAt(vc, S.alpha0);
-  let smooth = normalize(bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1));
+  let smoothN = normalize(bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1));
   let rel = p - q1;
   let dist = length(rel);
-  var nrm = smooth;
-  var signedD = dot(rel, smooth);
+  var nrm = smoothN;
+  var signedD = dot(rel, smoothN);
   if (dist > 1e-6) {
-    let s = select(-1.0, 1.0, dot(rel, smooth) >= 0.0);
+    let s = select(-1.0, 1.0, dot(rel, smoothN) >= 0.0);
     nrm = s * rel / dist;
     signedD = s * dist;
   }
@@ -292,7 +297,7 @@ export class BodyCollider {
     this.mats = buf(this.nb * 48);
     // body = [start pos | end pos | start nrm | end nrm]
     this.body = buf(4 * nv * 16);
-    this.skinPos = buf(nv * 16); this.skinNrm = buf(nv * 16);
+    this.firstU = buf(16, U);
     this.counts = buf(this.nCells * 4); this.cursor = buf(this.nCells * 4);
     this.grid = buf((this.nCells + 1 + this.capacity) * 4);
     this.offsetsView = { buffer: this.grid, offset: 0, size: Math.ceil((this.nCells + 1) * 4 / 4) * 4 };
@@ -300,20 +305,18 @@ export class BodyCollider {
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
       entries: entries.map(([binding, r]) => ({ binding, resource: r.buffer ? r : { buffer: r } })) });
-    const nvA = { buffer: this.body, offset: 0, size: nv * 16 };
-    const nvB = { buffer: this.body, offset: nv * 16, size: nv * 16 };
     this.p = { skin: pipe(SKIN, "body-skin"), clear: pipe(GRID_CLEAR, "grid-clear"), count: pipe(GRID_COUNT, "grid-count"),
       scan: pipe(GRID_SCAN, "grid-scan"), fill: pipe(GRID_FILL, "grid-fill"), contact: pipe(CONTACT, "body-contact") };
     this.g = {
-      skin: group(this.p.skin, [[0, this.countsU], [1, this.rest], [2, this.bones], [3, this.weights], [4, this.mats], [5, this.skinPos], [6, this.skinNrm]]),
+      skin: group(this.p.skin, [[0, this.countsU], [1, this.rest], [2, this.bones], [3, this.weights], [4, this.mats], [5, this.body], [6, this.firstU]]),
       clear: group(this.p.clear, [[0, this.gridU], [1, this.counts], [2, this.cursor]]),
-      count: group(this.p.count, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, nvA], [4, nvB], [5, this.counts]]),
+      count: group(this.p.count, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.counts]]),
       scan: group(this.p.scan, [[0, this.gridU], [1, this.counts], [2, this.offsetsView]]),
     };
     // grid fill writes entries after the offsets inside the same buffer: needs its own entries buffer view at an
     // aligned offset, so entries live in a second buffer and are copied after the offsets each frame.
     this.entries = buf(this.capacity * 4);
-    this.g.fill = group(this.p.fill, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, nvA], [4, nvB], [5, this.offsetsView], [6, this.cursor], [7, this.entries]]);
+    this.g.fill = group(this.p.fill, [[0, this.gridU], [1, this.countsU], [2, this.tris], [3, this.body], [5, this.offsetsView], [6, this.cursor], [7, this.entries]]);
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`body GPU setup: ${e.message}`); });
     this.frames = 0;
   }
@@ -356,18 +359,11 @@ export class BodyCollider {
    * start (slots 0 and 2); the grid is rebuilt. The very first frame starts and ends at the same pose.
    */
   encodeFrame(encoder) {
-    const nv = this.nv, bytes = nv * 16;
-    encoder.copyBufferToBuffer(this.body, bytes, this.body, 0, bytes);           // end -> start (positions)
-    encoder.copyBufferToBuffer(this.body, 3 * bytes, this.body, 2 * bytes, bytes); // end -> start (normals)
+    const nv = this.nv;
+    this.device.queue.writeBuffer(this.firstU, 0, new Uint32Array([this.frames === 0 ? 1 : 0, 0, 0, 0]));
     let pass = encoder.beginComputePass();
     pass.setPipeline(this.p.skin); pass.setBindGroup(0, this.g.skin); pass.dispatchWorkgroups(Math.ceil(nv / 256));
     pass.end();
-    encoder.copyBufferToBuffer(this.skinPos, 0, this.body, bytes, bytes);
-    encoder.copyBufferToBuffer(this.skinNrm, 0, this.body, 3 * bytes, bytes);
-    if (this.frames === 0) {
-      encoder.copyBufferToBuffer(this.skinPos, 0, this.body, 0, bytes);
-      encoder.copyBufferToBuffer(this.skinNrm, 0, this.body, 2 * bytes, bytes);
-    }
     pass = encoder.beginComputePass();
     pass.setPipeline(this.p.clear); pass.setBindGroup(0, this.g.clear); pass.dispatchWorkgroups(Math.ceil(this.nCells / 256));
     pass.setPipeline(this.p.count); pass.setBindGroup(0, this.g.count); pass.dispatchWorkgroups(Math.ceil(this.nt / 64));
