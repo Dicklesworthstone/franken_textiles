@@ -136,4 +136,41 @@ and physics (known answers) are reported separately, as everywhere in this proje
 
 ## Measurements
 
-(Filled in as they are taken.)
+### The browser engine (wasm) with NeDO, in Node (2026-12-06, ftx-ruyy.1.2)
+
+Engine: `ftx-wasm` at 09dbe869, `wasm-release` profile, built twice (as staged; and `RUSTFLAGS=-C
+target-feature=+simd128`), wasm-bindgen 0.2.128, run in Node 26.3 (V8) on the AMD EPYC-Milan 8-vCPU server, one
+thread, machine load 1.3-10 during the runs. Workload: the posing room's bolero (1,166 cloth vertices) on the
+child-520 form, resumed from the published opening checkpoint with the page's settings (16 mm spacing, 0.05 s
+motion step, adaptive barrier), then the left arm 35°→75° over 0.8 s of cloth time and back. Figures are wall time
+per second of cloth time (min-max of 3 runs); "slower than life" means that factor. Script:
+`scratchpad/live/wasm-nedo-bench.mjs` (session scratch).
+
+| Strategy | Build | Raise arm | Lower arm | Both |
+|---|---|---|---|---|
+| ProjectedNewton (the posing room today) | scalar | 49.9-50.3x | 54.9-57.2x | 52.4-53.6x |
+| ProjectedNewton | simd128 | 46.7-48.1x | 51.4-52.2x | 49.4-50.1x |
+| NeDO, 4 fixed iterations | scalar | 18.4-19.2x | 68.1-70.1x | 43.2-44.6x |
+| NeDO, 4 fixed iterations | simd128 | 14.2-14.3x | 52.2-58.2x | 33.2-36.2x |
+| NeDO, 8 fixed iterations | simd128 | 20.3-27.4x | 71.4-77.3x | 45.8-51.1x |
+| NeDO 4 + Newton polish (certified) | simd128 | 81.5-90.7x | 70.1-88.0x | 76.1-89.3x |
+
+- simd128 changes no result: final-cloth checksums are identical to the scalar build in every run. It saves 5 %
+  on Newton and 20-30 % on NeDO.
+- NeDO with a fixed budget is about 3x faster than Newton while the arm rises, but slower while it lowers: the
+  moving-body step rejects and subdivides fixed-budget substeps (116 trials for 65 accepted substeps), because at
+  `h = 0.05 s` four iterations of a network trained at `h = 1/300 s` leave the cloth off equilibrium.
+- So the CPU engine stays 14-70x slower than real time on the smallest garment, with or without NeDO. The live
+  figure runs on the GPU; the wasm engine keeps certifying ("Check this pose") and stays the no-WebGPU fallback.
+
+### WebGPU network and cloth step on SwiftShader (correctness only)
+
+- Network parity (`scripts/live-nedo-parity.test.mjs`): synthetic W=8/16, D=1/2, 9 steps, relative error
+  <= 1.3e-6, log-scale error <= 9.5e-7; pinned 2026-12-05 checkpoint, 6 steps, relative error 2-6e-6 (8.6e-5 on
+  the zero-gradient case whose updates are 1.6e-6), log-scale error <= 1.9e-6.
+- Element gradient (`scripts/live-cloth.test.mjs`): GPU membrane + hinge gradient against an f64 reference of the
+  production element formulas, max error 2.7e-6 of 0.54 (5e-6 relative).
+- Sheet over sphere: 576-vertex sheet, `dt = 1/300 s`, 5 NeDO iterations, 2 s: no non-finite value, minimum
+  clearance 1.98 mm (contact radius 2 mm), centre at z = 0.3014 m on a sphere top at 0.30 m, corners hanging to
+  0.06 m, peak speed decaying from 2.8 to 0.065 m/s. SwiftShader took 201 s of wall time; that says nothing
+  about a real GPU.
