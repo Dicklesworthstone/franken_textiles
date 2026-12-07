@@ -1,0 +1,442 @@
+// The live cloth time step on WebGPU, solved by NeDO.
+//
+// Per substep (h, default 1/300 s, the checkpoint's own step):
+//   begin    x_prev = x, x̃ = x + h·v, candidate x = x̃; contact planes from the colliders at the substep's end
+//            (closest point, outward normal, body motion) and the lagged normal force at x_prev
+//   k times  element gradients (membrane per triangle, quadratic hinge per interior edge) -> per-vertex gather
+//            with inertia m/h²·(x − x̃), gravity, body penalty ½·k·max(0, r − d)² and smoothed lagged Coulomb
+//            friction -> NeDO forward pass -> x += admitted update
+//   end      v = (x − x_prev)/h
+// The incremental potential is the production solver's discretisation (crates/ftx-drape/src/elements.rs:
+// `MembraneElement::local` gradient with axis-aligned compression softening, `Hinge::local` gradient), in f32.
+// Body contact follows upstream NeDO (a plane per vertex and a penalty), not the production IPC barrier: a body
+// that overtakes a vertex within one substep yields a restoring force instead of an infeasible start.
+// No float atomics: elements write their per-vertex forces, vertices gather them through a CSR.
+
+import { NedoNet, buildGraph } from "./nedo-net.mjs";
+import { meshEdges } from "./cloth-mesh.mjs";
+
+const STRUCTS = /* wgsl */ `
+struct Counts { n: u32, T: u32, H: u32, nColl: u32 };
+struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, -, -, -)
+fn finite3(v: vec3f) -> bool {
+  let m = 0x7f800000u;
+  return (bitcast<u32>(v.x) & m) != m && (bitcast<u32>(v.y) & m) != m && (bitcast<u32>(v.z) & m) != m;
+}
+`;
+
+const TRI = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> tri: array<vec4u>;
+@group(0) @binding(3) var<storage, read> triG: array<vec4f>;
+@group(0) @binding(4) var<storage, read> mats: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> triForce: array<vec4f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let t = gid.x;
+  if (t >= C.T) { return; }
+  let v = tri[t];
+  let ga = triG[2u * t];
+  let gb = triG[2u * t + 1u];
+  let g0 = ga.xy; let g1 = ga.zw; let g2 = gb.xy; let area = gb.z;
+  let x0 = x[v.x].xyz; let x1 = x[v.y].xyz; let x2 = x[v.z].xyz;
+  let f1 = x0 * g0.x + x1 * g1.x + x2 * g2.x;
+  let f2 = x0 * g0.y + x1 * g1.y + x2 * g2.y;
+  var e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
+  let m0 = mats[3u * v.w]; let m1 = mats[3u * v.w + 1u]; let m2 = mats[3u * v.w + 2u];
+  // compression softening of the two normal strains (elements.rs soften): factor c, blend width delta
+  let delta = m2.w;
+  var eff = e;
+  var dphi = vec2f(1.0, 1.0);
+  let comp = vec2f(m0.w, m1.w);
+  for (var i = 0u; i < 2u; i++) {
+    let r = sqrt(comp[i]);
+    if (e[i] < 0.0 && r < 1.0) {
+      let s = exp(-2.0 * abs(e[i] / delta));
+      let th = select(-1.0, 1.0, e[i] >= 0.0) * (1.0 - s) / (1.0 + s);
+      eff[i] = r * e[i] + (1.0 - r) * delta * th;
+      dphi[i] = r + (1.0 - r) * (1.0 - th * th);
+    }
+  }
+  let sigma = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
+  let s0 = area * sigma.x * dphi.x; let s1 = area * sigma.y * dphi.y; let s2 = area * sigma.z;
+  triForce[3u * t] = vec4f(s0 * g0.x * f1 + s1 * g0.y * f2 + s2 * (g0.x * f2 + g0.y * f1), 0.0);
+  triForce[3u * t + 1u] = vec4f(s0 * g1.x * f1 + s1 * g1.y * f2 + s2 * (g1.x * f2 + g1.y * f1), 0.0);
+  triForce[3u * t + 2u] = vec4f(s0 * g2.x * f1 + s1 * g2.y * f2 + s2 * (g2.x * f2 + g2.y * f1), 0.0);
+}`;
+
+const HINGE = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> hinge: array<vec4u>;
+@group(0) @binding(3) var<storage, read> hingeK: array<vec4f>;
+@group(0) @binding(4) var<storage, read> hingeW: array<f32>;
+@group(0) @binding(5) var<storage, read_write> hingeForce: array<vec4f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let h = gid.x;
+  if (h >= C.H) { return; }
+  let v = hinge[h];
+  let k = hingeK[h];
+  let s = k.x * x[v.x].xyz + k.y * x[v.y].xyz + k.z * x[v.z].xyz + k.w * x[v.w].xyz;
+  let c = hingeW[h] * s;
+  hingeForce[4u * h] = vec4f(k.x * c, 0.0);
+  hingeForce[4u * h + 1u] = vec4f(k.y * c, 0.0);
+  hingeForce[4u * h + 2u] = vec4f(k.z * c, 0.0);
+  hingeForce[4u * h + 3u] = vec4f(k.w * c, 0.0);
+}`;
+
+const VERTEX = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<uniform> P: Phys;
+@group(0) @binding(2) var<storage, read> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xt: array<vec4f>;       // x̃.xyz, mass in w
+@group(0) @binding(4) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(5) var<storage, read> inc: array<u32>;        // CSR: ptr[n+1] then entries
+@group(0) @binding(6) var<storage, read> triForce: array<vec4f>;   // 3 per triangle
+@group(0) @binding(7) var<storage, read> contact: array<vec4f>;    // per vertex: (p, active) (n, lambda) (body motion, -)
+@group(0) @binding(8) var<storage, read_write> grad: array<vec4f>;
+@group(0) @binding(9) var<storage, read> hingeForce: array<vec4f>; // 4 per hinge
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= C.n) { return; }
+  let xi = x[i].xyz;
+  let t = xt[i];
+  let m = t.w;
+  var g = m * P.a.x * (xi - t.xyz) - m * P.b.xyz;
+  let j0 = inc[i];
+  let j1 = inc[i + 1u];
+  let nt = 3u * C.T;
+  for (var j = j0; j < j1; j++) {
+    let e = inc[C.n + 1u + j];
+    if (e < nt) { g += triForce[e].xyz; } else { g += hingeForce[e - nt].xyz; }
+  }
+  let c0 = contact[3u * i];
+  if (c0.w != 0.0) {
+    let c1 = contact[3u * i + 1u];
+    let nrm = c1.xyz;
+    let d = dot(nrm, xi - c0.xyz);
+    let r = P.a.z;
+    if (d < r) { g -= P.a.w * (r - d) * nrm; }
+    let lam = c1.w;
+    let mu = P.b.w;
+    if (lam > 0.0 && mu > 0.0) {
+      let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
+      let ut = u - dot(u, nrm) * nrm;
+      let y = length(ut);
+      let eps = P.c.x;
+      var f1y = 1.0 / max(y, 1e-30);
+      if (y < eps) { f1y = 2.0 / eps - y / (eps * eps); }
+      g += mu * lam * f1y * ut;
+    }
+  }
+  grad[i] = vec4f(g, 0.0);
+}`;
+
+// Analytic colliders: a floor (z = floorZ) and up to four spheres moving linearly over the substep.
+const COLLIDERS = STRUCTS + /* wgsl */ `
+struct Coll { floorZ: vec4f, sph: array<vec4f, 8> };   // floorZ = (z, enabled, -, -); sph[2s] = (centre at end, radius), sph[2s+1] = (centre at start, -)
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<uniform> P: Phys;
+@group(0) @binding(2) var<uniform> K: Coll;
+@group(0) @binding(3) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> contact: array<vec4f>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= C.n) { return; }
+  let p = xPrev[i].xyz;
+  var bestD = 1e30;
+  var cp = vec3f(0.0); var cn = vec3f(0.0, 0.0, 1.0); var motion = vec3f(0.0);
+  var found = false;
+  if (K.floorZ.y != 0.0) {
+    bestD = p.z - K.floorZ.x; cp = vec3f(p.x, p.y, K.floorZ.x); cn = vec3f(0.0, 0.0, 1.0); found = true;
+  }
+  for (var s = 0u; s < C.nColl; s++) {
+    let e = K.sph[2u * s];
+    let b = K.sph[2u * s + 1u];
+    let rel = p - e.xyz;
+    let len = length(rel);
+    let d = len - e.w;
+    if (d < bestD) {
+      bestD = d;
+      cn = select(vec3f(0.0, 0.0, 1.0), rel / len, len > 1e-12);
+      cp = e.xyz + e.w * cn;
+      motion = e.xyz - b.xyz;
+      found = true;
+    }
+  }
+  let r = P.a.z;
+  let lam = P.a.w * max(0.0, r - bestD);
+  contact[3u * i] = vec4f(cp, select(0.0, 1.0, found));
+  contact[3u * i + 1u] = vec4f(cn, lam);
+  contact[3u * i + 2u] = vec4f(motion, 0.0);
+}`;
+
+const BEGIN = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<uniform> P: Phys;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read> v: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> xPrev: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> xt: array<vec4f>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= C.n) { return; }
+  let p = x[i];
+  xPrev[i] = p;
+  let predicted = p.xyz + P.a.y * v[i].xyz;
+  xt[i] = vec4f(predicted, xt[i].w);
+  x[i] = vec4f(predicted, p.w);
+}`;
+
+const END = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<uniform> P: Phys;
+@group(0) @binding(2) var<storage, read> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> v: array<vec4f>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= C.n) { return; }
+  v[i] = vec4f((x[i].xyz - xPrev[i].xyz) / P.a.y, 0.0);
+}`;
+
+// Diagnostics: per workgroup (min signed distance to the contact plane, max speed, non-finite count, -).
+const DIAG = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> v: array<vec4f>;
+@group(0) @binding(3) var<storage, read> contact: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> diag: array<vec4f>;
+var<workgroup> sMin: array<f32, 256>;
+var<workgroup> sMax: array<f32, 256>;
+var<workgroup> sBad: array<f32, 256>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) li: u32, @builtin(workgroup_id) wid: vec3u) {
+  let i = gid.x;
+  var dmin = 1e30; var vmax = 0.0; var bad = 0.0;
+  if (i < C.n) {
+    let xi = x[i].xyz;
+    let vi = v[i].xyz;
+    if (!finite3(xi) || !finite3(vi)) { bad = 1.0; }
+    let c0 = contact[3u * i];
+    if (c0.w != 0.0) { dmin = dot(contact[3u * i + 1u].xyz, xi - c0.xyz); }
+    vmax = length(vi);
+  }
+  sMin[li] = dmin; sMax[li] = vmax; sBad[li] = bad;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (li < s) { sMin[li] = min(sMin[li], sMin[li + s]); sMax[li] = max(sMax[li], sMax[li + s]); sBad[li] += sBad[li + s]; }
+    workgroupBarrier();
+  }
+  if (li == 0u) { diag[wid.x] = vec4f(sMin[0], sMax[0], sBad[0], 0.0); }
+}`;
+
+function incidence(n, tris, hinges) {
+  const T = tris.length / 3, H = hinges.length / 4;
+  const counts = new Uint32Array(n);
+  for (let k = 0; k < tris.length; k++) counts[tris[k]]++;
+  for (let k = 0; k < hinges.length; k++) counts[hinges[k]]++;
+  const ptr = new Uint32Array(n + 1);
+  for (let i = 0; i < n; i++) ptr[i + 1] = ptr[i] + counts[i];
+  const fill = ptr.slice(0, n);
+  const entries = new Uint32Array(ptr[n]);
+  for (let k = 0; k < tris.length; k++) entries[fill[tris[k]]++] = k;           // triangle t corner a -> 3t + a
+  for (let k = 0; k < hinges.length; k++) entries[fill[hinges[k]]++] = 3 * T + k; // hinge h slot j -> 3T + 4h + j
+  const out = new Uint32Array(n + 1 + entries.length);
+  out.set(ptr, 0);
+  out.set(entries, n + 1);
+  void H;
+  return out;
+}
+
+export class ClothSim {
+  /**
+   * @param {GPUDevice} device
+   * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
+   * @param {{dt?:number, iterations?:number, gravity?:number[], contact?:{radius:number, stiffness:number,
+   *          friction:number, eps?:number}, nedo:{W:number, D:number, params:Float32Array, eps?:number,
+   *          initialScale?:number}}} o
+   */
+  constructor(device, model, o) {
+    this.device = device;
+    this.model = model;
+    device.pushErrorScope("validation");
+    const n = (this.n = model.n);
+    const T = (this.T = model.tris.length / 3);
+    const H = (this.H = model.hinges.length / 4);
+    this.dt = o.dt ?? 1 / 300;
+    this.iterations = o.iterations ?? 5;
+    const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
+    contact.eps = contact.eps ?? 0.01 * this.dt;
+    this.contact = contact;
+    const S = GPUBufferUsage.STORAGE, CD = GPUBufferUsage.COPY_DST, CS = GPUBufferUsage.COPY_SRC;
+    const owned = (this.owned = []);
+    const buf = (size, usage = S | CD | CS) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b; };
+    const U = GPUBufferUsage.UNIFORM | CD;
+    this.counts = buf(16, U);
+    this.phys = buf(48, U);
+    this.coll = buf(16 + 8 * 16, U);
+    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0]));
+    this.writePhys(o.gravity ?? [0, 0, -9.81]);
+    device.queue.writeBuffer(this.coll, 0, new Float32Array(36));
+
+    this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
+    this.grad = buf(n * 16);
+    this.contactBuf = buf(n * 48);
+    this.triForce = buf(3 * T * 16);
+    this.hingeForce = buf(Math.max(1, 4 * H) * 16);
+    this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);
+    this.hinge = buf(Math.max(1, H) * 16); this.hingeK = buf(Math.max(1, H) * 16); this.hingeW = buf(Math.max(1, H) * 4);
+    const incData = incidence(n, model.tris, model.hinges);
+    this.inc = buf(incData.byteLength);
+    this.nDiag = Math.ceil(n / 256);
+    this.diag = buf(this.nDiag * 16);
+    device.queue.writeBuffer(this.inc, 0, incData);
+    this.upload(model);
+
+    const graph = buildGraph(n, meshEdges(model.tris));
+    this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", buffers: { grad: this.grad, x: this.x } });
+
+    const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
+      compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
+    const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
+      entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+    const p = {
+      tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), vertex: pipe(VERTEX, "cloth-vertex"),
+      coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"), end: pipe(END, "cloth-end"),
+      diag: pipe(DIAG, "cloth-diag"),
+    };
+    const nv = Math.ceil(n / 256);
+    this.passes = {
+      begin: [{ p: p.begin, g: group(p.begin, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.v], [4, this.xPrev], [5, this.xt]]), n: nv }],
+      collide: [{ p: p.coll, g: group(p.coll, [[0, this.counts], [1, this.phys], [2, this.coll], [3, this.xPrev], [4, this.contactBuf]]), n: nv }],
+      gradient: [
+        { p: p.tri, g: group(p.tri, [[0, this.counts], [1, this.x], [2, this.tri], [3, this.triG], [4, this.mats], [5, this.triForce]]), n: Math.ceil(T / 64) },
+        ...(H > 0 ? [{ p: p.hinge, g: group(p.hinge, [[0, this.counts], [1, this.x], [2, this.hinge], [3, this.hingeK], [4, this.hingeW], [5, this.hingeForce]]), n: Math.ceil(H / 64) }] : []),
+        { p: p.vertex, g: group(p.vertex, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xt], [4, this.xPrev], [5, this.inc], [6, this.triForce], [7, this.contactBuf], [8, this.grad], [9, this.hingeForce]]), n: nv },
+      ],
+      end: [{ p: p.end, g: group(p.end, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xPrev], [4, this.v]]), n: nv }],
+      diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
+    };
+    this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
+    this.time = 0;
+    /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
+    this.ready = Promise.all([this.net.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
+  }
+
+  writePhys(gravity) {
+    const c = this.contact;
+    this.device.queue.writeBuffer(this.phys, 0, new Float32Array([
+      1 / (this.dt * this.dt), this.dt, c.radius, c.stiffness,
+      gravity[0], gravity[1], gravity[2], c.friction,
+      c.eps, 0, 0, 0]));
+  }
+
+  upload(model) {
+    const { device, n } = this;
+    const T = this.T, H = this.H;
+    const x4 = new Float32Array(4 * n), xt4 = new Float32Array(4 * n), v4 = new Float32Array(4 * n);
+    for (let i = 0; i < n; i++) {
+      for (let a = 0; a < 3; a++) { x4[4 * i + a] = model.x[3 * i + a]; xt4[4 * i + a] = model.x[3 * i + a]; v4[4 * i + a] = model.v?.[3 * i + a] ?? 0; }
+      xt4[4 * i + 3] = model.mass[i];
+    }
+    device.queue.writeBuffer(this.x, 0, x4);
+    device.queue.writeBuffer(this.xPrev, 0, x4);
+    device.queue.writeBuffer(this.xt, 0, xt4);
+    device.queue.writeBuffer(this.v, 0, v4);
+    const tri = new Uint32Array(4 * T), triG = new Float32Array(8 * T);
+    for (let t = 0; t < T; t++) {
+      tri.set([model.tris[3 * t], model.tris[3 * t + 1], model.tris[3 * t + 2], model.triMat[t]], 4 * t);
+      triG.set(model.triG.subarray(6 * t, 6 * t + 6), 8 * t);
+      triG[8 * t + 6] = model.triArea[t];
+    }
+    device.queue.writeBuffer(this.tri, 0, tri);
+    device.queue.writeBuffer(this.triG, 0, triG);
+    const mats = new Float32Array(12 * model.materials.length);
+    model.materials.forEach((m, k) => {
+      mats.set([m.q[0][0], m.q[0][1], m.q[0][2], m.compression[0],
+        m.q[1][0], m.q[1][1], m.q[1][2], m.compression[1],
+        m.q[2][0], m.q[2][1], m.q[2][2], m.transition], 12 * k);
+    });
+    device.queue.writeBuffer(this.mats, 0, mats);
+    if (H > 0) {
+      device.queue.writeBuffer(this.hinge, 0, model.hinges);
+      device.queue.writeBuffer(this.hingeK, 0, model.hingeK);
+      const w = new Float32Array(H);
+      for (let h = 0; h < H; h++) w[h] = (model.hingeBending ? model.hingeBending[h] : model.bending) * model.hingeWeight[h];
+      device.queue.writeBuffer(this.hingeW, 0, w);
+    }
+  }
+
+  /** Analytic colliders for tests and the benchmark: floor height (or null) and spheres {c0, c1, r}. */
+  setColliders({ floorZ = null, spheres = [] }) {
+    const d = new Float32Array(36);
+    if (floorZ !== null) { d[0] = floorZ; d[1] = 1; }
+    spheres.slice(0, 4).forEach((s, k) => {
+      d.set([s.c1[0], s.c1[1], s.c1[2], s.r], 4 + 8 * k);
+      d.set([s.c0[0], s.c0[1], s.c0[2], 0], 8 + 8 * k);
+    });
+    this.device.queue.writeBuffer(this.coll, 0, d);
+    this.device.queue.writeBuffer(this.counts, 12, new Uint32Array([Math.min(4, spheres.length)]));
+  }
+
+  encodePasses(pass, list) {
+    for (const { p, g, n } of list) { pass.setPipeline(p); pass.setBindGroup(0, g); pass.dispatchWorkgroups(n); }
+  }
+
+  /** One substep into an open compute pass. */
+  encodeSubstep(pass) {
+    this.encodePasses(pass, this.passes.begin);
+    this.encodePasses(pass, this.colliderPass);
+    for (let k = 0; k < this.iterations; k++) {
+      this.encodePasses(pass, this.passes.gradient);
+      this.net.encodeInto(pass);
+    }
+    this.encodePasses(pass, this.passes.end);
+    this.time += this.dt;
+  }
+
+  /** `count` substeps as one submission. */
+  step(count = 1) {
+    const enc = this.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    for (let s = 0; s < count; s++) this.encodeSubstep(pass);
+    this.encodePasses(pass, this.passes.diag);
+    pass.end();
+    this.device.queue.submit([enc.finish()]);
+  }
+
+  async readPositions() {
+    const { readBuffer } = await import("./nedo-net.mjs");
+    const raw = new Float32Array(await readBuffer(this.device, this.x, this.n * 16));
+    const out = new Float32Array(3 * this.n);
+    for (let i = 0; i < this.n; i++) { out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2]; }
+    return out;
+  }
+
+  async readGradient() {
+    const { readBuffer } = await import("./nedo-net.mjs");
+    const raw = new Float32Array(await readBuffer(this.device, this.grad, this.n * 16));
+    const out = new Float32Array(3 * this.n);
+    for (let i = 0; i < this.n; i++) { out[3 * i] = raw[4 * i]; out[3 * i + 1] = raw[4 * i + 1]; out[3 * i + 2] = raw[4 * i + 2]; }
+    return out;
+  }
+
+  /** Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats. */
+  async diagnostics() {
+    const { readBuffer } = await import("./nedo-net.mjs");
+    const [d, s] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16), readBuffer(this.device, this.net.stats, 64)]);
+    const a = new Float32Array(d), st = new Float32Array(s);
+    let minD = Infinity, maxV = 0, bad = 0;
+    for (let k = 0; k < this.nDiag; k++) { minD = Math.min(minD, a[4 * k]); maxV = Math.max(maxV, a[4 * k + 1]); bad += a[4 * k + 2]; }
+    return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st[0], logScale: [st[8], st[9], st[10]], time: this.time };
+  }
+
+  destroy() { this.net.destroy(); for (const b of this.owned) b.destroy(); }
+}

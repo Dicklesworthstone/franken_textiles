@@ -1,0 +1,139 @@
+# Live cloth: a posable figure whose garment is solved by NeDO in the browser
+
+Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of the GPU path: GoldenFalcon.
+
+## Goal
+
+A visitor opens a page, sees a plain tailor's form wearing one of our simulated garments, grabs a hand,
+elbow, knee, foot, the head or the hips with the mouse or a finger, and moves it. The skeleton follows
+by inverse kinematics within real joint limits, and the garment stretches, folds and drapes at once,
+every frame, solved by the Neural Deformable Optimizer (NeDO, Zhou et al. 2026) on the visitor's own
+machine. "Check this pose" hands the live state to the production engine (wasm, Newton polish) for a
+certified answer; "Print this pattern" downloads the pattern that was draped.
+
+## What the numbers say (why the GPU carries the live view)
+
+NeDO is a learned optimizer: per iteration it reads every vertex's energy gradient, runs a 113,574-
+parameter graph network (about 102.5 k multiply-adds per vertex, one global scale head) and proposes a
+move. The checkpoint (`2026-12-05.pt`) was trained at `dt = 1/300 s`, `tri_ke = 10 N/m`, 30 iterations.
+
+- One second of motion at the checkpoint's own step and 5 iterations is 1,500 network passes. For the
+  smallest garment (bolero, 1,166 cloth vertices) that is 1.75 M vertex-passes per second, about
+  0.36 TFLOP/s of network arithmetic.
+- CPU, after the mega-fused kernel (09dbe869, CONTRACT receipts, EPYC Zen 3, 4 threads): the portable
+  build (what wasm gets, minus SIMD) runs the network at 2.071 ms per pass at 961 vertices, i.e. about
+  2.2 µs per vertex-pass on 4 threads. 1.75 M vertex-passes then cost about 3.8 s per second of motion on
+  4 native threads for the network alone, before gradients, contact and DAT. The AVX2+FMA backend
+  (`--features frankentorch`) is native only. The browser engines are built without `simd128`.
+- At the production engine's own step (`h = 1/24 s`) with 4 fixed NeDO iterations, the full solve
+  measured 6.5 ms/step at 961 vertices natively (frankentorch, 4T), 10.8x faster than projected Newton.
+  This is the regime in which a wasm NeDO session can make the posing room several times faster; it is
+  a fixed-budget step (residual reported, `no_claim`), not a certified one. Measured wasm figures are
+  in "Measurements" below.
+- A GPU does 0.36 TFLOP/s comfortably (an M1-class laptop GPU peaks near 2.6 TFLOP/s), and upstream's
+  own demo runs a 2-4 k vertex shirt in WebGPU. So the real-time path is WebGPU compute; the wasm
+  engine is the certifier and the fallback.
+
+## Architecture
+
+```
+ pointer/touch ─▶ IK (JS, joint limits, speed cap) ─▶ bone transforms (per frame, ~70 bones)
+                                                          │ writeBuffer (small)
+ WebGPU, one command encoder per frame ───────────────────▼──────────────────────────────────────
+   skin body (LBS, k=4)  ─▶ body triangle grid (count, scan, scatter)
+   per substep (dt = 1/300 s by default, adaptive count):
+     lerp body to substep pose ─▶ contact planes per cloth vertex (closest body point, sign, motion)
+     inertial predictor x̃ = x + h·v (+ gravity in the predictor) ─▶ candidate
+     per NeDO iteration (k = 3..10):
+       element gradients (membrane per triangle, hinge per edge) ─▶ per-vertex gather
+         + inertia + gravity + body penalty + lagged friction (no float atomics: gather by CSR)
+       gradient stats (peak, mean square) ─▶ network: encoder+LN ─▶ 1-ring mean, block, heads
+         ─▶ global scale head (mean over vertices) ─▶ update = exp(log_scale)·direction
+       [stage 2b] DAT truncation of cloth-cloth pairs ─▶ x += admitted update
+     v = (x − x_prev)/h
+   render: copy positions to a staging ring, read back asynchronously, draw with three.js (WebGL,
+   the shared atelier3d cloth look). One frame of latency; no GPU→CPU stall.
+```
+
+Decisions and reasons:
+
+- **Physics on the GPU is the production discretisation, not a new cloth model.** The session exports
+  the solver's own `ClothModel` (membrane triangles with shape-function gradients and rest areas, the
+  plane-stress matrix `Q`, compression factors and transition width, hinges with cotangent weights and
+  weights, lumped masses, bending stiffness). The WGSL kernels port `MembraneElement::local` (Green
+  strain, axis-aligned compression softening) and `Hinge::local` (quadratic bending) gradient-only, in
+  f32. A gradient parity test compares the GPU gradient with the CPU engine's on the same state.
+- **Body contact follows upstream NeDO, not IPC.** Each cloth vertex gets one contact plane per
+  substep: the closest point on the posed body, an outward normal (sign from the closest face) and the
+  body's motion there; energy `½·k·max(0, r − d)²` plus smoothed lagged Coulomb friction. A moving body
+  that overtakes a vertex inside one substep produces a negative distance and a restoring force instead
+  of an infeasible barrier start. This is the contact model the checkpoint was trained with.
+- **Cloth-cloth contact (stage 2b)** uses DAT: per-vertex truncation against separating planes of
+  vertex-triangle pairs found in a cloth grid, minimum taken with `atomicMin` on non-negative f32 bit
+  patterns. Without it a sleeve folded by a bent elbow can pass through itself.
+- **Frames.** Our scenes are z up; the checkpoint is y up. Gradients are rotated `R(x,y,z) = (x,z,−y)`
+  before the network and updates rotated back, exactly as `AxisFrame::YUpCanonical` does on the CPU.
+- **Network kernels.** Weights are re-packed at load as `vec4` along the input dimension, laid out so
+  that thread `c` (one output channel) reads coalesced. A workgroup holds a tile of vertices' activations
+  in workgroup memory (16 KiB WebGPU minimum respected: the 4W MLP is processed in four chunks of W).
+  Width and depth come from the weight header; the synthetic oracle (W = 8 and 16, D = 1 and 2) and the
+  real checkpoint (W = 96, D = 1) run through the same shaders.
+- **Rendering stays on the existing three.js WebGL look** (`components/atelier3d/`). Reading back
+  ~14 KB per frame asynchronously costs one frame of latency and keeps one renderer, one look and one
+  set of controls (rotate/zoom/pan, no plain-wheel zoom). The posed body is skinned twice with the same
+  matrices: on the GPU for contact, by three.js for display.
+- **Rig.** `bake-posable-body` also writes the skeleton (bone names, parents, rest frames, the base
+  pose's deltas) and four bone weights per vertex for both surfaces, taken from the same Anny model and
+  fit as the baked body. Acceptance: JS forward kinematics plus LBS reproduces the baked base surface and
+  every baked arm sample to rounding.
+- **IK** (JS): analytic two-bone chains for arms (shoulder, elbow, wrist) and legs (hip, knee, ankle)
+  with a pole vector; a damped CCD chain for spine and neck; swing-twist limits per joint (elbow and
+  knee are hinges); a cap on joint angular speed so the body never outruns the cloth; a capsule test
+  that stops a hand or forearm from entering the torso.
+- **"Check this pose"** sends the GPU cloth state and the body pose to the wasm session, which admits
+  it (no crossings), settles it with the production solver (NeDO steps then projected Newton) and shows
+  the certified state and its residual. The live view is labelled a preview; published numbers keep
+  coming from the reproducible CPU engine.
+- **Fallbacks.** No WebGPU: the live page plays the recorded films and offers the wasm session's live
+  mode, at whatever speed it actually achieves, labelled with its clock. A slow GPU gets fewer substeps;
+  the page shows the simulation speed.
+- **Weights.** `2026-12-05.ftxnedo` (413 KB, Apache-2.0, upstream `zhojyu/nedo@ef77a7c9`) is served from
+  `showcase/public/live/` but not committed (policy: converted weights stay out of git). A script
+  converts it from the pinned checkpoint and verifies its SHA-256; the page credits the authors and the
+  licence.
+
+## Stages and stop rules
+
+| Stage | Delivers | Stop or rethink if |
+|---|---|---|
+| 0 Feasibility | WGSL network equal to the PyTorch oracle; GPU sheet over a sphere driven by NeDO; a benchmark page | a 2 k-vertex sheet runs below half real time on an M1-class GPU |
+| 1 Posable body | rig bake, FK/LBS, IK with limits, drag on mouse and touch at 60 fps, no cloth | IK cannot respect limits without visible popping |
+| 2 First garment | bolero on the moving child form, zero body crossings, stiffness experiment, cloth-cloth DAT | crossings or blow-ups under ordinary poses at the chosen budget |
+| 3 Full experience | four garments, Check, Print, `/live/`, home hero, share card, fallbacks, end-to-end tests, deploy | — |
+
+Side work: measure `simd128` for the wasm engine (scalar vs SIMD, same digest) and adopt it only with a
+Safari-safe fallback build.
+
+## Testing
+
+- Network parity: WGSL forward pass against `tests/fixtures/oracle/nedo/nedo-synthetic-v1.json` (always)
+  and `nedo-2026-12-05-reference.json` (with the converted weights), headless Chromium on SwiftShader.
+- Element gradient parity: GPU membrane + hinge + inertia + gravity gradient against the CPU engine's on
+  an exported state.
+- Physics: a sheet over a sphere settles, never goes non-finite, and ends outside the sphere; a cloth
+  on a moving body keeps zero vertices inside the body over a scripted pose sequence.
+- Rig: FK + LBS reproduces the bake; IK reaches reachable targets, clamps unreachable ones, never
+  exceeds a limit, stays finite at straight-arm singularities.
+- End to end: the `/live/` page in headless Chromium (SwiftShader) loads, poses by scripted drags,
+  reports telemetry, and shows no console errors; screenshots are looked at.
+- Speed: only on real hardware. This server has no GPU; the benchmark page reports what a visitor's GPU does.
+
+## No-claim boundaries
+
+The live view is a fixed-budget neural preview on a synthetic form: not a Newton-tolerance equilibrium,
+not a fit claim, and its speed figures are the visitor's hardware, not ours. Parity (network vs PyTorch)
+and physics (known answers) are reported separately, as everywhere in this project.
+
+## Measurements
+
+(Filled in as they are taken.)

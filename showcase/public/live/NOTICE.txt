@@ -1,0 +1,13 @@
+The live figure on franken-textiles.com runs the Neural Deformable Optimizer (NeDO) in your browser.
+
+NeDO: Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen, "Neural Deformable Optimizer", 2026.
+Source and checkpoint: https://github.com/zhojyu/nedo at commit ef77a7c9738d705e24c7d5644e4ef968ea6f485a,
+checkpoints/2026-12-05.pt (SHA-256 2be06733c735120e89ad008b1a79e216290a3026db9b83d5cb6389e06b3c498f),
+licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0; upstream LICENSE
+SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4).
+
+nedo-2026-12-05.ftxnedo is that checkpoint's 113,574 parameters, converted without change of values to the
+FrankenTextiles weight container by tools/nedo/convert_nedo.py (payload SHA-256
+1e6d969912ff353553ab3ba1c70fde08852c9ce65ae355d7df5b08499a390e09). The WebGPU network in engine/nedo-net.mjs is
+FrankenTextiles' own port of the upstream network definition (nedo/nn/network.py), checked against the upstream
+PyTorch outputs.
