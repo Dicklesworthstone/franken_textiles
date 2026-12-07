@@ -111,6 +111,9 @@ export default function LiveRoom() {
             {status.check && status.check.phase !== "running" && <button type="button" className="live-check live-check-back"
               onClick={() => command.current?.({ kind: "resume" })}>Back to posing</button>}
 
+            <a className="live-check live-print" href="/patterns/bolero.pdf" download>Print this pattern &middot; A4 PDF</a>
+            <p className="live-note">The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew.</p>
+
             <dl className="live-readout">
               <div><dt>Solver</dt><dd>NeDO on WebGPU</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>

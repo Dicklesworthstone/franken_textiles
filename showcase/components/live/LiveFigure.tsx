@@ -142,6 +142,14 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     };
+    // Nothing is solved or drawn while the figure is off screen or the tab is hidden (a page can hold it below the fold).
+    let onScreen = true;
+    const seen = new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; wake(); });
+    seen.observe(surface);
+    const wake = () => {
+      if (alive && engine && raf === 0 && onScreen && !document.hidden && status.phase === "live") raf = requestAnimationFrame(tick);
+    };
+    document.addEventListener("visibilitychange", wake);
     const observer = new ResizeObserver(resize);
     observer.observe(surface);
     resize();
@@ -398,14 +406,15 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       publish();
       if (!checker) {
         checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
-        checker.onmessage = ({ data }) => {
+        checker.onmessage = (event: MessageEvent) => {
+          const reply = event.data;
           if (!frozen) return;
-          if (data.type === "progress") status.check = { phase: "running", line: data.line };
-          else if (data.type === "error") status.check = { phase: "error", message: data.message };
-          else if (data.type === "certified") {
-            const r = data.report;
+          if (reply.type === "progress") status.check = { phase: "running", line: reply.line };
+          else if (reply.type === "error") status.check = { phase: "error", message: reply.message };
+          else if (reply.type === "certified") {
+            const r = reply.report;
             if (r.refusal) {
-              status.check = { phase: "refused", message: r.refusal.message, offending: r.offending_vertices?.length ?? 0, seconds: data.seconds };
+              status.check = { phase: "refused", message: r.refusal.message, offending: r.offending_vertices?.length ?? 0, seconds: reply.seconds };
             } else {
               const checked = Float32Array.from(r.cloth);
               let worst = 0;
@@ -414,7 +423,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
               }
               frozen.checked = checked;
               status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
-                seconds: data.seconds, differenceMm: worst * 1000 };
+                seconds: reply.seconds, differenceMm: worst * 1000 };
               status.showing = "checked";
             }
           }
@@ -434,7 +443,8 @@ export default function LiveFigure({ onStatus, command, clothId }: {
     // ---- the frame loop -----------------------------------------------------------------------------------------
     let statsFrom = performance.now(), framesSince = 0, clothFrom = 0, diagBusy = false;
     function tick(now: number) {
-      if (!alive || !engine) return;
+      raf = 0;
+      if (!alive || !engine || !onScreen || document.hidden) return;
       raf = requestAnimationFrame(tick);
       if (engine.lost) {
         Object.assign(status, { phase: "failed", message: "The graphics card stopped the simulation (device lost). Reload the page to start again." });
@@ -516,6 +526,8 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
       observer.disconnect();
+      seen.disconnect();
+      document.removeEventListener("visibilitychange", wake);
       look.dispose();
       orbit.dispose();
       garment?.dispose();

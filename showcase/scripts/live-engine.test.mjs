@@ -16,7 +16,7 @@ const skip = (!existsSync(STAGED) && "weights not staged") || (!existsSync(MANIF
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH ?? "default";
 // The stiffness experiment's knobs (docs/live-cloth-plan.md): body contact stiffness (N/m) and NeDO iterations per substep.
-const OPTIONS = { contactStiffness: Number(process.env.LIVE_K ?? 1000), iterations: Number(process.env.LIVE_ITERS ?? 5) };
+const OPTIONS = { contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined, iterations: Number(process.env.LIVE_ITERS ?? 5) };
 
 let server, base, browser;
 before(async () => {
@@ -131,7 +131,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT });
   assert.ok(!result.error, result.error);
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
-  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness} N/m, ${OPTIONS.iterations} iterations: worst clearance during the run ${worst} mm`);
+  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${OPTIONS.iterations} iterations: worst clearance during the run ${worst} mm`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
     `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form`);
   const last = result.log.at(-1);

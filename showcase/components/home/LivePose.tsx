@@ -12,12 +12,15 @@ const LiveFigure = dynamic(() => import("../live/LiveFigure"), { ssr: false });
 export default function LivePose() {
   const box = useRef<HTMLDivElement>(null);
   const [start, setStart] = useState(false);
+  // Desktops start the figure when it scrolls into view; phones and small screens ask first (it is heavy work).
+  const [offer, setOffer] = useState(false);
   const [status, setStatus] = useState<LiveStatus>({ phase: "checking" });
   const [pose, setPose] = useState("rest");
   const command = useRef<((c: LiveCommand) => void) | null>(null);
   const onStatus = useCallback((s: LiveStatus) => setStatus(s), []);
   useEffect(() => {
     if (!box.current || typeof navigator === "undefined" || !("gpu" in navigator)) return;
+    if (!matchMedia("(pointer: fine) and (min-width: 900px)").matches) { setOffer(true); return; }
     const io = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) { setStart(true); io.disconnect(); }
     }, { rootMargin: "240px" });
@@ -38,6 +41,8 @@ export default function LivePose() {
           <figcaption><span className="micro">Pose B</span>Left arm raised: the sleeve and side lift with it</figcaption></figure>
       </div>}
       {start && !live && !gone && <p className="lb-live-state micro" role="status">Starting the live figure on your graphics card&hellip;</p>}
+      {offer && !start && <button type="button" className="lb-live-start" onClick={() => { setOffer(false); setStart(true); }}>
+        Pose it live on this device</button>}
       {live && <p className="lb-live-state micro" role="status">Live &middot; drag the form</p>}
     </div>
     {live && <div className="lb-live-poses" role="group" aria-label="Poses">
