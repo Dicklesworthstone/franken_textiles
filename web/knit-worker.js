@@ -61,7 +61,7 @@ self.onmessage = async ({ data: msg }) => {
         ? msg.bytes
         : ArrayBuffer.isView(msg.bytes)
           ? new Uint8Array(msg.bytes.buffer, msg.bytes.byteOffset, msg.bytes.byteLength)
-          : msg.bytes instanceof ArrayBuffer
+          : msg.bytes instanceof ArrayBuffer || Object.prototype.toString.call(msg.bytes) === "[object ArrayBuffer]"
             ? new Uint8Array(msg.bytes)
             : null;
       if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_NEDO_WEIGHTS_BYTES) {
