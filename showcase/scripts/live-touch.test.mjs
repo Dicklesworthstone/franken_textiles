@@ -1,4 +1,4 @@
-// Touch posing on /live/: a one-finger drag on the form's left wrist (real touch events through the DevTools protocol,
+// Touch posing on /live/: a one-finger drag on the form's left forearm (real touch events through the DevTools protocol,
 // on a touch-enabled phone viewport) moves the left arm, as a mouse drag does.
 //   LIVE_SITE=http://localhost:PORT node --test scripts/live-touch.test.mjs
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-test("a one-finger drag on the wrist poses the arm", { skip, timeout: 900_000 }, async () => {
+test("a one-finger drag on the forearm poses the arm", { skip, timeout: 900_000 }, async () => {
   const context = await browser.newContext({ viewport: { width: 412, height: 915 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   const page = await context.newPage();
   const errors = [];
@@ -26,8 +26,9 @@ test("a one-finger drag on the wrist poses the arm", { skip, timeout: 900_000 },
   await page.locator(".live-figure").scrollIntoViewIfNeeded();
   await page.waitForTimeout(1000);
   const before = await page.evaluate(() => window.__ftxLive.values());
-  const hand = await page.evaluate(() => window.__ftxLive.screenOf("wrist.L"));
-  assert.ok(hand, "wrist on screen");
+  // the forearm (the wrist itself sits under the zoom buttons at a phone's edge)
+  const hand = await page.evaluate(() => window.__ftxLive.screenOf("lowerarm01.L"));
+  assert.ok(hand, "forearm on screen");
   const cdp = await context.newCDPSession(page);
   const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
   await touch("touchStart", hand.x, hand.y);
@@ -38,7 +39,7 @@ test("a one-finger drag on the wrist poses the arm", { skip, timeout: 900_000 },
   const after = await page.evaluate(() => window.__ftxLive.values());
   const moved = after.filter(([, v], k) => Math.abs(v - before[k][1]) > 0.05).map(([name]) => name);
   console.log(`while touching: "${help}"; joints moved: ${moved.join(", ")}`);
-  assert.match(help, /Moving the wrist/);
+  assert.match(help, /Moving the (lowerarm|upperarm|wrist)/);
   assert.ok(moved.some(n => n.startsWith("shoulderL")), `left shoulder moved: ${moved}`);
   assert.deepEqual(errors, []);
   await context.close();

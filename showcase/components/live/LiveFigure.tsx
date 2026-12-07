@@ -148,6 +148,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     };
     home();
     const look = fullControls(orbit, canvas, { home, turnKeys: true });
+    // A limb is dragged with one finger, so the figure keeps every touch on the canvas (as in the posing room;
+    // fullControls sets pan-y so a finger scrolls the page past ordinary 3D views).
+    canvas.style.touchAction = "none";
     // The garment's box (three.js frame) once dressed: the home view fits it across and down the canvas.
     let fitBox: THREE.Box3 | null = null;
     let viewMoved = false;
