@@ -84,22 +84,28 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
   `NedoHistory` ranges (auto-populated for `outfit.rs`). Default and `--features parallel` /
   `wasm32` builds remain 100% bit-identical across thread counts and targets.
   - *Opt-in FrankenTorch backend (`--features frankentorch`, `nedo::ft_facade` single chokepoint)*:
-    routes the 5 heavy tile GEMMs (`k, n >= 32`, 98.9% of FLOPs) through
+    routes both the 5 heavy NeDO tile GEMMs (`k, n >= 32`, 98.9% of FLOPs) via
     `frankentorch-kernel-cpu` (`ft_kernel_cpu::matmul_tensor_contiguous_f32_into`, pinned `=0.1.1`)
-    with AVX2 8×8 blocked pre-transposed `[K, N]` weights (`ft_kernel_cpu::transpose_2d_f32`),
-    early physical-core Rayon pool auto-configuration (`ft_kernel_cpu::pool::configure_global_pool()`,
-    avoiding SMT hyperthread contention while honoring `RAYON_NUM_THREADS` / `FT_RAYON_WIDTH`),
-    bounded worker-local tile reuse (`with_worker_tile`, `<= 2 MiB/thread`, separate full + uneven
-    tail output buffers and cached `TensorMeta` so `reused_output == true` on 100% of steady-state
-    calls with zero heap allocs or zero-fills), load-balanced tiling (`choose_ft_tile_v`, up to
-    `432` rows at `W=96` keeping 121–1728v meshes at 1 tile/thread and `MAX_WIDTH = 512` strictly
-    below `PAR_MIN_FLOPS`), 8-lane SIMD-friendly LayerNorm reductions + read-only final-block
-    residual LayerNorm (mirroring `add_layer_norm_forward_f32`, eliminating dead `scratch.hidden`
-    writeback), 0-ULP register-tiled `csr_neighbor_mean_tile_f32` (all builds), runtime-dispatched
-    AVX2+FMA (`KernelFmaAvx2`), and automatic MXCSR `0x1F80` restoration — keeping `ftx-drape`
-    `#![forbid(unsafe_code)]` and zero extra deps on default / `wasm32` builds. Hardware FMA stays
-    thread-count-invariant and within `<= 1e-5` of pinned PyTorch `2026-12-05.pt` (`~1e-6` ULP
-    difference from non-FMA SSE2/WASM).
+    AND supernodal sparse LDLT right-looking blocked elimination (`FT_BLOCK_NB = 24`) plus
+    lower-trapezoidal trailing/Schur-complement updates (`FT_SCHUR_BLOCK_COLS = 16`,
+    `sparse/direct.rs::schur_trailing_update_frankentorch`) via
+    `ft_kernel_cpu::matmul_rhs_transposed_contiguous_f64_into` (`dgemm_bt`). Features AVX2 8×8
+    blocked pre-transposed `[K, N]` weights (`ft_kernel_cpu::transpose_2d_f32`), early
+    physical-core Rayon pool auto-configuration (`ft_kernel_cpu::pool::configure_global_pool()`,
+    avoiding SMT hyperthread contention on both NeDO and `ProjectedNewton` while honoring
+    `RAYON_NUM_THREADS` / `FT_RAYON_WIDTH`), bounded worker-local buffer reuse (`with_worker_tile`,
+    `with_schur_pack_f64_scratch`, `with_schur_f64_scratch`, `<= 2 MiB/thread`, separate full +
+    uneven tail output buffers and cached `TensorMeta` so `reused_output == true` on 100% of
+    steady-state calls with zero heap allocs or zero-fills), load-balanced tiling
+    (`choose_ft_tile_v`, up to `432` rows at `W=96` keeping 121–1728v meshes at 1 tile/thread and
+    `MAX_WIDTH = 512` strictly below `PAR_MIN_FLOPS`), 8-lane SIMD-friendly LayerNorm reductions +
+    read-only final-block residual LayerNorm (mirroring `add_layer_norm_forward_f32`, eliminating
+    dead `scratch.hidden` writeback), 0-ULP register-tiled `csr_neighbor_mean_tile_f32` (all
+    builds), runtime-dispatched AVX2+FMA (`KernelFmaAvx2`), and automatic MXCSR `0x1F80`
+    restoration — keeping `ftx-drape` `#![forbid(unsafe_code)]` and zero extra deps on default /
+    `wasm32` builds. Hardware FMA stays bit-for-bit thread-count-invariant (`1T == 3T == 4T`
+    verified on 25,600+ DOF saddle-point KKT with 2×2 and delayed pivots) and within `<= 1e-5` of
+    pinned PyTorch `2026-12-05.pt` (`~1e-6` ULP difference from non-FMA SSE2/WASM).
 - **Thickness-aware DAT & gradient-only path (`nedo::dat`, `Contact::gradient`, `Solver::gradient_ctx`)**:
   per-vertex separating-plane truncation with half-space margin `m = 0.5 * thickness + separation_eps`
   (exact upstream DAT at `thickness == 0`, strict positive IPC barrier gap `distance' > thickness`
@@ -134,12 +140,20 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
       - `N=441`: Baseline Rust `5.550 ms` → Pure-Safe portable `1.179 ms` (`x86-64-v3`: `0.664 ms`) → **FrankenTorch portable `0.534 ms`** (`10.4×` vs baseline, `1.52×` faster than PyTorch `0.810 ms`).
       - `N=961`: Baseline Rust `11.942 ms` → Pure-Safe portable `2.071 ms` (`x86-64-v3`: `1.387 ms`) → **FrankenTorch portable `1.165 ms`** (`10.3×` vs baseline, `1.24×` faster than PyTorch `1.450 ms`).
       - `N=2500`: Baseline Rust `29.119 ms` → Pure-Safe portable `5.924 ms` (`x86-64-v3`: `2.547 ms`) → **FrankenTorch portable `2.808 ms`** (`10.4×` vs baseline, `2.15×` faster than PyTorch `6.046 ms`).
-    - End-to-end cloth solve (`--features frankentorch`, 4T, `h=1/24 s`, `E=200 N/m`): `Nedo(Fixed, k=4, DAT)`
-      runs in `1.485 ms/step` at 121v (`3.6×` vs `ProjectedNewton` `5.350 ms`), `4.524 ms/step` at 441v
-      (`5.9×` vs `26.512 ms`), `15.549 ms/step` on `contact_20x20` (`1.10×` vs `17.050 ms`, `0` intersections,
-      `1.60e-4 N` residual), and `6.533 ms/step` at 961v (`10.8×` vs `70.621 ms`, `0` intersections, `1.98e-3 N`
-      residual); `Nedo(PN, k=4, DAT)` certifies exact Newton residuals (`1.13e-11` at 961v) in `83.173 ms/step`
-      (`39` vs `41` Newton iters, because upstream `2026-12-05.pt` was trained at `dt=1/300 s, tri_ke=10 N/m`).
+    - End-to-end cloth solve (`--features frankentorch`, quiet host load `0.41–1.08`, 4T / auto-pool,
+      `h=1/24 s`, `E=200 N/m`):
+      - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT accelerates `ProjectedNewton` across every size:
+        `hang_10x10` `4.739 ms/step` (4T, `-23.1%` vs pre-blocked `6.159 ms`), `hang_20x20` `24.291 ms/step`
+        (auto-pool, `-8.7%` vs `26.597 ms`; 1T `34.823` vs `37.553 ms`, `-7.3%`), `contact_20x20`
+        `15.716 ms/step` (4T; 1T `21.328` vs `23.764 ms`, `-10.3%`), `hang_30x30` `64.755 ms/step` at 4T
+        / `63.483 ms/step` on auto-pool (`-10.5%` / `-12.2%` vs pre-blocked `72.342 ms`; 1T `103.881` vs
+        `111.252 ms`, `-6.6%`), and `hang_30x30 Nedo(PN, k=4, DAT)` `70.174 ms/step` at 4T / `70.122 ms/step`
+        on auto-pool (`-10.4%` vs `78.322 ms`, exact `1.13e-11` residual, `39` vs `41` Newton iters).
+      - `Nedo(Fixed, k=4, DAT)` runs in `1.439 ms/step` at 121v (`3.3×` vs `ProjectedNewton`),
+        `4.307 ms/step` at 441v (auto-pool, `5.6×` vs `24.291 ms`), `13.170 ms/step` on `contact_20x20`
+        (auto-pool, `1.21×` vs `15.989 ms`, `0` intersections, `2.87e-4 N` residual), and `5.991 ms/step`
+        at 961v (4T, `10.8×` vs `64.755 ms`, `0` intersections, `1.99e-3 N` residual). Pure `forward_step`
+        auto-pool medians reach `1.090 ms` (`N=961`) and `2.649 ms` (`N=2500`, `3.69×` scaling on 4 cores).
 
 **Browser live figure (outside this crate, `ftx-ruyy`).** `showcase/public/live/engine/` is a separate WebGPU
 port, in f32, of the NeDO forward pass (checked against the PyTorch oracles) and of the membrane and quadratic-hinge

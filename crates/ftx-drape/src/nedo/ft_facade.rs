@@ -56,6 +56,44 @@ const MAX_SCHUR_CACHED_F64: usize = 262_144;
 
 thread_local! {
     static FT_SCHUR_F64_CACHE: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    static FT_SCHUR_PACK_CACHE: RefCell<(Vec<f64>, Vec<f64>)> =
+        const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Runs `f` with worker-local reusable `(l_rm, w_rm)` `Vec<f64>` pack buffers sized for
+/// `(l_len, w_len)` elements, avoiding per-front heap allocations during sparse LDLT trailing
+/// and Schur-complement updates.
+#[inline]
+pub(crate) fn with_schur_pack_f64_scratch<R>(
+    l_len: usize,
+    w_len: usize,
+    f: impl FnOnce(&mut [f64], &mut [f64]) -> R,
+) -> R {
+    let mut f_opt = Some(f);
+    if l_len.saturating_add(w_len) <= MAX_SCHUR_CACHED_F64 {
+        let res = FT_SCHUR_PACK_CACHE.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                let (l_buf, w_buf) = &mut *guard;
+                if l_buf.len() < l_len {
+                    l_buf.resize(l_len, 0.0);
+                }
+                if w_buf.len() < w_len {
+                    w_buf.resize(w_len, 0.0);
+                }
+                f_opt
+                    .take()
+                    .map(|func| func(&mut l_buf[..l_len], &mut w_buf[..w_len]))
+            } else {
+                None
+            }
+        });
+        if let Some(val) = res {
+            return val;
+        }
+    }
+    let mut l_fresh = vec![0.0_f64; l_len];
+    let mut w_fresh = vec![0.0_f64; w_len];
+    f_opt.take().expect("closure not yet invoked")(&mut l_fresh, &mut w_fresh)
 }
 
 /// Runs `f` with a worker-local reusable `Vec<f64>` scratch buffer sized for `needed` elements

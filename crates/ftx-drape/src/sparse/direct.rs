@@ -999,17 +999,39 @@ impl SymbolicLdlt {
             let mut dblocks: Vec<DBlock> = Vec::new();
             let mut deferred: Vec<Deferred> = Vec::new();
             let mut k = 0usize;
+            #[cfg(feature = "frankentorch")]
+            let mut block_start = 0usize;
+            #[cfg(feature = "frankentorch")]
+            let mut block_def_start = 0usize;
+            #[cfg(feature = "frankentorch")]
+            let mut block_end = next_ft_block_end(0, wf);
+            #[cfg(not(feature = "frankentorch"))]
+            let block_end = wf;
             while k < wf {
                 // The eliminations keep only the lower triangle current. The usual pivot, the current
                 // column, reads only that; the full search and its swaps also read the upper one, so it
                 // is copied over first: the values the eager mirror held, bit for bit.
-                let choice = match diagonal_pivot(&f, m, k, opts, zero_tol) {
-                    Some(choice) => choice,
-                    None => {
-                        mirror_block(&mut f, m, k, wf);
-                        choose_pivot(&f, m, wf, k, opts, zero_tol)
-                    }
-                };
+                let (choice, used_diagonal_fast_path) =
+                    match diagonal_pivot(&f, m, k, opts, zero_tol) {
+                        Some(choice) => (choice, true),
+                        None => {
+                            #[cfg(feature = "frankentorch")]
+                            if k > block_start && block_end < wf {
+                                flush_ft_fully_summed_block(
+                                    &mut f,
+                                    m,
+                                    wf,
+                                    block_end,
+                                    &deferred[block_def_start..],
+                                );
+                                block_start = k;
+                                block_def_start = deferred.len();
+                                block_end = next_ft_block_end(k, wf);
+                            }
+                            mirror_block(&mut f, m, k, wf);
+                            (choose_pivot(&f, m, wf, k, opts, zero_tol), false)
+                        }
+                    };
                 match choice {
                     PivotChoice::One(q) => {
                         if q != k {
@@ -1028,8 +1050,15 @@ impl SymbolicLdlt {
                             f[i + k * m] /= d;
                         }
                         // Fully-summed columns now (their lower triangle: see `mirror_block`); the
-                        // panel block after the loop.
-                        for jc in k + 1..wf {
+                        // panel block after the loop. Under `frankentorch` on wide fronts, fast-path
+                        // diagonal pivots update only the active micro-panel `k+1..block_end` and
+                        // flush `block_end..wf` in one BLAS-3 `dgemm_bt` call at block end.
+                        let inner_end = if used_diagonal_fast_path {
+                            block_end
+                        } else {
+                            wf
+                        };
+                        for jc in k + 1..inner_end {
                             let (left, right) = f.split_at_mut(jc * m);
                             let src = &left[k * m + jc..(k + 1) * m];
                             let cj = d * src[0];
@@ -1040,6 +1069,23 @@ impl SymbolicLdlt {
                         deferred.push(Deferred::One { col: k, d });
                         work.flops += ((m - k) as u64) * ((m - k) as u64);
                         k += 1;
+                        #[cfg(feature = "frankentorch")]
+                        if !used_diagonal_fast_path {
+                            block_start = k;
+                            block_def_start = deferred.len();
+                            block_end = next_ft_block_end(k, wf);
+                        } else if k == block_end && block_end < wf {
+                            flush_ft_fully_summed_block(
+                                &mut f,
+                                m,
+                                wf,
+                                block_end,
+                                &deferred[block_def_start..],
+                            );
+                            block_start = k;
+                            block_def_start = deferred.len();
+                            block_end = next_ft_block_end(k, wf);
+                        }
                     }
                     PivotChoice::Two(pq, qq) => {
                         if pq != k {
@@ -1100,6 +1146,12 @@ impl SymbolicLdlt {
                         f[(k + 1) + k * m] = 0.0;
                         f[k + (k + 1) * m] = 0.0;
                         k += 2;
+                        #[cfg(feature = "frankentorch")]
+                        {
+                            block_start = k;
+                            block_def_start = deferred.len();
+                            block_end = next_ft_block_end(k, wf);
+                        }
                     }
                     PivotChoice::Fail { best_abs, required } => {
                         if sym.parent == NONE {
@@ -1139,8 +1191,8 @@ impl SymbolicLdlt {
             let left = &*left;
             let panel = m - wf;
             #[cfg(feature = "frankentorch")]
-            let ran_ft_schur = if panel >= FT_SCHUR_MIN_PANEL && k_elim >= FT_SCHUR_MIN_K {
-                schur_panel_update_frankentorch(left, right, m, wf, k_elim, panel, &deferred);
+            let ran_ft_schur = if panel >= FT_SCHUR_MIN_COLS && k_elim >= FT_SCHUR_MIN_K {
+                schur_trailing_update_frankentorch(left, right, m, wf, panel, panel, &deferred);
                 true
             } else {
                 false
@@ -1249,108 +1301,203 @@ impl SymbolicLdlt {
 const PANEL_PARALLEL_WORK: usize = 1 << 18;
 /// Multiply-adds per task of a large front's panel update.
 const PANEL_TASK_WORK: usize = 1 << 16;
-/// Minimum supernode panel dimension routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur updates.
+/// Micro-panel width for right-looking blocked elimination of wide fully-summed supernode fronts
+/// (`wf >= FT_BLOCK_NB + FT_SCHUR_MIN_COLS`) under `frankentorch`.
 #[cfg(feature = "frankentorch")]
-const FT_SCHUR_MIN_PANEL: usize = 24;
-/// Minimum eliminated pivot columns routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur updates.
+const FT_BLOCK_NB: usize = 24;
+/// Minimum trailing column count routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur/trailing updates.
+#[cfg(feature = "frankentorch")]
+const FT_SCHUR_MIN_COLS: usize = 16;
+/// Minimum eliminated pivot columns routed to FrankenTorch AVX2+FMA `dgemm_bt` Schur/trailing updates.
 #[cfg(feature = "frankentorch")]
 const FT_SCHUR_MIN_K: usize = 12;
-/// Fixed column-block width (`8 * NR`) for lower-triangular Schur `dgemm_bt` updates. Keeping this
-/// constant independent of thread count makes `1T == 3T == 4T` bit-for-bit identical.
+/// Fixed column-block width (`4 * MR = 2 * NR`) for lower-triangular `dgemm_bt` updates.
+/// Keeping this constant independent of thread count makes `1T == 3T == 4T` bit-for-bit identical
+/// while minimizing upper-triangle waste and improving 4-core Rayon load balance.
 #[cfg(feature = "frankentorch")]
-const FT_SCHUR_BLOCK_COLS: usize = 32;
+const FT_SCHUR_BLOCK_COLS: usize = 16;
 
-/// Blocked lower-triangular Schur-complement update `right -= L21 * D11 * L21^T` backed by
-/// FrankenTorch's runtime-dispatched AVX2+FMA `dgemm_bt` (with automatic MXCSR `0x1F80` restore).
+#[cfg(feature = "frankentorch")]
+#[inline]
+fn next_ft_block_end(k: usize, wf: usize) -> usize {
+    if wf.saturating_sub(k) >= FT_BLOCK_NB + FT_SCHUR_MIN_COLS {
+        k + FT_BLOCK_NB
+    } else {
+        wf
+    }
+}
+
+/// Flushes a micro-panel of fast-path `Deferred::One` pivots onto trailing fully-summed columns
+/// `block_end..wf` (covering all rows `jc..m`), routing large blocks through AVX2+FMA `dgemm_bt`
+/// and tiny early-interrupted blocks through the direct scalar rank-1 loop.
+#[cfg(feature = "frankentorch")]
+fn flush_ft_fully_summed_block(
+    f: &mut [f64],
+    m: usize,
+    wf: usize,
+    block_end: usize,
+    deferred_slice: &[Deferred],
+) {
+    let n_cols = wf - block_end;
+    let n_rows = m - block_end;
+    let (left, rest) = f.split_at_mut(block_end * m);
+    let trailing = &mut rest[..n_cols * m];
+    if n_cols >= FT_SCHUR_MIN_COLS && deferred_slice.len() >= FT_SCHUR_MIN_K {
+        schur_trailing_update_frankentorch(
+            left,
+            trailing,
+            m,
+            block_end,
+            n_cols,
+            n_rows,
+            deferred_slice,
+        );
+    } else {
+        for (idx, column) in trailing.chunks_mut(m).enumerate() {
+            let jc = block_end + idx;
+            let dst = &mut column[jc..m];
+            for p in deferred_slice {
+                if let Deferred::One { col, d } = p {
+                    let k = *col;
+                    let src = &left[k * m + jc..(k + 1) * m];
+                    let cj = d * src[0];
+                    for (x, &s) in dst.iter_mut().zip(src) {
+                        *x -= s * cj;
+                    }
+                } else {
+                    unreachable!("fast-path micro-panel only defers 1x1 diagonal pivots");
+                }
+            }
+        }
+    }
+}
+
+/// Blocked lower-trapezoidal update `trailing -= L * D * L_cols^T` backed by FrankenTorch's
+/// runtime-dispatched AVX2+FMA `dgemm_bt` (with automatic MXCSR `0x1F80` restore) and zero-alloc
+/// worker-local scratch buffers.
 ///
-/// Computes `W21_block[bw, k_elim] @ L21_rows[chunk_bh, k_elim]^T` so each output row is contiguous
-/// down column `col` of column-major `right`, enabling unit-stride lower-triangle subtraction.
+/// Serves both right-looking blocked elimination of wide fully-summed supernode fronts
+/// (`n_rows = m - block_end >= n_cols = wf - block_end`, accelerating root and separator fronts)
+/// and the final `panel × panel` Schur complement (`n_rows == n_cols == panel`).
+///
+/// Computes `W_block[bw, b_k] @ L_rows[chunk_bh, b_k]^T` so each output row is contiguous down
+/// column `col` of column-major `trailing`, enabling unit-stride lower-triangle subtraction.
 /// Every `dgemm_bt` call stays strictly below `ft-kernel-cpu`'s `PAR_MIN_FLOPS` (`16.78M`),
 /// preventing nested Rayon contention and keeping factorization bit-identical across thread counts.
 #[cfg(feature = "frankentorch")]
-fn schur_panel_update_frankentorch(
+fn schur_trailing_update_frankentorch(
     left: &[f64],
-    right: &mut [f64],
+    trailing: &mut [f64],
     m: usize,
-    wf: usize,
-    k_elim: usize,
-    panel: usize,
-    deferred: &[Deferred],
+    col_offset: usize,
+    n_cols: usize,
+    n_rows: usize,
+    deferred_slice: &[Deferred],
 ) {
-    let mut l21_rm = vec![0.0_f64; panel * k_elim];
-    let mut w21_rm = vec![0.0_f64; panel * k_elim];
-    for i0 in (0..panel).step_by(32) {
-        let i1 = (i0 + 32).min(panel);
-        for p in deferred {
-            match p {
-                Deferred::One { col, d } => {
-                    let c = *col;
-                    let col_l = &left[c * m + wf + i0..c * m + wf + i1];
-                    let d = *d;
-                    for (off, &lv) in col_l.iter().enumerate() {
-                        let idx = (i0 + off) * k_elim + c;
-                        l21_rm[idx] = lv;
-                        w21_rm[idx] = d * lv;
-                    }
-                }
-                Deferred::Two { col, a, b } => {
-                    let c = *col;
-                    let col_l0 = &left[c * m + wf + i0..c * m + wf + i1];
-                    let col_l1 = &left[(c + 1) * m + wf + i0..(c + 1) * m + wf + i1];
-                    let a_sub = &a[i0..i1];
-                    let b_sub = &b[i0..i1];
-                    for off in 0..(i1 - i0) {
-                        let idx = (i0 + off) * k_elim + c;
-                        l21_rm[idx] = col_l0[off];
-                        l21_rm[idx + 1] = col_l1[off];
-                        w21_rm[idx] = a_sub[off];
-                        w21_rm[idx + 1] = b_sub[off];
-                    }
-                }
-            }
-        }
+    debug_assert!(n_rows >= n_cols);
+    debug_assert_eq!(col_offset + n_rows, m);
+    debug_assert_eq!(trailing.len(), n_cols * m);
+    let b_k: usize = deferred_slice
+        .iter()
+        .map(|p| match p {
+            Deferred::One { .. } => 1,
+            Deferred::Two { .. } => 2,
+        })
+        .sum();
+    if b_k == 0 || n_cols == 0 {
+        return;
     }
 
-    let l21 = &l21_rm;
-    let w21 = &w21_rm;
-    let update_block = |block_idx: usize, run: &mut [f64]| {
-        let j0 = block_idx * FT_SCHUR_BLOCK_COLS;
-        let bw = run.len() / m;
-        let w_block = &w21[j0 * k_elim..(j0 + bw) * k_elim];
-        // Keep every dgemm_bt call strictly below ft-kernel-cpu PAR_MIN_FLOPS (1 << 24 = 16.78M)
-        // so both row and column internal parallelism stay off (zero nested Rayon, thread-invariant).
-        let bh_cap = ((14_000_000 / (bw * k_elim).max(1)) / 4 * 4).max(4);
-        let max_bh = (panel - j0).min(bh_cap);
-        crate::nedo::ft_facade::with_schur_f64_scratch(bw * max_bh, |buf| {
-            let mut r0 = j0;
-            while r0 < panel {
-                let r1 = (r0 + bh_cap).min(panel);
-                let chunk_bh = r1 - r0;
-                let l_rows = &l21[r0 * k_elim..r1 * k_elim];
-                crate::nedo::ft_facade::dgemm_bt_into(buf, bw, k_elim, chunk_bh, w_block, l_rows);
-                for col in 0..bw {
-                    let r_start = r0.max(j0 + col);
-                    if r_start >= r1 {
-                        continue;
-                    }
-                    let dst = &mut run[col * m + wf + r_start..col * m + wf + r1];
-                    let src = &buf[col * chunk_bh + (r_start - r0)..(col + 1) * chunk_bh];
-                    for (x, &s) in dst.iter_mut().zip(src) {
-                        *x -= s;
+    crate::nedo::ft_facade::with_schur_pack_f64_scratch(
+        n_rows * b_k,
+        n_cols * b_k,
+        |l_rm, w_rm| {
+            for i0 in (0..n_rows).step_by(32) {
+                let i1 = (i0 + 32).min(n_rows);
+                let w_end = i1.min(n_cols).saturating_sub(i0);
+                let mut p_idx = 0usize;
+                for p in deferred_slice {
+                    match p {
+                        Deferred::One { col, d } => {
+                            let c = *col;
+                            let col_l = &left[c * m + col_offset + i0..c * m + col_offset + i1];
+                            let d = *d;
+                            for (off, &lv) in col_l.iter().enumerate() {
+                                let idx = (i0 + off) * b_k + p_idx;
+                                l_rm[idx] = lv;
+                                if off < w_end {
+                                    w_rm[idx] = d * lv;
+                                }
+                            }
+                            p_idx += 1;
+                        }
+                        Deferred::Two { col, a, b } => {
+                            debug_assert_eq!(n_rows, n_cols);
+                            let c = *col;
+                            let col_l0 = &left[c * m + col_offset + i0..c * m + col_offset + i1];
+                            let col_l1 =
+                                &left[(c + 1) * m + col_offset + i0..(c + 1) * m + col_offset + i1];
+                            let a_sub = &a[i0..i1];
+                            let b_sub = &b[i0..i1];
+                            for off in 0..(i1 - i0) {
+                                let idx = (i0 + off) * b_k + p_idx;
+                                l_rm[idx] = col_l0[off];
+                                l_rm[idx + 1] = col_l1[off];
+                                w_rm[idx] = a_sub[off];
+                                w_rm[idx + 1] = b_sub[off];
+                            }
+                            p_idx += 2;
+                        }
                     }
                 }
-                r0 = r1;
+                debug_assert_eq!(p_idx, b_k);
             }
-        });
-    };
 
-    if panel.saturating_mul(panel).saturating_mul(k_elim) >= PANEL_PARALLEL_WORK {
-        crate::par::for_each_chunk_mut(right, m * FT_SCHUR_BLOCK_COLS, update_block);
-    } else {
-        for (block_idx, run) in right.chunks_mut(m * FT_SCHUR_BLOCK_COLS).enumerate() {
-            update_block(block_idx, run);
-        }
-    }
+            let l_ro: &[f64] = l_rm;
+            let w_ro: &[f64] = w_rm;
+            let update_block = |block_idx: usize, run: &mut [f64]| {
+                let j0 = block_idx * FT_SCHUR_BLOCK_COLS;
+                let bw = run.len() / m;
+                let w_block = &w_ro[j0 * b_k..(j0 + bw) * b_k];
+                // Keep every dgemm_bt call strictly below ft-kernel-cpu PAR_MIN_FLOPS (1 << 24 = 16.78M)
+                // so both row and column internal parallelism stay off (zero nested Rayon, thread-invariant).
+                let bh_cap = ((14_000_000 / (bw * b_k).max(1)) / 4 * 4).max(4);
+                let max_bh = (n_rows - j0).min(bh_cap);
+                crate::nedo::ft_facade::with_schur_f64_scratch(bw * max_bh, |buf| {
+                    let mut r0 = j0;
+                    while r0 < n_rows {
+                        let r1 = (r0 + bh_cap).min(n_rows);
+                        let chunk_bh = r1 - r0;
+                        let l_rows = &l_ro[r0 * b_k..r1 * b_k];
+                        crate::nedo::ft_facade::dgemm_bt_into(
+                            buf, bw, b_k, chunk_bh, w_block, l_rows,
+                        );
+                        for col in 0..bw {
+                            let r_start = r0.max(j0 + col);
+                            if r_start >= r1 {
+                                continue;
+                            }
+                            let dst =
+                                &mut run[col * m + col_offset + r_start..col * m + col_offset + r1];
+                            let src = &buf[col * chunk_bh + (r_start - r0)..(col + 1) * chunk_bh];
+                            for (x, &s) in dst.iter_mut().zip(src) {
+                                *x -= s;
+                            }
+                        }
+                        r0 = r1;
+                    }
+                });
+            };
+
+            if n_cols.saturating_mul(n_rows).saturating_mul(b_k) >= PANEL_PARALLEL_WORK {
+                crate::par::for_each_chunk_mut(trailing, m * FT_SCHUR_BLOCK_COLS, update_block);
+            } else {
+                for (block_idx, run) in trailing.chunks_mut(m * FT_SCHUR_BLOCK_COLS).enumerate() {
+                    update_block(block_idx, run);
+                }
+            }
+        },
+    );
 }
 /// Entries of L below which a subtree's share of a solve is not worth a task of its own.
 #[cfg(feature = "parallel")]
@@ -2753,7 +2900,7 @@ mod tests {
         }
 
         let mut actual = initial_right;
-        schur_panel_update_frankentorch(&left, &mut actual, m, wf, k_elim, panel, &deferred);
+        schur_trailing_update_frankentorch(&left, &mut actual, m, wf, panel, panel, &deferred);
 
         // Upper triangle and rows < wf must remain bit-for-bit untouched; lower triangle matches <= 1e-12.
         let mut max_lower_err = 0.0_f64;
@@ -2773,7 +2920,57 @@ mod tests {
         }
         assert!(
             max_lower_err < 1e-12,
-            "schur_panel_update_frankentorch max_lower_err {max_lower_err} >= 1e-12"
+            "schur_trailing_update_frankentorch (square panel) max_lower_err {max_lower_err} >= 1e-12"
+        );
+
+        // Also test rectangular mid-front flush (n_rows > n_cols) with shifted pivot slice `block_start..block_end`.
+        let block_start = 5usize;
+        let block_end = 21usize; // 16 fast-path 1x1 pivots
+        let rect_wf = 46usize; // 25 trailing fully-summed cols (non-multiple of FT_SCHUR_BLOCK_COLS=16)
+        let rect_m = 71usize; // 50 trailing rows (25 fully-summed + 25 panel rows below)
+        let mut f_rect: Vec<f64> = (0..rect_m * rect_m)
+            .map(|i| (((i * 29) % 107) as f64 - 53.0) * 0.02)
+            .collect();
+        let rect_def: Vec<Deferred> = (block_start..block_end)
+            .map(|col| Deferred::One {
+                col,
+                d: if col % 2 == 0 { 1.5 } else { -2.25 } + 0.05 * col as f64,
+            })
+            .collect();
+        let mut f_expected = f_rect.clone();
+        for jc in block_end..rect_wf {
+            let (l, r) = f_expected.split_at_mut(jc * rect_m);
+            let dst = &mut r[jc..rect_m];
+            for p in &rect_def {
+                if let Deferred::One { col, d } = p {
+                    let src = &l[col * rect_m + jc..(col + 1) * rect_m];
+                    let cj = d * src[0];
+                    for (x, &s) in dst.iter_mut().zip(src) {
+                        *x -= s * cj;
+                    }
+                }
+            }
+        }
+        flush_ft_fully_summed_block(&mut f_rect, rect_m, rect_wf, block_end, &rect_def);
+        let mut max_rect_err = 0.0_f64;
+        for c in 0..rect_m {
+            for r in 0..rect_m {
+                let in_target = c >= block_end && c < rect_wf && r >= c;
+                if in_target {
+                    max_rect_err = max_rect_err
+                        .max((f_rect[r + c * rect_m] - f_expected[r + c * rect_m]).abs());
+                } else {
+                    assert_eq!(
+                        f_rect[r + c * rect_m].to_bits(),
+                        f_expected[r + c * rect_m].to_bits(),
+                        "rectangular flush modified untouched entry ({r}, {c})"
+                    );
+                }
+            }
+        }
+        assert!(
+            max_rect_err < 1e-12,
+            "flush_ft_fully_summed_block max_rect_err {max_rect_err} >= 1e-12"
         );
     }
 }
