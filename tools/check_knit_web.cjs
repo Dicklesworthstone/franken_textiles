@@ -2325,8 +2325,14 @@ const nedoSolverReport = {
   pattern_sha256: "b".repeat(64),
   settings: { newton_strategy: nedoDrapeMsg.payload.settings.newton_strategy },
   numerical: {
-    nedo_fixed_budget: true,
-    no_claim: "fixed-budget neural rollout (not Newton-tolerance equilibrium)",
+    nedo: {
+      polish: "fixed_iterations",
+      truncation: "dat",
+      nedo_iterations_total: 40,
+      fixed_budget_steps: 4,
+      max_final_residual_n: 0.02,
+      no_claim: "Fixed-iteration NeDO steps certify penetration-free DAT/ACCD and constitutive-domain admission only; they are not Newton-tolerance equilibrium certificates or physical fit claims.",
+    },
   },
 };
 workerInstance.onmessage({
@@ -2354,7 +2360,7 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.drapeOut.hidden, false);
 assert.match(elMap.drapeSummary.textContent, /solver=nedo\(fixed_iterations, k=10\)/);
-assert.match(elMap.drapeSummary.textContent, /fixed-budget neural rollout \(not Newton-tolerance equilibrium\)/);
+assert.match(elMap.drapeSummary.textContent, /Fixed-iteration NeDO steps certify penetration-free DAT\/ACCD/);
 elMap.drapeNedoIterations.value = "8";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNewtonStrategy.handlers.change();

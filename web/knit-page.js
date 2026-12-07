@@ -1649,8 +1649,9 @@ function renderDrape(res, drapeContext) {
   if (report.settings?.adaptive_barrier) solverTags.push("adaptive_barrier");
   if (report.settings?.time_subdivision === true) solverTags.push("time_subdivision");
   const solverSuffix = solverTags.length ? ` · solver=${solverTags.join("+")}` : "";
-  const fixedBudgetNote = report.numerical?.nedo_fixed_budget === true
-    ? ` · ${report.numerical.no_claim || "fixed-budget neural rollout (not Newton-tolerance equilibrium)"}`
+  const nedoNum = report.numerical?.nedo;
+  const fixedBudgetNote = nedoNum && Number(nedoNum.fixed_budget_steps) > 0
+    ? ` · ${nedoNum.no_claim || "fixed-budget neural rollout (not Newton-tolerance equilibrium)"}`
     : "";
   document.getElementById("drapeSummary").textContent =
     `${frames[0].length} stitch-surface vertices · ${mesh.garment.triangles.length} triangles · ${frames.length} retained states · settled: ${report.settled === true} · flags: ${(report.gating || []).join(", ") || "none reported"}${solverSuffix}${fixedBudgetNote}${rung1Summary} · physical knitting and wearer fit remain unqualified.`;

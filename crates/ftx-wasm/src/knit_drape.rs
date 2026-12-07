@@ -429,6 +429,9 @@ pub fn knit_drape_json_with_nedo(
         "scope":scope,
         "hardware_execution_authorized":false,"physical_knitting_validated":false,"fit_claimed":false,
     });
+    if let Some(nedo) = result.numerical_nedo_json(knit_options.drape_opts.newton_strategy) {
+        report["numerical"] = json!({ "nedo": nedo });
+    }
     if let Some(audit) = &patch_rung1 {
         report["patch_audit_rung1"] = json!(audit);
     }

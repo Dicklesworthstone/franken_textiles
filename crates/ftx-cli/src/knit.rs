@@ -2569,6 +2569,9 @@ pub(super) fn cmd_drape_knit(
         "fit_claimed": false,
     });
     attach_knit_drape_solver_options(&mut report, opts);
+    if let Some(nedo) = drape_res.numerical_nedo_json(opts.newton_strategy) {
+        report["numerical"] = json!({ "nedo": nedo });
+    }
     if let Some(audit) = &patch_audit_val {
         report["patch_audit"] = audit.clone();
     }
@@ -2610,6 +2613,9 @@ pub(super) fn cmd_drape_knit(
         "fit_claimed": false,
     });
     attach_knit_drape_solver_options(&mut result, opts);
+    if let Some(nedo) = drape_res.numerical_nedo_json(opts.newton_strategy) {
+        result["numerical"] = json!({ "nedo": nedo });
+    }
     if let Some(audit) = patch_audit_val {
         result["patch_audit"] = audit;
     }

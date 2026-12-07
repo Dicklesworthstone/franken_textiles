@@ -37,6 +37,13 @@ use crate::stepping::SubdivisionOptions;
 /// Standard gravity (m/s²) of the drape phase.
 pub const GRAVITY: f64 = 9.81;
 
+/// Gating flag emitted whenever any accepted drape step used unpolished fixed-iteration NeDO
+/// rollout (`NedoPolish::FixedIterations`), which never certifies Newton-tolerance equilibrium.
+pub const NEDO_FIXED_BUDGET_FLAG: &str = "nedo_fixed_budget_not_newton_converged";
+
+/// Explicit Four-Claims no-claim boundary published on fixed-budget NeDO rollout reports.
+pub const NEDO_FIXED_BUDGET_NO_CLAIM: &str = "Fixed-iteration NeDO steps certify penetration-free DAT/ACCD and constitutive-domain admission only; they are not Newton-tolerance equilibrium certificates or physical fit claims.";
+
 const SETTLE_SPEED_M_S: f64 = 1e-3;
 const SETTLE_QUIET_STEPS: usize = 3;
 
@@ -1543,13 +1550,16 @@ fn max_or_nan(a: f64, b: f64) -> f64 {
     }
 }
 
-/// Preserve reference metrics; native acceptance additionally requires a quiet instantaneous tail.
+/// Preserve reference metrics; native acceptance additionally requires a quiet instantaneous tail
+/// with Newton-tolerance convergence (fixed-budget neural rollout never counts as Newton-settled).
 fn consecutive_quiet_steps(phase: &PhaseReport) -> usize {
     phase
         .samples
         .iter()
         .rev()
-        .take_while(|s| s.solve.converged && s.max_speed_m_s <= SETTLE_SPEED_M_S)
+        .take_while(|s| {
+            s.solve.converged && !s.solve.nedo_fixed_budget && s.max_speed_m_s <= SETTLE_SPEED_M_S
+        })
         .count()
 }
 
@@ -1581,12 +1591,12 @@ fn add_numerical_report(
     if !opts.newton_strategy.is_default() {
         report["numerical"]["newton_strategy"] = json!(opts.newton_strategy);
     }
+    let mut fixed_budget_steps = 0usize;
     if let NewtonStrategy::Nedo {
         polish, truncation, ..
     } = opts.newton_strategy
     {
         let mut nedo_iterations_total = 0usize;
-        let mut fixed_budget_steps = 0usize;
         let mut max_final_residual_n = 0.0_f64;
         for sample in sew.samples.iter().chain(&drape.samples) {
             if let Some(partition) = &sample.time_subdivision {
@@ -1612,9 +1622,11 @@ fn add_numerical_report(
                 .map(|w| w.payload_sha256()),
         });
         if fixed_budget_steps > 0 {
-            nedo_entry["no_claim"] = json!(
-                "Fixed-iteration NeDO steps certify penetration-free DAT/ACCD and constitutive-domain admission only; they are not Newton-tolerance equilibrium certificates or physical fit claims."
+            nedo_entry["no_claim"] = json!(NEDO_FIXED_BUDGET_NO_CLAIM);
+            report["numerical"]["step_acceptance"] = json!(
+                "fixed-iteration NeDO rollout (penetration-free DAT/ACCD and constitutive-domain admission only; Newton equilibrium tolerance not certified)"
             );
+            report["numerical"]["settled"] = json!(false);
         }
         report["numerical"]["nedo"] = nedo_entry;
     }
@@ -1705,12 +1717,25 @@ fn add_numerical_report(
             .take(SETTLE_QUIET_STEPS)
             .map(|s| s.max_speed_m_s)
             .fold(drape.max_speed, max_or_nan);
-        let flag = format!(
-            "not numerically settled (maximum speed over the last {SETTLE_QUIET_STEPS} steps {window_speed} m/s; need {SETTLE_QUIET_STEPS} consecutive steps <= {SETTLE_SPEED_M_S} m/s): rerun with more drape steps"
-        );
+        if fixed_budget_steps == 0 || !window_speed.is_finite() || window_speed > SETTLE_SPEED_M_S {
+            let flag = format!(
+                "not numerically settled (maximum speed over the last {SETTLE_QUIET_STEPS} steps {window_speed} m/s; need {SETTLE_QUIET_STEPS} consecutive steps <= {SETTLE_SPEED_M_S} m/s): rerun with more drape steps"
+            );
+            for key in ["flags", "gating"] {
+                if let Some(flags) = report[key].as_array_mut() {
+                    flags.push(json!(flag));
+                }
+            }
+        }
+    }
+    if fixed_budget_steps > 0 {
         for key in ["flags", "gating"] {
-            if let Some(flags) = report[key].as_array_mut() {
-                flags.push(json!(flag));
+            if let Some(flags) = report[key].as_array_mut()
+                && !flags
+                    .iter()
+                    .any(|v| v.as_str() == Some(NEDO_FIXED_BUDGET_FLAG))
+            {
+                flags.push(json!(NEDO_FIXED_BUDGET_FLAG));
             }
         }
     }
@@ -3171,6 +3196,13 @@ mod knit_material_report_tests {
                 .get("no_claim")
                 .is_none()
         );
+        assert!(
+            !polished_report["gating"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f.as_str() == Some(NEDO_FIXED_BUDGET_FLAG))
+        );
 
         let step_nedo_fixed = crate::scene::PhaseStep {
             solve: crate::SolveReport {
@@ -3181,7 +3213,7 @@ mod knit_material_report_tests {
                 residual: 0.02,
                 ..crate::SolveReport::default()
             },
-            max_speed_m_s: 0.005,
+            max_speed_m_s: 0.0005,
             contact: None,
             time_subdivision: None,
         };
@@ -3196,16 +3228,35 @@ mod knit_material_report_tests {
             None,
             &PhaseReport::default(),
             &PhaseReport {
-                steps: 1,
-                samples: vec![step_nedo_fixed],
+                steps: 3,
+                samples: vec![
+                    step_nedo_fixed.clone(),
+                    step_nedo_fixed.clone(),
+                    step_nedo_fixed,
+                ],
+                max_speed: 0.0005,
                 ..PhaseReport::default()
             },
             &opts_fixed,
             None,
             0.0,
         );
-        assert_eq!(fixed_report["numerical"]["nedo"]["fixed_budget_steps"], 1);
+        assert_eq!(fixed_report["numerical"]["nedo"]["fixed_budget_steps"], 3);
+        assert_eq!(fixed_report["numerical"]["consecutive_quiet_steps"], 0);
+        assert_eq!(fixed_report["numerical"]["settled"], false);
+        assert!(
+            fixed_report["numerical"]["step_acceptance"]
+                .as_str()
+                .unwrap()
+                .contains("fixed-iteration NeDO")
+        );
         assert!(fixed_report["numerical"]["nedo"]["no_claim"].is_string());
+        assert_eq!(
+            fixed_report["gating"],
+            json!([NEDO_FIXED_BUDGET_FLAG]),
+            "quiet-speed fixed-budget rollout must still gate on non-Newton convergence without misleading speed flag"
+        );
+        assert_eq!(fixed_report["flags"], fixed_report["gating"]);
 
         let bad_opts = DrapeOptions {
             newton_strategy: NewtonStrategy::Nedo {

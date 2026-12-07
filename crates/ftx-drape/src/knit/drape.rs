@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ftx_core::{Refusal, RefusalCode, Vec3, det};
-use ftx_pattern::knit::KnitDoc;
+use ftx_pattern::knit::{DrapeUncertaintyReceipt, KnitDoc};
 use ftx_pattern::material_bending::BendingTensor;
 use ftx_pattern::material_catalog::ResolvedMaterial;
 use ftx_pattern::material_response::StrainDomain;
@@ -21,7 +21,9 @@ use crate::contact::Body;
 use crate::elements::Membrane;
 use crate::material::KnitMaterial;
 use crate::nedo::NedoWeights;
-use crate::run::{DrapeBody, DrapeOptions, GRAVITY};
+use crate::run::{
+    DrapeBody, DrapeOptions, GRAVITY, NEDO_FIXED_BUDGET_FLAG, NEDO_FIXED_BUDGET_NO_CLAIM,
+};
 use crate::stepping::SubdivisionOptions;
 
 use super::constitutive::KnitShellAssessment;
@@ -67,11 +69,17 @@ pub struct KnitDrapeResult {
     pub quiet_gravity_steps: usize,
     /// Total Newton iterations across executed steps.
     pub newton_iterations: usize,
+    /// Total NeDO neural iterations across executed steps (0 when NeDO is unused).
+    pub nedo_iterations: usize,
+    /// Number of accepted substeps that ran unpolished fixed-iteration NeDO rollout.
+    pub nedo_fixed_budget_steps: usize,
+    /// Peak final gradient infinity-norm residual (N) across executed substeps.
+    pub nedo_max_final_residual_n: f64,
     /// Number of unconverged steps.
     pub unconverged_steps: usize,
     /// Maximum vertex speed on the final step (m/s).
     pub max_speed_m_s: f64,
-    /// True only after the declared gravity phase has a three-step quiet tail.
+    /// True only after the declared gravity phase has a three-step quiet tail with Newton convergence.
     pub settled: bool,
     /// True if draped as a closed tubular garment rather than a curved open panel.
     pub is_tubular: bool,
@@ -79,6 +87,36 @@ pub struct KnitDrapeResult {
     pub course_range: [u32; 2],
     /// Wale index span `[min_wale, max_wale]`.
     pub wale_range: [i32; 2],
+}
+
+impl KnitDrapeResult {
+    /// Returns the canonical `numerical.nedo` JSON block when `strategy` is
+    /// [`NewtonStrategy::Nedo`], matching `ftx_drape::run::add_numerical_report`, or `None` for
+    /// non-NeDO drapes so legacy JSON stays byte-identical.
+    #[must_use]
+    pub fn numerical_nedo_json(&self, strategy: NewtonStrategy) -> Option<Value> {
+        let NewtonStrategy::Nedo {
+            polish, truncation, ..
+        } = strategy
+        else {
+            return None;
+        };
+        let mut entry = json!({
+            "polish": polish,
+            "truncation": truncation,
+            "nedo_iterations_total": self.nedo_iterations,
+            "fixed_budget_steps": self.nedo_fixed_budget_steps,
+            "max_final_residual_n": self.nedo_max_final_residual_n,
+            "weights_sha256": self
+                .solver
+                .nedo_weights()
+                .map(|w| w.payload_sha256()),
+        });
+        if self.nedo_fixed_budget_steps > 0 {
+            entry["no_claim"] = json!(NEDO_FIXED_BUDGET_NO_CLAIM);
+        }
+        Some(entry)
+    }
 }
 
 /// Source-matched continuum patch diagnostic. This is not an independent yarn-level solve.
@@ -975,6 +1013,9 @@ pub fn drape_knit_doc_with_nedo(
     let mut frames = Vec::with_capacity(max_steps + 1);
     frames.push(placement.positions);
     let mut newton_iterations = 0usize;
+    let mut nedo_iterations = 0usize;
+    let mut nedo_fixed_budget_steps = 0usize;
+    let mut nedo_max_final_residual_n = 0.0_f64;
     let mut max_speed_m_s = 0.0_f64;
     let mut quiet_gravity_steps = 0usize;
     let mut drape_steps_run = 0usize;
@@ -1024,9 +1065,12 @@ pub fn drape_knit_doc_with_nedo(
         remaining_trials -= report.trials;
         for (step, speed) in report.accepted.iter().zip(speeds) {
             newton_iterations += step.solve.iterations;
+            nedo_iterations += step.solve.nedo_iterations;
+            nedo_fixed_budget_steps += usize::from(step.solve.nedo_fixed_budget);
+            nedo_max_final_residual_n = nedo_max_final_residual_n.max(step.solve.residual);
             max_speed_m_s = speed;
             if gravity {
-                quiet_gravity_steps = if speed <= QUIET_SPEED_M_S {
+                quiet_gravity_steps = if !step.solve.nedo_fixed_budget && speed <= QUIET_SPEED_M_S {
                     quiet_gravity_steps + 1
                 } else {
                     0
@@ -1042,12 +1086,28 @@ pub fn drape_knit_doc_with_nedo(
             contact.adapt_barrier_stiffness(&solver.x);
         }
     }
-    let assessment = solver.assess_knit_shell(
+    let mut assessment = solver.assess_knit_shell(
         surface.pattern_sha256.clone(),
         opts.material.sha256().to_string(),
         None,
         material.evidence,
     )?;
+    if nedo_fixed_budget_steps > 0 {
+        let mut gating_flags = assessment.receipt.gating_flags.clone();
+        if !gating_flags.iter().any(|f| f == NEDO_FIXED_BUDGET_FLAG) {
+            gating_flags.push(NEDO_FIXED_BUDGET_FLAG.to_owned());
+        }
+        assessment.receipt = DrapeUncertaintyReceipt::seal(
+            assessment.receipt.pattern_sha256.clone(),
+            assessment.receipt.material_sha256.clone(),
+            assessment.receipt.max_strain_ratio,
+            assessment.receipt.jamming_margin,
+            assessment.receipt.edge_curl_rad,
+            assessment.receipt.crease_risk,
+            gating_flags,
+            assessment.receipt.evidence,
+        )?;
+    }
     material.report["gauge"] = json!(doc.gauge);
     material.report["source_wale_density_present"] = json!(
         opts.material
@@ -1086,9 +1146,14 @@ pub fn drape_knit_doc_with_nedo(
         drape_steps_run,
         quiet_gravity_steps,
         newton_iterations,
+        nedo_iterations,
+        nedo_fixed_budget_steps,
+        nedo_max_final_residual_n,
         unconverged_steps: 0,
         max_speed_m_s,
-        settled: drape_steps_run > 0 && quiet_gravity_steps >= QUIET_GRAVITY_STEPS,
+        settled: drape_steps_run > 0
+            && quiet_gravity_steps >= QUIET_GRAVITY_STEPS
+            && nedo_fixed_budget_steps == 0,
         is_tubular: surface.topology == KnitSurfaceTopology::Tube,
         course_range: surface.course_range,
         wale_range: surface.wale_range,
