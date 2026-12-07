@@ -139,7 +139,7 @@ export default function LiveRoom() {
               <p><b>{status.check.phase === "refused" ? "Not admitted." : "Could not check."}</b>{" "}
                 {status.check.phase === "refused" ? `The production solver found that ${status.check.message}` : status.check.message}</p>
             </div>}
-            {status.check && status.check.phase !== "running" && <button type="button" className="live-check live-check-back"
+            {status.check && <button type="button" className="live-check live-check-back"
               onClick={() => command.current?.({ kind: "resume" })}>Back to posing</button>}
 
             <a className="live-check live-print" href={g.print.href} download={g.print.download || undefined}>{g.print.label}</a>

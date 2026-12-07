@@ -89,6 +89,16 @@ const bytes = async (url: string) => {
   return r;
 };
 
+// The help line's word for a grabbed bone. The rig's bones are MakeHuman's (finger3-1.L, upperarm02.R, spine03,
+// breast.L, oris01, ...); the band of neck under the cap is skinned partly to jaw and face bones, so those read "neck".
+function partName(bone: string) {
+  const limb: [RegExp, string][] = [[/^(finger|thumb|metacarpal)/, "hand"], [/^wrist/, "wrist"], [/^lowerarm/, "forearm"],
+    [/^upperarm/, "upper arm"], [/^(clavicle|shoulder)/, "shoulder"], [/^upperleg/, "thigh"], [/^lowerleg/, "lower leg"], [/^(foot|toe)/, "foot"]];
+  const part = limb.find(([re]) => re.test(bone))?.[1];
+  if (part) return `${/\.L$/.test(bone) ? "left " : /\.R$/.test(bone) ? "right " : ""}${part}`;
+  return /^(spine|breast|pelvis|root)/.test(bone) ? "trunk" : "neck";
+}
+
 function neckBasis([a, b, c]: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) {
   const e1 = b.clone().sub(a).normalize();
   const t = c.clone().sub(a);
@@ -408,8 +418,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
       ray.setFromCamera(pointer, camera);
     };
+    // A frozen pose (being checked) is not posed: a press on it turns the view like one on the background.
     const grabbable = (event: PointerEvent) => {
-      if (!engine || !bodyMesh || !bodyGeometry) return null;
+      if (!engine || !bodyMesh || !bodyGeometry || frozen) return null;
       aim(event);
       const hit = ray.intersectObject(bodyMesh, false)[0];
       if (!hit || hit.faceIndex == null || !hit.face) return null;
@@ -434,7 +445,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), g.point);
       engine.poser.grab(g.bone, toFtx(g.point));
       drag = { target: toFtx(g.point) };
-      status.grabbing = g.name.replace(/\.L$/, " (left)").replace(/\.R$/, " (right)").replace(/\d+/g, "");
+      status.grabbing = partName(g.name);
       publish();
     };
     const move = (event: PointerEvent) => {
@@ -529,6 +540,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
               status.showing = "checked";
             }
           }
+          publish();
+        };
+        // a worker that could not load (or died) never replies: say so instead of "starting" for ever
+        checker.onerror = () => {
+          checker?.terminate();
+          checker = null;
+          if (!frozen) return;
+          status.check = { phase: "error", message: "The production solver could not start in this browser." };
           publish();
         };
       }

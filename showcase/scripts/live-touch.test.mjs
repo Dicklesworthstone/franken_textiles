@@ -39,7 +39,7 @@ test("a one-finger drag on the forearm poses the arm", { skip, timeout: 900_000 
   const after = await page.evaluate(() => window.__ftxLive.values());
   const moved = after.filter(([, v], k) => Math.abs(v - before[k][1]) > 0.05).map(([name]) => name);
   console.log(`while touching: "${help}"; joints moved: ${moved.join(", ")}`);
-  assert.match(help, /Moving the (lowerarm|upperarm|wrist)/);
+  assert.match(help, /Moving the left (forearm|upper arm|wrist)$/);
   assert.ok(moved.some(n => n.startsWith("shoulderL")), `left shoulder moved: ${moved}`);
   assert.deepEqual(errors, []);
   await context.close();

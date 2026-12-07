@@ -43,8 +43,10 @@ test("/live/ goes live on WebGPU, follows a drag and checks the pose", { skip, t
   await page.mouse.down();
   for (let k = 1; k <= 30; k++) { await page.mouse.move(hand.x + 2 * k, hand.y - 6 * k); await page.waitForTimeout(150); }
   await page.waitForTimeout(5000);
-  log("while dragging:", await page.textContent(".live-help"));
+  const help = await page.textContent(".live-help");
+  log("while dragging:", help);
   await page.mouse.up();
+  assert.match(help, /^Moving the left (hand|wrist|forearm)$/);
   const afterDrag = await page.evaluate(() => window.__ftxLive.values());
   const moved = afterDrag.filter(([name, v], k) => Math.abs(v - before[k][1]) > 0.05).map(([name]) => name);
   log("joints moved:", moved.join(", "));
@@ -66,7 +68,7 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("dolman:", readout);
   assert.match(readout, /2,284/);
-  assert.equal(await page.getAttribute(".live-panel [aria-label=Garment] button[aria-pressed=true]", "aria-pressed"), "true");
+  assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /dolman/);
   assert.deepEqual(errors, []);
   await page.close();
 });
