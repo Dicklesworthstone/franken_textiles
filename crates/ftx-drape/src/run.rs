@@ -1574,24 +1574,8 @@ fn add_numerical_report(
 ) {
     let quiet = consecutive_quiet_steps(drape);
     let gravity_simulated = drape.steps > 0;
-    let settled = gravity_simulated.then_some(quiet >= SETTLE_QUIET_STEPS);
-    report["numerical"] = json!({
-        "step_acceptance":"every Newton solve converged; stalled steps are refused without advancing the accepted state",
-        "newton_correction_speed_tolerance_m_s":opts.tol,
-        "time_step_s":opts.step,
-        "velocity_tolerance_m_s":SETTLE_SPEED_M_S,
-        "required_quiet_steps":SETTLE_QUIET_STEPS,
-        "consecutive_quiet_steps":quiet,
-        "gravity_simulated":gravity_simulated,
-        "settled":settled,
-        "sew":sew,
-        "drape":drape,
-        "basis":"Newton correction/h and instantaneous speed; reference settled remains the legacy window-drift metric, not static stress equilibrium or real fit"
-    });
-    if !opts.newton_strategy.is_default() {
-        report["numerical"]["newton_strategy"] = json!(opts.newton_strategy);
-    }
     let mut fixed_budget_steps = 0usize;
+    let mut nedo_summary: Option<Value> = None;
     if let NewtonStrategy::Nedo {
         polish, truncation, ..
     } = opts.newton_strategy
@@ -1623,11 +1607,33 @@ fn add_numerical_report(
         });
         if fixed_budget_steps > 0 {
             nedo_entry["no_claim"] = json!(NEDO_FIXED_BUDGET_NO_CLAIM);
-            report["numerical"]["step_acceptance"] = json!(
-                "fixed-iteration NeDO rollout (penetration-free DAT/ACCD and constitutive-domain admission only; Newton equilibrium tolerance not certified)"
-            );
-            report["numerical"]["settled"] = json!(false);
         }
+        nedo_summary = Some(nedo_entry);
+    }
+    let settled =
+        gravity_simulated.then_some(fixed_budget_steps == 0 && quiet >= SETTLE_QUIET_STEPS);
+    let step_acceptance = if fixed_budget_steps > 0 {
+        "fixed-iteration NeDO rollout (penetration-free DAT/ACCD and constitutive-domain admission only; Newton equilibrium tolerance not certified)"
+    } else {
+        "every Newton solve converged; stalled steps are refused without advancing the accepted state"
+    };
+    report["numerical"] = json!({
+        "step_acceptance":step_acceptance,
+        "newton_correction_speed_tolerance_m_s":opts.tol,
+        "time_step_s":opts.step,
+        "velocity_tolerance_m_s":SETTLE_SPEED_M_S,
+        "required_quiet_steps":SETTLE_QUIET_STEPS,
+        "consecutive_quiet_steps":quiet,
+        "gravity_simulated":gravity_simulated,
+        "settled":settled,
+        "sew":sew,
+        "drape":drape,
+        "basis":"Newton correction/h and instantaneous speed; reference settled remains the legacy window-drift metric, not static stress equilibrium or real fit"
+    });
+    if !opts.newton_strategy.is_default() {
+        report["numerical"]["newton_strategy"] = json!(opts.newton_strategy);
+    }
+    if let Some(nedo_entry) = nedo_summary {
         report["numerical"]["nedo"] = nedo_entry;
     }
     if !opts.integrator.is_default() {
@@ -3257,6 +3263,101 @@ mod knit_material_report_tests {
             "quiet-speed fixed-budget rollout must still gate on non-Newton convergence without misleading speed flag"
         );
         assert_eq!(fixed_report["flags"], fixed_report["gating"]);
+
+        // Sew-only fixed-budget rollout (drape.steps == 0) must keep settled == null while still
+        // emitting the fixed-budget gating flag and honest step_acceptance.
+        let mut sew_only_fixed = json!({"flags": [], "gating": []});
+        add_numerical_report(
+            &mut sew_only_fixed,
+            None,
+            &PhaseReport {
+                steps: 1,
+                samples: vec![crate::scene::PhaseStep {
+                    solve: crate::SolveReport {
+                        converged: true,
+                        iterations: 0,
+                        nedo_iterations: 4,
+                        nedo_fixed_budget: true,
+                        residual: 0.02,
+                        ..crate::SolveReport::default()
+                    },
+                    max_speed_m_s: 0.0005,
+                    contact: None,
+                    time_subdivision: None,
+                }],
+                max_speed: 0.0005,
+                ..PhaseReport::default()
+            },
+            &PhaseReport::default(),
+            &opts_fixed,
+            None,
+            0.0,
+        );
+        assert_eq!(sew_only_fixed["numerical"]["gravity_simulated"], false);
+        assert!(sew_only_fixed["numerical"]["settled"].is_null());
+        assert_eq!(sew_only_fixed["gating"], json!([NEDO_FIXED_BUDGET_FLAG]));
+
+        // Mixed sew-fixed + drape-quiet with max_settle_steps must agree between settled and stop_reason.
+        let quiet_converged = crate::scene::PhaseStep {
+            solve: crate::SolveReport {
+                converged: true,
+                iterations: 0,
+                nedo_iterations: 0,
+                nedo_fixed_budget: false,
+                residual: 0.0,
+                ..crate::SolveReport::default()
+            },
+            max_speed_m_s: 0.0,
+            contact: None,
+            time_subdivision: None,
+        };
+        let opts_fixed_settle = DrapeOptions {
+            newton_strategy: NewtonStrategy::nedo_fixed_default(),
+            drape_steps: 2,
+            max_settle_steps: 1,
+            ..DrapeOptions::default()
+        };
+        let mut mixed_report = json!({"flags": [], "gating": []});
+        add_numerical_report(
+            &mut mixed_report,
+            None,
+            &PhaseReport {
+                steps: 1,
+                samples: vec![crate::scene::PhaseStep {
+                    solve: crate::SolveReport {
+                        converged: true,
+                        iterations: 0,
+                        nedo_iterations: 4,
+                        nedo_fixed_budget: true,
+                        residual: 0.02,
+                        ..crate::SolveReport::default()
+                    },
+                    max_speed_m_s: 0.0,
+                    contact: None,
+                    time_subdivision: None,
+                }],
+                ..PhaseReport::default()
+            },
+            &PhaseReport {
+                steps: 3,
+                samples: vec![
+                    quiet_converged.clone(),
+                    quiet_converged.clone(),
+                    quiet_converged,
+                ],
+                max_speed: 0.0,
+                ..PhaseReport::default()
+            },
+            &opts_fixed_settle,
+            None,
+            0.0,
+        );
+        assert_eq!(mixed_report["numerical"]["settled"], false);
+        assert_eq!(
+            mixed_report["numerical"]["settling"]["stop_reason"],
+            "step_limit"
+        );
+        assert_eq!(mixed_report["gating"], json!([NEDO_FIXED_BUDGET_FLAG]));
 
         let bad_opts = DrapeOptions {
             newton_strategy: NewtonStrategy::Nedo {
