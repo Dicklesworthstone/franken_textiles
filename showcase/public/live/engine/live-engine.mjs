@@ -34,6 +34,7 @@ export function garmentModel(header, blob) {
     // the production models (serde snake_case): axis_aligned | principal, quadratic | discrete_shells
     compressionModel: header.compression_model ?? "axis_aligned", bendingModel: header.bending_model ?? "quadratic",
     hingeRest: f("hinge_rest_angle"), hingeDihedralWeight: f("hinge_dihedral_weight"), hingeOrient: f("hinge_orient"),
+    elastics: u("elastic_v"), elasticRest: f("elastic_rest"), elasticEa: f("elastic_ea"),
     weld: u("weld"),
   };
 }

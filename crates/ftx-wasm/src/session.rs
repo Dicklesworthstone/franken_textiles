@@ -1834,9 +1834,10 @@ fn points_f32(values: &[f32], what: &str) -> Result<Vec<Vec3>, String> {
         .collect())
 }
 
-/// The gradient (N, xyz per solver vertex) of the membrane and hinge energies alone, each element by its
-/// production function and the solver's own material for it ([`ftx_drape::ClothModel::membrane_local`],
-/// [`ftx_drape::ClothModel::hinge_local`]).
+/// The gradient (N, xyz per solver vertex) of the membrane, hinge and elastic-segment energies alone, each
+/// element by its production function and the solver's own material for it
+/// ([`ftx_drape::ClothModel::membrane_local`], [`ftx_drape::ClothModel::hinge_local`],
+/// [`ftx_drape::ElasticSegment::local`]).
 fn elastic_gradient(model: &ftx_drape::ClothModel, x: &[Vec3]) -> Vec<f64> {
     let mut gradient = vec![0.0; 3 * x.len()];
     for (e, element) in model.membranes.iter().enumerate() {
@@ -1850,6 +1851,14 @@ fn elastic_gradient(model: &ftx_drape::ClothModel, x: &[Vec3]) -> Vec<f64> {
     for (h, hinge) in model.hinges.iter().enumerate() {
         let local = model.hinge_local(h, x);
         for (a, &v) in hinge.v.iter().enumerate() {
+            for k in 0..3 {
+                gradient[3 * v + k] += local.grad[3 * a + k];
+            }
+        }
+    }
+    for elastic in &model.elastics {
+        let local = elastic.local(x);
+        for (a, &v) in elastic.v.iter().enumerate() {
             for k in 0..3 {
                 gradient[3 * v + k] += local.grad[3 * a + k];
             }
@@ -1982,6 +1991,11 @@ impl Session {
         if per_hinge {
             arrays.floats("hinge_bending", rigidity.iter().copied());
         }
+        if !model.elastics.is_empty() {
+            arrays.indices("elastic_v", model.elastics.iter().flat_map(|e| e.v));
+            arrays.floats("elastic_rest", model.elastics.iter().map(|e| e.rest));
+            arrays.floats("elastic_ea", model.elastics.iter().map(|e| e.ea));
+        }
         arrays.indices("weld", self.scene.weld.iter().copied());
 
         let n = solver.x.len();
@@ -2009,7 +2023,6 @@ impl Session {
                 "fitted_strain_domain_gate",
             ),
             present(!model.panel_bending_patches().is_empty(), "panel_bending"),
-            present(!model.elastics.is_empty(), "elastic_segments"),
             present(
                 reported(solver.liquid_mass_report().map(|r| r.is_some())),
                 "liquid_mass",
@@ -2063,6 +2076,7 @@ impl Session {
         let included: Vec<&str> = [
             present(materials.len() > 1, "per_element_materials"),
             present(per_hinge, "per_hinge_bending"),
+            present(!model.elastics.is_empty(), "elastic_segments"),
             // described by `compression_model`, `bending_model` and the hinge_dihedral_weight /
             // hinge_orient / hinge_rest_angle arrays
             present(
@@ -2105,11 +2119,19 @@ impl Session {
                 "body_triangles": c.body.triangles.len(),
             })
         });
+        let mut counts = serde_json::Map::new();
+        counts.insert("vertices".into(), json!(n));
+        counts.insert("triangles".into(), json!(model.membranes.len()));
+        counts.insert("hinges".into(), json!(model.hinges.len()));
+        if !model.elastics.is_empty() {
+            counts.insert("elastics".into(), json!(model.elastics.len()));
+        }
+        counts.insert("materials".into(), json!(materials.len()));
+        counts.insert("mesh_vertices".into(), json!(self.scene.weld.len()));
         let header = json!({
             "schema": LIVE_GARMENT_SCHEMA,
-            "note": "The session's cloth model as the production solver uses it (ftx_drape::cloth::ClothModel), solver vertices, SI units, z up, the wearer facing -y. Membrane: f_c = sum_a x[tri_v[a]] * tri_g[a][c]; Green strain E = (f1.f1-1, f2.f2-1)/2, gamma = f1.f2; energy area * 1/2 E'^T Q E' with E' the compression softening of E: axis-aligned, or of the principal strains when compression_model is principal (MembraneElement::local_with_model). Hinge: 1/2 * B * weight * |sum_i k_i x_i|^2 (Hinge::local), or with bending_model discrete_shells 1/2 * B * hinge_dihedral_weight * (theta - hinge_rest_angle)^2 with theta = hinge_orient * atan2((n1 x n0).e/|e|, n0.n1), e = x1-x0, n0 = e x (x2-x0), n1 = (x3-x0) x e (Hinge::dihedral_local). Gradients are the elastic part only; inertia, gravity and contact are the solver's.",
-            "counts": {"vertices": n, "triangles": model.membranes.len(), "hinges": model.hinges.len(),
-                       "materials": materials.len(), "mesh_vertices": self.scene.weld.len()},
+            "note": "The session's cloth model as the production solver uses it (ftx_drape::cloth::ClothModel), solver vertices, SI units, z up, the wearer facing -y. Membrane: f_c = sum_a x[tri_v[a]] * tri_g[a][c]; Green strain E = (f1.f1-1, f2.f2-1)/2, gamma = f1.f2; energy area * 1/2 E'^T Q E' with E' the compression softening of E: axis-aligned, or of the principal strains when compression_model is principal (MembraneElement::local_with_model). Hinge: 1/2 * B * weight * |sum_i k_i x_i|^2 (Hinge::local), or with bending_model discrete_shells 1/2 * B * hinge_dihedral_weight * (theta - hinge_rest_angle)^2 with theta = hinge_orient * atan2((n1 x n0).e/|e|, n0.n1), e = x1-x0, n0 = e x (x2-x0), n1 = (x3-x0) x e (Hinge::dihedral_local). Elastic segments (when present): tension-only (elastic_ea/elastic_rest) * g(l - elastic_rest) with C^2 onset delta = 1e-4 m (ElasticSegment::local). Gradients are the elastic part only; inertia, gravity and contact are the solver's.",
+            "counts": counts,
             "materials": materials.iter().map(|m| json!({"q": m.q, "compression": m.compression, "transition": m.transition})).collect::<Vec<_>>(),
             "bending": model.bending,
             "bending_model": model.bending_model,
@@ -2125,9 +2147,9 @@ impl Session {
         (header, arrays.bytes)
     }
 
-    /// The gradient of the membrane and hinge energies alone (no inertia, gravity or contact) at solver
-    /// positions `x` (xyz per solver vertex, m): N per coordinate, by the production element functions with
-    /// the solver's material for each element, for checking a GPU port against.
+    /// The gradient of the membrane, hinge and elastic-segment energies alone (no inertia, gravity or
+    /// contact) at solver positions `x` (xyz per solver vertex, m): N per coordinate, by the production
+    /// element functions with the solver's material for each element, for checking a GPU port against.
     ///
     /// # Errors
     /// A length other than three numbers per solver vertex, or a non-finite position.
@@ -3510,6 +3532,127 @@ mod tests {
             "finite differences differ by {worst} N of {largest} N"
         );
         assert!(session.live_elastic_gradient(&x32[1..]).is_err());
+    }
+
+    #[test]
+    fn live_export_and_gradient_include_tension_only_elastic_segments() {
+        let mut session = session(0.015);
+        let n = session.scene.solver.x.len();
+        assert!(n >= 4);
+        let x0 = session.scene.solver.x.clone();
+        // Add three elastic segments covering all three tension-only branches: taut (e > 0),
+        // onset blend (-ELASTIC_ONSET < e < 0), and slack (e <= -ELASTIC_ONSET).
+        let d01 = (x0[1] - x0[0]).norm();
+        let d12 = (x0[2] - x0[1]).norm();
+        let d23 = (x0[3] - x0[2]).norm();
+        session.scene.solver.model.elastics = vec![
+            ftx_drape::ElasticSegment {
+                v: [0, 1],
+                rest: d01 * 0.8,
+                ea: 15.0,
+            },
+            ftx_drape::ElasticSegment {
+                v: [1, 2],
+                rest: d12 + 0.4 * ftx_drape::ELASTIC_ONSET,
+                ea: 12.0,
+            },
+            ftx_drape::ElasticSegment {
+                v: [2, 3],
+                rest: d23 + 0.01,
+                ea: 15.0,
+            },
+        ];
+        let (header, data) = session.live_export();
+        assert_eq!(header["counts"]["elastics"], 3);
+        assert!(
+            header["included"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "elastic_segments"),
+            "{header}"
+        );
+        assert!(
+            !header["unsupported"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "elastic_segments"),
+            "{header}"
+        );
+        for (name, dtype, count) in [
+            ("elastic_v", "u32", 6u64),
+            ("elastic_rest", "f32", 3u64),
+            ("elastic_ea", "f32", 3u64),
+        ] {
+            let a = &header["arrays"][name];
+            assert_eq!(
+                (a["dtype"].as_str(), a["count"].as_u64()),
+                (Some(dtype), Some(count)),
+                "{name}: {a}"
+            );
+            let off = a["offset"].as_u64().unwrap() as usize;
+            assert!(off + 4 * count as usize <= data.len());
+        }
+        // Check gradient against central finite differences on vertices 0..4 (membrane + hinge + elastic).
+        let x32: Vec<f32> = x0
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let grad = session.live_elastic_gradient(&x32).unwrap();
+        let x: Vec<Vec3> = x32
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[a, b, c]| Vec3::new(a.into(), b.into(), c.into()))
+            .collect();
+        let model = &session.scene.solver.model;
+        let energy = |pts: &[Vec3]| -> f64 {
+            (0..model.membranes.len())
+                .map(|e| model.membrane_energy(e, pts))
+                .sum::<f64>()
+                + (0..model.hinges.len())
+                    .map(|h| model.hinge_energy(h, pts))
+                    .sum::<f64>()
+                + model.elastics.iter().map(|s| s.energy(pts)).sum::<f64>()
+        };
+        let step = 1e-8;
+        let mut probe = x.clone();
+        let mut worst = 0.0_f64;
+        let mut scale = 0.0_f64;
+        for v in 0..4 {
+            for k in 0..3 {
+                let at = probe[v];
+                let mut moved = at;
+                match k {
+                    0 => moved.x += step,
+                    1 => moved.y += step,
+                    _ => moved.z += step,
+                }
+                probe[v] = moved;
+                let plus = energy(&probe);
+                moved = at;
+                match k {
+                    0 => moved.x -= step,
+                    1 => moved.y -= step,
+                    _ => moved.z -= step,
+                }
+                probe[v] = moved;
+                let minus = energy(&probe);
+                probe[v] = at;
+                let g = grad[3 * v + k];
+                scale = scale.max(g.abs());
+                worst = worst.max(((plus - minus) / (2.0 * step) - g).abs());
+            }
+        }
+        assert!(
+            scale > 1.0,
+            "taut elastic must contribute real force: {scale}"
+        );
+        assert!(
+            worst <= 1e-6 * scale,
+            "elastic gradient mismatch: worst {worst} of {scale}"
+        );
     }
 
     #[test]

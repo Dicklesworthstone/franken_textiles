@@ -10,7 +10,8 @@
 //   end      v = (x − x_prev)/h
 // The incremental potential is the production solver's discretisation (crates/ftx-drape/src/elements.rs:
 // `MembraneElement::local_with_model` gradient with axis-aligned or principal-strain compression softening,
-// `Hinge::local_with_model` gradient, quadratic or Discrete Shells), in f32, chosen by the export's models.
+// `Hinge::local_with_model` gradient, quadratic or Discrete Shells, and `ElasticSegment::local` gradient),
+// in f32, chosen by the export's models.
 // Body contact follows upstream NeDO (a plane per vertex and a penalty), not the production IPC barrier: a body
 // that overtakes a vertex within one substep yields a restoring force instead of an infeasible start.
 // No float atomics: elements write their per-vertex forces, vertices gather them through a CSR.
@@ -23,7 +24,7 @@ import { SelfContact } from "./self-gpu.mjs";
 // (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs); otherwise the production defaults
 // (axis-aligned softening, quadratic hinges, no cloth-cloth contact).
 const STRUCTS = /* wgsl */ `
-struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32 };
+struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32, S: u32, pad1: u32, pad2: u32, pad3: u32 };
 struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, -)
 fn finite3(v: vec3f) -> bool {
   let m = 0x7f800000u;
@@ -207,6 +208,43 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   hingeForce[4u * h + 3u] = vec4f(k.w * c, 0.0);
 }`;
 
+// Tension-only elastic segments (elements.rs ElasticSegment::local): (EA/rest)·g'(l − rest)·(d/|d|) with C²
+// slack-to-taut blend width δ = 1e-4 m (ELASTIC_ONSET). Writes (-f, +f) into hingeForce[4*H + 2*s .. +2]
+// so VERTEX gathers membrane, hinge and elastic forces without exceeding WebGPU's 8-storage-buffer limit.
+const ELASTIC = STRUCTS + /* wgsl */ `
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> elasticV: array<vec2u>;
+@group(0) @binding(3) var<storage, read> elasticP: array<vec2f>;   // (rest_m, ea_N)
+@group(0) @binding(4) var<storage, read_write> hingeForce: array<vec4f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let s = gid.x;
+  if (s >= C.S) { return; }
+  let v = elasticV[s];
+  let p = elasticP[s];
+  let rest = p.x;
+  let ea = p.y;
+  let d = x[v.y].xyz - x[v.x].xyz;
+  let l = length(d);
+  let e = l - rest;
+  let onset = 1e-4;
+  var g1 = 0.0;
+  if (e >= 0.0) {
+    g1 = e + 0.5 * onset;
+  } else if (e > -onset) {
+    let t = e + onset;
+    g1 = (t * t) / (2.0 * onset);
+  }
+  var f = vec3f(0.0);
+  if (l > 0.0 && g1 > 0.0 && rest > 0.0) {
+    f = ((ea / rest) * g1 / l) * d;
+  }
+  let base = 4u * C.H + 2u * s;
+  hingeForce[base] = vec4f(-f, 0.0);
+  hingeForce[base + 1u] = vec4f(f, 0.0);
+}`;
+
 const VERTEX = STRUCTS + /* wgsl */ `
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
@@ -217,7 +255,7 @@ const VERTEX = STRUCTS + /* wgsl */ `
 @group(0) @binding(6) var<storage, read> triForce: array<vec4f>;   // 3 per triangle
 @group(0) @binding(7) var<storage, read> contact: array<vec4f>;    // per vertex: (p, active) (n, lambda) (body motion, -)
 @group(0) @binding(8) var<storage, read_write> grad: array<vec4f>;
-@group(0) @binding(9) var<storage, read> hingeForce: array<vec4f>; // 4 per hinge
+@group(0) @binding(9) var<storage, read> hingeForce: array<vec4f>; // 4 per hinge, then 2 per elastic segment
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
@@ -413,21 +451,23 @@ function edgeIncidence(n, edges) {
   return out;
 }
 
-function incidence(n, tris, hinges) {
+function incidence(n, tris, hinges, elastics) {
   const T = tris.length / 3, H = hinges.length / 4;
+  const el = elastics ?? [];
   const counts = new Uint32Array(n);
   for (let k = 0; k < tris.length; k++) counts[tris[k]]++;
   for (let k = 0; k < hinges.length; k++) counts[hinges[k]]++;
+  for (let k = 0; k < el.length; k++) counts[el[k]]++;
   const ptr = new Uint32Array(n + 1);
   for (let i = 0; i < n; i++) ptr[i + 1] = ptr[i] + counts[i];
   const fill = ptr.slice(0, n);
   const entries = new Uint32Array(ptr[n]);
-  for (let k = 0; k < tris.length; k++) entries[fill[tris[k]]++] = k;           // triangle t corner a -> 3t + a
-  for (let k = 0; k < hinges.length; k++) entries[fill[hinges[k]]++] = 3 * T + k; // hinge h slot j -> 3T + 4h + j
+  for (let k = 0; k < tris.length; k++) entries[fill[tris[k]]++] = k;                       // triangle t corner a -> 3t + a
+  for (let k = 0; k < hinges.length; k++) entries[fill[hinges[k]]++] = 3 * T + k;          // hinge h slot j -> 3T + 4h + j
+  for (let k = 0; k < el.length; k++) entries[fill[el[k]]++] = 3 * T + 4 * H + k;          // elastic s end j -> 3T + 4H + 2s + j
   const out = new Uint32Array(n + 1 + entries.length);
   out.set(ptr, 0);
   out.set(entries, n + 1);
-  void H;
   return out;
 }
 
@@ -446,6 +486,10 @@ export class ClothSim {
     const n = (this.n = model.n);
     const T = (this.T = model.tris.length / 3);
     const H = (this.H = model.hinges.length / 4);
+    const nEl = (this.S = model.elastics ? model.elastics.length / 2 : 0);
+    if (nEl > 0 && !(model.elasticRest && model.elasticEa)) {
+      throw new Error("a garment with elastic segments needs elastic_rest and elastic_ea (re-bake it)");
+    }
     this.dt = o.dt ?? 1 / 300;
     this.iterations = o.iterations ?? 5;
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
@@ -455,7 +499,7 @@ export class ClothSim {
     const owned = (this.owned = []);
     const buf = (size, usage = S | CD | CS) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b; };
     const U = GPUBufferUsage.UNIFORM | CD;
-    this.counts = buf(32, U);
+    this.counts = buf(48, U);
     this.phys = buf(48, U);
     this.coll = buf(16 + 8 * 16, U);
     // edges for edge-midpoint contact (cloth-gpu VERTEX, body-gpu CONTACT)
@@ -471,10 +515,11 @@ export class ClothSim {
     // vertex planes, then edge-midpoint planes, then (cloth-cloth contact) a penalty plane per vertex
     this.contactBuf = buf((n + this.E) * 48 + (o.selfContact ? n * 32 : 0));
     this.triForce = buf(3 * T * 16);
-    this.hingeForce = buf(Math.max(1, 4 * H) * 16);
+    this.hingeForce = buf(Math.max(1, 4 * H + 2 * nEl) * 16);
     this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);
     this.hinge = buf(Math.max(1, H) * 16); this.hingeK = buf(Math.max(1, H) * 16); this.hingeW = buf(Math.max(1, H) * 4);
-    const incVertex = incidence(n, model.tris, model.hinges);
+    this.elasticV = buf(Math.max(1, nEl) * 8); this.elasticP = buf(Math.max(1, nEl) * 8);
+    const incVertex = incidence(n, model.tris, model.hinges, model.elastics);
     const incEdge = edgeIncidence(n, this.edges);
     // inc = [element CSR | edge CSR | edge endpoints (a, b) per edge]
     const incData = new Uint32Array(incVertex.length + incEdge.length + this.edges.length);
@@ -489,14 +534,16 @@ export class ClothSim {
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }
-    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags]));
+    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags, nEl, 0, 0, 0]));
     this.inc = buf(incData.byteLength);
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
     device.queue.writeBuffer(this.inc, 0, incData);
     this.upload(model);
 
-    const graph = buildGraph(n, meshEdges(model.tris));
+    const graphEdges = meshEdges(model.tris);
+    for (let s = 0; s < nEl; s++) graphEdges.push([model.elastics[2 * s], model.elastics[2 * s + 1]]);
+    const graph = buildGraph(n, graphEdges);
     // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application
     this.trunc = buf(n * 4);
     device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
@@ -508,9 +555,9 @@ export class ClothSim {
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
       entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
     const p = {
-      tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), vertex: pipe(VERTEX, "cloth-vertex"),
-      coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"), end: pipe(END, "cloth-end"),
-      diag: pipe(DIAG, "cloth-diag"),
+      tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), elastic: pipe(ELASTIC, "cloth-elastic"),
+      vertex: pipe(VERTEX, "cloth-vertex"), coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"),
+      end: pipe(END, "cloth-end"), diag: pipe(DIAG, "cloth-diag"),
     };
     const nv = Math.ceil(n / 256);
     this.passes = {
@@ -519,6 +566,7 @@ export class ClothSim {
       gradient: [
         { p: p.tri, g: group(p.tri, [[0, this.counts], [1, this.x], [2, this.tri], [3, this.triG], [4, this.mats], [5, this.triForce]]), n: Math.ceil(T / 64) },
         ...(H > 0 ? [{ p: p.hinge, g: group(p.hinge, [[0, this.counts], [1, this.x], [2, this.hinge], [3, this.hingeK], [4, this.hingeW], [5, this.hingeForce]]), n: Math.ceil(H / 64) }] : []),
+        ...(nEl > 0 ? [{ p: p.elastic, g: group(p.elastic, [[0, this.counts], [1, this.x], [2, this.elasticV], [3, this.elasticP], [4, this.hingeForce]]), n: Math.ceil(nEl / 64) }] : []),
         { p: p.vertex, g: group(p.vertex, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xt], [4, this.xPrev], [5, this.inc], [6, this.triForce], [7, this.contactBuf], [8, this.grad], [9, this.hingeForce]]), n: nv },
       ],
       end: [{ p: p.end, g: group(p.end, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xPrev], [4, this.v]]), n: nv }],
@@ -541,7 +589,7 @@ export class ClothSim {
 
   upload(model) {
     const { device, n } = this;
-    const T = this.T, H = this.H;
+    const T = this.T, H = this.H, nEl = this.S;
     const x4 = new Float32Array(4 * n), xt4 = new Float32Array(4 * n), v4 = new Float32Array(4 * n);
     for (let i = 0; i < n; i++) {
       for (let a = 0; a < 3; a++) { x4[4 * i + a] = model.x[3 * i + a]; xt4[4 * i + a] = model.x[3 * i + a]; v4[4 * i + a] = model.v?.[3 * i + a] ?? 0; }
@@ -580,6 +628,12 @@ export class ClothSim {
       const w = new Float32Array(H);
       for (let h = 0; h < H; h++) w[h] = rigidity(h) * model.hingeWeight[h];
       device.queue.writeBuffer(this.hingeW, 0, w);
+    }
+    if (nEl > 0) {
+      device.queue.writeBuffer(this.elasticV, 0, model.elastics);
+      const ep = new Float32Array(2 * nEl);
+      for (let s = 0; s < nEl; s++) { ep[2 * s] = model.elasticRest[s]; ep[2 * s + 1] = model.elasticEa[s]; }
+      device.queue.writeBuffer(this.elasticP, 0, ep);
     }
   }
 
