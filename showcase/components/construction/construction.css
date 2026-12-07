@@ -31,6 +31,14 @@
 .construction-motion .construction-chapters button:hover{background:#faf7f0;color:#202c33}
 .construction-chapters img{width:clamp(46px,5.2vw,78px);border-radius:2px;aspect-ratio:16/10;object-fit:cover;flex-shrink:0}.construction-motion .construction-chapters button[aria-pressed=true]{border-color:#a24628;background:#fffdf8;color:#202c33;font-weight:600}
 .construction-study :focus-visible{outline:2px solid #a24628;outline-offset:-2px}
+/* Wide windows: the band keeps its colour edge to edge, but its words and film line up with the header's content
+   edges (.wrap: 1440px column, clamp(22px,5.3vw,88px) padding) and the film sits in a framed panel, instead of the
+   film filling a 3000px window and the words hugging its left edge. */
+@media(min-width:1681px){
+  .construction-study:not(.construction-hero){grid-template-columns:minmax(300px,.62fr) minmax(0,1.38fr);align-items:center;gap:clamp(36px,3vw,64px);padding:clamp(40px,3.2vw,64px) calc(max(0px,(100% - 1440px)/2) + 88px)}
+  .construction-study:not(.construction-hero) .construction-copy{padding:0}
+  .construction-study:not(.construction-hero) .construction-motion{align-self:center;border:1px solid #d8d0bf;border-radius:4px;overflow:hidden;box-shadow:0 1px 2px #202c3312,0 18px 40px -28px #202c3340}
+}
 #exhibition>.construction-study{margin-bottom:0}
 
 /* The home page's opening: the words on paper, the film in a frame of its own studio colour. */
