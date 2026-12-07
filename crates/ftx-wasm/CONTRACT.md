@@ -134,11 +134,14 @@ on `WebDrapeSession` likewise accepts opt-in `newton_strategy` (refusing `pcg_it
 `cg_iters > 4096`, or NeDO `iterations == 0 || iterations > 128` before meshing) and `integrator`.
 Local `.ftxnedo` (`FTXNEDO1`) and upstream `NEDW` v1 (raw or gzipped) weight files are verified purely in
 local browser memory (16 MiB cap, zero uploads, SHA-256 / CRC32 + finiteness checked fail-closed) via
-`validate_nedo_weights`, `fold_up_with_nedo`, `knit_drape_with_nedo`, and `WebDrapeSession::{start_with_nedo, load_nedo_weights, clear_nedo_weights}`;
-the pattern workbench (`web/index.html` + `web/worker.js`) exposes opt-in NeDO / NeDO fixed-budget selection
-and local weight loading while keeping default `ProjectedNewton` unchanged;
-fixed-iteration NeDO rollouts publish their residual and explicit `no_claim` without certifying Newton equilibrium
-or physical garment fit. `thermal::microclimate` / wasm32
+`validate_nedo_weights`, `fold_up_with_nedo`, `knit_drape_with_nedo`, `material_scenario_study_with_nedo`,
+and `WebDrapeSession::{start_with_nedo, load_nedo_weights, clear_nedo_weights}`;
+the Pattern (`web/index.html` + `web/worker.js`), Knit & Dyeing (`web/knit.html` + `web/knit-page.js` +
+`web/knit-worker.js`), and Material (`web/materials.html` + `web/materials-page.js` + `web/materials-worker.js`
++ `web/materials-study-builder.js`) workbenches expose opt-in NeDO / NeDO fixed-budget selection and local
+weight loading while keeping default `ProjectedNewton` unchanged;
+fixed-iteration NeDO rollouts emit `nedo_fixed_budget_not_newton_converged`, publish their residual and
+explicit `no_claim`, and never certify Newton equilibrium or physical garment fit. `thermal::microclimate` / wasm32
 `thermal_microclimate` delegates to `ftx_drape::thermal::microclimate::evaluate_json`
 (`ftx-microclimate/1`, 16 MiB cap, `Evidence::Estimate` convection + gray-diffuse enclosure), and
 `materials::lower_visco` / wasm32 `material_lower_visco` delegates to

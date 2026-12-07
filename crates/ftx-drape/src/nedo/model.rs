@@ -550,6 +550,77 @@ fn add_bias_residual_and_standardize_rows_f32(
     }
 }
 
+/// Final-block fused residual-add + bias + standardization with read-only `hidden_in`:
+/// materializes `hidden_in + (tmp + bias)` directly into `z_dst` and normalizes in place (mirror
+/// of `/dp/frankentorch`'s `add_layer_norm_forward_f32`), eliminating the dead writeback to
+/// `scratch.hidden` on the last block.
+#[cfg(feature = "frankentorch")]
+#[inline]
+fn add_bias_residual_and_standardize_readonly_rows_f32(
+    tmp: &[f32],
+    bias: &[f32],
+    hidden_in: &[f32],
+    eps: f32,
+    w: usize,
+    z_dst: &mut [f32],
+) {
+    let inv_w = 1.0_f32 / (w as f32);
+    let n8 = (w / 8) * 8;
+    for ((t_row, h_row), z_row) in tmp
+        .chunks_exact(w)
+        .zip(hidden_in.chunks_exact(w))
+        .zip(z_dst.chunks_exact_mut(w))
+    {
+        let mut s8 = [0.0_f32; 8];
+        let mut j = 0;
+        while j < n8 {
+            let t = &t_row[j..j + 8];
+            let b = &bias[j..j + 8];
+            let h = &h_row[j..j + 8];
+            let z = &mut z_row[j..j + 8];
+            for k in 0..8 {
+                let v = h[k] + (t[k] + b[k]);
+                z[k] = v;
+                s8[k] += v;
+            }
+            j += 8;
+        }
+        let mut sum = hsum8_f32(s8);
+        for k in n8..w {
+            let v = h_row[k] + (t_row[k] + bias[k]);
+            z_row[k] = v;
+            sum += v;
+        }
+        let mean = sum * inv_w;
+        let mut v8 = [0.0_f32; 8];
+        j = 0;
+        while j < n8 {
+            let z = &z_row[j..j + 8];
+            for k in 0..8 {
+                let d = z[k] - mean;
+                v8[k] += d * d;
+            }
+            j += 8;
+        }
+        let mut var_sum = hsum8_f32(v8);
+        for &v in &z_row[n8..w] {
+            let d = v - mean;
+            var_sum += d * d;
+        }
+        let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+        j = 0;
+        while j < n8 {
+            for v in &mut z_row[j..j + 8] {
+                *v = (*v - mean) * inv_std;
+            }
+            j += 8;
+        }
+        for v in &mut z_row[n8..w] {
+            *v = (*v - mean) * inv_std;
+        }
+    }
+}
+
 #[cfg(feature = "frankentorch")]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -864,34 +935,36 @@ pub fn forward_step(
                     let m = hidden_chunk.len() / w;
                     let v0 = chunk_idx * tile_v;
                     with_worker_tile(tile_v, tail_m, w, |tile| {
-                        let feat_slice = &mut tile.feat[..m * INPUT_DIM];
-                        let mid_slice = &mut tile.buf_w[..m * w];
-
-                        for (local_v, feat) in feat_slice
-                            .as_chunks_mut::<INPUT_DIM>()
-                            .0
-                            .iter_mut()
-                            .enumerate()
                         {
-                            let i = v0 + local_v;
-                            let c = vert_comp[i];
-                            let inv_rms = 1.0 / comp_rms[c];
-                            let us = comp_upd_scale[c];
-                            let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
-                            let fm = free_net[i];
-                            for a in 0..3 {
-                                feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
-                                let lg = if fm[a] { last_grad[i][a] } else { 0.0 };
-                                let lu = if fm[a] { last_upd[i][a] } else { 0.0 };
-                                feat[3 + a] = soft_clip(lg * inv_rms);
-                                feat[6 + a] = soft_clip(lu * inv_us[a]);
-                            }
-                        }
+                            let feat_slice = &mut tile.feat[..m * INPUT_DIM];
+                            let mid_slice = &mut tile.buf_w[..m * w];
 
-                        enc0.matmul_silu(feat_slice, m, mid_slice);
-                        enc2_ft.matmul_into(mid_slice, m, &tile.meta, &mut tile.tmp_w);
+                            for (local_v, feat) in feat_slice
+                                .as_chunks_mut::<INPUT_DIM>()
+                                .0
+                                .iter_mut()
+                                .enumerate()
+                            {
+                                let i = v0 + local_v;
+                                let c = vert_comp[i];
+                                let inv_rms = 1.0 / comp_rms[c];
+                                let us = comp_upd_scale[c];
+                                let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
+                                let fm = free_net[i];
+                                for a in 0..3 {
+                                    feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
+                                    let lg = if fm[a] { last_grad[i][a] } else { 0.0 };
+                                    let lu = if fm[a] { last_upd[i][a] } else { 0.0 };
+                                    feat[3 + a] = soft_clip(lg * inv_rms);
+                                    feat[6 + a] = soft_clip(lu * inv_us[a]);
+                                }
+                            }
+
+                            enc0.matmul_silu(feat_slice, m, mid_slice);
+                        }
+                        let (tmp_w, _) = tile.matmul_from_buf_to_w_with_buf(enc2_ft, m, w);
                         bias_and_layer_norm_affine_rows_f32(
-                            &tile.tmp_w[..m * w],
+                            tmp_w,
                             enc2_bias,
                             &blk0.norm1_w,
                             &blk0.norm1_b,
@@ -929,32 +1002,32 @@ pub fn forward_step(
                         let m = hidden_chunk.len() / w;
                         let v0 = chunk_idx * tile_v;
                         with_worker_tile(tile_v, tail_m, w, |tile| {
-                            let buf_w = &mut tile.buf_w[..m * w];
-
-                            csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
-                            proj_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.tmp_w);
+                            csr_neighbor_mean_tile_f32(
+                                graph,
+                                norm_in,
+                                v0,
+                                m,
+                                w,
+                                &mut tile.buf_w[..m * w],
+                            );
+                            let (tmp_w, buf_w) = tile.matmul_from_buf_to_w_with_buf(proj_ft, m, w);
                             add_bias_residual_and_standardize_rows_f32(
-                                &tile.tmp_w[..m * w],
+                                tmp_w,
                                 blk.proj.bias(),
                                 eps,
                                 w,
                                 hidden_chunk,
                                 buf_w,
                             );
-                            mlp0_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.mlp_4w);
+                            let mlp_4w = tile.matmul_from_buf_to_4w(mlp0_ft, m, w);
                             add_bias_gelu_inplace_f32(
-                                &mut tile.mlp_4w[..m * w4],
+                                &mut mlp_4w[..m * w4],
                                 blk.mlp0_folded.bias(),
                                 w4,
                             );
-                            mlp2_ft.matmul_into(
-                                &tile.mlp_4w[..m * w4],
-                                m,
-                                &tile.meta,
-                                &mut tile.tmp_w,
-                            );
+                            let tmp_w = tile.matmul_from_4w_to_w(mlp2_ft, m, w4);
                             add_bias_residual_and_layer_norm_affine_rows_f32(
-                                &tile.tmp_w[..m * w],
+                                &tmp_w[..m * w],
                                 blk.mlp2.bias(),
                                 &nb.norm1_w,
                                 &nb.norm1_b,
@@ -982,41 +1055,41 @@ pub fn forward_step(
                         let m = hidden_chunk.len() / w;
                         let v0 = chunk_idx * tile_v;
                         with_worker_tile(tile_v, tail_m, w, |tile| {
-                            let buf_w = &mut tile.buf_w[..m * w];
-
-                            csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
-                            proj_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.tmp_w);
+                            csr_neighbor_mean_tile_f32(
+                                graph,
+                                norm_in,
+                                v0,
+                                m,
+                                w,
+                                &mut tile.buf_w[..m * w],
+                            );
+                            let (tmp_w, buf_w) = tile.matmul_from_buf_to_w_with_buf(proj_ft, m, w);
                             add_bias_residual_and_standardize_rows_f32(
-                                &tile.tmp_w[..m * w],
+                                tmp_w,
                                 blk.proj.bias(),
                                 eps,
                                 w,
                                 hidden_chunk,
                                 buf_w,
                             );
-                            mlp0_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.mlp_4w);
+                            let mlp_4w = tile.matmul_from_buf_to_4w(mlp0_ft, m, w);
                             add_bias_gelu_inplace_f32(
-                                &mut tile.mlp_4w[..m * w4],
+                                &mut mlp_4w[..m * w4],
                                 blk.mlp0_folded.bias(),
                                 w4,
                             );
-                            mlp2_ft.matmul_into(
-                                &tile.mlp_4w[..m * w4],
-                                m,
-                                &tile.meta,
-                                &mut tile.tmp_w,
-                            );
-                            add_bias_residual_and_standardize_rows_f32(
-                                &tile.tmp_w[..m * w],
+                            let tmp_w = tile.matmul_from_4w_to_w(mlp2_ft, m, w4);
+                            add_bias_residual_and_standardize_readonly_rows_f32(
+                                &tmp_w[..m * w],
                                 blk.mlp2.bias(),
+                                hidden_chunk,
                                 eps,
                                 w,
-                                hidden_chunk,
                                 norm_out_chunk,
                             );
-                            dir0_ft.matmul_into(norm_out_chunk, m, &tile.meta, &mut tile.tmp_w);
-                            add_bias_silu_inplace_f32(&mut tile.tmp_w[..m * w], dir0_bias, w);
-                            dir2.matmul(&tile.tmp_w[..m * w], m, dir_raw_chunk);
+                            let tmp_w = tile.matmul_w(dir0_ft, norm_out_chunk, m);
+                            add_bias_silu_inplace_f32(&mut tmp_w[..m * w], dir0_bias, w);
+                            dir2.matmul(&tmp_w[..m * w], m, dir_raw_chunk);
                         });
                     },
                 );

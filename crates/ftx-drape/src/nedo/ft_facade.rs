@@ -8,10 +8,11 @@
 //! (`set_mxcsr_default`) on portable `x86-64` binaries while keeping `ftx-drape` `#![forbid(unsafe_code)]`.
 //!
 //! # Zero-Allocation Steady State
-//! Worker tile scratch buffers (`feat`, `buf_w`, `tmp_w`, `mlp_4w`, cached `TensorMeta`) are kept
-//! in a bounded per-thread cache (`<= 1 MiB` per thread) via [`with_worker_tile`], eliminating
-//! per-call heap allocations and zero-fills while keeping tile buffers hot in each core's L2 cache
-//! across Stage 1, Stage 2, and consecutive NeDO iterations.
+//! Worker tile scratch buffers (`feat`, `buf_w`, full + tail `tmp_w` / `mlp_4w`, cached `TensorMeta`)
+//! are kept in a bounded per-thread cache (`<= 2 MiB` per thread) via [`with_worker_tile`],
+//! eliminating per-call heap allocations and zero-fills on both full tiles and uneven mesh tail
+//! tiles while keeping buffers hot in each core's private L2 cache across Stage 1, Stage 2, and
+//! consecutive NeDO iterations.
 //!
 //! # Equivalence Tier
 //! Hardware FMA (`KernelFmaAvx2`) rounds once per multiply-add rather than twice; outputs stay
@@ -43,10 +44,10 @@ pub(crate) fn ensure_pool_configured() {
 /// packing overhead.
 pub(crate) const FT_MIN_KN: usize = 32;
 
-/// Upper cap on cached `f32` elements retained per worker thread (~1.25 MiB). Covers
-/// `W = 96, tile_v = 336` (`~197k` floats = `768 KiB`) with headroom while capping memory for
-/// huge synthetic widths.
-const MAX_CACHED_FLOATS: usize = 327_680;
+/// Upper cap on cached `f32` elements retained per worker thread (~2 MiB). Covers full + uneven
+/// tail tile buffers up to `W = 96, tile_v = 432` (`<= 457k` floats = `1.74 MiB`) while bounding
+/// thread-local RAM for huge synthetic widths.
+const MAX_CACHED_FLOATS: usize = 524_288;
 
 /// Pre-transposed `[K, N]` weight matrix and pre-built `TensorMeta` for zero-alloc steady-state
 /// `ft_kernel_cpu::matmul_tensor_contiguous_f32_into` calls.
@@ -66,20 +67,17 @@ impl PartialEq for FtWeight {
 
 impl FtWeight {
     /// Builds a pre-transposed `[k, n]` weight matrix from row-major `[n, k]` weights when the
-    /// shape clears [`FT_MIN_KN`].
+    /// shape clears [`FT_MIN_KN`], using FrankenTorch's AVX2 8×8 blocked transpose.
     #[must_use]
     pub(crate) fn maybe_from_row_major(weight_nk: &[f32], n: usize, k: usize) -> Option<Self> {
         if k < FT_MIN_KN || n < FT_MIN_KN {
             return None;
         }
+        // Configure the physical-core global Rayon pool early (at weight load time, before
+        // downstream body fitting or meshing can lazily initialize Rayon to logical SMT threads).
+        ensure_pool_configured();
         debug_assert_eq!(weight_nk.len(), n * k);
-        let mut weight_t = vec![0.0_f32; k * n];
-        for o in 0..n {
-            let src = &weight_nk[o * k..(o + 1) * k];
-            for d in 0..k {
-                weight_t[d * n + o] = src[d];
-            }
-        }
+        let weight_t = ft_kernel_cpu::transpose_2d_f32(weight_nk, n, k);
         let rhs_meta = TensorMeta::from_shape(vec![k, n], DType::F32, Device::Cpu);
         Some(Self {
             k,
@@ -196,26 +194,50 @@ impl FtTileMeta {
 
 /// Unified worker-local L2-resident tile workspace shared across Stage 1, Stage 2, and repeated
 /// NeDO iterations (zero allocations and zero redundant zero-fills in steady state).
+///
+/// Separate full-tile (`tmp_w`, `mlp_4w`) and uneven-tail (`tail_tmp_w`, `tail_mlp_4w`) output
+/// buffers ensure `ft_kernel_cpu::matmul_tensor_contiguous_f32_into` sees `out.len() == out_numel`
+/// (`reused_output == true`) on **every** call — preventing truncate/resize zero-fills whenever a
+/// worker alternates between full tiles and the mesh tail tile.
 pub(crate) struct FtWorkerTile {
+    tile_v: usize,
+    tail_m: usize,
     pub feat: Vec<f32>,
     pub buf_w: Vec<f32>,
-    pub tmp_w: Vec<f32>,
-    pub mlp_4w: Vec<f32>,
+    tmp_w: Vec<f32>,
+    mlp_4w: Vec<f32>,
+    tail_tmp_w: Vec<f32>,
+    tail_mlp_4w: Vec<f32>,
     pub meta: FtTileMeta,
 }
 
 impl FtWorkerTile {
     fn new(tile_v: usize, tail_m: usize, w: usize) -> Self {
+        let has_tail = tail_m > 0 && tail_m != tile_v;
         Self {
+            tile_v,
+            tail_m: if has_tail { tail_m } else { 0 },
             feat: vec![0.0_f32; tile_v * INPUT_DIM],
             buf_w: vec![0.0_f32; tile_v * w],
             tmp_w: vec![0.0_f32; tile_v * w],
             mlp_4w: vec![0.0_f32; tile_v * 4 * w],
+            tail_tmp_w: if has_tail {
+                vec![0.0_f32; tail_m * w]
+            } else {
+                Vec::new()
+            },
+            tail_mlp_4w: if has_tail {
+                vec![0.0_f32; tail_m * 4 * w]
+            } else {
+                Vec::new()
+            },
             meta: FtTileMeta::new(tile_v, tail_m, w),
         }
     }
 
     fn prepare(&mut self, tile_v: usize, tail_m: usize, w: usize) {
+        let has_tail = tail_m > 0 && tail_m != tile_v;
+        let norm_tail = if has_tail { tail_m } else { 0 };
         let feat_len = tile_v * INPUT_DIM;
         let w_len = tile_v * w;
         let w4_len = tile_v * 4 * w;
@@ -225,13 +247,94 @@ impl FtWorkerTile {
         if self.buf_w.len() < w_len {
             self.buf_w.resize(w_len, 0.0);
         }
-        if self.tmp_w.capacity() < w_len {
+        if self.tmp_w.len() != w_len {
             self.tmp_w.resize(w_len, 0.0);
         }
-        if self.mlp_4w.capacity() < w4_len {
+        if self.mlp_4w.len() != w4_len {
             self.mlp_4w.resize(w4_len, 0.0);
         }
+        if has_tail {
+            let tw_len = tail_m * w;
+            let tw4_len = tail_m * 4 * w;
+            if self.tail_tmp_w.len() != tw_len {
+                self.tail_tmp_w.resize(tw_len, 0.0);
+            }
+            if self.tail_mlp_4w.len() != tw4_len {
+                self.tail_mlp_4w.resize(tw4_len, 0.0);
+            }
+        }
+        self.tile_v = tile_v;
+        self.tail_m = norm_tail;
         self.meta.ensure(tile_v, tail_m, w);
+    }
+
+    /// Runs `weight.matmul_into` taking external `x[m, k]` and writing into the length-matched
+    /// `[m, w]` reusable output buffer (`reused_output == true` for both full and tail tiles).
+    #[inline]
+    pub(crate) fn matmul_w(&mut self, weight: &FtWeight, x: &[f32], m: usize) -> &mut [f32] {
+        let out = if m == self.tail_m && self.tail_m > 0 {
+            &mut self.tail_tmp_w
+        } else {
+            &mut self.tmp_w
+        };
+        weight.matmul_into(x, m, &self.meta, out);
+        out.as_mut_slice()
+    }
+
+    /// Runs `weight.matmul_into` taking `self.buf_w[..m * w]` as LHS and writing into the
+    /// length-matched `[m, w]` reusable output buffer, returning `(out, buf_w)` via split field
+    /// borrow so callers can immediately standardize `out` back into `buf_w`.
+    #[inline]
+    pub(crate) fn matmul_from_buf_to_w_with_buf(
+        &mut self,
+        weight: &FtWeight,
+        m: usize,
+        w: usize,
+    ) -> (&[f32], &mut [f32]) {
+        let out = if m == self.tail_m && self.tail_m > 0 {
+            &mut self.tail_tmp_w
+        } else {
+            &mut self.tmp_w
+        };
+        weight.matmul_into(&self.buf_w[..m * w], m, &self.meta, out);
+        (&out[..m * w], &mut self.buf_w[..m * w])
+    }
+
+    /// Runs `weight.matmul_into` taking `self.buf_w[..m * w]` as LHS and writing into the
+    /// length-matched `[m, 4*w]` reusable output buffer (`reused_output == true` for full & tail).
+    #[inline]
+    pub(crate) fn matmul_from_buf_to_4w(
+        &mut self,
+        weight: &FtWeight,
+        m: usize,
+        w: usize,
+    ) -> &mut [f32] {
+        let out = if m == self.tail_m && self.tail_m > 0 {
+            &mut self.tail_mlp_4w
+        } else {
+            &mut self.mlp_4w
+        };
+        weight.matmul_into(&self.buf_w[..m * w], m, &self.meta, out);
+        out.as_mut_slice()
+    }
+
+    /// Runs `weight.matmul_into` taking the length-matched `[m, 4*w]` reusable MLP buffer as LHS
+    /// and writing into the length-matched `[m, w]` reusable output buffer.
+    #[inline]
+    pub(crate) fn matmul_from_4w_to_w(
+        &mut self,
+        weight: &FtWeight,
+        m: usize,
+        w4: usize,
+    ) -> &mut [f32] {
+        let use_tail = m == self.tail_m && self.tail_m > 0;
+        let (x, out) = if use_tail {
+            (&self.tail_mlp_4w[..m * w4], &mut self.tail_tmp_w)
+        } else {
+            (&self.mlp_4w[..m * w4], &mut self.tmp_w)
+        };
+        weight.matmul_into(x, m, &self.meta, out);
+        out.as_mut_slice()
     }
 }
 
@@ -249,7 +352,12 @@ pub(crate) fn with_worker_tile<R>(
     f: impl FnOnce(&mut FtWorkerTile) -> R,
 ) -> R {
     let mut f_opt = Some(f);
-    let total_floats = tile_v * (INPUT_DIM + 6 * w);
+    let tail_floats = if tail_m > 0 && tail_m != tile_v {
+        tail_m * (5 * w)
+    } else {
+        0
+    };
+    let total_floats = tile_v * (INPUT_DIM + 6 * w) + tail_floats;
     if total_floats <= MAX_CACHED_FLOATS {
         let res = FT_WORKER_CACHE.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -271,10 +379,11 @@ pub(crate) fn with_worker_tile<R>(
 /// Chooses an L2-resident, load-balanced vertex tile height for FrankenTorch `sgemm` calls.
 ///
 /// Balances four hardware constraints simultaneously:
-/// 1. Amortizes `matrixmultiply::sgemm`'s per-call `B` panel packing across up to `336` rows at
-///    `W = 96` (cutting `B` repacking by 2× at `N = 961` and `N = 2500` on 4 physical cores).
-/// 2. Keeps per-worker `mlp_4w` (`tile_v * 4 * w * 4 B`) within `<= 512 KiB` (private L2 on Zen 3
-///    and modern server cores).
+/// 1. Amortizes `matrixmultiply::sgemm`'s per-call `B` panel packing across up to `432` rows at
+///    `W = 96` (keeping realistic 121–1728-vertex garment meshes at 1 tile/thread on 4 cores, and
+///    2500-vertex meshes at 2 L2-resident tiles/thread with `tile_v = 320`).
+/// 2. Keeps per-worker `mlp_4w` (`tile_v * 4 * w * 4 B`) near L2 capacity (`<= 672 KiB` peak,
+///    `<= 512 KiB` for `N = 2500`).
 /// 3. Keeps every tile call strictly below `ft_kernel_cpu`'s `PAR_MIN_FLOPS` (`16.78M` FMAs) and
 ///    `TALL_MIN_ROWS` (`1024`) even at `MAX_WIDTH = 512`, preventing nested Rayon contention.
 /// 4. Rounds tile count to an integer multiple of `rayon::current_num_threads()` (and caps at `n`
@@ -282,8 +391,8 @@ pub(crate) fn with_worker_tile<R>(
 #[must_use]
 pub(crate) fn choose_ft_tile_v(n: usize, w: usize) -> usize {
     let threads = rayon::current_num_threads().max(1);
-    let max_by_l2 = (131_072 / (4 * w).max(1)).max(8);
-    let max_by_flops = (14_000_000 / (4 * w * w).max(1)).max(8);
+    let max_by_l2 = (172_032 / (4 * w).max(1)).max(8);
+    let max_by_flops = (16_000_000 / (4 * w * w).max(1)).max(8);
     let cap = (max_by_l2.min(max_by_flops).min(1016) / 8 * 8).max(8);
     let tiles_per_thread = n.div_ceil(threads * cap).max(1);
     let total_tiles = threads * tiles_per_thread;
@@ -347,5 +456,39 @@ mod tests {
             (max_w_tile as u128) * 4 * 512 * 512 < (1u128 << 24),
             "MAX_WIDTH tile {max_w_tile} must stay strictly below ft-kernel-cpu PAR_MIN_FLOPS"
         );
+    }
+
+    #[test]
+    fn worker_tile_preserves_reused_output_lengths_across_full_and_tail_tiles() {
+        let k = 32;
+        let w4 = 4 * k;
+        let w_sq = vec![0.01_f32; k * k];
+        let w_up = vec![0.01_f32; w4 * k];
+        let w_dn = vec![0.01_f32; k * w4];
+        let ft_sq = FtWeight::maybe_from_row_major(&w_sq, k, k).unwrap();
+        let ft_up = FtWeight::maybe_from_row_major(&w_up, w4, k).unwrap();
+        let ft_dn = FtWeight::maybe_from_row_major(&w_dn, k, w4).unwrap();
+
+        with_worker_tile(16, 5, k, |tile| {
+            let (out_full, buf_full) = tile.matmul_from_buf_to_w_with_buf(&ft_sq, 16, k);
+            assert_eq!(out_full.len(), 16 * k);
+            assert_eq!(buf_full.len(), 16 * k);
+            let (out_tail, buf_tail) = tile.matmul_from_buf_to_w_with_buf(&ft_sq, 5, k);
+            assert_eq!(out_tail.len(), 5 * k);
+            assert_eq!(buf_tail.len(), 5 * k);
+            let up_full = tile.matmul_from_buf_to_4w(&ft_up, 16, k);
+            assert_eq!(up_full.len(), 16 * w4);
+            let up_tail = tile.matmul_from_buf_to_4w(&ft_up, 5, k);
+            assert_eq!(up_tail.len(), 5 * w4);
+            let dn_full = tile.matmul_from_4w_to_w(&ft_dn, 16, w4);
+            assert_eq!(dn_full.len(), 16 * k);
+            let dn_tail = tile.matmul_from_4w_to_w(&ft_dn, 5, w4);
+            assert_eq!(dn_tail.len(), 5 * k);
+            // Both full and tail Vec lengths must remain exact so steady-state sgemm hits reused_output.
+            assert_eq!(tile.tmp_w.len(), 16 * k);
+            assert_eq!(tile.tail_tmp_w.len(), 5 * k);
+            assert_eq!(tile.mlp_4w.len(), 16 * w4);
+            assert_eq!(tile.tail_mlp_4w.len(), 5 * w4);
+        });
     }
 }
