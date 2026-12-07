@@ -648,6 +648,10 @@ extern "C" {
     /// The worker's `self.ftxProgress(line)`: the drape's progress lines while it runs.
     #[wasm_bindgen(js_name = ftxProgress)]
     fn ftx_progress(line: &str);
+
+    /// `Date.now()`: milliseconds, for timing a certification.
+    #[wasm_bindgen(js_namespace = Date, js_name = now)]
+    fn date_now() -> f64;
 }
 
 /// A converted body model (`.ftxbody`), parsed once and kept for every fold-up.
@@ -764,6 +768,45 @@ pub fn material_scenario_study(
         request,
         scenario,
         measurements,
+        ftx_progress,
+    )
+    .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// As [`material_scenario_study`], supplying validated local `.ftxnedo` or `NEDW` weight bytes
+/// when the scenario (or any case of a scenario matrix) selects `NewtonStrategy::Nedo`.
+///
+/// # Errors
+/// Oversized/corrupt weight bytes, missing or misused NeDO weights, browser iteration budget
+/// exceeded, or malformed/excessive inputs.
+#[wasm_bindgen]
+pub fn material_scenario_study_with_nedo(
+    body: &WebBody,
+    pattern: &str,
+    request: &str,
+    scenario: &str,
+    measurements: &str,
+    nedo_weights: &[u8],
+) -> Result<String, JsError> {
+    if nedo_weights.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+        return Err(JsError::new(&format!(
+            "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+            nedo_weights.len(),
+            crate::MAX_NEDO_WEIGHTS_BYTES
+        )));
+    }
+    let weights = std::sync::Arc::new(
+        ftx_drape::NedoWeights::from_auto_bytes(nedo_weights)
+            .map_err(|e| JsError::new(&e.to_string()))?,
+    );
+    crate::materials::scenario::on_model_with_nedo(
+        &body.inner,
+        &body.source_sha256,
+        pattern,
+        request,
+        scenario,
+        measurements,
+        Some(weights),
         ftx_progress,
     )
     .map_err(|e| JsError::new(&e.to_string()))
@@ -1307,5 +1350,53 @@ impl WebDrapeSession {
     /// Detach loaded NeDO weights from this live session's solver.
     pub fn clear_nedo_weights(&mut self) {
         self.inner.clear_nedo_weights();
+    }
+
+    /// The header (`ftx-live-garment/1` JSON text) of the session's cloth model and state as the production
+    /// solver holds them, for a GPU port: counts, materials, bending, contact parameters, gravity, time
+    /// steps, `unsupported` features and the `arrays` directory into `live_export_data` (see
+    /// [`crate::session::Session::live_export`]). Read-only.
+    #[must_use]
+    pub fn live_export_header(&self) -> String {
+        self.inner.live_export().0.to_string()
+    }
+
+    /// The little-endian arrays `live_export_header` describes (`dtype`, `offset`, `count`).
+    #[must_use]
+    pub fn live_export_data(&self) -> Vec<u8> {
+        self.inner.live_export().1
+    }
+
+    /// The gradient (N, xyz per solver vertex) of the membrane and hinge energies alone at solver
+    /// positions `x` (m), by the production element functions: for checking a GPU port against.
+    ///
+    /// # Errors
+    /// A length other than three numbers per solver vertex, or a non-finite position.
+    pub fn live_elastic_gradient(&self, x: &[f32]) -> Result<Vec<f64>, JsError> {
+        self.inner
+            .live_elastic_gradient(x)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Certifies a pose reached outside the session (`ftx-live-certify/1` JSON text): on a copy of the
+    /// session, the body's collision vertices move to `collision_xyz` and the cloth's solver vertices to
+    /// `cloth_xyz` (at rest); an inadmissible state is refused with the offending cloth vertices, an
+    /// admitted one is settled by the production solver with the body still. `settings_json` is a
+    /// [`crate::session::CertifySettings`] object; `{}` takes the defaults. The session is unchanged.
+    ///
+    /// # Errors
+    /// Malformed settings, array lengths other than the session's vertex counts, or a non-finite number.
+    pub fn certify(
+        &self,
+        collision_xyz: &[f32],
+        cloth_xyz: &[f32],
+        settings_json: &str,
+    ) -> Result<String, JsError> {
+        let settings = serde_json::from_str(settings_json)
+            .map_err(|e| JsError::new(&format!("certify settings: {e}")))?;
+        self.inner
+            .certify(collision_xyz, cloth_xyz, settings, || date_now() / 1000.0)
+            .map(|report| report.to_string())
+            .map_err(|e| JsError::new(&e))
     }
 }

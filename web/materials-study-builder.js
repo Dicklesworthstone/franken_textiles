@@ -1374,8 +1374,15 @@ export function buildMaterialScenarioRequest(state) {
         strategy.min_radius > 0 && strategy.initial_radius >= strategy.min_radius && strategy.max_radius >= strategy.initial_radius &&
         Number.isSafeInteger(strategy.cg_iters) && strategy.cg_iters >= 0 && strategy.cg_iters <= 4096) {
       // Admitted bounded Trust-region Steihaug strategy.
+    } else if (strategy.kind === "nedo" && keys.length === 6 &&
+        keys.every(key => ["kind", "iterations", "polish", "truncation", "inertial_predictor", "monotone_guard"].includes(key)) &&
+        Number.isSafeInteger(strategy.iterations) && strategy.iterations >= 1 && strategy.iterations <= 128 &&
+        ["projected_newton", "trust_region", "fixed_iterations"].includes(strategy.polish) &&
+        ["dat", "global_accd"].includes(strategy.truncation) &&
+        typeof strategy.inertial_predictor === "boolean" && typeof strategy.monotone_guard === "boolean") {
+      // Admitted bounded NeDO neural optimizer strategy (weights supplied locally at execution time).
     } else {
-      throw Error("Newton strategy must be projected_newton, adaptive_ilu (pcg_iters 1–256, max_shifts 0–16), or trust_region_steihaug (0 < min <= init <= max, cg_iters 0–4096).");
+      throw Error("Newton strategy must be projected_newton, adaptive_ilu (pcg_iters 1–256, max_shifts 0–16), trust_region_steihaug (0 < min <= init <= max, cg_iters 0–4096), or nedo (iterations 1–128).");
     }
   }
   if (own(options, "integrator")) {

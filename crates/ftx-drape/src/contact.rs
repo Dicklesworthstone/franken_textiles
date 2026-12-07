@@ -750,7 +750,10 @@ impl Body {
     /// Refit an already-admitted fixed-topology body for a prescribed-motion trial. Its triangles,
     /// unique edges and closure are retained; surface/trajectory admission remains the caller's
     /// responsibility. Geometry and all three query indices commit together, only after validation.
-    pub(crate) fn refit_vertices(&mut self, vertices: Vec<Vec3>) -> Result<(), Refusal> {
+    ///
+    /// # Errors
+    /// A vertex count other than the body's, or a non-finite or degenerate refitted mesh.
+    pub fn refit_vertices(&mut self, vertices: Vec<Vec3>) -> Result<(), Refusal> {
         if vertices.len() != self.vertices.len()
             || self.edges.iter().flatten().any(|&i| i >= vertices.len())
         {

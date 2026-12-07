@@ -1452,7 +1452,7 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   for(const id of ['studyPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -1469,7 +1469,7 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   e.drapeRepulsionMm.value='4';e.drapeRepulsionStiffness.value='0.5';e.drapeRepulsionPeriod.value='5';e.drapeRepulsionMaxChecks.value='32000000';
   e.guidedScenarioElasticHold.value='0';
   e.guidedScenarioSubdivisionHalvings.value='8';e.guidedScenarioSubdivisionTrials.value='4096';
-  e.guidedScenarioNewtonStrategy.value='projected';e.guidedScenarioIntegrator.value='implicit_euler';e.guidedScenarioRhoInf.value='0';
+  e.guidedScenarioNewtonStrategy.value='projected';e.guidedScenarioNedoIterations.value='8';e.guidedScenarioIntegrator.value='implicit_euler';e.guidedScenarioRhoInf.value='0';
   e.guidedScenarioStaticTolMm.value='0.001';e.guidedScenarioStaticMaxNewton.value='300';
   e.guidedScenarioBendingModel.value='quadratic';e.guidedScenarioCompressionModel.value='axis_aligned';
   e.guidedScenarioAirWindX.value='0';e.guidedScenarioAirWindY.value='0';e.guidedScenarioAirWindZ.value='0';
@@ -28205,4 +28205,102 @@ test('Pattern Workbench export options invalidate stale round downloads while pr
     await p.e.go.handlers.click();
     p.result();
   }
+});
+
+test('Material Workbench NeDO preview drape and scenario study wire fail-closed through page, study builder, and worker', async () => {
+  // 1. Page preview drape: selecting nedo_fixed enables drapeNedoIterations, refuses without local weights, sends ArrayBuffer when loaded.
+  const p = await pageModule(); await p.load(); await p.bind(); p.select('measurements'); p.select('fit');
+  p.e.body.files = [new Blob([new Uint8Array([1, 2])])];
+  p.e.drapeNewtonStrategy.value = 'nedo_fixed';
+  p.e.drapeNewtonStrategy.handlers.change();
+  assert.equal(p.e.drapeNedoIterations.disabled, false);
+  p.e.drapeNedoIterations.value = '12';
+  const beforeMissing = p.current().messages.length;
+  await p.e.fold.onclick();
+  assert.equal(p.current().messages.length, beforeMissing, 'NeDO preview drape without local weights must refuse before postMessage');
+  assert.match(p.e.error.textContent, /NeDO weights file/);
+  p.e.drapeNedoWeightsFile.files = [new Blob([new Uint8Array([70, 84, 88, 78, 1, 2])])];
+  await p.e.fold.onclick();
+  const foldMsg = p.current().messages.at(-1);
+  assert.deepEqual(plain(foldMsg.newtonStrategy), {
+    kind: 'nedo', iterations: 12, polish: 'fixed_iterations', truncation: 'dat',
+    inertial_predictor: true, monotone_guard: true,
+  });
+  assert.equal(foldMsg.nedoWeights.byteLength, 6);
+
+  // 2. Guided scenario study: selecting nedo enables guidedScenarioNedoIterations, refuses without weights, sends nedoWeights when loaded.
+  const { p: sp } = await guidedScenarioSetup();
+  sp.e.guidedScenarioNewtonStrategy.value = 'nedo';
+  sp.e.guidedScenarioNewtonStrategy.handlers.change();
+  assert.equal(sp.e.guidedScenarioNedoIterations.disabled, false);
+  sp.e.guidedScenarioNedoIterations.value = '10';
+  const beforeMissingScen = sp.current().messages.length;
+  await sp.e.scenario.onclick();
+  assert.equal(sp.current().messages.length, beforeMissingScen, 'NeDO scenario study without local weights must refuse before postMessage');
+  assert.match(sp.e.error.textContent, /NeDO weights file/);
+  sp.e.drapeNedoWeightsFile.files = [new Blob([new Uint8Array([70, 84, 88, 78, 9, 8])])];
+  await sp.e.scenario.onclick();
+  const scenMsg = sp.current().messages.at(-1);
+  assert.equal(scenMsg.type, 'scenario');
+  assert.equal(scenMsg.nedoWeights.byteLength, 6);
+  const parsedScen = JSON.parse(scenMsg.scenarioRequest);
+  assert.deepEqual(parsedScen.options.newton_strategy, {
+    kind: 'nedo', iterations: 10, polish: 'projected_newton', truncation: 'dat',
+    inertial_predictor: true, monotone_guard: true,
+  });
+
+  // 3. materials-worker.js: dispatches fold_up_with_nedo and material_scenario_study_with_nedo and refuses missing/misused weights fail-closed.
+  const calls = [];
+  const worker = await workerModule({
+    bindings: {
+      default: () => Promise.resolve(),
+      WebBody: class { constructor(bytes) { this.bytes = bytes; } free() {} },
+      fold_up_with_nedo: (_m, _pat, _meas, _fit, settingsJson, _bf, weights) => {
+        calls.push({ fn: 'fold_up_with_nedo', settings: JSON.parse(settingsJson), weights: Array.from(weights) });
+        return { report: () => JSON.stringify({ settled: false, flags: ['nedo_fixed_budget_not_newton_converged'] }), viewer: () => '<html/>', free() {} };
+      },
+      material_scenario_study_with_nedo: (_m, _pat, _study, scenJson, _meas, weights) => {
+        calls.push({ fn: 'material_scenario_study_with_nedo', scen: JSON.parse(scenJson), weights: Array.from(weights) });
+        return JSON.stringify({ schema: 'ftx-material-scenario-study/1', alternatives: [] });
+      },
+    },
+  });
+  const r1 = await worker.send({
+    type: 'fold', request: 1, pattern: '{}', measurements: '{}', fit: '{}',
+    bytes: new Uint8Array([1]).buffer, selfContactMm: 0, twoStart: false, armDeg: 35, legs: 'standing', legFraction: 1, maxSettleSteps: 0,
+    newtonStrategy: foldMsg.newtonStrategy,
+  });
+  assert.equal(r1.type, 'error');
+  assert.match(r1.message, /NeDO weights/);
+  const r2 = await worker.send({
+    type: 'fold', request: 2, pattern: '{}', measurements: '{}', fit: '{}',
+    bytes: new Uint8Array([1]).buffer, selfContactMm: 0, twoStart: false, armDeg: 35, legs: 'standing', legFraction: 1, maxSettleSteps: 0,
+    newtonStrategy: foldMsg.newtonStrategy, nedoWeights: new Uint8Array([70, 84, 88, 78]).buffer,
+  });
+  assert.equal(r2.type, 'result', r2.message);
+  assert.equal(calls.at(-1).fn, 'fold_up_with_nedo');
+  assert.deepEqual(calls.at(-1).weights, [70, 84, 88, 78]);
+
+  const nedoScenJson = JSON.stringify({ schema: 'ftx-drape-scenario/1', options: { newton_strategy: parsedScen.options.newton_strategy } });
+  const r3 = await worker.send({
+    type: 'scenario', request: 3, pattern: '{}', studyRequest: '{}', scenarioRequest: nedoScenJson,
+    measurements: '{}', bytes: new Uint8Array([1]).buffer,
+  });
+  assert.equal(r3.type, 'error');
+  assert.match(r3.message, /NeDO weights/);
+  const r4 = await worker.send({
+    type: 'scenario', request: 4, pattern: '{}', studyRequest: '{}', scenarioRequest: nedoScenJson,
+    measurements: '{}', bytes: new Uint8Array([1]).buffer, nedoWeights: new Uint8Array([70, 84, 88, 78]).buffer,
+  });
+  assert.equal(r4.type, 'result', r4.message);
+  assert.equal(calls.at(-1).fn, 'material_scenario_study_with_nedo');
+  assert.deepEqual(calls.at(-1).weights, [70, 84, 88, 78]);
+  // Non-NeDO scenario with extraneous nedoWeights refuses fail-closed.
+  const r5 = await worker.send({
+    type: 'scenario', request: 5, pattern: '{}', studyRequest: '{}',
+    scenarioRequest: JSON.stringify({ schema: 'ftx-drape-scenario/1', options: {} }),
+    measurements: '{}', bytes: new Uint8Array([1]).buffer, nedoWeights: new Uint8Array([70, 84, 88, 78]).buffer,
+  });
+  assert.equal(r5.type, 'error');
+  assert.match(r5.message, /options\.newton_strategy set to nedo/);
 });

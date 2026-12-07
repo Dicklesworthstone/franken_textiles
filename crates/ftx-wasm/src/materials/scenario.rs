@@ -1,7 +1,10 @@
 //! File-free composition of real drape/heat with the existing material manufacturing study.
+use std::sync::Arc;
+
 use ftx_body::AnnyModel;
-use ftx_core::Refusal;
+use ftx_core::{Refusal, RefusalCode};
 use ftx_drape::{
+    NedoWeights, NewtonStrategy,
     drafting::PreparedPatternBody,
     run::DrapeBody,
     study::{
@@ -17,6 +20,42 @@ use ftx_export::material_study::{
 use serde_json::{Value, json};
 
 use super::{budget, invalid};
+
+const MAX_BROWSER_NEDO_ITERATIONS: usize = 128;
+
+fn validate_scenario_nedo(
+    strategies: impl IntoIterator<Item = NewtonStrategy>,
+    has_weights: bool,
+) -> Result<(), Refusal> {
+    let mut any_nedo = false;
+    for strategy in strategies {
+        if let NewtonStrategy::Nedo { iterations, .. } = strategy {
+            any_nedo = true;
+            if !(1..=MAX_BROWSER_NEDO_ITERATIONS).contains(&iterations) {
+                return Err(Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    format!(
+                        "scenario NeDO iterations ({iterations}) must be within browser limit 1..={MAX_BROWSER_NEDO_ITERATIONS}"
+                    ),
+                ));
+            }
+        }
+    }
+    if any_nedo && !has_weights {
+        return Err(invalid(
+            "scenario selected NewtonStrategy::Nedo without loading local NeDO weights",
+        )
+        .repair(
+            "load a validated local .ftxnedo or NEDW file via material_scenario_study_with_nedo",
+        ));
+    }
+    if !any_nedo && has_weights {
+        return Err(invalid(
+            "NeDO weights require a scenario with options.newton_strategy set to nedo",
+        ));
+    }
+    Ok(())
+}
 
 fn read_body_request(input: &Value) -> Result<BodyRequest, Refusal> {
     // Source records govern fitting and passage; keep the untouched input for the replay report.
@@ -107,6 +146,22 @@ pub fn on_body(
     pattern: &str,
     request: &str,
     scenario: &str,
+    progress: impl FnMut(&str),
+) -> Result<String, Refusal> {
+    on_body_with_nedo(body, pattern, request, scenario, None, progress)
+}
+
+/// As [`on_body`], optionally attaching validated [`NedoWeights`] when the scenario (or any case
+/// of a scenario matrix) selects [`NewtonStrategy::Nedo`].
+///
+/// # Errors
+/// As [`on_body`], plus missing/misused NeDO weights or browser iteration-budget refusal.
+pub fn on_body_with_nedo(
+    body: &DrapeBody<'_>,
+    pattern: &str,
+    request: &str,
+    scenario: &str,
+    nedo_weights: Option<Arc<NedoWeights>>,
     mut progress: impl FnMut(&str),
 ) -> Result<String, Refusal> {
     budget(&[pattern, request, scenario])?;
@@ -119,6 +174,7 @@ pub fn on_body(
             source,
             &request,
             serde_json::from_value(document).map_err(invalid)?,
+            nedo_weights,
             progress,
         );
     }
@@ -127,8 +183,12 @@ pub fn on_body(
     }
     let scenario: Scenario = serde_json::from_value(document).map_err(invalid)?;
     scenario.validate()?;
+    validate_scenario_nedo([scenario.options.newton_strategy], nedo_weights.is_some())?;
     let prepared = PreparedInput::new(source, &scenario.options)?;
     let mut session = Session::new(&scenario, body)?;
+    if let Some(weights) = nedo_weights {
+        session.set_nedo_weights(weights)?;
+    }
     let mut descriptor = session.descriptor();
     annotate_raw_fit(&request, &mut descriptor);
     prepared.annotate(&mut descriptor)?;
@@ -153,6 +213,34 @@ pub fn on_model(
     request: &str,
     scenario: &str,
     measurements: &str,
+    progress: impl FnMut(&str),
+) -> Result<String, Refusal> {
+    on_model_with_nedo(
+        model,
+        model_sha256,
+        pattern,
+        request,
+        scenario,
+        measurements,
+        None,
+        progress,
+    )
+}
+
+/// As [`on_model`], optionally attaching validated [`NedoWeights`] when the scenario (or any case
+/// of a scenario matrix) selects [`NewtonStrategy::Nedo`].
+///
+/// # Errors
+/// As [`on_model`], plus missing/misused NeDO weights or browser iteration-budget refusal.
+#[allow(clippy::too_many_arguments)]
+pub fn on_model_with_nedo(
+    model: &AnnyModel,
+    model_sha256: &str,
+    pattern: &str,
+    request: &str,
+    scenario: &str,
+    measurements: &str,
+    nedo_weights: Option<Arc<NedoWeights>>,
     mut progress: impl FnMut(&str),
 ) -> Result<String, Refusal> {
     budget(&[pattern, request, scenario, measurements, model_sha256])?;
@@ -167,6 +255,7 @@ pub fn on_model(
             &request,
             serde_json::from_value(document).map_err(invalid)?,
             measurements,
+            nedo_weights,
             progress,
         );
     }
@@ -176,6 +265,7 @@ pub fn on_model(
     let scenario: Scenario = serde_json::from_value(document).map_err(invalid)?;
     let body_input: Value = serde_json::from_str(measurements).map_err(invalid)?;
     scenario.validate()?;
+    validate_scenario_nedo([scenario.options.newton_strategy], nedo_weights.is_some())?;
     let prepared = PreparedInput::new(source, &scenario.options)?;
     let body_request = read_body_request(&body_input);
     let fitted = body_request
@@ -202,6 +292,9 @@ pub fn on_model(
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|body| Session::new(&scenario, body));
+    if let (Ok(session), Some(weights)) = (&mut session, &nedo_weights) {
+        session.set_nedo_weights(Arc::clone(weights))?;
+    }
     if let (Ok(session), Ok(fitted), Some(motion)) = (&mut session, &fitted, &scenario.motion) {
         session.set_motion_path(fitted.motion_path(model, model_sha256, motion))?;
     }
@@ -277,14 +370,33 @@ fn on_body_matrix(
     source: Value,
     request: &Request,
     matrix: MatrixRequest,
+    nedo_weights: Option<Arc<NedoWeights>>,
     progress: impl FnMut(&str),
 ) -> Result<String, Refusal> {
     let policies = matrix_policies(request, &matrix)?;
+    validate_scenario_nedo(
+        matrix
+            .cases
+            .iter()
+            .map(|c| c.scenario.options.newton_strategy),
+        nedo_weights.is_some(),
+    )?;
     let prepared = matrix.prepare(source)?;
     let mut sessions: Vec<_> = matrix
         .cases
         .iter()
-        .map(|case| Session::new(&case.scenario, body))
+        .map(|case| {
+            let mut session = Session::new(&case.scenario, body)?;
+            if let Some(weights) = &nedo_weights
+                && matches!(
+                    case.scenario.options.newton_strategy,
+                    NewtonStrategy::Nedo { .. }
+                )
+            {
+                session.set_nedo_weights(Arc::clone(weights))?;
+            }
+            Ok(session)
+        })
         .collect();
     let mut cases = Vec::with_capacity(matrix.cases.len());
     for ((case, session), comparison) in matrix.cases.iter().zip(&sessions).zip(policies) {
@@ -311,6 +423,7 @@ fn on_body_matrix(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_model_matrix(
     model: &AnnyModel,
     model_sha256: &str,
@@ -318,9 +431,17 @@ fn on_model_matrix(
     request: &Request,
     matrix: MatrixRequest,
     measurements: &str,
+    nedo_weights: Option<Arc<NedoWeights>>,
     progress: impl FnMut(&str),
 ) -> Result<String, Refusal> {
     let policies = matrix_policies(request, &matrix)?;
+    validate_scenario_nedo(
+        matrix
+            .cases
+            .iter()
+            .map(|c| c.scenario.options.newton_strategy),
+        nedo_weights.is_some(),
+    )?;
     let prepared = matrix.prepare(source)?;
     let body_input: Value = serde_json::from_str(measurements).map_err(invalid)?;
     let body_request = read_body_request(&body_input);
@@ -352,6 +473,14 @@ fn on_model_matrix(
     for (case, comparison) in matrix.cases.iter().zip(policies) {
         let session = body.as_ref().map_err(Clone::clone).and_then(|body| {
             let mut session = Session::new(&case.scenario, body)?;
+            if let Some(weights) = &nedo_weights
+                && matches!(
+                    case.scenario.options.newton_strategy,
+                    NewtonStrategy::Nedo { .. }
+                )
+            {
+                session.set_nedo_weights(Arc::clone(weights))?;
+            }
             if let (Ok(fitted), Some(motion)) = (&fitted, &case.scenario.motion) {
                 session.set_motion_path(fitted.motion_path(model, model_sha256, motion))?;
             }
@@ -416,4 +545,50 @@ fn evaluate_matrix(
         },
     )?;
     serde_json::to_string(&report).map_err(invalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_scenario_nedo_enforces_weights_and_browser_budget() {
+        assert!(validate_scenario_nedo([NewtonStrategy::ProjectedNewton], false).is_ok());
+        assert_eq!(
+            validate_scenario_nedo([NewtonStrategy::ProjectedNewton], true)
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        assert_eq!(
+            validate_scenario_nedo([NewtonStrategy::nedo_default()], false)
+                .unwrap_err()
+                .code,
+            RefusalCode::InvalidDocument
+        );
+        assert!(validate_scenario_nedo([NewtonStrategy::nedo_default()], true).is_ok());
+        assert!(
+            validate_scenario_nedo(
+                [
+                    NewtonStrategy::ProjectedNewton,
+                    NewtonStrategy::nedo_fixed_default()
+                ],
+                true
+            )
+            .is_ok()
+        );
+        let over_budget = NewtonStrategy::Nedo {
+            iterations: MAX_BROWSER_NEDO_ITERATIONS + 1,
+            polish: ftx_drape::NedoPolish::ProjectedNewton,
+            truncation: ftx_drape::NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        assert_eq!(
+            validate_scenario_nedo([over_budget], true)
+                .unwrap_err()
+                .code,
+            RefusalCode::BudgetExceeded
+        );
+    }
 }

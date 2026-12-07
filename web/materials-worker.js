@@ -14,6 +14,29 @@ const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-11-3
 });
 self.ftxProgress = text => postMessage({ type: "progress", request: active, text });
 const json = text => JSON.parse(text);
+const MAX_NEDO_WEIGHTS_BYTES = 16 * 1024 * 1024;
+function checkedNedoBytes(raw) {
+  const bytes = raw instanceof Uint8Array
+    ? raw
+    : ArrayBuffer.isView(raw)
+      ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+      : raw instanceof ArrayBuffer || Object.prototype.toString.call(raw) === "[object ArrayBuffer]"
+        ? new Uint8Array(raw)
+        : null;
+  if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_NEDO_WEIGHTS_BYTES) {
+    throw Error("Local NeDO weights file must be 1 byte to 16 MiB.");
+  }
+  return bytes;
+}
+function scenarioNeedsNedo(scenarioText) {
+  let doc;
+  try { doc = JSON.parse(scenarioText); } catch { return false; }
+  if (!doc || typeof doc !== "object") return false;
+  if (doc.schema === "ftx-drape-scenario-matrix/1" && Array.isArray(doc.cases)) {
+    return doc.cases.some(c => c?.scenario?.options?.newton_strategy?.kind === "nedo");
+  }
+  return doc.options?.newton_strategy?.kind === "nedo";
+}
 function checkedArmPose(value) {
   const keys = value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : null;
   if (!keys || keys.length !== 2 || !Object.hasOwn(value, "left_abduction_deg") || !Object.hasOwn(value, "right_abduction_deg") ||
@@ -496,10 +519,23 @@ self.onmessage = async ({ data: msg }) => {
         if (msg.onBody) files.push(file("body-input.json", msg.measurements));
         break;
       case "scenario": {
+        const needsNedo = scenarioNeedsNedo(msg.scenarioRequest);
+        if (needsNedo) {
+          if (msg.nedoWeights == null) {
+            throw Error("Load a local .ftxnedo or .nedo NeDO weights file before running a NeDO scenario study.");
+          }
+          if (typeof ftx.material_scenario_study_with_nedo !== "function") {
+            throw Error("Rebuild web/pkg via ./tools/build_web.sh: missing material_scenario_study_with_nedo.");
+          }
+        } else if (msg.nedoWeights != null) {
+          throw Error("NeDO weights require a scenario with options.newton_strategy set to nedo.");
+        }
         // A new handle for every invocation: no previous alternative's body or cloth state.
         const model = new ftx.WebBody(new Uint8Array(msg.bytes));
         try {
-          raw = ftx.material_scenario_study(model, msg.pattern, msg.studyRequest, msg.scenarioRequest, msg.measurements);
+          raw = needsNedo
+            ? ftx.material_scenario_study_with_nedo(model, msg.pattern, msg.studyRequest, msg.scenarioRequest, msg.measurements, checkedNedoBytes(msg.nedoWeights))
+            : ftx.material_scenario_study(model, msg.pattern, msg.studyRequest, msg.scenarioRequest, msg.measurements);
           result = json(raw);
         } finally { model.free(); }
         // Save original JSON text, not the display objects: number spellings participate in locks.
@@ -601,8 +637,18 @@ self.onmessage = async ({ data: msg }) => {
               Number.isSafeInteger(value.cg_iters) && value.cg_iters >= 0 && value.cg_iters <= 4096) {
             settings.newton_strategy = { kind: "trust_region_steihaug", initial_radius: value.initial_radius,
               max_radius: value.max_radius, min_radius: value.min_radius, cg_iters: value.cg_iters };
+          } else if (value.kind === "nedo" && keys.length === 6 &&
+              keys.every(key => ["kind", "iterations", "polish", "truncation", "inertial_predictor", "monotone_guard"].includes(key)) &&
+              Number.isSafeInteger(value.iterations) && value.iterations >= 1 && value.iterations <= 128 &&
+              ["projected_newton", "trust_region", "fixed_iterations"].includes(value.polish) &&
+              ["dat", "global_accd"].includes(value.truncation) &&
+              typeof value.inertial_predictor === "boolean" && typeof value.monotone_guard === "boolean") {
+            settings.newton_strategy = {
+              kind: "nedo", iterations: value.iterations, polish: value.polish, truncation: value.truncation,
+              inertial_predictor: value.inertial_predictor, monotone_guard: value.monotone_guard,
+            };
           } else {
-            throw Error("Newton strategy must be projected_newton, adaptive_ilu, or trust_region_steihaug with valid bounds.");
+            throw Error("Newton strategy must be projected_newton, adaptive_ilu, trust_region_steihaug, or nedo with valid bounds.");
           }
         }
         if (msg.integrator !== undefined) {
@@ -879,15 +925,28 @@ self.onmessage = async ({ data: msg }) => {
           settings.stick_slip !== undefined || settings.self_stick_slip !== undefined ||
           settings.mesh !== undefined || settings.construction !== undefined ||
           settings.start_self_repulsion !== undefined;
-        if (configured && typeof ftx.fold_up_configured !== "function") {
+        const useNedo = settings.newton_strategy?.kind === "nedo";
+        if (useNedo) {
+          if (msg.nedoWeights == null) {
+            throw Error("Load a local .ftxnedo or .nedo NeDO weights file before draping with NeDO.");
+          }
+          if (typeof ftx.fold_up_with_nedo !== "function") {
+            throw Error("Rebuild web/pkg via ./tools/build_web.sh: missing fold_up_with_nedo.");
+          }
+        } else if (msg.nedoWeights != null) {
+          throw Error("NeDO weights require Newton strategy nedo.");
+        }
+        if (!useNedo && configured && typeof ftx.fold_up_configured !== "function") {
           throw Error("Rebuild web/pkg: missing configured pose and settling drape engine.");
         }
-        if (!configured && imported && typeof ftx.fold_up_with_body_fit !== "function") {
+        if (!useNedo && !configured && imported && typeof ftx.fold_up_with_body_fit !== "function") {
           throw Error("Rebuild web/pkg: missing accepted-body drape engine.");
         }
         const model = new ftx.WebBody(new Uint8Array(msg.bytes));
         try {
-          const fold = configured
+          const fold = useNedo
+            ? ftx.fold_up_with_nedo(model, msg.pattern, msg.measurements, msg.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined, checkedNedoBytes(msg.nedoWeights))
+            : configured
             ? ftx.fold_up_configured(model, msg.pattern, msg.measurements, msg.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined)
             : imported
             ? ftx.fold_up_with_body_fit(model, msg.pattern, msg.measurements, msg.fit, msg.selfContactMm, settings.two_start, msg.bodyFit, msg.armDeg)

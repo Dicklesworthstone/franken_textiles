@@ -306,6 +306,7 @@ function controls() {
   for (const id of ["drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol"]) $(id).disabled = !$("customDrapeSchedule").checked;
   for (const id of ["staticTolMm", "staticMaxNewton"]) $(id).disabled = !$("staticEquilibrium").checked;
   $("drapeRhoInf").disabled = $("drapeIntegrator").value !== "generalized_alpha";
+  $("drapeNedoIterations").disabled = !["nedo", "nedo_fixed"].includes($("drapeNewtonStrategy").value);
   for (const [toggle, ids] of [
     ["drapeAirDrag", ["drapeAirWindX", "drapeAirWindY", "drapeAirWindZ"]],
     ["drapeStickSlip", ["drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV"]],
@@ -363,6 +364,7 @@ function controls() {
     $(id).disabled = !guidedScenarioMode() || !$("guidedScenarioSubdivision").checked;
   }
   $("guidedScenarioRhoInf").disabled = !guidedScenarioMode() || $("guidedScenarioIntegrator").value !== "generalized_alpha";
+  $("guidedScenarioNedoIterations").disabled = !guidedScenarioMode() || !["nedo", "nedo_fixed"].includes($("guidedScenarioNewtonStrategy").value);
   for (const id of ["guidedScenarioStaticTolMm", "guidedScenarioStaticMaxNewton"]) {
     $(id).disabled = !guidedScenarioMode() || !$("guidedScenarioStaticEquilibrium").checked;
   }
@@ -5548,6 +5550,7 @@ function show(op, msg, request) {
         ...(r.body?.thumb_pose ? { thumb_pose: r.body.thumb_pose } : {}),
         ...(r.body?.authored_hand_surface_pairs_tested !== undefined ? { authored_hand_surface_pairs_tested: r.body.authored_hand_surface_pairs_tested } : {}),
         ...(r.numerical?.newton_strategy ? { newton_strategy: r.numerical.newton_strategy } : {}),
+        ...(r.numerical?.nedo ? { nedo: r.numerical.nedo } : {}),
         ...(r.numerical?.integrator ? { integrator: r.numerical.integrator } : {}),
         ...(r.numerical?.bending_model && r.numerical.bending_model !== "quadratic" ? { bending_model: r.numerical.bending_model } : {}),
         ...(r.numerical?.compression_model && r.numerical.compression_model !== "axis_aligned" ? { compression_model: r.numerical.compression_model } : {}),
@@ -5767,7 +5770,7 @@ async function read(id, binary = false) {
   if (!binary && roundFiles.has(id)) return roundFiles.get(id);
   const f = binary && roundFiles.has(id) ? roundFiles.get(id) : $(id).files[0];
   if (!f) throw Error(`Choose ${id} first.`);
-  const limit = (id === "bodyFitFile" ? 16 : binary ? 256 : 64) * 1024 * 1024;
+  const limit = (id === "bodyFitFile" || id === "drapeNedoWeightsFile" ? 16 : binary ? 256 : 64) * 1024 * 1024;
   const budgetMessage = id === "bodyFitFile" ? "Accepted body-fit report exceeds 16 MiB." : `${id} exceeds its input budget.`;
   if (f.size > limit) throw Error(budgetMessage);
   const bytes = await f.arrayBuffer();
@@ -6062,19 +6065,67 @@ function checkedNewtonStrategy(value) {
       value.initial_radius === 0.05 && value.max_radius === 0.5 && value.min_radius === 1e-12 && value.cg_iters === 0) {
     return { kind: "trust_region_steihaug", initial_radius: 0.05, max_radius: 0.5, min_radius: 1e-12, cg_iters: 0 };
   }
-  throw Error("Newton strategy must match one of the supported workbench presets (projected_newton, adaptive_ilu, or trust_region_steihaug).");
+  if (value.kind === "nedo" && keys.length === 6 &&
+      keys.every(key => ["kind", "iterations", "polish", "truncation", "inertial_predictor", "monotone_guard"].includes(key)) &&
+      Number.isSafeInteger(value.iterations) && value.iterations >= 1 && value.iterations <= 128 &&
+      ["projected_newton", "fixed_iterations"].includes(value.polish) &&
+      value.truncation === "dat" && value.inertial_predictor === true && value.monotone_guard === true) {
+    return {
+      kind: "nedo", iterations: value.iterations, polish: value.polish, truncation: "dat",
+      inertial_predictor: true, monotone_guard: true,
+    };
+  }
+  throw Error("Newton strategy must match one of the supported workbench presets (projected_newton, adaptive_ilu, trust_region_steihaug, or nedo).");
 }
 function drapeNewtonStrategy() {
   const mode = $("drapeNewtonStrategy").value;
   if (mode === "projected") return undefined;
   if (mode === "adaptive_ilu") return { kind: "adaptive_ilu", pcg_iters: 64, max_shifts: 4 };
   if (mode === "trust_region") return { kind: "trust_region_steihaug", initial_radius: 0.05, max_radius: 0.5, min_radius: 1e-12, cg_iters: 0 };
-  throw Error("Choose Projected Newton, Adaptive ILU-PCG, or Trust-region Steihaug.");
+  if (mode === "nedo" || mode === "nedo_fixed") {
+    const raw = $("drapeNedoIterations").value.trim();
+    const iterations = Number(raw);
+    if (!raw || !Number.isSafeInteger(iterations) || iterations < 1 || iterations > 128) {
+      throw Error("NeDO iterations must be a whole number from 1 to 128.");
+    }
+    return {
+      kind: "nedo",
+      iterations,
+      polish: mode === "nedo_fixed" ? "fixed_iterations" : "projected_newton",
+      truncation: "dat",
+      inertial_predictor: true,
+      monotone_guard: true,
+    };
+  }
+  throw Error("Choose Projected Newton, Adaptive ILU-PCG, Trust-region Steihaug, NeDO, or NeDO fixed-budget.");
 }
 function setNewtonStrategy(value) {
   const strategy = checkedNewtonStrategy(value);
   $("drapeNewtonStrategy").value = strategy === undefined ? "projected" :
-    strategy.kind === "adaptive_ilu" ? "adaptive_ilu" : "trust_region";
+    strategy.kind === "adaptive_ilu" ? "adaptive_ilu" :
+    strategy.kind === "trust_region_steihaug" ? "trust_region" :
+    strategy.polish === "fixed_iterations" ? "nedo_fixed" : "nedo";
+  $("drapeNedoIterations").value = String(strategy?.kind === "nedo" ? strategy.iterations : 8);
+  $("drapeNedoIterations").disabled = strategy?.kind !== "nedo";
+}
+function scenarioNeedsNedo(scenarioText) {
+  let doc;
+  try { doc = JSON.parse(scenarioText); } catch { return false; }
+  if (!doc || typeof doc !== "object") return false;
+  if (doc.schema === "ftx-drape-scenario-matrix/1" && Array.isArray(doc.cases)) {
+    return doc.cases.some(c => c?.scenario?.options?.newton_strategy?.kind === "nedo");
+  }
+  return doc.options?.newton_strategy?.kind === "nedo";
+}
+async function readLocalNedoWeights() {
+  if (!has("drapeNedoWeightsFile")) {
+    throw Error("Choose a local .ftxnedo or .nedo NeDO weights file in Section 3 before running NeDO.");
+  }
+  const bytes = await read("drapeNedoWeightsFile", true);
+  if (!bytes || bytes.byteLength === 0) {
+    throw Error("Local NeDO weights file must be nonempty (1 byte to 16 MiB).");
+  }
+  return bytes;
 }
 function checkedIntegrator(value) {
   if (value === undefined) return undefined;
@@ -7788,8 +7839,21 @@ async function guidedScenarioInput(includeCasePolicy = false) {
     input.options.newton_strategy = { kind: "adaptive_ilu", pcg_iters: 64, max_shifts: 4 };
   } else if (scenarioStrategy === "trust_region") {
     input.options.newton_strategy = { kind: "trust_region_steihaug", initial_radius: 0.05, max_radius: 0.5, min_radius: 1e-12, cg_iters: 0 };
+  } else if (scenarioStrategy === "nedo" || scenarioStrategy === "nedo_fixed") {
+    const iterations = number("guidedScenarioNedoIterations", "scenario NeDO iterations");
+    if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > 128) {
+      throw Error("Scenario NeDO iterations must be a whole number from 1 to 128.");
+    }
+    input.options.newton_strategy = {
+      kind: "nedo",
+      iterations,
+      polish: scenarioStrategy === "nedo_fixed" ? "fixed_iterations" : "projected_newton",
+      truncation: "dat",
+      inertial_predictor: true,
+      monotone_guard: true,
+    };
   } else if (scenarioStrategy !== "projected") {
-    throw Error("Choose Projected Newton, Adaptive ILU-PCG, or Trust-region Steihaug for the scenario.");
+    throw Error("Choose Projected Newton, Adaptive ILU-PCG, Trust-region Steihaug, NeDO, or NeDO fixed-budget for the scenario.");
   }
   const scenarioIntegrator = $("guidedScenarioIntegrator").value;
   if (scenarioIntegrator === "generalized_alpha") {
@@ -8192,7 +8256,14 @@ async function runSavedStudy() {
       if (pending?.id !== id || savedStudy !== bundle) return;
       if (model.sha256 !== bundle.body_model.sha256) throw Error("Choose the original body model: its SHA-256 differs from the saved study.");
     }
-    worker.postMessage(msg, msg.bytes ? [msg.bytes] : []);
+    if (op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest)) {
+      msg.nedoWeights = await readLocalNedoWeights();
+      if (pending?.id !== id || savedStudy !== bundle) return;
+    }
+    const transfer = [];
+    if (msg.bytes) transfer.push(msg.bytes);
+    if (msg.nedoWeights) transfer.push(msg.nedoWeights);
+    worker.postMessage(msg, transfer);
     $("status").textContent = "Running the saved study with its exact original inputs…";
   } catch (e) {
     if (pending?.id !== id) return;
@@ -8266,6 +8337,11 @@ async function execute(op, studio = null) {
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
       await prepareStudyMessage(msg, id);
+      if (pending?.id !== id) return;
+      if (op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest)) {
+        msg.nedoWeights = await readLocalNedoWeights();
+        if (pending?.id !== id) return;
+      }
     }
     else {
       if (!bound) throw Error("Bind the current materials first.");
@@ -8292,6 +8368,10 @@ async function execute(op, studio = null) {
         if (subdivision !== undefined) msg.timeSubdivision = subdivision;
         const newtonStrategy = drapeNewtonStrategy();
         if (newtonStrategy !== undefined) msg.newtonStrategy = newtonStrategy;
+        if (newtonStrategy?.kind === "nedo") {
+          msg.nedoWeights = await readLocalNedoWeights();
+          if (pending?.id !== id) return;
+        }
         const integrator = drapeIntegrator();
         if (integrator !== undefined) msg.integrator = integrator;
         msg.twoStart = $("twoStart").checked;
@@ -8380,7 +8460,10 @@ async function execute(op, studio = null) {
           ...(msg.mesh !== undefined ? { mesh: msg.mesh } : {}),
           ...(msg.construction !== undefined ? { construction: msg.construction } : {}),
           ...(msg.startSelfRepulsion !== undefined ? { start_self_repulsion: msg.startSelfRepulsion } : {}) } } : {}) };
-    worker.postMessage(msg, msg.bytes ? [msg.bytes] : []);
+    const transfer = [];
+    if (msg.bytes) transfer.push(msg.bytes);
+    if (msg.nedoWeights) transfer.push(msg.nedoWeights);
+    worker.postMessage(msg, transfer);
   } catch (e) {
     if (pending?.id !== id) return;
     pending = null; error(String(e.message || e)); $("status").textContent = `${op} refused.`; controls();
@@ -8718,13 +8801,14 @@ for (const id of ["guidedScenarioSubdivision", "guidedScenarioSubdivisionHalving
   $(id).addEventListener("change", changed);
   if (id !== "guidedScenarioSubdivision") $(id).addEventListener("input", changed);
 }
-for (const id of ["guidedScenarioNewtonStrategy", "guidedScenarioIntegrator", "guidedScenarioRhoInf"]) {
+for (const id of ["guidedScenarioNewtonStrategy", "guidedScenarioNedoIterations", "guidedScenarioIntegrator", "guidedScenarioRhoInf"]) {
   const changed = () => {
-    if (id !== "guidedScenarioRhoInf" || $("guidedScenarioIntegrator").value === "generalized_alpha") changedGuidedScenarioDraft();
-    else controls();
+    if (id === "guidedScenarioRhoInf" && $("guidedScenarioIntegrator").value !== "generalized_alpha") controls();
+    else if (id === "guidedScenarioNedoIterations" && !["nedo", "nedo_fixed"].includes($("guidedScenarioNewtonStrategy").value)) controls();
+    else changedGuidedScenarioDraft();
   };
   $(id).addEventListener("change", changed);
-  if (id === "guidedScenarioRhoInf") $(id).addEventListener("input", changed);
+  if (id !== "guidedScenarioNewtonStrategy" && id !== "guidedScenarioIntegrator") $(id).addEventListener("input", changed);
 }
 for (const id of ["guidedScenarioStaticEquilibrium", "guidedScenarioStaticTolMm", "guidedScenarioStaticMaxNewton"]) {
   const changed = () => {
@@ -9592,7 +9676,7 @@ for (const suffix of viscoFields) for (const event of ["input", "change"]) {
 for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","fold","heat","vaporSurface","coverage"], fit:["exports","fold","heat","vaporSurface","coverage"],
   body:["bodyCheck","fold","heat","vaporSurface","coverage"], selfContact:["fold","heat","vaporSurface","coverage"], twoStart:["fold","heat","vaporSurface","coverage"], cutOptions:["cut","price"], quotes:["price"], market:["price"],
   drapeLegs:["fold","heat","vaporSurface","coverage"], drapeLegFraction:["fold","heat","vaporSurface","coverage"], drapeSkinning:["fold","heat","vaporSurface","coverage"], drapeHands:["fold","heat","vaporSurface","coverage"], drapeThumbPose:["fold","heat","vaporSurface","coverage"],
-  drapeNewtonStrategy:["fold","heat","vaporSurface","coverage"], drapeIntegrator:["fold","heat","vaporSurface","coverage"], drapeRhoInf:["fold","heat","vaporSurface","coverage"], maxSettleSteps:["fold","heat","vaporSurface","coverage"], elasticHoldSteps:["fold","heat","vaporSurface","coverage"],
+  drapeNewtonStrategy:["fold","heat","vaporSurface","coverage"], drapeNedoIterations:["fold","heat","vaporSurface","coverage"], drapeNedoWeightsFile:["fold","heat","vaporSurface","coverage","scenario"], drapeIntegrator:["fold","heat","vaporSurface","coverage"], drapeRhoInf:["fold","heat","vaporSurface","coverage"], maxSettleSteps:["fold","heat","vaporSurface","coverage"], elasticHoldSteps:["fold","heat","vaporSurface","coverage"],
   splitTimeSteps:["fold","heat","vaporSurface","coverage"], timeMaxHalvings:["fold","heat","vaporSurface","coverage"], timeMaxTrials:["fold","heat","vaporSurface","coverage"],
   customDrapeSchedule:["fold","heat","vaporSurface","coverage"], drapeStepS:["fold","heat","vaporSurface","coverage"], drapeSewSteps:["fold","heat","vaporSurface","coverage"], drapeDrapeSteps:["fold","heat","vaporSurface","coverage"], drapeNewtonTol:["fold","heat","vaporSurface","coverage"],
   staticEquilibrium:["fold","heat","vaporSurface","coverage"], staticTolMm:["fold","heat","vaporSurface","coverage"], staticMaxNewton:["fold","heat","vaporSurface","coverage"],
@@ -9621,7 +9705,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
     if (id === "fit") { clearImportFit(); $("fitSource").value = "file"; }
     if (id === "measurements") $("supplementalConsent").checked = false;
     if (id === "measurements" || id === "body") $("bodyFitConsent").checked = false;
-    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeThumbPose", "drapeNewtonStrategy", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps",
+    if (["measurements", "fit", "body", "selfContact", "twoStart", "drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeNedoWeightsFile", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps",
       "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol",
       "staticEquilibrium", "staticTolMm", "staticMaxNewton", ...REALISM_SUFFIXES.map(suffix => "drape" + suffix)].includes(id)) {
       ++roundRead; roundToken = null; window.opener = null; roundFiles.delete(id);

@@ -993,6 +993,19 @@ impl Session {
     }
 }
 
+/// Whether a Newton strategy's per-solve work fits the browser's budget.
+fn strategy_within_budget(strategy: NewtonStrategy) -> bool {
+    match strategy {
+        NewtonStrategy::ProjectedNewton => true,
+        NewtonStrategy::AdaptiveIlu {
+            pcg_iters,
+            max_shifts,
+        } => pcg_iters <= 256 && max_shifts <= 16,
+        NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
+        NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
+    }
+}
+
 /// The drape options, the move options and the carry radius (m) of `settings`, after the browser's checks.
 fn session_options(
     settings: SessionSettings,
@@ -1042,16 +1055,7 @@ fn session_options(
             "the opening drape exceeds the {MAX_OPENING_STEPS}-step browser work budget (sew + drape + settle)"
         ));
     }
-    let strategy_within_budget = match newton_strategy {
-        NewtonStrategy::ProjectedNewton => true,
-        NewtonStrategy::AdaptiveIlu {
-            pcg_iters,
-            max_shifts,
-        } => pcg_iters <= 256 && max_shifts <= 16,
-        NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
-        NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
-    };
-    if !strategy_within_budget {
+    if !strategy_within_budget(newton_strategy) {
         return Err("configured newton_strategy exceeds the browser solver work budget".into());
     }
     let defaults = DrapeOptions::default();
@@ -1588,6 +1592,609 @@ impl Session {
             time = end;
         }
         Ok((work, report))
+    }
+}
+
+/// The schema of [`Session::live_export`]'s header.
+pub const LIVE_GARMENT_SCHEMA: &str = "ftx-live-garment/1";
+/// The schema of [`Session::certify`]'s answer.
+pub const LIVE_CERTIFY_SCHEMA: &str = "ftx-live-certify/1";
+
+/// Little-endian arrays and their directory (`dtype`, `offset`, `count`), laid out as the posable body's.
+#[derive(Default)]
+struct LiveArrays {
+    bytes: Vec<u8>,
+    directory: serde_json::Map<String, Value>,
+}
+
+impl LiveArrays {
+    fn floats(&mut self, name: &str, values: impl IntoIterator<Item = f64>) {
+        let offset = self.bytes.len();
+        let mut count = 0usize;
+        for value in values {
+            self.bytes.extend((value as f32).to_le_bytes());
+            count += 1;
+        }
+        self.directory.insert(
+            name.into(),
+            json!({"dtype": "f32", "offset": offset, "count": count}),
+        );
+    }
+
+    fn indices(&mut self, name: &str, values: impl IntoIterator<Item = usize>) {
+        let offset = self.bytes.len();
+        let mut count = 0usize;
+        for value in values {
+            self.bytes
+                .extend(u32::try_from(value).unwrap_or(u32::MAX).to_le_bytes());
+            count += 1;
+        }
+        self.directory.insert(
+            name.into(),
+            json!({"dtype": "u32", "offset": offset, "count": count}),
+        );
+    }
+}
+
+/// Settings of [`Session::certify`]. Absent fields take the defaults.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CertifySettings {
+    /// Time step of each settling step (s); the drape's own (1/24 s) by default.
+    pub step_s: f64,
+    /// Most settling steps (1 to 512; 48 by default, two seconds of cloth time).
+    pub max_steps: usize,
+    /// A step is quiet when it converged and no cloth vertex moves faster than this (m/s); the drape's
+    /// settling speed, 1 mm/s, by default.
+    pub settle_speed_m_s: f64,
+    /// Consecutive quiet steps that settle the state (3 by default, as the drape's settling tail).
+    pub quiet_steps: usize,
+    /// The settling steps' Newton strategy (projected Newton by default); NeDO uses the session's
+    /// loaded weights.
+    pub newton_strategy: NewtonStrategy,
+}
+
+impl Default for CertifySettings {
+    fn default() -> Self {
+        Self {
+            step_s: DrapeOptions::default().step,
+            max_steps: 48,
+            settle_speed_m_s: 1e-3,
+            quiet_steps: 3,
+            newton_strategy: NewtonStrategy::ProjectedNewton,
+        }
+    }
+}
+
+/// Positions from a flat xyz array of single-precision numbers.
+fn points_f32(values: &[f32], what: &str) -> Result<Vec<Vec3>, String> {
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(format!("{what} holds a non-finite number"));
+    }
+    Ok(values
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[x, y, z]| Vec3::new(f64::from(x), f64::from(y), f64::from(z)))
+        .collect())
+}
+
+/// The gradient (N, xyz per solver vertex) of the membrane and hinge energies alone, each element by its
+/// production function and the solver's own material for it ([`ftx_drape::ClothModel::membrane_local`],
+/// [`ftx_drape::ClothModel::hinge_local`]).
+fn elastic_gradient(model: &ftx_drape::ClothModel, x: &[Vec3]) -> Vec<f64> {
+    let mut gradient = vec![0.0; 3 * x.len()];
+    for (e, element) in model.membranes.iter().enumerate() {
+        let local = model.membrane_local(e, x);
+        for (a, &v) in element.v.iter().enumerate() {
+            for k in 0..3 {
+                gradient[3 * v + k] += local.grad[3 * a + k];
+            }
+        }
+    }
+    for (h, hinge) in model.hinges.iter().enumerate() {
+        let local = model.hinge_local(h, x);
+        for (a, &v) in hinge.v.iter().enumerate() {
+            for k in 0..3 {
+                gradient[3 * v + k] += local.grad[3 * a + k];
+            }
+        }
+    }
+    gradient
+}
+
+/// The cloth vertices that make a state inadmissible against the body: the ends of cloth edges through a
+/// body triangle, the corners of cloth triangles a body edge pierces, vertices inside a closed body and
+/// vertices within the cloth's offset of the body surface. Also how many of each.
+fn offending_vertices(contact: &ftx_drape::Contact, x: &[Vec3]) -> (Vec<usize>, Value) {
+    let mut offending = std::collections::BTreeSet::new();
+    let (mut edges, mut triangles) = (0usize, 0usize);
+    for crossing in contact.crossings(x, usize::MAX) {
+        match crossing {
+            ftx_drape::Intersection::ClothEdge { ce, .. } => {
+                edges += 1;
+                offending.extend(contact.cloth.edges[ce]);
+            }
+            ftx_drape::Intersection::BodyEdge { ct, .. } => {
+                triangles += 1;
+                offending.extend(contact.cloth.triangles[ct]);
+            }
+            ftx_drape::Intersection::Inside { cv } => {
+                offending.insert(cv);
+            }
+        }
+    }
+    let inside: Vec<usize> = if contact.body.closed {
+        (0..x.len())
+            .filter(|&v| contact.body.is_inside(x[v]))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    offending.extend(&inside);
+    let within: Vec<usize> = ftx_drape::NearestTree::new(
+        contact.body.vertices.clone(),
+        contact.body.triangles.clone(),
+    )
+    .map(|tree| {
+        (0..x.len())
+            .filter(|&v| tree.nearest(x[v]).distance <= contact.params.thickness)
+            .collect()
+    })
+    .unwrap_or_default();
+    offending.extend(&within);
+    (
+        offending.into_iter().collect(),
+        json!({"crossing_cloth_edges": edges, "pierced_cloth_triangles": triangles,
+               "inside_body": inside.len(), "within_offset": within.len()}),
+    )
+}
+
+impl Session {
+    /// The garment's cloth model and state exactly as the production solver holds them, for a GPU port:
+    /// a JSON header (`ftx-live-garment/1`) and little-endian arrays at its `arrays` offsets. Read-only.
+    ///
+    /// Arrays (solver vertices, metres, z up, the wearer facing −y): `x` and `v` (f32, N×3), `mass` (lumped,
+    /// kg, f32 N), `tri_v` (u32 T×3), `tri_area` (rest m², f32 T), `tri_g` (shape-function gradients
+    /// `∂Nₐ/∂u, ∂Nₐ/∂v` per corner in the material frame, f32 T×3×2), `tri_material` (u32 T, into
+    /// `materials`), `hinge_v` (u32 H×4: edge start, edge end, opposite in the first and in the second
+    /// triangle), `hinge_k` (cotangent weights, f32 H×4), `hinge_weight` (1/m², f32 H), `hinge_rest_angle`
+    /// (rad, f32 H), `hinge_bending` (N·m per hinge, f32 H; only when hinges differ from `bending`) and
+    /// `weld` (u32 M: the solver vertex of each mesh vertex of `cloth_triangles`). `unsupported` names
+    /// every feature present that an orthotropic Green-strain membrane with axis-aligned compression
+    /// softening, quadratic hinge bending and lumped mass would not reproduce; `included` names those the
+    /// arrays already carry.
+    #[must_use]
+    pub fn live_export(&self) -> (Value, Vec<u8>) {
+        let solver = &self.scene.solver;
+        let model = &solver.model;
+        let mut arrays = LiveArrays::default();
+        let xyz =
+            |points: &[Vec3]| -> Vec<f64> { points.iter().flat_map(|p| [p.x, p.y, p.z]).collect() };
+        arrays.floats("x", xyz(&solver.x));
+        arrays.floats("v", xyz(&solver.v));
+        arrays.floats("mass", model.mass.iter().copied());
+        // Each element's material (its own compression factor included), deduplicated bit for bit.
+        let mut materials: Vec<ftx_drape::Membrane> = Vec::new();
+        let mut material_of: BTreeMap<[u64; 12], usize> = BTreeMap::new();
+        let tri_material: Vec<usize> = (0..model.membranes.len())
+            .map(|e| {
+                let m = model.material(e);
+                let mut key = [0u64; 12];
+                for (slot, value) in key.iter_mut().zip(
+                    m.q.iter()
+                        .flatten()
+                        .chain(&m.compression)
+                        .chain([&m.transition]),
+                ) {
+                    *slot = value.to_bits();
+                }
+                *material_of.entry(key).or_insert_with(|| {
+                    materials.push(m);
+                    materials.len() - 1
+                })
+            })
+            .collect();
+        arrays.indices("tri_v", model.membranes.iter().flat_map(|e| e.v));
+        arrays.floats("tri_area", model.membranes.iter().map(|e| e.area));
+        arrays.floats(
+            "tri_g",
+            model
+                .membranes
+                .iter()
+                .flat_map(|e| e.g.into_iter().flatten()),
+        );
+        arrays.indices("tri_material", tri_material);
+        arrays.indices("hinge_v", model.hinges.iter().flat_map(|h| h.v));
+        arrays.floats("hinge_k", model.hinges.iter().flat_map(|h| h.k));
+        arrays.floats("hinge_weight", model.hinges.iter().map(|h| h.weight));
+        arrays.floats(
+            "hinge_rest_angle",
+            model.hinges.iter().map(|h| h.rest_angle),
+        );
+        let rigidity: Vec<f64> = (0..model.hinges.len())
+            .map(|h| model.hinge_rigidity(h))
+            .collect();
+        let per_hinge = rigidity.iter().any(|&b| b != model.bending);
+        if per_hinge {
+            arrays.floats("hinge_bending", rigidity.iter().copied());
+        }
+        arrays.indices("weld", self.scene.weld.iter().copied());
+
+        let n = solver.x.len();
+        let membranes = 0..model.membranes.len();
+        let present = |flag: bool, name: &'static str| flag.then_some(name);
+        let reported = |r: Result<bool, Refusal>| r.unwrap_or(true);
+        let contact = solver.contact.as_ref();
+        let unsupported: Vec<&str> = [
+            present(
+                membranes
+                    .clone()
+                    .any(|e| model.membrane_response(e).is_some()),
+                "nonlinear_membrane_response",
+            ),
+            present(
+                membranes
+                    .clone()
+                    .any(|e| model.coupled_knit_membrane(e).is_some()),
+                "coupled_knit_membrane",
+            ),
+            present(
+                membranes
+                    .clone()
+                    .any(|e| model.membrane_domain(e).is_some()),
+                "fitted_strain_domain_gate",
+            ),
+            present(!model.panel_bending_patches().is_empty(), "panel_bending"),
+            present(!model.elastics.is_empty(), "elastic_segments"),
+            present(
+                reported(solver.liquid_mass_report().map(|r| r.is_some())),
+                "liquid_mass",
+            ),
+            present(
+                reported(solver.relaxation_report().map(|r| r.is_some())),
+                "membrane_relaxation",
+            ),
+            present(
+                reported(solver.membrane_plasticity_report().map(|r| r.is_some())),
+                "membrane_plasticity",
+            ),
+            present(
+                reported(solver.bending_plasticity_report().map(|r| r.is_some())),
+                "bending_plasticity",
+            ),
+            present(
+                reported(solver.knit_hysteresis_report().map(|r| r.is_some())),
+                "knit_hysteresis",
+            ),
+            present(!solver.damping.is_default(), "damping"),
+            present(
+                model.compression_model != CompressionModel::AxisAligned,
+                "principal_compression",
+            ),
+            present(
+                model.bending_model != BendingModel::Quadratic,
+                "discrete_shells_bending",
+            ),
+            present(
+                model.hinges.iter().any(|h| h.rest_angle != 0.0),
+                "hinge_rest_angles",
+            ),
+            present(
+                solver.integrator != TimeIntegrator::ImplicitEuler,
+                "generalized_alpha_integrator",
+            ),
+            present(solver.free_dofs() != 3 * n, "fixed_dofs"),
+            present(
+                contact.is_some_and(|c| c.self_contact_params().is_some()),
+                "ipc_self_contact",
+            ),
+            present(
+                contact.is_some_and(|c| c.adaptive_barrier().is_some()),
+                "adaptive_barrier",
+            ),
+            present(
+                contact.is_some_and(|c| c.stick_slip().is_some()),
+                "stick_slip_friction",
+            ),
+            present(
+                contact.is_some_and(|c| c.self_stick_slip().is_some()),
+                "self_stick_slip_friction",
+            ),
+            present(
+                contact.is_some_and(ftx_drape::Contact::has_surface_materials),
+                "surface_materials",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let included: Vec<&str> = [
+            present(materials.len() > 1, "per_element_materials"),
+            present(per_hinge, "per_hinge_bending"),
+            present(
+                self.scene.construction_field.is_some(),
+                "construction_mechanics",
+            ),
+            present(
+                reported(model.attached_mass_report().map(|r| r.is_some())),
+                "attached_mass",
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let contact_doc = contact.map(|c| {
+            let p = c.params;
+            json!({
+                "body_offset_m": p.thickness,
+                "target_body_offset_m": self.scene.target_thickness,
+                "dhat_m": p.dhat,
+                "kappa_n_m": p.kappa,
+                "friction": p.mu,
+                "friction_eps_v_m_s": p.eps_v,
+                "self_contact": c.self_contact_params().is_some(),
+                "self": c.self_contact_params().map(|s| json!({"thickness_m": s.thickness, "dhat_m": s.dhat,
+                    "kappa_n_m": s.kappa, "friction": s.mu})),
+                "body_vertices": c.body.vertices.len(),
+                "body_triangles": c.body.triangles.len(),
+            })
+        });
+        let header = json!({
+            "schema": LIVE_GARMENT_SCHEMA,
+            "note": "The session's cloth model as the production solver uses it (ftx_drape::cloth::ClothModel), solver vertices, SI units, z up, the wearer facing -y. Membrane: f_c = sum_a x[tri_v[a]] * tri_g[a][c]; Green strain E = (f1.f1-1, f2.f2-1)/2, gamma = f1.f2; energy area * 1/2 E'^T Q E' with E' the axis-aligned compression softening of E (MembraneElement::local). Hinge: 1/2 * B * weight * |sum_i k_i x_i|^2 (Hinge::local). Gradients are the elastic part only; inertia, gravity and contact are the solver's.",
+            "counts": {"vertices": n, "triangles": model.membranes.len(), "hinges": model.hinges.len(),
+                       "materials": materials.len(), "mesh_vertices": self.scene.weld.len()},
+            "materials": materials.iter().map(|m| json!({"q": m.q, "compression": m.compression, "transition": m.transition})).collect::<Vec<_>>(),
+            "bending": model.bending,
+            "bending_model": model.bending_model,
+            "compression_model": model.compression_model,
+            "contact": contact_doc,
+            "gravity": [solver.gravity.x, solver.gravity.y, solver.gravity.z],
+            "time_step_s": {"motion": self.motion.max_step_s, "drape": DrapeOptions::default().step},
+            "newton_tolerance_m_s": solver.tol,
+            "unsupported": unsupported,
+            "included": included,
+            "arrays": arrays.directory,
+        });
+        (header, arrays.bytes)
+    }
+
+    /// The gradient of the membrane and hinge energies alone (no inertia, gravity or contact) at solver
+    /// positions `x` (xyz per solver vertex, m): N per coordinate, by the production element functions with
+    /// the solver's material for each element, for checking a GPU port against.
+    ///
+    /// # Errors
+    /// A length other than three numbers per solver vertex, or a non-finite position.
+    pub fn live_elastic_gradient(&self, x: &[f32]) -> Result<Vec<f64>, String> {
+        let n = self.scene.solver.x.len();
+        if x.len() != 3 * n {
+            return Err(format!(
+                "the cloth has {n} solver vertices: {} numbers, not {}",
+                3 * n,
+                x.len()
+            ));
+        }
+        Ok(elastic_gradient(
+            &self.scene.solver.model,
+            &points_f32(x, "the cloth positions")?,
+        ))
+    }
+
+    /// Certifies a pose the page reached by itself (`ftx-live-certify/1`): on a copy of this session's
+    /// solver, the body's collision surface moves to `collision_xyz` (the session's collision vertices, in
+    /// order) and the cloth to `cloth_xyz` (solver vertices, at rest). The body must pass the moving-body
+    /// step's surface audit and the cloth the checks a drape's start passes (no cloth inside the body's offset
+    /// surface, no crossing, cloth–cloth contact clear when the session simulates it); otherwise the answer
+    /// is `admitted: false` with the refusal and the offending cloth vertices. An admitted state is settled
+    /// by the production solver's dynamic steps with the body standing still, until `quiet_steps`
+    /// consecutive converged steps move no vertex faster than `settle_speed_m_s`, or `max_steps`. The
+    /// session itself is unchanged. `clock` returns seconds (any origin).
+    ///
+    /// No claim: a settled answer is a cloth state the solver accepts on the synthetic body in that pose,
+    /// not a fit.
+    ///
+    /// # Errors
+    /// Settings out of range, NeDO without loaded weights, a session without body contact, array lengths
+    /// other than the session's vertex counts, or a non-finite number.
+    pub fn certify(
+        &self,
+        collision_xyz: &[f32],
+        cloth_xyz: &[f32],
+        settings: CertifySettings,
+        clock: impl Fn() -> f64,
+    ) -> Result<Value, String> {
+        let started = clock();
+        let CertifySettings {
+            step_s,
+            max_steps,
+            settle_speed_m_s,
+            quiet_steps,
+            newton_strategy,
+        } = settings;
+        if !step_s.is_finite() || !(1e-4..=0.1).contains(&step_s) {
+            return Err("the settling step must lie between 0.0001 and 0.1 s".into());
+        }
+        if !(1..=MAX_OPENING_STEPS).contains(&max_steps) || !(1..=max_steps).contains(&quiet_steps)
+        {
+            return Err(format!(
+                "settling takes 1 to {MAX_OPENING_STEPS} steps, and 1 to max_steps quiet ones"
+            ));
+        }
+        if !settle_speed_m_s.is_finite() || settle_speed_m_s <= 0.0 {
+            return Err("the settling speed must be finite and positive".into());
+        }
+        newton_strategy
+            .validate()
+            .map_err(|refusal| refusal.to_string())?;
+        if !strategy_within_budget(newton_strategy) {
+            return Err("configured newton_strategy exceeds the browser solver work budget".into());
+        }
+        let mut solver = self.scene.solver.clone();
+        if matches!(newton_strategy, NewtonStrategy::Nedo { .. }) && solver.nedo_weights().is_none()
+        {
+            return Err("certify with NeDO needs the session's NeDO weights loaded".into());
+        }
+        let n = solver.x.len();
+        let contact = solver
+            .contact
+            .as_mut()
+            .ok_or("certify needs a session with body contact")?;
+        let body_count = contact.body.vertices.len();
+        if collision_xyz.len() != 3 * body_count {
+            return Err(format!(
+                "the body has {body_count} collision vertices: {} numbers, not {}",
+                3 * body_count,
+                collision_xyz.len()
+            ));
+        }
+        if cloth_xyz.len() != 3 * n {
+            return Err(format!(
+                "the cloth has {n} solver vertices: {} numbers, not {}",
+                3 * n,
+                cloth_xyz.len()
+            ));
+        }
+        let body = points_f32(collision_xyz, "the body positions")?;
+        let cloth = points_f32(cloth_xyz, "the cloth positions")?;
+        let refused = |check: &str, refusal: &Refusal, offending: Vec<usize>, counts: Value| {
+            json!({
+                "schema": LIVE_CERTIFY_SCHEMA,
+                "admitted": false,
+                "settled": false,
+                "refusal": {"check": check, "code": refusal.code, "message": refusal.message},
+                "offending_vertices": offending,
+                "counts": counts,
+                "seconds": clock() - started,
+            })
+        };
+        // The body: the moving-body step's audit of a target surface, then the refit it moves the body by.
+        let budget = MotionOptions::default().max_pairs;
+        if let Err(refusal) =
+            ftx_drape::collider::audit_surface(&body, &contact.body.triangles, budget)
+        {
+            return Ok(refused("body_surface", &refusal, Vec::new(), json!({})));
+        }
+        if let Err(refusal) = contact.body.refit_vertices(body) {
+            return Ok(refused("body_surface", &refusal, Vec::new(), json!({})));
+        }
+        // The cloth: the checks `Solver::with_contact` admits a drape's start by (a crossing named first,
+        // as the more telling refusal).
+        let contact = solver.contact.as_ref().ok_or("contact")?;
+        let gap = || {
+            contact
+                .closest_pair(&cloth, contact.params.dhat)
+                .filter(|(g, _, _)| g.is_nan() || *g <= 0.0)
+        };
+        let refusal = if let Some(crossing) = contact.first_intersection(&cloth) {
+            Some((
+                "body_crossing",
+                Refusal::new(
+                    ftx_core::RefusalCode::IntersectingStart,
+                    format!("the cloth crosses the body: {crossing:?}"),
+                ),
+            ))
+        } else if let Some((g, pair, _)) = gap() {
+            Some((
+                "body_offset",
+                Refusal::new(
+                    ftx_core::RefusalCode::IntersectingStart,
+                    format!(
+                        "the cloth lies {:.3} mm inside the body's offset surface ({pair:?})",
+                        -g * 1e3
+                    ),
+                ),
+            ))
+        } else {
+            contact
+                .audit_self_contact(&cloth)
+                .err()
+                .map(|refusal| ("self_contact", refusal))
+        };
+        if let Some((check, refusal)) = refusal {
+            let (mut offending, counts) = offending_vertices(contact, &cloth);
+            // A cloth–cloth crossing is refused as "cloth triangles A and B intersect ..."; list their corners.
+            if let Some(rest) = refusal.message.strip_prefix("cloth triangles ") {
+                let mut words = rest.split_whitespace();
+                if let (Some(a), Some("and"), Some(b)) = (words.next(), words.next(), words.next())
+                {
+                    for t in [a, b].into_iter().filter_map(|t| t.parse::<usize>().ok()) {
+                        offending.extend(contact.cloth.triangles.get(t).into_iter().flatten());
+                    }
+                    offending.sort_unstable();
+                    offending.dedup();
+                }
+            }
+            return Ok(refused(check, &refusal, offending, counts));
+        }
+        solver.x = cloth;
+        solver.v.fill(Vec3::ZERO);
+        solver.reset_acceleration();
+        solver.newton_strategy = newton_strategy;
+        let (mut steps, mut newton_iterations, mut unconverged, mut quiet) = (0, 0, 0, 0);
+        let mut last: Option<ftx_drape::SolveReport> = None;
+        let mut max_speed_m_s = 0.0_f64;
+        let mut solver_refusal = None;
+        while steps < max_steps && quiet < quiet_steps {
+            if let Some(c) = solver.contact.as_mut() {
+                c.adapt_barrier_stiffness(&solver.x);
+            }
+            match solver.step(step_s) {
+                Ok(report) => {
+                    steps += 1;
+                    newton_iterations += report.iterations;
+                    unconverged += usize::from(!report.converged);
+                    max_speed_m_s = solver.v.iter().map(|v| v.norm()).fold(0.0, f64::max);
+                    if solver.v.iter().any(|v| !v.is_finite()) {
+                        solver_refusal = Some(Refusal::new(
+                            ftx_core::RefusalCode::NonFinite,
+                            "the cloth velocity became non-finite while settling",
+                        ));
+                        break;
+                    }
+                    quiet = if report.converged && max_speed_m_s <= settle_speed_m_s {
+                        quiet + 1
+                    } else {
+                        0
+                    };
+                    last = Some(report);
+                }
+                Err(refusal) => {
+                    solver_refusal = Some(refusal);
+                    break;
+                }
+            }
+        }
+        let settled = quiet >= quiet_steps && solver_refusal.is_none();
+        let mut flags = Vec::new();
+        if solver_refusal.is_some() {
+            flags.push("solver_refused");
+        } else if !settled {
+            flags.push("step_limit");
+        }
+        if unconverged > 0 {
+            flags.push("unconverged_steps");
+        }
+        Ok(json!({
+            "schema": LIVE_CERTIFY_SCHEMA,
+            "admitted": true,
+            "settled": settled,
+            "cloth": solver.x.iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect::<Vec<_>>(),
+            "residual_n": last.map(|r| r.residual),
+            "correction_m_s": last.map(|r| r.last_step / step_s),
+            "tolerance_m_s": solver.tol,
+            "converged": last.is_some_and(|r| r.converged),
+            "steps": steps,
+            "newton_iterations": newton_iterations,
+            "unconverged_steps": unconverged,
+            "max_speed_m_s": max_speed_m_s,
+            "settle_speed_m_s": settle_speed_m_s,
+            "time_step_s": step_s,
+            "flags": flags,
+            "refusal": solver_refusal.map(|r| json!({"code": r.code, "message": r.message})),
+            "seconds": clock() - started,
+            "no_claim": "a state the production solver settles on the synthetic body in this pose; not a fit",
+        }))
     }
 }
 
@@ -2478,5 +3085,337 @@ mod tests {
             budget_err.contains("browser solver work budget"),
             "{budget_err}"
         );
+    }
+
+    // A deterministic, non-rigid displacement (m) of solver vertex `i`, so membranes stretch and compress
+    // and hinges bend.
+    fn wobble(i: usize) -> Vec3 {
+        let t = i as f64;
+        Vec3::new(
+            det::sin(1.3 * t),
+            det::cos(0.7 * t),
+            det::sin(2.1 * t + 0.4),
+        ) * 0.5e-3
+    }
+
+    #[test]
+    fn live_export_lays_out_the_solver_model_and_its_gradient_is_the_element_energies_derivative() {
+        let session = session(0.015);
+        let (header, data) = session.live_export();
+        let solver = &session.scene.solver;
+        let model = &solver.model;
+        let (n, t, h) = (solver.x.len(), model.membranes.len(), model.hinges.len());
+        assert_eq!(header["schema"], LIVE_GARMENT_SCHEMA);
+        assert_eq!(
+            header["counts"],
+            json!({"vertices": n, "triangles": t, "hinges": h,
+                   "materials": header["materials"].as_array().unwrap().len(),
+                   "mesh_vertices": session.scene.weld.len()})
+        );
+        assert_eq!(header["bending"], model.bending);
+        assert_eq!(header["bending_model"], "quadratic");
+        assert_eq!(header["compression_model"], "axis_aligned");
+        assert_eq!(header["unsupported"], json!([]), "{header}");
+        assert!(header["arrays"].get("hinge_bending").is_none());
+        let contact = solver.contact.as_ref().unwrap();
+        assert_eq!(header["contact"]["body_offset_m"], contact.params.thickness);
+        assert_eq!(header["contact"]["friction"], contact.params.mu);
+        assert_eq!(header["contact"]["self_contact"], false);
+        assert_eq!(header["time_step_s"]["motion"], session.motion.max_step_s);
+        // Every array has its expected length, inside the data, and holds the solver's own numbers.
+        let floats = |name: &str, count: usize| -> Vec<f32> {
+            let a = &header["arrays"][name];
+            assert_eq!(
+                (a["dtype"].as_str(), a["count"].as_u64()),
+                (Some("f32"), Some(count as u64)),
+                "{name}"
+            );
+            let offset = a["offset"].as_u64().unwrap() as usize;
+            data[offset..offset + 4 * count]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect()
+        };
+        let indices = |name: &str, count: usize| -> Vec<usize> {
+            let a = &header["arrays"][name];
+            assert_eq!(
+                (a["dtype"].as_str(), a["count"].as_u64()),
+                (Some("u32"), Some(count as u64)),
+                "{name}"
+            );
+            let offset = a["offset"].as_u64().unwrap() as usize;
+            data[offset..offset + 4 * count]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b) as usize)
+                .collect()
+        };
+        let single =
+            |values: &mut dyn Iterator<Item = f64>| values.map(|v| v as f32).collect::<Vec<_>>();
+        assert_eq!(
+            floats("x", 3 * n),
+            single(&mut solver.x.iter().flat_map(|p| [p.x, p.y, p.z]))
+        );
+        assert_eq!(
+            floats("v", 3 * n),
+            single(&mut solver.v.iter().flat_map(|p| [p.x, p.y, p.z]))
+        );
+        assert_eq!(floats("mass", n), single(&mut model.mass.iter().copied()));
+        let tri_v = indices("tri_v", 3 * t);
+        assert!(tri_v.chunks(3).zip(&model.membranes).all(|(v, e)| v == e.v));
+        let tri_area = floats("tri_area", t);
+        let tri_g = floats("tri_g", 6 * t);
+        let tri_material = indices("tri_material", t);
+        assert_eq!(
+            tri_area,
+            single(&mut model.membranes.iter().map(|e| e.area))
+        );
+        assert_eq!(
+            tri_g,
+            single(
+                &mut model
+                    .membranes
+                    .iter()
+                    .flat_map(|e| e.g.into_iter().flatten())
+            )
+        );
+        let hinge_v = indices("hinge_v", 4 * h);
+        assert!(
+            hinge_v
+                .chunks(4)
+                .zip(&model.hinges)
+                .all(|(v, hinge)| v == hinge.v)
+        );
+        assert_eq!(
+            floats("hinge_k", 4 * h),
+            single(&mut model.hinges.iter().flat_map(|x| x.k))
+        );
+        assert_eq!(
+            floats("hinge_weight", h),
+            single(&mut model.hinges.iter().map(|x| x.weight))
+        );
+        assert_eq!(floats("hinge_rest_angle", h).len(), h);
+        assert_eq!(
+            indices("weld", session.scene.weld.len()),
+            session.scene.weld
+        );
+        // A triangle rebuilt from the arrays and its material has the solver's energy (to single precision).
+        let materials: Vec<ftx_drape::Membrane> = header["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                serde_json::from_value::<([[f64; 3]; 3], [f64; 2], f64)>(json!([
+                    m["q"],
+                    m["compression"],
+                    m["transition"]
+                ]))
+                .unwrap()
+            })
+            .map(|(q, compression, transition)| ftx_drape::Membrane {
+                q,
+                compression,
+                transition,
+            })
+            .collect();
+        let x: Vec<Vec3> = solver
+            .x
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| p + wobble(i))
+            .collect();
+        let (mut rebuilt, mut original) = (0.0, 0.0);
+        for e in 0..t {
+            let g = |a: usize| {
+                [
+                    f64::from(tri_g[6 * e + 2 * a]),
+                    f64::from(tri_g[6 * e + 2 * a + 1]),
+                ]
+            };
+            let element = ftx_drape::MembraneElement {
+                v: [tri_v[3 * e], tri_v[3 * e + 1], tri_v[3 * e + 2]],
+                area: f64::from(tri_area[e]),
+                g: [g(0), g(1), g(2)],
+            };
+            assert_eq!(materials[tri_material[e]], model.material(e));
+            rebuilt +=
+                element.energy_with_model(&x, &materials[tri_material[e]], model.compression_model);
+            original += model.membrane_energy(e, &x);
+        }
+        assert!(
+            original > 0.0 && (rebuilt - original).abs() <= 1e-4 * original,
+            "{rebuilt} {original}"
+        );
+
+        // The elastic gradient is the derivative of the summed membrane and hinge energies.
+        let x32: Vec<f32> = x
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let gradient = session.live_elastic_gradient(&x32).unwrap();
+        assert_eq!(gradient.len(), 3 * n);
+        let x: Vec<Vec3> = x32
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[a, b, c]| Vec3::new(a.into(), b.into(), c.into()))
+            .collect();
+        let mut near: Vec<(Vec<usize>, Vec<usize>)> = vec![(Vec::new(), Vec::new()); n];
+        for (e, element) in model.membranes.iter().enumerate() {
+            element.v.iter().for_each(|&v| near[v].0.push(e));
+        }
+        for (k, hinge) in model.hinges.iter().enumerate() {
+            hinge.v.iter().for_each(|&v| near[v].1.push(k));
+        }
+        let energy = |v: usize, x: &[Vec3]| -> f64 {
+            near[v]
+                .0
+                .iter()
+                .map(|&e| model.membrane_energy(e, x))
+                .sum::<f64>()
+                + near[v]
+                    .1
+                    .iter()
+                    .map(|&k| model.hinge_energy(k, x))
+                    .sum::<f64>()
+        };
+        let largest = gradient.iter().fold(0.0_f64, |m, g| m.max(g.abs()));
+        assert!(largest > 1e-3, "the wobbled cloth is strained: {largest} N");
+        let step = 1e-8;
+        let mut worst = 0.0_f64;
+        let mut probe = x.clone();
+        for v in 0..n {
+            for k in 0..3 {
+                let at = probe[v];
+                let mut moved = at;
+                let axis = |p: &mut Vec3, d: f64| match k {
+                    0 => p.x += d,
+                    1 => p.y += d,
+                    _ => p.z += d,
+                };
+                axis(&mut moved, step);
+                probe[v] = moved;
+                let plus = energy(v, &probe);
+                moved = at;
+                axis(&mut moved, -step);
+                probe[v] = moved;
+                let minus = energy(v, &probe);
+                probe[v] = at;
+                worst = worst.max(((plus - minus) / (2.0 * step) - gradient[3 * v + k]).abs());
+            }
+        }
+        eprintln!(
+            "live_elastic_gradient vs central differences: worst {worst:e} N of largest {largest:e} N ({:e} relative)",
+            worst / largest
+        );
+        assert!(
+            worst <= 1e-6 * largest,
+            "finite differences differ by {worst} N of {largest} N"
+        );
+        assert!(session.live_elastic_gradient(&x32[1..]).is_err());
+    }
+
+    #[test]
+    fn certify_settles_the_sessions_own_pose_and_refuses_cloth_pushed_into_the_body() {
+        let session = session(0.015);
+        let before = session.scene.solver.x.clone();
+        let body: Vec<f32> =
+            flat(&session.scene.solver.contact.as_ref().unwrap().body.vertices).collect();
+        let cloth: Vec<f32> = flat(&session.scene.solver.x).collect();
+        let start = std::time::Instant::now();
+        let clock = || start.elapsed().as_secs_f64();
+        let report = session
+            .certify(&body, &cloth, CertifySettings::default(), clock)
+            .unwrap();
+        assert_eq!(report["schema"], LIVE_CERTIFY_SCHEMA);
+        eprintln!(
+            "certify own pose: settled {} in {} steps, {} Newton iterations, residual {} N, correction {} of {} m/s, {} s",
+            report["settled"],
+            report["steps"],
+            report["newton_iterations"],
+            report["residual_n"],
+            report["correction_m_s"],
+            report["tolerance_m_s"],
+            report["seconds"]
+        );
+        assert_eq!(report["admitted"], true, "{report}");
+        assert_eq!(report["settled"], true, "{report}");
+        assert_eq!(report["converged"], true);
+        assert!(
+            report["correction_m_s"].as_f64().unwrap() <= report["tolerance_m_s"].as_f64().unwrap(),
+            "{report}"
+        );
+        assert!(report["residual_n"].as_f64().unwrap().is_finite());
+        assert_eq!(report["cloth"].as_array().unwrap().len(), cloth.len());
+        assert_eq!(report["flags"], json!([]));
+        assert_eq!(
+            session.scene.solver.x, before,
+            "the live session is unchanged"
+        );
+
+        // The band shifted along x until its near side lies 5 mm inside the 30 mm cylinder.
+        let nearest = cloth
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|p| f64::from(p[0]).hypot(f64::from(p[1])))
+            .fold(f64::INFINITY, f64::min);
+        let shift = (nearest - 0.025) as f32;
+        let pushed: Vec<f32> = cloth
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&[x, y, z]| [x + shift, y, z])
+            .collect();
+        let report = session
+            .certify(&body, &pushed, CertifySettings::default(), clock)
+            .unwrap();
+        eprintln!(
+            "certify pushed 5 mm in: {} {} offending vertices, counts {}",
+            report["refusal"],
+            report["offending_vertices"].as_array().map_or(0, Vec::len),
+            report["counts"]
+        );
+        assert_eq!(report["admitted"], false, "{report}");
+        assert_eq!(report["refusal"]["code"], "intersecting_start", "{report}");
+        assert_eq!(report["refusal"]["check"], "body_crossing", "{report}");
+        let offending: Vec<usize> = report["offending_vertices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as usize)
+            .collect();
+        assert!(!offending.is_empty() && offending.iter().all(|&v| v < before.len()));
+        assert!(
+            report["counts"]["crossing_cloth_edges"].as_u64().unwrap() > 0,
+            "{report}"
+        );
+        // The listed vertices straddle the cylinder's wall: the band crosses it there.
+        let radius = |v: usize| f64::from(pushed[3 * v]).hypot(f64::from(pushed[3 * v + 1]));
+        assert!(
+            offending.iter().any(|&v| radius(v) < 0.03)
+                && offending.iter().any(|&v| radius(v) > 0.03)
+        );
+        assert_eq!(session.scene.solver.x, before);
+
+        // Wrong sizes and bad settings are errors, not reports.
+        assert!(
+            session
+                .certify(&body[3..], &cloth, CertifySettings::default(), clock)
+                .is_err()
+        );
+        assert!(
+            session
+                .certify(&body, &cloth[3..], CertifySettings::default(), clock)
+                .is_err()
+        );
+        let zero = CertifySettings {
+            max_steps: 0,
+            ..CertifySettings::default()
+        };
+        assert!(session.certify(&body, &cloth, zero, clock).is_err());
     }
 }
