@@ -608,14 +608,7 @@ fn add_bias_residual_and_standardize_readonly_rows_f32(
             var_sum += d * d;
         }
         let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
-        j = 0;
-        while j < n8 {
-            for v in &mut z_row[j..j + 8] {
-                *v = (*v - mean) * inv_std;
-            }
-            j += 8;
-        }
-        for v in &mut z_row[n8..w] {
+        for v in z_row.iter_mut() {
             *v = (*v - mean) * inv_std;
         }
     }
@@ -875,20 +868,17 @@ pub fn forward_step(
 
     // 2. Per-component overflow-safe RMS and previous update scales (kept in f64 for wide dynamic range).
     let num_comp = history.component_ranges.len();
-    let mut comp_rms = Vec::with_capacity(num_comp);
-    let mut comp_upd_scale = Vec::with_capacity(num_comp);
+    let mut comp_inv_rms = Vec::with_capacity(num_comp);
+    let mut comp_inv_upd_scale = Vec::with_capacity(num_comp);
     for c in 0..num_comp {
         let range = history.component_ranges[c].clone();
-        comp_rms.push(free_rms_range(
-            &scratch.raw_grad,
-            &scratch.free_net,
-            range.clone(),
-        ));
+        comp_inv_rms
+            .push(1.0 / free_rms_range(&scratch.raw_grad, &scratch.free_net, range.clone()));
         for slot in &mut scratch.vert_comp[range] {
             *slot = c;
         }
         let ls = history.log_scale[c];
-        let mut us = [0.0_f64; 3];
+        let mut inv_us = [0.0_f64; 3];
         for a in 0..3 {
             let e = det::exp(ls[a]);
             if !e.is_finite() {
@@ -897,9 +887,9 @@ pub fn forward_step(
                     format!("NeDO history log_scale overflowed exp({})", ls[a]),
                 ));
             }
-            us[a] = e.max(F32_TINY);
+            inv_us[a] = 1.0 / e.max(F32_TINY);
         }
-        comp_upd_scale.push(us);
+        comp_inv_upd_scale.push(inv_us);
     }
 
     // 3–4. Run Stage 1 (encoder + norm1) and Stage 2 (graph blocks + output norm + direction head).
@@ -947,9 +937,8 @@ pub fn forward_step(
                             {
                                 let i = v0 + local_v;
                                 let c = vert_comp[i];
-                                let inv_rms = 1.0 / comp_rms[c];
-                                let us = comp_upd_scale[c];
-                                let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
+                                let inv_rms = comp_inv_rms[c];
+                                let inv_us = comp_inv_upd_scale[c];
                                 let fm = free_net[i];
                                 for a in 0..3 {
                                     feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
@@ -1135,9 +1124,8 @@ pub fn forward_step(
                     {
                         let i = v0 + local_v;
                         let c = vert_comp[i];
-                        let inv_rms = 1.0 / comp_rms[c];
-                        let us = comp_upd_scale[c];
-                        let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
+                        let inv_rms = comp_inv_rms[c];
+                        let inv_us = comp_inv_upd_scale[c];
                         let fm = free_net[i];
                         for a in 0..3 {
                             feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
