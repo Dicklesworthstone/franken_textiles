@@ -24,7 +24,7 @@
 //! [`SurfaceRig`]). Forward kinematics plus linear blend skinning of those is checked against the base
 //! surfaces and every baked sample before anything is written; the bake refuses if it misses 0.05 mm
 //! (base) or 0.5 mm (samples).
-use ftx_body::drape::ArmPose;
+use ftx_body::drape::{ArmPose, LegJointPose};
 use ftx_body::kinematics::{Affine, forward_kinematics, linear_blend_skinning};
 use ftx_body::{
     AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Legs, Pose,
@@ -528,6 +528,29 @@ fn main() -> Result<(), Box<dyn Error>> {
     if rig {
         args.pop();
     }
+    // Optional `hip-abduction=DEG` (anywhere after the 6 required arguments) splays both hips
+    // outward from the midline in the base pose (and any sit samples) so narrow-thigh child
+    // forms pass the standing self-intersection audit without changing default calls.
+    let mut hip_abduction_deg = 0.0_f64;
+    if args.len() > 6 {
+        let mut kept = Vec::with_capacity(args.len());
+        for (idx, arg) in args.into_iter().enumerate() {
+            if idx >= 6
+                && let Some(raw) = arg.strip_prefix("hip-abduction=")
+            {
+                let parsed: f64 = raw.parse().map_err(|_| {
+                    format!("hip-abduction={raw} must be a finite angle in degrees")
+                })?;
+                if !(parsed.is_finite() && (-180.0..=180.0).contains(&parsed)) {
+                    return Err(format!("hip-abduction={parsed} is outside −180..=180°").into());
+                }
+                hip_abduction_deg = parsed;
+            } else {
+                kept.push(arg);
+            }
+        }
+        args = kept;
+    }
     // `upper:MM` cuts the trunk MM above the floor.
     let cut_mm: Option<f64> = match args.get(6).map(String::as_str) {
         None | Some("whole") => None,
@@ -541,7 +564,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let upper = cut_mm.is_some();
     if !(6..=9).contains(&args.len()) {
         return Err(
-            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,.../sit:V,...] [skinning=lbs|dqs] [rig]".into(),
+            "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,.../sit:V,...] [skinning=lbs|dqs] [hip-abduction=DEG] [rig]".into(),
         );
     }
     // `skinning=dqs` poses every sample with dual-quaternion skinning (ftx_body::SkinningMode), which loses less
@@ -659,8 +682,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             left_abduction_deg: left,
             right_abduction_deg: right,
         });
-        // Standing legs add no rotation, so sit 0 is exactly the base pose.
-        if sit_deg != 0.0 {
+        // Standing legs add no rotation, so sit 0 with hip_abduction 0 is exactly the base pose.
+        if hip_abduction_deg != 0.0 {
+            pose.leg_joint_pose = Some(LegJointPose {
+                left_hip_deg: -sit_deg,
+                left_knee_deg: sit_deg,
+                left_ankle_deg: 0.0,
+                right_hip_deg: -sit_deg,
+                right_knee_deg: sit_deg,
+                right_ankle_deg: 0.0,
+                left_hip_abduction_deg: hip_abduction_deg,
+                right_hip_abduction_deg: hip_abduction_deg,
+            });
+        } else if sit_deg != 0.0 {
             pose.legs = Legs::Seated;
             pose.leg_fraction = sit_deg / 90.0;
         }
@@ -1217,6 +1251,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         "channels": channel_docs,
         "arrays": blob.directory,
     });
+    if hip_abduction_deg != 0.0 {
+        header["base_hip_abduction_deg"] = json!(hip_abduction_deg);
+    }
     if let Some(rig) = rig_doc {
         header["rig"] = rig;
     }

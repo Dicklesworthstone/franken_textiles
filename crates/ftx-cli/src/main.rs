@@ -1703,6 +1703,40 @@ pub(crate) fn drape_pose(args: &Args) -> Result<Pose, Refusal> {
             .map_err(|_| bad_input("--leg-fraction must be a finite number in 0..=1"))?;
     }
     pose.validate()?;
+    if let Some(value) = args.options.get("hip-abduction-deg") {
+        let deg: f64 = value
+            .parse()
+            .map_err(|_| bad_input("--hip-abduction-deg must be a finite angle in degrees"))?;
+        Refusal::finite("--hip-abduction-deg", deg)?;
+        if !(-180.0..=180.0).contains(&deg) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("--hip-abduction-deg {deg}° is outside −180–180°"),
+            ));
+        }
+        if deg != 0.0 {
+            let (hip, knee, ankle) = match pose.legs {
+                Legs::Standing => (0.0, 0.0, 0.0),
+                Legs::Seated => (-90.0 * pose.leg_fraction, 90.0 * pose.leg_fraction, 0.0),
+                Legs::Squat => (
+                    -100.0 * pose.leg_fraction,
+                    110.0 * pose.leg_fraction,
+                    -10.0 * pose.leg_fraction,
+                ),
+            };
+            pose.leg_joint_pose = Some(ftx_body::LegJointPose {
+                left_hip_deg: hip,
+                left_knee_deg: knee,
+                left_ankle_deg: ankle,
+                right_hip_deg: hip,
+                right_knee_deg: knee,
+                right_ankle_deg: ankle,
+                left_hip_abduction_deg: deg,
+                right_hip_abduction_deg: deg,
+            });
+            pose.validate()?;
+        }
+    }
     Ok(pose)
 }
 
@@ -1987,6 +2021,7 @@ fn cmd_drape_bound(
             "thumb-pose",
             "legs",
             "leg-fraction",
+            "hip-abduction-deg",
             "skinning",
             "hands",
             "body-fit",
@@ -3567,6 +3602,8 @@ mod tests {
             ("leg-fraction", "NaN"),
             ("leg-fraction", "-0.1"),
             ("leg-fraction", "1.1"),
+            ("hip-abduction-deg", "NaN"),
+            ("hip-abduction-deg", "181"),
             ("max-settle-steps", "1.5"),
             ("max-settle-steps", "257"),
         ] {
@@ -3579,6 +3616,17 @@ mod tests {
             .unwrap();
             assert_ne!(cmd_drape(&args).unwrap_err().code, RefusalCode::Io);
         }
+        let abd_args =
+            parse(&["drape", "--legs", "standing", "--hip-abduction-deg", "4.5"].map(String::from))
+                .unwrap();
+        let abd_pose = drape_pose(&abd_args).unwrap();
+        let legs = abd_pose
+            .leg_joint_pose
+            .expect("hip abduction sets leg_joint_pose");
+        assert_eq!(legs.left_hip_abduction_deg, 4.5);
+        assert_eq!(legs.right_hip_abduction_deg, 4.5);
+        assert_eq!(legs.left_hip_deg, 0.0);
+        assert_eq!(legs.right_hip_deg, 0.0);
     }
 
     #[test]

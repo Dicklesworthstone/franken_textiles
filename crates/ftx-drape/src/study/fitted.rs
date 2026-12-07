@@ -1679,6 +1679,7 @@ mod tests {
             right_hip_deg: 1.0,
             right_knee_deg: 2.0,
             right_ankle_deg: 0.5,
+            ..LegJointPose::default()
         };
         let mut motion: motion::Request = serde_json::from_value(json!({
             "schema": "ftx-drape-motion/1",
@@ -1700,6 +1701,7 @@ mod tests {
             right_hip_deg: 0.5,
             right_knee_deg: 1.0,
             right_ankle_deg: 0.25,
+            ..LegJointPose::default()
         };
         for (actual, expected_legs) in
             path.source_vertices()

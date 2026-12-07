@@ -72,12 +72,19 @@ impl Legs {
     }
 }
 
-/// Independent signed hip, knee and ankle rotations about the source rest body's +X axis.
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
+
+/// Independent signed hip, knee and ankle rotations about the source rest body's +X axis,
+/// plus optional symmetric/asymmetric hip abduction outward from the midline (about world −Y on
+/// the left hip and +Y on the right hip, omitted from JSON when zero).
 ///
 /// These are absolute kinematic rotations from the rest pose, not clinical joint angles.
 /// Negative hip rotation moves the thigh forward, positive knee rotation folds the lower leg
-/// back, and negative ankle rotation raises the toes. The principal-angle domain of −180–180°
-/// is mathematical only; body and garment contact must still admit the resulting geometry.
+/// back, negative ankle rotation raises the toes, and positive hip abduction splays the thigh
+/// outward away from the midline. The principal-angle domain of −180–180° is mathematical only;
+/// body and garment contact must still admit the resulting geometry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct LegJointPose {
     /// Signed left hip rotation in degrees, −180..=180.
@@ -92,6 +99,12 @@ pub struct LegJointPose {
     pub right_knee_deg: f64,
     /// Signed right ankle rotation in degrees, −180..=180.
     pub right_ankle_deg: f64,
+    /// Signed left hip abduction outward from the midline in degrees (about world −Y), −180..=180.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub left_hip_abduction_deg: f64,
+    /// Signed right hip abduction outward from the midline in degrees (about world +Y), −180..=180.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub right_hip_abduction_deg: f64,
 }
 
 // A positional array must not silently acquire left/right and hip/knee/ankle semantics.
@@ -106,6 +119,10 @@ impl<'de> Deserialize<'de> for LegJointPose {
             right_hip_deg: f64,
             right_knee_deg: f64,
             right_ankle_deg: f64,
+            #[serde(default)]
+            left_hip_abduction_deg: f64,
+            #[serde(default)]
+            right_hip_abduction_deg: f64,
         }
         struct Object;
         impl<'de> serde::de::Visitor<'de> for Object {
@@ -128,6 +145,8 @@ impl<'de> Deserialize<'de> for LegJointPose {
                     right_hip_deg: fields.right_hip_deg,
                     right_knee_deg: fields.right_knee_deg,
                     right_ankle_deg: fields.right_ankle_deg,
+                    left_hip_abduction_deg: fields.left_hip_abduction_deg,
+                    right_hip_abduction_deg: fields.right_hip_abduction_deg,
                 })
             }
         }
@@ -136,12 +155,15 @@ impl<'de> Deserialize<'de> for LegJointPose {
 }
 
 impl LegJointPose {
-    /// Check all six authored rotations before evaluating a model.
+    /// Check all authored leg rotations (flexion and optional hip abduction) before evaluating a model.
     ///
     /// # Errors
     /// Non-finite or out-of-range rotation of either leg's hip, knee or ankle.
     pub fn validate(&self) -> Result<(), Refusal> {
-        for (label, degrees) in self.rotations() {
+        for (label, degrees) in self.rotations().into_iter().chain([
+            ("upperleg01.L abduction", self.left_hip_abduction_deg),
+            ("upperleg01.R abduction", self.right_hip_abduction_deg),
+        ]) {
             Refusal::finite(&format!("{label} leg rotation"), degrees)?;
             if !(-180.0..=180.0).contains(&degrees) {
                 return Err(Refusal::new(
@@ -670,23 +692,62 @@ pub fn joint_rotations(
         }
     }
     if let Some(legs) = pose.leg_joint_pose {
-        let axis = Vec3::new(1.0, 0.0, 0.0);
+        let flex_axis = Vec3::new(1.0, 0.0, 0.0);
         for (label, degrees) in legs.rotations() {
             let b = bone(model, label)?;
-            let local_axis = rest.bone_frames[b].m.transpose().mul_vec(axis);
+            let local_axis = rest.bone_frames[b].m.transpose().mul_vec(flex_axis);
             if !(local_axis.norm().is_finite() && local_axis.norm() > 0.0) {
                 return Err(Refusal::new(
                     RefusalCode::DegenerateGeometry,
                     format!("bone {label} has no finite source axis for its leg rotation"),
                 ));
             }
-            // Omitted and explicitly zero leg rotations preserve untouched identity deltas.
-            if degrees != 0.0 {
-                out.push(JointRotation {
-                    bone: b,
-                    axis,
-                    angle: degrees.to_radians(),
-                });
+            let abduction = match label {
+                "upperleg01.L" => Some((Vec3::new(0.0, -1.0, 0.0), legs.left_hip_abduction_deg)),
+                "upperleg01.R" => Some((Vec3::new(0.0, 1.0, 0.0), legs.right_hip_abduction_deg)),
+                _ => None,
+            };
+            match abduction {
+                Some((abd_axis, abd_deg)) if abd_deg != 0.0 => {
+                    let local_abd = rest.bone_frames[b].m.transpose().mul_vec(abd_axis);
+                    if !(local_abd.norm().is_finite() && local_abd.norm() > 0.0) {
+                        return Err(Refusal::new(
+                            RefusalCode::DegenerateGeometry,
+                            format!("bone {label} has no finite source axis for its hip abduction"),
+                        ));
+                    }
+                    if degrees == 0.0 {
+                        out.push(JointRotation {
+                            bone: b,
+                            axis: abd_axis,
+                            angle: abd_deg.to_radians(),
+                        });
+                    } else {
+                        let q = quat_mul(
+                            axis_quat(flex_axis, degrees.to_radians()),
+                            axis_quat(abd_axis, abd_deg.to_radians()),
+                        );
+                        let v = Vec3::new(q[1], q[2], q[3]);
+                        let s = v.norm();
+                        if s > 0.0 {
+                            out.push(JointRotation {
+                                bone: b,
+                                axis: v * (1.0 / s),
+                                angle: 2.0 * det::atan2(s, q[0]),
+                            });
+                        }
+                    }
+                }
+                _ => {
+                    // Omitted and explicitly zero leg rotations preserve untouched identity deltas.
+                    if degrees != 0.0 {
+                        out.push(JointRotation {
+                            bone: b,
+                            axis: flex_axis,
+                            angle: degrees.to_radians(),
+                        });
+                    }
+                }
             }
         }
         return Ok(out);
@@ -2141,6 +2202,7 @@ mod tests {
                         right_hip_deg: hip,
                         right_knee_deg: knee,
                         right_ankle_deg: ankle,
+                        ..LegJointPose::default()
                     }),
                     // An absolute joint control does not scale or add the legacy shorthand.
                     legs: Legs::Squat,
@@ -2188,6 +2250,7 @@ mod tests {
                     right_hip_deg: right[0],
                     right_knee_deg: right[1],
                     right_ankle_deg: right[2],
+                    ..LegJointPose::default()
                 }),
                 ..Pose::rest()
             };
@@ -2297,6 +2360,94 @@ mod tests {
                 .code,
             RefusalCode::DegenerateGeometry
         );
+    }
+
+    #[test]
+    fn leg_hip_abduction_splays_thighs_outward_and_omits_zero_from_json() {
+        let default_json = serde_json::to_value(LegJointPose::default()).unwrap();
+        assert!(default_json.get("left_hip_abduction_deg").is_none());
+        assert!(default_json.get("right_hip_abduction_deg").is_none());
+
+        let abducted = LegJointPose {
+            left_hip_abduction_deg: 6.0,
+            right_hip_abduction_deg: 4.5,
+            ..LegJointPose::default()
+        };
+        let encoded = serde_json::to_value(abducted).unwrap();
+        assert_eq!(encoded["left_hip_abduction_deg"], serde_json::json!(6.0));
+        assert_eq!(encoded["right_hip_abduction_deg"], serde_json::json!(4.5));
+        let decoded: LegJointPose = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, abducted);
+
+        for bad in [f64::NAN, f64::INFINITY, -180.01, 180.01] {
+            let p_l = LegJointPose {
+                left_hip_abduction_deg: bad,
+                ..LegJointPose::default()
+            };
+            let p_r = LegJointPose {
+                right_hip_abduction_deg: bad,
+                ..LegJointPose::default()
+            };
+            assert!(p_l.validate().is_err());
+            assert!(p_r.validate().is_err());
+        }
+
+        let (model, mut rest) = leg_fixture();
+        // Place vertices 4 (left foot) and 11 (right foot) 0.35 m below their respective hip
+        // pivots so positive abduction splays the left leg outward (+X) and right leg outward (-X).
+        rest.vertices[4] = rest.bone_heads[1] + Vec3::new(0.0, 0.0, -0.35);
+        rest.vertices[11] = rest.bone_heads[8] + Vec3::new(0.0, 0.0, -0.35);
+        let pose = Pose {
+            leg_joint_pose: Some(abducted),
+            ..Pose::rest()
+        };
+        let deltas = pose_deltas(&model, &rest, &pose, 1.0).unwrap();
+        let posed = model
+            .pose_with_skinning(&rest, &deltas, crate::SkinningMode::LinearBlend)
+            .unwrap();
+        let left_expected = rest.bone_heads[1]
+            + Vec3::new(
+                0.35 * 6.0_f64.to_radians().sin(),
+                0.0,
+                -0.35 * 6.0_f64.to_radians().cos(),
+            )
+            - rest.bone_heads[0];
+        let right_expected = rest.bone_heads[8]
+            + Vec3::new(
+                -0.35 * 4.5_f64.to_radians().sin(),
+                0.0,
+                -0.35 * 4.5_f64.to_radians().cos(),
+            )
+            - rest.bone_heads[0];
+        assert!(
+            (posed.vertices[4] - left_expected).norm() < 2e-14,
+            "left leg abduction mismatch: got={:?} expected={:?}",
+            posed.vertices[4],
+            left_expected
+        );
+        assert!(
+            (posed.vertices[11] - right_expected).norm() < 2e-14,
+            "right leg abduction mismatch: got={:?} expected={:?}",
+            posed.vertices[11],
+            right_expected
+        );
+        assert!(posed.vertices[4].x > rest.vertices[4].x - rest.bone_heads[0].x + 0.03);
+        assert!(posed.vertices[11].x < rest.vertices[11].x - rest.bone_heads[0].x - 0.02);
+
+        // Combined flexion + abduction emits one composed rotation per hip bone without duplicate bones.
+        let combined = Pose {
+            leg_joint_pose: Some(LegJointPose {
+                left_hip_deg: -30.0,
+                right_hip_deg: -20.0,
+                left_hip_abduction_deg: 5.0,
+                right_hip_abduction_deg: 5.0,
+                ..LegJointPose::default()
+            }),
+            ..Pose::rest()
+        };
+        let joints = joint_rotations(&model, &rest, &combined).unwrap();
+        assert_eq!(joints.len(), 2);
+        assert_ne!(joints[0].bone, joints[1].bone);
     }
 
     #[test]
