@@ -1,4 +1,5 @@
-//! Single-chokepoint FrankenTorch (`ft-kernel-cpu`) GEMM facade for NeDO neural inference.
+//! Single-chokepoint FrankenTorch (`ft-kernel-cpu`) GEMM facade for NeDO neural inference and
+//! supernodal sparse LDLT Schur-complement updates.
 //!
 //! Only this module imports `ft_core` / `ft_kernel_cpu` (following the single-chokepoint rule).
 //! Routes large NeDO tile GEMMs (`k >= 32, n >= 32` — 98.9% of `LearnedOptimizer` FLOPs)
@@ -48,6 +49,56 @@ pub(crate) const FT_MIN_KN: usize = 32;
 /// tail tile buffers up to `W = 96, tile_v = 432` (`<= 457k` floats = `1.74 MiB`) while bounding
 /// thread-local RAM for huge synthetic widths.
 const MAX_CACHED_FLOATS: usize = 524_288;
+
+/// Upper cap on cached `f64` elements retained per worker thread for sparse LDLT Schur-complement
+/// `dgemm_bt` blocks (~2 MiB, covers `64 × 4096` blocks with zero steady-state allocations).
+const MAX_SCHUR_CACHED_F64: usize = 262_144;
+
+thread_local! {
+    static FT_SCHUR_F64_CACHE: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` with a worker-local reusable `Vec<f64>` scratch buffer sized for `needed` elements
+/// (avoiding per-block heap allocations during sparse LDLT Schur-complement updates).
+#[inline]
+pub(crate) fn with_schur_f64_scratch<R>(needed: usize, f: impl FnOnce(&mut Vec<f64>) -> R) -> R {
+    let mut f_opt = Some(f);
+    if needed <= MAX_SCHUR_CACHED_F64 {
+        let res = FT_SCHUR_F64_CACHE.with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                if guard.len() != needed {
+                    guard.resize(needed, 0.0);
+                }
+                f_opt.take().map(|func| func(&mut guard))
+            } else {
+                None
+            }
+        });
+        if let Some(val) = res {
+            return val;
+        }
+    }
+    let mut fresh = vec![0.0_f64; needed];
+    f_opt.take().expect("closure not yet invoked")(&mut fresh)
+}
+
+/// Computes `out[m, n] = lhs[m, k] @ rhs_nk[n, k]^T` in `f64` via FrankenTorch's runtime-dispatched
+/// AVX2+FMA `dgemm_bt` (`matrixmultiply::dgemm` with automatic MXCSR `0x1F80` restoration), reusing
+/// `out` without reallocating or re-zeroing when `out.len() == m * n`.
+#[inline]
+pub(crate) fn dgemm_bt_into(
+    out: &mut Vec<f64>,
+    m: usize,
+    k: usize,
+    n: usize,
+    lhs: &[f64],
+    rhs_nk: &[f64],
+) {
+    debug_assert_eq!(lhs.len(), m * k);
+    debug_assert_eq!(rhs_nk.len(), n * k);
+    ft_kernel_cpu::matmul_rhs_transposed_contiguous_f64_into(out, m, k, n, lhs, rhs_nk)
+        .expect("validated FrankenTorch f64 dgemm_bt shapes");
+}
 
 /// Pre-transposed `[K, N]` weight matrix and pre-built `TensorMeta` for zero-alloc steady-state
 /// `ft_kernel_cpu::matmul_tensor_contiguous_f32_into` calls.
@@ -489,6 +540,41 @@ mod tests {
             assert_eq!(tile.tail_tmp_w.len(), 5 * k);
             assert_eq!(tile.mlp_4w.len(), 16 * w4);
             assert_eq!(tile.tail_mlp_4w.len(), 5 * w4);
+        });
+    }
+
+    #[test]
+    fn dgemm_bt_f64_matches_reference_and_preserves_default_mxcsr() {
+        let (m, k, n) = (24, 18, 36);
+        let a: Vec<f64> = (0..m * k)
+            .map(|i| (((i * 29) % 101) as f64 - 50.0) * 0.03)
+            .collect();
+        let b: Vec<f64> = (0..n * k)
+            .map(|i| (((i * 43) % 97) as f64 - 48.0) * 0.03)
+            .collect();
+        let mut expected = vec![0.0_f64; m * n];
+        for i in 0..m {
+            for j in 0..n {
+                let mut acc = 0.0_f64;
+                for d in 0..k {
+                    acc += a[i * k + d] * b[j * k + d];
+                }
+                expected[i * n + j] = acc;
+            }
+        }
+        with_schur_f64_scratch(m * n, |out| {
+            dgemm_bt_into(out, m, k, n, &a, &b);
+            assert_eq!(
+                ft_kernel_cpu::read_mxcsr(),
+                0x1f80,
+                "FrankenTorch dgemm_bt must restore default MXCSR (0x1F80)"
+            );
+            let max_err = expected
+                .iter()
+                .zip(out.iter())
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0_f64, f64::max);
+            assert!(max_err < 1e-12, "dgemm_bt_into max_err {max_err} >= 1e-12");
         });
     }
 }
