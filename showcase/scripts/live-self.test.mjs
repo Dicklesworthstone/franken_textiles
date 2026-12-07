@@ -1,0 +1,111 @@
+// Cloth-cloth contact on the GPU (public/live/engine/self-gpu.mjs) in headless Chromium on SwiftShader: a vertical
+// sheet dropped on the floor buckles and piles onto itself. Without cloth-cloth contact its layers pass through each
+// other; with it, an exact audit of the final state (every cloth edge against every cloth triangle that shares no
+// vertex with it) finds no crossing, and the run stays finite. Logs both counts and the wall time.
+//   node --test scripts/live-self.test.mjs        (LIVE_SELF_FRAMES=n frames of 5 substeps, default 45)
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { after, before, test } from "node:test";
+import { launchWebGpu, startServer, webGpuPage } from "./live/webgpu-harness.mjs";
+import { STAGED } from "./stage-nedo-weights.mjs";
+
+const FRAMES = Number(process.env.LIVE_SELF_FRAMES ?? 45);
+let server, base, browser;
+before(async () => {
+  if (!existsSync(STAGED)) return;
+  ({ server, base } = await startServer());
+  browser = await launchWebGpu();
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+/** Cloth edges through cloth triangles (no shared vertex): the count, by exact segment-triangle tests. */
+function crossings(x, tris, edges) {
+  const T = tris.length / 3;
+  const P = i => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const boxes = [];
+  for (let t = 0; t < T; t++) {
+    const v = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map(P);
+    boxes.push([0, 1, 2].map(a => Math.min(v[0][a], v[1][a], v[2][a])), [0, 1, 2].map(a => Math.max(v[0][a], v[1][a], v[2][a])));
+  }
+  let count = 0;
+  for (let e = 0; e < edges.length; e += 2) {
+    const a = edges[e], b = edges[e + 1], p = P(a), q = P(b);
+    const lo = [0, 1, 2].map(k => Math.min(p[k], q[k])), hi = [0, 1, 2].map(k => Math.max(p[k], q[k]));
+    for (let t = 0; t < T; t++) {
+      const [tl, th] = [boxes[2 * t], boxes[2 * t + 1]];
+      if (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2]) continue;
+      const tv = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
+      if (tv.includes(a) || tv.includes(b)) continue;
+      const [A, B, C] = tv.map(P);
+      // Möller–Trumbore on the segment p→q
+      const d = sub(q, p), e1 = sub(B, A), e2 = sub(C, A), h = cross(d, e2), det = dot(e1, h);
+      if (Math.abs(det) < 1e-18) continue;
+      const s = sub(p, A), u = dot(s, h) / det;
+      if (u < 0 || u > 1) continue;
+      const qv = cross(s, e1), v = dot(d, qv) / det;
+      if (v < 0 || u + v > 1) continue;
+      const r = dot(e2, qv) / det;
+      if (r > 0 && r < 1) count++;
+    }
+  }
+  return count;
+}
+
+test("a sheet piling onto itself on the floor: no cloth-cloth crossing with cloth-cloth contact", { skip: !existsSync(STAGED) && "weights not staged", timeout: 3600_000 }, async () => {
+  const { page, errors } = await webGpuPage(browser, base);
+  page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
+  const runs = await page.evaluate(async ({ frames }) => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
+    const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
+    const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const out = [];
+    for (const self of [null, { thickness: 1e-3 }]) {
+      // a 24 × 24 sheet of 12.5 mm cells standing on its edge 1 cm above the floor, with a small sideways wave so it
+      // buckles one way
+      const s = sheet(24, 24, 0.0125);
+      const x = new Float64Array(s.x.length);
+      const vMin = Math.min(...s.uv.filter((_, k) => k % 2 === 1));
+      for (let i = 0; i < s.x.length / 3; i++) {
+        const u = s.uv[2 * i], v = s.uv[2 * i + 1];
+        x[3 * i] = u; x[3 * i + 1] = 0.004 * Math.sin(9 * v + 2 * u); x[3 * i + 2] = 0.01 + v - vMin;
+      }
+      const model = buildModel(s.uv, x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 2e-5 });
+      const sim = new ClothSim(device, model, { iterations: 5, contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 },
+        nedo: { W: w.W, D: w.D, params: w.params }, selfContact: self });
+      await sim.ready;
+      sim.setColliders({ floorZ: 0 });
+      const t0 = performance.now();
+      for (let f = 0; f < frames; f++) { sim.step(5); if (f % 15 === 14) await device.queue.onSubmittedWorkDone(); }
+      await device.queue.onSubmittedWorkDone();
+      const d = await sim.diagnostics();
+      const pos = await sim.readPositions();
+      const overflow = sim.self ? await sim.self.overflowCount() : 0;
+      out.push({ self: !!self, x: Array.from(pos), tris: Array.from(model.tris), edges: Array.from(sim.edges), nonFinite: d.nonFinite,
+        minFloorMm: 1000 * d.minDistance, wall: (performance.now() - t0) / 1000, overflow, params: sim.self?.params ?? null });
+      sim.destroy();
+    }
+    device.destroy();
+    return out;
+  }, { frames: FRAMES });
+  const [plain, withSelf] = runs.map(r => ({ ...r, crossings: crossings(r.x, r.tris, r.edges) }));
+  for (const r of [plain, withSelf]) {
+    console.log(`${r.self ? "with" : "without"} cloth-cloth contact: ${r.crossings} edge-triangle crossings after ${FRAMES} frames ` +
+      `(${(FRAMES * 5 / 300).toFixed(2)} s of cloth, ${r.wall.toFixed(1)} s wall on SwiftShader), non-finite ${r.nonFinite}, ` +
+      `floor clearance ${r.minFloorMm.toFixed(2)} mm${r.self ? `, grid overflow ${r.overflow}` : ""}`);
+  }
+  console.log("self-contact parameters:", JSON.stringify(withSelf.params));
+  assert.equal(withSelf.nonFinite, 0);
+  assert.equal(withSelf.overflow, 0, "grid entries dropped");
+  assert.ok(plain.crossings > 0, "the scene must make an unprotected sheet cross itself, or it tests nothing");
+  assert.equal(withSelf.crossings, 0, "cloth-cloth crossings with contact");
+  assert.deepEqual(errors, []);
+  await page.close();
+});

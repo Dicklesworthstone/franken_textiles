@@ -31,6 +31,9 @@ export function garmentModel(header, blob) {
     materials: header.materials,
     hinges: u("hinge_v"), hingeK: f("hinge_k"), hingeWeight: f("hinge_weight"),
     hingeBending: f("hinge_bending"), bending: header.bending,
+    // the production models (serde snake_case): axis_aligned | principal, quadratic | discrete_shells
+    compressionModel: header.compression_model ?? "axis_aligned", bendingModel: header.bending_model ?? "quadratic",
+    hingeRest: f("hinge_rest_angle"), hingeDihedralWeight: f("hinge_dihedral_weight"), hingeOrient: f("hinge_orient"),
     weld: u("weld"),
   };
 }
@@ -53,7 +56,7 @@ export class LiveEngine {
   /**
    * @param {GPUAdapter} adapter
    * @param {{weights: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
-   *   dt?: number, iterations?: number, substeps?: number}} o
+   *   dt?: number, iterations?: number, substeps?: number, selfContact?: object}} o
    */
   static async create(adapter, o) {
     const device = await adapter.requestDevice({ label: "ftx-live" });
@@ -83,6 +86,11 @@ export class LiveEngine {
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4 },
       nedo: { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale },
+      // Cloth-cloth contact (self-gpu.mjs) is opt-in (`selfContact: {}`), at the production session's own cloth
+      // thickness where it simulates self contact (else 1 mm). Off by default: with the form kinematic, cloth squeezed
+      // between an arm coming down and the trunk cannot satisfy both contacts, and on the bolero's scripted poses the
+      // form then ends up inside the cloth (docs/live-cloth-plan.md, Measurements).
+      selfContact: o.selfContact ? { thickness: contact.self?.thickness_m ?? 1e-3, ...o.selfContact } : null,
     });
     const col = this.rig.surfaces.collision;
     // the collision surface's own rows (the extra source rows only feed derived vertices)

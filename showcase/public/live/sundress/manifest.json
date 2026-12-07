@@ -13,11 +13,9 @@
    "name": "cotton shirting (Luible #2)",
    "header": "garment@shirting.json",
    "data": "garment@shirting.bin",
-   "sha256": "16262c113b403c944e79ba2a312a2d1ea106413795ad6cb60d6858592108b277",
+   "sha256": "fdc7aef48227afcbdd0ba276c2c5551940df2456540afff1089b5fc8d2f37c32",
    "vertices": 3306,
    "unsupported": [
-    "principal_compression",
-    "discrete_shells_bending",
     "ipc_self_contact"
    ],
    "pattern": "/exhibits/sundress/dress-shirting-pattern.json"
@@ -27,11 +25,9 @@
    "name": "denim (Luible #1)",
    "header": "garment@denim.json",
    "data": "garment@denim.bin",
-   "sha256": "cee9e0f1260bada84fa71a10750d53227469eedff3c9638dc82308089ad402dd",
+   "sha256": "c2e03ddb3b00878f158a606342b4a6f7c60741a156af7e83c02614c912faeb86",
    "vertices": 3306,
    "unsupported": [
-    "principal_compression",
-    "discrete_shells_bending",
     "ipc_self_contact"
    ],
    "pattern": "/exhibits/sundress/dress-denim-pattern.json"
@@ -41,11 +37,9 @@
    "name": "leather (Luible #32)",
    "header": "garment@leather.json",
    "data": "garment@leather.bin",
-   "sha256": "80f74ddbdef968f88d82f9783fc85be8cf4b06a8b8a5adcf2ac4a70d0ce89811",
+   "sha256": "c0314b6afc04609ac8d9856b11f5a5d748c5a743caf3a75f22cf2483992ae0ab",
    "vertices": 3306,
    "unsupported": [
-    "principal_compression",
-    "discrete_shells_bending",
     "ipc_self_contact"
    ],
    "pattern": "/exhibits/sundress/dress-leather-pattern.json"

@@ -1967,6 +1967,14 @@ impl Session {
             "hinge_rest_angle",
             model.hinges.iter().map(|h| h.rest_angle),
         );
+        if model.bending_model == BendingModel::DiscreteShells {
+            // ½·B·w_d·(θ − θ₀)² with θ = orient · atan2((n₁ × n₀)·ê, n₀·n₁) (Hinge::dihedral_angle)
+            arrays.floats(
+                "hinge_dihedral_weight",
+                model.hinges.iter().map(ftx_drape::Hinge::dihedral_weight),
+            );
+            arrays.floats("hinge_orient", model.hinges.iter().map(|h| h.orient()));
+        }
         let rigidity: Vec<f64> = (0..model.hinges.len())
             .map(|h| model.hinge_rigidity(h))
             .collect();
@@ -2024,18 +2032,6 @@ impl Session {
             ),
             present(!solver.damping.is_default(), "damping"),
             present(
-                model.compression_model != CompressionModel::AxisAligned,
-                "principal_compression",
-            ),
-            present(
-                model.bending_model != BendingModel::Quadratic,
-                "discrete_shells_bending",
-            ),
-            present(
-                model.hinges.iter().any(|h| h.rest_angle != 0.0),
-                "hinge_rest_angles",
-            ),
-            present(
                 solver.integrator != TimeIntegrator::ImplicitEuler,
                 "generalized_alpha_integrator",
             ),
@@ -2067,6 +2063,20 @@ impl Session {
         let included: Vec<&str> = [
             present(materials.len() > 1, "per_element_materials"),
             present(per_hinge, "per_hinge_bending"),
+            // described by `compression_model`, `bending_model` and the hinge_dihedral_weight /
+            // hinge_orient / hinge_rest_angle arrays
+            present(
+                model.compression_model != CompressionModel::AxisAligned,
+                "principal_compression",
+            ),
+            present(
+                model.bending_model != BendingModel::Quadratic,
+                "discrete_shells_bending",
+            ),
+            present(
+                model.hinges.iter().any(|h| h.rest_angle != 0.0),
+                "hinge_rest_angles",
+            ),
             present(
                 self.scene.construction_field.is_some(),
                 "construction_mechanics",
@@ -2097,7 +2107,7 @@ impl Session {
         });
         let header = json!({
             "schema": LIVE_GARMENT_SCHEMA,
-            "note": "The session's cloth model as the production solver uses it (ftx_drape::cloth::ClothModel), solver vertices, SI units, z up, the wearer facing -y. Membrane: f_c = sum_a x[tri_v[a]] * tri_g[a][c]; Green strain E = (f1.f1-1, f2.f2-1)/2, gamma = f1.f2; energy area * 1/2 E'^T Q E' with E' the axis-aligned compression softening of E (MembraneElement::local). Hinge: 1/2 * B * weight * |sum_i k_i x_i|^2 (Hinge::local). Gradients are the elastic part only; inertia, gravity and contact are the solver's.",
+            "note": "The session's cloth model as the production solver uses it (ftx_drape::cloth::ClothModel), solver vertices, SI units, z up, the wearer facing -y. Membrane: f_c = sum_a x[tri_v[a]] * tri_g[a][c]; Green strain E = (f1.f1-1, f2.f2-1)/2, gamma = f1.f2; energy area * 1/2 E'^T Q E' with E' the compression softening of E: axis-aligned, or of the principal strains when compression_model is principal (MembraneElement::local_with_model). Hinge: 1/2 * B * weight * |sum_i k_i x_i|^2 (Hinge::local), or with bending_model discrete_shells 1/2 * B * hinge_dihedral_weight * (theta - hinge_rest_angle)^2 with theta = hinge_orient * atan2((n1 x n0).e/|e|, n0.n1), e = x1-x0, n0 = e x (x2-x0), n1 = (x3-x0) x e (Hinge::dihedral_local). Gradients are the elastic part only; inertia, gravity and contact are the solver's.",
             "counts": {"vertices": n, "triangles": model.membranes.len(), "hinges": model.hinges.len(),
                        "materials": materials.len(), "mesh_vertices": self.scene.weld.len()},
             "materials": materials.iter().map(|m| json!({"q": m.q, "compression": m.compression, "transition": m.transition})).collect::<Vec<_>>(),

@@ -1,9 +1,11 @@
 // The live engine end to end on the baked bolero (public/live/bolero/), in headless Chromium on SwiftShader:
 // the form posed through a scripted sequence (rest, arms up, wave, back), the garment solved by NeDO every frame,
 // then an independent CPU audit of the final state: every cloth vertex against the CPU-skinned collision surface
-// (closest point over all triangles, sign from the smooth normal). Logs per-second telemetry.
+// (closest point over all triangles, sign from the smooth normal), and of the cloth against itself (every cloth edge
+// through every cloth triangle that shares no vertex with it). Logs per-second telemetry.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
-//                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment)
+//                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
+//                                                    LIVE_SELF=1 with cloth-cloth contact, which is opt-in)
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -16,7 +18,8 @@ const skip = (!existsSync(STAGED) && "weights not staged") || (!existsSync(MANIF
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH ?? "default";
 // The stiffness experiment's knobs (docs/live-cloth-plan.md): body contact stiffness (N/m) and NeDO iterations per substep.
-const OPTIONS = { contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined, iterations: Number(process.env.LIVE_ITERS ?? 5) };
+const OPTIONS = { contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined, iterations: Number(process.env.LIVE_ITERS ?? 5),
+  selfContact: process.env.LIVE_SELF === "1" ? {} : undefined };
 
 let server, base, browser;
 before(async () => {
@@ -125,18 +128,56 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       minSigned = Math.min(minSigned, signed);
       if (signed < -5e-4) inside++;
     }
+    // the cloth against itself: edges through triangles that share no vertex with them (Möller–Trumbore)
+    const tris = engine.model.tris, edges = engine.sim.edges, Tc = tris.length / 3;
+    const P = i => [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
+    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const tbox = [];
+    for (let t = 0; t < Tc; t++) {
+      const v = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]].map(P);
+      tbox.push([0, 1, 2].map(a => Math.min(v[0][a], v[1][a], v[2][a])), [0, 1, 2].map(a => Math.max(v[0][a], v[1][a], v[2][a])));
+    }
+    let selfCrossings = 0;
+    for (let e = 0; e < edges.length; e += 2) {
+      const a = edges[e], b = edges[e + 1], p = P(a), q = P(b);
+      const lo = [0, 1, 2].map(k => Math.min(p[k], q[k])), hi = [0, 1, 2].map(k => Math.max(p[k], q[k]));
+      for (let t = 0; t < Tc; t++) {
+        const tl = tbox[2 * t], th = tbox[2 * t + 1];
+        if (hi[0] < tl[0] || lo[0] > th[0] || hi[1] < tl[1] || lo[1] > th[1] || hi[2] < tl[2] || lo[2] > th[2]) continue;
+        const tv = [tris[3 * t], tris[3 * t + 1], tris[3 * t + 2]];
+        if (tv.includes(a) || tv.includes(b)) continue;
+        const [A, B, C] = tv.map(P);
+        const d = sub3(q, p), e1 = sub3(B, A), e2 = sub3(C, A), h = cross3(d, e2), det = dot3(e1, h);
+        if (Math.abs(det) < 1e-18) continue;
+        const s = sub3(p, A), u = dot3(s, h) / det;
+        if (u < 0 || u > 1) continue;
+        const qv = cross3(s, e1), v = dot3(d, qv) / det;
+        if (v < 0 || u + v > 1) continue;
+        const r = dot3(e2, qv) / det;
+        if (r > 0 && r < 1) selfCrossings++;
+      }
+    }
+    const overflow = engine.sim.self ? await engine.sim.self.overflowCount() : 0;
     const wall = (performance.now() - t0) / 1000;
     engine.destroy();
-    return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n };
+    return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
+      self: !!engine.sim.self };
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT });
   assert.ok(!result.error, result.error);
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
   console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${OPTIONS.iterations} iterations: worst clearance during the run ${worst} mm`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
-    `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form`);
+    `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form; ` +
+    `cloth-cloth contact ${result.self ? "on" : "off"}: ${result.selfCrossings} cloth edges through the cloth, grid overflow ${result.overflow}`);
   const last = result.log.at(-1);
   assert.equal(last.nonFinite, 0, "non-finite cloth");
   assert.equal(result.inside, 0, "cloth inside the form");
+  if (result.self) {
+    assert.equal(result.overflow, 0, "cloth-cloth grid entries dropped");
+    assert.equal(result.selfCrossings, 0, "cloth passing through itself");
+  }
   assert.deepEqual(errors, []);
   await page.close();
 });

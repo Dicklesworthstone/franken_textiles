@@ -1044,6 +1044,14 @@ impl Hinge {
         self.weight * self.edge_length * self.edge_length
     }
 
+    /// Rest-chart orientation sign (`+1` or `-1`) of [`Self::dihedral_angle`]: the angle is this sign times
+    /// `atan2((n₁ × n₀)·ê, n₀·n₁)` with `e = x₁ − x₀`, `n₀ = e × (x₂ − x₀)`, `n₁ = (x₃ − x₀) × e`, so a port of the
+    /// Discrete Shells hinge (the live GPU cloth) can reproduce the signed angle.
+    #[must_use]
+    pub const fn orient(&self) -> f64 {
+        self.orient
+    }
+
     /// Signed dihedral angle `θ ∈ (−π, π]` (rad) between the two adjacent triangles: `0` when
     /// flat, positive for a valley fold toward the public (`+z` rest) side, negative for a
     /// mountain fold. Returns `NaN` if the shared edge or either triangle is degenerate.

@@ -80,6 +80,13 @@ export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof 
   bolero: { dir: "/live/bolero/" },
   // A jacket on a whole form is drawn on a torso mount, like the bolero: the form cut 6 cm below the hem.
   dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" }, mount: true },
+  // A dress on the whole woman form (legs and all, standing on the floor): its cloths are the posing room's.
+  sundress: { dir: "/live/sundress/" },
+};
+const FORM_WORDS: Record<string, string> = {
+  bolero: "A child's tailor's form wearing a bolero",
+  dolman: "An adult tailor's form wearing a hussar's dolman",
+  sundress: "A woman's tailor's form wearing a sundress",
 };
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
 const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -135,7 +142,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     const canvas = renderer.domElement;
     canvas.style.cssText = "width:100%;height:100%;display:block;touch-action:none";
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", `${garmentId === "dolman" ? "An adult tailor's form wearing a hussar's dolman" : "A child's tailor's form wearing a bolero"}. Drag a hand, an arm, the neck or the chest to pose the form; the jacket follows, solved on this computer's graphics card. Drag the background to turn the view.`);
+    canvas.setAttribute("aria-label", `${FORM_WORDS[garmentId] ?? FORM_WORDS.bolero}. Drag a hand, an arm, the neck or the chest to pose the form; the garment follows, solved on this computer's graphics card. Drag the background to turn the view.`);
     surface.appendChild(canvas);
     prepareRenderer(renderer);
     renderer.setClearColor(0, 0);
@@ -371,11 +378,14 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const centre = box.getCenter(new THREE.Vector3());
       const brass = new THREE.MeshStandardMaterial({ color: "#a08255", metalness: 0.5, roughness: 0.42 });
       const lacquer = new THREE.MeshStandardMaterial({ color: "#423b34", roughness: 0.52 });
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, cutY - floorY, 48), brass);
-      pole.position.set(centre.x, (cutY + floorY) / 2, centre.z);
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.014, 80), lacquer);
-      foot.position.set(centre.x, floorY + 0.007, centre.z);
-      for (const mesh of [pole, foot]) { mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); disposables.push(mesh.geometry); }
+      // A cut form stands on a pole and foot; a whole form (the sundress's) stands on its own feet.
+      if (cutY - floorY > 0.05) {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, cutY - floorY, 48), brass);
+        pole.position.set(centre.x, (cutY + floorY) / 2, centre.z);
+        const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.014, 80), lacquer);
+        foot.position.set(centre.x, floorY + 0.007, centre.z);
+        for (const mesh of [pole, foot]) { mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh); disposables.push(mesh.geometry); }
+      }
       disposables.push(brass, lacquer);
       const floor = shadowFloor(floorY, 0.22);
       scene.add(floor.mesh);

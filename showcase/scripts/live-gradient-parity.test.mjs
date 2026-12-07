@@ -1,8 +1,9 @@
-// The GPU cloth gradient against the production solver's, on the real bolero: the browser engine (wasm, in Node)
-// resumes the bolero's recorded session and computes WebDrapeSession.live_elastic_gradient (membrane + hinges by the
+// The GPU cloth gradient against the production solver's, on a real live garment (the bolero by default): the browser
+// engine (wasm, in Node) resumes the garment's recorded session and computes WebDrapeSession.live_elastic_gradient (membrane + hinges by the
 // production element functions) at the exported state and at a deterministically perturbed one; the WebGPU kernels
 // (cloth-gpu.mjs) compute the same terms on the exported model in headless Chromium (SwiftShader).
-//   LIVE_PKG=/path/to/wasm-bindgen-web-pkg node --test scripts/live-gradient-parity.test.mjs
+// The sundress exercises the principal-strain compression softening and the Discrete Shells hinges.
+//   LIVE_PKG=/path/to/wasm-bindgen-web-pkg [LIVE_GARMENT=sundress] [LIVE_CLOTH=denim] node --test scripts/live-gradient-parity.test.mjs
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -12,9 +13,14 @@ import { launchWebGpu, startServer, webGpuPage, SHOWCASE } from "./live/webgpu-h
 import { STAGED } from "./stage-nedo-weights.mjs";
 
 const PKG = process.env.LIVE_PKG;
-const BOLERO = path.join(SHOWCASE, "public/live/bolero");
+const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
+const DIR = path.join(SHOWCASE, "public/live", GARMENT);
 const skip = (!PKG && "set LIVE_PKG to a wasm package with live_elastic_gradient") || (!existsSync(STAGED) && "weights not staged")
-  || (!existsSync(path.join(BOLERO, "garment.json")) && "bolero not baked");
+  || (!existsSync(path.join(DIR, "manifest.json")) && `${GARMENT} not baked`);
+const CLOTH = skip ? null : (() => {
+  const cloths = JSON.parse(readFileSync(path.join(DIR, "manifest.json"), "utf8")).cloths;
+  return cloths.find(c => c.id === process.env.LIVE_CLOTH) ?? cloths[0];
+})();
 
 let server, base, browser;
 before(async () => {
@@ -27,19 +33,21 @@ after(async () => {
   server?.close();
 });
 
-test("GPU membrane + hinge gradient equals the production solver's on the bolero", { skip, timeout: 600_000 }, async () => {
+test(`GPU membrane + hinge gradient equals the production solver's on the ${GARMENT}`, { skip, timeout: 600_000 }, async () => {
   // Reference: the production gradient, from the same session the live garment was exported from.
   const wasm = await import(path.join(PKG, "ftx_wasm.js"));
   globalThis.ftxProgress = () => {};
   await wasm.default({ module_or_path: readFileSync(path.join(PKG, "ftx_wasm_bg.wasm")) });
-  const header = JSON.parse(readFileSync(path.join(BOLERO, "garment.json"), "utf8"));
+  const header = JSON.parse(readFileSync(path.join(DIR, CLOTH.header), "utf8"));
+  console.log(`${GARMENT} ${CLOTH.id}: compression ${header.compression_model}, bending ${header.bending_model}, ` +
+    `unsupported [${header.unsupported.join(", ")}]`);
   const s = header.source.session;
-  const at = p => (p.startsWith("/") ? path.join(SHOWCASE, "public", p) : path.join(BOLERO, p));
+  const at = p => (p.startsWith("/") ? path.join(SHOWCASE, "public", p) : path.join(DIR, p));
   const state = gunzipSync(readFileSync(at(s.state)));
   const session = wasm.WebDrapeSession.resume(readFileSync(at(s.form_header), "utf8"), gunzipSync(readFileSync(at(s.form_data))),
     readFileSync(at(s.pattern), "utf8"), JSON.stringify(s.settings), s.left, s.right,
     new Float64Array(state.buffer, state.byteOffset, s.state_count));
-  const blob = readFileSync(path.join(BOLERO, "garment.bin"));
+  const blob = readFileSync(path.join(DIR, CLOTH.data));
   const xa = header.arrays.x;
   const x0 = new Float32Array(blob.buffer.slice(blob.byteOffset + xa.offset, blob.byteOffset + xa.offset + 4 * xa.count));
   // a perturbed state: stretches some edges and compresses others (exercises the softening branch)
@@ -50,13 +58,13 @@ test("GPU membrane + hinge gradient equals the production solver's on the bolero
   session.free();
 
   const { page, errors } = await webGpuPage(browser, base);
-  const rows = await page.evaluate(async ({ states }) => {
+  const rows = await page.evaluate(async ({ states, url }) => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { garmentModel } = await import("/live/engine/live-engine.mjs");
     const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
     const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
-    const header = await (await fetch("/live/bolero/garment.json")).json();
-    const bin = new Uint8Array(await (await fetch("/live/bolero/garment.bin")).arrayBuffer());
+    const header = await (await fetch(url.header)).json();
+    const bin = new Uint8Array(await (await fetch(url.data)).arrayBuffer());
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
     const out = [];
     for (const { x, reference } of states) {
@@ -81,12 +89,12 @@ test("GPU membrane + hinge gradient equals the production solver's on the bolero
     }
     device.destroy();
     return out;
-  }, { states });
+  }, { states, url: { header: `/live/${GARMENT}/${CLOTH.header}`, data: `/live/${GARMENT}/${CLOTH.data}` } });
   for (const [k, r] of rows.entries()) {
     console.log(`${k ? "perturbed" : "exported"} state: max |GPU − production| ${r.worst.toExponential(2)} N of ${r.scale.toExponential(2)} N ` +
       `(rel ${(r.worst / r.scale).toExponential(2)}; worst component ${r.at}: ${r.got} vs ${r.want})`);
-    assert.ok(r.worst <= 2e-4 * r.scale, `gradient error ${r.worst} vs ${r.scale}`);
   }
+  for (const r of rows) assert.ok(r.worst <= 2e-4 * r.scale, `gradient error ${r.worst} vs ${r.scale}`);
   assert.deepEqual(errors, []);
   await page.close();
 });

@@ -1,0 +1,535 @@
+// Cloth-cloth contact for the live cloth on WebGPU (cloth-gpu.mjs), two parts:
+//
+//  - Divide-and-Truncate (DAT, a port of crates/ftx-drape/src/nedo/dat.rs after zhojyu/nedo
+//    nedo/collision/{dat,separators}.py, Apache-2.0): every proposed displacement (the inertial predictor, then each
+//    NeDO update) is cut, per vertex, to a fraction that keeps every nearby vertex-triangle and edge-edge pair on its
+//    own side of a certified separating plane with the cloth's half thickness to spare (dat.rs vt_division_plane,
+//    ee_division_plane, plane_truncation_t; fractions combined by atomicMin on the f32 bits, which order like the
+//    numbers for t in [0, 1]).
+//  - a lagged penalty ½·k·max(0, r − d)² from the closest other cloth triangle at the substep's start (as body contact,
+//    vertex side only), so the optimizer sees a contact instead of only being truncated at it.
+//
+// Candidate pairs come from a hashed grid built every substep from each cloth triangle's box swept from its position
+// at the substep's start to its inertial prediction, grown by the query radius q and half the longest edge (so a
+// vertex, or an edge's midpoint, finds every triangle within q of it). Completeness (dat.rs budget sphere): a vertex
+// may end each step at most R = ½·γ·q from its own swept segment, so two primitives farther apart than q in their
+// swept boxes cannot meet within the substep. Unlike a sphere around the start, the segment lets cloth carried by a
+// moving arm keep its speed.
+//
+// Buffers: `grid` = [bucket offsets (H + 1) | entries]; trunc (n f32, shared with NeDO as its truncation factor).
+
+const COMMON = /* wgsl */ `
+struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, pad0: u32, pad1: u32,
+  cell: f32, pad: f32, query: f32, budget: f32, margin: f32, gamma: f32, penaltyR: f32, penaltyK: f32 };
+fn cellOf(p: vec3f, c: f32) -> vec3i { return vec3i(floor(p / c)); }
+fn bucket(c: vec3i, mask: u32) -> u32 {
+  let u = bitcast<vec3u>(c);
+  return ((u.x * 73856093u) ^ (u.y * 19349663u) ^ (u.z * 83492791u)) & mask;
+}
+`;
+
+// A triangle's swept box (start and predicted end), grown by the grid pad.
+const SWEPT = /* wgsl */ `
+fn sweptBox(t: u32) -> array<vec3f, 2> {
+  let v = tri[t].xyz;
+  let a0 = xPrev[v.x].xyz; let b0 = xPrev[v.y].xyz; let c0 = xPrev[v.z].xyz;
+  let a1 = xt[v.x].xyz; let b1 = xt[v.y].xyz; let c1 = xt[v.z].xyz;
+  let lo = min(min(min(a0, b0), min(c0, a1)), min(b1, c1)) - vec3f(S.pad);
+  let hi = max(max(max(a0, b0), max(c0, a1)), max(b1, c1)) + vec3f(S.pad);
+  return array<vec3f, 2>(lo, hi);
+}`;
+
+const CLEAR = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read_write> counts: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read_write> cursor: array<atomic<u32>>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x <= S.mask) { atomicStore(&counts[gid.x], 0u); atomicStore(&cursor[gid.x], 0u); }
+}`;
+
+const COUNT = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> tri: array<vec4u>;
+@group(0) @binding(2) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xt: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> counts: array<atomic<u32>>;
+${SWEPT}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let t = gid.x;
+  if (t >= S.T) { return; }
+  let box = sweptBox(t);
+  let c0 = cellOf(box[0], S.cell); let c1 = cellOf(box[1], S.cell);
+  for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
+    atomicAdd(&counts[bucket(vec3i(x, y, z), S.mask)], 1u);
+  } } }
+}`;
+
+const SCAN = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> counts: array<u32>;
+@group(0) @binding(2) var<storage, read_write> grid: array<u32>;
+var<workgroup> partial: array<u32, 256>;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32) {
+  let n = S.mask + 1u;
+  let chunk = (n + 255u) / 256u;
+  let a = li * chunk;
+  let b = min(a + chunk, n);
+  var s = 0u;
+  for (var i = a; i < b; i++) { s += counts[i]; }
+  partial[li] = s;
+  workgroupBarrier();
+  if (li == 0u) {
+    var run = 0u;
+    for (var k = 0u; k < 256u; k++) { let v = partial[k]; partial[k] = run; run += v; }
+    grid[n] = run;
+  }
+  workgroupBarrier();
+  var run = partial[li];
+  for (var i = a; i < b; i++) { grid[i] = run; run += counts[i]; }
+}`;
+
+const FILL = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> tri: array<vec4u>;
+@group(0) @binding(2) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xt: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> cursor: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> grid: array<u32>;
+@group(0) @binding(6) var<storage, read_write> overflow: array<atomic<u32>>;
+${SWEPT}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let t = gid.x;
+  if (t >= S.T) { return; }
+  let box = sweptBox(t);
+  let c0 = cellOf(box[0], S.cell); let c1 = cellOf(box[1], S.cell);
+  let base = S.mask + 2u;
+  for (var z = c0.z; z <= c1.z; z++) { for (var y = c0.y; y <= c1.y; y++) { for (var x = c0.x; x <= c1.x; x++) {
+    let b = bucket(vec3i(x, y, z), S.mask);
+    let slot = grid[b] + atomicAdd(&cursor[b], 1u);
+    if (slot < S.capacity) { grid[base + slot] = t; } else { atomicAdd(&overflow[0], 1u); }
+  } } }
+}`;
+
+// Separators (dat.rs): certified plane between a positive and a negative point set along an axis, the maximal-gap
+// choice over a few axes, the approach-weighted division point, and the truncation fraction.
+const DAT_COMMON = COMMON + /* wgsl */ `
+const SMALL: f32 = 1e-9;
+struct Plane { n: vec3f, support: vec3f, gap: f32, ok: bool };
+fn certify(raw: vec3f, pos: array<vec3f, 3>, np: u32, neg: array<vec3f, 3>, nn: u32) -> Plane {
+  let l = length(raw);
+  var out: Plane; out.ok = false;
+  if (!(l > SMALL)) { return out; }
+  let n = raw / l;
+  let origin = neg[0];
+  var posMin = dot(n, pos[0] - origin);
+  for (var k = 1u; k < np; k++) { posMin = min(posMin, dot(n, pos[k] - origin)); }
+  var negMax = 0.0; var support = neg[0];
+  for (var k = 1u; k < nn; k++) { let p = dot(n, neg[k] - origin); if (p > negMax) { negMax = p; support = neg[k]; } }
+  let gap = posMin - negMax;
+  if (gap > 0.0) { out = Plane(n, support, gap, true); }
+  return out;
+}
+fn certifyEither(axis: vec3f, pos: array<vec3f, 3>, np: u32, neg: array<vec3f, 3>, nn: u32) -> Plane {
+  let a = certify(axis, pos, np, neg, nn);
+  if (a.ok) { return a; }
+  return certify(-axis, pos, np, neg, nn);
+}
+fn better(best: Plane, cand: Plane) -> Plane { if (cand.ok && (!best.ok || cand.gap > best.gap)) { return cand; } return best; }
+fn featureCross(u: vec3f, v: vec3f) -> vec3f {
+  let u2 = dot(u, u); let v2 = dot(v, v);
+  if (u2 <= SMALL * SMALL || v2 <= SMALL * SMALL) { return vec3f(0.0); }
+  let c = cross(u, v); let c2 = dot(c, c);
+  if (c2 <= 1e-8 * u2 * v2) { return vec3f(0.0); }
+  return c / sqrt(c2);
+}
+fn closestOnTri(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
+  let ab = b - a; let ac = c - a; let nrm = cross(ab, ac); let area2 = dot(nrm, nrm);
+  if (area2 > 0.0) {
+    let v = dot(cross(p - a, ac), nrm) / area2; let w = dot(cross(ab, p - a), nrm) / area2;
+    if (min(min(1.0 - v - w, v), w) >= 0.0) { return a + ab * v + ac * w; }
+  }
+  var best = a; var bd = dot(p - a, p - a);
+  let vs = array<vec3f, 3>(a, b, c);
+  for (var i = 0u; i < 3u; i++) {
+    let s = vs[i]; let e = vs[(i + 1u) % 3u] - s; let l2 = dot(e, e);
+    if (l2 > 0.0) { let q = s + e * clamp(dot(p - s, e) / l2, 0.0, 1.0); let d = dot(p - q, p - q); if (d < bd) { bd = d; best = q; } }
+  }
+  return best;
+}
+fn closestOnSeg(p: vec3f, a: vec3f, b: vec3f) -> vec3f {
+  let d = b - a; let d2 = dot(d, d);
+  if (d2 <= SMALL * SMALL) { return a; }
+  return a + d * clamp(dot(p - a, d) / d2, 0.0, 1.0);
+}
+// division point: neg support + ratio·gap·n, ratio from the two sides' approach speeds (dat.rs place_division_plane)
+fn divisionPoint(pl: Plane, posApproach: f32, negApproach: f32, margin: f32) -> vec3f {
+  var ratio = 0.5;
+  if (pl.gap >= 2.0 * margin) {
+    let total = posApproach + negApproach;
+    if (total > 0.0) { ratio = negApproach / total; }
+    let lo = max(0.05, margin / pl.gap);
+    ratio = clamp(ratio, lo, 1.0 - lo);
+  }
+  return pl.support + pl.n * (ratio * pl.gap);
+}
+// largest fraction keeping v + t·dv at least min_dist on the positive side of (plane, n), damped by gamma
+fn truncT(v: vec3f, dv: vec3f, n: vec3f, plane: vec3f, gamma: f32, minDist: f32) -> f32 {
+  let s0 = dot(n, v - plane) - minDist;
+  let s1 = s0 + dot(n, dv);
+  if (s0 < 0.0) { return select(0.0, 1.0, s1 >= s0); }
+  if (s1 >= 0.0) { return 1.0; }
+  return clamp((s0 / (s0 - s1)) * gamma, 0.0, 1.0);
+}
+`;
+
+const DAT_BINDINGS = /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> dx: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(4) var<storage, read> xt: array<vec4f>;
+@group(0) @binding(5) var<storage, read> tri: array<vec4u>;
+@group(0) @binding(6) var<storage, read> grid: array<u32>;
+@group(0) @binding(7) var<storage, read_write> trunc: array<atomic<u32>>;
+fn clip(v: u32, n: vec3f, plane: vec3f) {
+  let t = truncT(x[v].xyz, dx[v].xyz, n, plane, S.gamma, S.margin);
+  if (t < 1.0) { atomicMin(&trunc[v], bitcast<u32>(t)); }
+}
+// do the boxes of two primitives' current positions and motions miss each other by more than the pair thickness
+// (2·margin, the gap the planes keep)?
+fn apart(lo0: vec3f, hi0: vec3f, lo1: vec3f, hi1: vec3f) -> bool {
+  let g = vec3f(2.0 * S.margin + 1e-6);
+  return any(hi0 + g < lo1) || any(hi1 + g < lo0);
+}
+`;
+
+// Vertex against cloth triangle: one thread per vertex, the triangles of the buckets of its swept segment's ends.
+const VT = DAT_COMMON + DAT_BINDINGS + /* wgsl */ `
+fn vtPair(i: u32, t: u32) {
+  let v = tri[t].xyz;
+  if (v.x == i || v.y == i || v.z == i) { return; }
+  let p = x[i].xyz; let dp = dx[i].xyz;
+  let a = x[v.x].xyz; let b = x[v.y].xyz; let c = x[v.z].xyz;
+  let da = dx[v.x].xyz; let db = dx[v.y].xyz; let dc = dx[v.z].xyz;
+  if (dot(dp, dp) == 0.0 && dot(da, da) == 0.0 && dot(db, db) == 0.0 && dot(dc, dc) == 0.0) { return; }
+  let mp = length(dp); let mt = sqrt(max(max(dot(da, da), dot(db, db)), dot(dc, dc)));
+  if (apart(p - vec3f(mp), p + vec3f(mp), min(min(a, b), c) - vec3f(mt), max(max(a, b), c) + vec3f(mt))) { return; }
+  let pos = array<vec3f, 3>(p, p, p);
+  let neg = array<vec3f, 3>(a, b, c);
+  var best = certifyEither(p - closestOnTri(a, b, c, p), pos, 1u, neg, 3u);
+  if (!(best.ok && best.gap >= 2.0 * S.margin)) {
+    let fnorm = featureCross(b - a, c - a);
+    best = better(best, certifyEither(fnorm, pos, 1u, neg, 3u));
+    best = better(best, certifyEither(cross(fnorm, b - a), pos, 1u, neg, 3u));
+    best = better(best, certifyEither(cross(fnorm, c - a), pos, 1u, neg, 3u));
+    best = better(best, certifyEither(cross(fnorm, c - b), pos, 1u, neg, 3u));
+  }
+  if (!best.ok) { return; }
+  let posApproach = max(-dot(best.n, dp), 0.0);
+  let negApproach = max(max(max(dot(best.n, da), dot(best.n, db)), dot(best.n, dc)), 0.0);
+  let plane = divisionPoint(best, posApproach, negApproach, S.margin);
+  clip(i, best.n, plane);
+  clip(v.x, -best.n, plane); clip(v.y, -best.n, plane); clip(v.z, -best.n, plane);
+}
+fn visit(i: u32, b: u32) {
+  let base = S.mask + 2u;
+  let j1 = min(grid[b + 1u], S.capacity);
+  for (var j = grid[b]; j < j1; j++) { vtPair(i, grid[base + j]); }
+}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= S.n) { return; }
+  let b0 = bucket(cellOf(xPrev[i].xyz, S.cell), S.mask);
+  let b1 = bucket(cellOf(xt[i].xyz, S.cell), S.mask);
+  visit(i, b0);
+  if (b1 != b0) { visit(i, b1); }
+}`;
+
+// Edge against edge: one thread per cloth edge, the edges of the triangles in the buckets of its swept midpoint; each
+// unordered pair is handled by the edge with the smaller (lo, hi) key.
+const EE = DAT_COMMON + DAT_BINDINGS + /* wgsl */ `
+@group(0) @binding(8) var<storage, read> edges: array<u32>;   // the cloth's inc buffer: edge endpoints at S.edgeList
+fn eePair(a0i: u32, a1i: u32, b0i: u32, b1i: u32) {
+  if (b0i == a0i || b0i == a1i || b1i == a0i || b1i == a1i) { return; }
+  let ka = vec2u(min(a0i, a1i), max(a0i, a1i)); let kb = vec2u(min(b0i, b1i), max(b0i, b1i));
+  if (!(ka.x < kb.x || (ka.x == kb.x && ka.y < kb.y))) { return; }
+  let a0 = x[a0i].xyz; let a1 = x[a1i].xyz; let b0 = x[b0i].xyz; let b1 = x[b1i].xyz;
+  let da0 = dx[a0i].xyz; let da1 = dx[a1i].xyz; let db0 = dx[b0i].xyz; let db1 = dx[b1i].xyz;
+  let ma = sqrt(max(dot(da0, da0), dot(da1, da1))); let mb = sqrt(max(dot(db0, db0), dot(db1, db1)));
+  if (ma == 0.0 && mb == 0.0) { return; }
+  if (apart(min(a0, a1) - vec3f(ma), max(a0, a1) + vec3f(ma), min(b0, b1) - vec3f(mb), max(b0, b1) + vec3f(mb))) { return; }
+  let pos = array<vec3f, 3>(a0, a1, a1);
+  let neg = array<vec3f, 3>(b0, b1, b1);
+  // closest points of the two segments (dat.rs closest_edge_edge_st)
+  let d1 = a1 - a0; let d2 = b1 - b0; let r = a0 - b0;
+  let aa = dot(d1, d1); let ee = dot(d2, d2); let f = dot(d2, r);
+  var s = 0.0; var t = 0.0;
+  let eps = SMALL * SMALL;
+  if (aa <= eps && ee <= eps) { s = 0.0; t = 0.0; }
+  else if (aa <= eps) { t = clamp(f / ee, 0.0, 1.0); }
+  else {
+    let c = dot(d1, r);
+    if (ee <= eps) { s = clamp(-c / aa, 0.0, 1.0); }
+    else {
+      let bb = dot(d1, d2); let den = aa * ee - bb * bb;
+      if (den > 0.0) { s = clamp((bb * f - c * ee) / den, 0.0, 1.0); }
+      t = (bb * s + f) / ee;
+      if (t < 0.0) { t = 0.0; s = clamp(-c / aa, 0.0, 1.0); } else if (t > 1.0) { t = 1.0; s = clamp((bb - c) / aa, 0.0, 1.0); }
+    }
+  }
+  let axis0 = (a0 + d1 * s) - (b0 + d2 * t);
+  var best = certifyEither(axis0, pos, 2u, neg, 2u);
+  if (!(best.ok && best.gap >= 2.0 * S.margin)) {
+    best = better(best, certifyEither(featureCross(d2, d1), pos, 2u, neg, 2u));
+    best = better(best, certifyEither(a0 - closestOnSeg(a0, b0, b1), pos, 2u, neg, 2u));
+    best = better(best, certifyEither(a1 - closestOnSeg(a1, b0, b1), pos, 2u, neg, 2u));
+    best = better(best, certifyEither(closestOnSeg(b0, a0, a1) - b0, pos, 2u, neg, 2u));
+    best = better(best, certifyEither(closestOnSeg(b1, a0, a1) - b1, pos, 2u, neg, 2u));
+    if (aa > eps) { best = better(best, certifyEither(axis0 - d1 * (dot(axis0, d1) / aa), pos, 2u, neg, 2u)); }
+    if (ee > eps) { best = better(best, certifyEither(axis0 - d2 * (dot(axis0, d2) / ee), pos, 2u, neg, 2u)); }
+  }
+  if (!best.ok) { return; }
+  let posApproach = max(max(-dot(best.n, da0), -dot(best.n, da1)), 0.0);
+  let negApproach = max(max(dot(best.n, db0), dot(best.n, db1)), 0.0);
+  let plane = divisionPoint(best, posApproach, negApproach, S.margin);
+  clip(a0i, best.n, plane); clip(a1i, best.n, plane);
+  clip(b0i, -best.n, plane); clip(b1i, -best.n, plane);
+}
+fn visit(a0i: u32, a1i: u32, b: u32) {
+  let base = S.mask + 2u;
+  let j1 = min(grid[b + 1u], S.capacity);
+  for (var j = grid[b]; j < j1; j++) {
+    let v = tri[grid[base + j]].xyz;
+    eePair(a0i, a1i, v.x, v.y); eePair(a0i, a1i, v.y, v.z); eePair(a0i, a1i, v.z, v.x);
+  }
+}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let e = gid.x;
+  if (e >= S.E) { return; }
+  let a0i = edges[S.edgeList + 2u * e]; let a1i = edges[S.edgeList + 2u * e + 1u];
+  let b0 = bucket(cellOf(0.5 * (xPrev[a0i].xyz + xPrev[a1i].xyz), S.cell), S.mask);
+  let b1 = bucket(cellOf(0.5 * (xt[a0i].xyz + xt[a1i].xyz), S.cell), S.mask);
+  visit(a0i, a1i, b0);
+  if (b1 != b0) { visit(a0i, a1i, b1); }
+}`;
+
+const RESET = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read_write> trunc: array<u32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) { if (gid.x < S.n) { trunc[gid.x] = 0x3f800000u; } }`;
+
+// The fraction combined with the travel budget: x + s·f·dx stays within R of the vertex's swept segment
+// [x_prev, x̃] (bisection; the distance to a segment is convex along the step). Written as f32 for the apply passes.
+// The body wins a pinch: the form is kinematic, so where a truncated step would leave the vertex behind its body
+// contact plane (cloth squeezed between the form and another layer, or held back by the budget while an arm
+// accelerates it) the vertex takes its whole step, and that layer may cross the other inside the squeeze rather
+// than the form showing through the cloth.
+const FINALIZE = COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> x: array<vec4f>;
+@group(0) @binding(2) var<storage, read> dx: array<vec4f>;
+@group(0) @binding(3) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(4) var<storage, read> xt: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> trunc: array<f32>;
+@group(0) @binding(6) var<storage, read> contact: array<vec4f>;   // body planes: (point, active), (normal, λ), ...
+fn segDist(p: vec3f, a: vec3f, b: vec3f) -> f32 {
+  let d = b - a; let d2 = dot(d, d);
+  let s = select(0.0, clamp(dot(p - a, d) / d2, 0.0, 1.0), d2 > 0.0);
+  return length(p - (a + d * s));
+}
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= S.n) { return; }
+  let f = trunc[i];
+  let p = x[i].xyz; let full = dx[i].xyz; let step = full * f;
+  let a = xPrev[i].xyz; let b = xt[i].xyz;
+  var s = 1.0;
+  if (segDist(p + step, a, b) > S.budget) {
+    var lo = 0.0; var hi = 1.0;
+    if (segDist(p, a, b) > S.budget) { hi = 0.0; }
+    for (var k = 0u; k < 14u; k++) { let m = 0.5 * (lo + hi); if (segDist(p + step * m, a, b) <= S.budget) { lo = m; } else { hi = m; } }
+    s = lo;
+  }
+  var out = f * s;
+  let c0 = contact[3u * i];
+  if (out < 1.0 && c0.w != 0.0) {
+    let n = contact[3u * i + 1u].xyz;
+    let held = dot(n, p + full * out - c0.xyz);
+    if (held < 0.0 && dot(n, full) > 0.0) { out = 1.0; }
+  }
+  trunc[i] = out;
+}`;
+
+// The predictor step: x stays at the substep's start, the inertial displacement x̃ − x_prev goes through DAT first.
+const PREDICT = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(1) var<storage, read> xt: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> pred: array<vec4f>;
+@group(0) @binding(4) var<uniform> n: vec4u;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= n.x) { return; }
+  let p = xPrev[i];
+  pred[i] = vec4f(xt[i].xyz - p.xyz, 0.0);
+  x[i] = p;
+}`;
+
+const APPLY_PREDICT = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> pred: array<vec4f>;
+@group(0) @binding(1) var<storage, read> trunc: array<f32>;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(3) var<uniform> n: vec4u;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= n.x) { return; }
+  let p = x[i];
+  x[i] = vec4f(p.xyz + pred[i].xyz * trunc[i], p.w);
+}`;
+
+// Penalty planes at the substep's start: the closest other (non-incident) cloth triangle within r, its closest point
+// and the unit direction from it to the vertex (two-sided cloth: the side the vertex is on), after the body planes in
+// the contact buffer: contact[3(n + E) + 2i] = (point, active), [.. + 1] = (normal, -).
+const PENALTY = DAT_COMMON + /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: SelfParams;
+@group(0) @binding(1) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(3) var<storage, read> tri: array<vec4u>;
+@group(0) @binding(4) var<storage, read> grid: array<u32>;
+@group(0) @binding(5) var<storage, read_write> contact: array<vec4f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= S.n) { return; }
+  let p = xPrev[i].xyz;
+  let b = bucket(cellOf(p, S.cell), S.mask);
+  let base = S.mask + 2u;
+  let j1 = min(grid[b + 1u], S.capacity);
+  var best = S.penaltyR; var q = vec3f(0.0); var nrm = vec3f(0.0); var found = false;
+  for (var j = grid[b]; j < j1; j++) {
+    let v = tri[grid[base + j]].xyz;
+    if (v.x == i || v.y == i || v.z == i) { continue; }
+    let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
+    let cq = closestOnTri(a, bb, c, p);
+    let d = length(p - cq);
+    if (d < best) {
+      best = d; q = cq; found = true;
+      let fnorm = featureCross(bb - a, c - a);
+      nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
+    }
+  }
+  let k = 3u * (S.n + S.E) + 2u * i;
+  contact[k] = vec4f(q, select(0.0, 1.0, found && dot(nrm, nrm) > 0.0));
+  contact[k + 1u] = vec4f(nrm, 0.0);
+}`;
+
+const nextPow2 = v => 2 ** Math.ceil(Math.log2(Math.max(2, v)));
+
+export class SelfContact {
+  /**
+   * @param {GPUDevice} device
+   * @param {import("./cloth-gpu.mjs").ClothSim} sim  built with `selfContact` (its contact buffer has room for the
+   *   penalty planes and its NeDO runs split: propose, truncate, apply)
+   * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number}} o
+   *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
+   *   substep from its inertial path, far more than any acceleration needs in 1/300 s), damping γ (0.85), penalty r (m, 2 mm)
+   *   and k (N/m, 1000; upstream NeDO's)
+   */
+  constructor(device, sim, o = {}) {
+    this.device = device;
+    this.sim = sim;
+    device.pushErrorScope("validation");
+    const n = sim.n, T = sim.T, E = sim.E;
+    const owned = (this.owned = []);
+    const buf = (size, usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC) => {
+      const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b;
+    };
+    // the longest cloth edge at rest decides the grid pad (an edge midpoint must find triangles within q of the edge)
+    let longest = 0;
+    const x = sim.model.x;
+    for (let e = 0; e < E; e++) {
+      const a = sim.edges[2 * e], b = sim.edges[2 * e + 1];
+      longest = Math.max(longest, Math.hypot(x[3 * a] - x[3 * b], x[3 * a + 1] - x[3 * b + 1], x[3 * a + 2] - x[3 * b + 2]));
+    }
+    const thickness = o.thickness ?? 1e-3, gamma = o.gamma ?? 0.85, query = o.query ?? 0.005;
+    const margin = 0.5 * thickness + 1e-6;
+    const penaltyR = o.penaltyRadius ?? 2e-3, penaltyK = o.penaltyStiffness ?? 1000;
+    const pad = query + 0.5 * longest + margin;
+    const cell = 1.5 * pad;
+    const H = nextPow2(4 * T);
+    this.H = H;
+    this.capacity = T * 64;
+    this.params = { thickness, gamma, query, margin, pad, cell, budget: 0.5 * gamma * query, longest };
+    this.uniform = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    const u = new ArrayBuffer(64);
+    new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, 0]);
+    new Float32Array(u, 32, 8).set([cell, pad, query, 0.5 * gamma * query, margin, gamma, penaltyR, penaltyK]);
+    device.queue.writeBuffer(this.uniform, 0, u);
+    this.nU = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    device.queue.writeBuffer(this.nU, 0, new Uint32Array([n, 0, 0, 0]));
+    this.counts = buf(4 * H); this.cursor = buf(4 * H);
+    this.grid = buf(4 * (H + 2 + this.capacity));
+    this.overflow = buf(16);
+    this.pred = buf(16 * n);
+    const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
+      compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
+    const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
+      entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+    const p = {
+      clear: pipe(CLEAR, "self-clear"), count: pipe(COUNT, "self-count"), scan: pipe(SCAN, "self-scan"), fill: pipe(FILL, "self-fill"),
+      reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
+      predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
+    };
+    const U = this.uniform, trunc = sim.trunc;
+    const nv = Math.ceil(n / 256), nt = Math.ceil(T / 64);
+    this.gridPasses = [
+      { p: p.clear, g: group(p.clear, [[0, U], [1, this.counts], [2, this.cursor]]), n: Math.ceil(H / 256) },
+      { p: p.count, g: group(p.count, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.counts]]), n: nt },
+      { p: p.scan, g: group(p.scan, [[0, U], [1, this.counts], [2, this.grid]]), n: 1 },
+      { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
+      { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf]]), n: Math.ceil(n / 64) },
+    ];
+    // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
+    const truncation = dx => [
+      { p: p.reset, g: group(p.reset, [[0, U], [1, trunc]]), n: nv },
+      { p: p.vt, g: group(p.vt, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc]]), n: Math.ceil(n / 64) },
+      { p: p.ee, g: group(p.ee, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc], [8, sim.inc]]), n: Math.ceil(E / 64) },
+      { p: p.finalize, g: group(p.finalize, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, trunc], [6, sim.contactBuf]]), n: nv },
+    ];
+    this.predictPasses = [
+      { p: p.predict, g: group(p.predict, [[0, sim.xPrev], [1, sim.xt], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
+      ...truncation(this.pred),
+      { p: p.applyPredict, g: group(p.applyPredict, [[0, this.pred], [1, trunc], [2, sim.x], [3, this.nU]]), n: nv },
+    ];
+    this.updatePasses = truncation(sim.net.upd);
+    this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`cloth self-contact GPU setup: ${e.message}`); });
+  }
+
+  /** After the substep's begin pass: the grid of swept triangles, the penalty planes, and the predictor through DAT. */
+  encodeSubstepStart(pass) {
+    this.sim.encodePasses(pass, this.gridPasses);
+    this.sim.encodePasses(pass, this.predictPasses);
+  }
+
+  /** Between NeDO's proposal and its apply pass: the per-vertex truncation of the proposed update. */
+  encodeTruncation(pass) { this.sim.encodePasses(pass, this.updatePasses); }
+
+  /** Grid entries dropped for want of capacity since the last call (a nonzero count means missed pairs). */
+  async overflowCount() {
+    const { readBuffer } = await import("./nedo-net.mjs");
+    const c = new Uint32Array(await readBuffer(this.device, this.overflow, 4))[0];
+    this.device.queue.writeBuffer(this.overflow, 0, new Uint32Array([0]));
+    return c;
+  }
+
+  destroy() { for (const b of this.owned) b.destroy(); }
+}

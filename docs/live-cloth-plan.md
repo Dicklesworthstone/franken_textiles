@@ -2,21 +2,28 @@
 
 Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of the GPU path: GoldenFalcon.
 
-## Status (2026-12-06, evening)
+## Status (2026-12-07)
 
-- Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, the live loop, `/live/`
-  (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult form shown on a torso
-  mount), the home page's live section, "Check this pose" through the production solver in a worker, Print, the
-  share card, the benchmark page `/live/bench/`, and the tests listed under Testing.
-- Not yet live, and why:
-  - Sundress: its production model uses principal-strain compression softening and Discrete Shells bending; the GPU
-    port has the axis-aligned and quadratic forms only, so it would not be the same cloth model. Baked and tested
-    (public/live/sundress), held back until both terms are ported and checked against `live_elastic_gradient`.
-  - Gathered trousers: the whole child form they were draped on crosses itself at the front of the crotch in its
-    base pose (the same reason the posing room uses the upper form), so no rigged form can be baked from it. Needs a
-    maintainer decision: admit the crossing for the live view only, re-drape on another form, or fix it in ftx-body.
-  - Cloth-cloth contact (DAT on the GPU) and the limb-capsule guard against posing a hand into the trunk.
-- Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's machine.
+- Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, GPU cloth-cloth contact,
+  the live loop, `/live/` (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult
+  form shown on a torso mount; garden sundress in three cloths on the whole woman's form), the home page's live
+  section, "Check this pose" through the production solver in a worker, Print, the share card, the benchmark page
+  `/live/bench/`, and the tests listed under Testing.
+- Sundress (2026-12-07): its production model's principal-strain compression softening and Discrete Shells hinges are
+  ported to the GPU and checked against `live_elastic_gradient` on all three cloths (Measurements).
+- Cloth-cloth contact (2026-12-07, `ftx-ruyy.3.7` still open): Divide-and-Truncate on the GPU plus a lagged penalty
+  (`public/live/engine/self-gpu.mjs`, Architecture), built and tested, but opt-in (`selfContact: {}`) and off on
+  the page. On a piling sheet it removes every crossing; on the bolero's scripted poses the form is kinematic, so
+  cloth squeezed between an arm coming down and the trunk cannot satisfy both contacts and the form ends up inside
+  the cloth (Measurements). Shipping it would trade hidden layer crossings for visible ones through the form.
+- Not yet live, and why: gathered trousers (`ftx-jknz`). The whole child form they were draped on crosses itself
+  at the crotch point in its base pose (6 face pairs where the inner thighs meet, exactly where the crotch seam
+  runs). Decision (maintainer delegated it, 2026-12-07): re-drape on a form that passes the base-pose
+  self-intersection audit rather than admit the crossing, because GPU contact is ill-defined there and `certify`
+  would refuse every pose. ftx-body's `LegJointPose` has hip flexion only, so this needs hip abduction or another
+  synthetic child body first.
+- Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's
+  machine, and what the opt-in cloth-cloth contact would cost.
 
 ## Goal
 
@@ -84,9 +91,17 @@ Decisions and reasons:
   body's motion there; energy `½·k·max(0, r − d)²` plus smoothed lagged Coulomb friction. A moving body
   that overtakes a vertex inside one substep produces a negative distance and a restoring force instead
   of an infeasible barrier start. This is the contact model the checkpoint was trained with.
-- **Cloth-cloth contact (stage 2b)** uses DAT: per-vertex truncation against separating planes of
-  vertex-triangle pairs found in a cloth grid, minimum taken with `atomicMin` on non-negative f32 bit
-  patterns. Without it a sleeve folded by a bent elbow can pass through itself.
+- **Cloth-cloth contact (stage 2b, `self-gpu.mjs`)** uses DAT, a port of `crates/ftx-drape/src/nedo/dat.rs`:
+  every proposed displacement (the inertial predictor, then each NeDO update) is cut per vertex so that every
+  nearby vertex-triangle and edge-edge pair stays on its side of a certified separating plane with the cloth's
+  thickness between them; fractions combine with `atomicMin` on non-negative f32 bit patterns. NeDO's update pass is
+  split (propose, truncate, apply) so the history records the applied update. Candidates come from a hashed grid
+  rebuilt every substep from each triangle's box swept from its start to its inertial prediction, grown by the
+  query radius q = 5 mm and half the longest edge; completeness holds because a vertex may end each step at most
+  R = ½·γ·q from its own swept segment (a segment, not dat.rs's sphere around the start, so cloth carried by a
+  fast arm keeps its speed). A lagged penalty plane per vertex (closest other triangle, k = 1000 N/m, r = 2 mm,
+  upstream NeDO's) lets the optimizer see the contact instead of only being truncated at it. Without contact a
+  sleeve folded by a bent elbow, or a skirt over a raised knee, can pass through itself.
 - **Frames.** Our scenes are z up; the checkpoint is y up. Gradients are rotated `R(x,y,z) = (x,z,−y)`
   before the network and updates rotated back, exactly as `AxisFrame::YUpCanonical` does on the CPU.
 - **Network kernels.** Weights are re-packed at load as `vec4` along the input dimension, laid out so
@@ -134,8 +149,12 @@ Safari-safe fallback build.
 
 - Network parity: WGSL forward pass against `tests/fixtures/oracle/nedo/nedo-synthetic-v1.json` (always)
   and `nedo-2026-12-05-reference.json` (with the converted weights), headless Chromium on SwiftShader.
-- Element gradient parity: GPU membrane + hinge + inertia + gravity gradient against the CPU engine's on
-  an exported state.
+- Element gradient parity (`scripts/live-gradient-parity.test.mjs`, `LIVE_GARMENT`, `LIVE_CLOTH`): GPU membrane +
+  hinge gradient against the production engine's (`live_elastic_gradient`) on the exported state and a perturbed
+  one, for every garment and its models (axis-aligned or principal softening, quadratic or Discrete Shells).
+- Cloth-cloth contact (`scripts/live-self.test.mjs`): a vertical sheet piling onto the floor; without contact it
+  must cross itself (or the scene tests nothing), with contact an exact edge-through-triangle audit finds none.
+  `scripts/live-engine.test.mjs` audits the same on the garment after the scripted poses.
 - Physics: a sheet over a sphere settles, never goes non-finite, and ends outside the sphere; a cloth
   on a moving body keeps zero vertices inside the body over a scripted pose sequence.
 - Rig: FK + LBS reproduces the bake; IK reaches reachable targets, clamps unreachable ones, never
@@ -207,3 +226,34 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   clearance 1.98 mm (contact radius 2 mm), centre at z = 0.3014 m on a sphere top at 0.30 m, corners hanging to
   0.06 m, peak speed decaying from 2.8 to 0.065 m/s. SwiftShader took 201 s of wall time; that says nothing
   about a real GPU.
+- Gradient parity against the production engine (`scripts/live-gradient-parity.test.mjs`, 2026-12-07), max
+  |GPU − production| over all components at the exported state and at a perturbed one (±0.75 mm):
+
+  | Garment, cloth | Models | Exported state | Perturbed state |
+  |---|---|---|---|
+  | bolero, wool | axis-aligned, quadratic | 2.8e-5 N of 2.6 N | 2.5e-5 N of 38 N |
+  | sundress, shirting | principal, Discrete Shells | 2.9e-5 N of 1.1 N | 3.6e-5 N of 26 N |
+  | sundress, denim | principal, Discrete Shells | 1.7e-5 N of 0.91 N | 2.2e-5 N of 18 N |
+  | sundress, leather | principal, Discrete Shells | 3.9e-5 N of 1.6 N | 4.3e-5 N of 31 N |
+
+  Before the deformation gradient and the quadratic hinge's curvature vector were formed from edge vectors, the
+  floor was 4-7e-4 N on every garment: f32 sums of absolute positions about a metre from the origin lose ~1e-5 of
+  strain, about half a vertex's weight in force.
+- Cloth-cloth contact (`scripts/live-self.test.mjs`): a 576-vertex sheet standing on its edge, dropped on the
+  floor, 0.75 s (45 frames of 5 substeps): 533 cloth edges through the cloth without contact, 0 with it, finite,
+  no grid overflow, floor clearance 1.29 mm. SwiftShader took 59 s without contact and 459 s with it; its scalar
+  emulation of the branchy pair tests says little about a GPU, where the network dominates: `/live/bench/` times
+  the bolero with and without.
+- Cloth-cloth contact on the bolero (`LIVE_SELF=1 scripts/live-engine.test.mjs`, 2 s: stand, arms up, wave, stand):
+  no cloth edge through the cloth at the end, but body clearance fell to -13.5 mm in the wave and coming down
+  (+1.4 mm without), and 2 vertices ended more than 0.5 mm inside the form. Letting a vertex the form overtakes take
+  its whole step (the body wins a pinch) kept the wave at -0.2 mm, but coming down to stand bunched cloth at the
+  armpit crossed and stayed crossed: -13.6 mm, 16 vertices inside, 78 crossings. A kinematic form needs something
+  to give in a squeeze; resolving it (for example slowing the form while the cloth is pinched, or relaxing DAT for
+  layers the form presses together) is the open part of `ftx-ruyy.3.7`.
+- As shipped (cloth-cloth contact off), 2026-12-07: bolero 2 s, worst body clearance +0.97 mm, final CPU audit 0
+  vertices inside (min +1.58 mm), and 355 cloth edges through the cloth after the poses (the audit now counts them;
+  they are inside folds and under the arms). Sundress 0.5 s (3,306 vertices, principal softening and Discrete
+  Shells): worst +1.97 mm, final min +1.93 mm, 0 inside, 0 cloth edges through the cloth. "Check this pose" on the
+  sundress (staged simd128 engine, this server): settled in 37-38 steps, 141-146 s, within 8.3-9.6 mm of the live
+  drape after lifting cloth by up to 1.5-1.9 mm.

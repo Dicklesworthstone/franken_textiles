@@ -21,6 +21,8 @@ const GARMENTS = [
     note: "The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew." } },
   { id: "dolman", name: "Hussar dolman, 1761", form: "an adult form", print: { href: "/wardrobe/hussar/", label: "The hussar's pattern", download: false,
     note: "The dolman and the rest of the 1761 uniform, piece by piece, with full-scale PDFs." } },
+  { id: "sundress", name: "Garden sundress", form: "a woman's form", print: { href: "/wardrobe/sundress/", label: "The sundress pattern", download: false,
+    note: "The bodice and both skirt cuts, compared on the same fitted form, printable at full size." } },
 ] as const;
 type GarmentId = (typeof GARMENTS)[number]["id"];
 

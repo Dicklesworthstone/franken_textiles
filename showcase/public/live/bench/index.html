@@ -23,7 +23,7 @@
 <main>
   <h1>Live cloth benchmark</h1>
   <p>Times the live figure's cloth step on this computer's graphics card: NeDO (the neural optimizer) plus the cloth's
-    stretch, bending, gravity and contact, five 1/300 s steps per frame. "Real time" means one second of cloth per second
+    stretch, bending, gravity and body contact, five 1/300 s steps per frame (and once with cloth-cloth contact). "Real time" means one second of cloth per second
     of wall clock. Nothing is uploaded; copy the summary at the bottom to share it.</p>
   <p><button id="run">Run the benchmark</button> <span id="state"></span></p>
   <table><thead><tr><th>Scene</th><th>Vertices</th><th>Iterations</th><th>ms / frame</th><th>Cloth speed</th></tr></thead><tbody id="rows"></tbody></table>
@@ -90,12 +90,13 @@ $("run").onclick = async () => {
       fetch("/live/bolero/" + cloth.header).then(r => r.json()),
       fetch("/live/bolero/" + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
     ]);
-    for (const iterations of [3, 5, 10]) {
-      const engine = await LiveEngine.create(await webGpuAdapter(), { iterations, weights: weightsBytes,
+    // as on the page, and once with the (opt-in) cloth-cloth contact to show what it costs
+    for (const [iterations, selfContact] of [[3, false], [5, false], [10, false], [5, true]]) {
+      const engine = await LiveEngine.create(await webGpuAdapter(), { iterations, weights: weightsBytes, selfContact: selfContact ? {} : undefined,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       // at most two frames in flight, as on the page: wait for the queue when both are busy
       const ms = await time(engine.device, async () => { while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone(); engine.step(); });
-      row("bolero on the form", engine.model.n, iterations, ms);
+      row(selfContact ? "bolero + cloth-cloth" : "bolero on the form", engine.model.n, iterations, ms);
       engine.destroy();
     }
     $("state").textContent = "done";

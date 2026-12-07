@@ -2,30 +2,105 @@
 //
 // Per substep (h, default 1/300 s, the checkpoint's own step):
 //   begin    x_prev = x, x̃ = x + h·v, candidate x = x̃; contact planes from the colliders at the substep's end
-//            (closest point, outward normal, body motion) and the lagged normal force at x_prev
-//   k times  element gradients (membrane per triangle, quadratic hinge per interior edge) -> per-vertex gather
-//            with inertia m/h²·(x − x̃), gravity, body penalty ½·k·max(0, r − d)² and smoothed lagged Coulomb
-//            friction -> NeDO forward pass -> x += admitted update
+//            (closest point, outward normal, body motion) and the lagged normal force at x_prev; with cloth-cloth
+//            contact (self-gpu.mjs) the step x_prev -> x̃ is first truncated against the cloth's own pairs
+//   k times  element gradients (membrane per triangle, hinge per interior edge) -> per-vertex gather with inertia
+//            m/h²·(x − x̃), gravity, body penalty ½·k·max(0, r − d)², smoothed lagged Coulomb friction and the
+//            cloth-cloth penalty -> NeDO forward pass -> x += admitted update (truncated per vertex by cloth-cloth DAT)
 //   end      v = (x − x_prev)/h
 // The incremental potential is the production solver's discretisation (crates/ftx-drape/src/elements.rs:
-// `MembraneElement::local` gradient with axis-aligned compression softening, `Hinge::local` gradient), in f32.
+// `MembraneElement::local_with_model` gradient with axis-aligned or principal-strain compression softening,
+// `Hinge::local_with_model` gradient, quadratic or Discrete Shells), in f32, chosen by the export's models.
 // Body contact follows upstream NeDO (a plane per vertex and a penalty), not the production IPC barrier: a body
 // that overtakes a vertex within one substep yields a restoring force instead of an infeasible start.
 // No float atomics: elements write their per-vertex forces, vertices gather them through a CSR.
 
 import { NedoNet, buildGraph } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
+import { SelfContact } from "./self-gpu.mjs";
 
+// flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
+// (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs); otherwise the production defaults
+// (axis-aligned softening, quadratic hinges, no cloth-cloth contact).
 const STRUCTS = /* wgsl */ `
-struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, pad1: u32 };
-struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, -, -, -)
+struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32 };
+struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, -)
 fn finite3(v: vec3f) -> bool {
   let m = 0x7f800000u;
   return (bitcast<u32>(v.x) & m) != m && (bitcast<u32>(v.y) & m) != m && (bitcast<u32>(v.z) & m) != m;
 }
+// tanh without overflow for any finite input
+fn tanhs(x: f32) -> f32 { let t = exp(-2.0 * abs(x)); let r = (1.0 - t) / (1.0 + t); return select(-r, r, x >= 0.0); }
 `;
 
-const TRI = STRUCTS + /* wgsl */ `
+// The principal-strain compression softening of elements/compression.rs (value and first derivative only: the GPU
+// needs the gradient): the C² tanh blend φ applied to the eigenvalues of the 2×2 Green strain through the spectral
+// formula, with its Fréchet derivative from projectors and the first divided difference of φ.
+const PRINCIPAL = /* wgsl */ `
+// φ(e), φ'(e) of the blend (compression.rs scalar)
+fn blend(e: f32, r: f32, delta: f32) -> vec2f {
+  if (e >= 0.0 || r >= 1.0) { return vec2f(e, 1.0); }
+  let t = tanhs(e / delta);
+  return vec2f(r * e + (1.0 - r) * delta * t, r + (1.0 - r) * (1.0 - t * t));
+}
+fn gaussPair(node: f32, weight: f32, half: f32, lo: f32, gap: f32, r: f32, delta: f32) -> f32 {
+  var s = 0.0;
+  for (var k = 0u; k < 2u; k++) {
+    let t = half * (1.0 + select(-node, node, k == 1u));
+    let th = tanhs((lo + t * gap) / delta);
+    s += half * weight * (1.0 - r) * (1.0 - th * th);
+  }
+  return s;
+}
+// First divided difference (φ(hi) − φ(lo))/(hi − lo), as compression.rs divided()[0]: Gauss quadrature of φ' over
+// the negative part when the eigenvalues are close (or the negative part short), else the exact secant.
+fn slopeOf(mean: f32, radius: f32, r: f32, delta: f32) -> f32 {
+  let lo = mean - radius; let hi = mean + radius; let gap = 2.0 * radius;
+  if (gap <= 0.05 * delta || (hi >= 0.0 && -lo <= 0.05 * delta)) {
+    let end = select(1.0, -lo / gap, hi > 0.0);
+    let half = 0.5 * end;
+    let s = gaussPair(0.1834346424956498, 0.3626837833783620, half, lo, gap, r, delta)
+      + gaussPair(0.5255324099163290, 0.3137066458778873, half, lo, gap, r, delta)
+      + gaussPair(0.7966664774136267, 0.2223810344533745, half, lo, gap, r, delta)
+      + gaussPair(0.9602898564975363, 0.1012285362903763, half, lo, gap, r, delta);
+    return s + (1.0 - end) + end * r;
+  }
+  let tl = tanhs(lo / delta);
+  if (hi < 0.0) { return r + (1.0 - r) * delta * (tanhs(hi / delta) - tl) / gap; }
+  return r + (1.0 - r) * (hi / gap - (delta / gap) * tl);
+}
+fn voigt2(m: mat2x2f) -> vec3f { return vec3f(m[0][0], m[1][1], m[0][1] + m[1][0]); }
+// Effective strain Φ(e) and its Jacobian: column j of jac is ∂Φ/∂e_j (Voigt, engineering shear).
+struct Soft { eff: vec3f, jac: mat3x3f };
+fn principalSoften(e: vec3f, r: f32, delta: f32) -> Soft {
+  let mean = 0.5 * (e.x + e.y);
+  let diff = 0.5 * (e.x - e.y);
+  let shear = 0.5 * e.z;
+  let radius = length(vec2f(diff, shear));
+  let lo = mean - radius; let hi = mean + radius;
+  let identity = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+  if (r >= 1.0 || lo >= 0.0) { return Soft(e, identity); }
+  let lower = blend(lo, r, delta);
+  if (radius == 0.0) { return Soft(vec3f(lower.x, lower.x, 0.0), lower.y * identity); }
+  let upper = blend(hi, r, delta);
+  let slope = slopeOf(mean, radius, r, delta);
+  let a = 0.5 * (lower.x + upper.x);
+  let u = diff / radius; let v = shear / radius;
+  let p1 = mat2x2f(0.5 * (1.0 + u), 0.5 * v, 0.5 * v, 0.5 * (1.0 - u));   // projector on the upper eigenvector
+  let p0 = mat2x2f(1.0, 0.0, 0.0, 1.0) - p1;
+  var jac: mat3x3f;
+  for (var j = 0u; j < 3u; j++) {
+    // the strain basis tensor of e_j (symmetric, so row/column order does not matter)
+    let h = select(0.0, 0.5, j == 2u);
+    let b = mat2x2f(select(0.0, 1.0, j == 0u), h, h, select(0.0, 1.0, j == 1u));
+    let m = lower.y * (p0 * b * p0) + slope * (p0 * b * p1 + p1 * b * p0) + upper.y * (p1 * b * p1);
+    jac[j] = voigt2(m);
+  }
+  return Soft(vec3f(a + slope * diff, a - slope * diff, slope * e.z), jac);
+}
+`;
+
+const TRI = STRUCTS + PRINCIPAL + /* wgsl */ `
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read> tri: array<vec4u>;
@@ -41,12 +116,27 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let gb = triG[2u * t + 1u];
   let g0 = ga.xy; let g1 = ga.zw; let g2 = gb.xy; let area = gb.z;
   let x0 = x[v.x].xyz; let x1 = x[v.y].xyz; let x2 = x[v.z].xyz;
-  let f1 = x0 * g0.x + x1 * g1.x + x2 * g2.x;
-  let f2 = x0 * g0.y + x1 * g1.y + x2 * g2.y;
+  // Σ_a x_a g_a with Σ_a g_a = 0, from edge vectors: the f32 differences of nearby positions are exact, where the sum
+  // of absolute positions (about a metre from the origin) would lose ~1e-5 of strain to rounding
+  let d1 = x1 - x0; let d2 = x2 - x0;
+  let f1 = d1 * g1.x + d2 * g2.x;
+  let f2 = d1 * g1.y + d2 * g2.y;
   var e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
   let m0 = mats[3u * v.w]; let m1 = mats[3u * v.w + 1u]; let m2 = mats[3u * v.w + 2u];
-  // compression softening of the two normal strains (elements.rs soften): factor c, blend width delta
   let delta = m2.w;
+  if ((C.flags & 1u) != 0u) {
+    // principal-strain softening with the scalar ratio r = (c0·c1)^(1/4) (elements.rs principal_ratio)
+    let r = select(sqrt(sqrt(m0.w)) * sqrt(sqrt(m1.w)), sqrt(m0.w), m0.w == m1.w);
+    let soft = principalSoften(e, r, delta);
+    let sig = vec3f(dot(m0.xyz, soft.eff), dot(m1.xyz, soft.eff), dot(m2.xyz, soft.eff));
+    // stress pulled back to the raw strain: Σ_r σ_r ∂Φ_r/∂e_p
+    let sr = area * vec3f(dot(sig, soft.jac[0]), dot(sig, soft.jac[1]), dot(sig, soft.jac[2]));
+    triForce[3u * t] = vec4f(sr.x * g0.x * f1 + sr.y * g0.y * f2 + sr.z * (g0.x * f2 + g0.y * f1), 0.0);
+    triForce[3u * t + 1u] = vec4f(sr.x * g1.x * f1 + sr.y * g1.y * f2 + sr.z * (g1.x * f2 + g1.y * f1), 0.0);
+    triForce[3u * t + 2u] = vec4f(sr.x * g2.x * f1 + sr.y * g2.y * f2 + sr.z * (g2.x * f2 + g2.y * f1), 0.0);
+    return;
+  }
+  // axis-aligned compression softening of the two normal strains (elements.rs soften): factor c, blend width delta
   var eff = e;
   var dphi = vec2f(1.0, 1.0);
   let comp = vec2f(m0.w, m1.w);
@@ -79,7 +169,37 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (h >= C.H) { return; }
   let v = hinge[h];
   let k = hingeK[h];
-  let s = k.x * x[v.x].xyz + k.y * x[v.y].xyz + k.z * x[v.z].xyz + k.w * x[v.w].xyz;
+  if ((C.flags & 2u) != 0u) {
+    // Discrete Shells (elements.rs dihedral_local): ½·c·(θ − θ₀)² with k = (c = B·w_d, orient, θ₀, -) and
+    // θ = orient·atan2((n1 × n0)·ê, n0·n1). ∂θ/∂x2 = |e| n0/|n0|², ∂θ/∂x3 = |e| n1/|n1|², the edge ends take
+    // minus their projections (translation invariance), all times orient.
+    let p0 = x[v.x].xyz; let p1 = x[v.y].xyz; let p2 = x[v.z].xyz; let p3 = x[v.w].xyz;
+    let e = p1 - p0;
+    let l2 = dot(e, e);
+    let n0 = cross(e, p2 - p0); let n1 = cross(p3 - p0, e);
+    let a0 = dot(n0, n0); let a1 = dot(n1, n1);
+    var f0 = vec3f(0.0); var f1 = vec3f(0.0); var f2 = vec3f(0.0); var f3 = vec3f(0.0);
+    if (l2 > 0.0 && a0 > 0.0 && a1 > 0.0) {
+      let l = sqrt(l2);
+      let y = dot(cross(n1, n0), e) / l; let c0 = dot(n0, n1);
+      let sc = max(abs(c0), abs(y));
+      let theta = k.y * atan2(y / sc, c0 / sc);
+      let c = k.x * (theta - k.z) * k.y;
+      let g2 = n0 * (l / a0); let g3 = n1 * (l / a1);
+      let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
+      f0 = c * (-(1.0 - t0) * g2 - (1.0 - t1) * g3);
+      f1 = c * (-t0 * g2 - t1 * g3);
+      f2 = c * g2; f3 = c * g3;
+    }
+    hingeForce[4u * h] = vec4f(f0, 0.0);
+    hingeForce[4u * h + 1u] = vec4f(f1, 0.0);
+    hingeForce[4u * h + 2u] = vec4f(f2, 0.0);
+    hingeForce[4u * h + 3u] = vec4f(f3, 0.0);
+    return;
+  }
+  // Σ_i k_i x_i with Σ_i k_i = 0, from differences (exact in f32 for nearby vertices), as the membrane does
+  let x0 = x[v.x].xyz;
+  let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
   let c = hingeW[h] * s;
   hingeForce[4u * h] = vec4f(k.x * c, 0.0);
   hingeForce[4u * h + 1u] = vec4f(k.y * c, 0.0);
@@ -148,6 +268,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let m = 0.5 * (xi + x[other].xyz);
     let d = dot(nrm, m - c0e.xyz);
     if (d < r) { g -= 0.5 * k * (r - d) * nrm; }
+  }
+  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, r and k in P.c.yz
+  if ((C.flags & 4u) != 0u) {
+    let q = 3u * (C.n + C.E) + 2u * i;
+    let s0 = contact[q];
+    if (s0.w != 0.0) {
+      let sn = contact[q + 1u].xyz;
+      let d = dot(sn, xi - s0.xyz);
+      if (d < P.c.y) { g -= P.c.z * (P.c.y - d) * sn; }
+    }
   }
   grad[i] = vec4f(g, 0.0);
 }`;
@@ -307,7 +437,7 @@ export class ClothSim {
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
    * @param {{dt?:number, iterations?:number, gravity?:number[], contact?:{radius:number, stiffness:number,
    *          friction:number, eps?:number}, nedo:{W:number, D:number, params:Float32Array, eps?:number,
-   *          initialScale?:number}}} o
+   *          initialScale?:number}, selfContact?:object|null}} o  selfContact: cloth-cloth contact (self-gpu.mjs options)
    */
   constructor(device, model, o) {
     this.device = device;
@@ -331,12 +461,15 @@ export class ClothSim {
     // edges for edge-midpoint contact (cloth-gpu VERTEX, body-gpu CONTACT)
     this.edges = uniqueEdges(model.tris);
     this.E = this.edges.length / 2;
+    // cloth-cloth penalty ½·k·max(0, r − d)² (upstream NeDO's k and r); its planes come from self-gpu.mjs
+    this.selfPenalty = { radius: o.selfContact?.penaltyRadius ?? 2e-3, stiffness: o.selfContact?.penaltyStiffness ?? 1000 };
     this.writePhys(o.gravity ?? [0, 0, -9.81]);
     device.queue.writeBuffer(this.coll, 0, new Float32Array(36));
 
     this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
     this.grad = buf(n * 16);
-    this.contactBuf = buf((n + this.E) * 48);  // vertex planes, then edge-midpoint planes
+    // vertex planes, then edge-midpoint planes, then (cloth-cloth contact) a penalty plane per vertex
+    this.contactBuf = buf((n + this.E) * 48 + (o.selfContact ? n * 32 : 0));
     this.triForce = buf(3 * T * 16);
     this.hingeForce = buf(Math.max(1, 4 * H) * 16);
     this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);
@@ -350,7 +483,13 @@ export class ClothSim {
     incData.set(this.edges, incVertex.length + incEdge.length);
     this.edgeBase = incVertex.length;
     this.edgeListBase = incVertex.length + incEdge.length;
-    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, 0]));
+    // the production models of this garment (live_export header compression_model / bending_model)
+    this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
+      | (o.selfContact ? 4 : 0);
+    if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
+      throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
+    }
+    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags]));
     this.inc = buf(incData.byteLength);
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
@@ -358,7 +497,11 @@ export class ClothSim {
     this.upload(model);
 
     const graph = buildGraph(n, meshEdges(model.tris));
-    this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", buffers: { grad: this.grad, x: this.x } });
+    // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application
+    this.trunc = buf(n * 4);
+    device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
+    this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
+      buffers: { grad: this.grad, x: this.x, trunc: this.trunc } });
 
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
@@ -384,7 +527,8 @@ export class ClothSim {
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
     /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
-    this.ready = Promise.all([this.net.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
+    this.self = o.selfContact ? new SelfContact(device, this, o.selfContact) : null;
+    this.ready = Promise.all([this.net.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
   }
 
   writePhys(gravity) {
@@ -392,7 +536,7 @@ export class ClothSim {
     this.device.queue.writeBuffer(this.phys, 0, new Float32Array([
       1 / (this.dt * this.dt), this.dt, c.radius, c.stiffness,
       gravity[0], gravity[1], gravity[2], c.friction,
-      c.eps, 0, 0, 0]));
+      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, 0]));
   }
 
   upload(model) {
@@ -424,9 +568,17 @@ export class ClothSim {
     device.queue.writeBuffer(this.mats, 0, mats);
     if (H > 0) {
       device.queue.writeBuffer(this.hinge, 0, model.hinges);
-      device.queue.writeBuffer(this.hingeK, 0, model.hingeK);
+      const rigidity = h => (model.hingeBending ? model.hingeBending[h] : model.bending);
+      if (this.flags & 2) {
+        // Discrete Shells: per hinge (B·w_d, orient, θ₀, -) in place of the quadratic stencil
+        const k = new Float32Array(4 * H);
+        for (let h = 0; h < H; h++) k.set([rigidity(h) * model.hingeDihedralWeight[h], model.hingeOrient[h], model.hingeRest[h], 0], 4 * h);
+        device.queue.writeBuffer(this.hingeK, 0, k);
+      } else {
+        device.queue.writeBuffer(this.hingeK, 0, model.hingeK);
+      }
       const w = new Float32Array(H);
-      for (let h = 0; h < H; h++) w[h] = (model.hingeBending ? model.hingeBending[h] : model.bending) * model.hingeWeight[h];
+      for (let h = 0; h < H; h++) w[h] = rigidity(h) * model.hingeWeight[h];
       device.queue.writeBuffer(this.hingeW, 0, w);
     }
   }
@@ -451,9 +603,11 @@ export class ClothSim {
   encodeSubstep(pass, s = 0) {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
+    this.self?.encodeSubstepStart(pass);
     for (let k = 0; k < this.iterations; k++) {
       this.encodePasses(pass, this.passes.gradient);
       this.net.encodeInto(pass);
+      if (this.self) { this.self.encodeTruncation(pass); this.net.encodeApply(pass); }
     }
     this.encodePasses(pass, this.passes.end);
     this.time += this.dt;

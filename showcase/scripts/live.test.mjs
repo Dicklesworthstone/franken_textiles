@@ -1,6 +1,6 @@
 // End to end: /live/ and the home page's live figure, on a built site, in headless Chromium.
 //  - with WebGPU (SwiftShader): the figure goes live, a mouse drag on the left wrist moves the arm's joints, "Check this
-//    pose" returns the production solver's verdict, and the dolman opens from ?garment=dolman;
+//    pose" returns the production solver's verdict, and the dolman and the sundress open from ?garment=;
 //  - without WebGPU: /live/ says so and points to the posing room; the home page keeps its two stills.
 // Every step is logged with its time. SwiftShader is slow: this checks behaviour, never speed.
 //   LIVE_SITE=http://localhost:PORT node --test scripts/live.test.mjs      (a server over showcase/out or a release)
@@ -69,6 +69,18 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
   log("dolman:", readout);
   assert.match(readout, /2,284/);
   assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /dolman/);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("/live/?garment=sundress puts the sundress on the woman's form", { skip, timeout: 900_000 }, async () => {
+  const { page, errors } = await open(gpu, "/live/?garment=sundress");
+  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
+  const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
+  log("sundress:", readout);
+  assert.match(readout, /3,306/);
+  assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /sundress/i);
+  assert.equal(await page.locator(".live-panel [aria-label=Cloth] button").count(), 3);
   assert.deepEqual(errors, []);
   await page.close();
 });
