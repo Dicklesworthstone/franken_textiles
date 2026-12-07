@@ -148,12 +148,29 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     };
     home();
     const look = fullControls(orbit, canvas, { home, turnKeys: true });
+    // The garment's box (three.js frame) once dressed: the home view fits it across and down the canvas.
+    let fitBox: THREE.Box3 | null = null;
+    let viewMoved = false;
+    orbit.addEventListener("start", () => { viewMoved = true; });
+    const fitHome = () => {
+      if (!fitBox) return;
+      const size = fitBox.getSize(new THREE.Vector3());
+      const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
+      const tall = Math.max(size.y * 1.9, 0.55) / 2 / tanV, wide = (size.x * 1.25) / 2 / tanH;
+      homeOffset.set(0.55, 0.1, 1.75).normalize().multiplyScalar(Math.max(tall, wide));
+      homeTarget.copy(fitBox.getCenter(new THREE.Vector3()));
+      homeTarget.y -= size.y * 0.15;
+      look.retarget(homeTarget);
+      if (!viewMoved) home();
+      look.setHome();
+    };
     const resize = () => {
       const w = surface.clientWidth, h = surface.clientHeight;
       if (!w || !h) return;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      fitHome();
     };
     // Nothing is solved or drawn while the figure is off screen or the tab is hidden (a page can hold it below the fold).
     let onScreen = true;
@@ -376,16 +393,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       garment.update(toThree(meshXyz));
       // Frame the garment, with room for raised arms: the bolero on the child form keeps the posing room's view, a
       // jacket on an adult form is seen from further back.
-      const gbox = new THREE.Box3().setFromArray(toThree(meshXyz));
-      const gsize = gbox.getSize(new THREE.Vector3());
-      const span = Math.max(gsize.y * 1.9, gsize.x * 1.25, 0.55);
-      const distance = (span / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      homeOffset.set(0.55, 0.1, 1.75).normalize().multiplyScalar(distance);
-      homeTarget.copy(gbox.getCenter(new THREE.Vector3()));
-      homeTarget.y -= gsize.y * 0.15;
-      look.retarget(homeTarget);
-      home();
-      look.setHome();
+      fitBox = new THREE.Box3().setFromArray(toThree(meshXyz));
+      fitHome();
       scene.add(garment.mesh);
     }
 
