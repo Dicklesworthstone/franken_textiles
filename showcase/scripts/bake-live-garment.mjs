@@ -7,7 +7,9 @@
 // RIGGED_FORM_DIR: posable.json/posable.bin from `bake-posable-body ... rig` of the very body the garment was draped on
 //   (see GARMENTS for each command; where the garment has a published session form, the rigged form's base surfaces
 //   must equal it byte for byte, checked here). form.json is also a complete session form (the rig is extra keys).
-// OUT_DIR (default public/live/<garment>): form.json + form.bin.gz, and per cloth garment[@cloth].json + .bin.
+// OUT_DIR (default public/live/<garment>): form.json + form.bin.gz, and per cloth garment[@cloth].json + .bin, the
+//   session's checkpoint state[@cloth].bin.gz and, when the resumed pattern text is not a published file,
+//   pattern[@cloth].json; the garment header's `source.session` says how to resume the session from them.
 //
 // The bolero is resumed from the posing room's published opening checkpoints (public/exhibits/pose/opening-35-35*),
 // one per measured cloth, so the live garment starts exactly where the posing room's precomputed sew ended. The
@@ -96,7 +98,8 @@ for (const name of ["collision_vertices", "collision_triangles", "display_vertic
 }
 if (!rigHeader.rig) throw new Error("the form directory has no rig (bake it with the trailing `rig` argument)");
 const formGz = gzipSync(rigBin, { level: 9 });
-const outputs = [["form.json", JSON.stringify(rigHeader)], ["form.bin.gz", formGz]];
+const formJsonText = JSON.stringify(rigHeader);
+const outputs = [["form.json", formJsonText], ["form.bin.gz", formGz]];
 console.log(`form: ${rigHeader.rig.bones.length} bones, k=${rigHeader.rig.k}, ${(formGz.length / 1e6).toFixed(2)} MB gzipped`);
 
 // One resumed session's export, with the display arrays (mesh positions, mesh triangles, flat pattern in mm) appended.
@@ -121,6 +124,33 @@ const exportOf = session => {
   const summary = JSON.parse(session.summary());
   header.display = { pieces: summary.pieces, seams: summary.seams ?? [], mesh_vertices: cloth.length / 3 };
   return { header, blob, meshVertices: cloth.length / 3 };
+};
+
+// Everything a worker needs to resume this very session (`source.session` in the garment header): form.json and
+// form.bin.gz are a complete session form (the rig is extra keys, its base arrays the session form's), the pattern
+// text as resumed (a published URL when it is a published file, else written beside the garment), the settings, the
+// arms, the channels at their bases, and the session's own checkpoint right after the resume (gzipped f64,
+// state_to_flat). Checked here: WebDrapeSession.resume from exactly these gives back the same cloth and checkpoint.
+const files = [];
+const sessionSource = (session, stem, { patternText, patternUrl, settingsJson, left, right }) => {
+  const state = Float64Array.from(session.checkpoint());
+  const stateBytes = Buffer.from(state.buffer, state.byteOffset, state.byteLength);
+  const again = wasm.WebDrapeSession.resume(formJsonText, rigBin, patternText, settingsJson, left, right, state);
+  const [a, b] = [session.cloth(), again.cloth()];
+  const back = Float64Array.from(again.checkpoint());
+  again.free();
+  if (a.length !== b.length || a.some((v, i) => v !== b[i]) || back.length !== state.length || back.some((v, i) => !Object.is(v, state[i]))) {
+    throw new Error(`${stem}: resuming from its own session source does not give back the same cloth and state`);
+  }
+  const suffix = stem.slice("garment".length);
+  const pattern = patternUrl ?? `pattern${suffix}.json`;
+  if (!patternUrl) files.push([pattern, patternText]);
+  const stateName = `state${suffix}.bin.gz`;
+  files.push([stateName, gzipSync(stateBytes, { level: 9 })]);
+  const extra = (JSON.parse(session.summary()).channels ?? []).map(c => c.base);
+  return { resume: "WebDrapeSession.resume", form_header: "form.json", form_data: "form.bin.gz", pattern,
+    settings: JSON.parse(settingsJson), left, right, ...(extra.length ? { extra } : {}), state: stateName,
+    state_count: state.length, state_sha256: sha(stateBytes) };
 };
 
 // The last frame of a published native drape: STEM.json lists the kept source frames, which end with the last one.
@@ -164,7 +194,6 @@ const weldedState = (last, n) => {
   return { state, welded: next, groups: groups.length };
 };
 
-const files = [];
 const manifest = garment.openings
   ? { schema: "ftx-live-garment-set/1", garment: garmentId, form: { header: "form.json", data: "form.bin.gz", sha256: sha(rigBin) },
     pattern: `/${garment.pattern}`, cloths: [] }
@@ -189,9 +218,11 @@ if (garment.openings) {
       record.left, record.right, state);
     const { header, blob, meshVertices } = exportOf(session);
     const id = record.fabric?.name ? file.replace(/^opening-35-35@?|\.json$/g, "") || "default" : "default";
-    header.source = { record: `/exhibits/pose/${file}`, cloth_sha256: record.cloth_sha256, fabric: record.fabric ?? basePattern.fabric,
-      checkpoint_sha256: record.checkpoint?.sha256, left: record.left, right: record.right };
     const stem = id === "default" ? "garment" : `garment@${id}`;
+    header.source = { record: `/exhibits/pose/${file}`, cloth_sha256: record.cloth_sha256, fabric: record.fabric ?? basePattern.fabric,
+      checkpoint_sha256: record.checkpoint?.sha256, left: record.left, right: record.right,
+      session: sessionSource(session, stem, { patternText, patternUrl: record.fabric ? null : `/${garment.pattern}`,
+        settingsJson: JSON.stringify(record.settings), left: record.left, right: record.right }) };
     files.push([`${stem}.json`, JSON.stringify(header)], [`${stem}.bin`, blob]);
     manifest.cloths.push({ id, name: record.fabric?.name ?? basePattern.fabric?.name ?? "default cloth", header: `${stem}.json`, data: `${stem}.bin`,
       sha256: sha(blob), vertices: header.counts?.vertices, unsupported: header.unsupported });
@@ -228,6 +259,8 @@ if (garment.openings) {
       solver_arguments: meta.summary?.solverArguments ?? cloth.solverArguments, solver_revision: meta.summary?.solverRevision ?? null,
       settings: cloth.settings, left: cloth.armDeg, right: cloth.armDeg };
     const stem = cloth.id === "default" ? "garment" : `garment@${cloth.id}`;
+    header.source.session = sessionSource(session, stem, { patternText, patternUrl: `/${cloth.pattern}`,
+      settingsJson: JSON.stringify(cloth.settings), left: cloth.armDeg, right: cloth.armDeg });
     files.push([`${stem}.json`, JSON.stringify(header)], [`${stem}.bin`, blob]);
     manifest.pattern ??= `/${cloth.pattern}`;
     manifest.cloths.push({ id: cloth.id, name: pattern.fabric?.name ?? "default cloth", header: `${stem}.json`, data: `${stem}.bin`,
