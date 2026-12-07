@@ -390,10 +390,10 @@ export class ClothSim {
     for (const { p, g, n } of list) { pass.setPipeline(p); pass.setBindGroup(0, g); pass.dispatchWorkgroups(n); }
   }
 
-  /** One substep into an open compute pass. */
-  encodeSubstep(pass) {
+  /** One substep into an open compute pass; `s` is its index within the frame (a body collider uses it). */
+  encodeSubstep(pass, s = 0) {
     this.encodePasses(pass, this.passes.begin);
-    this.encodePasses(pass, this.colliderPass);
+    this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
     for (let k = 0; k < this.iterations; k++) {
       this.encodePasses(pass, this.passes.gradient);
       this.net.encodeInto(pass);
