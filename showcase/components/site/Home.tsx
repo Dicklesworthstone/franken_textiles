@@ -1,9 +1,10 @@
 import LiveDraft from "../home/LiveDraft";
+import LivePose from "../home/LivePose";
 import { repo, workbench } from "./links";
 import "./home.css";
 
-// The home page below its opening (components/home/Hero.tsx, via ExhibitionCover): the live engine first, then
-// the pipeline, the garments, posing, everything else it does, why it is different, the files it writes and
+// The home page below its opening (components/home/Hero.tsx, via ExhibitionCover): the live engine first, the live
+// figure (cloth solved on the visitor's GPU) second, then the pipeline, the garments, everything else it does, why it is different, the files it writes and
 // how to start. Paper and ink like the rest of the site, with one dark band for the assistant loop; every number
 // and command on it is real.
 
@@ -130,7 +131,23 @@ export default function Home() {
       <LiveDraft/>
     </div></section>
 
-    <section className="lb-sec lb-alt" id="pipeline" aria-labelledby="pipeline-title"><div className="wrap">
+    <section className="lb-sec lb-alt lb-pose" id="pose" aria-labelledby="pose-title"><div className="wrap lb-split">
+      <div data-reveal>
+        <p className="lb-tag micro">Live on your graphics card</p>
+        <h2 id="pose-title">Pose it. The cloth <em>follows</em>.</h2>
+        <p className="lb-intro">Grab a hand, the head or the chest and move it. A neural optimizer running on your own GPU solves
+          the bolero again every frame, on the production solver&rsquo;s cloth model. Stop on any pose and the production
+          solver checks it, right in your browser.</p>
+        <ul className="lb-specs">
+          <li><b>1,066</b><span>cloth vertices, every frame</span></li><li><b>NeDO</b><span>neural optimizer</span></li><li><b>WebGPU</b><span>on your graphics card</span></li>
+        </ul>
+        <a className="lb-btn" href="/live/">Open the live figure <span aria-hidden="true" className="arrow"/></a>
+        <p className="lb-after"><a className="lb-link" href="/studies/pose/">Or sew it on in any pose with the WebAssembly solver &rarr;</a></p>
+      </div>
+      <LivePose/>
+    </div></section>
+
+    <section className="lb-sec" id="pipeline" aria-labelledby="pipeline-title"><div className="wrap">
       <Head id="pipeline-title" tag="The pipeline" title="Tape measure to" accent="cut cloth" text="Six steps, one engine, all on your own computer."/>
       <ol className="lb-pipe">{pipeline.map(s => <li key={s.n} data-reveal>
         <a href={s.href}>
@@ -142,7 +159,7 @@ export default function Home() {
       </li>)}</ol>
     </div></section>
 
-    <section className="lb-sec lb-garments" id="garments" aria-labelledby="garments-title"><div className="wrap">
+    <section className="lb-sec lb-alt lb-garments" id="garments" aria-labelledby="garments-title"><div className="wrap">
       <Head id="garments-title" tag="The wardrobe" title="Sewn in" accent="simulation"
         text="Every garment here began as a flat pattern and was sewn onto a body by the solver. Open one to turn it around, or print its pattern."/>
       <ul className="lb-garment-list">{garments.map(g => <li key={g.name} data-reveal>
@@ -155,27 +172,6 @@ export default function Home() {
         <a className="lb-pdf" href={g.pdf} download>Pattern PDF ↓</a>
       </li>)}</ul>
       <p className="lb-after"><a className="lb-link" href="/sections/wardrobe/">The whole wardrobe →</a></p>
-    </div></section>
-
-    <section className="lb-sec lb-alt lb-pose" id="pose" aria-labelledby="pose-title"><div className="wrap lb-split">
-      <div data-reveal>
-        <p className="lb-tag micro">Live in your browser</p>
-        <h2 id="pose-title">Move an arm. The jacket <em>follows</em>.</h2>
-        <p className="lb-intro">Drag the form&rsquo;s arm like a doll&rsquo;s and let go. The cloth solver, compiled to WebAssembly and running
-          in your tab, lays the five flat pieces round the new pose, sews the seams and lets the jacket hang.</p>
-        <ul className="lb-specs">
-          <li><b>81</b><span>poses ready to try</span></li><li><b>5</b><span>flat pieces</span></li><li><b>WASM</b><span>solver in your tab</span></li>
-        </ul>
-        <a className="lb-btn" href="/studies/pose/">Open the posing room <span aria-hidden="true" className="arrow"/></a>
-      </div>
-      <div className="lb-pose-figure" role="group" aria-label="The same jacket sewn in two poses" data-reveal>
-        <figure><img src="/media/home/pose-arms-down.webp" width={816} height={768} loading="lazy" decoding="async"
-          alt="A green bolero with cream edging on a tailor's form, both arms hanging at 35 degrees."/>
-          <figcaption><span className="micro">Pose A</span>Arms at 35&deg;</figcaption></figure>
-        <figure><img src="/media/home/pose-one-arm-up.webp" width={816} height={768} loading="lazy" decoding="async"
-          alt="The same bolero sewn again with the form's left arm raised high. The sleeve follows the arm and that side of the jacket lifts."/>
-          <figcaption><span className="micro">Pose B</span>Left arm at 135&deg;: the sleeve and side lift with it</figcaption></figure>
-      </div>
     </div></section>
 
     <section className="lb-sec" id="capabilities" aria-labelledby="cap-title"><div className="wrap">

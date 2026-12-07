@@ -79,6 +79,8 @@ node_modules/
 /showcase/.dev.vars
 /showcase/out/
 /showcase/public/workbench/
+# The live figure's production engine for "Check this pose", staged by showcase/scripts/stage-live-engine.sh
+/showcase/public/live/engine/wasm/
 /showcase/next-env.d.ts
 /showcase/AGENTS.md
 /showcase/*.tsbuildinfo

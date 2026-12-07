@@ -303,3 +303,17 @@
   .lb-btn,.lb-btn .arrow,.lb-pipe-img img,.lb-garment-img,.lb-caps a,.lb-tools a,.lb-cap-go{transition:none}
   .lb-pipe a:hover .lb-pipe-img img,.lb-garment:hover .lb-garment-img,.lb-caps a:hover,.lb-tools a:hover{transform:none}
 }
+
+/* The live figure (components/home/LivePose.tsx): the posing studio's backdrop; two stills until the GPU figure is live. */
+.lb-live-figure{display:grid;gap:12px;min-width:0}
+.lb-live-stage{position:relative;border-radius:8px;overflow:hidden;border:1px solid #d9d2c4;
+  background:radial-gradient(ellipse at 50% 30%,#f6f2ea 0%,#ece7df 58%,#ddd6c9 100%)}
+.lb-live-stage .live-stage{position:absolute;inset:0}
+.lb-live-stage .lb-pose-figure{position:relative;padding:clamp(12px,2vw,22px)}
+.lb-live-stage.is-live{min-height:clamp(380px,42vw,600px)}
+.lb-live-stage.is-live .lb-pose-figure{display:none}
+.lb-live-state{position:absolute;left:12px;top:12px;margin:0;padding:6px 10px;border-radius:16px;background:#fffdf8e8;border:1px solid #ddd6c8;color:var(--ink);pointer-events:none}
+.lb-live-poses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.lb-live-poses button{min-height:38px;border:1px solid #cfc8b8;border-radius:6px;background:#fffdf8;color:var(--ink);font:600 13px var(--sans);cursor:pointer}
+.lb-live-poses button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:#f3efe3}
+@media(max-width:600px){.lb-live-poses{grid-template-columns:repeat(2,minmax(0,1fr))}}

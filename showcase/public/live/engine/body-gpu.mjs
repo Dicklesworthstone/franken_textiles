@@ -145,7 +145,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // body) when its cell has no candidate, so a vertex that ends up deep inside is still pushed out.
 const CONTACT = GRID_COMMON + /* wgsl */ `
 struct Phys { a: vec4f, b: vec4f, c: vec4f };
-struct Sub { alpha0: f32, alpha1: f32, nCloth: u32, pad: u32 };
+struct Sub { alpha0: f32, alpha1: f32, nCloth: u32, nEdges: u32, edgeList: u32, pad0: u32, pad1: u32, pad2: u32 };
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<uniform> P: Phys;
 @group(0) @binding(2) var<uniform> S: Sub;
@@ -155,6 +155,7 @@ struct Sub { alpha0: f32, alpha1: f32, nCloth: u32, pad: u32 };
 @group(0) @binding(6) var<storage, read> xPrev: array<vec4f>;
 @group(0) @binding(7) var<storage, read_write> contact: array<vec4f>;
 @group(0) @binding(8) var<uniform> BC: BodyCounts;
+@group(0) @binding(9) var<storage, read> clothInc: array<u32>;    // the cloth's inc buffer: edge endpoints at S.edgeList
 fn bodyAt(v: u32, a: f32) -> vec3f { return mix(body[v].xyz, body[BC.nv + v].xyz, a); }
 fn nrmAt(v: u32, a: f32) -> vec3f { return mix(body[2u * BC.nv + v].xyz, body[3u * BC.nv + v].xyz, a); }
 // Closest point on triangle (a, b, c) to p: barycentric weights (Ericson, Real-Time Collision Detection 5.1.5).
@@ -179,8 +180,14 @@ fn closestBary(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> vec3f {
 @compute @workgroup_size(128)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
-  if (i >= S.nCloth) { return; }
-  let p = xPrev[i].xyz;
+  if (i >= S.nCloth + S.nEdges) { return; }
+  // points 0..nCloth are cloth vertices; then each cloth edge's midpoint
+  var p: vec3f;
+  if (i < S.nCloth) { p = xPrev[i].xyz; }
+  else {
+    let e = i - S.nCloth;
+    p = 0.5 * (xPrev[clothInc[S.edgeList + 2u * e]].xyz + xPrev[clothInc[S.edgeList + 2u * e + 1u]].xyz);
+  }
   let cell = cellOf(p, G);
   var best = 1e30;
   var bestBary = vec3f(0.0);
@@ -325,21 +332,19 @@ export class BodyCollider {
   attach(sim) {
     const device = this.device;
     this.sim = sim;
-    this.subU = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.owned.push(this.subU);
     this.contactPipe = this.p.contact;
     // one uniform per substep index (alpha differs): small ring of uniform buffers
     this.subRing = [];
     this.contactGroups = [];
     for (let s = 0; s < 16; s++) {
-      const u = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const u = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       this.owned.push(u);
       this.subRing.push(u);
       this.contactGroups.push(device.createBindGroup({ layout: this.p.contact.getBindGroupLayout(0), entries: [
-        [0, this.gridU], [1, sim.phys], [2, u], [3, this.tris], [4, this.body], [5, this.grid], [6, sim.xPrev], [7, sim.contactBuf], [8, this.countsU],
+        [0, this.gridU], [1, sim.phys], [2, u], [3, this.tris], [4, this.body], [5, this.grid], [6, sim.xPrev], [7, sim.contactBuf], [8, this.countsU], [9, sim.inc],
       ].map(([binding, buffer]) => ({ binding, resource: { buffer } })) }));
     }
-    sim.colliderPassFor = (s) => [{ p: this.p.contact, g: this.contactGroups[s], n: Math.ceil(sim.n / 128) }];
+    sim.colliderPassFor = (s) => [{ p: this.p.contact, g: this.contactGroups[s], n: Math.ceil((sim.n + sim.E) / 128) }];
   }
 
   /** Set the frame's end pose (bone matrices, 3x4 row-major per bone) and the substep count of this frame. */
@@ -347,9 +352,9 @@ export class BodyCollider {
     const device = this.device;
     device.queue.writeBuffer(this.mats, 0, matrices);
     for (let s = 0; s < substeps; s++) {
-      const u = new ArrayBuffer(16);
+      const u = new ArrayBuffer(32);
       new Float32Array(u, 0, 2).set([s / substeps, (s + 1) / substeps]);
-      new Uint32Array(u, 8, 2).set([this.sim ? this.sim.n : 0, 0]);
+      new Uint32Array(u, 8, 3).set([this.sim ? this.sim.n : 0, this.sim ? this.sim.E : 0, this.sim ? this.sim.edgeListBase : 0]);
       device.queue.writeBuffer(this.subRing[s], 0, u);
     }
   }

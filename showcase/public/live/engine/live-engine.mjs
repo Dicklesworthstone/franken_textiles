@@ -100,18 +100,23 @@ export class LiveEngine {
     this.latest = { positions: Float32Array.from(this.model.x), frame: -1, time: 0 };
     this.frame = 0;
     this.clothTime = 0;
+    this.inFlight = 0;  // frames submitted and not yet finished on the GPU
     this.ready = Promise.all([this.sim.ready, this.collider.ready]);
   }
 
   /** Bone transforms of the current pose (for drawing the form with the same skin). */
   transforms() { return forwardKinematics(this.rig, this.poser.deltas()).transforms; }
 
+  /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
+  canStep() { return !this.lost && this.inFlight < 2; }
+
   /**
    * Advance one display frame: the form moves from its last pose to the poser's current one over `substeps`
-   * substeps of `dt`. Returns immediately; positions arrive in `latest` when the GPU is done.
+   * substeps of `dt`. Returns false (and does nothing) while two frames are still running; otherwise submits and
+   * returns true at once. Positions arrive in `latest` when the GPU is done.
    */
   step() {
-    if (this.lost) return;
+    if (!this.canStep()) return false;
     const { device } = this;
     const S = this.substeps;
     this.collider.setPose(packTransforms(this.transforms()), S);
@@ -126,7 +131,9 @@ export class LiveEngine {
     this.clothTime += S * this.dt;
     if (slot) enc.copyBufferToBuffer(this.sim.x, 0, slot.buffer, 0, this.model.n * 16);
     device.queue.submit([enc.finish()]);
-    if (!slot) return; // every staging buffer is still in flight: skip this frame's readback
+    this.inFlight++;
+    device.queue.onSubmittedWorkDone().then(() => { this.inFlight--; }, () => { this.inFlight--; });
+    if (!slot) return true; // every staging buffer is still in flight: skip this frame's readback
     slot.busy = true;
     const time = this.clothTime;
     slot.buffer.mapAsync(GPUMapMode.READ).then(() => {
@@ -139,6 +146,7 @@ export class LiveEngine {
       slot.buffer.unmap();
       slot.busy = false;
     }, () => { slot.busy = false; });
+    return true;
   }
 
   /** Telemetry: contact clearance, speed, NeDO state (reads back; call a few times a second at most). */

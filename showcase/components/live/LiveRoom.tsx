@@ -6,6 +6,7 @@ import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
 import type { LiveCloth, LiveCommand, LiveStatus } from "./LiveFigure";
+import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
 import "./live.css";
 
 const LiveFigure = dynamic(() => import("./LiveFigure"), { ssr: false, loading: () => <div className="live-stage" /> });
@@ -13,6 +14,8 @@ const LiveFigure = dynamic(() => import("./LiveFigure"), { ssr: false, loading: 
 const POSES = ["rest", "arms up", "reach forward", "wave", "hands on hips", "bend and turn"];
 const POSE_LABEL: Record<string, string> = { rest: "Stand", "arms up": "Arms up", "reach forward": "Reach forward", wave: "Wave",
   "hands on hips": "Hands on hips", "bend and turn": "Bend and turn" };
+
+const clothName = (id: string) => (id === "default" ? DEFAULT_MATERIAL : MATERIALS.find(m => m.id === id))?.name ?? id;
 
 function stateLine(s: LiveStatus) {
   switch (s.phase) {
@@ -81,10 +84,32 @@ export default function LiveRoom() {
               <h2 className="live-h2">Cloth</h2>
               <div className="live-chips" role="group" aria-label="Cloth">
                 {cloths.map(c => <button key={c.id} type="button" aria-pressed={cloth === c.id}
-                  onClick={() => { setCloth(c.id); setPose("rest"); }}>{c.name.split(/[,(]/)[0]}</button>)}
+                  onClick={() => { setCloth(c.id); setPose("rest"); }}>{clothName(c.id)}</button>)}
               </div>
               <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver in the posing room.</p>
             </>}
+
+            <h2 className="live-h2">Check</h2>
+            <p className="live-note">Freeze the pose and let the production solver, the one that drafts and drapes every
+              garment on this site, settle it to its own tolerance in your browser.</p>
+            {!status.check && <button type="button" className="live-check" disabled={!live}
+              onClick={() => command.current?.({ kind: "check" })}>Check this pose</button>}
+            {status.check?.phase === "running" && <p className="live-checking" role="status">{status.check.line ?? "Checking"}&hellip;</p>}
+            {status.check?.phase === "done" && <div className="live-verdict">
+              <p><b>{status.check.settled ? "Settled." : "Not yet settled."}</b> The production solver took {status.check.steps} steps
+                and {status.check.newton} Newton iterations ({status.check.seconds?.toFixed(1)} s). Its drape is within{" "}
+                {status.check.differenceMm?.toFixed(1)} mm of the live one; residual force {status.check.residualN?.toExponential(1)} N.</p>
+              <div className="live-chips" role="group" aria-label="Cloth on show">
+                <button type="button" aria-pressed={status.showing !== "checked"} onClick={() => command.current?.({ kind: "show", which: "live" })}>Live</button>
+                <button type="button" aria-pressed={status.showing === "checked"} onClick={() => command.current?.({ kind: "show", which: "checked" })}>Checked</button>
+              </div>
+            </div>}
+            {(status.check?.phase === "refused" || status.check?.phase === "error") && <div className="live-verdict">
+              <p><b>{status.check.phase === "refused" ? "Refused." : "Could not check."}</b> {status.check.message}
+                {status.check.offending ? ` (${status.check.offending} cloth vertices)` : ""}</p>
+            </div>}
+            {status.check && status.check.phase !== "running" && <button type="button" className="live-check live-check-back"
+              onClick={() => command.current?.({ kind: "resume" })}>Back to posing</button>}
 
             <dl className="live-readout">
               <div><dt>Solver</dt><dd>NeDO on WebGPU</dd></div>

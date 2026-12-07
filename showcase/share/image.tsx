@@ -75,6 +75,9 @@ const art: Record<string, Artwork> = {
   "portrait-ensemble": {file:"public/media/home/ensemble.webp"},
   "portrait-trousers": {file:"public/media/home/trousers.webp"},
   "portrait-bolero": {file:"public/media/home/bolero.webp"},
+  // real frames of the live figure (WebGPU cloth), captured from /live/ in headless Chromium
+  "live-stand": {file:"public/media/live/live-stand.webp",crop:[0,0,960,801]},
+  "live-raise": {file:"public/media/live/live-raise.webp",crop:[0,0,960,801]},
   "pose-down": {file:"public/media/home/pose-arms-down.webp",crop:[0,0,816,768]},
   "pose-up": {file:"public/media/home/pose-one-arm-up.webp",crop:[0,0,816,768]},
   "flat-check-failing": {file:"public/fittings/flat-check-labels.png",crop:[0,52,1894,612],contain:"#ffffff",preserveOutline:true},

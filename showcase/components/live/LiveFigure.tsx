@@ -18,7 +18,7 @@ import { toThree } from "../doll/form";
 type Vec = [number, number, number];
 interface Affine { m: Float64Array; t: Vec }
 interface RigSurface { vertices: number; rows: number; k: number; base: Float32Array; tris: Uint32Array; bones: Uint32Array; weights: Float32Array }
-interface Rig { bones: { name: string; parent: number }[]; surfaces: { collision: RigSurface; display: RigSurface } }
+interface Rig { bones: { name: string; parent: number; rest: { t: Vec } }[]; surfaces: { collision: RigSurface; display: RigSurface } }
 interface Dof { group: string; kind: string; value: number; lo: number; hi: number; index: number }
 interface Poser {
   dofs: Dof[];
@@ -34,15 +34,18 @@ interface Engine {
   rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;
   model: { n: number; weld: Uint32Array | null };
   latest: { positions: Float32Array; frame: number; time: number };
-  lost: false | GPUDeviceLostInfo;
+  lost: false | { message: string };
   transforms(): Affine[];
-  step(): void;
+  canStep(): boolean;
+  step(): boolean;
   diagnostics(): Promise<Diagnostics>;
   destroy(): void;
 }
+// WebGPU objects pass through untouched (the site has no @webgpu/types).
+type Adapter = { info?: { vendor?: string; architecture?: string } };
 interface EngineModule {
-  webGpuAdapter(): Promise<GPUAdapter | null>;
-  LiveEngine: { create(adapter: GPUAdapter, o: object): Promise<Engine> };
+  webGpuAdapter(): Promise<Adapter | null>;
+  LiveEngine: { create(adapter: Adapter, o: object): Promise<Engine> };
 }
 interface RigModule { skin(surface: RigSurface, transforms: Affine[]): Float32Array }
 
@@ -58,8 +61,14 @@ export type LiveStatus = {
   clearanceMm?: number;
   adapter?: string;
   grabbing?: string;
+  /** The production solver's check of a frozen live pose. */
+  check?: { phase: "running" | "done" | "refused" | "error"; line?: string; settled?: boolean; residualN?: number;
+    steps?: number; newton?: number; seconds?: number; differenceMm?: number; offending?: number; message?: string };
+  /** Which cloth is on show: the live one, or the production solver's checked state of the frozen pose. */
+  showing?: "live" | "checked";
 };
-export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id: string } | { kind: "reset" };
+export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id: string } | { kind: "reset" }
+  | { kind: "check" } | { kind: "resume" } | { kind: "show"; which: "live" | "checked" };
 
 const BASE = "/live/bolero/";
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
@@ -171,6 +180,26 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       build(formHeader, garmentHeader, garmentBin, cloth.id);
       Object.assign(status, { phase: "live", vertices: engine.model.n });
       publish();
+      // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
+      if (new URLSearchParams(location.search).has("debug")) {
+        (window as unknown as { __ftxLive: object }).__ftxLive = {
+          screenOf: (name: string) => {
+            if (!engine || !rigModule) return null;
+            const j = engine.rig.bones.findIndex(b => b.name === name);
+            if (j < 0) return null;
+            const t = engine.transforms()[j];
+            // the bone's head in the posed world: T_j applied to its rest head (rest translation)
+            const rest = engine.rig.bones[j].rest.t;
+            const m = t.m;
+            const w = [m[0] * rest[0] + m[1] * rest[1] + m[2] * rest[2] + t.t[0], m[3] * rest[0] + m[4] * rest[1] + m[5] * rest[2] + t.t[1],
+              m[6] * rest[0] + m[7] * rest[1] + m[8] * rest[2] + t.t[2]];
+            const v = new THREE.Vector3(w[0], w[2], -w[1]).project(camera);
+            const r = canvas.getBoundingClientRect();
+            return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
+          },
+          values: () => engine?.poser.dofs.map(d => [`${d.group}.${d.kind}`, d.value]),
+        };
+      }
       raf = requestAnimationFrame(tick);
     })().catch(error => {
       if (!alive) return;
@@ -180,18 +209,22 @@ export default function LiveFigure({ onStatus, command, clothId }: {
 
     // ---- the form, its cap and stand, and the garment -------------------------------------------------------------
     let bodyGeometry: THREE.BufferGeometry | null = null, bodyMesh: THREE.Mesh | null = null;
-    let displayRows = new Float32Array(0);
+    let displayRows: Float32Array = new Float32Array(0);
     let dominant = new Uint32Array(0);
     let garment: ReturnType<typeof dressCloth> | null = null;
     let meshOf: Uint32Array | null = null;       // display mesh vertex -> solver vertex
     let meshPoints = new Float32Array(0);
     let capRig: { cap: THREE.Mesh; ring: number[]; idx: [number, number, number]; restBasis: THREE.Matrix4; restCentroid: THREE.Vector3; restPosition: THREE.Vector3 } | null = null;
     const history = new Map<number, Affine[]>();  // GPU frame -> bone transforms it was solved with
+    let recordUrl = "";                            // the posing room's opening this garment came from
+    let frozen: { live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
+    let checker: Worker | null = null;
 
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
       garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
       garmentBin: Uint8Array, clothIdNow: string) {
       if (!engine) return;
+      recordUrl = (garmentHeader as unknown as { source?: { record?: string } }).source?.record ?? "";
       const display = engine.rig.surfaces.display;
       // each display vertex's dominant bone: what a pointer on it grabs
       dominant = new Uint32Array(display.vertices);
@@ -264,7 +297,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       // The garment, dressed as in the posing room: the session's mesh, its flat pattern and seams.
       const arr = (name: string, T: Float32ArrayConstructor | Uint32ArrayConstructor) => {
         const a = garmentHeader.arrays[name];
-        return new T(garmentBin.buffer, garmentBin.byteOffset + a.offset, a.count);
+        return new T(garmentBin.buffer as ArrayBuffer, garmentBin.byteOffset + a.offset, a.count);
       };
       const meshXyz = arr("mesh_xyz", Float32Array) as Float32Array;
       const meshTris = arr("mesh_triangles", Uint32Array) as Uint32Array;
@@ -348,32 +381,81 @@ export default function LiveFigure({ onStatus, command, clothId }: {
 
     command.current = (c: LiveCommand) => {
       if (!engine) return;
-      if (c.kind === "preset") goal = engine.poser.preset(c.name);
-      if (c.kind === "reset") goal = engine.poser.preset("rest");
+      if (c.kind === "preset" || c.kind === "reset") { resume(); goal = engine.poser.preset(c.kind === "reset" ? "rest" : c.name); }
+      if (c.kind === "check") check();
+      if (c.kind === "resume") resume();
+      if (c.kind === "show" && frozen) { status.showing = c.which; publish(); }
     };
 
+    // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
+    function check() {
+      if (!engine || !rigModule || !recordUrl || engine.latest.frame < 0) return;
+      const transforms = history.get(engine.latest.frame) ?? engine.transforms();
+      frozen = { live: engine.latest.positions.slice(), transforms, checked: null };
+      const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
+      status.check = { phase: "running", line: "starting the production solver" };
+      status.showing = "live";
+      publish();
+      if (!checker) {
+        checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+        checker.onmessage = ({ data }) => {
+          if (!frozen) return;
+          if (data.type === "progress") status.check = { phase: "running", line: data.line };
+          else if (data.type === "error") status.check = { phase: "error", message: data.message };
+          else if (data.type === "certified") {
+            const r = data.report;
+            if (r.refusal) {
+              status.check = { phase: "refused", message: r.refusal.message, offending: r.offending_vertices?.length ?? 0, seconds: data.seconds };
+            } else {
+              const checked = Float32Array.from(r.cloth);
+              let worst = 0;
+              for (let i = 0; i < checked.length; i += 3) {
+                worst = Math.max(worst, Math.hypot(checked[i] - frozen.live[i], checked[i + 1] - frozen.live[i + 1], checked[i + 2] - frozen.live[i + 2]));
+              }
+              frozen.checked = checked;
+              status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
+                seconds: data.seconds, differenceMm: worst * 1000 };
+              status.showing = "checked";
+            }
+          }
+          publish();
+        };
+      }
+      checker.postMessage({ type: "certify", record: recordUrl, collision, cloth: frozen.live });
+    }
+    function resume() {
+      if (!frozen) return;
+      frozen = null;
+      status.check = undefined;
+      status.showing = undefined;
+      publish();
+    }
+
     // ---- the frame loop -----------------------------------------------------------------------------------------
-    let last = performance.now(), statsFrom = last, framesSince = 0, clothFrom = 0, diagBusy = false;
+    let statsFrom = performance.now(), framesSince = 0, clothFrom = 0, diagBusy = false;
     function tick(now: number) {
       if (!alive || !engine) return;
       raf = requestAnimationFrame(tick);
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
       if (engine.lost) {
         Object.assign(status, { phase: "failed", message: "The graphics card stopped the simulation (device lost). Reload the page to start again." });
         publish();
         cancelAnimationFrame(raf);
         return;
       }
-      if (drag) engine.poser.solve(drag.target, dt);
-      else if (goal && engine.poser.approach(goal, dt)) goal = null;
-      const frame = engine.frame;
-      history.set(frame, engine.transforms());
-      engine.step();
+      // The form moves in cloth time: one submitted frame is `substeps` steps of `dt`, whatever the wall clock does,
+      // so a slow GPU slows the posing down with it instead of letting the form outrun the cloth.
+      if (!frozen && engine.canStep()) {
+        const clothDt = engine.substeps * engine.dt;
+        if (drag) engine.poser.solve(drag.target, clothDt);
+        else if (goal && engine.poser.approach(goal, clothDt)) goal = null;
+        history.set(engine.frame, engine.transforms());
+        engine.step();
+      }
+      const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
       const shown = engine.latest.frame;
-      const transforms = history.get(shown) ?? history.get(frame)!;
-      for (const k of history.keys()) if (k < shown) history.delete(k);
+      const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame)!;
+      if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
       if (bodyGeometry && rigModule) {
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
         const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -390,7 +472,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
         }
       }
       if (garment && shown >= 0) {
-        const x = engine.latest.positions;
+        const x = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live) : engine.latest.positions;
         if (meshOf) {
           for (let i = 0; i < meshOf.length; i++) {
             const s = meshOf[i];
@@ -428,6 +510,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       alive = false;
       cancelAnimationFrame(raf);
       command.current = null;
+      checker?.terminate();
       canvas.removeEventListener("pointerdown", down, { capture: true });
       canvas.removeEventListener("pointermove", move);
       canvas.removeEventListener("pointerup", up);

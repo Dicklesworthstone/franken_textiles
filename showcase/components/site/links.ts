@@ -7,6 +7,7 @@ export const siteOrigin = process.env.FTX_SITE_ORIGIN ?? "https://franken-textil
 export interface SiteLink { href: string; label: string; note: string; thumb?: string }
 
 export const exhibits: SiteLink[] = [
+  { href: "/live/", thumb: "live", label: "Live cloth", note: "Drag any limb and the bolero follows, solved every frame on your graphics card" },
   { href: "/studies/skirt/", thumb: "skirt", label: "Skirt atelier", note: "Compare two hems on fitted adult forms" },
   { href: "/studies/wrap-skirt/", thumb: "wrap-skirt", label: "Wrap skirt overlap", note: "Check front overlap, tie reach, and neutral vs seated Anny slices" },
   { href: "/measuring/", thumb: "measuring", label: "Measuring", note: "See which measurements a garment needs, measure from a photo, and find a point on a child who won't stand still" },

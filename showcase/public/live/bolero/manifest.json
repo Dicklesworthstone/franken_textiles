@@ -1,0 +1,100 @@
+{
+ "schema": "ftx-live-garment-set/1",
+ "garment": "bolero",
+ "form": {
+  "header": "form.json",
+  "data": "form.bin.gz",
+  "sha256": "c369940b038d5b2fb0f3c1fdad1ec366d5402803dbf3925e3c10b94352b98023"
+ },
+ "pattern": "/exhibits/poses/bolero-start.json",
+ "cloths": [
+  {
+   "id": "default",
+   "name": "wool flannel, lined",
+   "header": "garment.json",
+   "data": "garment.bin",
+   "sha256": "7d12a8b1e7de2390862139196a7c27d11968c57ae01fe7c1418011f96c7136da",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "denim",
+   "name": "denim (Luible #1)",
+   "header": "garment@denim.json",
+   "data": "garment@denim.bin",
+   "sha256": "95097ec695ff1211820127bfb9311bc6371a59bfe0eb1312b879445e3e96ef5d",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "drill",
+   "name": "heavy cotton twill (Wang 2016, W12)",
+   "header": "garment@drill.json",
+   "data": "garment@drill.bin",
+   "sha256": "c2e1e4fc534589d7ecaf3ed8fa3334bd232b34e9bb67384170fdfc3c512b820e",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "leather",
+   "name": "leather (Luible #32)",
+   "header": "garment@leather.json",
+   "data": "garment@leather.bin",
+   "sha256": "703c39a69372e41afb85b051a57c9337113299983e4ee19b3d69c65ce448b230",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "linen",
+   "name": "linen (Luible #4)",
+   "header": "garment@linen.json",
+   "data": "garment@linen.bin",
+   "sha256": "9cb6e542fb643c807917aa4dc02b6c8344b614d866d1262a0204f969f919cea9",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "satin",
+   "name": "polyester satin (Luible #24)",
+   "header": "garment@satin.json",
+   "data": "garment@satin.bin",
+   "sha256": "15a52089e2f57be0e49ce6cf70732478d6a5cf95af1397b2bd143e88d069679b",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "shirting",
+   "name": "cotton shirting (Luible #2)",
+   "header": "garment@shirting.json",
+   "data": "garment@shirting.bin",
+   "sha256": "a0c4c956eb5b4bba2519389a753bd719cf5c80249887f848fffd08d9f1874111",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  },
+  {
+   "id": "silk",
+   "name": "silk (JIS L 0803 standard)",
+   "header": "garment@silk.json",
+   "data": "garment@silk.bin",
+   "sha256": "aa77a8ae6200339b5de0a1a05576554d58d0372aa266ee31c5b87fd3b8cace15",
+   "vertices": 1066,
+   "unsupported": [
+    "adaptive_barrier"
+   ]
+  }
+ ]
+}

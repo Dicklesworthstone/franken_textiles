@@ -31,6 +31,11 @@
 .live-chips button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:#f3efe3}
 .live-chips button:disabled{opacity:.45;cursor:default}
 .live-note{margin:0 0 16px;font-size:12.5px;line-height:1.45;color:#6b6457}
+.live-check{width:100%;min-height:44px;margin:0 0 12px;border:0;border-radius:6px;background:var(--dark);color:#f3efe3;font:600 14px var(--sans);cursor:pointer}
+.live-check:disabled{opacity:.45;cursor:default}
+.live-check-back{background:#fffdf8;color:var(--ink);border:1px solid #cfc8b8}
+.live-checking{margin:0 0 12px;font:500 12.5px/1.4 var(--mono);color:var(--rust)}
+.live-verdict p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
 .live-readout{display:grid;gap:0;margin:8px 0 14px;border-top:1px solid #e3dccf}
 .live-readout div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #e3dccf;font-size:13.5px}
 .live-readout dt{color:#6b6457}

@@ -17,7 +17,7 @@ import { NedoNet, buildGraph } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
 
 const STRUCTS = /* wgsl */ `
-struct Counts { n: u32, T: u32, H: u32, nColl: u32 };
+struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, pad1: u32 };
 struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, -, -, -)
 fn finite3(v: vec3f) -> bool {
   let m = 0x7f800000u;
@@ -132,6 +132,23 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       g += mu * lam * f1y * ut;
     }
   }
+  // Edge midpoints: inc[eBase + i] .. inc[eBase + i + 1] index pairs (edge, other end) after the edge CSR's n+1 offsets.
+  let k = P.a.w;
+  let r = P.a.z;
+  let e0 = inc[C.eBase + i];
+  let e1 = inc[C.eBase + i + 1u];
+  for (var j = e0; j < e1; j++) {
+    let slot = C.eBase + C.n + 1u + 2u * j;
+    let e = inc[slot];
+    let other = inc[slot + 1u];
+    let q = 3u * (C.n + e);
+    let c0e = contact[q];
+    if (c0e.w == 0.0) { continue; }
+    let nrm = contact[q + 1u].xyz;
+    let m = 0.5 * (xi + x[other].xyz);
+    let d = dot(nrm, m - c0e.xyz);
+    if (d < r) { g -= 0.5 * k * (r - d) * nrm; }
+  }
   grad[i] = vec4f(g, 0.0);
 }`;
 
@@ -237,6 +254,35 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
   if (li == 0u) { diag[wid.x] = vec4f(sMin[0], sMax[0], sBad[0], 0.0); }
 }`;
 
+/** Unique edges of the triangles as [a0, b0, a1, b1, ...] (a < b). */
+function uniqueEdges(tris) {
+  const seen = new Set(), out = [];
+  for (let t = 0; t < tris.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = tris[t + e], b = tris[t + (e + 1) % 3];
+    const lo = Math.min(a, b), hi = Math.max(a, b), key = lo * 4294967296 + hi;
+    if (!seen.has(key)) { seen.add(key); out.push(lo, hi); }
+  }
+  return Uint32Array.from(out);
+}
+
+/** Vertex -> incident edges CSR: offsets (n+1) then (edge, other end) pairs. */
+function edgeIncidence(n, edges) {
+  const E = edges.length / 2, count = new Uint32Array(n);
+  for (let k = 0; k < edges.length; k++) count[edges[k]]++;
+  const ptr = new Uint32Array(n + 1);
+  for (let i = 0; i < n; i++) ptr[i + 1] = ptr[i] + count[i];
+  const fill = ptr.slice(0, n), pairs = new Uint32Array(2 * ptr[n]);
+  for (let e = 0; e < E; e++) {
+    const a = edges[2 * e], b = edges[2 * e + 1];
+    pairs[2 * fill[a]] = e; pairs[2 * fill[a]++ + 1] = b;
+    pairs[2 * fill[b]] = e; pairs[2 * fill[b]++ + 1] = a;
+  }
+  const out = new Uint32Array(n + 1 + pairs.length);
+  out.set(ptr, 0);
+  out.set(pairs, n + 1);
+  return out;
+}
+
 function incidence(n, tris, hinges) {
   const T = tris.length / 3, H = hinges.length / 4;
   const counts = new Uint32Array(n);
@@ -279,21 +325,32 @@ export class ClothSim {
     const owned = (this.owned = []);
     const buf = (size, usage = S | CD | CS) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b; };
     const U = GPUBufferUsage.UNIFORM | CD;
-    this.counts = buf(16, U);
+    this.counts = buf(32, U);
     this.phys = buf(48, U);
     this.coll = buf(16 + 8 * 16, U);
-    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0]));
+    // edges for edge-midpoint contact (cloth-gpu VERTEX, body-gpu CONTACT)
+    this.edges = uniqueEdges(model.tris);
+    this.E = this.edges.length / 2;
     this.writePhys(o.gravity ?? [0, 0, -9.81]);
     device.queue.writeBuffer(this.coll, 0, new Float32Array(36));
 
     this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
     this.grad = buf(n * 16);
-    this.contactBuf = buf(n * 48);
+    this.contactBuf = buf((n + this.E) * 48);  // vertex planes, then edge-midpoint planes
     this.triForce = buf(3 * T * 16);
     this.hingeForce = buf(Math.max(1, 4 * H) * 16);
     this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);
     this.hinge = buf(Math.max(1, H) * 16); this.hingeK = buf(Math.max(1, H) * 16); this.hingeW = buf(Math.max(1, H) * 4);
-    const incData = incidence(n, model.tris, model.hinges);
+    const incVertex = incidence(n, model.tris, model.hinges);
+    const incEdge = edgeIncidence(n, this.edges);
+    // inc = [element CSR | edge CSR | edge endpoints (a, b) per edge]
+    const incData = new Uint32Array(incVertex.length + incEdge.length + this.edges.length);
+    incData.set(incVertex, 0);
+    incData.set(incEdge, incVertex.length);
+    incData.set(this.edges, incVertex.length + incEdge.length);
+    this.edgeBase = incVertex.length;
+    this.edgeListBase = incVertex.length + incEdge.length;
+    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, 0]));
     this.inc = buf(incData.byteLength);
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
