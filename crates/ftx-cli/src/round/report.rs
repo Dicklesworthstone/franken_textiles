@@ -697,6 +697,45 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             if let Some(kind) = sim["numerical"]["newton_strategy"]["kind"].as_str() {
                 let _ = write!(out, " Newton solver: {}.", xml_escape(kind));
             }
+            if let Some(nedo) = sim["numerical"]["nedo"].as_object() {
+                let iters = nedo
+                    .get("nedo_iterations_total")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let polish = nedo
+                    .get("polish")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let trunc = nedo
+                    .get("truncation")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let fixed = nedo
+                    .get("fixed_budget_steps")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                let sha = nedo
+                    .get("weights_sha256")
+                    .and_then(Value::as_str)
+                    .map(|s| &s[..s.len().min(12)])
+                    .unwrap_or("none");
+                let _ = write!(
+                    out,
+                    " NeDO: {iters} iters (polish {}, truncation {}, weights {}).",
+                    xml_escape(polish),
+                    xml_escape(trunc),
+                    xml_escape(sha)
+                );
+                if fixed > 0
+                    && let Some(note) = nedo.get("no_claim").and_then(Value::as_str)
+                {
+                    let _ = write!(
+                        out,
+                        " NeDO fixed-budget ({fixed} steps): {}",
+                        xml_escape(note)
+                    );
+                }
+            }
             if let Some(ig) = sim["numerical"]["integrator"].as_object()
                 && let Some(kind) = ig.get("kind").and_then(Value::as_str)
             {
@@ -1247,7 +1286,37 @@ mod tests {
         assert!(!default_html.contains("Relaxation integration:"));
         assert!(!default_html.contains("Membrane damage:"));
         assert!(!default_html.contains("Newton solver:"));
+        assert!(!default_html.contains("NeDO:"));
         assert!(!default_html.contains("Integrator:"));
+
+        let nedo_entry = json!({
+            "round": 3,
+            "sim": {
+                "settled": true,
+                "self_contact": {"enabled": false},
+                "numerical": {
+                    "newton_strategy": {"kind": "nedo"},
+                    "nedo": {
+                        "nedo_iterations_total": 12,
+                        "polish": "fixed_iterations",
+                        "truncation": "dat",
+                        "fixed_budget_steps": 1,
+                        "weights_sha256": "1e6d969912ff353553ab3ba1c70fde08852c9ce65ae355d7df5b08499a390e09",
+                        "no_claim": "Fixed-budget NeDO is not a Newton certificate."
+                    }
+                },
+                "gating": [],
+                "advisory": []
+            }
+        });
+        let nedo_html = render(Path::new("."), &[nedo_entry]).unwrap();
+        assert!(nedo_html.contains("Newton solver: nedo."));
+        assert!(nedo_html.contains(
+            "NeDO: 12 iters (polish fixed_iterations, truncation dat, weights 1e6d969912ff)."
+        ));
+        assert!(nedo_html.contains(
+            "NeDO fixed-budget (1 steps): Fixed-budget NeDO is not a Newton certificate."
+        ));
 
         let opt_in_entry = json!({
             "round": 1,

@@ -1874,7 +1874,7 @@ impl Contact {
         p
     }
 
-    fn activation_range(&self) -> f64 {
+    pub(crate) fn activation_range(&self) -> f64 {
         let body = self.params.dhat + self.params.thickness;
         self.self_params
             .map_or(body, |p| body.max(p.dhat + p.thickness))

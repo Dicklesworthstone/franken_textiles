@@ -3,10 +3,11 @@
 // Pyodide worker running webapp.py answered the first three.
 let ftx = null;
 let body = null; // the parsed body model, kept for every fold-up
+let nedoWeights = null; // validated local .ftxnedo / NEDW bytes, kept in worker memory only
 let docs = null; // the last round's pattern, measurements and fit spec (JSON text)
 let bodyRound = null; // body checking also works when the garment has no fold-up placement
 let alterationRound = null; // exact successfully checked source; an operation never edits it in place
-let bodyRequest, foldRequest;
+let bodyRequest, nedoWeightsRequest, foldRequest;
 
 const pad = (n) => String(n).padStart(2, "0");
 function clock() {
@@ -166,6 +167,23 @@ onmessage = async (ev) => {
       body = new ftx.WebBody(new Uint8Array(msg.bytes));
       return postMessage({ type: "bodyReady", request: msg.request });
     }
+    if (msg.type === "clearNedoWeights") {
+      nedoWeights = null; nedoWeightsRequest = undefined;
+      return;
+    }
+    if (msg.type === "nedoWeights") {
+      nedoWeights = null; nedoWeightsRequest = msg.request;
+      if (typeof ftx.validate_nedo_weights !== "function") {
+        throw new Error("Rebuild web/pkg via ./tools/build_web.sh: missing validate_nedo_weights.");
+      }
+      const arr = new Uint8Array(msg.bytes);
+      if (!arr.byteLength || arr.byteLength > 16 * 1024 * 1024) {
+        throw new Error("NeDO weights file must be nonempty and at most 16 MiB.");
+      }
+      const info = JSON.parse(ftx.validate_nedo_weights(arr));
+      nedoWeights = arr;
+      return postMessage({ type: "nedoWeightsReady", request: msg.request, info });
+    }
     if (msg.type === "inspectBody") {
       if (!body || !bodyRound) throw new Error("load the body model and run a round first");
       if (msg.round !== bodyRound.request || msg.body !== bodyRequest) throw new Error("the round or body changed: check the current sources");
@@ -242,8 +260,18 @@ onmessage = async (ev) => {
             Number.isSafeInteger(value.cg_iters) && value.cg_iters >= 0 && value.cg_iters <= 4096) {
           settings.newton_strategy = { kind: "trust_region_steihaug", initial_radius: value.initial_radius,
             max_radius: value.max_radius, min_radius: value.min_radius, cg_iters: value.cg_iters };
+        } else if (value.kind === "nedo" && keys.length === 6 &&
+            keys.every(key => ["kind", "iterations", "polish", "truncation", "inertial_predictor", "monotone_guard"].includes(key)) &&
+            Number.isSafeInteger(value.iterations) && value.iterations >= 1 && value.iterations <= 128 &&
+            ["projected_newton", "trust_region", "fixed_iterations"].includes(value.polish) &&
+            ["dat", "global_accd"].includes(value.truncation) &&
+            typeof value.inertial_predictor === "boolean" && typeof value.monotone_guard === "boolean") {
+          settings.newton_strategy = {
+            kind: "nedo", iterations: value.iterations, polish: value.polish, truncation: value.truncation,
+            inertial_predictor: value.inertial_predictor, monotone_guard: value.monotone_guard,
+          };
         } else {
-          throw Error("Newton strategy must be projected_newton, adaptive_ilu, or trust_region_steihaug with valid bounds.");
+          throw Error("Newton strategy must be projected_newton, adaptive_ilu, trust_region_steihaug, or nedo with valid bounds.");
         }
       }
       if (msg.integrator !== undefined) {
@@ -520,10 +548,20 @@ onmessage = async (ev) => {
         settings.stick_slip !== undefined || settings.self_stick_slip !== undefined ||
         settings.mesh !== undefined || settings.construction !== undefined ||
         settings.start_self_repulsion !== undefined;
-      if (configured && typeof ftx.fold_up_configured !== "function") {
+      const useNedo = settings.newton_strategy?.kind === "nedo";
+      if (useNedo) {
+        if (!nedoWeights || msg.nedoWeights !== nedoWeightsRequest) {
+          throw new Error("Load a validated local .ftxnedo or .nedo NeDO weights file before folding with NeDO.");
+        }
+        if (typeof ftx.fold_up_with_nedo !== "function") {
+          throw new Error("Rebuild web/pkg via ./tools/build_web.sh: missing fold_up_with_nedo.");
+        }
+      } else if (configured && typeof ftx.fold_up_configured !== "function") {
         throw new Error("Rebuild web/pkg: missing configured pose and settling drape engine.");
       }
-      const fold = configured
+      const fold = useNedo
+        ? ftx.fold_up_with_nedo(body, docs.pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined, nedoWeights)
+        : configured
         ? ftx.fold_up_configured(body, docs.pattern, docs.measurements, docs.fit, JSON.stringify(settings), imported ? msg.bodyFit : undefined)
         : imported
         ? ftx.fold_up_with_body_fit(body, docs.pattern, docs.measurements, docs.fit, settings.self_contact_mm, !!msg.twoStart, msg.bodyFit, msg.armDeg)

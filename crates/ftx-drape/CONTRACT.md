@@ -71,19 +71,32 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
   upstream `NEDW` v1 (raw or pure-Rust RFC 1952 gzip with IEEE CRC32/ISIZE), verified fail-closed
   on magic, schema, parameter count, SHA-256, and finiteness. External weights are never committed
   to git (`*.ftxnedo`, `*.pt` in `.gitignore`).
-- **Deterministic inference (`nedo::{graph, packed_gemm, model}`)**: canonical self-loop sorted
-  1-ring CSR `MeshGraph`; pre-packed `MR=4, NR=8` register-tiled `f32` `PackedLinear` (safe form
-  adapted from `/dp/frankentts`, row-split thread-invariance from `/dp/frankentorch`, Doctrine #3
-  from `/dp/franken_ocr`) with `f64`-exact pre-folded `LayerNorm` affine weights; deterministic
-  `ftx_core::det::{exp, tanh, ln}` + Abramowitz & Stegun 7.1.26 `erf` for `f32` GELU
-  (`|GELU err| <= 2.2e-7`); zero steady-state heap allocations in `NedoScratch`; exact `SO(3)`
+- **Deterministic mega-fused inference (`nedo::{graph, packed_gemm, model, ft_facade}`)**:
+  canonical self-loop sorted 1-ring CSR `MeshGraph`; **2-stage L1-resident vertex-tile pipeline**
+  (`TILE_V = 16` vertices/tile, collapsing 12 per-layer passes into `1 + D` parallel dispatches,
+  eliminating the `[N, 4W]` heap buffer, and keeping the `16 × 4W` MLP tile `24 KiB` at `W = 96`
+  in L1d cache); bounds-check-free pre-packed `MR=4, NR=8` register-tiled `f32` `PackedLinear`
+  with `f64`-exact pre-folded `LayerNorm` affine weights and fused in-register `SiLU` / `GELU` /
+  residual-add epilogues; branchless pure-IEEE-754 `f32` `exp_neg_f32_det` / `silu_f32` /
+  `gelu_f32` / `tanh_f32_det` (`<= 1–3 ULP`, zero `libm`/`rintf`, NaN-preserving, auto-vectorized)
+  and native `f32` `LayerNorm` / CSR neighbor mean (matching PyTorch `float32`); exact `SO(3)`
   `AxisFrame::YUpCanonical` `(x,y,z)_ftx <-> (x,z,-y)_nedo`; and Paper Algorithm 1 per-component
-  `NedoHistory` ranges (auto-populated for `outfit.rs`).
+  `NedoHistory` ranges (auto-populated for `outfit.rs`). Default and `--features parallel` /
+  `wasm32` builds remain 100% bit-identical across thread counts and targets.
+  - *Opt-in FrankenTorch backend (`--features frankentorch`, `nedo::ft_facade` single chokepoint)*:
+    routes the 5 heavy tile GEMMs (`k, n >= 32`, 98.9% of FLOPs) through
+    `frankentorch-kernel-cpu` (`ft_kernel_cpu::matmul_tensor_contiguous_f32_into`, pinned `=0.1.1`)
+    with pre-transposed `[K, N]` weights, load-balanced L2-resident tiles (`choose_ft_tile_v`),
+    fused residual-add+LayerNorm epilogues, runtime-dispatched AVX2+FMA (`KernelFmaAvx2`), and
+    automatic MXCSR `0x1F80` restoration — keeping `ftx-drape` `#![forbid(unsafe_code)]` and zero
+    extra deps on default / `wasm32` builds. Hardware FMA stays thread-count-invariant and within
+    `<= 1e-5` of pinned PyTorch `2026-12-05.pt` (`~1e-6` ULP difference from non-FMA SSE2/WASM).
 - **Thickness-aware DAT & gradient-only path (`nedo::dat`, `Contact::gradient`, `Solver::gradient_ctx`)**:
   per-vertex separating-plane truncation with half-space margin `m = 0.5 * thickness + separation_eps`
   (exact upstream DAT at `thickness == 0`, strict positive IPC barrier gap `distance' > thickness`
   for `thickness > 0`), paired with `Contact::step_bound` ACCD + dihedral branch guard and
-  gradient-only evaluation verified bit-identical to `assemble_ctx`.
+  gradient-only evaluation verified bit-identical to `assemble_ctx` (refusing penetrating contact
+  `NonFinite` fail-closed).
 - **Solver & polish (`NewtonStrategy::Nedo`, `NedoPolish`, `NedoTruncation`)**: default
   `ProjectedNewton` / `ImplicitEuler` paths and non-NeDO `sim_report.json` bytes stay bit-identical.
   `NedoPolish::{ProjectedNewton, TrustRegion}` certify FrankenTextiles's exact `Solver::tol` gate;
@@ -93,18 +106,26 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
 - **Four-Claims evidence**:
   - *Parity:* `crates/ftx-conformance/tests/nedo_conformance.rs` passes `<= 1e-5` NN and `<= 1e-12`
     DAT against pinned PyTorch oracles `tests/fixtures/oracle/nedo/nedo-synthetic-v1.json` (unconditional)
-    and `nedo-2026-12-05-reference.json` (`--include-ignored` with converted `2026-12-05.ftxnedo`: 8/8 passed).
+    and `nedo-2026-12-05-reference.json` (`--include-ignored` with converted `2026-12-05.ftxnedo`: 8/8 passed
+    on both default pure-safe and `--features frankentorch` at 1T/4T/8T).
   - *Physics:* Free fall, hanging cloth equilibrium (`<= 1e-5 m` vs `ProjectedNewton`), body+self
     contact with thickness (`0` intersections, `min_z > thickness`), `DiscreteShells` 60° crease,
-    multi-component bit-isolation, and repeated-run + `--features parallel` determinism digests.
+    multi-component bit-isolation, failed-step transactional rollback + resume equivalence, MXCSR
+    `0x1F80` invariant, and repeated-run + `--features parallel` determinism digests.
   - *Fit:* Never claimed.
-  - *Performance (`benches/nedo_vs_newton.rs`, `x86_64` Linux, AMD EPYC-Milan, release, `parallel=false`,
-    pinned `2026-12-05.ftxnedo`, `h=1/24 s`, `E=200 N/m`)*: `Nedo(Fixed, k=4, DAT)` scales strictly
-    linearly at `32.9 µs/vertex/iter` (`15.99 ms/step` at 121v, `58.21 ms/step` at 441v, `126.34 ms/step`
-    at 961v — `0` factorizations, `0` intersections, `2.20×` faster than `AdaptiveIlu` at 961v and within
-    `11 %` of single-threaded `ProjectedNewton` at `113.38 ms/step`); `Nedo(PN, k=4, DAT)` matches exact
-    Newton residuals (`1.13e-11` at 961v) with `238.61 ms/step` (`38` vs `41` Newton iters, because
-    upstream `2026-12-05.pt` was trained at `dt=1/300 s, tri_ke=10 N/m` rather than stiff `h=1/24 s` woven cloth).
+  - *Performance (`benches/nedo_vs_newton.rs`, `x86_64` Linux, AMD EPYC-Milan Zen 3 8-vCPU, release,
+    pinned `2026-12-05.ftxnedo`, `W=96, D=1`, `113,574` params)*:
+    - Pure `forward_step` neural kernel (4 threads vs pinned PyTorch 2.13.0 CPU at its strongest 4T setting):
+      - `N=121`: Baseline Rust `2.762 ms` → Pure-Safe portable `0.409 ms` (`x86-64-v3`: `0.243 ms`) → **FrankenTorch portable `0.181 ms`** (`15.3×` vs baseline, `2.25×` faster than PyTorch `0.408 ms`).
+      - `N=441`: Baseline Rust `5.550 ms` → Pure-Safe portable `1.179 ms` (`x86-64-v3`: `0.664 ms`) → **FrankenTorch portable `0.534 ms`** (`10.4×` vs baseline, `1.52×` faster than PyTorch `0.810 ms`).
+      - `N=961`: Baseline Rust `11.942 ms` → Pure-Safe portable `2.071 ms` (`x86-64-v3`: `1.387 ms`) → **FrankenTorch portable `1.165 ms`** (`10.3×` vs baseline, `1.24×` faster than PyTorch `1.450 ms`).
+      - `N=2500`: Baseline Rust `29.119 ms` → Pure-Safe portable `5.924 ms` (`x86-64-v3`: `2.547 ms`) → **FrankenTorch portable `2.808 ms`** (`10.4×` vs baseline, `2.15×` faster than PyTorch `6.046 ms`).
+    - End-to-end cloth solve (`--features frankentorch`, 4T, `h=1/24 s`, `E=200 N/m`): `Nedo(Fixed, k=4, DAT)`
+      runs in `1.485 ms/step` at 121v (`3.6×` vs `ProjectedNewton` `5.350 ms`), `4.524 ms/step` at 441v
+      (`5.9×` vs `26.512 ms`), `15.549 ms/step` on `contact_20x20` (`1.10×` vs `17.050 ms`, `0` intersections,
+      `1.60e-4 N` residual), and `6.533 ms/step` at 961v (`10.8×` vs `70.621 ms`, `0` intersections, `1.98e-3 N`
+      residual); `Nedo(PN, k=4, DAT)` certifies exact Newton residuals (`1.13e-11` at 961v) in `83.173 ms/step`
+      (`39` vs `41` Newton iters, because upstream `2026-12-05.pt` was trained at `dt=1/300 s, tri_ke=10 N/m`).
 
 **Physics and draping realism extensions (`FTX-27`).** Opt-in physical, meshing, start-state,
 contact, and rendering upgrades preserve bit-identical legacy defaults (every new option is omitted

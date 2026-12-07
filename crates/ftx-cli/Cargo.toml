@@ -31,6 +31,8 @@ ftx-wasm = { path = "../ftx-wasm" }
 # Opt-in bit-identical parallel element evaluation, Hessian gather, and sparse LDLT in `ftx-drape`.
 # Off by default so ordinary builds carry no thread pool.
 parallel = ["ftx-drape/parallel"]
+# Opt-in FrankenTorch (`ft-kernel-cpu`) runtime-dispatched AVX2+FMA GEMM backend for NeDO inference.
+frankentorch = ["ftx-drape/frankentorch"]
 
 [lints]
 workspace = true

@@ -1353,9 +1353,9 @@ fn drape_options(args: &Args) -> Result<DrapeOptions, Refusal> {
             let n: usize = v
                 .parse()
                 .map_err(|_| bad_input("--nedo-iterations must be a positive integer"))?;
-            if n == 0 || n > 1024 {
+            if n == 0 || n > 512 {
                 return Err(bad_input(
-                    "--nedo-iterations must be a positive integer in 1..=1024",
+                    "--nedo-iterations must be a positive integer in 1..=512",
                 ));
             }
             *iterations = n;
@@ -2544,6 +2544,7 @@ fn append_drape_constitutive_summary(
                 sub.get("trials")?.as_u64()?,
             ))
         });
+    let nedo = report["numerical"]["nedo"].as_object();
     let start_repair = report.get("start_repair").filter(|v| v.is_object());
     let elastic_hold = report["elastic_hold_window"].as_object().and_then(|hold| {
         let steps = hold.get("requested_steps")?.as_u64().filter(|&n| n > 0)?;
@@ -2564,6 +2565,37 @@ fn append_drape_constitutive_summary(
             text.push_str(&format!(
                 "time subdivision: {subdivided}/{nominal} intervals subdivided ({accepted} substeps, {trials} trials)\n"
             ));
+        }
+        if let Some(nedo) = nedo {
+            let iters = nedo
+                .get("nedo_iterations_total")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let polish = nedo
+                .get("polish")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let trunc = nedo
+                .get("truncation")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let fixed = nedo
+                .get("fixed_budget_steps")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let sha = nedo
+                .get("weights_sha256")
+                .and_then(Value::as_str)
+                .map(|s| &s[..s.len().min(12)])
+                .unwrap_or("none");
+            text.push_str(&format!(
+                "nedo: {iters} iters (polish={polish}, truncation={trunc}, weights={sha})\n"
+            ));
+            if fixed > 0
+                && let Some(note) = nedo.get("no_claim").and_then(Value::as_str)
+            {
+                text.push_str(&format!("nedo fixed-budget ({fixed} steps): {note}\n"));
+            }
         }
         if let Some(repair) = start_repair {
             let mut parts = Vec::new();
@@ -5395,6 +5427,13 @@ mod tests {
                 "drape",
                 "--newton-strategy",
                 "nedo",
+                "--nedo-iterations",
+                "513",
+            ],
+            vec![
+                "drape",
+                "--newton-strategy",
+                "nedo",
                 "--nedo-polish",
                 "bogus",
             ],
@@ -5484,6 +5523,41 @@ mod tests {
         let bad_inspect =
             parse(&["nedo", "inspect", corrupt.to_str().unwrap()].map(String::from)).unwrap();
         assert!(cmd_nedo(&bad_inspect).is_err());
+
+        // Human CLI summary renders opt-in NeDO telemetry and fixed-budget no_claim without changing default output.
+        let mut default_text = String::new();
+        append_drape_constitutive_summary(&json!({}), Some(&mut default_text), None);
+        assert!(default_text.is_empty());
+
+        let mut nedo_text = String::new();
+        append_drape_constitutive_summary(
+            &json!({
+                "numerical": {
+                    "nedo": {
+                        "nedo_iterations_total": 16,
+                        "polish": "fixed_iterations",
+                        "truncation": "dat",
+                        "fixed_budget_steps": 2,
+                        "weights_sha256": "1e6d969912ff353553ab3ba1c70fde08852c9ce65ae355d7df5b08499a390e09",
+                        "no_claim": "Fixed-budget NeDO is not a Newton certificate."
+                    }
+                }
+            }),
+            Some(&mut nedo_text),
+            None,
+        );
+        assert!(
+            nedo_text.contains(
+                "nedo: 16 iters (polish=fixed_iterations, truncation=dat, weights=1e6d969912ff)"
+            ),
+            "{nedo_text}"
+        );
+        assert!(
+            nedo_text.contains(
+                "nedo fixed-budget (2 steps): Fixed-budget NeDO is not a Newton certificate."
+            ),
+            "{nedo_text}"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

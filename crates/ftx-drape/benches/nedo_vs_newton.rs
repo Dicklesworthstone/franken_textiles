@@ -24,7 +24,10 @@ use ftx_core::{Vec2, Vec3};
 use ftx_drape::cloth::{ClothModel, Solver, grid};
 use ftx_drape::contact::{Body, Contact};
 use ftx_drape::elements::Membrane;
-use ftx_drape::nedo::{NedoUpstreamProvenance, NedoWeights, expected_param_count};
+use ftx_drape::nedo::{
+    AxisFrame, MeshGraph, NedoHistory, NedoScratch, NedoUpstreamProvenance, NedoWeights,
+    expected_param_count, forward_step,
+};
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::{NedoPolish, NedoTruncation, NewtonStrategy};
 
@@ -204,17 +207,103 @@ fn run_case(
     }
 }
 
+fn bench_forward_kernel(weights: &NedoWeights) {
+    println!(
+        "--- Pure forward_step neural kernel throughput (W={}, D={}) ---",
+        weights.width(),
+        weights.depth()
+    );
+    for (nx, ny, iters) in [
+        (10usize, 10usize, 80usize),
+        (20, 20, 60),
+        (30, 30, 40),
+        (49, 49, 20),
+    ] {
+        let (rest, tris) = grid(0.25, 0.25, nx, ny, Vec2::ZERO);
+        let model = ClothModel::new(
+            rest,
+            &tris,
+            Membrane::orthotropic(200.0, 200.0, 0.25, 80.0, 1.0),
+            2e-5,
+            0.20,
+        )
+        .unwrap();
+        let graph = MeshGraph::from_cloth_model(&model).unwrap();
+        let n = graph.num_verts();
+        let mut free = vec![[true; 3]; n];
+        for slot in free.iter_mut().take(nx + 1) {
+            *slot = [false; 3];
+        }
+        let grad: Vec<Vec3> = (0..n)
+            .map(|i| {
+                Vec3::new(
+                    ((i * 17) % 97) as f64 * 0.01 - 0.5,
+                    ((i * 31) % 89) as f64 * 0.01 - 0.4,
+                    -9.81 * 0.002,
+                )
+            })
+            .collect();
+        let mut history = NedoHistory::zeros(n, weights.initial_scale());
+        let mut scratch = NedoScratch::default();
+        // Warmup
+        for _ in 0..5 {
+            let _ = forward_step(
+                weights,
+                &graph,
+                &grad,
+                &free,
+                AxisFrame::YUpCanonical,
+                &mut history,
+                &mut scratch,
+            )
+            .unwrap();
+        }
+        let mut trials = Vec::with_capacity(5);
+        let mut checksum = 0.0_f64;
+        for _ in 0..5 {
+            let t0 = Instant::now();
+            for _ in 0..iters {
+                let upd = forward_step(
+                    weights,
+                    &graph,
+                    &grad,
+                    &free,
+                    AxisFrame::YUpCanonical,
+                    &mut history,
+                    &mut scratch,
+                )
+                .unwrap();
+                checksum += upd[n / 2].z;
+            }
+            trials.push(t0.elapsed().as_secs_f64() * 1000.0 / (iters as f64));
+        }
+        trials.sort_by(f64::total_cmp);
+        println!(
+            "  N={:>5} ({}x{}): median={:.3} ms/iter  [min={:.3}..max={:.3}]  (sink={:.3e})",
+            n,
+            nx + 1,
+            ny + 1,
+            trials[2],
+            trials[0],
+            trials[4],
+            checksum
+        );
+    }
+}
+
 fn main() {
     let (weights, weights_label) = load_bench_weights();
     let parallel = cfg!(feature = "parallel");
+    let frankentorch = cfg!(feature = "frankentorch");
     let debug = cfg!(debug_assertions);
     println!("=== FrankenTextiles NeDO vs Newton Fingerprinted Benchmark ===");
     println!(
-        "arch={} os={} debug_assertions={} parallel_feature={}",
+        "arch={} os={} debug_assertions={} parallel_feature={} frankentorch_feature={}",
         std::env::consts::ARCH,
         std::env::consts::OS,
         debug,
-        parallel
+        parallel,
+        frankentorch
     );
     println!("weights={weights_label}");
     println!(
@@ -223,6 +312,10 @@ fn main() {
         weights.depth(),
         weights.param_count()
     );
+    bench_forward_kernel(&weights);
+    if std::env::var("FTX_NEDO_BENCH_NN_ONLY").is_ok_and(|v| v == "1") {
+        return;
+    }
     println!(
         "{:<16} {:<22} {:>6} {:>6} {:>9} {:>17} {:>6} {:>5} {:>5} {:>10} {:>5} {:>5}",
         "scenario",

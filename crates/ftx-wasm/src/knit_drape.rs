@@ -1,14 +1,16 @@
 //! Local KnitDoc draping on the selected Anny body, with the shared source-bound solver.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{
     KnitDrapeOptions, KnitSurfacePlacement, KnitSurfaceSide, KnitSurfaceTopology,
-    audit_solver_knit_patch, drape_knit_doc, mesh_knit_doc, validate_knit_drape_inputs,
+    audit_solver_knit_patch, drape_knit_doc_with_nedo, mesh_knit_doc, validate_knit_drape_inputs,
 };
+use ftx_drape::nedo::NedoWeights;
 use ftx_drape::run::DrapeOptions;
 use ftx_drape::stepping::SubdivisionOptions;
 use ftx_drape::study::fitted::{BodyRequest, FittedBody};
@@ -260,6 +262,20 @@ struct Response<'a> {
 /// Input/work budgets, malformed or stale sources, unavailable material evidence, unsupported stitch
 /// topology, invalid body geometry, intersecting or jammed starts, and failed nonlinear solves.
 pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String, Refusal> {
+    knit_drape_json_with_nedo(request_json, model_bytes, None)
+}
+
+/// As [`knit_drape_json`], optionally supplying validated local NeDO weights when
+/// `request.settings.newton_strategy` uses [`NewtonStrategy::Nedo`].
+///
+/// # Errors
+/// As [`knit_drape_json`], plus immediate fail-closed refusal (before loading the body model) when
+/// `NewtonStrategy::Nedo` is requested without weights.
+pub fn knit_drape_json_with_nedo(
+    request_json: &str,
+    model_bytes: &[u8],
+    nedo_weights: Option<Arc<NedoWeights>>,
+) -> Result<String, Refusal> {
     if request_json.len() > MAX_REQUEST_BYTES || model_bytes.len() > MAX_MODEL_BYTES {
         return Err(budget(
             "knit drape request/model exceeds its 32/256 MiB input budget",
@@ -292,6 +308,12 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     }
     let doc: KnitDoc = parse(&request.pattern_json, "knit pattern")?;
     let options = request.settings.options(doc.stitches.len())?;
+    if matches!(options.newton_strategy, NewtonStrategy::Nedo { .. }) && nedo_weights.is_none() {
+        return Err(invalid(
+            "knit drape selected NewtonStrategy::Nedo without loading local NeDO weights",
+        )
+        .repair("Load a local `.ftxnedo` or `NEDW` file via `knit_drape_with_nedo`."));
+    }
     // Fail on unsupported branch/short-row/cable topology before loading the large body model.
     mesh_knit_doc(&doc, MAX_VERTICES)?;
     let selection: Selection = parse(&request.material_json, "knit material selection")?;
@@ -340,7 +362,7 @@ pub fn knit_drape_json(request_json: &str, model_bytes: &[u8]) -> Result<String,
     // The selected collider and frames own what the solve needs; release model tensors first.
     drop(model);
     let body = fitted.body();
-    let result = drape_knit_doc(&doc, &body, &knit_options)?;
+    let result = drape_knit_doc_with_nedo(&doc, &body, &knit_options, nedo_weights)?;
     let patch = request
         .audit_patch
         .as_deref()
@@ -703,6 +725,32 @@ pub fn web_knit_drape_json(request_json: &str, model_bytes: &[u8]) -> String {
     }
 }
 
+/// Browser binding for [`knit_drape_json_with_nedo`], accepting local `.ftxnedo` / `NEDW` weights.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_drape_with_nedo)]
+pub fn web_knit_drape_with_nedo(
+    request_json: &str,
+    model_bytes: &[u8],
+    nedo_weight_bytes: &[u8],
+) -> String {
+    if nedo_weight_bytes.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+        let refusal = budget(format!(
+            "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+            nedo_weight_bytes.len(),
+            crate::MAX_NEDO_WEIGHTS_BYTES
+        ));
+        return json!({"ok":false,"refusal":refusal}).to_string();
+    }
+    let weights = match NedoWeights::from_auto_bytes(nedo_weight_bytes) {
+        Ok(w) => Arc::new(w),
+        Err(refusal) => return json!({"ok":false,"refusal":refusal}).to_string(),
+    };
+    match knit_drape_json_with_nedo(request_json, model_bytes, Some(weights)) {
+        Ok(result) => format!(r#"{{"ok":true,"result":{result}}}"#),
+        Err(refusal) => json!({"ok":false,"refusal":refusal}).to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,6 +901,13 @@ mod tests {
                 min_radius: 1e-12,
                 cg_iters: 4097,
             },
+            NewtonStrategy::Nedo {
+                iterations: 129,
+                polish: ftx_drape::NedoPolish::ProjectedNewton,
+                truncation: ftx_drape::NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
         ] {
             let over = KnitDrapeSettings {
                 newton_strategy: bad_strategy,
@@ -919,6 +974,18 @@ mod tests {
                 .unwrap_err()
                 .code,
             RefusalCode::InvalidDocument
+        );
+        let nedo_no_weights = json!({
+            "pattern_json": serde_json::to_string(&doc).unwrap(),
+            "material_json": mat_json,
+            "measurements_json": "{}",
+            "settings": { "newton_strategy": { "kind": "nedo", "iterations": 8 } }
+        });
+        let nedo_err = knit_drape_json(&nedo_no_weights.to_string(), &[]).unwrap_err();
+        assert_eq!(nedo_err.code, RefusalCode::InvalidDocument);
+        assert!(
+            nedo_err.message.contains("local NeDO weights"),
+            "{nedo_err}"
         );
         doc.metadata
             .insert("material_sha256".into(), "0".repeat(64));

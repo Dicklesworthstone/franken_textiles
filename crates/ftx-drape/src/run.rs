@@ -600,7 +600,7 @@ pub fn drape_observed_with_nedo(
     if let Some(weights) = nedo_weights {
         scene.solver.set_nedo_weights(weights);
         if let Some(ranges) = contiguous_outfit_component_ranges(&scene) {
-            let _ = scene.solver.set_nedo_component_ranges(Some(ranges));
+            scene.solver.set_nedo_component_ranges(Some(ranges))?;
         }
     }
     drape_from_start(

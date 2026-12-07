@@ -5,6 +5,7 @@
 //! via `tools/nedo/convert_nedo.py` and verified against `tools/nedo/PIN.md`.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use ftx_core::receipt::sha256_hex;
@@ -19,6 +20,8 @@ pub const MAGIC_FTXNEDO1: &[u8; 8] = b"FTXNEDO1";
 pub const MAGIC_NEDW: &[u8; 4] = b"NEDW";
 /// Maximum allowed JSON header size in `.ftxnedo` (64 KiB, fail-closed).
 pub const MAX_HEADER_BYTES: usize = 65_536;
+/// Maximum allowed weight file size read from disk by [`NedoWeights::from_file`] (32 MiB, fail-closed).
+pub const MAX_WEIGHTS_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Expected input feature width for `learned_optimizer_v1` (3 current grad + 3 last grad + 3 last update).
 pub const INPUT_DIM: usize = 9;
 /// Minimum admitted hidden width.
@@ -491,18 +494,62 @@ impl NedoWeights {
 
     /// Reads and validates a `.ftxnedo` or `NEDW` weights file from disk.
     ///
+    /// Enforces a regular-file check (refusing directories, FIFOs, and special device files) and
+    /// caps reads at [`MAX_WEIGHTS_FILE_BYTES`] to prevent unbounded allocations.
+    ///
     /// # Errors
-    /// [`RefusalCode::Io`] if the file cannot be read; format/integrity errors as in
-    /// [`Self::from_auto_bytes`].
+    /// [`RefusalCode::Io`] if the file cannot be read; [`RefusalCode::InvalidDocument`] on
+    /// non-regular paths; [`RefusalCode::BudgetExceeded`] if oversized; format/integrity errors as
+    /// in [`Self::from_auto_bytes`].
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, Refusal> {
         let p = path.as_ref();
-        let bytes = fs::read(p).map_err(|e| {
+        let file = fs::File::open(p).map_err(|e| {
             Refusal::new(
                 RefusalCode::Io,
-                format!("cannot read NeDO weights file {}: {e}", p.display()),
+                format!("cannot open NeDO weights file {}: {e}", p.display()),
             )
             .repair("Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` to a converted `.ftxnedo` file (see tools/nedo/PIN.md).")
         })?;
+        let meta = file.metadata().map_err(|e| {
+            Refusal::new(
+                RefusalCode::Io,
+                format!("cannot stat NeDO weights file {}: {e}", p.display()),
+            )
+        })?;
+        if !meta.is_file() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!("NeDO weights path {} is not a regular file", p.display()),
+            ));
+        }
+        if meta.len() > MAX_WEIGHTS_FILE_BYTES {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!(
+                    "NeDO weights file {} ({} bytes) exceeds {MAX_WEIGHTS_FILE_BYTES}-byte limit",
+                    p.display(),
+                    meta.len()
+                ),
+            ));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.take(MAX_WEIGHTS_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| {
+                Refusal::new(
+                    RefusalCode::Io,
+                    format!("cannot read NeDO weights file {}: {e}", p.display()),
+                )
+            })?;
+        if bytes.len() as u64 > MAX_WEIGHTS_FILE_BYTES {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!(
+                    "NeDO weights file {} exceeds {MAX_WEIGHTS_FILE_BYTES}-byte limit",
+                    p.display()
+                ),
+            ));
+        }
         Self::from_auto_bytes(&bytes)
     }
 
@@ -733,7 +780,23 @@ fn gunzip_rfc1952(bytes: &[u8], max_out: usize) -> Result<Vec<u8>, Refusal> {
         }
     }
     if flg & 0x02 != 0 {
-        pos += 2; // FHCRC
+        if pos + 2 > body_end {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "truncated gzip FHCRC field",
+            ));
+        }
+        let expected_fhcrc = u16::from_le_bytes([bytes[pos], bytes[pos + 1]]);
+        let actual_fhcrc = (ieee_crc32(&bytes[..pos]) & 0xffff) as u16;
+        if actual_fhcrc != expected_fhcrc {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!(
+                    "gzip header FHCRC mismatch (got {actual_fhcrc:#06x}, expected {expected_fhcrc:#06x})"
+                ),
+            ));
+        }
+        pos += 2;
     }
     if pos > body_end {
         return Err(Refusal::new(

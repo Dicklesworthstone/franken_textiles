@@ -102,6 +102,77 @@ pub(crate) fn for_each_chunk_mut<T: Send>(
         .for_each(|(c, piece)| f(c, piece));
 }
 
+/// Zips two disjoint mutable slices into aligned chunks (`chunk_a`, `chunk_b`) and runs
+/// `f(state, chunk_idx, a_piece, b_piece)` in parallel with per-worker initialized state (or
+/// serially reusing one state instance without `parallel`).
+pub(crate) fn for_each_chunk_zip2_init_mut<A: Send, B: Send, S>(
+    a: &mut [A],
+    chunk_a: usize,
+    b: &mut [B],
+    chunk_b: usize,
+    init: impl Fn() -> S + Sync + Send,
+    f: impl Fn(&mut S, usize, &mut [A], &mut [B]) + Sync + Send,
+) {
+    let chunk_a = chunk_a.max(1);
+    let chunk_b = chunk_b.max(1);
+    debug_assert_eq!(a.len().div_ceil(chunk_a), b.len().div_ceil(chunk_b));
+    #[cfg(feature = "parallel")]
+    if a.len() > chunk_a {
+        use rayon::prelude::*;
+        a.par_chunks_mut(chunk_a)
+            .zip(b.par_chunks_mut(chunk_b))
+            .enumerate()
+            .for_each_init(init, |state, (c, (pa, pb))| f(state, c, pa, pb));
+        return;
+    }
+    let mut state = init();
+    for (c, (pa, pb)) in a.chunks_mut(chunk_a).zip(b.chunks_mut(chunk_b)).enumerate() {
+        f(&mut state, c, pa, pb);
+    }
+}
+
+/// Zips three disjoint mutable slices into aligned chunks (`chunk_a`, `chunk_b`, `chunk_c`) and
+/// runs `f(state, chunk_idx, a_piece, b_piece, c_piece)` in parallel with per-worker initialized
+/// state (or serially reusing one state instance without `parallel`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn for_each_chunk_zip3_init_mut<A: Send, B: Send, C: Send, S>(
+    a: &mut [A],
+    chunk_a: usize,
+    b: &mut [B],
+    chunk_b: usize,
+    c_slice: &mut [C],
+    chunk_c: usize,
+    init: impl Fn() -> S + Sync + Send,
+    f: impl Fn(&mut S, usize, &mut [A], &mut [B], &mut [C]) + Sync + Send,
+) {
+    let chunk_a = chunk_a.max(1);
+    let chunk_b = chunk_b.max(1);
+    let chunk_c = chunk_c.max(1);
+    debug_assert_eq!(a.len().div_ceil(chunk_a), b.len().div_ceil(chunk_b));
+    debug_assert_eq!(a.len().div_ceil(chunk_a), c_slice.len().div_ceil(chunk_c));
+    #[cfg(feature = "parallel")]
+    if a.len() > chunk_a {
+        use rayon::prelude::*;
+        a.par_chunks_mut(chunk_a)
+            .zip(b.par_chunks_mut(chunk_b))
+            .zip(c_slice.par_chunks_mut(chunk_c))
+            .enumerate()
+            .for_each_init(init, |state, (idx, ((pa, pb), pc))| {
+                f(state, idx, pa, pb, pc);
+            });
+        return;
+    }
+    let mut state = init();
+    for (idx, ((pa, pb), pc)) in a
+        .chunks_mut(chunk_a)
+        .zip(b.chunks_mut(chunk_b))
+        .zip(c_slice.chunks_mut(chunk_c))
+        .enumerate()
+    {
+        f(&mut state, idx, pa, pb, pc);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{filter_ranges, for_each_chunk_mut, map};

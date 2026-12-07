@@ -13,6 +13,8 @@
 //! - **Performance:** Reported only from fingerprinted benchmarks on stated hardware.
 
 pub mod dat;
+#[cfg(feature = "frankentorch")]
+pub(crate) mod ft_facade;
 pub mod graph;
 pub mod model;
 pub mod packed_gemm;
@@ -185,6 +187,33 @@ mod tests {
         let idx = bad_gz.len() - 6;
         bad_gz[idx] ^= 1;
         assert!(NedoWeights::from_auto_bytes(&bad_gz).is_err());
+
+        // RFC 1952 FHCRC (flag bit 0x02): valid FHCRC loads; corrupted FHCRC fails closed.
+        let mut fhcrc_hdr = vec![0x1f, 0x8b, 0x08, 0x02, 0, 0, 0, 0, 0, 0xff];
+        let mut hcrc = 0xffff_ffffu32;
+        for &b in &fhcrc_hdr {
+            hcrc ^= u32::from(b);
+            for _ in 0..8 {
+                let m = (hcrc & 1).wrapping_neg();
+                hcrc = (hcrc >> 1) ^ (0xedb8_8320u32 & m);
+            }
+        }
+        let fhcrc = (!hcrc & 0xffff) as u16;
+        fhcrc_hdr.extend_from_slice(&fhcrc.to_le_bytes());
+        let mut gz_fhcrc = fhcrc_hdr;
+        gz_fhcrc.extend_from_slice(&deflated);
+        gz_fhcrc.extend_from_slice(&(!crc).to_le_bytes());
+        gz_fhcrc.extend_from_slice(&(raw_nedw.len() as u32).to_le_bytes());
+        let w_fhcrc = NedoWeights::from_auto_bytes(&gz_fhcrc).expect("valid FHCRC loads");
+        assert_eq!(w_fhcrc.payload_sha256(), w_raw.payload_sha256());
+
+        let mut bad_fhcrc = gz_fhcrc;
+        bad_fhcrc[10] ^= 0xff;
+        assert!(NedoWeights::from_auto_bytes(&bad_fhcrc).is_err());
+
+        // NedoWeights::from_file refuses non-regular paths (directories) fail-closed.
+        let dir_err = NedoWeights::from_file(std::env::temp_dir()).unwrap_err();
+        assert_eq!(dir_err.code, ftx_core::RefusalCode::InvalidDocument);
     }
 
     #[test]

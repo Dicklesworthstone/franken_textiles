@@ -352,6 +352,15 @@ fn expand_box(lo: Vec3, hi: Vec3, motion: f64, extra_pad: f64) -> (Vec3, Vec3) {
 }
 
 #[inline]
+fn pad_box(b: (Vec3, Vec3), extra_pad: f64) -> (Vec3, Vec3) {
+    if extra_pad <= 0.0 {
+        return b;
+    }
+    let p = Vec3::new(extra_pad, extra_pad, extra_pad) * MARGIN_SCALE;
+    (b.0 - p, b.1 + p)
+}
+
+#[inline]
 fn aabbs_separated(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
     a.1.x < b.0.x
         || b.1.x < a.0.x
@@ -413,6 +422,16 @@ impl DatSnapshot {
     /// Builds a fresh deterministic broad-phase candidate snapshot around `reference`.
     #[must_use]
     pub fn build(contact: &Contact, reference: &[Vec3], query_radius: f64, gamma: f64) -> Self {
+        let query_radius = if query_radius.is_finite() {
+            query_radius.max(0.0)
+        } else {
+            0.0
+        };
+        let gamma = if gamma.is_finite() {
+            gamma.clamp(0.05, 1.0)
+        } else {
+            DEFAULT_DAT_GAMMA
+        };
         let pairs = contact.dat_candidates(reference, query_radius);
         Self {
             reference: reference.to_vec(),
@@ -552,12 +571,7 @@ impl DatSnapshot {
                     {
                         continue;
                     }
-                    let t_exp = expand_box(
-                        cloth_tri_boxes[ct].0,
-                        cloth_tri_boxes[ct].1,
-                        0.0,
-                        pair_thickness,
-                    );
+                    let t_exp = pad_box(cloth_tri_boxes[ct], pair_thickness);
                     if aabbs_separated(vert_boxes[cv], t_exp) {
                         continue;
                     }
@@ -583,12 +597,7 @@ impl DatSnapshot {
                     {
                         continue;
                     }
-                    let b_exp = expand_box(
-                        cloth_edge_boxes[b].0,
-                        cloth_edge_boxes[b].1,
-                        0.0,
-                        pair_thickness,
-                    );
+                    let b_exp = pad_box(cloth_edge_boxes[b], pair_thickness);
                     if aabbs_separated(cloth_edge_boxes[a], b_exp) {
                         continue;
                     }

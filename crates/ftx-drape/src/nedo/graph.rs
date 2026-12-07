@@ -60,7 +60,13 @@ impl MeshGraph {
             debug_assert!(deg >= 1, "every vertex carries its self-loop");
             inv_degree.push(1.0 / (deg as f64));
             neighbors.extend_from_slice(list);
-            row_ptr.push(neighbors.len() as u32);
+            let next_ptr = u32::try_from(neighbors.len()).map_err(|_| {
+                Refusal::new(
+                    RefusalCode::OutOfRange,
+                    "mesh graph CSR directed edge count exceeds u32::MAX",
+                )
+            })?;
+            row_ptr.push(next_ptr);
             hasher.update(&(deg as u32).to_le_bytes());
             for &nbr in list.iter() {
                 hasher.update(&nbr.to_le_bytes());

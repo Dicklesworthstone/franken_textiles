@@ -6118,7 +6118,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
   assert.equal(new Set(ids).size,ids.length,'index.html must not contain duplicate element IDs');
   const e=Object.fromEntries(ids.map(id=>[id,new Element()]));
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -24667,6 +24667,119 @@ test('opt-in Newton strategy, Generalized-alpha integrator, microclimate and low
     }
   } });
   assert.match(revBad.e.traceImportText.textContent, /refused/);
+});
+
+test('NeDO local weight validation, fold_up_with_nedo dispatch, and honest no_claim UI wire fail-closed', async () => {
+  // 1. Worker (web/worker.js): refuses NeDO without validated weights, validates weights locally, dispatches fold_up_with_nedo.
+  const sent = [], calls = [];
+  const fakeBytes = new Uint8Array([0x46, 0x54, 0x58, 0x4e, 0x45, 0x44, 0x4f, 0x31]);
+  const values = {
+    default: async () => {}, program_info: () => '{}', calibration_dictionaries: () => '["DICT_4X4_50"]',
+    run: () => ({ page: () => '{"status":"CONVERGED","zip":"round.zip"}', zip: () => new Uint8Array([1]),
+      file: n => new TextEncoder().encode(n === 'pattern.json' ? '{"pieces":[{"placement":{"part":"torso"}}]}' : '{}'), free() {} }),
+    WebBody: class { free() {} },
+    validate_nedo_weights: (arr) => {
+      calls.push({ op: 'validate', len: arr.byteLength });
+      return JSON.stringify({
+        schema: 'ftx-nedo-weights-inspect/1',
+        header: { width: 96, depth: 1 },
+        param_count: 113574,
+        payload_sha256: 'a'.repeat(64),
+      });
+    },
+    fold_up_with_nedo: (_b, _p, _m, _f, settings, _bf, weights) => {
+      calls.push({ op: 'fold_nedo', settings: JSON.parse(settings), weightLen: weights.byteLength });
+      return {
+        report: () => JSON.stringify({
+          gating: [], settled: true,
+          numerical: {
+            newton_strategy: JSON.parse(settings).newton_strategy,
+            nedo: {
+              polish: JSON.parse(settings).newton_strategy.polish,
+              truncation: 'dat',
+              nedo_iterations_total: 12,
+              fixed_budget_steps: JSON.parse(settings).newton_strategy.polish === 'fixed_iterations' ? 1 : 0,
+              weights_sha256: 'a'.repeat(64),
+              ...(JSON.parse(settings).newton_strategy.polish === 'fixed_iterations' ? { no_claim: 'Fixed-budget rollout is not a Newton equilibrium certificate.' } : {}),
+            },
+          },
+        }),
+        viewer: () => '<html/>',
+        free() {},
+      };
+    },
+  };
+  const ctx = vm.createContext({ JSON, Date, TextDecoder, Uint8Array, WebAssembly, Error, self: {}, onmessage: null, postMessage: m => sent.push(m) });
+  const imports = new vm.SyntheticModule(Object.keys(values), function () { for (const [n, v] of Object.entries(values)) this.setExport(n, v); }, { context: ctx });
+  await imports.link(() => {}); await imports.evaluate();
+  const mod = new vm.SourceTextModule(read('worker.js'), { context: ctx, importModuleDynamically: () => imports });
+  await mod.link(() => {}); await mod.evaluate();
+  const send = async data => { await ctx.onmessage({ data }); return sent.at(-1); };
+  assert.equal((await send({ type: 'init', pkg: './pkg/' })).type, 'ready');
+  await send({ type: 'body', request: 2, bytes: new Uint8Array([1]).buffer });
+  await send({ type: 'run', request: 3, req: {} });
+
+  const nedoStrat = { kind: 'nedo', iterations: 8, polish: 'fixed_iterations', truncation: 'dat', inertial_predictor: true, monotone_guard: true };
+  const noWeightsErr = await send({ type: 'fold', request: 4, round: 3, body: 2, newtonStrategy: nedoStrat });
+  assert.equal(noWeightsErr.type, 'error');
+  assert.match(noWeightsErr.message, /NeDO weights/);
+
+  const wReady = await send({ type: 'nedoWeights', request: 5, bytes: fakeBytes.buffer });
+  assert.equal(wReady.type, 'nedoWeightsReady');
+  assert.equal(wReady.info.param_count, 113574);
+
+  const folded = await send({ type: 'fold', request: 6, round: 3, body: 2, newtonStrategy: nedoStrat, nedoWeights: 5 });
+  assert.equal(folded.type, 'folded');
+  assert.equal(calls.at(-1).op, 'fold_nedo');
+  assert.equal(calls.at(-1).weightLen, fakeBytes.byteLength);
+  assert.equal(calls.at(-1).settings.newton_strategy.iterations, 8);
+
+  const badIter = await send({ type: 'fold', request: 7, round: 3, body: 2, newtonStrategy: { ...nedoStrat, iterations: 200 }, nedoWeights: 5 });
+  assert.equal(badIter.type, 'error');
+
+  // 2. Pattern workbench page (web/index.html): disables NeDO controls by default, refuses without weights, displays honest summary + no_claim.
+  const idx = draftingPage();
+  idx.worker.onmessage({ data: { type: 'ready', info: { zouave_bolero: { title: 'Bolero', style: {} } }, sheetDictionaries: [], dxf: 'built in', version: 'wasm' } });
+  assert.equal(idx.e.nedoWeightsFile.disabled, true);
+  assert.equal(idx.e.drapeNedoIterations.disabled, true);
+  idx.e.bodyFile.files = [new Blob([new Uint8Array([1])])];
+  await idx.e.bodyFile.handlers.change();
+  idx.worker.onmessage({ data: { type: 'bodyReady', request: idx.messages.findLast(m => m.type === 'body').request } });
+  await idx.e.go.handlers.click();
+  idx.worker.onmessage({ data: { type: 'result', request: idx.messages.findLast(m => m.type === 'run').request, res: { title: 'Bolero', status: 'CONVERGED', basis: {}, zip: 'r.zip' }, blobs: {}, foldable: true, bodyCheckable: true, roundSources: { pattern: '{}', measurements: '{}', fit: '{}' } } });
+
+  idx.e.drapeNewtonStrategy.value = 'nedo_fixed';
+  idx.e.drapeNewtonStrategy.handlers.change();
+  assert.equal(idx.e.nedoWeightsFile.disabled, false);
+  assert.equal(idx.e.drapeNedoIterations.disabled, false);
+  idx.e.drapeNedoIterations.value = '12';
+  const beforeNoW = idx.messages.length;
+  idx.e.foldGo.handlers.click();
+  assert.equal(idx.messages.length, beforeNoW, 'fold with NeDO must refuse before loading weights');
+  assert.match(idx.e.errorText.textContent, /NeDO weights/);
+
+  idx.e.nedoWeightsFile.files = [new Blob([fakeBytes])];
+  await idx.e.nedoWeightsFile.handlers.change();
+  const wReq = idx.messages.findLast(m => m.type === 'nedoWeights').request;
+  idx.worker.onmessage({ data: { type: 'nedoWeightsReady', request: wReq, info: { header: { width: 96, depth: 1 }, param_count: 113574, payload_sha256: 'a'.repeat(64) } } });
+  assert.match(idx.e.nedoWeightsStatus.textContent, /W=96, D=1, 113574 params/);
+
+  idx.e.foldGo.handlers.click();
+  const foldMsg = idx.messages.findLast(m => m.type === 'fold');
+  assert.equal(foldMsg.newtonStrategy.kind, 'nedo');
+  assert.equal(foldMsg.newtonStrategy.polish, 'fixed_iterations');
+  assert.equal(foldMsg.newtonStrategy.iterations, 12);
+  assert.equal(foldMsg.nedoWeights, wReq);
+  const rep = {
+    settled: true, gating: [], body: { legs: 'standing', leg_fraction: 1 },
+    numerical: {
+      newton_strategy: foldMsg.newtonStrategy,
+      nedo: { polish: 'fixed_iterations', truncation: 'dat', nedo_iterations_total: 24, fixed_budget_steps: 2, weights_sha256: 'a'.repeat(64), no_claim: 'Fixed-budget NeDO is not a Newton equilibrium certificate.' },
+    },
+  };
+  idx.worker.onmessage({ data: { type: 'folded', request: foldMsg.request, report: rep, reportText: JSON.stringify(rep), viewer: '<html/>' } });
+  assert.match(idx.e.foldSummary.innerHTML, /NeDO: 24 iters \(fixed_iterations, dat, weights aaaaaaaaaaaa\)/);
+  assert.match(idx.e.foldSummary.innerHTML, /NeDO fixed-budget \(2 steps\): Fixed-budget NeDO is not a Newton equilibrium certificate/);
 });
 
 test('opt-in custom drape schedule and guided scenario solver/integrator wire fail-closed across both workbenches and workers', async () => {

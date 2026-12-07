@@ -1,23 +1,42 @@
-//! Deterministic pure-Rust forward pass of `LearnedOptimizer` (`zhojyu/nedo/nedo/nn/network.py`).
+//! Deterministic pure-Rust mega-fused forward pass of `LearnedOptimizer`
+//! (`zhojyu/nedo/nedo/nn/network.py`).
 //!
-//! Uses pre-packed `MR = 4, NR = 8` register-tiled `f32` GEMM ([`super::packed_gemm::PackedLinear`],
-//! lifted in safe form from `/dp/frankentts`), pre-folded `LayerNorm` affine weights
-//! (`zhojyu/nedo/nedo/nn/fused.py`), zero-allocation steady-state scratch buffers, and
-//! [`ftx_core::det`] transcendentals (`tanh`, `exp`, `erf`, `ln`) so native debug, native release,
-//! `--features parallel`, and `wasm32-unknown-unknown` produce bit-identical updates.
+//! # Mega-Fused Hyper-Kernel Architecture
+//! - **2-stage L1-resident vertex-tile pipeline** (`TILE_V = 16` vertices/tile): NeDO (`D = 1`)
+//!   has only ONE cross-vertex data dependency (`norm1 -> 1-ring CSR mean`); every other op is
+//!   strictly vertex-local. Collapsing the 12 per-layer passes into `1 + D` parallel vertex-tile
+//!   dispatches eliminates the `[N, 4W]` heap buffer completely and keeps the `16 × 4W` MLP
+//!   activation tile (`24 KiB` at `W = 96`) resident in L1d cache between `mlp0_folded` and `mlp2`.
+//! - **Pre-packed register-tiled GEMM** ([`super::packed_gemm::PackedLinear`]) with pre-folded
+//!   `LayerNorm` affine weights (`zhojyu/nedo/nedo/nn/fused.py`) and fused in-register `SiLU` /
+//!   `GELU` / residual-add epilogues.
+//! - **Branchless deterministic `f32` activations** (`exp_neg_f32_det`, `silu_f32`, `gelu_f32`,
+//!   `tanh_f32_det`) and native `f32` `LayerNorm` / CSR neighbor mean (matching PyTorch `float32`
+//!   and `/dp/frankentorch`'s `layer_norm_forward_f32`), keeping native debug, native release,
+//!   `--features parallel`, and `wasm32-unknown-unknown` bit-identical.
 
 use std::ops::Range;
 
 use ftx_core::{Refusal, RefusalCode, Vec3, det};
 
+#[cfg(feature = "frankentorch")]
+use super::ft_facade::{FtTileMeta, choose_ft_tile_v};
 use super::graph::MeshGraph;
-use super::weights::{INPUT_DIM, MAX_WIDTH, NedoWeights};
+use super::packed_gemm::tanh_f32_det;
+#[cfg(feature = "frankentorch")]
+use super::packed_gemm::{gelu_f32, silu_f32};
+use super::weights::{INPUT_DIM, NedoWeights};
 use crate::par;
 
-const F32_TINY: f64 = f32::MIN_POSITIVE as f64; // 1.1754943508222875e-38
-const INV_SQRT2: f64 = std::f64::consts::FRAC_1_SQRT_2;
-/// Vertex chunk size for parallel row-split GEMM (multiple of `packed_gemm::MR = 4`).
-const VERT_CHUNK: usize = 64;
+const F32_TINY: f64 = f32::MIN_POSITIVE as f64; // 2^-126 = 1.1754943508222875e-38
+/// Exact `sqrt(f32::MIN_POSITIVE) = 2^-63`, matching upstream `sqrt(clamp(mean(g^2), min=tiny))`.
+const F32_TINY_SQRT: f64 = f64::from_bits((1023 - 63) << 52);
+/// Vertices processed per L1-resident mega-fused tile (exact multiple of `MR = 4` and `SGEMM MR = 8`).
+/// At `W = 96`, the `mlp_4w` tile (`16 × 384 × 4 B = 24 KiB`) + `buf_w` (`6 KiB`) fits inside a
+/// 32 KiB L1 data cache while yielding 8 tiles at `N = 121` for clean 4–8T load balancing.
+const TILE_V: usize = 16;
+/// Stack-backed tile width threshold (covers the pinned `W = 96` checkpoint with zero worker allocs).
+const STACK_W: usize = 96;
 
 /// Coordinate-frame adapter between FrankenTextiles (z-up, wearer facing `-y`) and NeDO's
 /// upstream checkpoint training convention (y-up, gravity along `-y`).
@@ -204,17 +223,16 @@ pub fn validate_component_ranges(num_verts: usize, ranges: &[Range<usize>]) -> R
     Ok(())
 }
 
-/// Preallocated scratch buffers reused across NeDO iterations (zero steady-state heap allocations).
+/// Preallocated scratch buffers reused across NeDO iterations (zero steady-state heap allocations;
+/// `[N, 4W]` MLP activations live strictly in L1-resident vertex tiles rather than heap RAM).
 #[derive(Clone, Debug, Default)]
 pub struct NedoScratch {
     raw_grad: Vec<[f64; 3]>,
     free_net: Vec<[bool; 3]>,
     vert_comp: Vec<usize>,
-    features: Vec<f32>,
     hidden: Vec<f32>,
     aux_w: Vec<f32>,
-    mean_w: Vec<f32>,
-    mlp_4w: Vec<f32>,
+    norm_out: Vec<f32>,
     dir_raw: Vec<f32>,
     pooled_f64: Vec<f64>,
     pooled_f32: Vec<f32>,
@@ -225,21 +243,16 @@ impl NedoScratch {
     /// Ensures every internal buffer is sized for `(num_verts, width)`.
     pub fn ensure(&mut self, num_verts: usize, width: usize) {
         let nw = num_verts * width;
-        let n4w = nw * 4;
         if self.raw_grad.len() != num_verts {
             self.raw_grad.resize(num_verts, [0.0; 3]);
             self.free_net.resize(num_verts, [false; 3]);
             self.vert_comp.resize(num_verts, 0);
-            self.features.resize(num_verts * INPUT_DIM, 0.0);
             self.dir_raw.resize(num_verts * 3, 0.0);
         }
         if self.hidden.len() != nw {
             self.hidden.resize(nw, 0.0);
             self.aux_w.resize(nw, 0.0);
-            self.mean_w.resize(nw, 0.0);
-        }
-        if self.mlp_4w.len() != n4w {
-            self.mlp_4w.resize(n4w, 0.0);
+            self.norm_out.resize(nw, 0.0);
         }
         if self.pooled_f64.len() != width {
             self.pooled_f64.resize(width, 0.0);
@@ -249,89 +262,337 @@ impl NedoScratch {
     }
 }
 
-#[inline]
+/// Per-worker L1-resident tile workspace for Stage 1 (zero heap allocation for `W <= 96`).
+#[allow(clippy::large_enum_variant)]
+enum Stage1Tile {
+    Stack {
+        feat: [f32; TILE_V * INPUT_DIM],
+        mid: [f32; TILE_V * STACK_W],
+    },
+    Heap {
+        feat: [f32; TILE_V * INPUT_DIM],
+        mid: Vec<f32>,
+    },
+}
+
+impl Stage1Tile {
+    fn new(w: usize) -> Self {
+        if w <= STACK_W {
+            Self::Stack {
+                feat: [0.0_f32; TILE_V * INPUT_DIM],
+                mid: [0.0_f32; TILE_V * STACK_W],
+            }
+        } else {
+            Self::Heap {
+                feat: [0.0_f32; TILE_V * INPUT_DIM],
+                mid: vec![0.0_f32; TILE_V * w],
+            }
+        }
+    }
+
+    #[inline]
+    fn slices(&mut self, m: usize, w: usize) -> (&mut [f32], &mut [f32]) {
+        match self {
+            Self::Stack { feat, mid } => (&mut feat[..m * INPUT_DIM], &mut mid[..m * w]),
+            Self::Heap { feat, mid } => (&mut feat[..m * INPUT_DIM], &mut mid[..m * w]),
+        }
+    }
+}
+
+/// Per-worker L1-resident tile workspace for Stage 2 (`30 KiB` total at `W = 96`, zero heap
+/// allocation for `W <= 96`).
+#[allow(clippy::large_enum_variant)]
+enum Stage2Tile {
+    Stack {
+        buf_w: [f32; TILE_V * STACK_W],
+        mlp_4w: [f32; TILE_V * 4 * STACK_W],
+    },
+    Heap {
+        buf_w: Vec<f32>,
+        mlp_4w: Vec<f32>,
+    },
+}
+
+impl Stage2Tile {
+    fn new(w: usize) -> Self {
+        if w <= STACK_W {
+            Self::Stack {
+                buf_w: [0.0_f32; TILE_V * STACK_W],
+                mlp_4w: [0.0_f32; TILE_V * 4 * STACK_W],
+            }
+        } else {
+            Self::Heap {
+                buf_w: vec![0.0_f32; TILE_V * w],
+                mlp_4w: vec![0.0_f32; TILE_V * 4 * w],
+            }
+        }
+    }
+
+    #[inline]
+    fn slices(&mut self, m: usize, w: usize) -> (&mut [f32], &mut [f32]) {
+        let mw = m * w;
+        let m4w = mw * 4;
+        match self {
+            Self::Stack { buf_w, mlp_4w } => (&mut buf_w[..mw], &mut mlp_4w[..m4w]),
+            Self::Heap { buf_w, mlp_4w } => (&mut buf_w[..mw], &mut mlp_4w[..m4w]),
+        }
+    }
+}
+
+#[inline(always)]
 fn soft_clip(v: f64) -> f32 {
-    (10.0 * det::tanh(v * 0.1)) as f32
+    // Clamp in f64 before f32 cast so extreme unnormalized ratios (e.g. 1e12) saturate cleanly
+    // to +-10.0 without casting to f32::INFINITY (`tanh(10.0) == 1.0` in f32).
+    let scaled = (v * 0.1).clamp(-10.0, 10.0) as f32;
+    10.0_f32 * tanh_f32_det(scaled)
 }
 
+/// Standardize `src` to zero-mean / unit-variance in native `f32` (matching PyTorch `float32`
+/// `F.layer_norm` and `/dp/frankentorch`'s `layer_norm_forward_f32`, without affine `γ, β`, which
+/// are pre-folded into the downstream `PackedLinear` layer in `f64`).
 #[inline]
-fn silu_f32(x: f32) -> f32 {
-    let xd = f64::from(x);
-    let y = if xd >= 0.0 {
-        xd / (1.0 + det::exp(-xd))
-    } else {
-        let e = det::exp(xd);
-        xd * (e / (1.0 + e))
-    };
-    y as f32
-}
-
-/// Fast deterministic `erf(x)` via Abramowitz & Stegun 7.1.26 (`|err| <= 1.5e-7`, giving
-/// `|GELU err| <= 2.2e-7` — ~1 ULP in `f32`, ~80x faster than 106-bit `det::erf` double-double
-/// series while remaining 100% pure-safe, zero-`libm`, and bit-identical across x86_64/arm64/wasm32).
-#[inline]
-fn erf_as7126_f64(x: f64) -> f64 {
-    let a = x.abs();
-    let y = if a >= 6.0 {
-        1.0
-    } else {
-        let t = 1.0 / (1.0 + 0.327_591_1 * a);
-        let poly =
-            ((((1.061_405_429 * t - 1.453_152_027) * t + 1.421_413_741) * t - 0.284_496_736) * t
-                + 0.254_829_592)
-                * t;
-        1.0 - poly * det::exp(-(a * a))
-    };
-    if x.is_sign_negative() { -y } else { y }
-}
-
-#[inline]
-fn gelu_f32(x: f32) -> f32 {
-    let xd = f64::from(x);
-    (0.5 * xd * (1.0 + erf_as7126_f64(xd * INV_SQRT2))) as f32
-}
-
-/// Standardize `src` to zero-mean / unit-variance (without affine `γ, β`, which are pre-folded
-/// into the downstream `PackedLinear` layer in `f64`).
-#[inline]
-fn standardize_row(src: &[f32], eps: f64, dst: &mut [f32]) {
-    let w = src.len();
-    let inv_w = 1.0 / (w as f64);
-    let mut sum = 0.0_f64;
+fn standardize_row_f32(src: &[f32], eps: f32, dst: &mut [f32]) {
+    let inv_w = 1.0_f32 / (src.len() as f32);
+    let mut sum = 0.0_f32;
     for &x in src {
-        sum += f64::from(x);
+        sum += x;
     }
     let mean = sum * inv_w;
-    let mut var_sum = 0.0_f64;
+    let mut var_sum = 0.0_f32;
     for &x in src {
-        let d = f64::from(x) - mean;
+        let d = x - mean;
         var_sum += d * d;
     }
-    let inv_std = 1.0 / (var_sum * inv_w + eps).sqrt();
-    for (s, d) in src.iter().zip(dst.iter_mut()) {
-        *d = ((f64::from(*s) - mean) * inv_std) as f32;
+    let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+    for (d, &s) in dst.iter_mut().zip(src) {
+        *d = (s - mean) * inv_std;
     }
 }
 
-/// Full `LayerNorm(x; γ, β, eps)` used before graph neighbor aggregation (`norm1`).
+/// Full `LayerNorm(x; γ, β, eps)` in native `f32` used before graph neighbor aggregation (`norm1`).
 #[inline]
-fn layer_norm_affine_row(src: &[f32], gamma: &[f32], beta: &[f32], eps: f64, dst: &mut [f32]) {
-    let w = src.len();
-    let inv_w = 1.0 / (w as f64);
-    let mut sum = 0.0_f64;
+fn layer_norm_affine_row_f32(src: &[f32], gamma: &[f32], beta: &[f32], eps: f32, dst: &mut [f32]) {
+    let inv_w = 1.0_f32 / (src.len() as f32);
+    let mut sum = 0.0_f32;
     for &x in src {
-        sum += f64::from(x);
+        sum += x;
     }
     let mean = sum * inv_w;
-    let mut var_sum = 0.0_f64;
+    let mut var_sum = 0.0_f32;
     for &x in src {
-        let d = f64::from(x) - mean;
+        let d = x - mean;
         var_sum += d * d;
     }
-    let inv_std = 1.0 / (var_sum * inv_w + eps).sqrt();
-    for c in 0..w {
-        let z = (f64::from(src[c]) - mean) * inv_std;
-        dst[c] = (z * f64::from(gamma[c]) + f64::from(beta[c])) as f32;
+    let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+    for (((d, &s), &g), &b) in dst.iter_mut().zip(src).zip(gamma).zip(beta) {
+        *d = ((s - mean) * inv_std) * g + b;
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn bias_and_layer_norm_affine_rows_f32(
+    tmp: &[f32],
+    bias: &[f32],
+    gamma: &[f32],
+    beta: &[f32],
+    eps: f32,
+    w: usize,
+    hidden_dst: &mut [f32],
+    aux_dst: &mut [f32],
+) {
+    let inv_w = 1.0_f32 / (w as f32);
+    for ((t_row, h_row), a_row) in tmp
+        .chunks_exact(w)
+        .zip(hidden_dst.chunks_exact_mut(w))
+        .zip(aux_dst.chunks_exact_mut(w))
+    {
+        let mut sum = 0.0_f32;
+        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
+            let v = t + b;
+            *h = v;
+            sum += v;
+        }
+        let mean = sum * inv_w;
+        let mut var_sum = 0.0_f32;
+        for &v in h_row.iter() {
+            let d = v - mean;
+            var_sum += d * d;
+        }
+        let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+        for (((a, &v), &g), &b) in a_row.iter_mut().zip(h_row.iter()).zip(gamma).zip(beta) {
+            *a = ((v - mean) * inv_std) * g + b;
+        }
+    }
+}
+
+/// Fused residual-add + bias + standardization (zero-alloc tile adaptation of
+/// `/dp/frankentorch`'s `add_layer_norm_forward_f32` pattern).
+#[cfg(feature = "frankentorch")]
+#[inline]
+fn add_bias_residual_and_standardize_rows_f32(
+    tmp: &[f32],
+    bias: &[f32],
+    eps: f32,
+    w: usize,
+    hidden_inout: &mut [f32],
+    z_dst: &mut [f32],
+) {
+    let inv_w = 1.0_f32 / (w as f32);
+    for ((t_row, h_row), z_row) in tmp
+        .chunks_exact(w)
+        .zip(hidden_inout.chunks_exact_mut(w))
+        .zip(z_dst.chunks_exact_mut(w))
+    {
+        let mut sum = 0.0_f32;
+        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
+            let v = *h + (t + b);
+            *h = v;
+            sum += v;
+        }
+        let mean = sum * inv_w;
+        let mut var_sum = 0.0_f32;
+        for &v in h_row.iter() {
+            let d = v - mean;
+            var_sum += d * d;
+        }
+        let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+        for (z, &v) in z_row.iter_mut().zip(h_row.iter()) {
+            *z = (v - mean) * inv_std;
+        }
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn add_bias_residual_and_layer_norm_affine_rows_f32(
+    tmp: &[f32],
+    bias: &[f32],
+    gamma: &[f32],
+    beta: &[f32],
+    eps: f32,
+    w: usize,
+    hidden_inout: &mut [f32],
+    aux_dst: &mut [f32],
+) {
+    let inv_w = 1.0_f32 / (w as f32);
+    for ((t_row, h_row), a_row) in tmp
+        .chunks_exact(w)
+        .zip(hidden_inout.chunks_exact_mut(w))
+        .zip(aux_dst.chunks_exact_mut(w))
+    {
+        let mut sum = 0.0_f32;
+        for ((h, &t), &b) in h_row.iter_mut().zip(t_row).zip(bias) {
+            let v = *h + (t + b);
+            *h = v;
+            sum += v;
+        }
+        let mean = sum * inv_w;
+        let mut var_sum = 0.0_f32;
+        for &v in h_row.iter() {
+            let d = v - mean;
+            var_sum += d * d;
+        }
+        let inv_std = 1.0_f32 / (var_sum * inv_w + eps).sqrt();
+        for (((a, &v), &g), &b) in a_row.iter_mut().zip(h_row.iter()).zip(gamma).zip(beta) {
+            *a = ((v - mean) * inv_std) * g + b;
+        }
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+#[inline]
+fn add_bias_gelu_inplace_f32(buf: &mut [f32], bias: &[f32], cols: usize) {
+    for row in buf.chunks_exact_mut(cols) {
+        for (v, &b) in row.iter_mut().zip(bias) {
+            *v = gelu_f32(*v + b);
+        }
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+#[inline]
+fn add_bias_silu_inplace_f32(buf: &mut [f32], bias: &[f32], cols: usize) {
+    for row in buf.chunks_exact_mut(cols) {
+        for (v, &b) in row.iter_mut().zip(bias) {
+            *v = silu_f32(*v + b);
+        }
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+struct FtStage1Tile {
+    feat: Vec<f32>,
+    mid: Vec<f32>,
+    tmp_w: Vec<f32>,
+    meta: FtTileMeta,
+}
+
+#[cfg(feature = "frankentorch")]
+impl FtStage1Tile {
+    fn new(tile_v: usize, w: usize) -> Self {
+        Self {
+            feat: vec![0.0_f32; tile_v * INPUT_DIM],
+            mid: vec![0.0_f32; tile_v * w],
+            tmp_w: vec![0.0_f32; tile_v * w],
+            meta: FtTileMeta::new(tile_v, w),
+        }
+    }
+}
+
+#[cfg(feature = "frankentorch")]
+struct FtStage2Tile {
+    buf_w: Vec<f32>,
+    tmp_w: Vec<f32>,
+    mlp_4w: Vec<f32>,
+    meta: FtTileMeta,
+}
+
+#[cfg(feature = "frankentorch")]
+impl FtStage2Tile {
+    fn new(tile_v: usize, w: usize) -> Self {
+        Self {
+            buf_w: vec![0.0_f32; tile_v * w],
+            tmp_w: vec![0.0_f32; tile_v * w],
+            mlp_4w: vec![0.0_f32; tile_v * 4 * w],
+            meta: FtTileMeta::new(tile_v, w),
+        }
+    }
+}
+
+/// 1-ring CSR neighbor mean for vertices `v0..v0+m` in native `f32`, writing directly into
+/// L1-resident `mean_tile[m * w]`.
+#[inline]
+fn csr_neighbor_mean_tile_f32(
+    graph: &MeshGraph,
+    normed: &[f32],
+    v0: usize,
+    m: usize,
+    w: usize,
+    mean_tile: &mut [f32],
+) {
+    for (local_v, dst) in mean_tile[..m * w].chunks_exact_mut(w).enumerate() {
+        let i = v0 + local_v;
+        let nbrs = graph.neighbors(i);
+        let inv_deg = graph.inv_degree(i) as f32;
+        if let Some((&first, rest)) = nbrs.split_first() {
+            let f_base = (first as usize) * w;
+            dst.copy_from_slice(&normed[f_base..f_base + w]);
+            for &nbr in rest {
+                let base = (nbr as usize) * w;
+                let src_row = &normed[base..base + w];
+                for (a, &s) in dst.iter_mut().zip(src_row) {
+                    *a += s;
+                }
+            }
+            for a in dst.iter_mut() {
+                *a *= inv_deg;
+            }
+        } else {
+            dst.fill(0.0_f32);
+        }
     }
 }
 
@@ -358,8 +619,7 @@ fn free_rms_range(raw_grad: &[[f64; 3]], free_net: &[[bool; 3]], range: Range<us
         }
     }
     let count = free_count.max(1) as f64;
-    let mean_sq = (sq_sum / count).max(F32_TINY);
-    (peak * mean_sq.sqrt()).max(F32_TINY)
+    (peak * (sq_sum / count).sqrt()).max(F32_TINY_SQRT)
 }
 
 /// Runs one deterministic `LearnedOptimizer` forward pass over `gradient_world`, updating
@@ -399,8 +659,7 @@ pub fn forward_step(
     }
 
     let w = weights.width();
-    let w4 = 4 * w;
-    let eps = weights.layer_norm_eps();
+    let eps = weights.layer_norm_eps() as f32;
     scratch.ensure(n, w);
 
     // 1. Rotate gradients & free-DOF masks into canonical network frame, masking fixed axes to 0.
@@ -422,7 +681,7 @@ pub fn forward_step(
         ];
     }
 
-    // 2. Per-component overflow-safe RMS and previous update scales.
+    // 2. Per-component overflow-safe RMS and previous update scales (kept in f64 for wide dynamic range).
     let num_comp = history.component_ranges.len();
     let mut comp_rms = Vec::with_capacity(num_comp);
     let mut comp_upd_scale = Vec::with_capacity(num_comp);
@@ -451,189 +710,327 @@ pub fn forward_step(
         comp_upd_scale.push(us);
     }
 
-    // 3. Build 9-channel soft-clipped features `[N, 9]`.
+    // 3–4. Run Stage 1 (encoder + norm1) and Stage 2 (graph blocks + output norm + direction head).
+    // When `--features frankentorch` is enabled and `W >= FT_MIN_KN` (true for the pinned W=96
+    // model), route the 5 heavy GEMMs (98.9% of FLOPs) through `ft_facade` (runtime-dispatched
+    // AVX2+FMA `sgemm_reused_output` + MXCSR restore) using L2-resident load-balanced tiles.
+    #[cfg(feature = "frankentorch")]
+    let ran_ft = if let (Some(enc2_ft), Some(dir0_ft)) =
+        (weights.enc2.ft_weight(), weights.dir0_folded.ft_weight())
     {
-        let raw_grad = &scratch.raw_grad;
-        let free_net = &scratch.free_net;
-        let vert_comp = &scratch.vert_comp;
-        let last_grad = &history.last_gradient;
-        let last_upd = &history.last_update;
-        par::for_each_chunk_mut(
-            &mut scratch.features,
-            VERT_CHUNK * INPUT_DIM,
-            |chunk_idx, out| {
-                let start_v = chunk_idx * VERT_CHUNK;
-                for (local_v, feat) in out.as_chunks_mut::<INPUT_DIM>().0.iter_mut().enumerate() {
-                    let i = start_v + local_v;
-                    let c = vert_comp[i];
-                    let rms = comp_rms[c];
-                    let us = comp_upd_scale[c];
-                    let fm = free_net[i];
-                    for a in 0..3 {
-                        feat[a] = soft_clip(raw_grad[i][a] / rms);
-                        let lg = if fm[a] { last_grad[i][a] } else { 0.0 };
-                        let lu = if fm[a] { last_upd[i][a] } else { 0.0 };
-                        feat[3 + a] = soft_clip(lg / rms);
-                        feat[6 + a] = soft_clip(lu / us[a]);
-                    }
-                }
-            },
-        );
-    }
-
-    // 4. Input encoder: features[N, 9] -> enc0 -> SiLU -> aux_w[N, W] -> enc2 -> hidden[N, W].
-    {
-        let feat_ref = &scratch.features;
-        let enc0 = &weights.enc0;
-        par::for_each_chunk_mut(&mut scratch.aux_w, VERT_CHUNK * w, |chunk_idx, out| {
-            let m = out.len() / w;
-            let v0 = chunk_idx * VERT_CHUNK;
-            enc0.matmul(&feat_ref[v0 * INPUT_DIM..(v0 + m) * INPUT_DIM], m, out);
-            for val in out.iter_mut() {
-                *val = silu_f32(*val);
-            }
-        });
-    }
-    {
-        let mid_ref = &scratch.aux_w;
-        let enc2 = &weights.enc2;
-        par::for_each_chunk_mut(&mut scratch.hidden, VERT_CHUNK * w, |chunk_idx, out| {
-            let m = out.len() / w;
-            let v0 = chunk_idx * VERT_CHUNK;
-            enc2.matmul(&mid_ref[v0 * w..(v0 + m) * w], m, out);
-        });
-    }
-
-    // 5. Depth x MeanGraphBlock.
-    for blk in &weights.blocks {
-        // 5a. LayerNorm1(hidden) -> aux_w
+        let tile_v = choose_ft_tile_v(n, w);
+        let tile_w = tile_v * w;
+        let tile_dir = tile_v * 3;
         {
-            let hidden_ref = &scratch.hidden;
-            par::for_each_chunk_mut(&mut scratch.aux_w, VERT_CHUNK * w, |chunk_idx, out| {
-                let start_v = chunk_idx * VERT_CHUNK;
-                for (local_v, dst) in out.chunks_exact_mut(w).enumerate() {
-                    let i = start_v + local_v;
-                    layer_norm_affine_row(
-                        &hidden_ref[i * w..(i + 1) * w],
-                        &blk.norm1_w,
-                        &blk.norm1_b,
-                        eps,
-                        dst,
-                    );
-                }
-            });
-        }
+            let raw_grad = &scratch.raw_grad;
+            let free_net = &scratch.free_net;
+            let vert_comp = &scratch.vert_comp;
+            let last_grad = &history.last_gradient;
+            let last_upd = &history.last_update;
+            let enc0 = &weights.enc0;
+            let enc2_bias = weights.enc2.bias();
+            let blk0 = &weights.blocks[0];
 
-        // 5b. 1-ring CSR neighbor mean(aux_w) -> mean_w (accumulated in f64 in canonical neighbor
-        //     order with contiguous channel-major sweeps for L1/SIMD locality).
-        {
-            let normed_ref = &scratch.aux_w;
-            par::for_each_chunk_mut(&mut scratch.mean_w, VERT_CHUNK * w, |chunk_idx, out| {
-                let start_v = chunk_idx * VERT_CHUNK;
-                let mut acc_buf = [0.0_f64; MAX_WIDTH];
-                let acc = &mut acc_buf[..w];
-                for (local_v, dst) in out.chunks_exact_mut(w).enumerate() {
-                    let i = start_v + local_v;
-                    acc.fill(0.0);
-                    let nbrs = graph.neighbors(i);
-                    let inv_deg = graph.inv_degree(i);
-                    for &nbr in nbrs {
-                        let src_row = &normed_ref[(nbr as usize) * w..(nbr as usize + 1) * w];
-                        for (a, &s) in acc.iter_mut().zip(src_row) {
-                            *a += f64::from(s);
+            par::for_each_chunk_zip2_init_mut(
+                &mut scratch.hidden,
+                tile_w,
+                &mut scratch.aux_w,
+                tile_w,
+                || FtStage1Tile::new(tile_v, w),
+                |tile, chunk_idx, hidden_chunk, aux_chunk| {
+                    let m = hidden_chunk.len() / w;
+                    let v0 = chunk_idx * tile_v;
+                    let feat_slice = &mut tile.feat[..m * INPUT_DIM];
+                    let mid_slice = &mut tile.mid[..m * w];
+
+                    for (local_v, feat) in feat_slice
+                        .as_chunks_mut::<INPUT_DIM>()
+                        .0
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let i = v0 + local_v;
+                        let c = vert_comp[i];
+                        let inv_rms = 1.0 / comp_rms[c];
+                        let us = comp_upd_scale[c];
+                        let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
+                        let fm = free_net[i];
+                        for a in 0..3 {
+                            feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
+                            let lg = if fm[a] { last_grad[i][a] } else { 0.0 };
+                            let lu = if fm[a] { last_upd[i][a] } else { 0.0 };
+                            feat[3 + a] = soft_clip(lg * inv_rms);
+                            feat[6 + a] = soft_clip(lu * inv_us[a]);
                         }
                     }
-                    for (d, &a) in dst.iter_mut().zip(acc.iter()) {
-                        *d = (a * inv_deg) as f32;
+
+                    enc0.matmul_silu(feat_slice, m, mid_slice);
+                    enc2_ft.matmul_into(mid_slice, m, &tile.meta, &mut tile.tmp_w);
+                    bias_and_layer_norm_affine_rows_f32(
+                        &tile.tmp_w[..m * w],
+                        enc2_bias,
+                        &blk0.norm1_w,
+                        &blk0.norm1_b,
+                        eps,
+                        w,
+                        hidden_chunk,
+                        aux_chunk,
+                    );
+                },
+            );
+        }
+
+        let num_blocks = weights.blocks.len();
+        for b in 0..num_blocks {
+            let blk = &weights.blocks[b];
+            let next_blk = weights.blocks.get(b + 1);
+            let norm_in = &scratch.aux_w;
+            let proj_ft = blk.proj.ft_weight().expect("proj ft_weight when W >= 32");
+            let mlp0_ft = blk
+                .mlp0_folded
+                .ft_weight()
+                .expect("mlp0 ft_weight when W >= 32");
+            let mlp2_ft = blk.mlp2.ft_weight().expect("mlp2 ft_weight when W >= 32");
+            let w4 = 4 * w;
+
+            if let Some(nb) = next_blk {
+                par::for_each_chunk_zip2_init_mut(
+                    &mut scratch.hidden,
+                    tile_w,
+                    &mut scratch.norm_out,
+                    tile_w,
+                    || FtStage2Tile::new(tile_v, w),
+                    |tile, chunk_idx, hidden_chunk, next_aux_chunk| {
+                        let m = hidden_chunk.len() / w;
+                        let v0 = chunk_idx * tile_v;
+                        let buf_w = &mut tile.buf_w[..m * w];
+
+                        csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
+                        proj_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.tmp_w);
+                        add_bias_residual_and_standardize_rows_f32(
+                            &tile.tmp_w[..m * w],
+                            blk.proj.bias(),
+                            eps,
+                            w,
+                            hidden_chunk,
+                            buf_w,
+                        );
+                        mlp0_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.mlp_4w);
+                        add_bias_gelu_inplace_f32(
+                            &mut tile.mlp_4w[..m * w4],
+                            blk.mlp0_folded.bias(),
+                            w4,
+                        );
+                        mlp2_ft.matmul_into(&tile.mlp_4w[..m * w4], m, &tile.meta, &mut tile.tmp_w);
+                        add_bias_residual_and_layer_norm_affine_rows_f32(
+                            &tile.tmp_w[..m * w],
+                            blk.mlp2.bias(),
+                            &nb.norm1_w,
+                            &nb.norm1_b,
+                            eps,
+                            w,
+                            hidden_chunk,
+                            next_aux_chunk,
+                        );
+                    },
+                );
+                std::mem::swap(&mut scratch.aux_w, &mut scratch.norm_out);
+            } else {
+                let dir0_bias = weights.dir0_folded.bias();
+                let dir2 = &weights.dir2;
+                par::for_each_chunk_zip3_init_mut(
+                    &mut scratch.hidden,
+                    tile_w,
+                    &mut scratch.norm_out,
+                    tile_w,
+                    &mut scratch.dir_raw,
+                    tile_dir,
+                    || FtStage2Tile::new(tile_v, w),
+                    |tile, chunk_idx, hidden_chunk, norm_out_chunk, dir_raw_chunk| {
+                        let m = hidden_chunk.len() / w;
+                        let v0 = chunk_idx * tile_v;
+                        let buf_w = &mut tile.buf_w[..m * w];
+
+                        csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
+                        proj_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.tmp_w);
+                        add_bias_residual_and_standardize_rows_f32(
+                            &tile.tmp_w[..m * w],
+                            blk.proj.bias(),
+                            eps,
+                            w,
+                            hidden_chunk,
+                            buf_w,
+                        );
+                        mlp0_ft.matmul_into(buf_w, m, &tile.meta, &mut tile.mlp_4w);
+                        add_bias_gelu_inplace_f32(
+                            &mut tile.mlp_4w[..m * w4],
+                            blk.mlp0_folded.bias(),
+                            w4,
+                        );
+                        mlp2_ft.matmul_into(&tile.mlp_4w[..m * w4], m, &tile.meta, &mut tile.tmp_w);
+                        add_bias_residual_and_standardize_rows_f32(
+                            &tile.tmp_w[..m * w],
+                            blk.mlp2.bias(),
+                            eps,
+                            w,
+                            hidden_chunk,
+                            norm_out_chunk,
+                        );
+                        dir0_ft.matmul_into(norm_out_chunk, m, &tile.meta, &mut tile.tmp_w);
+                        add_bias_silu_inplace_f32(&mut tile.tmp_w[..m * w], dir0_bias, w);
+                        dir2.matmul(&tile.tmp_w[..m * w], m, dir_raw_chunk);
+                    },
+                );
+            }
+        }
+        true
+    } else {
+        false
+    };
+    #[cfg(not(feature = "frankentorch"))]
+    let ran_ft = false;
+
+    if !ran_ft {
+        // 3. MEGA-FUSED STAGE 1 (pure-safe L1-tiled kernel, 1 parallel dispatch):
+        //    features[m, 9] -> enc0+SiLU -> mid[m, W] (L1) -> enc2 -> hidden[m, W] -> blk[0].norm1 -> aux_w[m, W].
+        {
+            let raw_grad = &scratch.raw_grad;
+            let free_net = &scratch.free_net;
+            let vert_comp = &scratch.vert_comp;
+            let last_grad = &history.last_gradient;
+            let last_upd = &history.last_update;
+            let enc0 = &weights.enc0;
+            let enc2 = &weights.enc2;
+            let blk0 = &weights.blocks[0];
+            let tile_w = TILE_V * w;
+
+            par::for_each_chunk_zip2_init_mut(
+                &mut scratch.hidden,
+                tile_w,
+                &mut scratch.aux_w,
+                tile_w,
+                || Stage1Tile::new(w),
+                |tile, chunk_idx, hidden_chunk, aux_chunk| {
+                    let m = hidden_chunk.len() / w;
+                    let v0 = chunk_idx * TILE_V;
+                    let (feat_tile, mid_tile) = tile.slices(m, w);
+
+                    for (local_v, feat) in feat_tile
+                        .as_chunks_mut::<INPUT_DIM>()
+                        .0
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let i = v0 + local_v;
+                        let c = vert_comp[i];
+                        let inv_rms = 1.0 / comp_rms[c];
+                        let us = comp_upd_scale[c];
+                        let inv_us = [1.0 / us[0], 1.0 / us[1], 1.0 / us[2]];
+                        let fm = free_net[i];
+                        for a in 0..3 {
+                            feat[a] = soft_clip(raw_grad[i][a] * inv_rms);
+                            let lg = if fm[a] { last_grad[i][a] } else { 0.0 };
+                            let lu = if fm[a] { last_upd[i][a] } else { 0.0 };
+                            feat[3 + a] = soft_clip(lg * inv_rms);
+                            feat[6 + a] = soft_clip(lu * inv_us[a]);
+                        }
                     }
-                }
-            });
+
+                    enc0.matmul_silu(feat_tile, m, mid_tile);
+                    enc2.matmul(mid_tile, m, hidden_chunk);
+
+                    for (h_row, a_row) in hidden_chunk
+                        .chunks_exact(w)
+                        .zip(aux_chunk.chunks_exact_mut(w))
+                    {
+                        layer_norm_affine_row_f32(h_row, &blk0.norm1_w, &blk0.norm1_b, eps, a_row);
+                    }
+                },
+            );
         }
 
-        // 5c. hidden += proj(mean_w) (fused residual add!), then standardize(hidden) -> aux_w
-        //     (norm2.weight & norm2.bias are pre-folded into `blk.mlp0_folded`!).
-        {
-            let mean_ref = &scratch.mean_w;
-            let proj = &blk.proj;
-            par::for_each_chunk_mut(&mut scratch.hidden, VERT_CHUNK * w, |chunk_idx, out| {
-                let m = out.len() / w;
-                let v0 = chunk_idx * VERT_CHUNK;
-                proj.matmul_add_residual(&mean_ref[v0 * w..(v0 + m) * w], m, out);
-            });
-        }
-        {
-            let hidden_ref = &scratch.hidden;
-            par::for_each_chunk_mut(&mut scratch.aux_w, VERT_CHUNK * w, |chunk_idx, out| {
-                let start_v = chunk_idx * VERT_CHUNK;
-                for (local_v, dst) in out.chunks_exact_mut(w).enumerate() {
-                    let i = start_v + local_v;
-                    standardize_row(&hidden_ref[i * w..(i + 1) * w], eps, dst);
-                }
-            });
-        }
+        // 4. MEGA-FUSED STAGE 2 (pure-safe L1-tiled kernel, 1 parallel dispatch per block):
+        let num_blocks = weights.blocks.len();
+        for b in 0..num_blocks {
+            let blk = &weights.blocks[b];
+            let next_blk = weights.blocks.get(b + 1);
+            let tile_w = TILE_V * w;
+            let tile_dir = TILE_V * 3;
+            let norm_in = &scratch.aux_w;
 
-        // 5d. mlp_4w = GELU(mlp0_folded(aux_w)), then hidden += mlp2(mlp_4w) (fused residual!).
-        {
-            let z_ref = &scratch.aux_w;
-            let mlp0 = &blk.mlp0_folded;
-            par::for_each_chunk_mut(&mut scratch.mlp_4w, VERT_CHUNK * w4, |chunk_idx, out| {
-                let m = out.len() / w4;
-                let v0 = chunk_idx * VERT_CHUNK;
-                mlp0.matmul(&z_ref[v0 * w..(v0 + m) * w], m, out);
-                for val in out.iter_mut() {
-                    *val = gelu_f32(*val);
-                }
-            });
-        }
-        {
-            let mlp_ref = &scratch.mlp_4w;
-            let mlp2 = &blk.mlp2;
-            par::for_each_chunk_mut(&mut scratch.hidden, VERT_CHUNK * w, |chunk_idx, out| {
-                let m = out.len() / w;
-                let v0 = chunk_idx * VERT_CHUNK;
-                mlp2.matmul_add_residual(&mlp_ref[v0 * w4..(v0 + m) * w4], m, out);
-            });
-        }
-    }
+            if let Some(nb) = next_blk {
+                par::for_each_chunk_zip2_init_mut(
+                    &mut scratch.hidden,
+                    tile_w,
+                    &mut scratch.norm_out,
+                    tile_w,
+                    || Stage2Tile::new(w),
+                    |tile, chunk_idx, hidden_chunk, next_aux_chunk| {
+                        let m = hidden_chunk.len() / w;
+                        let v0 = chunk_idx * TILE_V;
+                        let (buf_w, mlp_4w) = tile.slices(m, w);
 
-    // 6. Standardize output_norm(hidden) -> aux_w (affine γ,β pre-folded into dir0_folded & scale0_folded!).
-    {
-        let hidden_ref = &scratch.hidden;
-        par::for_each_chunk_mut(&mut scratch.aux_w, VERT_CHUNK * w, |chunk_idx, out| {
-            let start_v = chunk_idx * VERT_CHUNK;
-            for (local_v, dst) in out.chunks_exact_mut(w).enumerate() {
-                let i = start_v + local_v;
-                standardize_row(&hidden_ref[i * w..(i + 1) * w], eps, dst);
+                        csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
+                        blk.proj.matmul_add_residual(buf_w, m, hidden_chunk);
+                        for (h_row, z_row) in
+                            hidden_chunk.chunks_exact(w).zip(buf_w.chunks_exact_mut(w))
+                        {
+                            standardize_row_f32(h_row, eps, z_row);
+                        }
+                        blk.mlp0_folded.matmul_gelu(buf_w, m, mlp_4w);
+                        blk.mlp2.matmul_add_residual(mlp_4w, m, hidden_chunk);
+                        for (h_row, a_row) in hidden_chunk
+                            .chunks_exact(w)
+                            .zip(next_aux_chunk.chunks_exact_mut(w))
+                        {
+                            layer_norm_affine_row_f32(h_row, &nb.norm1_w, &nb.norm1_b, eps, a_row);
+                        }
+                    },
+                );
+                std::mem::swap(&mut scratch.aux_w, &mut scratch.norm_out);
+            } else {
+                let dir0 = &weights.dir0_folded;
+                let dir2 = &weights.dir2;
+                par::for_each_chunk_zip3_init_mut(
+                    &mut scratch.hidden,
+                    tile_w,
+                    &mut scratch.norm_out,
+                    tile_w,
+                    &mut scratch.dir_raw,
+                    tile_dir,
+                    || Stage2Tile::new(w),
+                    |tile, chunk_idx, hidden_chunk, norm_out_chunk, dir_raw_chunk| {
+                        let m = hidden_chunk.len() / w;
+                        let v0 = chunk_idx * TILE_V;
+                        let (buf_w, mlp_4w) = tile.slices(m, w);
+
+                        csr_neighbor_mean_tile_f32(graph, norm_in, v0, m, w, buf_w);
+                        blk.proj.matmul_add_residual(buf_w, m, hidden_chunk);
+                        for (h_row, z_row) in
+                            hidden_chunk.chunks_exact(w).zip(buf_w.chunks_exact_mut(w))
+                        {
+                            standardize_row_f32(h_row, eps, z_row);
+                        }
+                        blk.mlp0_folded.matmul_gelu(buf_w, m, mlp_4w);
+                        blk.mlp2.matmul_add_residual(mlp_4w, m, hidden_chunk);
+
+                        for (h_row, n_row) in hidden_chunk
+                            .chunks_exact(w)
+                            .zip(norm_out_chunk.chunks_exact_mut(w))
+                        {
+                            standardize_row_f32(h_row, eps, n_row);
+                        }
+                        dir0.matmul_silu(norm_out_chunk, m, buf_w);
+                        dir2.matmul(buf_w, m, dir_raw_chunk);
+                    },
+                );
             }
-        });
+        }
     }
 
-    // 7. Direction head: aux_w -> dir0_folded -> SiLU -> mean_w -> dir2 -> tanh -> dir_raw[N, 3].
-    {
-        let z_ref = &scratch.aux_w;
-        let dir0 = &weights.dir0_folded;
-        par::for_each_chunk_mut(&mut scratch.mean_w, VERT_CHUNK * w, |chunk_idx, out| {
-            let m = out.len() / w;
-            let v0 = chunk_idx * VERT_CHUNK;
-            dir0.matmul(&z_ref[v0 * w..(v0 + m) * w], m, out);
-            for val in out.iter_mut() {
-                *val = silu_f32(*val);
-            }
-        });
-    }
-    {
-        let mid_ref = &scratch.mean_w;
-        let dir2 = &weights.dir2;
-        par::for_each_chunk_mut(&mut scratch.dir_raw, VERT_CHUNK * 3, |chunk_idx, out| {
-            let m = out.len() / 3;
-            let v0 = chunk_idx * VERT_CHUNK;
-            dir2.matmul(&mid_ref[v0 * w..(v0 + m) * w], m, out);
-        });
-    }
-
-    // 8. Per-component canonical mean pool of standardized `aux_w` -> scale0_folded -> SiLU -> scale2.
+    // 5. Per-component canonical f64 mean pool of standardized `norm_out` -> scale0_folded -> SiLU -> scale2.
     //    Notice: `mean_i(γ ⊙ z_i + β) = γ ⊙ mean_i(z_i) + β`, so pre-folding `output_norm` into
-    //    `scale0_folded` is algebraically exact (same trick as `zhojyu/nedo/nedo/nn/fused.py:250-251`)!
+    //    `scale0_folded` is algebraically exact (`zhojyu/nedo/nedo/nn/fused.py:250-251`).
     let mut new_scales = Vec::with_capacity(num_comp);
     let mut scale_out = [0.0_f32; 3];
     for c in 0..num_comp {
@@ -641,20 +1038,17 @@ pub fn forward_step(
         let inv_count = 1.0 / (range.len() as f64);
         scratch.pooled_f64.fill(0.0);
         for i in range {
-            let row = &scratch.aux_w[i * w..(i + 1) * w];
-            for k in 0..w {
-                scratch.pooled_f64[k] += f64::from(row[k]);
+            let row = &scratch.norm_out[i * w..(i + 1) * w];
+            for (acc, &v) in scratch.pooled_f64.iter_mut().zip(row) {
+                *acc += f64::from(v);
             }
         }
-        for k in 0..w {
-            scratch.pooled_f32[k] = (scratch.pooled_f64[k] * inv_count) as f32;
+        for (dst, &acc) in scratch.pooled_f32.iter_mut().zip(&scratch.pooled_f64) {
+            *dst = (acc * inv_count) as f32;
         }
         weights
             .scale0_folded
-            .matmul(&scratch.pooled_f32, 1, &mut scratch.scale_mid);
-        for val in &mut scratch.scale_mid {
-            *val = silu_f32(*val);
-        }
+            .matmul_silu(&scratch.pooled_f32, 1, &mut scratch.scale_mid);
         weights.scale2.matmul(&scratch.scale_mid, 1, &mut scale_out);
 
         let mut new_ls = [0.0_f64; 3];
@@ -676,13 +1070,13 @@ pub fn forward_step(
         new_scales.push(exp_ls);
     }
 
-    // 9. Combine exp(log_scale) * tanh(dir_raw), update history, rotate back to world frame.
+    // 6. Combine exp(log_scale) * tanh(dir_raw), update history, rotate back to world frame.
     let mut updates_world = Vec::with_capacity(n);
     for i in 0..n {
         let sc = new_scales[scratch.vert_comp[i]];
-        let d0 = det::tanh(f64::from(scratch.dir_raw[3 * i]));
-        let d1 = det::tanh(f64::from(scratch.dir_raw[3 * i + 1]));
-        let d2 = det::tanh(f64::from(scratch.dir_raw[3 * i + 2]));
+        let d0 = f64::from(tanh_f32_det(scratch.dir_raw[3 * i]));
+        let d1 = f64::from(tanh_f32_det(scratch.dir_raw[3 * i + 1]));
+        let d2 = f64::from(tanh_f32_det(scratch.dir_raw[3 * i + 2]));
         let upd_net = [sc[0] * d0, sc[1] * d1, sc[2] * d2];
         if !upd_net[0].is_finite() || !upd_net[1].is_finite() || !upd_net[2].is_finite() {
             return Err(Refusal::new(

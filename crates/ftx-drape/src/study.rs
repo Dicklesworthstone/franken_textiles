@@ -5,6 +5,7 @@
 //! and never uses the previous alternative's mesh, solver history or heat fields as its start.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ftx_core::{
     Refusal, RefusalCode, Vec2, curve::EDGE_DENSE, polyline::polyline_length, receipt::sha256_hex,
@@ -15,7 +16,8 @@ use serde_json::{Value, json};
 
 use crate::{
     animation::{FOLD_FRAMES, ZIP_FRAMES},
-    run::{DrapeBody, DrapeOptions, drape},
+    nedo::NedoWeights,
+    run::{DrapeBody, DrapeOptions, drape_with_nedo},
     scene::{casings_at_cut_length, elastic_casings},
     thermal::{
         steady::{coverage::request as coverage, request::SurfaceConditions},
@@ -235,6 +237,7 @@ pub struct Session<'a, 'body> {
     charged_motion_trials: usize,
     charged_motion_vertices: usize,
     motion_path: Option<Result<motion::Path, Refusal>>,
+    nedo_weights: Option<Arc<NedoWeights>>,
     heat_budget: heat::Budget,
     strain_budget: strain::Budget,
     contact_load_budget: contact_loads::Budget,
@@ -292,6 +295,7 @@ impl<'a, 'body> Session<'a, 'body> {
             charged_motion_trials: 0,
             charged_motion_vertices: 0,
             motion_path: None,
+            nedo_weights: None,
             heat_budget: heat::Budget::default(),
             strain_budget: strain::Budget::default(),
             contact_load_budget: contact_loads::Budget::default(),
@@ -346,7 +350,56 @@ impl<'a, 'body> Session<'a, 'body> {
                 Err(refusal) => json!({"refusal":refusal}),
             };
         }
+        if let Some(weights) = &self.nedo_weights {
+            descriptor["nedo_weights_sha256"] = json!(weights.payload_sha256());
+        }
         descriptor
+    }
+
+    /// Attach validated NeDO neural optimizer weights once, before any alternative runs, when the
+    /// scenario's `options.newton_strategy` uses [`crate::NewtonStrategy::Nedo`].
+    ///
+    /// # Errors
+    /// If the scenario does not use `NewtonStrategy::Nedo`, if weights are already attached, or if
+    /// evaluation has already started.
+    pub fn set_nedo_weights(&mut self, weights: Arc<NedoWeights>) -> Result<(), Refusal> {
+        if !matches!(
+            self.scenario.options.newton_strategy,
+            crate::NewtonStrategy::Nedo { .. }
+        ) {
+            return Err(invalid(
+                "NeDO weights require scenario.options.newton_strategy to be NewtonStrategy::Nedo",
+            ));
+        }
+        if self.charged_vertex_frames != 0 || self.nedo_weights.is_some() {
+            return Err(invalid(
+                "NeDO weights are immutable once attached or evaluation starts",
+            ));
+        }
+        self.nedo_weights = Some(weights);
+        self.scenario_sha256 = self.compute_scenario_sha256()?;
+        Ok(())
+    }
+
+    fn compute_scenario_sha256(&self) -> Result<String, Refusal> {
+        let desc = self.descriptor();
+        match (
+            self.motion_path.is_some(),
+            desc.get("nedo_weights_sha256").cloned(),
+        ) {
+            (false, None) => hash(&(self.scenario, &self.body_sha256)),
+            (true, None) => hash(&(
+                self.scenario,
+                &self.body_sha256,
+                desc["motion_path"].clone(),
+            )),
+            (_, Some(weights_sha)) => hash(&(
+                self.scenario,
+                &self.body_sha256,
+                desc["motion_path"].clone(),
+                weights_sha,
+            )),
+        }
     }
 
     /// Attach endpoint geometry once, before any alternative runs. A setup refusal belongs only
@@ -369,11 +422,7 @@ impl<'a, 'body> Session<'a, 'body> {
             p.validate_for(request, self.body)?;
             Ok(p)
         }));
-        self.scenario_sha256 = hash(&(
-            self.scenario,
-            &self.body_sha256,
-            self.descriptor()["motion_path"].clone(),
-        ))?;
+        self.scenario_sha256 = self.compute_scenario_sha256()?;
         Ok(())
     }
 
@@ -388,6 +437,15 @@ impl<'a, 'body> Session<'a, 'body> {
         pattern: &Pattern,
         mut progress: impl FnMut(&str),
     ) -> Result<Value, Refusal> {
+        if matches!(
+            self.scenario.options.newton_strategy,
+            crate::NewtonStrategy::Nedo { .. }
+        ) && self.nedo_weights.is_none()
+        {
+            return Err(invalid(
+                "scenario selected NewtonStrategy::Nedo without calling Session::set_nedo_weights",
+            ));
+        }
         crate::garment::simulation_scope(pattern)?;
         let casings = elastic_casings(pattern, self.scenario.options.elastic_ea)?;
         let simulated = (!casings.is_empty()).then(|| casings_at_cut_length(pattern, &casings));
@@ -499,11 +557,12 @@ impl<'a, 'body> Session<'a, 'body> {
             .contact_loads
             .as_ref()
             .map(|request| self.contact_load_budget.reserve(request));
-        let mut run = drape(
+        let mut run = drape_with_nedo(
             pattern,
             &self.scenario.fit_spec,
             self.body,
             &self.scenario.options,
+            self.nedo_weights.clone(),
             &mut progress,
         )?;
         let mut material_strain = self.scenario.material_strain.as_ref().map(|request| {

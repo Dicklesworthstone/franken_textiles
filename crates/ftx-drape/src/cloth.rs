@@ -1562,12 +1562,12 @@ impl Solver {
         self.accel_initialized.then_some(self.a.as_slice())
     }
 
-    /// Drops the factor the next step would otherwise reuse as its conjugate-gradient preconditioner.
-    /// Only that factor carries arithmetic from one step into the next (the symbolic analysis is a
-    /// function of the sparsity pattern, and the contact's near-pair list never changes a result), so
-    /// after this the solver continues exactly as one rebuilt and given the same state does.
+    /// Drops transient step-to-step solver caches (the reused CG preconditioner factor and any
+    /// recurrent NeDO optimizer history) so that this solver and a solver rebuilt and given the
+    /// same state continue bit-identically.
     pub(crate) fn forget_reused_factor(&mut self) {
         self.precond = None;
+        self.nedo_runtime = None;
     }
 
     /// Explicitly set nodal accelerations (m/s²) and mark them initialized (bypassing automatic
@@ -2456,7 +2456,11 @@ impl Solver {
     /// iterations: skips all sparse `Coo`/`Csr`/`CsrFill` allocation, PSD projection, contact
     /// Hessian blocks, and LDLᵀ factorization while matching [`Solver::assemble_ctx`]'s gradient
     /// element-for-element in the exact same accumulation order.
-    fn gradient_ctx(&self, x: &[Vec3], ctx: StepContext<'_>) -> Vec<f64> {
+    ///
+    /// # Errors
+    /// [`RefusalCode::NonFinite`] if contact barrier evaluation reports a penetrating or non-finite
+    /// pair (`energy = +inf`/`NaN`), preventing silently truncated gradients from reaching NeDO.
+    fn gradient_ctx(&self, x: &[Vec3], ctx: StepContext<'_>) -> Result<Vec<f64>, Refusal> {
         let x_eval_buf = match ctx {
             StepContext::GeneralizedAlpha { x0, params, .. } => Some(
                 x.iter()
@@ -2567,7 +2571,13 @@ impl Solver {
             }
         }
         if let Some(c) = &self.contact {
-            let (_e, cgrad) = c.gradient(x, dynamic);
+            let (c_energy, cgrad) = c.gradient(x, dynamic);
+            if !c_energy.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "contact barrier is penetrating or non-finite during NeDO gradient evaluation",
+                ));
+            }
             for (v, cg) in cgrad.iter().enumerate() {
                 for k in 0..3 {
                     if let Some(f) = self.free[3 * v + k] {
@@ -2576,7 +2586,7 @@ impl Solver {
                 }
             }
         }
-        g
+        Ok(g)
     }
 
     fn symbolic(&mut self, a: &Csr) -> Result<&SymbolicLdlt, Refusal> {
@@ -2827,7 +2837,7 @@ impl Solver {
         let dat_query_radius = self
             .contact
             .as_ref()
-            .map_or(0.02, |c| (4.0 * c.params.dhat).max(0.02));
+            .map_or(0.02, |c| (4.0 * c.activation_range()).max(0.02));
         let mut dat_snapshot = match (&self.contact, truncation) {
             (Some(c), NedoTruncation::Dat) => Some(DatSnapshot::build(
                 c,
@@ -2934,7 +2944,7 @@ impl Solver {
 
         let loop_res: Result<(), Refusal> = (|| {
             for _ in 0..iterations {
-                let g_free = self.gradient_ctx(&self.x, ctx);
+                let g_free = self.gradient_ctx(&self.x, ctx)?;
                 if g_free.iter().any(|v| !v.is_finite()) {
                     return Err(Refusal::new(
                         RefusalCode::NonFinite,
@@ -3072,7 +3082,7 @@ impl Solver {
                     ));
                 }
 
-                if energy < best_energy {
+                if escalated || energy < best_energy {
                     best_energy = energy;
                     best_x = self.x.clone();
                     stagnant_iters = 0;
@@ -3098,6 +3108,9 @@ impl Solver {
         if monotone_guard && energy > best_energy {
             self.x = best_x;
             energy = best_energy;
+            if let Some(rt) = self.nedo_runtime.as_mut() {
+                rt.history.clear_last_update();
+            }
         }
         rep.energy_end = energy;
 
@@ -3108,7 +3121,7 @@ impl Solver {
 
         match polish {
             NedoPolish::FixedIterations => {
-                let g_final = self.gradient_ctx(&self.x, ctx);
+                let g_final = self.gradient_ctx(&self.x, ctx)?;
                 if g_final.iter().any(|v| !v.is_finite()) {
                     return Err(Refusal::new(
                         RefusalCode::NonFinite,
@@ -4387,10 +4400,15 @@ impl Solver {
             }
             self.x = carried;
         }
+        let saved_nedo = matches!(self.newton_strategy, NewtonStrategy::Nedo { .. })
+            .then(|| self.nedo_runtime.clone());
         let mut rep = match self.minimize_ctx_with_opts(ctx, guess.is_none()) {
             Ok(rep) => rep,
             Err(e) => {
                 self.x = x0;
+                if let Some(rt) = saved_nedo {
+                    self.nedo_runtime = rt;
+                }
                 return Err(e);
             }
         };
@@ -4410,6 +4428,9 @@ impl Solver {
                 Ok(rep) => rep,
                 Err(e) => {
                     self.x = x0;
+                    if let Some(rt) = saved_nedo {
+                        self.nedo_runtime = rt;
+                    }
                     return Err(e);
                 }
             };
@@ -4430,6 +4451,9 @@ impl Solver {
         }
         if self.x.iter().any(|p| !p.is_finite()) {
             self.x = x0;
+            if let Some(rt) = saved_nedo {
+                self.nedo_runtime = rt;
+            }
             return Err(Refusal::new(
                 RefusalCode::NonFinite,
                 "the cloth state became non-finite",
@@ -4437,6 +4461,9 @@ impl Solver {
         }
         if let Err(e) = self.audit_self_contact() {
             self.x = x0;
+            if let Some(rt) = saved_nedo {
+                self.nedo_runtime = rt;
+            }
             return Err(e);
         }
         self.v = self.x.iter().zip(&x0).map(|(a, b)| (*a - *b) / h).collect();
@@ -4621,10 +4648,15 @@ impl Solver {
             }
             self.x = carried;
         }
-        let mut rep = match self.minimize_ctx(ctx) {
+        let saved_nedo = matches!(self.newton_strategy, NewtonStrategy::Nedo { .. })
+            .then(|| self.nedo_runtime.clone());
+        let mut rep = match self.minimize_ctx_with_opts(ctx, guess.is_none()) {
             Ok(rep) => rep,
             Err(e) => {
                 self.x = x0;
+                if let Some(rt) = saved_nedo {
+                    self.nedo_runtime = rt;
+                }
                 return Err(e);
             }
         };
@@ -4642,6 +4674,9 @@ impl Solver {
                 Ok(rep) => rep,
                 Err(e) => {
                     self.x = x0;
+                    if let Some(rt) = saved_nedo {
+                        self.nedo_runtime = rt;
+                    }
                     return Err(e);
                 }
             };
@@ -4662,6 +4697,9 @@ impl Solver {
         }
         if self.x.iter().any(|p| !p.is_finite()) {
             self.x = x0;
+            if let Some(rt) = saved_nedo {
+                self.nedo_runtime = rt;
+            }
             return Err(Refusal::new(
                 RefusalCode::NonFinite,
                 "the cloth state became non-finite",
@@ -4669,6 +4707,9 @@ impl Solver {
         }
         if let Err(e) = self.audit_self_contact() {
             self.x = x0;
+            if let Some(rt) = saved_nedo {
+                self.nedo_runtime = rt;
+            }
             return Err(e);
         }
         let mut new_v = Vec::with_capacity(x0.len());
@@ -4695,6 +4736,9 @@ impl Solver {
             }
             if !vn.is_finite() || !an.is_finite() {
                 self.x = x0;
+                if let Some(rt) = saved_nedo {
+                    self.nedo_runtime = rt;
+                }
                 return Err(Refusal::new(
                     RefusalCode::NonFinite,
                     "generalized-alpha velocity or acceleration became non-finite",
@@ -7575,14 +7619,14 @@ mod strategy_and_integrator_tests {
         solver = solver.with_contact(body, cparams).expect("clear start");
         let h = 0.01;
         let x0 = x.clone();
-        // Move slightly to produce non-zero friction slip.
+        // Move slightly to produce non-zero friction slip while staying strictly outside contact thickness.
         let mut x1 = x.clone();
         for (i, p) in x1.iter_mut().enumerate() {
             if !fixed[i][0] {
                 p.x += 0.001;
             }
             if !fixed[i][2] {
-                p.z -= 0.001;
+                p.z -= 0.0005;
             }
         }
         solver.contact.as_mut().unwrap().update_lag(&x0, &x1, h);
@@ -7608,7 +7652,7 @@ mod strategy_and_integrator_tests {
             damping: damp_ie.as_ref(),
         };
         let (g_ass, _) = solver.assemble_ctx(&x1, ctx_ie, false, false);
-        let g_fast = solver.gradient_ctx(&x1, ctx_ie);
+        let g_fast = solver.gradient_ctx(&x1, ctx_ie).unwrap();
         assert_eq!(g_ass.len(), g_fast.len());
         let max_diff_ie = g_ass
             .iter()
@@ -7622,7 +7666,7 @@ mod strategy_and_integrator_tests {
 
         // Static context.
         let (g_ass_s, _) = solver.assemble_ctx(&x1, StepContext::Static, false, false);
-        let g_fast_s = solver.gradient_ctx(&x1, StepContext::Static);
+        let g_fast_s = solver.gradient_ctx(&x1, StepContext::Static).unwrap();
         let max_diff_s = g_ass_s
             .iter()
             .zip(&g_fast_s)
@@ -7640,7 +7684,7 @@ mod strategy_and_integrator_tests {
             damping: None,
         };
         let (g_ass_ga, _) = solver.assemble_ctx(&x1, ctx_ga, false, false);
-        let g_fast_ga = solver.gradient_ctx(&x1, ctx_ga);
+        let g_fast_ga = solver.gradient_ctx(&x1, ctx_ga).unwrap();
         let max_diff_ga = g_ass_ga
             .iter()
             .zip(&g_fast_ga)
@@ -7650,6 +7694,14 @@ mod strategy_and_integrator_tests {
             max_diff_ga <= 1e-12,
             "GeneralizedAlpha gradient_ctx diff {max_diff_ga}"
         );
+
+        // Penetrating contact must refuse fail-closed rather than silently discarding +inf energy.
+        let mut x_pen = x1.clone();
+        x_pen[4].z = 0.0095; // inside plate thickness (plate z=0.009, thickness=0.001 -> gap <= 0)
+        let pen_err = solver
+            .gradient_ctx(&x_pen, StepContext::Static)
+            .unwrap_err();
+        assert_eq!(pen_err.code, RefusalCode::NonFinite);
     }
 
     #[test]
@@ -7865,6 +7917,81 @@ mod strategy_and_integrator_tests {
             let c = sf.contact.as_ref().unwrap();
             assert!(c.first_intersection(&sf.x).is_none());
             assert!(c.min_gap(&sf.x, 0.1).unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn nedo_failed_step_rolls_back_history_and_forget_factor_matches_resume() {
+        let (model, x) = nedo_test_grid(
+            2,
+            2,
+            0.04,
+            Membrane::orthotropic(120.0, 100.0, 0.2, 40.0, 1.0),
+            1e-3,
+            0.2,
+        );
+        let mut fixed = vec![[false; 3]; x.len()];
+        fixed[0] = [true; 3];
+        fixed[1] = [true; 3];
+        fixed[2] = [true; 3];
+        let g = Vec3::new(0.0, 0.0, -9.81);
+        let weights = test_nedo_weights();
+
+        let mut s = Solver::new(model.clone(), x, &fixed, g);
+        s.set_nedo_weights(Arc::clone(&weights));
+        s.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 6,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        s.step(0.01).expect("first step");
+
+        // Trigger a failed step via an impossible max_newton = 0 with ProjectedNewton polish:
+        // must roll back BOTH x and nedo_runtime.history bit-identically.
+        let x_before = s.x.clone();
+        let hist_before = s.nedo_runtime.as_ref().unwrap().history.clone();
+        s.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 4,
+            polish: NedoPolish::ProjectedNewton,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: false,
+            monotone_guard: true,
+        };
+        s.max_newton = 0;
+        let err = s.step(0.01).unwrap_err();
+        assert_eq!(err.code, RefusalCode::NotConverged);
+        assert_eq!(s.x, x_before, "failed step must restore x");
+        assert_eq!(
+            s.nedo_runtime.as_ref().unwrap().history,
+            hist_before,
+            "failed step must roll back NeDO recurrent history"
+        );
+
+        // Checkpoint/resume equivalence: after forget_reused_factor(), continuing `s` and starting
+        // a freshly constructed solver from `(s.x, s.v)` with the same weights match bit-for-bit.
+        s.max_newton = 50;
+        s.newton_strategy = NewtonStrategy::Nedo {
+            iterations: 6,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        };
+        s.forget_reused_factor();
+        let mut resumed = Solver::new(model, s.x.clone(), &fixed, g);
+        resumed.v = s.v.clone();
+        resumed.set_nedo_weights(weights);
+        resumed.newton_strategy = s.newton_strategy;
+
+        for _ in 0..3 {
+            s.step(0.01).unwrap();
+            resumed.step(0.01).unwrap();
+            assert_eq!(
+                s.x, resumed.x,
+                "forget_reused_factor must match fresh resumed solver bit-for-bit"
+            );
         }
     }
 }
