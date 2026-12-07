@@ -15,12 +15,23 @@ const POSES = ["rest", "arms up", "reach forward", "wave", "hands on hips", "ben
 const POSE_LABEL: Record<string, string> = { rest: "Stand", "arms up": "Arms up", "reach forward": "Reach forward", wave: "Wave",
   "hands on hips": "Hands on hips", "bend and turn": "Bend and turn" };
 
-const clothName = (id: string) => (id === "default" ? DEFAULT_MATERIAL : MATERIALS.find(m => m.id === id))?.name ?? id;
+// The garments the live figure wears (public/live/<id>/, scripts/bake-live-garment.mjs), each with its pattern.
+const GARMENTS = [
+  { id: "bolero", name: "Zouave bolero", form: "a child's form", print: { href: "/patterns/bolero.pdf", label: "Print this pattern · A4 PDF", download: true,
+    note: "The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew." } },
+  { id: "dolman", name: "Hussar dolman, 1761", form: "an adult form", print: { href: "/wardrobe/hussar/", label: "The hussar's pattern", download: false,
+    note: "The dolman and the rest of the 1761 uniform, piece by piece, with full-scale PDFs." } },
+] as const;
+type GarmentId = (typeof GARMENTS)[number]["id"];
 
-function stateLine(s: LiveStatus) {
+const clothName = (garment: GarmentId, c: LiveCloth) => garment === "bolero"
+  ? (c.id === "default" ? DEFAULT_MATERIAL : MATERIALS.find(m => m.id === c.id))?.name ?? c.id
+  : c.name.replace(/^./, l => l.toUpperCase());
+
+function stateLine(s: LiveStatus, garment: string) {
   switch (s.phase) {
     case "checking": return "Looking for a graphics card";
-    case "loading": return "Loading the form, the bolero and the neural optimizer";
+    case "loading": return `Loading the form, the ${garment} and the neural optimizer`;
     case "live": {
       const speed = s.speed === undefined ? "" : s.speed >= 0.95 ? "real time" : `${s.speed.toFixed(2)}× real time`;
       return [`Live on ${s.adapter ?? "your GPU"}`, speed, s.fps ? `${s.fps} fps` : ""].filter(Boolean).join(" · ");
@@ -32,15 +43,26 @@ function stateLine(s: LiveStatus) {
 
 export default function LiveRoom() {
   const [status, setStatus] = useState<LiveStatus>({ phase: "checking" });
+  const [garment, setGarment] = useState<GarmentId>("bolero");
   const [cloths, setCloths] = useState<LiveCloth[]>([]);
   const [cloth, setCloth] = useState("default");
   const [pose, setPose] = useState("rest");
   const command = useRef<((c: LiveCommand) => void) | null>(null);
   const onStatus = useCallback((next: LiveStatus) => setStatus(next), []);
   useEffect(() => {
-    fetch("/live/bolero/manifest.json").then(r => (r.ok ? r.json() : null)).then(m => m && setCloths(m.cloths)).catch(() => {});
+    let alive = true;
+    fetch(`/live/${garment}/manifest.json`).then(r => (r.ok ? r.json() : null))
+      .then(m => { if (alive && m) { setCloths(m.cloths); setCloth(m.cloths[0]?.id ?? "default"); } }).catch(() => {});
+    return () => { alive = false; };
+  }, [garment]);
+  // /live/?garment=dolman opens on that garment
+  useEffect(() => {
+    const asked = new URLSearchParams(location.search).get("garment");
+    if (asked && GARMENTS.some(x => x.id === asked)) setGarment(asked as GarmentId);
   }, []);
   const live = status.phase === "live";
+  const g = GARMENTS.find(x => x.id === garment)!;
+  const garmentWord = g.name.split(",")[0].toLowerCase().replace("zouave ", "");
 
   return <>
     <SiteHeader />
@@ -51,28 +73,35 @@ export default function LiveRoom() {
           <p className="live-kicker">Live on your graphics card</p>
           <h1>Pose it. <em>The cloth follows.</em></h1>
           <p className="live-lead">Grab a hand, an elbow, the head or the chest and move it. Every frame, a neural optimizer
-            running on your own GPU solves the bolero again on the production solver&rsquo;s cloth model: the same
-            stretch, shear and bending, the same lumped masses, the jacket pushed along by the form it hangs on.
+            running on your own GPU solves the garment again on the production solver&rsquo;s cloth model: the same
+            stretch, shear and bending, the same lumped masses, the cloth pushed along by the form it hangs on.
             Nothing leaves your computer.</p>
         </header>
 
         <div className="live-bench">
           <figure className="live-figure" data-phase={status.phase}>
-            <LiveFigure onStatus={onStatus} command={command} clothId={cloth} />
+            <LiveFigure key={garment} onStatus={onStatus} command={command} clothId={cloth} garmentId={garment} />
             <figcaption className="live-state">
-              <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status)}</span>
+              <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status, garmentWord)}</span>
             </figcaption>
             {(status.phase === "unsupported" || status.phase === "failed") && <div className="live-fallback">
               <p>{status.message}</p>
               <p>Current Chrome and Edge, Safari 26 and Firefox on Windows have WebGPU. Meanwhile the{" "}
-                <a href="/studies/pose/">posing room</a> moves the same bolero with the production solver in WebAssembly, and the{" "}
+                <a href="/studies/pose/">posing room</a> moves the bolero with the production solver in WebAssembly, and the{" "}
                 <a href="/sections/studies/">drape gallery</a> plays the recorded drapes.</p>
             </div>}
             <p className="live-help">{status.grabbing ? `Moving the ${status.grabbing}` : "Drag the form to pose it · drag the background to turn · pinch or ctrl-scroll to zoom"}</p>
           </figure>
 
           <aside className="live-panel">
-            <h2>Pose</h2>
+            <h2>Garment</h2>
+            <div className="live-chips" role="group" aria-label="Garment">
+              {GARMENTS.map(x => <button key={x.id} type="button" aria-pressed={garment === x.id}
+                onClick={() => { if (x.id !== garment) { setGarment(x.id); setPose("rest"); setCloths([]); } }}>{x.name}</button>)}
+            </div>
+            <p className="live-note">Each is the site&rsquo;s own sewn garment on {g.form}, exactly as the production solver left it.</p>
+
+            <h2 className="live-h2">Pose</h2>
             <div className="live-chips" role="group" aria-label="Poses">
               {POSES.map(p => <button key={p} type="button" disabled={!live} aria-pressed={pose === p}
                 onClick={() => { setPose(p); command.current?.({ kind: "preset", name: p }); }}>{POSE_LABEL[p]}</button>)}
@@ -84,7 +113,7 @@ export default function LiveRoom() {
               <h2 className="live-h2">Cloth</h2>
               <div className="live-chips" role="group" aria-label="Cloth">
                 {cloths.map(c => <button key={c.id} type="button" aria-pressed={cloth === c.id}
-                  onClick={() => { setCloth(c.id); setPose("rest"); }}>{clothName(c.id)}</button>)}
+                  onClick={() => { setCloth(c.id); setPose("rest"); }}>{clothName(garment, c)}</button>)}
               </div>
               <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver in the posing room.</p>
             </>}
@@ -105,14 +134,14 @@ export default function LiveRoom() {
               </div>
             </div>}
             {(status.check?.phase === "refused" || status.check?.phase === "error") && <div className="live-verdict">
-              <p><b>{status.check.phase === "refused" ? "Refused." : "Could not check."}</b> {status.check.message}
-                {status.check.offending ? ` (${status.check.offending} cloth vertices)` : ""}</p>
+              <p><b>{status.check.phase === "refused" ? "Not admitted." : "Could not check."}</b>{" "}
+                {status.check.phase === "refused" ? `The production solver found that ${status.check.message}` : status.check.message}</p>
             </div>}
             {status.check && status.check.phase !== "running" && <button type="button" className="live-check live-check-back"
               onClick={() => command.current?.({ kind: "resume" })}>Back to posing</button>}
 
-            <a className="live-check live-print" href="/patterns/bolero.pdf" download>Print this pattern &middot; A4 PDF</a>
-            <p className="live-note">The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew.</p>
+            <a className="live-check live-print" href={g.print.href} download={g.print.download || undefined}>{g.print.label}</a>
+            <p className="live-note">{g.print.note}</p>
 
             <dl className="live-readout">
               <div><dt>Solver</dt><dd>NeDO on WebGPU</dd></div>

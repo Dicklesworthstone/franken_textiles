@@ -1,0 +1,24 @@
+{
+ "schema": "ftx-live-garment-set/1",
+ "garment": "dolman",
+ "form": {
+  "header": "form.json",
+  "data": "form.bin.gz",
+  "sha256": "0e2120c7075c43858861d3e4a1f669922795d456b08a91378d96755cf398e4c4"
+ },
+ "pattern": "/exhibits/hussar/dolman-pattern.json",
+ "cloths": [
+  {
+   "id": "default",
+   "name": "wool broadcloth, lined",
+   "header": "garment.json",
+   "data": "garment.bin",
+   "sha256": "c9ccd72b1ca326fd6e6b04528fb4230d2d68dbe64f1463c866502d3d93be5e7b",
+   "vertices": 2284,
+   "unsupported": [
+    "ipc_self_contact"
+   ],
+   "pattern": "/exhibits/hussar/dolman-pattern.json"
+  }
+ ]
+}

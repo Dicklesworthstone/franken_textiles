@@ -170,6 +170,23 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   the zero-gradient case whose updates are 1.6e-6), log-scale error <= 1.9e-6.
 - Element gradient (`scripts/live-cloth.test.mjs`): GPU membrane + hinge gradient against an f64 reference of the
   production element formulas, max error 2.7e-6 of 0.54 (5e-6 relative).
+- Body contact stiffness on the bolero (`scripts/live-engine.test.mjs`, lined wool, 1,066 solver vertices, 5 NeDO
+  iterations per 1/300 s substep, 1.2 s scripted: stand, arms up, wave, stand; vertex and edge-midpoint planes,
+  radius 2 mm). Clearance is to the contact planes during the run; the audit is an independent CPU check of the
+  final state against the CPU-skinned form:
+
+  | Stiffness | Worst clearance during the run | Final CPU audit | Peak speed |
+  |---|---|---|---|
+  | 1,000 N/m | -3.2 mm (arms coming down) | 0 vertices inside, min +0.19 mm | 1.8 m/s |
+  | 5,000 N/m | +0.07 mm | 0 inside, min +0.38 mm | 1.3 m/s |
+  | 20,000 N/m (default) | +1.39 mm | 0 inside, min +1.81 mm | 1.2 m/s |
+
+  The bolero's wool is 10,000 N/m in tension, a thousand times the checkpoint's training cloth, and NeDO's step
+  scale settles near exp(-8) throughout: stiff fabric does not destabilise it at 1/300 s.
+- "Check this pose" end to end (headless Chromium, the staged simd128 engine in a worker): the worker resumes the
+  session and certifies in 17-22 s on this server. Before edge contact the standing pose was refused for a cloth
+  edge through the right wrist; with edge-midpoint planes the remaining refusal is the production solver's 1.5 mm
+  offset gate at one cuff edge (0.14 mm short), which certify's opt-in repair addresses.
 - Sheet over sphere: 576-vertex sheet, `dt = 1/300 s`, 5 NeDO iterations, 2 s: no non-finite value, minimum
   clearance 1.98 mm (contact radius 2 mm), centre at z = 0.3014 m on a sphere top at 0.30 m, corners hanging to
   0.06 m, peak speed decaying from 2.8 to 0.065 m/s. SwiftShader took 201 s of wall time; that says nothing

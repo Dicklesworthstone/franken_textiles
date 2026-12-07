@@ -7,6 +7,7 @@ import { formMaterial, lightStudio, prepareRenderer, shadowFloor } from "../atel
 import { fullControls } from "../atelier3d/viewControls";
 import { dressCloth } from "../atelier3d/garment";
 import { DEFAULT_MATERIAL, MATERIALS } from "../doll/materials";
+import { fabrics } from "../atelier3d/weave";
 import { toThree } from "../doll/form";
 
 // The live figure: the posing room's child form wearing the bolero, posed by dragging any limb, the trunk or the head,
@@ -70,7 +71,12 @@ export type LiveStatus = {
 export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id: string } | { kind: "reset" }
   | { kind: "check" } | { kind: "resume" } | { kind: "show"; which: "live" | "checked" };
 
-const BASE = "/live/bolero/";
+/** Garments the live figure can wear: their baked directory under /live/, and the look of a cloth not in the posing
+ *  room's presets (materials.ts, by cloth id). */
+export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof fabrics.greenWool; edge: "braid" | "hem" } }> = {
+  bolero: { dir: "/live/bolero/" },
+  dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" } },
+};
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
 const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 const bytes = async (url: string) => {
@@ -87,10 +93,11 @@ function neckBasis([a, b, c]: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) {
   return new THREE.Matrix4().makeBasis(e1, e2, e3);
 }
 
-export default function LiveFigure({ onStatus, command, clothId }: {
+export default function LiveFigure({ onStatus, command, clothId, garmentId = "bolero" }: {
   onStatus: (s: LiveStatus) => void;
   command: React.MutableRefObject<((c: LiveCommand) => void) | null>;
   clothId: string;
+  garmentId?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const report = useRef(onStatus);
@@ -100,6 +107,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
     const surface = host.current;
     if (!surface) return;
     let alive = true;
+    const BASE = LIVE_GARMENTS[garmentId]?.dir ?? LIVE_GARMENTS.bolero.dir;
     const status: LiveStatus = { phase: "checking" };
     const publish = () => report.current({ ...status });
     let renderer: THREE.WebGLRenderer;
@@ -227,6 +235,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
     let sessionUrl = "";                           // the garment header whose source.session the check resumes
     let frozen: { live: Float32Array; transforms: Affine[]; checked: Float32Array | null } | null = null;
     let checker: Worker | null = null;
+    let clothColour = "#2f5d3a";
 
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
       garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
@@ -314,7 +323,8 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       meshOf = engine.model.weld && engine.model.weld.length === m ? engine.model.weld : null;
       if (!meshOf && m !== engine.model.n) throw new Error(`garment mesh (${m}) and solver (${engine.model.n}) vertices do not correspond`);
       meshPoints = new Float32Array(3 * m);
-      const material = MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
+      const material = LIVE_GARMENTS[garmentId]?.look ?? MATERIALS.find(x => x.id === clothIdNow) ?? DEFAULT_MATERIAL;
+      clothColour = material.look.colour;
       garment = dressCloth({
         vertices: m, triangles: meshTris,
         seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
@@ -395,6 +405,32 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       if (c.kind === "show" && frozen) { status.showing = c.which; publish(); }
     };
 
+    // The production solver's refusal (certify's `refusal.check`), in words.
+    function refusalWords(r: { refusal: { check?: string; message?: string }; counts?: Record<string, number> }) {
+      const n = r.counts ?? {};
+      switch (r.refusal.check) {
+        case "body_crossing": return `the cloth crosses the form (${(n.crossing_cloth_edges ?? 0) + (n.pierced_cloth_triangles ?? 0) + (n.inside_body ?? 0)} places, shown in rust).`;
+        case "body_offset": return `the cloth comes closer to the form than the solver's clearance at ${n.within_offset ?? "some"} places, shown in rust.`;
+        case "self_contact": return "the cloth passes through itself.";
+        case "body_surface": return "the form's surface crosses itself in this pose.";
+        default: return (r.refusal.message ?? "the state was not admitted.").replace(/\s*\([A-Za-z]+ \{[^)]*\}\)/g, "");
+      }
+    }
+    // Colour the offending solver vertices' mesh vertices rust on the frozen cloth (the rest keep their cloth colour).
+    function showOffending(vertices: number[]) {
+      if (!garment || !engine || vertices.length === 0) return;
+      const bad = new Set(vertices);
+      const m = meshPoints.length / 3;
+      const base = new THREE.Color(clothColour), rust = new THREE.Color("#c0441f");
+      const colours = new Float32Array(3 * m);
+      for (let i = 0; i < m; i++) {
+        const c = bad.has(meshOf ? meshOf[i] : i) ? rust : base;
+        colours[3 * i] = c.r; colours[3 * i + 1] = c.g; colours[3 * i + 2] = c.b;
+      }
+      garment.tints(colours);
+      garment.tintAmount.value = 0.9;
+    }
+
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
       if (!engine || !rigModule || !sessionUrl || engine.latest.frame < 0) return;
@@ -414,7 +450,8 @@ export default function LiveFigure({ onStatus, command, clothId }: {
           else if (reply.type === "certified") {
             const r = reply.report;
             if (r.refusal) {
-              status.check = { phase: "refused", message: r.refusal.message, offending: r.offending_vertices?.length ?? 0, seconds: reply.seconds };
+              status.check = { phase: "refused", message: refusalWords(r), offending: r.offending_vertices?.length ?? 0, seconds: reply.seconds };
+              showOffending(r.offending_vertices ?? []);
             } else {
               const checked = Float32Array.from(r.cloth);
               let worst = 0;
@@ -435,6 +472,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
     function resume() {
       if (!frozen) return;
       frozen = null;
+      if (garment) garment.tintAmount.value = 0;
       status.check = undefined;
       status.showing = undefined;
       publish();
@@ -536,7 +574,7 @@ export default function LiveFigure({ onStatus, command, clothId }: {
       renderer.dispose();
       canvas.remove();
     };
-  }, [clothId, command]);
+  }, [clothId, garmentId, command]);
 
   return <div ref={host} className="live-stage" />;
 }

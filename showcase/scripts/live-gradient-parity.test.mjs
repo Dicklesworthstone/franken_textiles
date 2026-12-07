@@ -1,0 +1,92 @@
+// The GPU cloth gradient against the production solver's, on the real bolero: the browser engine (wasm, in Node)
+// resumes the bolero's recorded session and computes WebDrapeSession.live_elastic_gradient (membrane + hinges by the
+// production element functions) at the exported state and at a deterministically perturbed one; the WebGPU kernels
+// (cloth-gpu.mjs) compute the same terms on the exported model in headless Chromium (SwiftShader).
+//   LIVE_PKG=/path/to/wasm-bindgen-web-pkg node --test scripts/live-gradient-parity.test.mjs
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { gunzipSync } from "node:zlib";
+import { after, before, test } from "node:test";
+import { launchWebGpu, startServer, webGpuPage, SHOWCASE } from "./live/webgpu-harness.mjs";
+import { STAGED } from "./stage-nedo-weights.mjs";
+
+const PKG = process.env.LIVE_PKG;
+const BOLERO = path.join(SHOWCASE, "public/live/bolero");
+const skip = (!PKG && "set LIVE_PKG to a wasm package with live_elastic_gradient") || (!existsSync(STAGED) && "weights not staged")
+  || (!existsSync(path.join(BOLERO, "garment.json")) && "bolero not baked");
+
+let server, base, browser;
+before(async () => {
+  if (skip) return;
+  ({ server, base } = await startServer());
+  browser = await launchWebGpu();
+});
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+test("GPU membrane + hinge gradient equals the production solver's on the bolero", { skip, timeout: 600_000 }, async () => {
+  // Reference: the production gradient, from the same session the live garment was exported from.
+  const wasm = await import(path.join(PKG, "ftx_wasm.js"));
+  globalThis.ftxProgress = () => {};
+  await wasm.default({ module_or_path: readFileSync(path.join(PKG, "ftx_wasm_bg.wasm")) });
+  const header = JSON.parse(readFileSync(path.join(BOLERO, "garment.json"), "utf8"));
+  const s = header.source.session;
+  const at = p => (p.startsWith("/") ? path.join(SHOWCASE, "public", p) : path.join(BOLERO, p));
+  const state = gunzipSync(readFileSync(at(s.state)));
+  const session = wasm.WebDrapeSession.resume(readFileSync(at(s.form_header), "utf8"), gunzipSync(readFileSync(at(s.form_data))),
+    readFileSync(at(s.pattern), "utf8"), JSON.stringify(s.settings), s.left, s.right,
+    new Float64Array(state.buffer, state.byteOffset, s.state_count));
+  const blob = readFileSync(path.join(BOLERO, "garment.bin"));
+  const xa = header.arrays.x;
+  const x0 = new Float32Array(blob.buffer.slice(blob.byteOffset + xa.offset, blob.byteOffset + xa.offset + 4 * xa.count));
+  // a perturbed state: stretches some edges and compresses others (exercises the softening branch)
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+  const x1 = Float32Array.from(x0, v => v + 0.0015 * rnd());
+  const states = [x0, x1].map(x => ({ x: Array.from(x), reference: Array.from(session.live_elastic_gradient(x)) }));
+  session.free();
+
+  const { page, errors } = await webGpuPage(browser, base);
+  const rows = await page.evaluate(async ({ states }) => {
+    const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
+    const { garmentModel } = await import("/live/engine/live-engine.mjs");
+    const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
+    const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
+    const header = await (await fetch("/live/bolero/garment.json")).json();
+    const bin = new Uint8Array(await (await fetch("/live/bolero/garment.bin")).arrayBuffer());
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const out = [];
+    for (const { x, reference } of states) {
+      const model = { ...garmentModel(header, bin), x: Float32Array.from(x), v: null };
+      const sim = new ClothSim(device, model, { nedo: { W: w.W, D: w.D, params: w.params } });
+      await sim.ready;
+      sim.writePhys([0, 0, 0]);   // no gravity; x̃ = x so inertia is zero; contact planes are inactive (never computed)
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      sim.encodePasses(pass, sim.passes.gradient);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      const g = await sim.readGradient();
+      let worst = 0, scale = 0, at = -1;
+      for (let k = 0; k < reference.length; k++) {
+        scale = Math.max(scale, Math.abs(reference[k]));
+        const e = Math.abs(g[k] - reference[k]);
+        if (e > worst) { worst = e; at = k; }
+      }
+      out.push({ worst, scale, at, got: g[at], want: reference[at] });
+      sim.destroy();
+    }
+    device.destroy();
+    return out;
+  }, { states });
+  for (const [k, r] of rows.entries()) {
+    console.log(`${k ? "perturbed" : "exported"} state: max |GPU − production| ${r.worst.toExponential(2)} N of ${r.scale.toExponential(2)} N ` +
+      `(rel ${(r.worst / r.scale).toExponential(2)}; worst component ${r.at}: ${r.got} vs ${r.want})`);
+    assert.ok(r.worst <= 2e-4 * r.scale, `gradient error ${r.worst} vs ${r.scale}`);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+});
