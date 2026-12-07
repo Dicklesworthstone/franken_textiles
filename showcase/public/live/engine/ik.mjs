@@ -94,6 +94,37 @@ export class Poser {
     this.restM = rig.bones.map(b => b.rest.m);
     this.inv0 = { m: transpose3(rig.bones[0].rest.m), t: mulv(transpose3(rig.bones[0].rest.m), rig.bones[0].rest.t).map(x => -x) };
     this.drag = null;
+    // The trunk as a capsule from the lowest spine bone's head to the neck: its radius is the 75th percentile of the
+    // collision surface's trunk vertices' distance from that axis (a limb inside it is inside the form's trunk).
+    const spine0 = rig.byName.spine05, neck = rig.byName.neck01;
+    this.trunk = null;
+    if (spine0 !== undefined && neck !== undefined && rig.surfaces.collision) {
+      const a = base.poses[spine0].t, b = base.poses[neck].t;
+      const col = rig.surfaces.collision, k = col.k, d = [];
+      for (let i = 0; i < col.vertices; i++) {
+        let best = 0;
+        for (let s2 = 1; s2 < k; s2++) if (col.weights[i * k + s2] > col.weights[i * k + best]) best = s2;
+        if (!/^spine/.test(rig.bones[col.bones[i * k + best]].name)) continue;
+        d.push(segmentDistance([col.base[3 * i], col.base[3 * i + 1], col.base[3 * i + 2]], a, b));
+      }
+      d.sort((x, y) => x - y);
+      if (d.length) this.trunk = { radius: d[Math.floor(0.75 * (d.length - 1))], bones: [spine0, neck] };
+    }
+  }
+
+  /** Clearance (m) of the dragged arm's forearm and hand from the trunk capsule at angles v; Infinity if no arm drag. */
+  armClearance(v) {
+    if (!this.trunk || !this.drag?.arm) return Infinity;
+    const { elbow, wrist, hand } = this.drag.arm;
+    const at = j => this.chainPose(this.chains.get(j), v).t;
+    const a = at(this.trunk.bones[0]), b = at(this.trunk.bones[1]);
+    const pts = [at(elbow), at(wrist), at(hand)];
+    let worst = Infinity;
+    for (let i = 0; i + 1 < pts.length; i++) for (let s2 = 0; s2 <= 4; s2++) {
+      const t = s2 / 4, q = [0, 1, 2].map(c => pts[i][c] + t * (pts[i + 1][c] - pts[i][c]));
+      worst = Math.min(worst, segmentDistance(q, a, b) - this.trunk.radius);
+    }
+    return worst;
   }
 
   /** Delta of bone j at angles v. */
@@ -153,6 +184,18 @@ export class Poser {
     const chain = [];
     for (let k = j; k >= 0; k = this.rig.parents[k]) chain.unshift(k);
     this.drag = { bone: j, local, chain, dofs: this.chainFor(j), target: p.slice() };
+    // an arm drag: the joints whose positions the trunk guard watches
+    const side = /\.L$/.test(this.rig.bones[j].name) ? "L" : /\.R$/.test(this.rig.bones[j].name) ? "R" : null;
+    const B = this.rig.byName;
+    if (side && this.drag.dofs.some(d => d.group === `shoulder${side}`) && B[`wrist.${side}`] !== undefined) {
+      this.drag.arm = { elbow: B[`lowerarm01.${side}`], wrist: B[`wrist.${side}`], hand: B[`metacarpal3.${side}`] ?? B[`wrist.${side}`] };
+      this.chains = new Map();
+      for (const q of [this.drag.arm.elbow, this.drag.arm.wrist, this.drag.arm.hand, ...(this.trunk?.bones ?? [])]) {
+        const c = [];
+        for (let k2 = q; k2 >= 0; k2 = this.rig.parents[k2]) c.unshift(k2);
+        this.chains.set(q, c);
+      }
+    }
     return this.drag.dofs.map(d => `${d.group}.${d.kind}`);
   }
 
@@ -173,6 +216,7 @@ export class Poser {
     const dofs = this.drag.dofs;
     const v0 = this.values();
     let v = v0.slice();
+    let prev = v0.slice();
     const cap = this.maxSpeed * dt;
     const lambda = 0.02; // m
     let e = this.effector(v);
@@ -198,6 +242,13 @@ export class Poser {
         next = Math.min(v0[d.index] + cap, Math.max(v0[d.index] - cap, next));
         v[d.index] = Math.min(d.hi, Math.max(d.lo, next));
       });
+      // trunk guard: never move a forearm or hand into the trunk, or deeper once there
+      if (this.drag.arm) {
+        const before = this.armClearance(prev);
+        const now = this.armClearance(v);
+        if (now < 0.01 && now < before) { v = prev; break; }
+      }
+      prev = v.slice();
       e = this.effector(v);
     }
     this.setValues(v);
@@ -230,6 +281,13 @@ export class Poser {
     }[name] ?? {};
     return this.dofs.map(d => (P[`${d.group}.${d.kind}`] ?? 0) * DEG);
   }
+}
+
+/** Distance from point p to segment ab. */
+function segmentDistance(p, a, b) {
+  const ab = sub(b, a), ap = sub(p, a);
+  const t = Math.max(0, Math.min(1, (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / ((ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2]) || 1)));
+  return Math.hypot(ap[0] - t * ab[0], ap[1] - t * ab[1], ap[2] - t * ab[2]);
 }
 
 function solve3(M, r) {

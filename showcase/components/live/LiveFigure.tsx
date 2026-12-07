@@ -64,7 +64,9 @@ export type LiveStatus = {
   grabbing?: string;
   /** The production solver's check of a frozen live pose. */
   check?: { phase: "running" | "done" | "refused" | "error"; line?: string; settled?: boolean; residualN?: number;
-    steps?: number; newton?: number; seconds?: number; differenceMm?: number; offending?: number; message?: string };
+    steps?: number; newton?: number; seconds?: number; differenceMm?: number; offending?: number; message?: string;
+    /** certify's repair moved this many vertices (by up to maxMm) before settling */
+    repaired?: { vertices: number; maxMm: number } };
   /** Which cloth is on show: the live one, or the production solver's checked state of the frozen pose. */
   showing?: "live" | "checked";
 };
@@ -512,14 +514,16 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
               }
               frozen.checked = checked;
               status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
-                seconds: reply.seconds, differenceMm: worst * 1000 };
+                seconds: reply.seconds, differenceMm: worst * 1000,
+                repaired: r.repaired?.vertices ? { vertices: r.repaired.vertices, maxMm: 1000 * r.repaired.max_displacement_m } : undefined };
               status.showing = "checked";
             }
           }
           publish();
         };
       }
-      checker.postMessage({ type: "certify", header: sessionUrl, collision, cloth: frozen.live });
+      // repair: the production solver may lift cloth that sits within its 1.5 mm clearance by up to 1 cm (and says so)
+      checker.postMessage({ type: "certify", header: sessionUrl, collision, cloth: frozen.live, settings: { repair: { max_displacement_m: 0.01 } } });
     }
     function resume() {
       if (!frozen) return;

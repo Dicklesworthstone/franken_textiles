@@ -78,3 +78,23 @@ test("random drags of every chain stay finite and within joint limits", { skip }
   }
   console.log(`${trials} random drags, every joint within its limits`);
 });
+
+test("a hand dragged into the chest stops at the trunk instead of passing through it", { skip }, () => {
+  const rig = load();
+  const poser = new Poser(rig);
+  assert.ok(poser.trunk && poser.trunk.radius > 0.03 && poser.trunk.radius < 0.2, `trunk radius ${poser.trunk?.radius}`);
+  const wrist = rig.byName["wrist.L"];
+  const { poses } = forwardKinematics(rig, poser.deltas());
+  const p0 = poses[wrist].t;
+  const chest = poses[rig.byName.spine01].t;
+  poser.grab(wrist, p0);
+  const start = poser.armClearance(poser.values());
+  let lowest = Infinity;
+  for (let f = 0; f < 240; f++) {
+    poser.solve(chest, 1 / 60);
+    lowest = Math.min(lowest, poser.armClearance(poser.values()));
+  }
+  console.log(`trunk radius ${(poser.trunk.radius * 1000).toFixed(1)} mm; arm clearance ${(start * 1000).toFixed(1)} mm at the start, ` +
+    `lowest ${(lowest * 1000).toFixed(1)} mm while pulled at the chest`);
+  assert.ok(lowest >= Math.min(start, 0.01) - 0.002, `the forearm or hand entered the trunk (clearance ${lowest} m)`);
+});
