@@ -3137,7 +3137,6 @@ impl Solver {
                     ));
                 }
                 rep.residual = max_abs_or_nan(&g_final);
-                rep.energy_end = self.potential_ctx(&self.x, ctx)?;
                 rep.nedo_fixed_budget = true;
                 rep.converged = true;
                 Ok(rep)
