@@ -615,4 +615,27 @@ mod tests {
             assert!(max_err < 1e-12, "dgemm_bt_into max_err {max_err} >= 1e-12");
         });
     }
+
+    #[test]
+    fn schur_pack_scratch_reuses_buffers_and_handles_over_cap() {
+        let ptr1 = with_schur_pack_f64_scratch(256, 128, |l, w| {
+            assert_eq!(l.len(), 256);
+            assert_eq!(w.len(), 128);
+            l[0] = 1.25;
+            w[0] = -2.5;
+            (l.as_ptr(), w.as_ptr())
+        });
+        let ptr2 = with_schur_pack_f64_scratch(128, 64, |l, w| {
+            assert_eq!(l.len(), 128);
+            assert_eq!(w.len(), 64);
+            (l.as_ptr(), w.as_ptr())
+        });
+        assert_eq!(ptr1, ptr2, "sub-cap pack scratch must reuse TLS Vecs");
+
+        // Over-cap sizes still work via fallback allocation without mutating TLS cache bounds.
+        with_schur_pack_f64_scratch(MAX_SCHUR_CACHED_F64, 16, |l, w| {
+            assert_eq!(l.len(), MAX_SCHUR_CACHED_F64);
+            assert_eq!(w.len(), 16);
+        });
+    }
 }
