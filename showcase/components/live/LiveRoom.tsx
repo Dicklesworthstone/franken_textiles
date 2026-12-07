@@ -128,7 +128,8 @@ export default function LiveRoom() {
               <p><b>{status.check.settled ? "Settled." : "Not yet settled."}</b> The production solver took {status.check.steps} steps
                 and {status.check.newton} Newton iterations ({status.check.seconds?.toFixed(1)} s). Its drape is within{" "}
                 {status.check.differenceMm?.toFixed(1)} mm of the live one; residual force {status.check.residualN?.toExponential(1)} N.
-                {status.check.repaired ? ` Before settling it lifted ${status.check.repaired.vertices} cloth vertices that sat within its 1.5 mm clearance, by up to ${status.check.repaired.maxMm.toFixed(1)} mm.` : ""}</p>
+                {status.check.repaired ? ` To admit the pose it first moved the cloth clear of the form by up to ${status.check.repaired.maxMm.toFixed(1)} mm.` : ""}
+                {status.check.settled ? "" : " Let the cloth come to rest before checking for a closer match."}</p>
               <div className="live-chips" role="group" aria-label="Cloth on show">
                 <button type="button" aria-pressed={status.showing !== "checked"} onClick={() => command.current?.({ kind: "show", which: "live" })}>Live</button>
                 <button type="button" aria-pressed={status.showing === "checked"} onClick={() => command.current?.({ kind: "show", which: "checked" })}>Checked</button>
