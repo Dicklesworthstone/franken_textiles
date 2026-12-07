@@ -1,0 +1,54 @@
+{
+ "schema": "ftx-live-garment-set/1",
+ "garment": "sundress",
+ "form": {
+  "header": "form.json",
+  "data": "form.bin.gz",
+  "sha256": "376676c05d7fae638b3fb44e2ff7af265c8809a1c6bd88fecfc423a81d1d4bd6"
+ },
+ "pattern": "/exhibits/sundress/dress-shirting-pattern.json",
+ "cloths": [
+  {
+   "id": "shirting",
+   "name": "cotton shirting (Luible #2)",
+   "header": "garment@shirting.json",
+   "data": "garment@shirting.bin",
+   "sha256": "16262c113b403c944e79ba2a312a2d1ea106413795ad6cb60d6858592108b277",
+   "vertices": 3306,
+   "unsupported": [
+    "principal_compression",
+    "discrete_shells_bending",
+    "ipc_self_contact"
+   ],
+   "pattern": "/exhibits/sundress/dress-shirting-pattern.json"
+  },
+  {
+   "id": "denim",
+   "name": "denim (Luible #1)",
+   "header": "garment@denim.json",
+   "data": "garment@denim.bin",
+   "sha256": "cee9e0f1260bada84fa71a10750d53227469eedff3c9638dc82308089ad402dd",
+   "vertices": 3306,
+   "unsupported": [
+    "principal_compression",
+    "discrete_shells_bending",
+    "ipc_self_contact"
+   ],
+   "pattern": "/exhibits/sundress/dress-denim-pattern.json"
+  },
+  {
+   "id": "leather",
+   "name": "leather (Luible #32)",
+   "header": "garment@leather.json",
+   "data": "garment@leather.bin",
+   "sha256": "80f74ddbdef968f88d82f9783fc85be8cf4b06a8b8a5adcf2ac4a70d0ce89811",
+   "vertices": 3306,
+   "unsupported": [
+    "principal_compression",
+    "discrete_shells_bending",
+    "ipc_self_contact"
+   ],
+   "pattern": "/exhibits/sundress/dress-leather-pattern.json"
+  }
+ ]
+}
