@@ -75,7 +75,7 @@ export class LiveEngine {
     this.sim = new ClothSim(device, this.model, {
       dt: this.dt, iterations: o.iterations ?? 5,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
-      contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 5000,  // the stiffness experiment (docs/live-cloth-plan.md): 1000 let a rising arm push 3 mm in
+      contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4 },
       nedo: { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale },
     });
