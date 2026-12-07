@@ -141,6 +141,14 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
       residual); `Nedo(PN, k=4, DAT)` certifies exact Newton residuals (`1.13e-11` at 961v) in `83.173 ms/step`
       (`39` vs `41` Newton iters, because upstream `2026-12-05.pt` was trained at `dt=1/300 s, tri_ke=10 N/m`).
 
+**Browser live figure (outside this crate, `ftx-ruyy`).** `showcase/public/live/engine/` is a separate WebGPU
+port, in f32, of the NeDO forward pass (checked against the PyTorch oracles) and of the membrane and quadratic-hinge
+gradients (checked against `live_elastic_gradient`), driven by the cloth model `ftx-wasm` exports
+(`WebDrapeSession::live_export`). Its body contact is a per-vertex and per-edge-midpoint plane penalty, not this
+crate's IPC barrier, and every step is a fixed budget of NeDO iterations. It claims nothing this contract claims:
+it is a preview. A pose is certified only by `WebDrapeSession::certify`, i.e. by this crate's admission checks and
+projected Newton. See `docs/live-cloth-plan.md`.
+
 **Physics and draping realism extensions (`FTX-27`).** Opt-in physical, meshing, start-state,
 contact, and rendering upgrades preserve bit-identical legacy defaults (every new option is omitted
 from JSON reports and `DrapeOptions` / `FoldSettings` when at its legacy default):

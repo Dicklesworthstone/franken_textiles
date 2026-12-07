@@ -2,6 +2,22 @@
 
 Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of the GPU path: GoldenFalcon.
 
+## Status (2026-12-06, evening)
+
+- Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, the live loop, `/live/`
+  (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult form shown on a torso
+  mount), the home page's live section, "Check this pose" through the production solver in a worker, Print, the
+  share card, the benchmark page `/live/bench/`, and the tests listed under Testing.
+- Not yet live, and why:
+  - Sundress: its production model uses principal-strain compression softening and Discrete Shells bending; the GPU
+    port has the axis-aligned and quadratic forms only, so it would not be the same cloth model. Baked and tested
+    (public/live/sundress), held back until both terms are ported and checked against `live_elastic_gradient`.
+  - Gathered trousers: the whole child form they were draped on crosses itself at the front of the crotch in its
+    base pose (the same reason the posing room uses the upper form), so no rigged form can be baked from it. Needs a
+    maintainer decision: admit the crossing for the live view only, re-drape on another form, or fix it in ftx-body.
+  - Cloth-cloth contact (DAT on the GPU) and the limb-capsule guard against posing a hand into the trunk.
+- Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's machine.
+
 ## Goal
 
 A visitor opens a page, sees a plain tailor's form wearing one of our simulated garments, grabs a hand,
