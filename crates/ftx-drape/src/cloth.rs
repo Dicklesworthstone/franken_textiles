@@ -2691,6 +2691,15 @@ impl Solver {
             return 1.0;
         }
         let dx = self.displacement(p);
+        self.dihedral_step_bound_dx(&dx, ctx)
+    }
+
+    fn dihedral_step_bound_dx(&self, dx: &[Vec3], ctx: StepContext<'_>) -> f64 {
+        let discrete = self.model.bending_model == BendingModel::DiscreteShells;
+        let rate_damping = ctx.damping().filter(|d| d.options.rayleigh_bending_s > 0.0);
+        if !discrete && rate_damping.is_none() {
+            return 1.0;
+        }
         let mut bound = 1.0_f64;
         if discrete {
             let bound_at = |x: &[Vec3], dx: &[Vec3]| {
@@ -2703,7 +2712,7 @@ impl Solver {
                         b.min(hinge.dihedral_step_bound(x, dx))
                     })
             };
-            bound = bound.min(bound_at(&self.x, &dx));
+            bound = bound.min(bound_at(&self.x, dx));
             if let StepContext::GeneralizedAlpha { x0, params, .. } = ctx {
                 // Generalized-alpha evaluates elastic forces at an affine midpoint while
                 // publishing the actual endpoint. Both geometric paths must stay admitted.
@@ -2718,7 +2727,7 @@ impl Solver {
             }
         }
         if let Some(damp) = rate_damping {
-            bound = bound.min(damp.bending_step_bound(&self.model, &self.x, &dx));
+            bound = bound.min(damp.bending_step_bound(&self.model, &self.x, dx));
         }
         bound
     }
@@ -2894,7 +2903,7 @@ impl Solver {
                     continue;
                 }
                 let (step_dx, needs_refresh, _) =
-                    self.project_nedo_step(&target_dx, ctx, dat_snapshot.as_ref())?;
+                    self.project_nedo_step(target_dx, ctx, dat_snapshot.as_ref())?;
                 if step_dx.iter().all(|d| d.norm2() == 0.0) {
                     continue;
                 }
@@ -2910,7 +2919,7 @@ impl Solver {
                     self.x = trial;
                     energy = trial_e;
                     best_energy = energy;
-                    best_x = self.x.clone();
+                    best_x.clone_from(&self.x);
                     if let Some(c) = &self.contact
                         && truncation == NedoTruncation::Dat
                         && needs_refresh
@@ -2941,6 +2950,7 @@ impl Solver {
         let scale = ctx.scale();
         let mut stagnant_iters = 0usize;
         let mut early_stationary = false;
+        let mut trial_buf = vec![Vec3::ZERO; self.x.len()];
 
         let loop_res: Result<(), Refusal> = (|| {
             for _ in 0..iterations {
@@ -2959,7 +2969,7 @@ impl Solver {
                     break;
                 }
                 let g_world = self.displacement(&g_free);
-                let pred_dx = forward_step(
+                let mut pred_dx = forward_step(
                     &weights,
                     &runtime.graph,
                     &g_world,
@@ -2969,36 +2979,33 @@ impl Solver {
                     &mut runtime.scratch,
                 )?;
 
-                // Zero fixed components before truncation.
-                let masked_dx: Vec<Vec3> = pred_dx
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &d)| {
-                        Vec3::new(
-                            if free_mask[i][0] { d.x } else { 0.0 },
-                            if free_mask[i][1] { d.y } else { 0.0 },
-                            if free_mask[i][2] { d.z } else { 0.0 },
-                        )
-                    })
-                    .collect();
+                // Zero fixed components in place before truncation.
+                for (d, mask) in pred_dx.iter_mut().zip(&free_mask) {
+                    if !mask[0] {
+                        d.x = 0.0;
+                    }
+                    if !mask[1] {
+                        d.y = 0.0;
+                    }
+                    if !mask[2] {
+                        d.z = 0.0;
+                    }
+                }
 
                 let (mut actual_dx, needs_refresh, clipped) =
-                    self.project_nedo_step(&masked_dx, ctx, dat_snapshot.as_ref())?;
+                    self.project_nedo_step(pred_dx, ctx, dat_snapshot.as_ref())?;
                 rep.ccd_limited += usize::from(clipped);
 
                 // Constitutive domain & finiteness backtracking guard (never accept an out-of-domain state).
-                let mut accepted_trial: Option<(Vec<Vec3>, f64)> = None;
+                let mut accepted_energy: Option<f64> = None;
                 let mut domain_scale = 1.0_f64;
                 for _ in 0..16 {
-                    let trial: Vec<Vec3> = self
-                        .x
-                        .iter()
-                        .zip(&actual_dx)
-                        .map(|(&xi, &d)| xi + d * domain_scale)
-                        .collect();
-                    match self.potential_ctx(&trial, ctx) {
+                    for ((dst, &xi), &d) in trial_buf.iter_mut().zip(&self.x).zip(&actual_dx) {
+                        *dst = xi + d * domain_scale;
+                    }
+                    match self.potential_ctx(&trial_buf, ctx) {
                         Ok(e) => {
-                            accepted_trial = Some((trial, e));
+                            accepted_energy = Some(e);
                             break;
                         }
                         Err(err) if err.code == RefusalCode::OutOfRange => {
@@ -3014,8 +3021,8 @@ impl Solver {
                     }
                 }
 
-                let (trial_x, trial_energy) = match accepted_trial {
-                    Some(pair) => pair,
+                let trial_energy = match accepted_energy {
+                    Some(e) => e,
                     None => {
                         // Trial could not stay inside characterized domain: keep current x and damp scale.
                         actual_dx.fill(Vec3::ZERO);
@@ -3036,7 +3043,7 @@ impl Solver {
                 // best_x and damp log_scale instead of drifting away from the basin.
                 let spike_limit = best_energy + 10.0 * best_energy.abs().max(1.0);
                 if monotone_guard && trial_energy > spike_limit {
-                    self.x = best_x.clone();
+                    self.x.clone_from(&best_x);
                     energy = best_energy;
                     runtime.history.clear_last_update();
                     runtime.history.damp_log_scale(-1.0);
@@ -3058,7 +3065,7 @@ impl Solver {
                     continue;
                 }
 
-                self.x = trial_x;
+                std::mem::swap(&mut self.x, &mut trial_buf);
                 energy = trial_energy;
                 rep.nedo_iterations += 1;
                 let step_inf = actual_dx.iter().fold(0.0_f64, |m, d| {
@@ -3074,7 +3081,7 @@ impl Solver {
                     && c.escalate_barrier_if_crushed(&self.x)
                 {
                     energy = self.potential_ctx(&self.x, ctx)?;
-                    best_x = self.x.clone();
+                    best_x.clone_from(&self.x);
                     best_energy = energy;
                     escalated = true;
                 }
@@ -3092,7 +3099,7 @@ impl Solver {
 
                 if escalated || energy < best_energy {
                     best_energy = energy;
-                    best_x = self.x.clone();
+                    best_x.clone_from(&self.x);
                     stagnant_iters = 0;
                 } else {
                     stagnant_iters += 1;
@@ -3116,6 +3123,9 @@ impl Solver {
         if monotone_guard && energy > best_energy {
             self.x = best_x;
             energy = best_energy;
+            // Rolling back to `best_x` invalidates any `res_inf == 0.0` measured at the higher-energy
+            // iterate so `FixedIterations` / polish re-evaluates the gradient at the actual returned `x`.
+            early_stationary = false;
             if let Some(rt) = self.nedo_runtime.as_mut() {
                 rt.history.clear_last_update();
             }
@@ -3156,14 +3166,14 @@ impl Solver {
     /// dihedral branch-cut capping to a candidate NeDO displacement `dx`.
     fn project_nedo_step(
         &self,
-        dx: &[Vec3],
+        dx: Vec<Vec3>,
         ctx: StepContext<'_>,
         dat_snapshot: Option<&DatSnapshot>,
     ) -> Result<(Vec<Vec3>, bool, bool), Refusal> {
         let mut clipped = false;
         let mut needs_refresh = false;
         let mut step_dx = if let (Some(c), Some(snap)) = (&self.contact, dat_snapshot) {
-            let proj = snap.project(c, &self.x, dx);
+            let proj = snap.project(c, &self.x, &dx);
             clipped |= proj.clipped;
             needs_refresh |= proj.needs_refresh;
             let mut d = proj.applied_dx;
@@ -3182,7 +3192,7 @@ impl Solver {
             }
             d
         } else {
-            dx.to_vec()
+            dx
         };
 
         // Exact thickness-aware additive CCD certification + dihedral branch-cut guard.
@@ -3196,8 +3206,7 @@ impl Solver {
                 "NeDO CCD step bound became non-finite",
             ));
         }
-        let p_free = self.pack_free(&step_dx);
-        let dih_alpha = self.dihedral_step_bound(&p_free, ctx);
+        let dih_alpha = self.dihedral_step_bound_dx(&step_dx, ctx);
         let alpha = ccd_alpha.min(dih_alpha);
         if alpha < 1.0 {
             clipped = true;

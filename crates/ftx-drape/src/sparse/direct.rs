@@ -729,11 +729,48 @@ impl SymbolicLdlt {
         let mut updates: Vec<Option<Update>> = vec![None; ns];
         let mut out: Vec<Option<(SnodeNum, FrontWork)>> = (0..ns).map(|_| None).collect();
         #[cfg(feature = "parallel")]
-        let (failed, done) = self.factor_subtrees(a, opts, zero_tol, &mut updates, &mut out);
+        let (mut failed, done) = self.factor_subtrees(a, opts, zero_tol, &mut updates, &mut out);
         #[cfg(not(feature = "parallel"))]
         let (failed, done): (Option<(usize, LdltError)>, Vec<bool>) = (None, Vec::new());
-        // Worker-local reusable scratch (`pos`, dense front `f`, child `map`) eliminates per-front
-        // heap/mmap churn across Newton iterations while preserving exact serial semantics.
+        #[cfg(feature = "parallel")]
+        if rayon::current_num_threads() >= 2 {
+            self.factor_upper_tree(
+                a,
+                opts,
+                zero_tol,
+                &done,
+                &mut failed,
+                &mut updates,
+                &mut out,
+            );
+        } else {
+            // Single-threaded fast path: zero wavefront overhead, reusing one FrontScratch.
+            with_front_scratch(self.n, |scratch| {
+                for sid in (0..ns).filter(|&sid| !done.get(sid).copied().unwrap_or(false)) {
+                    if failed.as_ref().is_some_and(|(first, _)| *first < sid) {
+                        break;
+                    }
+                    let children = self.snodes[sid]
+                        .children
+                        .iter()
+                        .map(|&ch| updates[ch].take().expect("child update consumed twice"))
+                        .collect();
+                    match self.factor_front(sid, a, opts, zero_tol, scratch, children, true) {
+                        Ok((num, update, work)) => {
+                            updates[sid] = update;
+                            out[sid] = Some((num, work));
+                        }
+                        Err(err) => {
+                            if failed.as_ref().is_none_or(|(first, _)| sid < *first) {
+                                failed = Some((sid, err));
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        #[cfg(not(feature = "parallel"))]
         with_front_scratch(self.n, |scratch| {
             for sid in (0..ns).filter(|&sid| !done.get(sid).copied().unwrap_or(false)) {
                 // A task failed below this supernode: a serial pass would have stopped there.
@@ -759,6 +796,207 @@ impl SymbolicLdlt {
             .into_iter()
             .map(|front| front.expect("every supernode is factored"))
             .collect())
+    }
+
+    /// Factors the remaining upper assembly tree above [`Self::factor_subtrees`] using
+    /// chain-compressed bottom-up wavefront parallelism: independent branches (e.g. the 2, 4, 8
+    /// upper subtrees of a 2D garment mesh) run in parallel without waiting on a serial loop,
+    /// single-child spines stay fused on one thread for L2 cache locality, and solo root spines
+    /// run with `allow_parallel = true` so intra-front `dgemm_bt` uses all cores.
+    ///
+    /// Bit-identical to the serial postorder pass across all thread counts (`1T == 3T == 4T`),
+    /// including exact lowest-`sid` refusal ordering when multiple subtrees refuse.
+    #[cfg(feature = "parallel")]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn factor_upper_tree(
+        &self,
+        a: &Csr,
+        opts: &LdltOptions,
+        zero_tol: f64,
+        done: &[bool],
+        failed: &mut Option<(usize, LdltError)>,
+        updates: &mut [Option<Update>],
+        out: &mut [Option<(SnodeNum, FrontWork)>],
+    ) {
+        let ns = self.snodes.len();
+        let mut rem_children = vec![0usize; ns];
+        for sid in 0..ns {
+            if !done[sid] {
+                let p = self.snodes[sid].parent;
+                if p != NONE && !done[p] {
+                    rem_children[p] += 1;
+                }
+            }
+        }
+        let mut ready: Vec<usize> = (0..ns)
+            .filter(|&sid| !done[sid] && rem_children[sid] == 0)
+            .collect();
+        let threads = rayon::current_num_threads();
+        while !ready.is_empty() {
+            let limit = failed.as_ref().map_or(usize::MAX, |(first, _)| *first);
+            ready.retain(|&sid| sid < limit);
+            if ready.is_empty() {
+                break;
+            }
+            // Compress single-child spines (`rem_children[parent] == 1`) into coarse chains.
+            // Merge nodes have `rem_children >= 2`, so distinct ready roots produce disjoint chains.
+            let mut chains: Vec<(u64, Vec<usize>)> = Vec::with_capacity(ready.len());
+            for &start in &ready {
+                let mut chain = vec![start];
+                let mut work = snode_symbolic_work(&self.snodes[start]);
+                let mut cur = start;
+                loop {
+                    let p = self.snodes[cur].parent;
+                    if p == NONE || done[p] || rem_children[p] != 1 || p >= limit {
+                        break;
+                    }
+                    chain.push(p);
+                    work = work.saturating_add(snode_symbolic_work(&self.snodes[p]));
+                    cur = p;
+                }
+                chains.push((work, chain));
+            }
+            ready.clear();
+
+            if chains.len() == 1 {
+                let (_, chain) = chains.pop().expect("single chain");
+                let mut prev_update: Option<Update> = None;
+                let mut prev_sid = NONE;
+                let mut chain_ok = true;
+                with_front_scratch(self.n, |scratch| {
+                    for sid in chain {
+                        if failed.as_ref().is_some_and(|(first, _)| *first < sid) {
+                            chain_ok = false;
+                            break;
+                        }
+                        let children = self.snodes[sid]
+                            .children
+                            .iter()
+                            .map(|&ch| {
+                                if ch == prev_sid {
+                                    prev_update
+                                        .take()
+                                        .expect("chain child update consumed twice")
+                                } else {
+                                    updates[ch].take().expect("child update consumed twice")
+                                }
+                            })
+                            .collect();
+                        match self.factor_front(sid, a, opts, zero_tol, scratch, children, true) {
+                            Ok((num, update, work)) => {
+                                out[sid] = Some((num, work));
+                                prev_update = update;
+                                prev_sid = sid;
+                            }
+                            Err(err) => {
+                                if failed.as_ref().is_none_or(|(first, _)| sid < *first) {
+                                    *failed = Some((sid, err));
+                                }
+                                chain_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                });
+                if chain_ok && prev_sid != NONE {
+                    updates[prev_sid] = prev_update;
+                    let p = self.snodes[prev_sid].parent;
+                    if p != NONE && !done[p] {
+                        rem_children[p] -= 1;
+                        if rem_children[p] == 0 {
+                            ready.push(p);
+                        }
+                    }
+                }
+            } else {
+                // Longest-processing-time (LPT) scheduling across threads; results are keyed back
+                // by `sid`, so scheduling order cannot alter any bit of the factorization.
+                chains.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1[0].cmp(&b.1[0])));
+                let tasks: Vec<(Vec<usize>, Vec<Vec<Update>>)> = chains
+                    .into_iter()
+                    .map(|(_, chain)| {
+                        let mut chain_inputs = Vec::with_capacity(chain.len());
+                        let mut prev = NONE;
+                        for &sid in &chain {
+                            let mut ext = Vec::with_capacity(self.snodes[sid].children.len());
+                            for &ch in &self.snodes[sid].children {
+                                if ch != prev {
+                                    ext.push(
+                                        updates[ch].take().expect("child update consumed twice"),
+                                    );
+                                }
+                            }
+                            chain_inputs.push(ext);
+                            prev = sid;
+                        }
+                        (chain, chain_inputs)
+                    })
+                    .collect();
+                let allow_inner_par = tasks.len() == 2 && threads >= 4;
+                let results = crate::par::map_owned(tasks, |_, (chain, chain_inputs)| {
+                    let mut produced: Vec<(usize, SnodeNum, FrontWork)> =
+                        Vec::with_capacity(chain.len());
+                    let mut prev_update: Option<Update> = None;
+                    let mut prev_sid = NONE;
+                    let err = with_front_scratch(self.n, |scratch| {
+                        for (sid, ext_updates) in chain.into_iter().zip(chain_inputs) {
+                            let mut ext_iter = ext_updates.into_iter();
+                            let children: Vec<Update> = self.snodes[sid]
+                                .children
+                                .iter()
+                                .map(|&ch| {
+                                    if ch == prev_sid {
+                                        prev_update
+                                            .take()
+                                            .expect("chain child update consumed twice")
+                                    } else {
+                                        ext_iter.next().expect("external child update present")
+                                    }
+                                })
+                                .collect();
+                            match self.factor_front(
+                                sid,
+                                a,
+                                opts,
+                                zero_tol,
+                                scratch,
+                                children,
+                                allow_inner_par,
+                            ) {
+                                Ok((num, update, work)) => {
+                                    produced.push((sid, num, work));
+                                    prev_update = update;
+                                    prev_sid = sid;
+                                }
+                                Err(e) => return Some((sid, e)),
+                            }
+                        }
+                        None
+                    });
+                    (produced, prev_sid, prev_update, err)
+                });
+                for (produced, last_sid, last_update, err) in results {
+                    for (sid, num, work) in produced {
+                        out[sid] = Some((num, work));
+                    }
+                    if let Some((sid, e)) = err {
+                        if failed.as_ref().is_none_or(|(first, _)| sid < *first) {
+                            *failed = Some((sid, e));
+                        }
+                    } else if last_sid != NONE {
+                        updates[last_sid] = last_update;
+                        let p = self.snodes[last_sid].parent;
+                        if p != NONE && !done[p] {
+                            rem_children[p] -= 1;
+                            if rem_children[p] == 0 {
+                                ready.push(p);
+                            }
+                        }
+                    }
+                }
+                ready.sort_unstable();
+            }
+        }
     }
 
     /// Factors the [`SymbolicLdlt::subtree_tasks`] on rayon's pool, storing their fronts in `out` and
@@ -1215,6 +1453,8 @@ impl SymbolicLdlt {
                     }
                 }
             }
+            #[cfg(feature = "frankentorch")]
+            debug_assert_eq!(block_len, 0, "unflushed micro-panel pivots");
             let k_elim = k;
             work.delayed = wf - k_elim;
 
@@ -1254,13 +1494,15 @@ impl SymbolicLdlt {
             #[cfg(not(feature = "frankentorch"))]
             let ran_ft_schur = false;
             if !ran_ft_schur {
-                // About 2^16 multiply-adds per task; a small front stays one task (serial).
-                let columns =
-                    if panel.saturating_mul(panel).saturating_mul(k_elim) >= PANEL_PARALLEL_WORK {
-                        (PANEL_TASK_WORK / panel.saturating_mul(k_elim).max(1)).clamp(1, panel)
-                    } else {
-                        panel.max(1)
-                    };
+                // About 2^16 multiply-adds per task; a small front (or leaf subtree worker with
+                // `allow_parallel == false`) stays one serial task.
+                let columns = if allow_parallel
+                    && panel.saturating_mul(panel).saturating_mul(k_elim) >= PANEL_PARALLEL_WORK
+                {
+                    (PANEL_TASK_WORK / panel.saturating_mul(k_elim).max(1)).clamp(1, panel)
+                } else {
+                    panel.max(1)
+                };
                 crate::par::for_each_chunk_mut(right, m * columns, |c, run| {
                     for (idx, column) in run.chunks_mut(m).enumerate() {
                         let jc = wf + c * columns + idx;
@@ -1530,11 +1772,25 @@ const FT_SCHUR_MIN_K: usize = 8;
 /// transpose-pack overhead on tiny blocks (`16 × 16 × 8 = 2048`) while capturing `24 × 24 × 9 = 5184`+.
 #[cfg(feature = "frankentorch")]
 const FT_SCHUR_MIN_WORK: usize = 4096;
-/// Fixed column-block width (`4 * MR = 2 * NR`) for lower-triangular `dgemm_bt` updates.
-/// Keeping this constant independent of thread count makes `1T == 3T == 4T` bit-for-bit identical
-/// while minimizing upper-triangle waste and enabling balanced triangular parallel scheduling.
+/// Fixed column-block width (`6 * MR = 3 * NR`, aligned with 3-DOF cloth vertices) for
+/// lower-triangular `dgemm_bt` updates. Keeping this constant independent of thread count makes
+/// `1T == 3T == 4T` bit-for-bit identical while cutting `B`-panel repacking and `ldmxcsr` calls
+/// by 33–50% on 24–96-DOF fronts.
 #[cfg(feature = "frankentorch")]
-const FT_SCHUR_BLOCK_COLS: usize = 16;
+const FT_SCHUR_BLOCK_COLS: usize = 24;
+/// Fixed column-block width (`16 * MR`) for the rectangular bottom block (`r in n_cols..n_rows`)
+/// of wide trailing updates (`n_rows > n_cols && n_cols > FT_SCHUR_BLOCK_COLS`), packing panel
+/// rows once instead of once per triangular column strip.
+#[cfg(feature = "frankentorch")]
+const FT_RECT_BLOCK_COLS: usize = 64;
+
+#[cfg(feature = "parallel")]
+#[inline]
+fn snode_symbolic_work(s: &SnodeSym) -> u64 {
+    let w = s.width as u64;
+    let m = (s.width + s.panel.len()) as u64;
+    w.saturating_mul(m).saturating_mul(m)
+}
 
 #[cfg(feature = "frankentorch")]
 #[inline]
@@ -1651,6 +1907,59 @@ fn run_ft_trailing_dgemm(
     b_k: usize,
     allow_parallel: bool,
 ) {
+    let threads = rayon::current_num_threads();
+    let split_rect = n_rows > n_cols && n_cols > FT_SCHUR_BLOCK_COLS;
+    if split_rect {
+        // Phase 1: full rectangular bottom (`r in n_cols..n_rows`, `c in 0..n_cols`).
+        // Packing `l_ro[n_cols..n_rows]` once per 64-col wide strip avoids repacking the entire
+        // panel tail once per triangular strip and eliminates triangle-boundary branches.
+        let rect_rows = n_rows - n_cols;
+        let update_rect_block = |block_idx: usize, run: &mut [f64]| {
+            let j0 = block_idx * FT_RECT_BLOCK_COLS;
+            let bw = run.len() / m;
+            let w_block = &w_ro[j0 * b_k..(j0 + bw) * b_k];
+            let bh_cap = ((14_000_000 / (bw * b_k).max(1)) / 4 * 4).max(4);
+            let max_bh = rect_rows.min(bh_cap);
+            crate::nedo::ft_facade::with_schur_f64_scratch(bw * max_bh, |buf| {
+                let mut r0 = n_cols;
+                while r0 < n_rows {
+                    let r1 = (r0 + bh_cap).min(n_rows);
+                    let chunk_bh = r1 - r0;
+                    let l_rows = &l_ro[r0 * b_k..r1 * b_k];
+                    crate::nedo::ft_facade::dgemm_bt_into(buf, bw, b_k, chunk_bh, w_block, l_rows);
+                    for col in 0..bw {
+                        let dst = &mut run[col * m + col_offset + r0..col * m + col_offset + r1];
+                        let src = &buf[col * chunk_bh..(col + 1) * chunk_bh];
+                        for (x, &s) in dst.iter_mut().zip(src) {
+                            *x -= s;
+                        }
+                    }
+                    r0 = r1;
+                }
+            });
+        };
+        let rect_nb = n_cols.div_ceil(FT_RECT_BLOCK_COLS);
+        if allow_parallel
+            && threads >= 2
+            && rect_nb >= 2
+            && n_cols.saturating_mul(rect_rows).saturating_mul(b_k) >= FT_SCHUR_PARALLEL_WORK
+        {
+            let blocks: Vec<(usize, &mut [f64])> = trailing
+                .chunks_mut(m * FT_RECT_BLOCK_COLS)
+                .enumerate()
+                .collect();
+            crate::par::map_owned(blocks, |_, (idx, run)| {
+                update_rect_block(idx, run);
+            });
+        } else {
+            for (block_idx, run) in trailing.chunks_mut(m * FT_RECT_BLOCK_COLS).enumerate() {
+                update_rect_block(block_idx, run);
+            }
+        }
+    }
+
+    // Phase 2: lower-triangular top `0..tri_rows` (`tri_rows == n_cols` when split, else `n_rows`).
+    let tri_rows = if split_rect { n_cols } else { n_rows };
     let update_block = |block_idx: usize, run: &mut [f64]| {
         let j0 = block_idx * FT_SCHUR_BLOCK_COLS;
         let bw = run.len() / m;
@@ -1658,11 +1967,11 @@ fn run_ft_trailing_dgemm(
         // Keep every dgemm_bt call strictly below ft-kernel-cpu PAR_MIN_FLOPS (1 << 24 = 16.78M)
         // so both row and column internal parallelism stay off (zero nested Rayon, thread-invariant).
         let bh_cap = ((14_000_000 / (bw * b_k).max(1)) / 4 * 4).max(4);
-        let max_bh = (n_rows - j0).min(bh_cap);
+        let max_bh = (tri_rows - j0).min(bh_cap);
         crate::nedo::ft_facade::with_schur_f64_scratch(bw * max_bh, |buf| {
             let mut r0 = j0;
-            while r0 < n_rows {
-                let r1 = (r0 + bh_cap).min(n_rows);
+            while r0 < tri_rows {
+                let r1 = (r0 + bh_cap).min(tri_rows);
                 let chunk_bh = r1 - r0;
                 let l_rows = &l_ro[r0 * b_k..r1 * b_k];
                 crate::nedo::ft_facade::dgemm_bt_into(buf, bw, b_k, chunk_bh, w_block, l_rows);
@@ -1683,11 +1992,10 @@ fn run_ft_trailing_dgemm(
     };
 
     let nb = n_cols.div_ceil(FT_SCHUR_BLOCK_COLS);
-    let threads = rayon::current_num_threads();
     if allow_parallel
         && threads >= 2
         && nb >= 2
-        && n_cols.saturating_mul(n_rows).saturating_mul(b_k) >= FT_SCHUR_PARALLEL_WORK
+        && n_cols.saturating_mul(tri_rows).saturating_mul(b_k) >= FT_SCHUR_PARALLEL_WORK
     {
         let blocks: Vec<(usize, &mut [f64])> = trailing
             .chunks_mut(m * FT_SCHUR_BLOCK_COLS)
@@ -2403,11 +2711,41 @@ fn forward_step(s: &SnodeNum, y: &mut [f64], v: &mut Vec<f64>) {
     v.clear();
     v.extend(s.block_vars.iter().map(|&i| y[i]));
     v.extend(s.panel_vars.iter().map(|&i| y[i]));
+    // 1. In-block lower-triangular solve on `v[0..w]`.
     for k in 0..w {
         let vk = v[k];
-        let col = &s.l[k * m + k + 1..(k + 1) * m];
-        for (vi, &l) in v[k + 1..].iter_mut().zip(col) {
+        let col = &s.l[k * m + k + 1..k * m + w];
+        for (vi, &l) in v[k + 1..w].iter_mut().zip(col) {
             *vi -= l * vk;
+        }
+    }
+    // 2. Panel update `v[w..m] -= L_panel * v[0..w]`, 3-column fused (aligned with 3-DOF cloth
+    //    supernodes) in exact left-to-right subtraction order (`0 ULP` bit-identical to 1-col).
+    let panel = m - w;
+    if panel > 0 {
+        let (v_block, v_panel) = v.split_at_mut(w);
+        let mut k = 0;
+        while k + 3 <= w {
+            let (v0, v1, v2) = (v_block[k], v_block[k + 1], v_block[k + 2]);
+            let l0 = &s.l[k * m + w..(k + 1) * m];
+            let l1 = &s.l[(k + 1) * m + w..(k + 2) * m];
+            let l2 = &s.l[(k + 2) * m + w..(k + 3) * m];
+            for r in 0..panel {
+                let mut x = v_panel[r];
+                x -= l0[r] * v0;
+                x -= l1[r] * v1;
+                x -= l2[r] * v2;
+                v_panel[r] = x;
+            }
+            k += 3;
+        }
+        while k < w {
+            let vk = v_block[k];
+            let lk = &s.l[k * m + w..(k + 1) * m];
+            for (vi, &l) in v_panel.iter_mut().zip(lk) {
+                *vi -= l * vk;
+            }
+            k += 1;
         }
     }
     for (k, &i) in s.block_vars.iter().enumerate() {

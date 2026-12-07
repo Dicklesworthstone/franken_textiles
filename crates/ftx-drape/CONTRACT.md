@@ -88,18 +88,20 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
     `frankentorch-kernel-cpu` (`ft_kernel_cpu::matmul_tensor_contiguous_f32_into`, pinned `=0.1.1`)
     AND supernodal sparse LDLT right-looking blocked elimination (`FT_BLOCK_NB = 16`, aligned `4 × 4`
     with `pack_one_pivots_4x4`, stack-buffered 1×1 micro-panel pivots) plus lower-trapezoidal
-    trailing/Schur-complement updates (`FT_SCHUR_BLOCK_COLS = 16`, `FT_SCHUR_MIN_K = 8`,
-    `FT_SCHUR_MIN_WORK = 4096`, 4-pivot register-tiled transpose packer, top-of-tree
-    `allow_parallel` heavy-light symmetric triangular pairing at `>= PANEL_PARALLEL_WORK` with zero
-    nested Rayon inside leaf subtrees) via
+    trailing/Schur-complement updates (rectangular bottom `FT_RECT_BLOCK_COLS = 64` + triangular
+    top `FT_SCHUR_BLOCK_COLS = 24`, `FT_SCHUR_MIN_K = 8`, `FT_SCHUR_MIN_WORK = 4096`, 4-pivot
+    register-tiled transpose packer, top-of-tree `allow_parallel` heavy-light symmetric triangular
+    pairing at `>= PANEL_PARALLEL_WORK` with zero nested Rayon inside leaf subtrees) via
     `ft_kernel_cpu::matmul_rhs_transposed_contiguous_f64_into` (`dgemm_bt`). All builds (default,
     `wasm32`, `parallel`, `frankentorch`) also share worker-local reusable `FrontScratch`
     (`pos`, lower-triangle-zeroed dense `f` up to 8 MiB/thread, child `map`, panic-safe `PosReset`,
     eliminating per-front `mmap`/`munmap` churn — verified with an upper-triangle `f64::NAN`-poison
     unit test), packed lower-triangle `Update` buffers (`remaining * (remaining + 1) / 2`, halving
     Schur stack memory and `extend-add` traffic), lower-triangle-only original-`a` scatter,
-    4-column unrolled `rank1_update_block`, 3-pivot fused `apply_deferred_column`, and contiguous
-    `L` harvest — all 0-ULP bit-identical on default builds. Also features
+    4-column unrolled `rank1_update_block`, 3-pivot fused `apply_deferred_column`, 3-column fused
+    `forward_step` panel GEMV, contiguous `L` harvest, and (`--features parallel`) chain-compressed
+    bottom-up upper-tree wavefront scheduling (`factor_upper_tree`) — all 0-ULP bit-identical on
+    default builds (and `1T == 3T == 4T` bit-identical under `frankentorch`). Also features
     AVX2 8×8 blocked pre-transposed `[K, N]` weights (`ft_kernel_cpu::transpose_2d_f32`), early
     physical-core Rayon pool auto-configuration (`ft_kernel_cpu::pool::configure_global_pool()`,
     avoiding SMT hyperthread contention on both NeDO and `ProjectedNewton` while honoring
@@ -150,8 +152,10 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
       - `N=441`: Baseline Rust `5.550 ms` → Pure-Safe portable `1.179 ms` (`x86-64-v3`: `0.664 ms`) → **FrankenTorch portable `0.534 ms`** (`10.4×` vs baseline, `1.52×` faster than PyTorch `0.810 ms`).
       - `N=961`: Baseline Rust `11.942 ms` → Pure-Safe portable `2.071 ms` (`x86-64-v3`: `1.387 ms`) → **FrankenTorch portable `1.165 ms`** (`10.3×` vs baseline, `1.24×` faster than PyTorch `1.450 ms`).
       - `N=2500`: Baseline Rust `29.119 ms` → Pure-Safe portable `5.924 ms` (`x86-64-v3`: `2.547 ms`) → **FrankenTorch portable `2.808 ms`** (`10.4×` vs baseline, `2.15×` faster than PyTorch `6.046 ms`).
-    - End-to-end cloth solve (`--features frankentorch`, quiet CPU `load 1.03..1.91`, 1T / 4T /
-      auto-pool, `h=1/24 s`, `E=200 N/m`):
+    - End-to-end cloth solve (`--features frankentorch`, quiet CPU `load 1.03..1.91` at `2aaef68d`,
+      1T / 4T / auto-pool, `h=1/24 s`, `E=200 N/m`; subsequent `factor_upper_tree` + rectangular-bottom
+      `dgemm_bt` + `forward_step` fusion pass verified for correctness/bit-identity and awaits a quiet
+      host for fresh wall-clock re-timing):
       - Blocked AVX2+FMA `dgemm_bt` supernodal LDLT + reusable `FrontScratch` + packed lower-triangle
         `Update` + 4-col unrolled `rank1_update_block` + 3-pivot fused `apply_deferred_column` +
         heavy-light triangular pairing accelerates `ProjectedNewton` across every size vs the

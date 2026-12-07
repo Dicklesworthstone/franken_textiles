@@ -106,7 +106,7 @@ pub(crate) fn with_schur_f64_scratch<R>(needed: usize, f: impl FnOnce(&mut Vec<f
         let res = FT_SCHUR_F64_CACHE.with(|cell| {
             if let Ok(mut guard) = cell.try_borrow_mut() {
                 if guard.capacity() < needed {
-                    let additional = needed - guard.len();
+                    let additional = needed.saturating_sub(guard.len());
                     guard.reserve(additional);
                 }
                 f_opt.take().map(|func| func(&mut guard))
