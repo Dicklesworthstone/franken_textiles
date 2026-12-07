@@ -1837,7 +1837,7 @@ fn points_f32(values: &[f32], what: &str) -> Result<Vec<Vec3>, String> {
 /// The gradient (N, xyz per solver vertex) of the membrane, hinge and elastic-segment energies alone, each
 /// element by its production function and the solver's own material for it
 /// ([`ftx_drape::ClothModel::membrane_local`], [`ftx_drape::ClothModel::hinge_local`],
-/// [`ftx_drape::ElasticSegment::local`]).
+/// [`ftx_drape::elements::ElasticSegment::local`]).
 fn elastic_gradient(model: &ftx_drape::ClothModel, x: &[Vec3]) -> Vec<f64> {
     let mut gradient = vec![0.0; 3 * x.len()];
     for (e, element) in model.membranes.iter().enumerate() {
@@ -3546,17 +3546,17 @@ mod tests {
         let d12 = (x0[2] - x0[1]).norm();
         let d23 = (x0[3] - x0[2]).norm();
         session.scene.solver.model.elastics = vec![
-            ftx_drape::ElasticSegment {
+            ftx_drape::elements::ElasticSegment {
                 v: [0, 1],
                 rest: d01 * 0.8,
                 ea: 15.0,
             },
-            ftx_drape::ElasticSegment {
+            ftx_drape::elements::ElasticSegment {
                 v: [1, 2],
-                rest: d12 + 0.4 * ftx_drape::ELASTIC_ONSET,
+                rest: d12 + 0.4 * ftx_drape::elements::ELASTIC_ONSET,
                 ea: 12.0,
             },
-            ftx_drape::ElasticSegment {
+            ftx_drape::elements::ElasticSegment {
                 v: [2, 3],
                 rest: d23 + 0.01,
                 ea: 15.0,
