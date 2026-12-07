@@ -73,9 +73,10 @@ export type LiveCommand = { kind: "preset"; name: string } | { kind: "cloth"; id
 
 /** Garments the live figure can wear: their baked directory under /live/, and the look of a cloth not in the posing
  *  room's presets (materials.ts, by cloth id). */
-export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof fabrics.greenWool; edge: "braid" | "hem" } }> = {
+export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof fabrics.greenWool; edge: "braid" | "hem" }; mount?: boolean }> = {
   bolero: { dir: "/live/bolero/" },
-  dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" } },
+  // A jacket on a whole form is drawn on a torso mount, like the bolero: the form cut 6 cm below the hem.
+  dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" }, mount: true },
 };
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
 const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -132,13 +133,15 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.12;
     orbit.minDistance = 0.45;
-    orbit.maxDistance = 4;
+    orbit.maxDistance = 9;
     orbit.minPolarAngle = 0.25;
     orbit.maxPolarAngle = 1.75;
     const homeTarget = new THREE.Vector3(0, 0.75, 0);
+    // From the target: the posing room's three-quarter view, scaled to the garment (see build).
+    const homeOffset = new THREE.Vector3(0.55, 0.1, 1.75);
     const home = () => {
       orbit.target.copy(homeTarget);
-      camera.position.copy(homeTarget).add(new THREE.Vector3(0.55, 0.1, 1.75));
+      camera.position.copy(homeTarget).add(homeOffset);
       orbit.update();
     };
     home();
@@ -257,10 +260,20 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const floorY = formHeader.floor_mm / 1000, neckY = floorY + (formHeader.landmarks.torso.snp + 30) / 1000;
       const at = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
       const head = (v: number) => !isArm(v) && at.getY(v) > neckY + 0.006;
+      // Torso mount for an upper garment on a whole form: the hem's lowest point (three.js y) less 6 cm.
+      let mountY = -Infinity;
+      if (LIVE_GARMENTS[garmentId]?.mount) {
+        const g = garmentHeader.arrays.mesh_xyz;
+        const xyz = new Float32Array(garmentBin.buffer as ArrayBuffer, garmentBin.byteOffset + g.offset, g.count);
+        let low = Infinity;
+        for (let i = 2; i < xyz.length; i += 3) low = Math.min(low, xyz[i]);
+        mountY = low - 0.06;
+      }
+      const below = (v: number) => !isArm(v) && at.getY(v) < mountY;
       const kept: number[] = [];
       for (let t = 0; t < display.tris.length; t += 3) {
         const [a, b, c] = [display.tris[t], display.tris[t + 1], display.tris[t + 2]];
-        if (!(head(a) || head(b) || head(c))) kept.push(a, b, c);
+        if (!(head(a) || head(b) || head(c) || below(a) || below(b) || below(c))) kept.push(a, b, c);
       }
       bodyGeometry.setIndex(kept);
       bodyGeometry.computeVertexNormals();
@@ -292,7 +305,34 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         capRig = { cap, ring, idx, restBasis: neckBasis(idx.map(p) as [THREE.Vector3, THREE.Vector3, THREE.Vector3]), restCentroid: centroid, restPosition: cap.position.clone() };
       }
       const cutMm = formHeader.trunk_cut_above_floor_mm;
-      const cutY = cutMm == null ? box.min.y : floorY + cutMm / 1000;
+      const cutY = Number.isFinite(mountY) ? mountY : cutMm == null ? box.min.y : floorY + cutMm / 1000;
+      if (Number.isFinite(mountY)) {
+        // close the cut with a turned plate, as the baked upper forms are closed
+        // the open edge: edges of the kept triangles used once, on the trunk, near the cut
+        const uses = new Map<number, number>();
+        const n = at.count;
+        for (let t = 0; t < kept.length; t += 3) for (let k = 0; k < 3; k++) {
+          const a = kept[t + k], b = kept[t + (k + 1) % 3], key = Math.min(a, b) * n + Math.max(a, b);
+          uses.set(key, (uses.get(key) ?? 0) + 1);
+        }
+        const ring = new THREE.Box3();
+        for (const [key, count] of uses) {
+          if (count !== 1) continue;
+          for (const v of [Math.floor(key / n), key % n]) {
+            if (!isArm(v) && at.getY(v) < mountY + 0.08) ring.expandByPoint(new THREE.Vector3().fromBufferAttribute(at, v));
+          }
+        }
+        if (!ring.isEmpty()) {
+          const rs = ring.getSize(new THREE.Vector3()), rc = ring.getCenter(new THREE.Vector3());
+          const height = rs.y + 0.012;
+          const plate = new THREE.Mesh(new THREE.CylinderGeometry(1, 0.97, height, 64), walnut);
+          plate.scale.set(rs.x / 2 * 1.1, 1, rs.z / 2 * 1.1);
+          plate.position.set(rc.x, ring.min.y - 0.006 + height / 2, rc.z);
+          plate.castShadow = plate.receiveShadow = true;
+          scene.add(plate);
+          disposables.push(plate.geometry);
+        }
+      }
       const centre = box.getCenter(new THREE.Vector3());
       const brass = new THREE.MeshStandardMaterial({ color: "#a08255", metalness: 0.5, roughness: 0.42 });
       const lacquer = new THREE.MeshStandardMaterial({ color: "#423b34", roughness: 0.52 });
@@ -332,6 +372,18 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       }, Float32Array.from(flat, v => v / 1000), material.look, { sewn: toThree(meshXyz), edge: material.edge ?? "braid" });
       garment.tintAmount.value = 0;
       garment.update(toThree(meshXyz));
+      // Frame the garment, with room for raised arms: the bolero on the child form keeps the posing room's view, a
+      // jacket on an adult form is seen from further back.
+      const gbox = new THREE.Box3().setFromArray(toThree(meshXyz));
+      const gsize = gbox.getSize(new THREE.Vector3());
+      const span = Math.max(gsize.y * 1.9, gsize.x * 1.25, 0.55);
+      const distance = (span / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      homeOffset.set(0.55, 0.1, 1.75).normalize().multiplyScalar(distance);
+      homeTarget.copy(gbox.getCenter(new THREE.Vector3()));
+      homeTarget.y -= gsize.y * 0.15;
+      look.retarget(homeTarget);
+      home();
+      look.setHome();
       scene.add(garment.mesh);
     }
 
