@@ -2270,7 +2270,7 @@ fn cmd_drape_bound(
                 skinning,
                 hands,
                 arm_pose: pose.arm_pose,
-                hip_abduction_deg: hip_abduction_deg(&pose),
+                pose: Some(&pose),
                 thumbs,
                 thumb_audit: thumb_audit.as_ref(),
                 fabric_override: None,
@@ -2488,6 +2488,9 @@ fn cmd_drape_bound(
     }
     if let Some(arms) = pose.arm_pose {
         result["arm_pose"] = json!(arms);
+    }
+    if let Some(deg) = hip_abduction_deg(&pose) {
+        result["hip_abduction_deg"] = json!(deg);
     }
     if let Some(override_receipt) = report.get("fabric_override") {
         result["fabric_override"] = override_receipt.clone();

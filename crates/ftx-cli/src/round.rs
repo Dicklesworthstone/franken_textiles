@@ -1002,12 +1002,18 @@ fn simulate(
             let flag = format!("simulation failed: {}", refusal.message);
             let mut report = json!({"flags":[flag], "gating":[flag], "advisory":[],
                 "settled":false, "verdict":"FAILED", "refusal":refusal});
+            let mut body = serde_json::Map::new();
             if let Some(thumbs) = super::parse_thumb_pose(args)? {
-                report["body"] = json!({"thumb_pose": thumbs});
+                body.insert("thumb_pose".into(), json!(thumbs));
             }
-            if let Some(arms) = super::drape_pose(args)?.arm_pose {
+            let pose = super::drape_pose(args)?;
+            if let Some(arms) = pose.arm_pose {
                 report["arm_pose"] = json!(arms);
-                report["body"]["arm_pose"] = json!(arms);
+                body.insert("arm_pose".into(), json!(arms));
+            }
+            super::record_leg_pose(&mut body, &pose);
+            if !body.is_empty() {
+                report["body"] = Value::Object(body);
             }
             write_json(&rd.join("sim_failure.json"), &report)?;
             Ok((

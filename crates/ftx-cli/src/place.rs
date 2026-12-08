@@ -1024,6 +1024,7 @@ pub(super) fn start_stills(
 /// What the two placement stages are drawn from: a resolved pattern, the material options that shape its
 /// mesh, and a posed body. `ftx place` builds these from its command line. A drape refused at its start
 /// hands over its own, so the pictures show the start the solver was given.
+#[derive(Clone, Copy)]
 pub(super) struct Staging<'a> {
     /// The pattern as the solver meshes it: an outfit already merged, a fabric override already applied.
     pub pattern: &'a Pattern,
@@ -1046,7 +1047,7 @@ pub(super) struct Staging<'a> {
     /// Which hand collider `collision` was built with; reported when it is not the reference's.
     pub hands: HandCollider,
     pub arm_pose: Option<ftx_body::drape::ArmPose>,
-    pub hip_abduction_deg: Option<f64>,
+    pub pose: Option<&'a ftx_body::Pose>,
     pub thumbs: Option<ThumbPose>,
     pub thumb_audit: Option<&'a Result<SurfaceAudit, Refusal>>,
     /// Optional fabric/material-bindings override and its frozen effective-pattern snapshot bytes.
@@ -1081,7 +1082,7 @@ fn stages(
         skinning,
         hands,
         arm_pose,
-        hip_abduction_deg,
+        pose,
         thumbs,
         thumb_audit,
         fabric_override,
@@ -1239,8 +1240,10 @@ fn stages(
     if let Some(arms) = arm_pose {
         report["body"]["arm_pose"] = json!(arms);
     }
-    if let Some(deg) = hip_abduction_deg {
-        report["body"]["hip_abduction_deg"] = json!(deg);
+    if let Some(pose) = pose
+        && let Some(body) = report["body"].as_object_mut()
+    {
+        super::record_leg_pose(body, pose);
     }
     if let Some(audit) = thumb_audit {
         report["authored_hand_surface"] = match audit {
@@ -1357,7 +1360,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             skinning,
             hands,
             arm_pose: pose.arm_pose,
-            hip_abduction_deg: super::hip_abduction_deg(&pose),
+            pose: Some(&pose),
             thumbs,
             thumb_audit: thumb_audit.as_ref(),
             fabric_override: fabric_override.as_ref().zip(snapshot.as_deref()),
@@ -1374,6 +1377,22 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             ftx_export::text::fnum(arms.right_abduction_deg, 2),
         )
     });
+    let legs_name = match pose.legs {
+        ftx_body::Legs::Standing => None,
+        ftx_body::Legs::Seated => Some("seated"),
+        ftx_body::Legs::Squat => Some("squat"),
+    };
+    let legs_note = if pose.leg_fraction != 1.0 {
+        format!(
+            "; legs {} (fraction {})",
+            legs_name.unwrap_or("standing"),
+            pose.leg_fraction
+        )
+    } else if let Some(name) = legs_name {
+        format!("; legs {name}")
+    } else {
+        String::new()
+    };
     let hip_abd_note = super::hip_abduction_deg(&pose).map_or_else(String::new, |deg| {
         format!("; hip abduction {}°", ftx_export::text::fnum(deg, 2))
     });
@@ -1393,7 +1412,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         format!("; shading {}", shading.name())
     };
     let mut text = format!(
-        "{} vertices at {spacing} mm; start strain p95 {:.3} after {} iterations (target {RELAX_TARGET_P95}); inside body: wrap {}, start {}{arms_note}{hip_abd_note}{skinning_note}{hands_note}{shading_note}\n",
+        "{} vertices at {spacing} mm; start strain p95 {:.3} after {} iterations (target {RELAX_TARGET_P95}); inside body: wrap {}, start {}{arms_note}{legs_note}{hip_abd_note}{skinning_note}{hands_note}{shading_note}\n",
         report["vertices"],
         report["start"]["plain_edge_strain_p95"]
             .as_f64()
@@ -2291,7 +2310,7 @@ mod tests {
             skinning: ftx_body::SkinningMode::LinearBlend,
             hands: ftx_body::HandCollider::Palm,
             arm_pose: None,
-            hip_abduction_deg: None,
+            pose: None,
             thumbs: None,
             thumb_audit: None,
             fabric_override: None,
@@ -2736,7 +2755,7 @@ mod tests {
             skinning: SkinningMode::LinearBlend,
             hands: HandCollider::Wrist,
             arm_pose: None,
-            hip_abduction_deg: None,
+            pose: None,
             thumbs: None,
             thumb_audit: None,
             fabric_override: None,
@@ -2827,5 +2846,34 @@ mod tests {
             serde_json::from_slice(&std::fs::read(ov_dir.join("placement.json")).unwrap()).unwrap();
         assert_eq!(saved_placement["fabric_override"], *ov.receipt());
         assert_eq!(saved_placement["effective_pattern_sha256"], expected_sha);
+        assert!(saved_placement["body"].get("legs").is_none());
+        assert!(saved_placement["body"].get("leg_fraction").is_none());
+        assert!(saved_placement["body"].get("hip_abduction_deg").is_none());
+
+        let leg_pose = ftx_body::Pose {
+            legs: ftx_body::Legs::Seated,
+            leg_fraction: 0.5,
+            leg_joint_pose: Some(ftx_body::LegJointPose {
+                left_hip_deg: -45.0,
+                left_knee_deg: 45.0,
+                right_hip_deg: -45.0,
+                right_knee_deg: 45.0,
+                left_hip_abduction_deg: 6.0,
+                right_hip_abduction_deg: 6.0,
+                ..ftx_body::LegJointPose::default()
+            }),
+            ..ftx_body::Pose::drape()
+        };
+        let pose_dir = root.join("posed");
+        std::fs::create_dir_all(&pose_dir).unwrap();
+        let posed_staging = Staging {
+            pose: Some(&leg_pose),
+            ..staging
+        };
+        let (posed_rep, _) =
+            super::stages(&posed_staging, (32, 24), Shading::Standard, &pose_dir).unwrap();
+        assert_eq!(posed_rep["body"]["legs"], json!("seated"));
+        assert_eq!(posed_rep["body"]["leg_fraction"], json!(0.5));
+        assert_eq!(posed_rep["body"]["hip_abduction_deg"], json!(6.0));
     }
 }
