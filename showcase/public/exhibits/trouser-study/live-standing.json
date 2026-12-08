@@ -1,0 +1,35 @@
+{
+  "units": "m",
+  "vertices": 3843,
+  "frames": [
+    135
+  ],
+  "sourceFrames": 136,
+  "sourcePc2Sha256": "c842ce608a2719edb6bd620484f7bca799862003b8023fe10c844d4c158f6d8c",
+  "hipAbductionDeg": 6.0,
+  "summary": {
+    "solverRevision": "e63fcccb",
+    "settled": true,
+    "gating": [],
+    "solverArguments": [
+      "--fit",
+      "exhibits/poses/trouser-fit.json",
+      "--spacing-mm",
+      "12",
+      "--self-contact-mm",
+      "2",
+      "--self-mu",
+      "0.4",
+      "--arm-deg",
+      "35",
+      "--elastic-ea",
+      "15",
+      "--legs",
+      "standing",
+      "--leg-fraction",
+      "1",
+      "--hip-abduction-deg",
+      "6"
+    ]
+  }
+}

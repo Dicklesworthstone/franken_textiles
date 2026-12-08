@@ -1,0 +1,24 @@
+{
+ "schema": "ftx-live-garment-set/1",
+ "garment": "trousers",
+ "form": {
+  "header": "form.json",
+  "data": "form.bin.gz",
+  "sha256": "9bf29c298b23d0f53fd179c2dbd7156c3138682c217ea7b1e4e85d941c547616"
+ },
+ "pattern": "/patterns/trousers.json",
+ "cloths": [
+  {
+   "id": "default",
+   "name": "wool flannel",
+   "header": "garment.json",
+   "data": "garment.bin",
+   "sha256": "56ca547575b82e95604aa8e9a0ca0fd63e5603ec51cd7808ecd9667af7396d6f",
+   "vertices": 3528,
+   "unsupported": [
+    "ipc_self_contact"
+   ],
+   "pattern": "/patterns/trousers.json"
+  }
+ ]
+}

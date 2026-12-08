@@ -55,15 +55,21 @@ const GARMENTS = {
     cloths: () => ["shirting", "denim", "leather"].map(c => drapeCloth(c, `exhibits/sundress/dress-${c}`,
       `exhibits/sundress/dress-${c}-pattern.json`, sitSettings(`exhibits/sundress/sit/dress-${c}.json`), 22)),
   },
-  // bake-posable-body MODEL tapes-520.json OUT 35 35,45 whole rig, tapes-520.json being prepare-drape-room.py's
-  // synthetic_tapes(520) (chest-520.json without its hand_pass record), as prepare-trouser-study.py's standing case
-  // drapes: ftx drape patterns/trousers.json --fit exhibits/poses/trouser-fit.json --spacing-mm 12 --self-contact-mm 2
-  // --self-mu 0.4 --arm-deg 35 --elastic-ea 15 --legs standing --leg-fraction 1 (exhibits/trousers.*).
+  // bake-posable-body MODEL tapes-520.json OUT 35 35,45 whole hip-abduction=6 rig, tapes-520.json being
+  // prepare-drape-room.py's synthetic_tapes(520) (chest-520.json without its hand_pass record): 6 deg hip
+  // abduction is the smallest integer standing stance where the whole 520 child form passes the base-pose
+  // self-intersection audit (0 face pairs, 0.0056 mm rig error). Draped natively with:
+  // ftx drape patterns/trousers.json --fit exhibits/poses/trouser-fit.json --spacing-mm 12 --self-contact-mm 2
+  // --self-mu 0.4 --arm-deg 35 --elastic-ea 15 --legs standing --leg-fraction 1 --hip-abduction-deg 6
+  // (final settled frame recorded at exhibits/trouser-study/live-standing.*).
   trousers: {
     sessionForm: null,
-    cloths: () => [drapeCloth("default", "exhibits/trousers", "patterns/trousers.json", { spacing_mm: 12, self_contact_mm: 2 }, 35, {
-      raw: true, solverArguments: ["--fit", "exhibits/poses/trouser-fit.json", "--spacing-mm", "12", "--self-contact-mm", "2",
-        "--self-mu", "0.4", "--arm-deg", "35", "--elastic-ea", "15", "--legs", "standing", "--leg-fraction", "1"] })],
+    cloths: () => [drapeCloth("default", "exhibits/trouser-study/live-standing", "patterns/trousers.json",
+      { spacing_mm: 12, self_contact_mm: 2 }, 35, {
+        raw: true,
+        solverArguments: ["--fit", "exhibits/poses/trouser-fit.json", "--spacing-mm", "12", "--self-contact-mm", "2",
+          "--self-mu", "0.4", "--arm-deg", "35", "--elastic-ea", "15", "--legs", "standing", "--leg-fraction", "1",
+          "--hip-abduction-deg", "6"] })],
   },
   // bake-posable-body MODEL exhibits/hussar/dolman-measures.json OUT 45 45,55 whole rig (prepare-hussar-drape.py's
   // measurements of the fitted synthetic adult, at its --arm-deg 45).
