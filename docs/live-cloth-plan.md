@@ -1,9 +1,22 @@
-# Live cloth: a posable figure whose garment is solved by NeDO in the browser
+# Live cloth: a posable figure whose garment is solved on the GPU in the browser
 
 Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of the GPU path: GoldenFalcon.
 
 ## Status (2026-12-07)
 
+- Solver (2026-12-07, evening): the live figure no longer solves the cloth with NeDO. The maintainer saw the garments
+  move "like jello", and measurements confirmed it (Measurements, "Why the live figure left NeDO"):
+  - On our fabrics, NeDO's five iterations per substep leave the step far from converged.
+  - The drape crept off a still form and gained speed.
+  - The wool stretched 14–18 % (p95) when the arms rose.
+  - Separately, the live contact model had no friction at edge midpoints, which carry most of a resting drape.
+
+  The default is now vertex block descent (`solver: "vbd"`) on the same production cloth energy:
+  - per substep, ten Gauss–Seidel sweeps of a per-vertex Newton step, all in one GPU dispatch;
+  - friction at edge midpoints as well as at vertices;
+  - the exported drape settled onto the live contact model before it is shown.
+
+  NeDO remains available at `/live/?solver=nedo` and on `/live/bench/`, and cloth-cloth contact uses it.
 - Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, GPU cloth-cloth contact,
   the live loop, `/live/` (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult
   form shown on a torso mount; garden sundress in three cloths on the whole woman's form; gathered trousers in wool
@@ -66,7 +79,10 @@ move. The checkpoint (`2026-12-05.pt`) was trained at `dt = 1/300 s`, `tri_ke = 
    per substep (dt = 1/300 s by default, adaptive count):
      lerp body to substep pose ─▶ contact planes per cloth vertex (closest body point, sign, motion)
      inertial predictor x̃ = x + h·v (+ gravity in the predictor) ─▶ candidate
-     per NeDO iteration (k = 3..10):
+     default, vertex block descent (cloth-gpu.mjs VBD): one dispatch, one workgroup, 10 sweeps; per sweep each
+       vertex colour in turn: per vertex the 3×3 Newton step on G (inertia, membrane, hinges, elastics, body
+       penalty at the vertex and its edge midpoints, lagged friction at both), storage barrier between colours
+     or (solver: "nedo") per NeDO iteration (k = 3..10):
        element gradients (membrane per triangle, hinge per edge) ─▶ per-vertex gather
          + inertia + gravity + body penalty + lagged friction (no float atomics: gather by CSR)
        gradient stats (peak, mean square) ─▶ network: encoder+LN ─▶ 1-ring mean, block, heads
@@ -155,8 +171,10 @@ Safari-safe fallback build.
 - Cloth-cloth contact (`scripts/live-self.test.mjs`): a vertical sheet piling onto the floor; without contact it
   must cross itself (or the scene tests nothing), with contact an exact edge-through-triangle audit finds none.
   `scripts/live-engine.test.mjs` audits the same on the garment after the scripted poses.
-- Physics: a sheet over a sphere settles, never goes non-finite, and ends outside the sphere; a cloth
-  on a moving body keeps zero vertices inside the body over a scripted pose sequence.
+- Physics: a sheet over a sphere settles, never goes non-finite, and ends outside the sphere, solved by block
+  descent and by NeDO; a cloth on a moving body keeps zero vertices inside the body over a scripted pose sequence;
+  the settled drape held on a still form drifts at most 3 mm RMS (`live-engine.test.mjs`, the jello check), and the
+  run logs the principal stretch.
 - Rig: FK + LBS reproduces the bake; IK reaches reachable targets, clamps unreachable ones, never
   exceeds a limit, stays finite at straight-arm singularities.
 - End to end: the `/live/` page in headless Chromium (SwiftShader) loads, poses by scripted drags,
@@ -165,7 +183,8 @@ Safari-safe fallback build.
 
 ## No-claim boundaries
 
-The live view is a fixed-budget neural preview on a synthetic form: not a Newton-tolerance equilibrium,
+The live view is a fixed-budget preview on a synthetic form (ten block-descent sweeps per substep, or NeDO's
+passes): not a Newton-tolerance equilibrium,
 not a fit claim, and its speed figures are the visitor's hardware, not ours. Parity (network vs PyTorch)
 and physics (known answers) are reported separately, as everywhere in this project.
 
@@ -273,3 +292,82 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   final CPU audit min +1.96 mm, 0 vertices inside, 0 non-finite, 53 cloth edges through the cloth in the gathered
   zones with cloth-cloth contact off. "Check this pose" (`WebDrapeSession.certify` on the base pose, staged simd128
   engine): admitted and settled in 3 steps / 6 Newton iterations (1.7 s), residual 0.59 N, zero repair needed.
+
+### Why the live figure left NeDO (2026-12-07, evening)
+
+The maintainer saw the garments move "like jello" and not drape like cloth. The runs below measure it:
+- **Engine and form.** The shipped engine in headless Chromium on SwiftShader, with the real forms.
+- **Hold.** Nothing moves; a converged implicit step must keep a resting drape still.
+- **Arms up.** The page's preset: shoulders 35° → 130° at the poser's 3.2 rad/s.
+- **Units.** Stretch is the larger principal stretch per triangle. "Vertex weights" is the unbalanced force |∇G_i|
+  in units of m_i·g, RMS over the cloth.
+- **Probes.** Scratch scripts `jello-probe.mjs`, `vbd-energy.mjs`, `support.mjs`, `contact-start.mjs`.
+
+**NeDO as shipped, on the bolero** (wool flannel, 10,000 N/m; 5 iterations per 1/300 s substep; started from the
+certified drape):
+- **The hold crept and sped up.** RMS drift was 1.7, 3.6, 10, 17, 28 and 39 mm at 0.08, 0.17, 0.25, 0.33, 0.42 and
+  0.5 s, and RMS speed grew from 0.02 to 0.19 m/s on a still form. Energy was being added, not removed.
+- **Arms up stretched the wool like rubber.** p95 stretch reached 14–18 %, the worst triangle 45–50 %; the certified
+  drape's p95 is 1.6 %.
+- **One substep at the held state was far from converged.** The unbalanced force fell from 2,956 vertex weights
+  to 526 after 5 iterations, 117 after 30 and 51 after 60. Positions after 5 and after 60 iterations differed by up
+  to 10.3 mm.
+- **More iterations made the hold worse.** With 30 iterations it drifted 31 mm RMS by 0.25 s (10 mm with 5). The
+  network divides its inputs by their RMS, so near equilibrium a tiny residual looks full-size and it keeps moving
+  vertices.
+- **Root cause: out of distribution.** The checkpoint was trained at tri_ke = 10 N/m with 30 iterations. Our cloths
+  are about 1,000 times stiffer and get a sixth of the iterations.
+
+**The live contact model, a bug that NeDO and block descent shared.**
+- **Contact geometry.** No vertex of the certified bolero lies within the live penalty radius (2 mm). The nearest
+  9 are at 2.0–2.5 mm, 294 at 2.5–5 mm and the rest further. Production's barrier reaches 2.5 mm, and the body's own
+  vertices press on cloth faces. In the live model the drape rests mostly on edge midpoints: after settling, the
+  lagged normal force is 19.3 N at edge midpoints against 4.7 N at vertices.
+- **The bug: edge midpoints had no friction.** At μ = 0.4 a settled bolero slid off the shoulders exactly as at
+  μ = 0 (48 mm and 51 mm RMS after 0.33 s). At μ = 1.0 it held.
+- **The fix.** Edge midpoints now get the same lagged, smoothed Coulomb friction as vertices, half at each end.
+  The settled bolero then holds at μ = 0.4: 1.1 mm RMS after 0.33 s, at 0.004 m/s.
+- **Settling on load.** The page settles the exported drape on the live contact model before showing it
+  (`LiveEngine.settle`): 30 frames with the velocity cleared after every substep, so the cloth creeps onto the form
+  rather than dropping, then 40 ordinary frames.
+
+**Vertex block descent** (`cloth-gpu.mjs` VBD; Chen, Liu, Yang & Yuksel 2024) on the same incremental potential:
+- **Each sweep is a descent step.** In an f64 evaluation of G on the bolero, 0 of 30 sweeps raised it. Before the
+  one-step active-set refinement for penalties a step enters, 8 of 30 did, all through the contact term.
+- **Budget comparison.** The bolero settled first, then held, then arms up:
+
+  | Substeps × sweeps | Hold drift, RMS after 0.17 s | p95 stretch 0.25 s into arms up | Peak p95 in arms up |
+  |---|---|---|---|
+  | 5 × 5 | 1.78 mm | 9.8 % | 13.7 % |
+  | 5 × 10 (default) | 1.69 mm | 9.6 % | 14.0 % |
+  | 5 × 20 | 1.09 mm | 9.7 % | 14.1 % |
+  | 5 × 60 | 0.67 mm | 9.5 % | not run |
+  | 10 × 10 | 1.00 mm | 9.0 % | 13.3 % |
+
+- **The arms-up stretch is the live model's own answer, not solver error.** Tripling the sweeps leaves it
+  unchanged. The form raises both arms to 130° at full speed and lifts the bolero 12 cm.
+- **Other garments at 5 × 10.**
+  - Sundress: holds to 0.5 mm; arms up takes p95 from 0.46 % to 1.28 %.
+  - Dolman: holds to 0.55 mm; arms up takes p95 from 10.9 % to 20.6 %. Its exported production state is
+    already at 10.9 %.
+- **Trousers needed one more piece.** They hang from the elastic waistband, and Gauss–Seidel carries that support
+  to 40 cm of leg slowly. At 10 sweeps they slid off as a whole (every height band equally): 0.36 m/s by
+  0.42 s, then they blew up at the crotch. At 20 sweeps they still slid, 20 mm by 0.33 s. At 60 sweeps they
+  stopped after 5 mm.
+- **The remedy is a coarse correction.** After every sweep, the Newton step of G restricted to a rigid translation
+  of the whole cloth. Elastic forces cancel in that sum, leaving inertia, gravity, the penalties and friction. It
+  costs one 3×3 solve per sweep, from a workgroup reduction, and is capped at 1 mm. At 10 sweeps with it, the
+  trousers settle 3.7 mm over 0.8 s at a speed falling to 0.009 m/s, and stretch stays at p95 0.70 %.
+- **The rest of the trousers' sag.** Smoothed lagged friction treats slip below ε_v·h per step as sticking, which
+  lets a resting garment creep at up to about ε_v. Block descent now takes the production session's
+  ε_v = 1 mm/s; NeDO keeps the 10 mm/s it was trained with. With that, the trousers' waist stops sinking 0.17 s
+  into the hold.
+- **The settle now ends with motion.** After its creeping part, `settle()` runs 40 ordinary frames at the same pose.
+  Without them the trousers sagged another 4 mm in the first 0.4 s, then stopped. They now do it before the first
+  picture.
+- **Chebyshev acceleration was tried and dropped.** With ρ = 0.9 (Wang 2015, as in the VBD paper) it went
+  unstable with contact after 0.1 s.
+- **Cost.** The kernel runs every sweep of a substep in one single-workgroup dispatch, with a storage barrier
+  between vertex colours: 9 colours on the bolero. Per sweep it does a few thousand flops per vertex, against the
+  network's 102,500 multiply-adds per vertex per pass. Speed on real GPUs is what `/live/bench/` measures; none is
+  claimed here.

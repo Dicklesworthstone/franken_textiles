@@ -84,11 +84,15 @@ export class LiveEngine {
     this.dt = o.dt ?? 1 / 300;
     this.substeps = o.substeps ?? 5;
     this.solver = o.solver ?? (o.selfContact ? "nedo" : "vbd");
+    // Smoothed lagged friction treats slip below ε_v·h per step as sticking, so a resting garment can creep at up to
+    // about ε_v. Block descent takes the production session's ε_v (1 mm/s for these garments); NeDO keeps the 1 cm/s
+    // it was trained with (upstream friction_eps 0.01).
+    const frictionEpsV = o.frictionEpsV ?? (this.solver === "vbd" ? contact.friction_eps_v_m_s ?? 0.01 : 0.01);
     this.sim = new ClothSim(device, this.model, {
-      solver: this.solver, dt: this.dt, iterations: o.iterations, maxStep: o.maxStep,
+      solver: this.solver, dt: this.dt, iterations: o.iterations, maxStep: o.maxStep, coarse: o.coarse,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
-        friction: contact.friction ?? 0.4 },
+        friction: contact.friction ?? 0.4, eps: frictionEpsV * this.dt },
       nedo: weights ? { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale } : undefined,
       // Cloth-cloth contact (self-gpu.mjs) is opt-in (`selfContact: {}`), at the production session's own cloth
       // thickness where it simulates self contact (else 1 mm). Off by default: with the form kinematic, cloth squeezed
@@ -130,14 +134,16 @@ export class LiveEngine {
   /**
    * Let the exported drape come to rest on this engine's contact model before anyone sees it: `frames` frames at the
    * current pose with the velocity cleared after every substep, so the cloth creeps onto the form (held by friction)
-   * instead of falling and sliding. The production drape rests partly on body-vertex-against-cloth-face contacts that the
-   * live model (cloth vertices and edge midpoints against the body) does not have, so it settles a few millimetres.
+   * instead of falling and sliding, then `freeFrames` ordinary frames so it also finds its rest with momentum (the
+   * trousers, hung from their waistband, sagged 4 mm in the first 0.4 s after the creeping part alone, then stopped).
+   * The production drape rests partly on body-vertex-against-cloth-face contacts that the live model (cloth vertices
+   * and edge midpoints against the body) does not have, so it settles a few millimetres.
    * Resolves with the settled positions when the GPU is done; the figure's cloth time (`clothTime`) does not advance.
    */
-  async settle(frames = 30) {
+  async settle(frames = 30, freeFrames = 40) {
     const { device, sim } = this;
     const S = this.substeps;
-    for (let f = 0; f < frames; f++) {
+    for (let f = 0; f < frames + freeFrames; f++) {
       this.collider.setPose(packTransforms(this.transforms()), S);
       const enc = device.createCommandEncoder({ label: `live settle ${f}` });
       this.collider.encodeFrame(enc);
@@ -145,7 +151,7 @@ export class LiveEngine {
         const pass = enc.beginComputePass();
         sim.encodeSubstep(pass, s);
         pass.end();
-        enc.clearBuffer(sim.v);
+        if (f < frames) enc.clearBuffer(sim.v);
       }
       device.queue.submit([enc.finish()]);
       if (f % 5 === 4) await device.queue.onSubmittedWorkDone();  // keep the queue short on a slow GPU

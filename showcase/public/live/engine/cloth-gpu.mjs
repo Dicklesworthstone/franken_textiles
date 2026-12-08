@@ -454,8 +454,80 @@ fn relax(i: u32) {
   if (len > P.c.w) { dx *= P.c.w / len; }
   if (finite3(dx)) { x[i] = vec4f(xi + dx, x[i].w); }
 }
+// The part of vertex i's block a rigid translation of the whole cloth sees: inertia, gravity, the body penalties and
+// friction (an edge-midpoint plane counts half at each end, so summed over the cloth it is whole). Elastic forces are
+// translation invariant: they cancel in the sum.
+fn exterior(i: u32) -> Blk {
+  let xi = x[i].xyz;
+  let t = xt[i];
+  let mh = t.w * P.a.x;
+  var f = -mh * (xi - t.xyz) + t.w * P.b.xyz;
+  var H = mh * I3;
+  let r = P.a.z; let kc = P.a.w; let mu = P.b.w;
+  let c0 = contact[3u * i];
+  if (c0.w != 0.0) {
+    let c1 = contact[3u * i + 1u];
+    let d = dot(c1.xyz, xi - c0.xyz);
+    if (d < r) { f += kc * (r - d) * c1.xyz; H += kc * outer(c1.xyz, c1.xyz); }
+    if (c1.w > 0.0 && mu > 0.0) {
+      let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
+      let ut = u - dot(u, c1.xyz) * c1.xyz;
+      let f1y = frictionScale(length(ut), P.c.x);
+      f -= mu * c1.w * f1y * ut;
+      H += (mu * c1.w * f1y) * (I3 - outer(c1.xyz, c1.xyz));
+    }
+  }
+  for (var j = inc[C.eBase + i]; j < inc[C.eBase + i + 1u]; j++) {
+    let slot = C.eBase + C.n + 1u + 2u * j;
+    let q = 3u * (C.n + inc[slot]);
+    let ce = contact[q];
+    if (ce.w == 0.0) { continue; }
+    let c1 = contact[q + 1u];
+    let o = inc[slot + 1u];
+    let d = dot(c1.xyz, 0.5 * (xi + x[o].xyz) - ce.xyz);
+    if (d < r) { f += 0.5 * kc * (r - d) * c1.xyz; H += (0.5 * kc) * outer(c1.xyz, c1.xyz); }
+    if (c1.w > 0.0 && mu > 0.0) {
+      let u = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - contact[q + 2u].xyz;
+      let ut = u - dot(u, c1.xyz) * c1.xyz;
+      let f1y = frictionScale(length(ut), P.c.x);
+      f -= (0.5 * mu * c1.w * f1y) * ut;
+      H += (0.5 * mu * c1.w * f1y) * (I3 - outer(c1.xyz, c1.xyz));
+    }
+  }
+  return Blk(f, H);
+}
+var<workgroup> wF: array<vec3f, 256>;
+var<workgroup> wD: array<vec3f, 256>;
+var<workgroup> wO: array<vec3f, 256>;
+// Coarse correction: the Newton step of G restricted to a rigid translation of the whole cloth (Σ of the external
+// blocks), at most a tenth of the vertex step cap. Gauss–Seidel carries a garment's support from its contacts to the
+// far cloth slowly; without this a garment hung from an elastic waistband slid down as a whole between sweeps.
+fn translate(li: u32) {
+  var f = vec3f(0.0); var d = vec3f(0.0); var o = vec3f(0.0);
+  for (var j = li; j < C.n; j += 256u) {
+    let b = exterior(j);
+    f += b.g;
+    d += vec3f(b.h[0][0], b.h[1][1], b.h[2][2]);
+    o += vec3f(b.h[1][0], b.h[2][0], b.h[2][1]);
+  }
+  wF[li] = f; wD[li] = d; wO[li] = o;
+  workgroupBarrier();
+  for (var s = 128u; s > 0u; s >>= 1u) {
+    if (li < s) { wF[li] += wF[li + s]; wD[li] += wD[li + s]; wO[li] += wO[li + s]; }
+    workgroupBarrier();
+  }
+  let hd = wD[0]; let ho = wO[0];
+  var dx = solve3(mat3x3f(hd.x, ho.x, ho.y, ho.x, hd.y, ho.z, ho.y, ho.z, hd.z), wF[0]);
+  let len = length(dx);
+  let cap = 0.1 * P.c.w;
+  if (len > cap) { dx *= cap / len; }
+  if (finite3(dx)) { for (var j = li; j < C.n; j += 256u) { x[j] = vec4f(x[j].xyz + dx, x[j].w); } }
+  storageBarrier();
+  workgroupBarrier();
+}
 // Every sweep of one substep in a single workgroup: a colour's vertices spread over the 256 invocations, then a storage
-// barrier before the next colour reads them. One dispatch per substep, however many sweeps and colours.
+// barrier before the next colour reads them; then the rigid-translation correction. One dispatch per substep, however
+// many sweeps and colours.
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
   for (var k = 0u; k < V.iterations; k++) {
@@ -468,6 +540,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
       storageBarrier();
       workgroupBarrier();
     }
+    if ((C.flags & 16u) != 0u) { translate(li); }
   }
 }`;
 
@@ -809,7 +882,7 @@ export class ClothSim {
     this.edgeListBase = incVertex.length + incEdge.length;
     // the production models of this garment (live_export header compression_model / bending_model)
     this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
-      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0);
+      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (this.solver === "vbd" && o.coarse !== false ? 16 : 0);
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }
