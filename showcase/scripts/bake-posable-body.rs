@@ -3,7 +3,7 @@
 //! collides with, the surface the page shows, and each arm sampled at a list of angles.
 //!
 //!   bake-posable-body MODEL.ftxbody MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM]
-//!       [channels=NAME:V,V,.../NAME:V,...]   (NAME: bend, twist, side, sit; see below)
+//!       [channels=NAME:V,V,.../NAME:V,...] [skinning=lbs|dqs] [hip-abduction=DEG] [rig]
 //!
 //! The body is fitted and posed by the same functions as `ftx drape` (tape fit, nappy occupancy, linear
 //! blend skinning, the wrist-trimmed clothing skin). `upper:MM` (for a garment that ends above the hip,
@@ -532,12 +532,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     // outward from the midline in the base pose (and any sit samples) so narrow-thigh child
     // forms pass the standing self-intersection audit without changing default calls.
     let mut hip_abduction_deg = 0.0_f64;
+    let mut saw_hip_abduction = false;
     if args.len() > 6 {
         let mut kept = Vec::with_capacity(args.len());
         for (idx, arg) in args.into_iter().enumerate() {
             if idx >= 6
                 && let Some(raw) = arg.strip_prefix("hip-abduction=")
             {
+                if saw_hip_abduction {
+                    return Err("hip-abduction=... may only be passed once".into());
+                }
                 let parsed: f64 = raw.parse().map_err(|_| {
                     format!("hip-abduction={raw} must be a finite angle in degrees")
                 })?;
@@ -545,6 +549,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     return Err(format!("hip-abduction={parsed} is outside −180..=180°").into());
                 }
                 hip_abduction_deg = parsed;
+                saw_hip_abduction = true;
             } else {
                 kept.push(arg);
             }
@@ -562,6 +567,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     };
     let upper = cut_mm.is_some();
+    if upper && hip_abduction_deg != 0.0 {
+        return Err("hip-abduction needs the legs: use the whole form".into());
+    }
     if !(6..=9).contains(&args.len()) {
         return Err(
             "usage: bake-posable-body MODEL MEASUREMENTS.json NEW_OUT_DIR BASE_DEG ANGLE,ANGLE,... [whole|upper:MM] [channels=bend:V,V,.../twist:V,.../side:V,.../sit:V,...] [skinning=lbs|dqs] [hip-abduction=DEG] [rig]".into(),
