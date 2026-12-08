@@ -6,22 +6,21 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of
 
 - Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, GPU cloth-cloth contact,
   the live loop, `/live/` (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult
-  form shown on a torso mount; garden sundress in three cloths on the whole woman's form), the home page's live
+  form shown on a torso mount; garden sundress in three cloths on the whole woman's form; gathered trousers in wool
+  flannel with 124 tension-only elastic segments on the whole child form at 6° hip abduction), the home page's live
   section, "Check this pose" through the production solver in a worker, Print, the share card, the benchmark page
   `/live/bench/`, and the tests listed under Testing.
 - Sundress (2026-12-07): its production model's principal-strain compression softening and Discrete Shells hinges are
   ported to the GPU and checked against `live_elastic_gradient` on all three cloths (Measurements).
+- Gathered trousers (2026-12-07, `ftx-jknz` closed): `ftx-body` gained `LegJointPose` hip abduction
+  (`--hip-abduction-deg` / `hip-abduction=6`), `bake-posable-body` takes the fused `synthetic_tapes(520)` form so it
+  matches `ftx drape` with 0 base crossings (`0.0058 mm` rig error), and `ELASTIC` tension-only casing segments are
+  exported and ported to WebGPU (checked against `live_elastic_gradient`, Measurements).
 - Cloth-cloth contact (2026-12-07, `ftx-ruyy.3.7` still open): Divide-and-Truncate on the GPU plus a lagged penalty
   (`public/live/engine/self-gpu.mjs`, Architecture), built and tested, but opt-in (`selfContact: {}`) and off on
   the page. On a piling sheet it removes every crossing; on the bolero's scripted poses the form is kinematic, so
   cloth squeezed between an arm coming down and the trunk cannot satisfy both contacts and the form ends up inside
   the cloth (Measurements). Shipping it would trade hidden layer crossings for visible ones through the form.
-- Not yet live, and why: gathered trousers (`ftx-jknz`). The whole child form they were draped on crosses itself
-  at the crotch point in its base pose (6 face pairs where the inner thighs meet, exactly where the crotch seam
-  runs). Decision (maintainer delegated it, 2026-12-07): re-drape on a form that passes the base-pose
-  self-intersection audit rather than admit the crossing, because GPU contact is ill-defined there and `certify`
-  would refuse every pose. ftx-body's `LegJointPose` has hip flexion only, so this needs hip abduction or another
-  synthetic child body first.
 - Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's
   machine, and what the opt-in cloth-cloth contact would cost.
 
