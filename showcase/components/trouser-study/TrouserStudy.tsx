@@ -120,6 +120,7 @@ export default function TrouserStudy({study}:{study:Study}){
             {strain&&<p className="ts-note">Blue under compression · red under tension. 95th percentile {run.strain?.p95.toFixed(2)}%.</p>}</>}
           {run.flags?.map(flag=><p key={flag} className="ts-note">{flag}</p>)}
           <a className="ts-download" href="/patterns/trousers.pdf" download>Full-size trouser pattern <span>↓</span></a>
+          <a className="ts-download" href="/live/?garment=trousers">Pose the trousers live on your graphics card <span>→</span></a>
         </aside>
       </div>
       <section className="ts-films"><header><p className="ts-kicker">On film</p><h2>Three views of the <em>cut.</em></h2></header>
