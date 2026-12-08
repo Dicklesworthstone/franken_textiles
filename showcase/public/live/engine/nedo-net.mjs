@@ -536,7 +536,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }
 
 // The update split in two for cloth-cloth contact (self-gpu.mjs): propose writes the world-frame update, DAT writes
-// the truncation factor between them, apply records the applied update as history and moves x.
+// the displacement each vertex actually takes (`applied`) between them, apply records it as history and moves x.
 function proposeShader() {
   return COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> P: Params;
@@ -561,15 +561,14 @@ function applyShader() {
 @group(0) @binding(0) var<uniform> P: Params;
 @group(0) @binding(1) var<storage, read> rawg: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> hist: array<vec4f>;
-@group(0) @binding(3) var<storage, read> trunc: array<f32>;
-@group(0) @binding(4) var<storage, read> upd: array<vec4f>;
+@group(0) @binding(4) var<storage, read> displacement: array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> x: array<vec4f>;
 @compute @workgroup_size(256)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= P.n) { return; }
   let rg = rawg[i];
-  let applied = upd[i].xyz * trunc[i];
+  let applied = displacement[i].xyz;
   hist[2u * i] = vec4f(rg.xyz, 0.0);
   hist[2u * i + 1u] = vec4f(toNet(applied, P.frameYUp), 0.0);
   let p = x[i];
@@ -586,9 +585,10 @@ export class NedoNet {
    * @param {GPUDevice} device
    * @param {{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number, n:number,
    *          graph:{rowPtr:Uint32Array, cols:Uint32Array}, frame?:"yup"|"identity", tileVertices?:number,
-   *          buffers?:{grad?:GPUBuffer, x?:GPUBuffer, trunc?:GPUBuffer, free?:GPUBuffer}, split?:boolean}} o
-   *   split: the update in two passes, propose (into `upd`) and `encodeApply` (x += upd · trunc), so the owner can
-   *   compute the truncation factor in between (cloth-cloth contact, self-gpu.mjs)
+   *          buffers?:{grad?:GPUBuffer, x?:GPUBuffer, trunc?:GPUBuffer, free?:GPUBuffer, applied?:GPUBuffer},
+   *          split?:boolean}} o
+   *   split: the update in two passes, propose (into `upd`) and `encodeApply` (x += buffers.applied), so the owner
+   *   can decide in between what each vertex actually takes (cloth-cloth contact, self-gpu.mjs)
    */
   constructor(device, o) {
     this.device = device;
@@ -663,10 +663,11 @@ export class NedoNet {
     }
     this.passes.push({ p: scale, g: group(scale, [[0, this.params], [1, this.hsum], [2, this.wv], [3, this.wb], [4, this.stats]]), n: 1 });
     if (o.split) {
-      // propose here; the owner runs its truncation, then encodeApply
+      // propose here; the owner works out what each vertex takes (buffers.applied), then encodeApply
+      if (!o.buffers?.applied) throw new Error("a split NeDO update needs buffers.applied");
       const propose = pipe(proposeShader(), "nedo-propose"), apply = pipe(applyShader(), "nedo-apply");
       this.passes.push({ p: propose, g: group(propose, [[0, this.params], [1, this.dirRaw], [2, this.stats], [3, this.rawg], [4, this.upd]]), n: this.nPrep });
-      this.applyPasses = [{ p: apply, g: group(apply, [[0, this.params], [1, this.rawg], [2, this.hist], [3, this.trunc], [4, this.upd], [5, this.x]]), n: this.nPrep }];
+      this.applyPasses = [{ p: apply, g: group(apply, [[0, this.params], [1, this.rawg], [2, this.hist], [4, o.buffers.applied], [5, this.x]]), n: this.nPrep }];
     } else {
       this.passes.push({ p: update, g: group(update, [[0, this.params], [1, this.dirRaw], [2, this.stats], [3, this.rawg], [4, this.hist], [5, this.trunc], [6, this.upd], [7, this.x]]), n: this.nPrep });
     }
@@ -692,7 +693,7 @@ export class NedoNet {
     }
   }
 
-  /** With `split`: apply the proposed update times the truncation factor (after the owner's truncation passes). */
+  /** With `split`: apply the displacement the owner decided (buffers.applied), after its truncation passes. */
   encodeApply(pass) {
     for (const { p, g, n } of this.applyPasses ?? []) {
       pass.setPipeline(p);

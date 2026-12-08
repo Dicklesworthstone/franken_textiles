@@ -544,11 +544,13 @@ export class ClothSim {
     const graphEdges = meshEdges(model.tris);
     for (let s = 0; s < nEl; s++) graphEdges.push([model.elastics[2 * s], model.elastics[2 * s + 1]]);
     const graph = buildGraph(n, graphEdges);
-    // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application
+    // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application:
+    // self-gpu.mjs writes each vertex's fraction (trunc) and then the displacement it takes (applied)
     this.trunc = buf(n * 4);
     device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
+    this.applied = o.selfContact ? buf(n * 16) : null;
     this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
-      buffers: { grad: this.grad, x: this.x, trunc: this.trunc } });
+      buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
 
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });

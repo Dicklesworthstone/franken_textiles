@@ -16,10 +16,16 @@
 // swept boxes cannot meet within the substep. Unlike a sphere around the start, the segment lets cloth carried by a
 // moving arm keep its speed.
 //
-// Buffers: `grid` = [bucket offsets (H + 1) | entries]; trunc (n f32, shared with NeDO as its truncation factor).
+// Buffers: `grid` = [bucket offsets (H + 1) | entries]; trunc (n fractions, atomicMin as u32 bits); applied (n vec4,
+// the displacement each vertex takes, read by the predictor's and NeDO's apply passes).
+//
+// The body wins a squeeze: the form is kinematic, so cloth caught between it and another layer cannot satisfy both
+// contacts. Within `band` of its body contact plane, the outward part of a vertex's step is never truncated (only the
+// tangential and inward parts are), so the form pushes cloth ahead of it even through another layer, instead of
+// overtaking it and showing through.
 
 const COMMON = /* wgsl */ `
-struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, pad0: u32, pad1: u32,
+struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, band: f32, pad1: u32,
   cell: f32, pad: f32, query: f32, budget: f32, margin: f32, gamma: f32, penaltyR: f32, penaltyK: f32 };
 fn cellOf(p: vec3f, c: f32) -> vec3i { return vec3i(floor(p / c)); }
 fn bucket(c: vec3i, mask: u32) -> u32 {
@@ -326,19 +332,17 @@ const RESET = COMMON + /* wgsl */ `
 fn main(@builtin(global_invocation_id) gid: vec3u) { if (gid.x < S.n) { trunc[gid.x] = 0x3f800000u; } }`;
 
 // The fraction combined with the travel budget: x + s·f·dx stays within R of the vertex's swept segment
-// [x_prev, x̃] (bisection; the distance to a segment is convex along the step). Written as f32 for the apply passes.
-// The body wins a pinch: the form is kinematic, so where a truncated step would leave the vertex behind its body
-// contact plane (cloth squeezed between the form and another layer, or held back by the budget while an arm
-// accelerates it) the vertex takes its whole step, and that layer may cross the other inside the squeeze rather
-// than the form showing through the cloth.
+// [x_prev, x̃] (bisection; the distance to a segment is convex along the step); then, within the body band, the
+// outward normal part of the step is restored in full (the body wins a squeeze). Written as the applied displacement.
 const FINALIZE = COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> S: SelfParams;
 @group(0) @binding(1) var<storage, read> x: array<vec4f>;
 @group(0) @binding(2) var<storage, read> dx: array<vec4f>;
 @group(0) @binding(3) var<storage, read> xPrev: array<vec4f>;
 @group(0) @binding(4) var<storage, read> xt: array<vec4f>;
-@group(0) @binding(5) var<storage, read_write> trunc: array<f32>;
+@group(0) @binding(5) var<storage, read> trunc: array<f32>;
 @group(0) @binding(6) var<storage, read> contact: array<vec4f>;   // body planes: (point, active), (normal, λ), ...
+@group(0) @binding(7) var<storage, read_write> applied: array<vec4f>;
 fn segDist(p: vec3f, a: vec3f, b: vec3f) -> f32 {
   let d = b - a; let d2 = dot(d, d);
   let s = select(0.0, clamp(dot(p - a, d) / d2, 0.0, 1.0), d2 > 0.0);
@@ -358,14 +362,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     for (var k = 0u; k < 14u; k++) { let m = 0.5 * (lo + hi); if (segDist(p + step * m, a, b) <= S.budget) { lo = m; } else { hi = m; } }
     s = lo;
   }
-  var out = f * s;
+  let frac = f * s;
+  var out = full * frac;
   let c0 = contact[3u * i];
-  if (out < 1.0 && c0.w != 0.0) {
+  if (frac < 1.0 && c0.w != 0.0) {
     let n = contact[3u * i + 1u].xyz;
-    let held = dot(n, p + full * out - c0.xyz);
-    if (held < 0.0 && dot(n, full) > 0.0) { out = 1.0; }
+    let push = dot(n, full);
+    if (push > 0.0 && dot(n, p - c0.xyz) < S.band) { out += n * (push * (1.0 - frac)); }
   }
-  trunc[i] = out;
+  applied[i] = vec4f(out, 0.0);
 }`;
 
 // The predictor step: x stays at the substep's start, the inertial displacement x̃ − x_prev goes through DAT first.
@@ -385,8 +390,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }`;
 
 const APPLY_PREDICT = /* wgsl */ `
-@group(0) @binding(0) var<storage, read> pred: array<vec4f>;
-@group(0) @binding(1) var<storage, read> trunc: array<f32>;
+@group(0) @binding(1) var<storage, read> applied: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
 @group(0) @binding(3) var<uniform> n: vec4u;
 @compute @workgroup_size(256)
@@ -394,7 +398,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= n.x) { return; }
   let p = x[i];
-  x[i] = vec4f(p.xyz + pred[i].xyz * trunc[i], p.w);
+  x[i] = vec4f(p.xyz + applied[i].xyz, p.w);
 }`;
 
 // Penalty planes at the substep's start: the closest other (non-incident) cloth triangle within r, its closest point
@@ -439,10 +443,12 @@ export class SelfContact {
    * @param {GPUDevice} device
    * @param {import("./cloth-gpu.mjs").ClothSim} sim  built with `selfContact` (its contact buffer has room for the
    *   penalty planes and its NeDO runs split: propose, truncate, apply)
-   * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number}} o
+   * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number,
+   *   bodyBand?:number}} o
    *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
    *   substep from its inertial path, far more than any acceleration needs in 1/300 s), damping γ (0.85), penalty r (m, 2 mm)
-   *   and k (N/m, 1000; upstream NeDO's)
+   *   and k (N/m, 1000; upstream NeDO's), and the body band (m, default the body contact radius + 2 mm) within which
+   *   a step away from the form is never truncated
    */
   constructor(device, sim, o = {}) {
     this.device = device;
@@ -474,6 +480,9 @@ export class SelfContact {
     const u = new ArrayBuffer(64);
     new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, 0]);
     new Float32Array(u, 32, 8).set([cell, pad, query, 0.5 * gamma * query, margin, gamma, penaltyR, penaltyK]);
+    const band = o.bodyBand ?? sim.contact.radius + 2e-3;
+    new Float32Array(u, 24, 1).set([band]);
+    this.params.band = band;
     device.queue.writeBuffer(this.uniform, 0, u);
     this.nU = buf(16, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(this.nU, 0, new Uint32Array([n, 0, 0, 0]));
@@ -490,7 +499,7 @@ export class SelfContact {
       reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
       predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
     };
-    const U = this.uniform, trunc = sim.trunc;
+    const U = this.uniform, trunc = sim.trunc, applied = sim.applied;
     const nv = Math.ceil(n / 256), nt = Math.ceil(T / 64);
     this.gridPasses = [
       { p: p.clear, g: group(p.clear, [[0, U], [1, this.counts], [2, this.cursor]]), n: Math.ceil(H / 256) },
@@ -504,12 +513,12 @@ export class SelfContact {
       { p: p.reset, g: group(p.reset, [[0, U], [1, trunc]]), n: nv },
       { p: p.vt, g: group(p.vt, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc]]), n: Math.ceil(n / 64) },
       { p: p.ee, g: group(p.ee, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, sim.tri], [6, this.grid], [7, trunc], [8, sim.inc]]), n: Math.ceil(E / 64) },
-      { p: p.finalize, g: group(p.finalize, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, trunc], [6, sim.contactBuf]]), n: nv },
+      { p: p.finalize, g: group(p.finalize, [[0, U], [1, sim.x], [2, dx], [3, sim.xPrev], [4, sim.xt], [5, trunc], [6, sim.contactBuf], [7, applied]]), n: nv },
     ];
     this.predictPasses = [
       { p: p.predict, g: group(p.predict, [[0, sim.xPrev], [1, sim.xt], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
       ...truncation(this.pred),
-      { p: p.applyPredict, g: group(p.applyPredict, [[0, this.pred], [1, trunc], [2, sim.x], [3, this.nU]]), n: nv },
+      { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
     ];
     this.updatePasses = truncation(sim.net.upd);
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`cloth self-contact GPU setup: ${e.message}`); });
