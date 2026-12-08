@@ -85,6 +85,17 @@ test("/live/?garment=sundress puts the sundress on the woman's form", { skip, ti
   await page.close();
 });
 
+test("/live/?garment=trousers puts the gathered trousers on the child form", { skip, timeout: 900_000 }, async () => {
+  const { page, errors } = await open(gpu, "/live/?garment=trousers");
+  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
+  const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
+  log("trousers:", readout);
+  assert.match(readout, /3,528/);
+  assert.match(await page.textContent(".live-panel [aria-label=Garment] button[aria-pressed=true]"), /trousers/i);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("without WebGPU, /live/ says so and the home page keeps its stills", { skip, timeout: 300_000 }, async () => {
   const live = await open(plain, "/live/", 390);
   await live.page.waitForFunction(() => /no WebGPU/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 60_000 });

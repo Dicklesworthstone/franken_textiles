@@ -55,10 +55,11 @@ const GARMENTS = {
     cloths: () => ["shirting", "denim", "leather"].map(c => drapeCloth(c, `exhibits/sundress/dress-${c}`,
       `exhibits/sundress/dress-${c}-pattern.json`, sitSettings(`exhibits/sundress/sit/dress-${c}.json`), 22)),
   },
-  // bake-posable-body MODEL tapes-520.json OUT 35 35,45 whole hip-abduction=6 rig, tapes-520.json being
-  // prepare-drape-room.py's synthetic_tapes(520) (chest-520.json without its hand_pass record): 6 deg hip
-  // abduction is the smallest integer standing stance where the whole 520 child form passes the base-pose
-  // self-intersection audit (0 face pairs, 0.0056 mm rig error). Draped natively with:
+  // ftx measure fuse tapes-520.json --out tapes-520-fused.json &&
+  // bake-posable-body MODEL tapes-520-fused.json OUT 35 35,45 whole hip-abduction=6 rig, where tapes-520.json is
+  // prepare-drape-room.py's synthetic_tapes(520) (chest-520.json without its hand_pass record). Fusing first
+  // matches ftx drape's current_measurements() body to 0.00002 mm (0 crossings, 0.0058 mm rig error; 6 deg hip
+  // abduction keeps the inner thighs well separated). Draped natively with:
   // ftx drape patterns/trousers.json --fit exhibits/poses/trouser-fit.json --spacing-mm 12 --self-contact-mm 2
   // --self-mu 0.4 --arm-deg 35 --elastic-ea 15 --legs standing --leg-fraction 1 --hip-abduction-deg 6
   // (final settled frame recorded at exhibits/trouser-study/live-standing.*).

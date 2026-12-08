@@ -23,6 +23,8 @@ const GARMENTS = [
     note: "The dolman and the rest of the 1761 uniform, piece by piece, with full-scale PDFs." } },
   { id: "sundress", name: "Garden sundress", form: "a woman's form", print: { href: "/wardrobe/sundress/", label: "The sundress pattern", download: false,
     note: "The bodice and both skirt cuts, compared on the same fitted form, printable at full size." } },
+  { id: "trousers", name: "Gathered trousers", form: "a child's form", print: { href: "/patterns/trousers.pdf", label: "Print this pattern · A4 PDF", download: true,
+    note: "The gathered trousers on the form are cut from these seven pieces, with elastic waistband and cuffs." } },
 ] as const;
 type GarmentId = (typeof GARMENTS)[number]["id"];
 

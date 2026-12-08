@@ -82,11 +82,14 @@ export const LIVE_GARMENTS: Record<string, { dir: string; look?: { look: typeof 
   dolman: { dir: "/live/dolman/", look: { look: fabrics.navyTwill, edge: "braid" }, mount: true },
   // A dress on the whole woman's form, legs and all, standing on its own feet; its cloths' looks are materials.ts's.
   sundress: { dir: "/live/sundress/" },
+  // Gathered trousers with elastic waistband on the whole child form (6° standing hip abduction, standing on its feet).
+  trousers: { dir: "/live/trousers/", look: { look: fabrics.navyTwill, edge: "hem" } },
 };
 const FORM_WORDS: Record<string, string> = {
   bolero: "A child's tailor's form wearing a bolero",
   dolman: "An adult tailor's form wearing a hussar's dolman",
   sundress: "A woman's tailor's form wearing a sundress",
+  trousers: "A child's tailor's form wearing gathered trousers",
 };
 const load = <T,>(url: string): Promise<T> => import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url) as Promise<T>;
 const gunzip = async (response: Response) => new Uint8Array(await new Response(response.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());

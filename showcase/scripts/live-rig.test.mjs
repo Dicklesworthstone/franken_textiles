@@ -102,7 +102,7 @@ test("a hand dragged into the chest stops at the trunk instead of passing throug
 // The sundress's whole woman's form is the first live form whose legs are on show and can be dragged: the hip and
 // knee degrees of freedom must bend the way a body does (the wearer faces −y, z up, .L on +x).
 test("the legs bend the way a body does on every baked whole form", () => {
-  const forms = ["sundress", "dolman"].filter(g => existsSync(new URL(`../public/live/${g}/form.json`, import.meta.url)));
+  const forms = ["sundress", "dolman", "trousers"].filter(g => existsSync(new URL(`../public/live/${g}/form.json`, import.meta.url)));
   assert.ok(forms.length > 0, "no whole form baked");
   for (const g of forms) {
     const dir = new URL(`../public/live/${g}/`, import.meta.url);

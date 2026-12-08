@@ -150,8 +150,9 @@ Safari-safe fallback build.
 - Network parity: WGSL forward pass against `tests/fixtures/oracle/nedo/nedo-synthetic-v1.json` (always)
   and `nedo-2026-12-05-reference.json` (with the converted weights), headless Chromium on SwiftShader.
 - Element gradient parity (`scripts/live-gradient-parity.test.mjs`, `LIVE_GARMENT`, `LIVE_CLOTH`): GPU membrane +
-  hinge gradient against the production engine's (`live_elastic_gradient`) on the exported state and a perturbed
-  one, for every garment and its models (axis-aligned or principal softening, quadratic or Discrete Shells).
+  hinge + elastic-segment gradient against the production engine's (`live_elastic_gradient`) on the exported state
+  and a perturbed one, for every garment and its models (axis-aligned or principal softening, quadratic or Discrete
+  Shells, tension-only elastic segments).
 - Cloth-cloth contact (`scripts/live-self.test.mjs`): a vertical sheet piling onto the floor; without contact it
   must cross itself (or the scene tests nothing), with contact an exact edge-through-triangle audit finds none.
   `scripts/live-engine.test.mjs` audits the same on the garment after the scripted poses.
@@ -235,6 +236,7 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   | sundress, shirting | principal, Discrete Shells | 2.9e-5 N of 1.1 N | 3.6e-5 N of 26 N |
   | sundress, denim | principal, Discrete Shells | 1.7e-5 N of 0.91 N | 2.2e-5 N of 18 N |
   | sundress, leather | principal, Discrete Shells | 3.9e-5 N of 1.6 N | 4.3e-5 N of 31 N |
+  | trousers, wool flannel | axis-aligned, quadratic, 124 elastic segments | 1.6e-5 N of 3.6 N | 1.8e-5 N of 46 N |
 
   Before the deformation gradient and the quadratic hinge's curvature vector were formed from edge vectors, the
   floor was 4-7e-4 N on every garment: f32 sums of absolute positions about a metre from the origin lose ~1e-5 of
@@ -261,3 +263,14 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   Shells): worst +1.97 mm, final min +1.93 mm, 0 inside, 0 cloth edges through the cloth. "Check this pose" on the
   sundress (staged simd128 engine, this server): settled in 37-38 steps, 141-146 s, within 8.3-9.6 mm of the live
   drape after lifting cloth by up to 1.5-1.9 mm.
+- Gathered trousers (`ftx-jknz`, 2026-12-07): fitted from `ftx measure fuse` of `synthetic_tapes(520)` so the baked
+  form matches `ftx drape` to 0.00002 mm (earlier `bake-posable-body` calls on unfused `tapes-520` fitted a
+  different body whose inner thighs crossed), posed with `hip-abduction=6` deg (0 base self-intersections, 0.0058 mm
+  rig error) and draped natively with `--spacing-mm 12 --self-contact-mm 2 --self-mu 0.4 --arm-deg 35 --elastic-ea
+  15 --legs standing --leg-fraction 1 --hip-abduction-deg 6` (0 gating flags, 36 drape steps, 0 unconverged,
+  settled). `live_export` exports the 124 tension-only waistband elastic segments and `cloth-gpu.mjs` evaluates them
+  in a dedicated compute pass writing into the tail of `hingeForce` (keeping `VERTEX` at 8 storage buffers).
+  `live-engine.test.mjs` (2 s, 120 frames, 3,528 vertices, cloth-cloth contact off): worst body clearance +1.96 mm,
+  final CPU audit min +1.96 mm, 0 vertices inside, 0 non-finite, 53 cloth edges through the cloth in the gathered
+  zones with cloth-cloth contact off. "Check this pose" (`WebDrapeSession.certify` on the base pose, staged simd128
+  engine): admitted and settled in 3 steps / 6 Newton iterations (1.7 s), residual 0.59 N, zero repair needed.
