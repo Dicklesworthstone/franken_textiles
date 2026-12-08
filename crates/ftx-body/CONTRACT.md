@@ -171,13 +171,17 @@ the standing leg geometry; one is the existing complete posture. This is a kinem
 not a measured movement, anatomical correction or guarantee that a cloth trajectory is admissible.
 
 `Pose.leg_joint_pose: Option<LegJointPose>` replaces the symmetric shorthand with six required,
-independent signed hip, knee and ankle rotations. Each is absolute from rest, about the same
-source-rest +X axis, finite in −180..180 degrees. The source frame converts that world axis to
-the local bone delta; descendants follow ordinary FK and the selected LBS/DQS skinning. Every
-named source bone and its axis must exist, including for zero controls. Explicit zero preserves
-standing deltas, and the matching symmetric angles reproduce seated/squat deltas bit for bit.
-Three direct synthetic regressions cover those invariants and independently calculated articulated
-vertices. This adds kinematic authoring only; it does not supply anatomical limits or physical fit.
+independent signed hip, knee and ankle flexion rotations plus optional `left_hip_abduction_deg` and
+`right_hip_abduction_deg` (default 0, omitted from JSON when zero). Each flexion angle is absolute from
+rest about the source-rest +X axis, and hip abduction splays the thigh outward about world −Y (left) /
++Y (right), all finite in −180..180 degrees; when both hip flexion and abduction are nonzero they compose
+as flexion after abduction (`R_flex * R_abd`) so seated thighs keep their outward splay. The source frame
+converts that world axis to the local bone delta; descendants follow ordinary FK and the selected LBS/DQS
+skinning. Every named source bone and its axis must exist, including for zero controls. Explicit zero
+preserves standing deltas, and the matching symmetric angles reproduce seated/squat deltas bit for bit.
+Direct synthetic regressions cover those invariants, hip abduction/adduction, composed flexion+abduction,
+and independently calculated articulated vertices. This adds kinematic authoring only; it does not supply
+anatomical limits or physical fit.
 
 Nappy of size s:
 `buttocks-volume-incr` += s, `hip-scale-depth-incr` += s/2 (s = 1 adds about 113 mm to a 2.5-year-old's

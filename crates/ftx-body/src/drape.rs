@@ -2434,13 +2434,30 @@ mod tests {
         assert!(posed.vertices[4].x > rest.vertices[4].x - rest.bone_heads[0].x + 0.03);
         assert!(posed.vertices[11].x < rest.vertices[11].x - rest.bone_heads[0].x - 0.02);
 
-        // Combined flexion + abduction emits one composed rotation per hip bone without duplicate bones.
+        // Negative abduction brings both thighs inward toward the midline.
+        let adducted = Pose {
+            leg_joint_pose: Some(LegJointPose {
+                left_hip_abduction_deg: -5.0,
+                right_hip_abduction_deg: -5.0,
+                ..LegJointPose::default()
+            }),
+            ..Pose::rest()
+        };
+        let add_deltas = pose_deltas(&model, &rest, &adducted, 1.0).unwrap();
+        let add_posed = model
+            .pose_with_skinning(&rest, &add_deltas, crate::SkinningMode::LinearBlend)
+            .unwrap();
+        assert!(add_posed.vertices[4].x < rest.vertices[4].x - rest.bone_heads[0].x - 0.02);
+        assert!(add_posed.vertices[11].x > rest.vertices[11].x - rest.bone_heads[0].x + 0.02);
+
+        // Combined flexion + abduction emits one composed rotation per hip bone (flexion after
+        // abduction, R_flex * R_abd) so seated thighs point forward (-Y) while still splaying outward.
         let combined = Pose {
             leg_joint_pose: Some(LegJointPose {
-                left_hip_deg: -30.0,
-                right_hip_deg: -20.0,
-                left_hip_abduction_deg: 5.0,
-                right_hip_abduction_deg: 5.0,
+                left_hip_deg: -90.0,
+                right_hip_deg: -90.0,
+                left_hip_abduction_deg: 10.0,
+                right_hip_abduction_deg: 6.0,
                 ..LegJointPose::default()
             }),
             ..Pose::rest()
@@ -2448,6 +2465,46 @@ mod tests {
         let joints = joint_rotations(&model, &rest, &combined).unwrap();
         assert_eq!(joints.len(), 2);
         assert_ne!(joints[0].bone, joints[1].bone);
+        let comb_deltas = pose_deltas(&model, &rest, &combined, 1.0).unwrap();
+        let comb_posed = model
+            .pose_with_skinning(&rest, &comb_deltas, crate::SkinningMode::LinearBlend)
+            .unwrap();
+        let (tl, pl) = ((-90.0_f64).to_radians(), 10.0_f64.to_radians());
+        let (tr, pr) = ((-90.0_f64).to_radians(), 6.0_f64.to_radians());
+        let comb_left_expected = rest.bone_heads[1]
+            + Vec3::new(
+                0.35 * pl.sin(),
+                0.35 * pl.cos() * tl.sin(),
+                -0.35 * pl.cos() * tl.cos(),
+            )
+            - rest.bone_heads[0];
+        let comb_right_expected = rest.bone_heads[8]
+            + Vec3::new(
+                -0.35 * pr.sin(),
+                0.35 * pr.cos() * tr.sin(),
+                -0.35 * pr.cos() * tr.cos(),
+            )
+            - rest.bone_heads[0];
+        assert!(
+            (comb_posed.vertices[4] - comb_left_expected).norm() < 2e-14,
+            "combined left flexion+abduction mismatch: got={:?} expected={:?}",
+            comb_posed.vertices[4],
+            comb_left_expected
+        );
+        assert!(
+            (comb_posed.vertices[11] - comb_right_expected).norm() < 2e-14,
+            "combined right flexion+abduction mismatch: got={:?} expected={:?}",
+            comb_posed.vertices[11],
+            comb_right_expected
+        );
+        assert!(
+            comb_posed.vertices[4].y < rest.bone_heads[1].y - rest.bone_heads[0].y - 0.30
+                && comb_posed.vertices[4].x > rest.bone_heads[1].x - rest.bone_heads[0].x + 0.05
+        );
+        assert!(
+            comb_posed.vertices[11].y < rest.bone_heads[8].y - rest.bone_heads[0].y - 0.30
+                && comb_posed.vertices[11].x < rest.bone_heads[8].x - rest.bone_heads[0].x - 0.03
+        );
     }
 
     #[test]
