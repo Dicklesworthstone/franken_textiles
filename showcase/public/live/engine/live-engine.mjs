@@ -1,5 +1,6 @@
 // The live figure's engine: a posable form (rig.mjs, ik.mjs), its collision surface skinned on the GPU
-// (body-gpu.mjs), and a production garment solved by NeDO on the GPU every frame (cloth-gpu.mjs, nedo-net.mjs).
+// (body-gpu.mjs), and a production garment solved on the GPU every frame (cloth-gpu.mjs): by vertex block descent by
+// default, or by the NeDO learned optimizer (nedo-net.mjs, `solver: "nedo"`, needs the weights).
 // Positions come back to the page through a small ring of staging buffers, read asynchronously, so the page draws
 // the cloth one or two frames behind the GPU and never waits on it.
 //
@@ -56,13 +57,14 @@ export async function webGpuAdapter() {
 export class LiveEngine {
   /**
    * @param {GPUAdapter} adapter
-   * @param {{weights: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
-   *   dt?: number, iterations?: number, substeps?: number, selfContact?: object}} o
+   * @param {{weights?: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
+   *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, substeps?: number, selfContact?: object}} o
+   *   solver: vertex block descent by default; NeDO (weights required) when asked for or with cloth-cloth contact
    */
   static async create(adapter, o) {
     const device = await adapter.requestDevice({ label: "ftx-live" });
     try {
-      const engine = new LiveEngine(device, o, await parseFtxnedo(o.weights));
+      const engine = new LiveEngine(device, o, o.weights ? await parseFtxnedo(o.weights) : null);
       await engine.ready;
       return engine;
     } catch (error) {
@@ -81,12 +83,13 @@ export class LiveEngine {
     const contact = o.garment.header.contact ?? {};
     this.dt = o.dt ?? 1 / 300;
     this.substeps = o.substeps ?? 5;
+    this.solver = o.solver ?? (o.selfContact ? "nedo" : "vbd");
     this.sim = new ClothSim(device, this.model, {
-      dt: this.dt, iterations: o.iterations ?? 5,
+      solver: this.solver, dt: this.dt, iterations: o.iterations,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4 },
-      nedo: { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale },
+      nedo: weights ? { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale } : undefined,
       // Cloth-cloth contact (self-gpu.mjs) is opt-in (`selfContact: {}`), at the production session's own cloth
       // thickness where it simulates self contact (else 1 mm). Off by default: with the form kinematic, cloth squeezed
       // between an arm coming down and the trunk cannot satisfy both contacts, and on the bolero's scripted poses the

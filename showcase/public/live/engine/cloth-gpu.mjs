@@ -20,9 +20,13 @@ import { NedoNet, buildGraph } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
 import { SelfContact } from "./self-gpu.mjs";
 
+/** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
+export const VBD_ITERATIONS = 10;
+
 // flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
-// (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs); otherwise the production defaults
-// (axis-aligned softening, quadratic hinges, no cloth-cloth contact).
+// (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = vertex block descent (the step starts
+// from free flight); otherwise the production defaults (axis-aligned softening, quadratic hinges, no cloth-cloth
+// contact) and NeDO.
 const STRUCTS = /* wgsl */ `
 struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32, S: u32, pad1: u32, pad2: u32, pad3: u32 };
 struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, -)
@@ -245,6 +249,195 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   hingeForce[base + 1u] = vec4f(f, 0.0);
 }`;
 
+// Vertex block descent (Chen, Macklin et al., "Vertex Block Descent", 2024) on the same incremental potential G: per
+// vertex the 3×3 Newton step on G with every other vertex held, x_i += H_ii⁻¹·(−∂G/∂x_i); vertices of one colour share
+// no element (triangle, hinge, elastic segment), so a colour runs in parallel and colours run in sequence
+// (Gauss–Seidel). H_ii is a positive definite Gauss–Newton block: inertia m/h²·I; membrane area·Jᵀ(jacᵀQ jac)J plus the
+// geometric term clamped at zero (compression); quadratic hinge w·k_j²·I or Discrete Shells c·∇θ∇θᵀ; elastic tension;
+// penalty k·n nᵀ (vertex and edge-midpoint planes, cloth-cloth planes); friction μλ·f1(y)/y·(I − n nᵀ). Gradients are
+// the same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres.
+const VBD = STRUCTS + PRINCIPAL + /* wgsl */ `
+struct Colour { start: u32, count: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32, epBase: u32 };
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<uniform> P: Phys;
+@group(0) @binding(2) var<uniform> V: Colour;
+@group(0) @binding(3) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(4) var<storage, read> xt: array<vec4f>;       // x̃.xyz, mass in w
+@group(0) @binding(5) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(6) var<storage, read> inc: array<u32>;        // element CSR | edge CSR | edge endpoints (as VERTEX)
+@group(0) @binding(7) var<storage, read> topo: array<u32>;       // tri (v0, v1, v2, material) | hinge (4) | elastic (2) | colour lists
+@group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
+@group(0) @binding(9) var<storage, read> contact: array<vec4f>;
+struct Blk { g: vec3f, h: mat3x3f };
+fn outer(a: vec3f, b: vec3f) -> mat3x3f { return mat3x3f(a * b.x, a * b.y, a * b.z); }
+const I3 = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+// solve A·u = b for a symmetric positive definite 3×3 A (adjugate); 0 if singular
+fn solve3(a: mat3x3f, b: vec3f) -> vec3f {
+  let r0 = cross(a[1], a[2]); let r1 = cross(a[2], a[0]); let r2 = cross(a[0], a[1]);
+  let det = dot(a[0], r0);
+  if (!(det > 0.0)) { return vec3f(0.0); }
+  return vec3f(dot(r0, b), dot(r1, b), dot(r2, b)) / det;
+}
+// membrane triangle t seen from its corner c: gradient and Gauss–Newton block (TRI's strain, softening and stress)
+fn membrane(t: u32, c: u32) -> Blk {
+  let v = vec4u(topo[4u * t], topo[4u * t + 1u], topo[4u * t + 2u], topo[4u * t + 3u]);
+  let ga = coef[2u * t]; let gb = coef[2u * t + 1u];
+  let g0 = ga.xy; let g1 = ga.zw; let g2 = gb.xy; let area = gb.z;
+  let x0 = x[v.x].xyz;
+  let d1 = x[v.y].xyz - x0; let d2 = x[v.z].xyz - x0;
+  let f1 = d1 * g1.x + d2 * g2.x;
+  let f2 = d1 * g1.y + d2 * g2.y;
+  let e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
+  let mb = V.matBase + 3u * v.w;
+  let m0 = coef[mb]; let m1 = coef[mb + 1u]; let m2 = coef[mb + 2u];
+  let delta = m2.w;
+  var eff = e;
+  var jac = I3;   // column j = ∂Φ/∂e_j
+  if ((C.flags & 1u) != 0u) {
+    let r = select(sqrt(sqrt(m0.w)) * sqrt(sqrt(m1.w)), sqrt(m0.w), m0.w == m1.w);
+    let soft = principalSoften(e, r, delta);
+    eff = soft.eff; jac = soft.jac;
+  } else {
+    let comp = vec2f(m0.w, m1.w);
+    for (var k = 0u; k < 2u; k++) {
+      let r = sqrt(comp[k]);
+      if (e[k] < 0.0 && r < 1.0) {
+        let th = tanhs(e[k] / delta);
+        eff[k] = r * e[k] + (1.0 - r) * delta * th;
+        jac[k][k] = r + (1.0 - r) * (1.0 - th * th);
+      }
+    }
+  }
+  let sig = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
+  let s = area * vec3f(dot(sig, jac[0]), dot(sig, jac[1]), dot(sig, jac[2]));
+  let gc = select(select(g2, g1, c == 1u), g0, c == 0u);
+  // ∂e_p/∂x_c for p = 0, 1, 2
+  let j0 = gc.x * f1; let j1 = gc.y * f2; let j2 = gc.x * f2 + gc.y * f1;
+  // strain stiffness area·jacᵀ Q jac
+  let q0 = vec3f(dot(m0.xyz, jac[0]), dot(m1.xyz, jac[0]), dot(m2.xyz, jac[0]));
+  let q1 = vec3f(dot(m0.xyz, jac[1]), dot(m1.xyz, jac[1]), dot(m2.xyz, jac[1]));
+  let q2 = vec3f(dot(m0.xyz, jac[2]), dot(m1.xyz, jac[2]), dot(m2.xyz, jac[2]));
+  let cs = area * mat3x3f(vec3f(dot(jac[0], q0), dot(jac[1], q0), dot(jac[2], q0)),
+                          vec3f(dot(jac[0], q1), dot(jac[1], q1), dot(jac[2], q1)),
+                          vec3f(dot(jac[0], q2), dot(jac[1], q2), dot(jac[2], q2)));
+  let jm = mat3x3f(j0, j1, j2);
+  let geo = s.x * gc.x * gc.x + s.y * gc.y * gc.y + 2.0 * s.z * gc.x * gc.y;
+  return Blk(s.x * j0 + s.y * j1 + s.z * j2, jm * cs * transpose(jm) + max(geo, 0.0) * I3);
+}
+// hinge h seen from its slot j (HINGE's two models)
+fn hinge(h: u32, j: u32) -> Blk {
+  let hb = V.hingeBase + 4u * h;
+  let v = vec4u(topo[hb], topo[hb + 1u], topo[hb + 2u], topo[hb + 3u]);
+  let k = coef[V.hkBase + h];
+  if ((C.flags & 2u) != 0u) {
+    let p0 = x[v.x].xyz; let p1 = x[v.y].xyz; let p2 = x[v.z].xyz; let p3 = x[v.w].xyz;
+    let e = p1 - p0;
+    let l2 = dot(e, e);
+    let n0 = cross(e, p2 - p0); let n1 = cross(p3 - p0, e);
+    let a0 = dot(n0, n0); let a1 = dot(n1, n1);
+    if (!(l2 > 0.0 && a0 > 0.0 && a1 > 0.0)) { return Blk(vec3f(0.0), mat3x3f()); }
+    let l = sqrt(l2);
+    let y = dot(cross(n1, n0), e) / l; let c0 = dot(n0, n1);
+    let sc = max(abs(c0), abs(y));
+    let theta = k.y * atan2(y / sc, c0 / sc);
+    let gt2 = n0 * (l / a0); let gt3 = n1 * (l / a1);
+    let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
+    var dth = gt3;
+    if (j == 0u) { dth = -(1.0 - t0) * gt2 - (1.0 - t1) * gt3; }
+    else if (j == 1u) { dth = -t0 * gt2 - t1 * gt3; }
+    else if (j == 2u) { dth = gt2; }
+    dth = k.y * dth;
+    return Blk(k.x * (theta - k.z) * dth, k.x * outer(dth, dth));
+  }
+  let x0 = x[v.x].xyz;
+  let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
+  let w = coef[V.hwBase + h / 4u][h % 4u];
+  let kj = k[j];
+  return Blk(w * kj * s, (w * kj * kj) * I3);
+}
+// elastic segment s seen from its end j (ELASTIC's tension-only spring)
+fn elastic(s: u32, j: u32) -> Blk {
+  let v = vec2u(topo[V.elBase + 2u * s], topo[V.elBase + 2u * s + 1u]);
+  let p = coef[V.epBase + s];
+  let rest = p.x;
+  let d = x[v.y].xyz - x[v.x].xyz;
+  let l = length(d);
+  let e = l - rest;
+  let onset = 1e-4;
+  var g1 = 0.0; var g2 = 0.0;
+  if (e >= 0.0) { g1 = e + 0.5 * onset; g2 = 1.0; }
+  else if (e > -onset) { let t = e + onset; g1 = (t * t) / (2.0 * onset); g2 = t / onset; }
+  if (!(l > 0.0 && g1 > 0.0 && rest > 0.0)) { return Blk(vec3f(0.0), mat3x3f()); }
+  let kk = p.y / rest;
+  let u = d / l;
+  let f = (kk * g1) * u;
+  let h = kk * (g2 * outer(u, u) + (g1 / l) * (I3 - outer(u, u)));
+  return Blk(select(-f, f, j == 1u), h);
+}
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x >= V.count) { return; }
+  let i = topo[V.start + gid.x];
+  let xi = x[i].xyz;
+  let t = xt[i];
+  let mh = t.w * P.a.x;
+  // f = −∂G/∂x_i, H = ∂²G/∂x_i² (Gauss–Newton)
+  var f = -mh * (xi - t.xyz) + t.w * P.b.xyz;
+  var H = mh * I3;
+  let nt = 3u * C.T;
+  let nh = nt + 4u * C.H;
+  for (var j = inc[i]; j < inc[i + 1u]; j++) {
+    let e = inc[C.n + 1u + j];
+    var b: Blk;
+    if (e < nt) { b = membrane(e / 3u, e % 3u); }
+    else if (e < nh) { b = hinge((e - nt) / 4u, (e - nt) % 4u); }
+    else { b = elastic((e - nh) / 2u, (e - nh) % 2u); }
+    f -= b.g; H += b.h;
+  }
+  let r = P.a.z; let kc = P.a.w;
+  let c0 = contact[3u * i];
+  if (c0.w != 0.0) {
+    let c1 = contact[3u * i + 1u];
+    let nrm = c1.xyz;
+    let d = dot(nrm, xi - c0.xyz);
+    if (d < r) { f += kc * (r - d) * nrm; H += kc * outer(nrm, nrm); }
+    let lam = c1.w; let mu = P.b.w;
+    if (lam > 0.0 && mu > 0.0) {
+      let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
+      let ut = u - dot(u, nrm) * nrm;
+      let y = length(ut);
+      let eps = P.c.x;
+      var f1y = 1.0 / max(y, 1e-30);
+      if (y < eps) { f1y = 2.0 / eps - y / (eps * eps); }
+      f -= mu * lam * f1y * ut;
+      H += (mu * lam * f1y) * (I3 - outer(nrm, nrm));
+    }
+  }
+  // edge-midpoint planes: ½·k·max(0, r − d)² at m = (x_i + x_o)/2
+  for (var j = inc[C.eBase + i]; j < inc[C.eBase + i + 1u]; j++) {
+    let slot = C.eBase + C.n + 1u + 2u * j;
+    let q = 3u * (C.n + inc[slot]);
+    let ce = contact[q];
+    if (ce.w == 0.0) { continue; }
+    let nrm = contact[q + 1u].xyz;
+    let d = dot(nrm, 0.5 * (xi + x[inc[slot + 1u]].xyz) - ce.xyz);
+    if (d < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); }
+  }
+  if ((C.flags & 4u) != 0u) {
+    let q = 3u * (C.n + C.E) + 2u * i;
+    let s0 = contact[q];
+    if (s0.w != 0.0) {
+      let sn = contact[q + 1u].xyz;
+      let d = dot(sn, xi - s0.xyz);
+      if (d < P.c.y) { f += P.c.z * (P.c.y - d) * sn; H += P.c.z * outer(sn, sn); }
+    }
+  }
+  var dx = solve3(H, f);
+  let len = length(dx);
+  if (len > P.c.w) { dx *= P.c.w / len; }
+  if (finite3(dx)) { x[i] = vec4f(xi + dx, x[i].w); }
+}`;
+
 const VERTEX = STRUCTS + /* wgsl */ `
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
@@ -375,7 +568,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   xPrev[i] = p;
   let predicted = p.xyz + P.a.y * v[i].xyz;
   xt[i] = vec4f(predicted, xt[i].w);
-  x[i] = vec4f(predicted, p.w);
+  // Vertex block descent starts from x + h·v + h²·ã, ã the part of gravity this vertex last accelerated with
+  // (v.w, written by END; VBD's adaptive initialisation): a cloth at rest starts at rest, a falling one falls. Gravity
+  // itself stays in G, not in x̃.
+  var start = predicted;
+  let gl = length(P.b.xyz);
+  if ((C.flags & 8u) != 0u && gl > 0.0) { start += (P.a.y * P.a.y * clamp(v[i].w, 0.0, gl) / gl) * P.b.xyz; }
+  x[i] = vec4f(start, p.w);
 }`;
 
 const END = STRUCTS + /* wgsl */ `
@@ -388,7 +587,12 @@ const END = STRUCTS + /* wgsl */ `
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
   if (i >= C.n) { return; }
-  v[i] = vec4f((x[i].xyz - xPrev[i].xyz) / P.a.y, 0.0);
+  let vn = (x[i].xyz - xPrev[i].xyz) / P.a.y;
+  // w: this step's acceleration along gravity (m/s²), BEGIN's adaptive start for block descent
+  let gl = length(P.b.xyz);
+  var along = 0.0;
+  if (gl > 0.0) { along = dot(vn - v[i].xyz, P.b.xyz / gl) / P.a.y; }
+  v[i] = vec4f(vn, along);
 }`;
 
 // Diagnostics: per workgroup (min signed distance to the contact plane, max speed, non-finite count, -).
@@ -471,13 +675,46 @@ function incidence(n, tris, hinges, elastics) {
   return out;
 }
 
+/**
+ * Vertex colours for block descent: two vertices that share a triangle, a hinge or an elastic segment never share a
+ * colour (greedy, most-connected first). Returns the vertices grouped by colour and each colour's [start, count).
+ */
+export function colourVertices(n, tris, hinges, elastics) {
+  const adj = Array.from({ length: n }, () => new Set());
+  const clique = vs => { for (const a of vs) for (const b of vs) if (a !== b) adj[a].add(b); };
+  for (let t = 0; t < tris.length; t += 3) clique([tris[t], tris[t + 1], tris[t + 2]]);
+  for (let h = 0; h < hinges.length; h += 4) clique([hinges[h], hinges[h + 1], hinges[h + 2], hinges[h + 3]]);
+  for (let k = 0; elastics && k < elastics.length; k += 2) clique([elastics[k], elastics[k + 1]]);
+  const byDegree = Array.from({ length: n }, (_, i) => i).sort((a, b) => adj[b].size - adj[a].size || a - b);
+  const colour = new Int32Array(n).fill(-1);
+  let colours = 0;
+  for (const v of byDegree) {
+    const used = new Set();
+    for (const u of adj[v]) if (colour[u] >= 0) used.add(colour[u]);
+    let c = 0;
+    while (used.has(c)) c++;
+    colour[v] = c;
+    colours = Math.max(colours, c + 1);
+  }
+  const ranges = Array.from({ length: colours }, () => [0, 0]);
+  for (let i = 0; i < n; i++) ranges[colour[i]][1]++;
+  for (let c = 1; c < colours; c++) ranges[c][0] = ranges[c - 1][0] + ranges[c - 1][1];
+  const fill = ranges.map(r => r[0]), order = new Uint32Array(n);
+  for (let i = 0; i < n; i++) order[fill[colour[i]]++] = i;
+  return { order, ranges, colour };
+}
+
 export class ClothSim {
   /**
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
-   * @param {{dt?:number, iterations?:number, gravity?:number[], contact?:{radius:number, stiffness:number,
-   *          friction:number, eps?:number}, nedo:{W:number, D:number, params:Float32Array, eps?:number,
-   *          initialScale?:number}, selfContact?:object|null}} o  selfContact: cloth-cloth contact (self-gpu.mjs options)
+   * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, maxStep?:number, gravity?:number[],
+   *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
+   *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
+   *          selfContact?:object|null}} o
+   *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
+   *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
+   *   selfContact: cloth-cloth contact (self-gpu.mjs options), NeDO only
    */
   constructor(device, model, o) {
     this.device = device;
@@ -491,7 +728,13 @@ export class ClothSim {
       throw new Error("a garment with elastic segments needs elastic_rest and elastic_ea (re-bake it)");
     }
     this.dt = o.dt ?? 1 / 300;
-    this.iterations = o.iterations ?? 5;
+    this.solver = o.solver ?? "vbd";
+    if (this.solver !== "vbd" && this.solver !== "nedo") throw new Error(`unknown cloth solver ${this.solver}`);
+    if (this.solver === "nedo" && !o.nedo) throw new Error("the NeDO solver needs its weights (o.nedo)");
+    // cloth-cloth contact truncates NeDO's proposed update (self-gpu.mjs); block descent has no such hook yet
+    if (o.selfContact && this.solver !== "nedo") throw new Error("cloth-cloth contact runs with the NeDO solver only");
+    this.iterations = o.iterations ?? (this.solver === "vbd" ? VBD_ITERATIONS : 5);
+    this.maxStep = o.maxStep ?? 0.01;
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
     contact.eps = contact.eps ?? 0.01 * this.dt;
     this.contact = contact;
@@ -530,7 +773,7 @@ export class ClothSim {
     this.edgeListBase = incVertex.length + incEdge.length;
     // the production models of this garment (live_export header compression_model / bending_model)
     this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
-      | (o.selfContact ? 4 : 0);
+      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0);
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }
@@ -539,18 +782,31 @@ export class ClothSim {
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
     device.queue.writeBuffer(this.inc, 0, incData);
+    if (this.solver === "vbd") {
+      this.colours = colourVertices(n, model.tris, model.hinges, model.elastics);
+      // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour], coef (vec4) = [tri g (2) |
+      // Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA, -, -)]
+      const M = model.materials.length;
+      this.vbdLayout = { hingeBase: 4 * T, elBase: 4 * T + 4 * H, colourBase: 4 * T + 4 * H + 2 * nEl,
+        matBase: 2 * T, hkBase: 2 * T + 3 * M, hwBase: 2 * T + 3 * M + H, epBase: 2 * T + 3 * M + H + Math.ceil(H / 4) };
+      this.topo = buf((this.vbdLayout.colourBase + n) * 4);
+      this.coef = buf((this.vbdLayout.epBase + nEl) * 16);
+    }
     this.upload(model);
 
-    const graphEdges = meshEdges(model.tris);
-    for (let s = 0; s < nEl; s++) graphEdges.push([model.elastics[2 * s], model.elastics[2 * s + 1]]);
-    const graph = buildGraph(n, graphEdges);
-    // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application:
-    // self-gpu.mjs writes each vertex's fraction (trunc) and then the displacement it takes (applied)
-    this.trunc = buf(n * 4);
-    device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
-    this.applied = o.selfContact ? buf(n * 16) : null;
-    this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
-      buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
+    this.net = null;
+    if (this.solver === "nedo") {
+      const graphEdges = meshEdges(model.tris);
+      for (let s = 0; s < nEl; s++) graphEdges.push([model.elastics[2 * s], model.elastics[2 * s + 1]]);
+      const graph = buildGraph(n, graphEdges);
+      // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application:
+      // self-gpu.mjs writes each vertex's fraction (trunc) and then the displacement it takes (applied)
+      this.trunc = buf(n * 4);
+      device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
+      this.applied = o.selfContact ? buf(n * 16) : null;
+      this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
+        buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
+    }
 
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
@@ -560,6 +816,7 @@ export class ClothSim {
       tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), elastic: pipe(ELASTIC, "cloth-elastic"),
       vertex: pipe(VERTEX, "cloth-vertex"), coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"),
       end: pipe(END, "cloth-end"), diag: pipe(DIAG, "cloth-diag"),
+      ...(this.solver === "vbd" ? { vbd: pipe(VBD, "cloth-vbd") } : {}),
     };
     const nv = Math.ceil(n / 256);
     this.passes = {
@@ -574,11 +831,21 @@ export class ClothSim {
       end: [{ p: p.end, g: group(p.end, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xPrev], [4, this.v]]), n: nv }],
       diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
     };
+    if (this.solver === "vbd") {
+      // one dispatch per colour, each with its own small uniform (range and layout offsets)
+      const L = this.vbdLayout;
+      this.passes.vbd = this.colours.ranges.map(([start, count]) => {
+        const u = buf(32, U);
+        device.queue.writeBuffer(u, 0, new Uint32Array([L.colourBase + start, count, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase]));
+        return { p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, u], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf]]),
+          n: Math.ceil(count / 64) };
+      });
+    }
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
     this.self = o.selfContact ? new SelfContact(device, this, o.selfContact) : null;
     /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
-    this.ready = Promise.all([this.net.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
+    this.ready = Promise.all([this.net?.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
   }
 
   writePhys(gravity) {
@@ -586,7 +853,7 @@ export class ClothSim {
     this.device.queue.writeBuffer(this.phys, 0, new Float32Array([
       1 / (this.dt * this.dt), this.dt, c.radius, c.stiffness,
       gravity[0], gravity[1], gravity[2], c.friction,
-      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, 0]));
+      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, this.maxStep ?? 0.01]));
   }
 
   upload(model) {
@@ -616,26 +883,42 @@ export class ClothSim {
         m.q[2][0], m.q[2][1], m.q[2][2], m.transition], 12 * k);
     });
     device.queue.writeBuffer(this.mats, 0, mats);
+    let hk = null, w = null, ep = null;
     if (H > 0) {
       device.queue.writeBuffer(this.hinge, 0, model.hinges);
       const rigidity = h => (model.hingeBending ? model.hingeBending[h] : model.bending);
       if (this.flags & 2) {
         // Discrete Shells: per hinge (B·w_d, orient, θ₀, -) in place of the quadratic stencil
-        const k = new Float32Array(4 * H);
-        for (let h = 0; h < H; h++) k.set([rigidity(h) * model.hingeDihedralWeight[h], model.hingeOrient[h], model.hingeRest[h], 0], 4 * h);
-        device.queue.writeBuffer(this.hingeK, 0, k);
+        hk = new Float32Array(4 * H);
+        for (let h = 0; h < H; h++) hk.set([rigidity(h) * model.hingeDihedralWeight[h], model.hingeOrient[h], model.hingeRest[h], 0], 4 * h);
       } else {
-        device.queue.writeBuffer(this.hingeK, 0, model.hingeK);
+        hk = model.hingeK;
       }
-      const w = new Float32Array(H);
+      device.queue.writeBuffer(this.hingeK, 0, hk);
+      w = new Float32Array(H);
       for (let h = 0; h < H; h++) w[h] = rigidity(h) * model.hingeWeight[h];
       device.queue.writeBuffer(this.hingeW, 0, w);
     }
     if (nEl > 0) {
       device.queue.writeBuffer(this.elasticV, 0, model.elastics);
-      const ep = new Float32Array(2 * nEl);
+      ep = new Float32Array(2 * nEl);
       for (let s = 0; s < nEl; s++) { ep[2 * s] = model.elasticRest[s]; ep[2 * s + 1] = model.elasticEa[s]; }
       device.queue.writeBuffer(this.elasticP, 0, ep);
+    }
+    if (this.solver === "vbd") {
+      const L = this.vbdLayout;
+      const topo = new Uint32Array(L.colourBase + n);
+      topo.set(tri, 0);
+      if (H > 0) topo.set(model.hinges, L.hingeBase);
+      if (nEl > 0) topo.set(model.elastics, L.elBase);
+      topo.set(this.colours.order, L.colourBase);
+      device.queue.writeBuffer(this.topo, 0, topo);
+      const coef = new Float32Array(4 * (L.epBase + nEl));
+      coef.set(triG, 0);
+      coef.set(mats, 4 * L.matBase);
+      if (H > 0) { coef.set(hk, 4 * L.hkBase); coef.set(w, 4 * L.hwBase); }
+      for (let s = 0; s < nEl; s++) coef.set([ep[2 * s], ep[2 * s + 1]], 4 * (L.epBase + s));
+      device.queue.writeBuffer(this.coef, 0, coef);
     }
   }
 
@@ -659,11 +942,15 @@ export class ClothSim {
   encodeSubstep(pass, s = 0) {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
-    this.self?.encodeSubstepStart(pass);
-    for (let k = 0; k < this.iterations; k++) {
-      this.encodePasses(pass, this.passes.gradient);
-      this.net.encodeInto(pass);
-      if (this.self) { this.self.encodeTruncation(pass); this.net.encodeApply(pass); }
+    if (this.solver === "vbd") {
+      for (let k = 0; k < this.iterations; k++) this.encodePasses(pass, this.passes.vbd);
+    } else {
+      this.self?.encodeSubstepStart(pass);
+      for (let k = 0; k < this.iterations; k++) {
+        this.encodePasses(pass, this.passes.gradient);
+        this.net.encodeInto(pass);
+        if (this.self) { this.self.encodeTruncation(pass); this.net.encodeApply(pass); }
+      }
     }
     this.encodePasses(pass, this.passes.end);
     this.time += this.dt;
@@ -695,15 +982,15 @@ export class ClothSim {
     return out;
   }
 
-  /** Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats. */
+  /** Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only). */
   async diagnostics() {
     const { readBuffer } = await import("./nedo-net.mjs");
-    const [d, s] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16), readBuffer(this.device, this.net.stats, 64)]);
-    const a = new Float32Array(d), st = new Float32Array(s);
+    const [d, s] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16), this.net ? readBuffer(this.device, this.net.stats, 64) : null]);
+    const a = new Float32Array(d), st = s ? new Float32Array(s) : null;
     let minD = Infinity, maxV = 0, bad = 0;
     for (let k = 0; k < this.nDiag; k++) { minD = Math.min(minD, a[4 * k]); maxV = Math.max(maxV, a[4 * k + 1]); bad += a[4 * k + 2]; }
-    return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st[0], logScale: [st[8], st[9], st[10]], time: this.time };
+    return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st ? st[0] : null, logScale: st ? [st[8], st[9], st[10]] : null, time: this.time };
   }
 
-  destroy() { this.net.destroy(); for (const b of this.owned) b.destroy(); }
+  destroy() { this.net?.destroy(); for (const b of this.owned) b.destroy(); }
 }
