@@ -248,9 +248,13 @@ per second of cloth time (min-max of 3 runs); "slower than life" means that fact
   no cloth edge through the cloth at the end, but body clearance fell to -13.5 mm in the wave and coming down
   (+1.4 mm without), and 2 vertices ended more than 0.5 mm inside the form. Letting a vertex the form overtakes take
   its whole step (the body wins a pinch) kept the wave at -0.2 mm, but coming down to stand bunched cloth at the
-  armpit crossed and stayed crossed: -13.6 mm, 16 vertices inside, 78 crossings. A kinematic form needs something
-  to give in a squeeze; resolving it (for example slowing the form while the cloth is pinched, or relaxing DAT for
-  layers the form presses together) is the open part of `ftx-ruyy.3.7`.
+  armpit crossed and stayed crossed: -13.6 mm, 16 vertices inside, 78 crossings. Making the rule proactive (within
+  the contact radius + 2 mm of its body plane, the outward part of a vertex's step is never truncated; the step is
+  now a vector, `applied`) held the wave at -0.04 to -0.85 mm but ended at -8.4 mm with 5 vertices inside and 264
+  crossings, barely fewer than with no cloth-cloth contact at all (287-355). The sheet test still passes with it.
+  A kinematic form needs something to give in a squeeze; finding which vertices end inside and why (each bolero run
+  takes 40 min on SwiftShader), then for example slowing the form while the cloth is pinched, is the open part of
+  `ftx-ruyy.3.7`.
 - As shipped (cloth-cloth contact off), 2026-12-07: bolero 2 s, worst body clearance +0.97 mm, final CPU audit 0
   vertices inside (min +1.58 mm), and 355 cloth edges through the cloth after the poses (the audit now counts them;
   where they are has not been looked at). Sundress 0.5 s (3,306 vertices, principal softening and Discrete
