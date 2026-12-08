@@ -1,8 +1,8 @@
 // The WebGPU cloth step (public/live/engine/cloth-gpu.mjs) in headless Chromium on SwiftShader:
 //  1. the GPU elastic gradient equals an f64 reference of the production element formulas
 //     (crates/ftx-drape/src/elements.rs MembraneElement::local and Hinge::local gradients);
-//  2. a sheet dropped on a sphere, solved by NeDO with the pinned checkpoint, stays finite, stays outside the
-//     sphere and drapes over it.
+//  2. a sheet dropped on a sphere, solved by vertex block descent (the live figure's solver) and by NeDO with the
+//     pinned checkpoint, stays finite, stays outside the sphere and drapes over it.
 //   node --test scripts/live-cloth.test.mjs
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -92,19 +92,19 @@ test("GPU membrane + hinge gradient equals the f64 reference of the production e
   await page.close();
 });
 
-test("a sheet dropped on a sphere drapes over it, finite and outside, solved by NeDO", { skip: !existsSync(STAGED) && "weights not staged", timeout: 600000 }, async () => {
+for (const solver of ["vbd", "nedo"]) test(`a sheet dropped on a sphere drapes over it, finite and outside, solved by ${solver}`, { skip: solver === "nedo" && !existsSync(STAGED) && "weights not staged", timeout: 600000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
-  const log = await page.evaluate(async () => {
+  const log = await page.evaluate(async solver => {
     const { ClothSim } = await import("/live/engine/cloth-gpu.mjs");
     const { buildModel, sheet, orthotropic } = await import("/live/engine/cloth-mesh.mjs");
     const { parseFtxnedo } = await import("/live/engine/nedo-weights.mjs");
-    const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
+    const w = solver === "nedo" ? await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer()) : null;
     const s = sheet(24, 24, 0.02, { z0: 0.33 });
     const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 1e-5 });
     const adapter = await navigator.gpu.requestAdapter();
     const device = await adapter.requestDevice();
-    const sim = new ClothSim(device, model, { dt: 1 / 300, iterations: 5, contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 },
-      nedo: { W: w.W, D: w.D, params: w.params } });
+    const sim = new ClothSim(device, model, { solver, dt: 1 / 300, iterations: solver === "nedo" ? 5 : undefined,
+      contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 }, nedo: w ? { W: w.W, D: w.D, params: w.params } : undefined });
     sim.setColliders({ floorZ: 0, spheres: [{ c0: [0, 0, 0.15], c1: [0, 0, 0.15], r: 0.15 }] });
     const out = [];
     const t0 = performance.now();
@@ -112,7 +112,7 @@ test("a sheet dropped on a sphere drapes over it, finite and outside, solved by 
       sim.step(30);
       const d = await sim.diagnostics();
       out.push({ t: +d.time.toFixed(3), minDistanceMm: +(1000 * d.minDistance).toFixed(3), maxSpeed: +d.maxSpeed.toFixed(3),
-        nonFinite: d.nonFinite, logScale: d.logScale.map(v => +v.toFixed(2)), wall: +((performance.now() - t0) / 1000).toFixed(1) });
+        nonFinite: d.nonFinite, logScale: d.logScale?.map(v => +v.toFixed(2)), wall: +((performance.now() - t0) / 1000).toFixed(1) });
       if (d.nonFinite) break;
     }
     const x = await sim.readPositions();
@@ -125,7 +125,7 @@ test("a sheet dropped on a sphere drapes over it, finite and outside, solved by 
     }
     sim.destroy(); device.destroy();
     return { out, centreZ: x[3 * centre + 2], cornerZ: x[2], minZ, inside };
-  });
+  }, solver);
   for (const row of log.out) console.log(JSON.stringify(row));
   console.log(`centre z ${log.centreZ.toFixed(4)} m, corner z ${log.cornerZ.toFixed(4)} m, min z ${log.minZ.toFixed(4)}, vertices inside the sphere ${log.inside}`);
   const last = log.out.at(-1);

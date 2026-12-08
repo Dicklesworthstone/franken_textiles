@@ -35,7 +35,7 @@ const clothName = (garment: GarmentId, c: LiveCloth) => garment === "bolero"
 function stateLine(s: LiveStatus, garment: string) {
   switch (s.phase) {
     case "checking": return "Looking for a graphics card";
-    case "loading": return `Loading the form, the ${garment} and the neural optimizer`;
+    case "loading": return `Loading the form and the ${garment}`;
     case "live": {
       const speed = s.speed === undefined ? "" : s.speed >= 0.95 ? "real time" : `${s.speed.toFixed(2)}× real time`;
       return [`Live on ${s.adapter ?? "your GPU"}`, speed, s.fps ? `${s.fps} fps` : ""].filter(Boolean).join(" · ");
@@ -76,10 +76,10 @@ export default function LiveRoom() {
         <header className="live-heading">
           <p className="live-kicker">Live on your graphics card</p>
           <h1>Pose it. <em>The cloth follows.</em></h1>
-          <p className="live-lead">Grab a hand, an elbow, the neck or the chest and move it. Every frame, a neural optimizer
-            running on your own GPU solves the garment again on the production solver&rsquo;s cloth model: the same
-            stretch, shear and bending, the same lumped masses, the cloth pushed along by the form it hangs on.
-            Nothing leaves your computer.</p>
+          <p className="live-lead">Grab a hand, an elbow, the neck or the chest and move it. Every frame, your own GPU
+            solves the garment again on the production solver&rsquo;s cloth model: the same stretch, shear and bending,
+            the same lumped masses, the cloth held up and pushed along by the form it hangs on. Nothing leaves your
+            computer.</p>
         </header>
 
         <div className="live-bench">
@@ -150,14 +150,15 @@ export default function LiveRoom() {
             <p className="live-note">{g.print.note}</p>
 
             <dl className="live-readout">
-              <div><dt>Solver</dt><dd>NeDO on WebGPU</dd></div>
+              <div><dt>Solver</dt><dd>Vertex block descent, WebGPU</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
               <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
-            <p className="live-credit">NeDO: Zhou, Zhou, Cao, Macklin &amp; Chen, <i>Neural Deformable Optimizer</i>, 2026, Apache-2.0
-              (<a href="/live/NOTICE.txt">notice</a>). The network runs in WebGPU compute shaders checked against the authors&rsquo;
-              PyTorch outputs.</p>
+            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy, colour by
+              colour, in WebGPU compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024.
+              The neural optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs on
+              request: <a href="/live/?solver=nedo">/live/?solver=nedo</a>.</p>
           </aside>
         </div>
       </div>

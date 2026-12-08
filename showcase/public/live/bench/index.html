@@ -22,11 +22,12 @@
 <body>
 <main>
   <h1>Live cloth benchmark</h1>
-  <p>Times the live figure's cloth step on this computer's graphics card: NeDO (the neural optimizer) plus the cloth's
-    stretch, bending, gravity and body contact, five 1/300 s steps per frame (and once with cloth-cloth contact). "Real time" means one second of cloth per second
-    of wall clock. Nothing is uploaded; copy the summary at the bottom to share it.</p>
+  <p>Times the live figure's cloth step on this computer's graphics card: the cloth's stretch, bending, gravity and body
+    contact solved by vertex block descent (what the live page runs) and by NeDO, the neural optimizer (five 1/300 s steps
+    per frame, once with cloth-cloth contact). "Iterations" are block-descent sweeps or NeDO passes per step. "Real time"
+    means one second of cloth per second of wall clock. Nothing is uploaded; copy the summary at the bottom to share it.</p>
   <p><button id="run">Run the benchmark</button> <span id="state"></span></p>
-  <table><thead><tr><th>Scene</th><th>Vertices</th><th>Iterations</th><th>ms / frame</th><th>Cloth speed</th></tr></thead><tbody id="rows"></tbody></table>
+  <table><thead><tr><th>Scene</th><th>Solver</th><th>Vertices</th><th>Steps × iterations</th><th>ms / frame</th><th>Cloth speed</th></tr></thead><tbody id="rows"></tbody></table>
   <pre id="summary"></pre>
 </main>
 <script type="module">
@@ -37,12 +38,13 @@ import { LiveEngine, webGpuAdapter } from "/live/engine/live-engine.mjs";
 
 const $ = id => document.getElementById(id);
 const lines = [];
-function row(scene, n, iters, ms) {
-  const speed = (5 / 300) / (ms / 1000);
+// one table row; clothPerFrame is the cloth time one frame advances (s)
+function row(scene, solver, n, steps, iters, clothPerFrame, ms) {
+  const speed = clothPerFrame / (ms / 1000);
   const tr = document.createElement("tr");
-  tr.innerHTML = `<td>${scene}</td><td>${n}</td><td>${iters}</td><td>${ms.toFixed(1)}</td><td class="${speed >= 1 ? "rt" : "slow"}">${speed.toFixed(2)}× real time</td>`;
+  tr.innerHTML = `<td>${scene}</td><td>${solver}</td><td>${n}</td><td>${steps} × ${iters}</td><td>${ms.toFixed(1)}</td><td class="${speed >= 1 ? "rt" : "slow"}">${speed.toFixed(2)}× real time</td>`;
   $("rows").appendChild(tr);
-  lines.push(`${scene.padEnd(18)} n=${String(n).padStart(5)} k=${String(iters).padStart(2)}  ${ms.toFixed(1).padStart(7)} ms/frame  ${speed.toFixed(2)}x real time`);
+  lines.push(`${scene.padEnd(20)} ${solver.padEnd(5)} n=${String(n).padStart(5)} ${String(steps).padStart(2)}x${String(iters).padStart(2)}  ${ms.toFixed(1).padStart(7)} ms/frame  ${speed.toFixed(2)}x real time`);
   $("summary").textContent = lines.join("\n");
 }
 async function time(device, step, frames = 30) {
@@ -67,36 +69,37 @@ $("run").onclick = async () => {
     const w = await parseFtxnedo(weightsBytes);
     const device = await adapter.requestDevice();
     for (const side of [32, 48, 64]) {
-      for (const iterations of [3, 5, 10]) {
-        $("state").textContent = `sheet ${side}×${side}, ${iterations} iterations…`;
+      for (const [solver, iterations] of [["vbd", undefined], ["nedo", 5]]) {
+        $("state").textContent = `sheet ${side}×${side}, ${solver}…`;
         const s = sheet(side, side, 0.6 / side, { z0: 0.32 });
         const model = buildModel(s.uv, s.x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 1e-5 });
-        const sim = new ClothSim(device, model, { iterations, nedo: { W: w.W, D: w.D, params: w.params } });
+        const sim = new ClothSim(device, model, { solver, iterations, nedo: { W: w.W, D: w.D, params: w.params } });
         await sim.ready;
         sim.setColliders({ floorZ: 0, spheres: [{ c0: [0, 0, 0.15], c1: [0, 0, 0.15], r: 0.15 }] });
         const ms = await time(device, () => sim.step(5));
-        row("sheet over sphere", model.n, iterations, ms);
+        row("sheet over sphere", solver, model.n, 5, sim.iterations, 5 * sim.dt, ms);
         sim.destroy();
       }
     }
     device.destroy();
-    $("state").textContent = "the bolero on the form…";
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-    const manifest = await (await fetch("/live/bolero/manifest.json")).json();
-    const cloth = manifest.cloths[0];
-    const [formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
-      fetch("/live/bolero/" + manifest.form.header).then(r => r.json()),
-      fetch("/live/bolero/" + manifest.form.data).then(gunzip),
-      fetch("/live/bolero/" + cloth.header).then(r => r.json()),
-      fetch("/live/bolero/" + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
-    ]);
-    // as on the page, and once with the (opt-in) cloth-cloth contact to show what it costs
-    for (const [iterations, selfContact] of [[3, false], [5, false], [10, false], [5, true]]) {
-      const engine = await LiveEngine.create(await webGpuAdapter(), { iterations, weights: weightsBytes, selfContact: selfContact ? {} : undefined,
+    // as on the page (block descent; the sundress is the largest garment), the old NeDO settings, and NeDO with the
+    // (opt-in) cloth-cloth contact to show what it costs
+    for (const [garment, solver, selfContact] of [["bolero", "vbd", false], ["sundress", "vbd", false], ["bolero", "nedo", false], ["bolero", "nedo", true]]) {
+      $("state").textContent = `the ${garment} on the form, ${solver}…`;
+      const manifest = await (await fetch(`/live/${garment}/manifest.json`)).json();
+      const cloth = manifest.cloths[0];
+      const [formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
+        fetch(`/live/${garment}/` + manifest.form.header).then(r => r.json()),
+        fetch(`/live/${garment}/` + manifest.form.data).then(gunzip),
+        fetch(`/live/${garment}/` + cloth.header).then(r => r.json()),
+        fetch(`/live/${garment}/` + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
+      ]);
+      const engine = await LiveEngine.create(await webGpuAdapter(), { solver, weights: weightsBytes, selfContact: selfContact ? {} : undefined,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       // at most two frames in flight, as on the page: wait for the queue when both are busy
       const ms = await time(engine.device, async () => { while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone(); engine.step(); });
-      row(selfContact ? "bolero + cloth-cloth" : "bolero on the form", engine.model.n, iterations, ms);
+      row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, engine.sim.iterations, engine.substeps * engine.dt, ms);
       engine.destroy();
     }
     $("state").textContent = "done";

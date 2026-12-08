@@ -78,7 +78,8 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
         x[3 * i] = u; x[3 * i + 1] = 0.004 * Math.sin(9 * v + 2 * u); x[3 * i + 2] = 0.01 + v - vMin;
       }
       const model = buildModel(s.uv, x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 2e-5 });
-      const sim = new ClothSim(device, model, { iterations: 5, contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 },
+      // NeDO both times: cloth-cloth contact truncates its update (block descent has no such hook)
+      const sim = new ClothSim(device, model, { solver: "nedo", iterations: 5, contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 },
         nedo: { W: w.W, D: w.D, params: w.params }, selfContact: self });
       await sim.ready;
       sim.setColliders({ floorZ: 0 });

@@ -1,4 +1,5 @@
-The live figure on franken-textiles.com runs the Neural Deformable Optimizer (NeDO) in your browser.
+The live figure on franken-textiles.com can run the Neural Deformable Optimizer (NeDO) in your browser
+(/live/?solver=nedo, and /live/bench/); by default it solves the cloth by vertex block descent.
 
 NeDO: Jingyu Zhou, Chenyang Zhou, Junjie Cao, Miles Macklin, Anka He Chen, "Neural Deformable Optimizer", 2026.
 Source and checkpoint: https://github.com/zhojyu/nedo at commit ef77a7c9738d705e24c7d5644e4ef968ea6f485a,

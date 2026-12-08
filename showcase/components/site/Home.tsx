@@ -135,11 +135,11 @@ export default function Home() {
       <div data-reveal>
         <p className="lb-tag micro">Live on your graphics card</p>
         <h2 id="pose-title">Pose it. The cloth <em>follows</em>.</h2>
-        <p className="lb-intro">Grab a hand, the neck or the chest and move it. A neural optimizer running on your own GPU solves
-          the bolero again every frame, on the production solver&rsquo;s cloth model. On the live page, freeze any pose and
-          the production solver checks it, right in your browser.</p>
+        <p className="lb-intro">Grab a hand, the neck or the chest and move it. Your own GPU solves the bolero again every
+          frame, on the production solver&rsquo;s cloth model. On the live page, freeze any pose and the production solver
+          checks it, right in your browser.</p>
         <ul className="lb-specs">
-          <li><b>1,066</b><span>cloth vertices, every frame</span></li><li><b>NeDO</b><span>neural optimizer</span></li><li><b>WebGPU</b><span>on your graphics card</span></li>
+          <li><b>1,066</b><span>cloth vertices, every frame</span></li><li><b>Newton</b><span>step per vertex</span></li><li><b>WebGPU</b><span>on your graphics card</span></li>
         </ul>
         <a className="lb-btn" href="/live/">Open the live figure <span aria-hidden="true" className="arrow"/></a>
         <p className="lb-after"><a className="lb-link" href="/studies/pose/">Or sew it on in any pose with the WebAssembly solver &rarr;</a></p>

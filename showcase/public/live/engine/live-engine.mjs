@@ -85,7 +85,7 @@ export class LiveEngine {
     this.substeps = o.substeps ?? 5;
     this.solver = o.solver ?? (o.selfContact ? "nedo" : "vbd");
     this.sim = new ClothSim(device, this.model, {
-      solver: this.solver, dt: this.dt, iterations: o.iterations,
+      solver: this.solver, dt: this.dt, iterations: o.iterations, maxStep: o.maxStep,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4 },
@@ -126,6 +126,35 @@ export class LiveEngine {
 
   /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
   canStep() { return !this.lost && this.inFlight < 2; }
+
+  /**
+   * Let the exported drape come to rest on this engine's contact model before anyone sees it: `frames` frames at the
+   * current pose with the velocity cleared after every substep, so the cloth creeps onto the form (held by friction)
+   * instead of falling and sliding. The production drape rests partly on body-vertex-against-cloth-face contacts that the
+   * live model (cloth vertices and edge midpoints against the body) does not have, so it settles a few millimetres.
+   * Resolves with the settled positions when the GPU is done; the figure's cloth time (`clothTime`) does not advance.
+   */
+  async settle(frames = 30) {
+    const { device, sim } = this;
+    const S = this.substeps;
+    for (let f = 0; f < frames; f++) {
+      this.collider.setPose(packTransforms(this.transforms()), S);
+      const enc = device.createCommandEncoder({ label: `live settle ${f}` });
+      this.collider.encodeFrame(enc);
+      for (let s = 0; s < S; s++) {
+        const pass = enc.beginComputePass();
+        sim.encodeSubstep(pass, s);
+        pass.end();
+        enc.clearBuffer(sim.v);
+      }
+      device.queue.submit([enc.finish()]);
+      if (f % 5 === 4) await device.queue.onSubmittedWorkDone();  // keep the queue short on a slow GPU
+    }
+    await device.queue.onSubmittedWorkDone();
+    const x = await sim.readPositions();
+    this.latest = { positions: x, frame: -1, time: 0 };
+    return x;
+  }
 
   /**
    * Advance one display frame: the form moves from its last pose to the poser's current one over `substeps`

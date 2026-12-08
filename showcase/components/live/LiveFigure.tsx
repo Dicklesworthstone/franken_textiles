@@ -12,7 +12,7 @@ import { toThree } from "../doll/form";
 
 // The live figure: the posing room's child form wearing the bolero (or the adult form in the dolman), posed by dragging
 // any limb, the trunk or the neck (the form is shown headless, capped at the neck), with the garment solved every frame
-// on this machine's GPU by the Neural Deformable Optimizer (NeDO). The engine (public/live/engine/*.mjs) is plain ES
+// on this machine's GPU by vertex block descent on the production cloth energy. The engine (public/live/engine/*.mjs) is plain ES
 // modules loaded at run time: WebGPU compute for the cloth (the production solver's membrane and bending
 // discretisation, exported by the wasm engine), the form's skeleton and IK in JavaScript, three.js (WebGL) for the
 // picture, with the same studio, cloth and form as every other 3D view.
@@ -31,7 +31,7 @@ interface Poser {
   preset(name: string): number[];
   chainFor(bone: number): Dof[];
 }
-interface Diagnostics { minDistance: number; maxSpeed: number; nonFinite: number; logScale: number[]; time: number }
+interface Diagnostics { minDistance: number; maxSpeed: number; nonFinite: number; logScale: number[] | null; time: number }
 interface Engine {
   rig: Rig; poser: Poser; substeps: number; dt: number; clothTime: number; frame: number;
   model: { n: number; weld: Uint32Array | null };
@@ -40,6 +40,7 @@ interface Engine {
   transforms(): Affine[];
   canStep(): boolean;
   step(): boolean;
+  settle(frames?: number): Promise<Float32Array>;
   diagnostics(): Promise<Diagnostics>;
   destroy(): void;
 }
@@ -229,16 +230,23 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       publish();
       const manifest = await (await bytes(BASE + "manifest.json")).json();
       const cloth = manifest.cloths.find((c: LiveCloth) => c.id === clothId) ?? manifest.cloths[0];
-      const [weights, formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
-        bytes("/live/nedo-2026-12-05.ftxnedo").then(r => r.arrayBuffer()),
+      const [formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
         bytes(BASE + manifest.form.header).then(r => r.json()),
         bytes(BASE + manifest.form.data).then(gunzip),
         bytes(BASE + cloth.header).then(r => r.json()),
         bytes(BASE + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
       ]);
       if (!alive) return;
-      engine = await LiveEngine.create(adapter, { weights, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
+      // ?solver=nedo runs the neural optimizer instead of block descent, for comparison on this machine
+      const nedo = new URLSearchParams(location.search).get("solver") === "nedo";
+      const weights = nedo ? await (await bytes("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer() : undefined;
+      if (!alive) return;
+      engine = await LiveEngine.create(adapter, { solver: nedo ? "nedo" : "vbd", weights,
+        body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       if (!alive) { engine.destroy(); return; }
+      // the exported drape comes to rest on the live contact model before it is shown (live-engine.mjs settle)
+      await engine.settle();
+      if (!alive) return;  // the effect's cleanup destroyed it
       build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header);
       Object.assign(status, { phase: "live", vertices: engine.model.n });
       publish();

@@ -1,11 +1,15 @@
-// The live engine end to end on the baked bolero (public/live/bolero/), in headless Chromium on SwiftShader:
-// the form posed through a scripted sequence (rest, arms up, wave, back), the garment solved by NeDO every frame,
-// then an independent CPU audit of the final state: every cloth vertex against the CPU-skinned collision surface
-// (closest point over all triangles, sign from the smooth normal), and of the cloth against itself (every cloth edge
-// through every cloth triangle that shares no vertex with it). Logs per-second telemetry.
+// The live engine end to end on the baked bolero (public/live/bolero/), in headless Chromium on SwiftShader: the
+// drape settled on the live contact model as the page does, held still (it must stay put: a drape that creeps or
+// wobbles on a still form is the "jello" this guards against), then the form posed through a scripted sequence (arms up,
+// wave, back), the garment solved every frame, then an independent CPU audit of the final state: every cloth vertex
+// against the CPU-skinned collision surface (closest point over all triangles, sign from the smooth normal), and of the
+// cloth against itself (every cloth edge through every cloth triangle that shares no vertex with it). Logs telemetry
+// with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
-//                                                    LIVE_SELF=1 with cloth-cloth contact, which is opt-in)
+//                                                    LIVE_SOLVER=nedo the learned optimizer, LIVE_ITERS=n its passes
+//                                                    or block-descent sweeps per substep,
+//                                                    LIVE_SELF=1 with cloth-cloth contact (NeDO), which is opt-in)
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -14,12 +18,15 @@ import { STAGED } from "./stage-nedo-weights.mjs";
 
 const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
 const MANIFEST = new URL(`../public/live/${GARMENT}/manifest.json`, import.meta.url);
-const skip = (!existsSync(STAGED) && "weights not staged") || (!existsSync(MANIFEST) && `${GARMENT} not baked`);
+const SOLVER = process.env.LIVE_SOLVER ?? (process.env.LIVE_SELF === "1" ? "nedo" : "vbd");
+const skip = (SOLVER === "nedo" && !existsSync(STAGED) && "weights not staged") || (!existsSync(MANIFEST) && `${GARMENT} not baked`);
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH ?? "default";
-// The stiffness experiment's knobs (docs/live-cloth-plan.md): body contact stiffness (N/m) and NeDO iterations per substep.
-const OPTIONS = { contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined, iterations: Number(process.env.LIVE_ITERS ?? 5),
-  selfContact: process.env.LIVE_SELF === "1" ? {} : undefined };
+// The experiments' knobs (docs/live-cloth-plan.md): body contact stiffness (N/m), solver and its iterations per substep.
+const OPTIONS = { solver: SOLVER, contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined,
+  iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined, selfContact: process.env.LIVE_SELF === "1" ? {} : undefined };
+// a settled drape on a still form may drift this much over the held phase (mm, RMS over the cloth's vertices)
+const HOLD_DRIFT_MM = 3;
 
 let server, base, browser;
 before(async () => {
@@ -43,7 +50,7 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const manifest = await (await fetch(dir + "manifest.json")).json();
     const cloth = manifest.cloths.find(c => c.id === clothId) ?? manifest.cloths[0];
     const [weights, formHeader, formBin, garmentHeader, garmentBin] = await Promise.all([
-      fetch("/live/nedo-2026-12-05.ftxnedo").then(r => r.arrayBuffer()),
+      options.solver === "nedo" ? fetch("/live/nedo-2026-12-05.ftxnedo").then(r => r.arrayBuffer()) : null,
       fetch(dir + manifest.form.header).then(r => r.json()),
       fetch(dir + manifest.form.data).then(gunzip),
       fetch(dir + cloth.header).then(r => r.json()),
@@ -51,10 +58,30 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     ]);
     const adapter = await webGpuAdapter();
     if (!adapter) return { error: "no adapter" };
-    const engine = await LiveEngine.create(adapter, { ...options, weights, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
+    const engine = await LiveEngine.create(adapter, { ...options, weights: weights ?? undefined, body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
+    const { model } = engine;
+    // the larger principal stretch of every triangle, as a percentage: median, 95th percentile, largest
+    const stretch = x => {
+      const s = [];
+      for (let t = 0; t < model.tris.length / 3; t++) {
+        const [a, b, c] = [model.tris[3 * t], model.tris[3 * t + 1], model.tris[3 * t + 2]];
+        const g = model.triG.subarray(6 * t, 6 * t + 6);
+        const d1 = [0, 1, 2].map(k => x[3 * b + k] - x[3 * a + k]), d2 = [0, 1, 2].map(k => x[3 * c + k] - x[3 * a + k]);
+        const f1 = [0, 1, 2].map(k => d1[k] * g[2] + d2[k] * g[4]), f2 = [0, 1, 2].map(k => d1[k] * g[3] + d2[k] * g[5]);
+        const c11 = f1[0] ** 2 + f1[1] ** 2 + f1[2] ** 2, c22 = f2[0] ** 2 + f2[1] ** 2 + f2[2] ** 2, c12 = f1[0] * f2[0] + f1[1] * f2[1] + f1[2] * f2[2];
+        s.push(Math.sqrt(0.5 * (c11 + c22) + Math.hypot(0.5 * (c11 - c22), c12)) - 1);
+      }
+      s.sort((p, q) => p - q);
+      const at = q => +(100 * s[Math.min(s.length - 1, Math.floor(q * s.length))]).toFixed(2);
+      return { p50: at(0.5), p95: at(0.95), max: at(1) };
+    };
+    // as the page does: let the exported drape come to rest on the live contact model first
+    const settled = await engine.settle();
     const frames = Math.round(seconds / (engine.substeps * engine.dt));
     const poses = [[0.15, "rest"], [0.5, "arms up"], [0.8, "wave"], [1.01, "rest"]];
+    const holdFrames = Math.ceil(0.15 * frames);
     const log = [];
+    let holdDriftMm = null;
     const t0 = performance.now();
     for (let f = 0; f < frames; f++) {
       const phase = f / frames;
@@ -63,11 +90,19 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
       while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone();
       engine.poser.approach(engine.poser.preset(name), engine.substeps * engine.dt);
       engine.step();
-      if ((f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
+      const held = f === holdFrames - 1;
+      if (held || (f + 1) % Math.round(0.25 / (engine.substeps * engine.dt)) === 0 || f === frames - 1) {
         await engine.device.queue.onSubmittedWorkDone();
         const d = await engine.diagnostics();
+        const x = await engine.sim.readPositions();
+        if (held) {
+          let d2 = 0;
+          for (let k = 0; k < x.length; k++) d2 += (x[k] - settled[k]) ** 2;
+          holdDriftMm = 1000 * Math.sqrt(d2 / model.n);
+        }
         const row = { t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
-          nonFinite: d.nonFinite, logScale: d.logScale.map(v => +v.toFixed(2)), wall: +((performance.now() - t0) / 1000).toFixed(1) };
+          stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
+          ...(held ? { holdDriftMm: +holdDriftMm.toFixed(2) } : {}), wall: +((performance.now() - t0) / 1000).toFixed(1) };
         log.push(row);
         console.log(JSON.stringify(row));
         if (d.nonFinite) break;
@@ -163,17 +198,19 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const wall = (performance.now() - t0) / 1000;
     engine.destroy();
     return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
-      self: !!engine.sim.self };
+      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations };
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT });
   assert.ok(!result.error, result.error);
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
-  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${OPTIONS.iterations} iterations: worst clearance during the run ${worst} mm`);
+  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations: worst clearance during the run ${worst} mm; ` +
+    `held still after settling: ${result.holdDriftMm.toFixed(2)} mm RMS drift; worst p95 stretch ${Math.max(...result.log.map(r => r.stretchPct.p95))}%`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
     `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form; ` +
     `cloth-cloth contact ${result.self ? "on" : "off"}: ${result.selfCrossings} cloth edges through the cloth, grid overflow ${result.overflow}`);
   const last = result.log.at(-1);
   assert.equal(last.nonFinite, 0, "non-finite cloth");
   assert.equal(result.inside, 0, "cloth inside the form");
+  assert.ok(result.holdDriftMm <= HOLD_DRIFT_MM, `the settled drape crept ${result.holdDriftMm.toFixed(2)} mm on a still form`);
   if (result.self) {
     assert.equal(result.overflow, 0, "cloth-cloth grid entries dropped");
     assert.equal(result.selfCrossings, 0, "cloth passing through itself");
