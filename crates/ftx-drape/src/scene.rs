@@ -886,6 +886,72 @@ pub fn build_scene_with_options(
     )
 }
 
+fn separate_leg_positions(
+    input: &[Vec3],
+    owners: &[[bool; 3]],
+    clearance_m: f64,
+    spacing_m: f64,
+) -> Option<(Vec<Vec3>, usize, f64)> {
+    let try_pass = |mid_x: &dyn Fn(Vec3) -> f64| -> Option<(Vec<Vec3>, usize, f64)> {
+        let mut positions = input.to_vec();
+        let (mut moved, mut max_move) = (0, 0.0_f64);
+        let mut crossed = false;
+        for (p, &owner) in positions.iter_mut().zip(owners) {
+            let sign = match owner {
+                [true, false, false] => -1.0,
+                [false, true, false] => 1.0,
+                _ => continue, // Includes the seam joining left to right and attachments to the torso.
+            };
+            let mid = mid_x(*p);
+            let on_side = sign * (p.x - mid);
+            crossed |= on_side < 0.0;
+            let delta = clearance_m * 0.5 - on_side;
+            if delta > spacing_m {
+                return None;
+            }
+            if delta > 0.0 {
+                p.x = mid + sign * clearance_m * 0.5;
+                moved += 1;
+                max_move = max_move.max(delta);
+            }
+        }
+        crossed.then_some((positions, moved, max_move))
+    };
+    if let Some(result) = try_pass(&|_| 0.0) {
+        return Some(result);
+    }
+    // When a shared left/right seam (such as center-front/center-back near a gathered waistband)
+    // sits past x = 0, single-leg vertices beside it are still on their own side of the seam.
+    // Measure above the crotch fork against the nearest shared seam vertex in (y, z), while
+    // keeping x = 0 below the fork where the two leg tubes are separate.
+    let seam_pts: Vec<Vec3> = input
+        .iter()
+        .zip(owners)
+        .filter_map(|(&p, o)| (o[0] && o[1]).then_some(p))
+        .collect();
+    if seam_pts.is_empty() {
+        return None;
+    }
+    let seam_min_z = seam_pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+    try_pass(&|p| {
+        if p.z <= seam_min_z {
+            return 0.0;
+        }
+        let mut best_d2 = f64::INFINITY;
+        let mut best_x = 0.0;
+        for &q in &seam_pts {
+            let dy = p.y - q.y;
+            let dz = p.z - q.z;
+            let d2 = dy * dy + dz * dz;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_x = q.x;
+            }
+        }
+        best_x
+    })
+}
+
 /// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg.
 fn separated_leg_start(
     scene: &Scene,
@@ -909,30 +975,8 @@ fn separated_leg_start(
     if legs != [true, true] {
         return None;
     }
-    let mut positions = scene.solver.x.clone();
-    let (mut moved, mut max_move) = (0, 0.0_f64);
-    let mut crossed = false;
-    for (p, owner) in positions.iter_mut().zip(owners) {
-        let sign = match owner {
-            [true, false, false] => -1.0,
-            [false, true, false] => 1.0,
-            _ => continue, // Includes the seam joining left to right and attachments to the torso.
-        };
-        let on_side = sign * p.x;
-        crossed |= on_side < 0.0;
-        let delta = clearance_m * 0.5 - on_side;
-        if delta > spacing_m {
-            return None;
-        }
-        if delta > 0.0 {
-            p.x = sign * clearance_m * 0.5;
-            moved += 1;
-            max_move = max_move.max(delta);
-        }
-    }
-    if !crossed {
-        return None;
-    }
+    let (positions, moved, max_move) =
+        separate_leg_positions(&scene.solver.x, &owners, clearance_m, spacing_m)?;
     let mut start = scene.start.clone();
     start.relaxed = scene.weld.iter().map(|&w| positions[w]).collect();
     let strain: Vec<_> = crate::start::edge_strain(&start.relaxed, &scene.mesh.verts2d, plain)
@@ -5052,5 +5096,38 @@ mod grain_tests {
             .code,
             RefusalCode::OutOfRange
         );
+    }
+
+    #[test]
+    fn separate_leg_positions_uses_shared_seam_midline_when_waist_seam_shifts_past_zero() {
+        // Shared center-back seam vertex shifted to x = +15 mm at waist (z = 95 mm), crotch fork
+        // at z = -70 mm; right-leg waist neighbor at x = +11 mm (still right of the seam);
+        // opposing lower leg vertices crossing x = 0 below the fork.
+        let input = vec![
+            Vec3::new(0.015, 0.025, 0.095),    // 0: shared waist CB seam
+            Vec3::new(0.000, -0.100, -0.070),  // 1: shared crotch fork
+            Vec3::new(0.011, 0.030, 0.090), // 2: right-leg neighbor of waist CB (on right side of seam)
+            Vec3::new(0.002, -0.120, -0.090), // 3: right-leg below fork crossing x = 0
+            Vec3::new(-0.002, -0.120, -0.090), // 4: left-leg below fork crossing x = 0
+        ];
+        let owners = vec![
+            [true, true, true],
+            [true, true, false],
+            [true, false, false],
+            [true, false, false],
+            [false, true, false],
+        ];
+        let (out, moved, max_move) =
+            separate_leg_positions(&input, &owners, 0.003, 0.012).expect("must recover");
+        assert_eq!(out[0], input[0], "shared waist seam must not move");
+        assert_eq!(out[1], input[1], "shared crotch fork must not move");
+        assert_eq!(
+            out[2], input[2],
+            "vertex already on its own side of shifted waist seam stays put"
+        );
+        assert!((out[3].x - (-0.0015)).abs() < 1e-12);
+        assert!((out[4].x - 0.0015).abs() < 1e-12);
+        assert_eq!(moved, 2);
+        assert!((max_move - 0.0035).abs() < 1e-12);
     }
 }
