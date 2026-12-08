@@ -215,6 +215,10 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
 fn deserialize_arm_pose<'de, D>(deserializer: D) -> Result<Option<ArmPose>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -246,6 +250,9 @@ pub struct FoldSettings {
     pub legs: Legs,
     /// Fraction of the selected leg rotations, from standing (0) to the full posture (1).
     pub leg_fraction: f64,
+    /// Symmetric hip abduction outward from the midline in degrees, −180..=180 (omitted when zero).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub hip_abduction_deg: f64,
     /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
     #[serde(default, skip_serializing_if = "skinning_is_lbs")]
     pub skinning: SkinningMode,
@@ -329,6 +336,7 @@ impl Default for FoldSettings {
             arm_pose: None,
             legs: Legs::Standing,
             leg_fraction: 1.0,
+            hip_abduction_deg: 0.0,
             skinning: SkinningMode::LinearBlend,
             hand_collider: HandCollider::Wrist,
             thumb_pose: None,
@@ -504,6 +512,7 @@ fn fold_on_source(
         arm_pose,
         legs,
         leg_fraction,
+        hip_abduction_deg,
         skinning,
         hand_collider,
         thumb_pose,
@@ -533,7 +542,7 @@ fn fold_on_source(
     pose.arm_pose = arm_pose;
     pose.legs = legs;
     pose.leg_fraction = leg_fraction;
-    pose.validate().map_err(m)?;
+    pose = pose.with_hip_abduction_deg(hip_abduction_deg).map_err(m)?;
     if let Some(thumbs) = thumb_pose {
         thumbs.validate().map_err(m)?;
     }
@@ -617,6 +626,9 @@ fn fold_on_source(
     }
     if leg_fraction != 1.0 {
         description["leg_fraction"] = json!(leg_fraction);
+    }
+    if hip_abduction_deg != 0.0 {
+        description["hip_abduction_deg"] = json!(hip_abduction_deg);
     }
     if !skinning.is_lbs() {
         description["skinning"] = json!(skinning);
@@ -935,6 +947,36 @@ mod tests {
             configured["arm_pose"] = invalid;
             assert!(serde_json::from_value::<FoldSettings>(configured).is_err());
         }
+    }
+
+    #[test]
+    fn configured_fold_retains_opt_in_hip_abduction_and_omits_zero() {
+        let default = serde_json::to_value(FoldSettings::default()).unwrap();
+        assert!(default.get("hip_abduction_deg").is_none());
+        let parsed_default: FoldSettings = serde_json::from_value(default.clone()).unwrap();
+        assert_eq!(parsed_default.hip_abduction_deg, 0.0);
+
+        let mut explicit_zero = default.clone();
+        explicit_zero["hip_abduction_deg"] = json!(0.0);
+        let parsed_zero: FoldSettings = serde_json::from_value(explicit_zero).unwrap();
+        assert_eq!(parsed_zero.hip_abduction_deg, 0.0);
+        assert_eq!(serde_json::to_value(parsed_zero).unwrap(), default);
+
+        let mut splayed = default.clone();
+        splayed["hip_abduction_deg"] = json!(6.0);
+        let parsed: FoldSettings = serde_json::from_value(splayed.clone()).unwrap();
+        assert_eq!(parsed.hip_abduction_deg, 6.0);
+        assert_eq!(serde_json::to_value(parsed).unwrap(), splayed);
+        let pose = Pose {
+            legs: parsed.legs,
+            leg_fraction: parsed.leg_fraction,
+            ..Pose::drape()
+        }
+        .with_hip_abduction_deg(parsed.hip_abduction_deg)
+        .unwrap();
+        let legs = pose.leg_joint_pose.unwrap();
+        assert_eq!(legs.left_hip_abduction_deg, 6.0);
+        assert_eq!(legs.right_hip_abduction_deg, 6.0);
     }
 
     #[test]

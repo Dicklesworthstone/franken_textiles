@@ -532,6 +532,54 @@ impl Pose {
         }
         Ok(())
     }
+
+    /// Apply a symmetric outward hip abduction angle (degrees, −180..=180) on top of the current
+    /// leg posture and fraction. Zero leaves `leg_joint_pose` unchanged so default poses stay
+    /// bit-identical.
+    ///
+    /// # Errors
+    /// Non-finite or out-of-range angle, invalid base pose, or an already-populated
+    /// `leg_joint_pose`.
+    pub fn with_hip_abduction_deg(mut self, deg: f64) -> Result<Self, Refusal> {
+        Refusal::finite("hip abduction", deg)?;
+        if !(-180.0..=180.0).contains(&deg) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("hip abduction {deg}° is outside −180–180°"),
+            ));
+        }
+        self.validate()?;
+        if deg == 0.0 {
+            return Ok(self);
+        }
+        if self.leg_joint_pose.is_some() {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                "cannot combine symmetric hip_abduction_deg with an explicit leg_joint_pose",
+            ));
+        }
+        let (hip, knee, ankle) = match self.legs {
+            Legs::Standing => (0.0, 0.0, 0.0),
+            Legs::Seated => (-90.0 * self.leg_fraction, 90.0 * self.leg_fraction, 0.0),
+            Legs::Squat => (
+                -100.0 * self.leg_fraction,
+                110.0 * self.leg_fraction,
+                -10.0 * self.leg_fraction,
+            ),
+        };
+        self.leg_joint_pose = Some(LegJointPose {
+            left_hip_deg: hip,
+            left_knee_deg: knee,
+            left_ankle_deg: ankle,
+            right_hip_deg: hip,
+            right_knee_deg: knee,
+            right_ankle_deg: ankle,
+            left_hip_abduction_deg: deg,
+            right_hip_abduction_deg: deg,
+        });
+        self.validate()?;
+        Ok(self)
+    }
 }
 
 /// One joint rotation: a bone turned about its head by `angle` (radians) about `axis` (unit, rest-pose
@@ -2505,6 +2553,36 @@ mod tests {
             comb_posed.vertices[11].y < rest.bone_heads[8].y - rest.bone_heads[0].y - 0.30
                 && comb_posed.vertices[11].x < rest.bone_heads[8].x - rest.bone_heads[0].x - 0.03
         );
+
+        // Pose::with_hip_abduction_deg preserves None at 0, combines with seated/squat leg_fraction,
+        // and refuses out-of-range angles or overwriting an explicit leg_joint_pose.
+        assert_eq!(
+            Pose::drape().with_hip_abduction_deg(0.0).unwrap(),
+            Pose::drape()
+        );
+        let seated_splayed = Pose {
+            legs: Legs::Seated,
+            leg_fraction: 0.5,
+            ..Pose::drape()
+        }
+        .with_hip_abduction_deg(6.0)
+        .unwrap();
+        assert_eq!(
+            seated_splayed.leg_joint_pose,
+            Some(LegJointPose {
+                left_hip_deg: -45.0,
+                left_knee_deg: 45.0,
+                left_ankle_deg: 0.0,
+                right_hip_deg: -45.0,
+                right_knee_deg: 45.0,
+                right_ankle_deg: 0.0,
+                left_hip_abduction_deg: 6.0,
+                right_hip_abduction_deg: 6.0,
+            })
+        );
+        assert!(seated_splayed.with_hip_abduction_deg(3.0).is_err());
+        assert!(Pose::drape().with_hip_abduction_deg(181.0).is_err());
+        assert!(Pose::drape().with_hip_abduction_deg(f64::NAN).is_err());
     }
 
     #[test]

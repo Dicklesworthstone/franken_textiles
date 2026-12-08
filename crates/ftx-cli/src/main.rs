@@ -1707,35 +1707,7 @@ pub(crate) fn drape_pose(args: &Args) -> Result<Pose, Refusal> {
         let deg: f64 = value
             .parse()
             .map_err(|_| bad_input("--hip-abduction-deg must be a finite angle in degrees"))?;
-        Refusal::finite("--hip-abduction-deg", deg)?;
-        if !(-180.0..=180.0).contains(&deg) {
-            return Err(Refusal::new(
-                RefusalCode::OutOfRange,
-                format!("--hip-abduction-deg {deg}° is outside −180–180°"),
-            ));
-        }
-        if deg != 0.0 {
-            let (hip, knee, ankle) = match pose.legs {
-                Legs::Standing => (0.0, 0.0, 0.0),
-                Legs::Seated => (-90.0 * pose.leg_fraction, 90.0 * pose.leg_fraction, 0.0),
-                Legs::Squat => (
-                    -100.0 * pose.leg_fraction,
-                    110.0 * pose.leg_fraction,
-                    -10.0 * pose.leg_fraction,
-                ),
-            };
-            pose.leg_joint_pose = Some(ftx_body::LegJointPose {
-                left_hip_deg: hip,
-                left_knee_deg: knee,
-                left_ankle_deg: ankle,
-                right_hip_deg: hip,
-                right_knee_deg: knee,
-                right_ankle_deg: ankle,
-                left_hip_abduction_deg: deg,
-                right_hip_abduction_deg: deg,
-            });
-            pose.validate()?;
-        }
+        pose = pose.with_hip_abduction_deg(deg)?;
     }
     Ok(pose)
 }

@@ -871,6 +871,79 @@ fn leg_joint_pose_must_match_every_requested_endpoint_before_comparison() {
             "available"
         );
     }
+
+    // Optional hip abduction fields must match identically (with omitted 0 == explicit 0) and
+    // reject mismatched, null, or out-of-range abduction.
+    let mut abducted_descriptor = descriptor.clone();
+    abducted_descriptor["scenario"]["motion"]["keyframes"][0]["leg_joint_pose"]["left_hip_abduction_deg"] =
+        json!(6.0);
+    abducted_descriptor["scenario"]["motion"]["keyframes"][0]["leg_joint_pose"]["right_hip_abduction_deg"] =
+        json!(4.5);
+    for fault in ["none", "omitted", "mismatch", "null", "out_of_range"] {
+        let report = request
+            .evaluate_with(&pattern, &abducted_descriptor, |key, pattern| {
+                let mut result = synthetic_motion(pattern, 5.0);
+                let frame = &mut result["motion"]["result"]["keyframes"][0];
+                frame["leg_joint_pose"] = json!({
+                    "left_hip_deg": -25.0,
+                    "left_knee_deg": 40.0,
+                    "left_ankle_deg": -5.0,
+                    "right_hip_deg": 10.0,
+                    "right_knee_deg": 15.0,
+                    "right_ankle_deg": 2.0,
+                    "left_hip_abduction_deg": 6.0,
+                    "right_hip_abduction_deg": 4.5,
+                });
+                if key == "a" {
+                    match fault {
+                        "omitted" => {
+                            frame["leg_joint_pose"]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove("left_hip_abduction_deg");
+                        }
+                        "mismatch" => {
+                            frame["leg_joint_pose"]["right_hip_abduction_deg"] = json!(6.0);
+                        }
+                        "null" => {
+                            frame["leg_joint_pose"]["left_hip_abduction_deg"] = Value::Null;
+                        }
+                        "out_of_range" => {
+                            frame["leg_joint_pose"]["left_hip_abduction_deg"] = json!(181.0);
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(result)
+            })
+            .unwrap();
+        let report = serde_json::to_value(report).unwrap();
+        assert_eq!(
+            report["comparison"]["frontier"],
+            if fault == "none" {
+                json!(["a", "b"])
+            } else {
+                json!(["b"])
+            },
+            "abduction fault: {fault}"
+        );
+    }
+
+    // Explicit 0.0 hip abduction in the request matches omitted zero in the serialized result.
+    let mut zero_abd_descriptor = descriptor;
+    zero_abd_descriptor["scenario"]["motion"]["keyframes"][0]["leg_joint_pose"]["left_hip_abduction_deg"] =
+        json!(0.0);
+    let report = request
+        .evaluate_with(&pattern, &zero_abd_descriptor, |_key, pattern| {
+            let mut result = synthetic_motion(pattern, 5.0);
+            result["motion"]["result"]["keyframes"][0]["leg_joint_pose"] = leg_joints.clone();
+            Ok(result)
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(report).unwrap()["comparison"]["frontier"],
+        json!(["a", "b"])
+    );
 }
 
 #[test]

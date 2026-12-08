@@ -7571,8 +7571,10 @@ function showGuidedMotionKeyframes() {
         `arms ${frame.arm_abduction_deg}°; `) +
       (frame.elbow_pose ? `left elbow ${frame.elbow_pose.left_flexion_deg}°, right elbow ${frame.elbow_pose.right_flexion_deg}° from straight; ` : "elbows straight; ") +
       (frame.leg_joint_pose ?
-        `independent legs (L hip ${frame.leg_joint_pose.left_hip_deg}°, knee ${frame.leg_joint_pose.left_knee_deg}°, ankle ${frame.leg_joint_pose.left_ankle_deg}°; ` +
-        `R hip ${frame.leg_joint_pose.right_hip_deg}°, knee ${frame.leg_joint_pose.right_knee_deg}°, ankle ${frame.leg_joint_pose.right_ankle_deg}°).` :
+        `independent legs (L hip ${frame.leg_joint_pose.left_hip_deg}°, knee ${frame.leg_joint_pose.left_knee_deg}°, ankle ${frame.leg_joint_pose.left_ankle_deg}°` +
+        `${frame.leg_joint_pose.left_hip_abduction_deg ? `, abd ${frame.leg_joint_pose.left_hip_abduction_deg}°` : ""}; ` +
+        `R hip ${frame.leg_joint_pose.right_hip_deg}°, knee ${frame.leg_joint_pose.right_knee_deg}°, ankle ${frame.leg_joint_pose.right_ankle_deg}°` +
+        `${frame.leg_joint_pose.right_hip_abduction_deg ? `, abd ${frame.leg_joint_pose.right_hip_abduction_deg}°` : ""}).` :
         frame.leg_pose ? `${frame.leg_pose.posture} at fraction ${frame.leg_pose.fraction}.` : "standing legs.");
     if (frame.root_translation_m) label.textContent += ` World offset (m): ${frame.root_translation_m.join(", ")}.`;
     if (frame.root_rotation_rad) label.textContent += ` Root rotation vector (rad): ${frame.root_rotation_rad.join(", ")}.`;

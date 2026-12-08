@@ -745,12 +745,14 @@ function motionLegJointPose(frame) {
     throw Error("Motion keyframe cannot specify both leg_pose and leg_joint_pose.");
   }
   if (!hasJoints) return;
-  const fields = ["left_hip_deg", "left_knee_deg", "left_ankle_deg",
+  const required = ["left_hip_deg", "left_knee_deg", "left_ankle_deg",
     "right_hip_deg", "right_knee_deg", "right_ankle_deg"];
-  const joints = object(frame.leg_joint_pose, fields, fields, "Motion leg joint pose");
-  if (fields.some(joint => typeof joints[joint] !== "number" || !Number.isFinite(joints[joint]) ||
-      joints[joint] < -180 || joints[joint] > 180)) {
-    throw Error("Motion leg joint pose needs all six finite absolute rotations from -180 to 180 degrees.");
+  const optional = ["left_hip_abduction_deg", "right_hip_abduction_deg"];
+  const joints = object(frame.leg_joint_pose, [...required, ...optional], required, "Motion leg joint pose");
+  const badAngle = value => typeof value !== "number" || !Number.isFinite(value) || value < -180 || value > 180;
+  if (required.some(joint => badAngle(joints[joint])) ||
+      optional.some(joint => own(joints, joint) && badAngle(joints[joint]))) {
+    throw Error("Motion leg joint pose needs finite absolute rotations from -180 to 180 degrees.");
   }
 }
 

@@ -1180,7 +1180,7 @@ mod tests {
         let conflict_req: Request = serde_json::from_value(conflict).unwrap();
         assert!(conflict_req.validate().is_err());
         for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -180.01, 180.01] {
-            for field in 0..6 {
+            for field in 0..8 {
                 let mut mutated = request.clone();
                 let joints = mutated.keyframes[0].leg_joint_pose.as_mut().unwrap();
                 match field {
@@ -1189,11 +1189,20 @@ mod tests {
                     2 => joints.left_ankle_deg = invalid,
                     3 => joints.right_hip_deg = invalid,
                     4 => joints.right_knee_deg = invalid,
-                    _ => joints.right_ankle_deg = invalid,
+                    5 => joints.right_ankle_deg = invalid,
+                    6 => joints.left_hip_abduction_deg = invalid,
+                    _ => joints.right_hip_abduction_deg = invalid,
                 }
                 assert!(mutated.validate().is_err());
             }
         }
+        let mut abducted = valid_json.clone();
+        abducted["keyframes"][0]["leg_joint_pose"]["left_hip_abduction_deg"] = json!(6.0);
+        abducted["keyframes"][0]["leg_joint_pose"]["right_hip_abduction_deg"] = json!(4.5);
+        let abd_req: Request = serde_json::from_value(abducted.clone()).unwrap();
+        abd_req.validate().unwrap();
+        assert_eq!(serde_json::to_value(&abd_req).unwrap(), abducted);
+        assert_ne!(hash(&abd_req).unwrap(), hash(&request).unwrap());
     }
 
     #[test]

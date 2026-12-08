@@ -463,9 +463,10 @@ model, inferred landmarks, readiness or real-person fit claim is added.
 **Configured garment drapes.** `fold::fold_up_configured` and the browser export
 `fold_up_configured(body, pattern, measurements, fit_spec, settings_json, body_fit?)`
 accept explicit `self_contact_mm`, `two_start`, `arm_abduction_deg`, `legs`
-(`standing`, `seated`, `squat`), `leg_fraction` (0..=1), and `max_settle_steps` (0..=256).
+(`standing`, `seated`, `squat`), `leg_fraction` (0..=1), optional `hip_abduction_deg` (−180..=180,
+default 0, omitted from JSON when zero), and `max_settle_steps` (0..=256).
 Omitted settings mean 2 mm self-contact, one start, 35° arms, standing legs, full leg fraction,
-and no additional settling. Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`
+zero hip abduction, and no additional settling. Set `step_s`, `sew_steps`, `drape_steps` and `newton_tol_m_s`
 to reproduce a specific integration schedule and correction tolerance. Each sewing path has a
 512-step limit across sewing, gravity and extra settling, including the optional 18-step comparison.
 Both browser fold forms expose an opt-in custom schedule toggle (defaulting to `DrapeOptions::default()`

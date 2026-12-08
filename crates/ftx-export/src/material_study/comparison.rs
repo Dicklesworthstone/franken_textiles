@@ -4902,8 +4902,25 @@ fn same_opt_leg_joint_pose(a: &Value, b: &Value) -> bool {
     if a.is_null() && b.is_null() {
         return true;
     }
-    let parse = |value: &Value| -> Option<[f64; 6]> {
-        let obj = value.as_object().filter(|o| o.len() == 6)?;
+    let parse = |value: &Value| -> Option<[f64; 8]> {
+        let obj = value.as_object()?;
+        let allowed = [
+            "left_hip_deg",
+            "left_knee_deg",
+            "left_ankle_deg",
+            "right_hip_deg",
+            "right_knee_deg",
+            "right_ankle_deg",
+            "left_hip_abduction_deg",
+            "right_hip_abduction_deg",
+        ];
+        if obj.keys().any(|key| !allowed.contains(&key.as_str())) {
+            return None;
+        }
+        let optional = |key: &str| match obj.get(key) {
+            None => Some(0.0),
+            Some(v) => finite(v),
+        };
         let angles = [
             finite(obj.get("left_hip_deg")?)?,
             finite(obj.get("left_knee_deg")?)?,
@@ -4911,6 +4928,8 @@ fn same_opt_leg_joint_pose(a: &Value, b: &Value) -> bool {
             finite(obj.get("right_hip_deg")?)?,
             finite(obj.get("right_knee_deg")?)?,
             finite(obj.get("right_ankle_deg")?)?,
+            optional("left_hip_abduction_deg")?,
+            optional("right_hip_abduction_deg")?,
         ];
         angles
             .iter()

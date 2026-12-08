@@ -4316,7 +4316,7 @@ test('guided and original motion require all six bounded leg joints and refuse c
   const keys=Object.keys(valid);
   for(const leg_joint_pose of [undefined,false,1,'0,0,0,0,0,0',[],[0,0,0,0,0,0],{},
     {left_hip_deg:0,left_knee_deg:0},{...valid,extra:true},
-    ...keys.flatMap(joint=>[-180.01,180.01,NaN,Infinity,-Infinity,null,'0']
+    ...[...keys,'left_hip_abduction_deg','right_hip_abduction_deg'].flatMap(joint=>[-180.01,180.01,NaN,Infinity,-Infinity,null,'0']
       .map(value=>({...valid,[joint]:value})))]) {
     const input={...motionState(),keyframes:[{time_s:0.25,arm_abduction_deg:35,leg_joint_pose}]};
     assert.throws(()=>motion(input),/leg joint pose/i);
@@ -4332,6 +4332,8 @@ test('guided and original motion require all six bounded leg joints and refuse c
     motion:JSON.stringify({schema:'ftx-drape-motion/1',...conflict}),maxMotionTrials:1024}),/leg_pose and leg_joint_pose/i);
   for(const joints of [
     {left_hip_deg:-180,left_knee_deg:180,left_ankle_deg:0,right_hip_deg:180,right_knee_deg:-180,right_ankle_deg:0},
+    {...valid,left_hip_abduction_deg:6,right_hip_abduction_deg:4.5},
+    {...valid,left_hip_abduction_deg:-180,right_hip_abduction_deg:180},
     null,
   ]) {
     const input={...motionState(),keyframes:[{time_s:0.25,arm_abduction_deg:35,leg_joint_pose:joints}]};
