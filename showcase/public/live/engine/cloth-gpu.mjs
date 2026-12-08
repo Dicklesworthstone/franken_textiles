@@ -36,6 +36,8 @@ fn finite3(v: vec3f) -> bool {
 }
 // tanh without overflow for any finite input
 fn tanhs(x: f32) -> f32 { let t = exp(-2.0 * abs(x)); let r = (1.0 - t) / (1.0 + t); return select(-r, r, x >= 0.0); }
+// f1(y)/y of the smoothed lagged Coulomb friction (IPC's f1, slip y per step, eps the static band)
+fn frictionScale(y: f32, eps: f32) -> f32 { if (y < eps) { return 2.0 / eps - y / (eps * eps); } return 1.0 / max(y, 1e-30); }
 `;
 
 // The principal-strain compression softening of elements/compression.rs (value and first derivative only: the GPU
@@ -249,18 +251,21 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   hingeForce[base + 1u] = vec4f(f, 0.0);
 }`;
 
-// Vertex block descent (Chen, Macklin et al., "Vertex Block Descent", 2024) on the same incremental potential G: per
-// vertex the 3×3 Newton step on G with every other vertex held, x_i += H_ii⁻¹·(−∂G/∂x_i); vertices of one colour share
-// no element (triangle, hinge, elastic segment), so a colour runs in parallel and colours run in sequence
-// (Gauss–Seidel). H_ii is a positive definite Gauss–Newton block: inertia m/h²·I; membrane area·Jᵀ(jacᵀQ jac)J plus the
-// geometric term clamped at zero (compression); quadratic hinge w·k_j²·I or Discrete Shells c·∇θ∇θᵀ; elastic tension;
-// penalty k·n nᵀ (vertex and edge-midpoint planes, cloth-cloth planes); friction μλ·f1(y)/y·(I − n nᵀ). Gradients are
-// the same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres.
+// Vertex block descent (Chen, Liu, Yang & Yuksel, "Vertex Block Descent", SIGGRAPH 2024) on the same incremental
+// potential G: per vertex the 3×3 Newton step on G with every other vertex held, x_i += H_ii⁻¹·(−∂G/∂x_i); vertices of
+// one colour share no element (triangle, hinge, elastic segment), so a colour runs in parallel and colours run in
+// sequence (Gauss–Seidel). H_ii is a positive definite Gauss–Newton block: inertia m/h²·I; membrane area·Jᵀ(jacᵀQ jac)J
+// plus the geometric term clamped at zero (compression); quadratic hinge w·k_j²·I or Discrete Shells c·∇θ∇θᵀ; elastic
+// tension; penalty k·n nᵀ (vertex and edge-midpoint planes); friction μλ·f1(y)/y·(I − n nᵀ) at both. Gradients are the
+// same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres. Every sweep lowers G (checked
+// against an f64 evaluation of G on the bolero, docs/live-cloth-plan.md).
 const VBD = STRUCTS + PRINCIPAL + /* wgsl */ `
-struct Colour { start: u32, count: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32, epBase: u32 };
+// ranges[c/2] holds colour c's (start, count) in .xy (even c) or .zw (odd c); at most 32 colours
+struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32,
+  epBase: u32, pad0: u32, pad1: u32, pad2: u32, ranges: array<vec4u, 16> };
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
-@group(0) @binding(2) var<uniform> V: Colour;
+@group(0) @binding(2) var<uniform> V: Sweeps;
 @group(0) @binding(3) var<storage, read_write> x: array<vec4f>;
 @group(0) @binding(4) var<storage, read> xt: array<vec4f>;       // x̃.xyz, mass in w
 @group(0) @binding(5) var<storage, read> xPrev: array<vec4f>;
@@ -374,10 +379,8 @@ fn elastic(s: u32, j: u32) -> Blk {
   let h = kk * (g2 * outer(u, u) + (g1 / l) * (I3 - outer(u, u)));
   return Blk(select(-f, f, j == 1u), h);
 }
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3u) {
-  if (gid.x >= V.count) { return; }
-  let i = topo[V.start + gid.x];
+// one block-descent step of vertex i
+fn relax(i: u32) {
   let xi = x[i].xyz;
   let t = xt[i];
   let mh = t.w * P.a.x;
@@ -396,46 +399,76 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   let r = P.a.z; let kc = P.a.w;
   let c0 = contact[3u * i];
+  var n0 = vec3f(0.0);
+  var d0 = 1e30;
   if (c0.w != 0.0) {
     let c1 = contact[3u * i + 1u];
-    let nrm = c1.xyz;
-    let d = dot(nrm, xi - c0.xyz);
-    if (d < r) { f += kc * (r - d) * nrm; H += kc * outer(nrm, nrm); }
+    n0 = c1.xyz;
+    d0 = dot(n0, xi - c0.xyz);
+    if (d0 < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); }
     let lam = c1.w; let mu = P.b.w;
     if (lam > 0.0 && mu > 0.0) {
       let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
-      let ut = u - dot(u, nrm) * nrm;
-      let y = length(ut);
-      let eps = P.c.x;
-      var f1y = 1.0 / max(y, 1e-30);
-      if (y < eps) { f1y = 2.0 / eps - y / (eps * eps); }
+      let ut = u - dot(u, n0) * n0;
+      let f1y = frictionScale(length(ut), P.c.x);
       f -= mu * lam * f1y * ut;
-      H += (mu * lam * f1y) * (I3 - outer(nrm, nrm));
+      H += (mu * lam * f1y) * (I3 - outer(n0, n0));
     }
   }
   // edge-midpoint planes: ½·k·max(0, r − d)² at m = (x_i + x_o)/2
-  for (var j = inc[C.eBase + i]; j < inc[C.eBase + i + 1u]; j++) {
+  let e0 = inc[C.eBase + i]; let e1 = inc[C.eBase + i + 1u];
+  for (var j = e0; j < e1; j++) {
+    let slot = C.eBase + C.n + 1u + 2u * j;
+    let q = 3u * (C.n + inc[slot]);
+    let ce = contact[q];
+    if (ce.w == 0.0) { continue; }
+    let nrm = contact[q + 1u].xyz;
+    let o = inc[slot + 1u];
+    let d = dot(nrm, 0.5 * (xi + x[o].xyz) - ce.xyz);
+    if (d < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); }
+    let lamE = contact[q + 1u].w;
+    if (lamE > 0.0 && P.b.w > 0.0) {
+      let u = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - contact[q + 2u].xyz;
+      let ut = u - dot(u, nrm) * nrm;
+      let f1y = frictionScale(length(ut), P.c.x);
+      f -= (0.5 * P.b.w * lamE * f1y) * ut;
+      H += (0.25 * P.b.w * lamE * f1y) * (I3 - outer(nrm, nrm));
+    }
+  }
+  var dx = solve3(H, f);
+  // A step that ends inside a penalty it started outside of would land deep behind it (the model left the penalty out):
+  // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
+  var more = false;
+  if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
+  for (var j = e0; j < e1; j++) {
     let slot = C.eBase + C.n + 1u + 2u * j;
     let q = 3u * (C.n + inc[slot]);
     let ce = contact[q];
     if (ce.w == 0.0) { continue; }
     let nrm = contact[q + 1u].xyz;
     let d = dot(nrm, 0.5 * (xi + x[inc[slot + 1u]].xyz) - ce.xyz);
-    if (d < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); }
+    if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
   }
-  if ((C.flags & 4u) != 0u) {
-    let q = 3u * (C.n + C.E) + 2u * i;
-    let s0 = contact[q];
-    if (s0.w != 0.0) {
-      let sn = contact[q + 1u].xyz;
-      let d = dot(sn, xi - s0.xyz);
-      if (d < P.c.y) { f += P.c.z * (P.c.y - d) * sn; H += P.c.z * outer(sn, sn); }
-    }
-  }
-  var dx = solve3(H, f);
+  if (more) { dx = solve3(H, f); }
   let len = length(dx);
   if (len > P.c.w) { dx *= P.c.w / len; }
   if (finite3(dx)) { x[i] = vec4f(xi + dx, x[i].w); }
+}
+// Every sweep of one substep in a single workgroup: a colour's vertices spread over the 256 invocations, then a storage
+// barrier before the next colour reads them. One dispatch per substep, however many sweeps and colours.
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32) {
+  for (var k = 0u; k < V.iterations; k++) {
+    for (var c = 0u; c < V.colours; c++) {
+      let r = V.ranges[c / 2u];
+      let odd = (c & 1u) == 1u;
+      let start = select(r.x, r.z, odd);
+      let count = select(r.y, r.w, odd);
+      for (var j = li; j < count; j += 256u) { relax(topo[V.colourBase + start + j]); }
+      storageBarrier();
+      workgroupBarrier();
+    }
+  }
 }`;
 
 const VERTEX = STRUCTS + /* wgsl */ `
@@ -476,11 +509,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (lam > 0.0 && mu > 0.0) {
       let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
       let ut = u - dot(u, nrm) * nrm;
-      let y = length(ut);
-      let eps = P.c.x;
-      var f1y = 1.0 / max(y, 1e-30);
-      if (y < eps) { f1y = 2.0 / eps - y / (eps * eps); }
-      g += mu * lam * f1y * ut;
+      g += mu * lam * frictionScale(length(ut), P.c.x) * ut;
     }
   }
   // Edge midpoints: inc[eBase + i] .. inc[eBase + i + 1] index pairs (edge, other end) after the edge CSR's n+1 offsets.
@@ -499,6 +528,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let m = 0.5 * (xi + x[other].xyz);
     let d = dot(nrm, m - c0e.xyz);
     if (d < r) { g -= 0.5 * k * (r - d) * nrm; }
+    // lagged friction at the midpoint: μ·λ_e·f0(|u_t|), u the midpoint's slip over the step, half of it on each end
+    let lamE = contact[q + 1u].w;
+    if (lamE > 0.0 && P.b.w > 0.0) {
+      let u = 0.5 * ((xi - xPrev[i].xyz) + (x[other].xyz - xPrev[other].xyz)) - contact[q + 2u].xyz;
+      let ut = u - dot(u, nrm) * nrm;
+      g += 0.5 * P.b.w * lamE * frictionScale(length(ut), P.c.x) * ut;
+    }
   }
   // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, r and k in P.c.yz
   if ((C.flags & 4u) != 0u) {
@@ -784,6 +820,7 @@ export class ClothSim {
     device.queue.writeBuffer(this.inc, 0, incData);
     if (this.solver === "vbd") {
       this.colours = colourVertices(n, model.tris, model.hinges, model.elastics);
+      if (this.colours.ranges.length > 32) throw new Error(`block descent supports 32 vertex colours, this garment needs ${this.colours.ranges.length}`);
       // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour], coef (vec4) = [tri g (2) |
       // Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA, -, -)]
       const M = model.materials.length;
@@ -832,20 +869,27 @@ export class ClothSim {
       diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
     };
     if (this.solver === "vbd") {
-      // one dispatch per colour, each with its own small uniform (range and layout offsets)
-      const L = this.vbdLayout;
-      this.passes.vbd = this.colours.ranges.map(([start, count]) => {
-        const u = buf(32, U);
-        device.queue.writeBuffer(u, 0, new Uint32Array([L.colourBase + start, count, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase]));
-        return { p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, u], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf]]),
-          n: Math.ceil(count / 64) };
-      });
+      // every sweep of a substep in one single-workgroup dispatch; the uniform holds the sweep count, the layout offsets
+      // and the colour ranges
+      this.sweeps = buf(48 + 16 * 16, U);
+      this.writeSweeps();
+      this.passes.vbd = [{ p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, this.sweeps], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf]]), n: 1 }];
     }
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
     this.self = o.selfContact ? new SelfContact(device, this, o.selfContact) : null;
     /** Resolves when every shader and pipeline compiled; rejects with the first validation error. */
     this.ready = Promise.all([this.net?.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
+  }
+
+  /** The block-descent uniform: sweeps per substep, layout offsets, colour ranges (re-written when `iterations` changes). */
+  writeSweeps() {
+    const L = this.vbdLayout, ranges = this.colours.ranges;
+    const u = new Uint32Array(12 + 4 * 16);
+    u.set([this.iterations, ranges.length, L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase], 0);
+    ranges.forEach(([start, count], c) => u.set([start, count], 12 + 2 * c));
+    this.device.queue.writeBuffer(this.sweeps, 0, u);
+    this.sweepsWritten = this.iterations;
   }
 
   writePhys(gravity) {
@@ -943,7 +987,8 @@ export class ClothSim {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
     if (this.solver === "vbd") {
-      for (let k = 0; k < this.iterations; k++) this.encodePasses(pass, this.passes.vbd);
+      if (this.iterations !== this.sweepsWritten) this.writeSweeps();
+      this.encodePasses(pass, this.passes.vbd);
     } else {
       this.self?.encodeSubstepStart(pass);
       for (let k = 0; k < this.iterations; k++) {
