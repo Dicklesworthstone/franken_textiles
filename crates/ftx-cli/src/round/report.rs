@@ -609,6 +609,13 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             } else if let Some(legs) = legs {
                 let _ = write!(out, " Leg posture: {}.", xml_escape(legs));
             }
+            if let Some(hip_abd) = sim["body"]
+                .get("hip_abduction_deg")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v != 0.0)
+            {
+                let _ = write!(out, " Hip abduction: {}°.", fnum(hip_abd, 2));
+            }
             let arm_pair = |v: &Value| {
                 let arms = v.as_object()?;
                 let l = arms
@@ -1349,6 +1356,7 @@ mod tests {
         assert!(!default_html.contains("Construction (uncalibrated):"));
         assert!(!default_html.contains("Start self-repulsion:"));
         assert!(!default_html.contains("Authored creases:"));
+        assert!(!default_html.contains("Hip abduction:"));
 
         let extended = json!({
             "round": 2,
@@ -1356,6 +1364,7 @@ mod tests {
                 "settled": true,
                 "self_contact": {"enabled": true},
                 "body": {
+                    "hip_abduction_deg": 6.0,
                     "thumb_pose": {
                         "left_rotation_vector_rad": [0.0, 0.0, 0.1745],
                         "right_rotation_vector_rad": [0.0, 0.0, -0.1745]
@@ -1417,6 +1426,7 @@ mod tests {
         });
         let ext_html = render(Path::new("."), &[extended]).unwrap();
         assert!(ext_html.contains("Damping: air drag (wind [2.5, -1, 0.5] m/s)."));
+        assert!(ext_html.contains("Hip abduction: 6°."));
         assert!(ext_html.contains("Hand collider: knuckle."));
         assert!(ext_html.contains(
             "Thumb pose (rad): L [0, 0, 0.1745], R [0, 0, -0.1745] (4200 hand-surface pairs audited)."

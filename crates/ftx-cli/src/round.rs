@@ -1340,12 +1340,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
                     "pose".into(),
                     json!(hands.drape_pose_line_with_arms(body.arm_deg, body.arm_pose)),
                 );
-                if !pose.legs.is_standing() {
-                    b.insert("legs".into(), json!(pose.legs));
-                }
-                if pose.leg_fraction != 1.0 {
-                    b.insert("leg_fraction".into(), json!(pose.leg_fraction));
-                }
+                super::record_leg_pose(&mut b, &pose);
                 if !skinning.is_lbs() {
                     b.insert("skinning".into(), json!(skinning.as_str()));
                 }

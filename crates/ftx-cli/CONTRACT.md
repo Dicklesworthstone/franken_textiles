@@ -92,9 +92,11 @@ FrankenTextiles subsystem by subsystem as each reaches parity. It provides `ftx 
 `ftx outfit`, `ftx materials` and immutable `ftx round` workspaces with their local review.
 
 **Garment pose and continuation.** `ftx drape` and `ftx round --sim|--stills` accept
-`--legs standing|seated|squat`, `--leg-fraction 0..1`, `--skinning lbs|dqs`, and
-`--max-settle-steps 0..256`. Defaults retain the standing pose, full leg fraction, upstream Anny
-linear blend skinning (`lbs`, omitted from default JSON), and fixed sewing/gravity schedule.
+`--legs standing|seated|squat`, `--leg-fraction 0..1`, `--hip-abduction-deg -180..180` (also accepted
+by `ftx qualify` and `ftx place`; splays both hips symmetrically outward from the midline, omitted from
+reports when zero), `--skinning lbs|dqs`, and `--max-settle-steps 0..256`. Defaults retain the standing
+pose, full leg fraction, zero hip abduction, upstream Anny linear blend skinning (`lbs`, omitted from
+default JSON), and fixed sewing/gravity schedule.
 Opt-in `--skinning dqs` switches posing to deterministic Dual-Quaternion Skinning (also accepted by
 `ftx body`, `ftx qualify`, and `ftx place`), recording `"skinning": "dqs"` in the report when non-default.
 Leg posture is independent of `--arm-deg`; fitting and nappy calibration retain their reference pose.
@@ -325,7 +327,7 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   Tests: `round_workflow`, `round_review`, and `round::stills` synthetic triangle scenes; these
   tests do not certify an Anny garment's fit or solve at every requested arm angle.
 - `ftx qualify [WS | --ws WS | --measurements M --out DIR] [--pattern P] [--fabric F] [--model PATH]
-  [--body-fit PATH] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs]
+  [--body-fit PATH] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs]
   [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--compression F]
   [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH]
   [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations]
@@ -589,7 +591,7 @@ controls and full-model fresh/poisoned-cache comparisons live in the existing wo
   [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
   [--start-self-repulsion] [--start-repulsion-mm MM] [--start-repulsion-stiffness F]
   [--start-repulsion-period N] [--start-repulsion-max-checks N]
-  [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs]
+  [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs]
   [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--res WxH] [--shading standard|legible] [--json]`: where a pattern
   starts on the body, for a person or an agent authoring placements and judging a cut by eye. It runs the
   drape's own scope admission, mesh, isometric wrap, pre-sew and relaxation (spec 04 §2–4) and **stops

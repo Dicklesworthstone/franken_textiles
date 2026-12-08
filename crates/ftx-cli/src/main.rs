@@ -72,7 +72,7 @@ const USAGE: &str = "usage:
   ftx preview PATTERN --out PNG [--validation VALIDATION.json] [--labels] [--json]
             (the round's flat picture; --labels names every vertex and edge, the ids alter takes)
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
-            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
+            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
             [--left-arm-deg DEG --right-arm-deg DEG] (independent initial arms; overrides --arm-deg)
             [--time-step-s SECONDS] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6] [--spread-clearance-mm 3] [--spread-seam-pp 1.5] [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
@@ -87,7 +87,7 @@ const USAGE: &str = "usage:
             [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6]
             [--spread-clearance-mm 3] [--spread-seam-pp 1.5]
             [--model PATH] [--body-fit REPORT] [--arm-deg DEG] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--json]
-            [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--max-settle-steps N]
+            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--max-settle-steps N]
             [--left-arm-deg DEG --right-arm-deg DEG] (both in 0..=180 degrees from vertical)
             [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300] (independent frictionless comparison)
             [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
@@ -104,7 +104,7 @@ const USAGE: &str = "usage:
   ftx nedo inspect WEIGHTS [--json]
   ftx qualify (--ws WS | --measurements M --out DIR) [--pattern P] [--fabric F.json | --material-bindings B.json] [--model PATH] [--body-fit REPORT] [--arm-deg DEG]
               [--left-arm-deg DEG --right-arm-deg DEG]
-              [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON]
+              [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON]
               [--compression F] [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH] [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations] [--nedo-truncation dat|global-accd] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
               [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
               [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]]
@@ -115,7 +115,7 @@ const USAGE: &str = "usage:
             [--left-arm-deg DEG --right-arm-deg DEG]
             [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
             [--start-self-repulsion] [--start-repulsion-mm MM] [--start-repulsion-stiffness F] [--start-repulsion-period N] [--start-repulsion-max-checks N]
-            [--legs standing|seated|squat] [--leg-fraction F] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--res 960x540] [--shading standard|legible] [--json] (start-state stills and numbers; no drape)
+            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands wrist|palm|knuckle|full] [--thumb-pose JSON] [--res 960x540] [--shading standard|legible] [--json] (start-state stills and numbers; no drape)
   ftx render DRAPE_DIR [--res 960x540] [--shading standard|legible] [--json]
              (legible: a second set, still_<view>_legible.png, drawn for reading folds and edges; describes no fabric)
   ftx render DRAPE_DIR --compare REVISED_DIR --view VIEW --out NEW_DIR [--res 960x540] [--shading standard|legible] [--json]
@@ -1740,6 +1740,34 @@ pub(crate) fn drape_pose(args: &Args) -> Result<Pose, Refusal> {
     Ok(pose)
 }
 
+/// Symmetric nonzero hip abduction angle in degrees, when set via `--hip-abduction-deg`.
+pub(crate) fn hip_abduction_deg(pose: &Pose) -> Option<f64> {
+    let legs = pose.leg_joint_pose?;
+    if legs.left_hip_abduction_deg != 0.0
+        && legs.left_hip_abduction_deg == legs.right_hip_abduction_deg
+    {
+        Some(legs.left_hip_abduction_deg)
+    } else {
+        None
+    }
+}
+
+/// Record non-default leg posture and hip abduction provenance under `body`, leaving default
+/// standing reports byte-identical.
+pub(crate) fn record_leg_pose(body: &mut serde_json::Map<String, Value>, pose: &Pose) {
+    if !pose.legs.is_standing() {
+        body.insert("legs".into(), json!(pose.legs));
+    }
+    if pose.leg_fraction != 1.0 {
+        body.insert("leg_fraction".into(), json!(pose.leg_fraction));
+    }
+    if let Some(deg) = hip_abduction_deg(pose) {
+        body.insert("hip_abduction_deg".into(), json!(deg));
+    } else if let Some(legs) = pose.leg_joint_pose {
+        body.insert("leg_joint_pose".into(), json!(legs));
+    }
+}
+
 pub(crate) fn parse_thumb_pose(args: &Args) -> Result<Option<ThumbPose>, Refusal> {
     let Some(value) = args.options.get("thumb-pose") else {
         return Ok(None);
@@ -2242,6 +2270,7 @@ fn cmd_drape_bound(
                 skinning,
                 hands,
                 arm_pose: pose.arm_pose,
+                hip_abduction_deg: hip_abduction_deg(&pose),
                 thumbs,
                 thumb_audit: thumb_audit.as_ref(),
                 fabric_override: None,
@@ -2281,12 +2310,7 @@ fn cmd_drape_bound(
         if let Some(arms) = pose.arm_pose {
             b.insert("arm_pose".into(), json!(arms));
         }
-        if !pose.legs.is_standing() {
-            b.insert("legs".into(), json!(pose.legs));
-        }
-        if pose.leg_fraction != 1.0 {
-            b.insert("leg_fraction".into(), json!(pose.leg_fraction));
-        }
+        record_leg_pose(&mut b, &pose);
         if skinning != SkinningMode::LinearBlend {
             b.insert("skinning".into(), json!(skinning.as_str()));
         }
@@ -2408,6 +2432,12 @@ fn cmd_drape_bound(
             "arm abduction: L {}°, R {}°\n",
             ftx_export::text::fnum(arms.left_abduction_deg, 2),
             ftx_export::text::fnum(arms.right_abduction_deg, 2),
+        ));
+    }
+    if let Some(deg) = hip_abduction_deg(&pose) {
+        text.push_str(&format!(
+            "hip abduction: {}°\n",
+            ftx_export::text::fnum(deg, 2),
         ));
     }
     append_drape_constitutive_summary(&report, Some(&mut text), None);
@@ -3627,6 +3657,45 @@ mod tests {
         assert_eq!(legs.right_hip_abduction_deg, 4.5);
         assert_eq!(legs.left_hip_deg, 0.0);
         assert_eq!(legs.right_hip_deg, 0.0);
+        assert_eq!(hip_abduction_deg(&abd_pose), Some(4.5));
+
+        let mut body_default = serde_json::Map::new();
+        record_leg_pose(&mut body_default, &Pose::drape());
+        assert!(body_default.is_empty());
+
+        let mut body_abd = serde_json::Map::new();
+        record_leg_pose(&mut body_abd, &abd_pose);
+        assert_eq!(body_abd.get("hip_abduction_deg"), Some(&json!(4.5)));
+        assert!(!body_abd.contains_key("legs"));
+        assert!(!body_abd.contains_key("leg_fraction"));
+
+        let zero_abd_args =
+            parse(&["drape", "--hip-abduction-deg", "0"].map(String::from)).unwrap();
+        let zero_abd_pose = drape_pose(&zero_abd_args).unwrap();
+        assert_eq!(hip_abduction_deg(&zero_abd_pose), None);
+        let mut body_zero = serde_json::Map::new();
+        record_leg_pose(&mut body_zero, &zero_abd_pose);
+        assert!(body_zero.is_empty());
+
+        let seated_abd_args = parse(
+            &[
+                "drape",
+                "--legs",
+                "seated",
+                "--leg-fraction",
+                "0.5",
+                "--hip-abduction-deg",
+                "6",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        let seated_abd_pose = drape_pose(&seated_abd_args).unwrap();
+        let mut body_seated_abd = serde_json::Map::new();
+        record_leg_pose(&mut body_seated_abd, &seated_abd_pose);
+        assert_eq!(body_seated_abd.get("legs"), Some(&json!("seated")));
+        assert_eq!(body_seated_abd.get("leg_fraction"), Some(&json!(0.5)));
+        assert_eq!(body_seated_abd.get("hip_abduction_deg"), Some(&json!(6.0)));
     }
 
     #[test]
