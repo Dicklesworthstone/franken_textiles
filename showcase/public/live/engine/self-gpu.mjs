@@ -373,6 +373,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   applied[i] = vec4f(out, 0.0);
 }`;
 
+// Block descent's solved step: x goes back to the substep's start and the whole displacement x − x_prev goes through
+// DAT (then APPLY_PREDICT moves the cloth by what survives), so every substep ends free of new crossings.
+const SOLVED = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> xPrev: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> pred: array<vec4f>;
+@group(0) @binding(4) var<uniform> n: vec4u;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  if (i >= n.x) { return; }
+  let p = xPrev[i];
+  pred[i] = vec4f(x[i].xyz - p.xyz, 0.0);
+  x[i] = vec4f(p.xyz, x[i].w);
+}`;
+
 // The predictor step: x stays at the substep's start, the inertial displacement x̃ − x_prev goes through DAT first.
 const PREDICT = /* wgsl */ `
 @group(0) @binding(0) var<storage, read> xPrev: array<vec4f>;
@@ -453,6 +469,8 @@ export class SelfContact {
   constructor(device, sim, o = {}) {
     this.device = device;
     this.sim = sim;
+    // block descent: cut the solved substep back with DAT too (o.truncate), or rely on the penalty planes alone
+    this.truncate = o.truncate ?? !!sim.net;
     device.pushErrorScope("validation");
     const n = sim.n, T = sim.T, E = sim.E;
     const owned = (this.owned = []);
@@ -498,6 +516,7 @@ export class SelfContact {
       clear: pipe(CLEAR, "self-clear"), count: pipe(COUNT, "self-count"), scan: pipe(SCAN, "self-scan"), fill: pipe(FILL, "self-fill"),
       reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
       predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
+      solved: pipe(SOLVED, "self-solved"),
     };
     const U = this.uniform, trunc = sim.trunc, applied = sim.applied;
     const nv = Math.ceil(n / 256), nt = Math.ceil(T / 64);
@@ -520,7 +539,13 @@ export class SelfContact {
       ...truncation(this.pred),
       { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
     ];
-    this.updatePasses = truncation(sim.net.upd);
+    // NeDO: each proposed update is truncated; block descent: the solved substep is truncated once at its end
+    this.updatePasses = sim.net ? truncation(sim.net.upd) : [];
+    this.solvedPasses = [
+      { p: p.solved, g: group(p.solved, [[0, sim.xPrev], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
+      ...truncation(this.pred),
+      { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
+    ];
     this.ready = device.popErrorScope().then(e => { if (e) throw new Error(`cloth self-contact GPU setup: ${e.message}`); });
   }
 
@@ -529,6 +554,12 @@ export class SelfContact {
     this.sim.encodePasses(pass, this.gridPasses);
     this.sim.encodePasses(pass, this.predictPasses);
   }
+
+  /** Block descent, before its sweeps: the grid of swept triangles and the penalty planes. */
+  encodeGrid(pass) { this.sim.encodePasses(pass, this.gridPasses); }
+
+  /** Block descent, after its sweeps: the substep's whole displacement through DAT. */
+  encodeSolved(pass) { this.sim.encodePasses(pass, this.solvedPasses); }
 
   /** Between NeDO's proposal and its apply pass: the per-vertex truncation of the proposed update. */
   encodeTruncation(pass) { this.sim.encodePasses(pass, this.updatePasses); }

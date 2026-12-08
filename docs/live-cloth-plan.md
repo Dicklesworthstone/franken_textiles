@@ -371,3 +371,59 @@ certified drape):
   between vertex colours: 9 colours on the bolero. Per sweep it does a few thousand flops per vertex, against the
   network's 102,500 multiply-adds per vertex per pass. Speed on real GPUs is what `/live/bench/` measures; none is
   claimed here.
+
+### Checked against production (2026-12-08)
+
+The maintainer still saw the cloth looking wrong, including cloth passing through itself. So the live engine was put
+side by side with the production solver on the same motions:
+- **Production side.** The garment's recorded session, resumed as "Check this pose" does it, moved by
+  `WebDrapeSession.advance`: projected Newton with IPC contact, in 0.2 s pieces as the posing room does.
+- **Live side.** The live engine moves the form through the same baked arm samples. It blends world bone transforms
+  linearly between samples, so the skinned surface is the same linear blend of sample surfaces.
+- **What is measured.** Live minus production per solver vertex; principal stretch; cloth edges through the cloth
+  (an exact edge-triangle audit); cloth vertices more than 0.5 mm inside the CPU-skinned form.
+- **Path-independent check.** `certify` settles a live end state with production and reports how far it moved it.
+- **Probes.** Scratch scripts `prod-reference.mjs`, `live-compare.mjs`, `compare.mjs`, `certify-check.mjs`.
+
+**Bolero, both arms 35° → 75° at 50°/s, then held 1 s** (distances are live minus production):
+
+| Live engine | End of move: RMS / p95 | After the hold: RMS / p95 / max | Crossings after the hold | Max speed after the hold |
+|---|---|---|---|---|
+| no damping | 7.1 / 9.3 mm | 12.1 / 14.0 / 105 mm | 8 | 0.19 m/s |
+| damping 10/s | 8.6 / 11.4 mm | 8.2 / 10.5 / 70 mm | 0 | 0.005 m/s |
+
+Production ends with no crossings, at 0.003 m/s.
+- **The undamped cloth kept flapping.** The front panel moved 95 mm during the second after the move; production's
+  moved 6 mm. The production solver's 1/20 s implicit steps dissipate such motion within a few steps; the live
+  1/300 s steps hardly do.
+- **Damping is air drag and internal friction.** Velocity damping at 10/s now enters every inertial prediction; at
+  4/s the hold still ended 12 mm RMS from production, with 79 crossings.
+- **Certify agrees.** `certify` (with its repair, which lifted cloth by at most 1.3 mm) moved the damped live end state
+  1.7 mm RMS (p95 3.3 mm, max 9.2 mm) to a production equilibrium.
+
+**Bolero, arms 35° → 90° → 35° at 50°/s, then held 1 s:**
+- **Damping alone.** The live cloth ended 12.5 mm RMS from production (p95 26 mm, max 92 mm), with 10 crossings.
+  Production had 2; its bolero session simulates no cloth-cloth contact.
+- **Cutting the solved substep back with DAT** (`truncate: true`) made it worse: 43 crossings, 51 % peak stretch,
+  53 mm RMS. Per-vertex cuts after the solve tear triangles.
+- **Penalty planes inside the solve worked.** The cloth-cloth contact now on by default uses self-gpu.mjs's closest
+  other triangle within 3 mm at 20,000 N/m, as a block in each vertex's Newton step, with no truncation. The cloth
+  ended with no crossings, 7.0 mm RMS from production (p95 11.5 mm, max 19 mm), p95 stretch 1.07 % (production
+  1.68 %), at rest.
+
+**Bolero, the old "Arms up" (35° → 130° → 35°):**
+- **At the poser's old 3.2 rad/s (180°/s) both solvers tangled the jacket.** Production ended with 77 crossings and
+  p95 stretch 4.5 %; the live engine with 562.
+- **At 60°/s production still threw cloth about above about 94°** (8–11 m/s), ending with 40 crossings; the live
+  engine ended with 98.
+- **So the poser changed.** It now moves at 1 rad/s per joint, near the posing room's 50°/s. Shoulders stop 60°
+  outward of the base pose (95° on the child form). "Arms up" and "Wave" go to 55°.
+
+**Sundress (shirting), arms 22° → 35° → 22° at 50°/s, damping 10/s:**
+- At the end of the move: 1.4 mm RMS from production (p95 2.6 mm, max 8.8 mm).
+- After the hold: 2.0 mm RMS (p95 3.7 mm, max 12.4 mm).
+- The same stretch distribution (p95 0.46 % live, 0.57 % production); no crossings and no cloth inside the form,
+  either side.
+
+Not covered: production's sessions sample only the arms (the woman's and child's forms also a sit or trunk channel),
+so leg, elbow and trunk poses on the live page have no production motion to compare with.

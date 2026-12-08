@@ -8,7 +8,12 @@
 // A spine or neck degree of freedom is spread evenly over its bones (as ftx-body TorsoPose spreads trunk channels).
 // The grabbed point (on any bone) follows the pointer: the solver moves the joints between that bone and its chain
 // root (clavicle for an arm, pelvis for a leg, the root for trunk and head), each frame, within limits, at most
-// `maxSpeed` rad/s per degree of freedom, so the body never outruns the cloth.
+// `maxSpeed` rad/s per degree of freedom, so the body never outruns the cloth. Measured against the production solver
+// (docs/live-cloth-plan.md, "Checked against production"): the bolero's arms swung to 130° at 3.2 rad/s tangled the
+// jacket in both solvers (77 cloth edges through the cloth in production, which has no cloth-cloth contact for it; 562
+// live). At 1 rad/s to 90° and back, near the posing room's own 50°/s, production kept 2 and the live figure none, and
+// above about 95° production itself threw the cloth about at 8-11 m/s. Shoulders therefore stop at 60° outward of the
+// base pose (95° on the child form), and the presets stay inside it.
 
 import { apply, axisAngle, compose, forwardKinematics, mul3, mulv, rigidInverse as rigidInv, transpose3 } from "./rig.mjs";
 
@@ -17,8 +22,8 @@ const DEG = Math.PI / 180;
 // Degrees of freedom per joint group: [name, bones, kind, min°, max°]. kind: forward | outward | twist | up.
 // Ranges are relative to the baked base pose (the child form is baked with the arms 35° from vertical).
 export const JOINTS = {
-  shoulderL: { bones: ["upperarm01.L"], chain: "armL", dofs: [["outward", -25, 100], ["forward", -40, 110], ["twist", -50, 50]] },
-  shoulderR: { bones: ["upperarm01.R"], chain: "armR", dofs: [["outward", -25, 100], ["forward", -40, 110], ["twist", -50, 50]] },
+  shoulderL: { bones: ["upperarm01.L"], chain: "armL", dofs: [["outward", -25, 60], ["forward", -40, 110], ["twist", -50, 50]] },
+  shoulderR: { bones: ["upperarm01.R"], chain: "armR", dofs: [["outward", -25, 60], ["forward", -40, 110], ["twist", -50, 50]] },
   elbowL: { bones: ["lowerarm01.L"], chain: "armL", dofs: [["forward", 0, 140]] },
   elbowR: { bones: ["lowerarm01.R"], chain: "armR", dofs: [["forward", 0, 140]] },
   wristL: { bones: ["wrist.L"], chain: "armL", dofs: [["forward", -50, 50]] },
@@ -39,9 +44,9 @@ function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 
 export class Poser {
   /** @param {object} rig parseRig() output */
-  constructor(rig, { maxSpeed = 3.2 } = {}) {
+  constructor(rig, { maxSpeed = 1 } = {}) {
     this.rig = rig;
-    this.maxSpeed = maxSpeed; // rad/s per degree of freedom (≈ 180°/s)
+    this.maxSpeed = maxSpeed; // rad/s per degree of freedom (≈ 57°/s)
     const base = forwardKinematics(rig, rig.baseDeltas);
     this.basePoses = base.poses;
     const head = j => base.poses[j].t;
@@ -282,9 +287,9 @@ export class Poser {
   preset(name) {
     const P = {
       rest: {},
-      "arms up": { "shoulderL.outward": 95, "shoulderR.outward": 95 },
+      "arms up": { "shoulderL.outward": 55, "shoulderR.outward": 55 },
       "reach forward": { "shoulderL.forward": 75, "shoulderR.forward": 75, "elbowL.forward": 10, "elbowR.forward": 10 },
-      wave: { "shoulderR.outward": 85, "elbowR.forward": 95, "shoulderR.twist": -30, "neck.side": 8 },
+      wave: { "shoulderR.outward": 55, "elbowR.forward": 95, "shoulderR.twist": -30, "neck.side": 8 },
       "hands on hips": { "shoulderL.outward": 20, "shoulderR.outward": 20, "elbowL.forward": 100, "elbowR.forward": 100, "shoulderL.twist": 40, "shoulderR.twist": 40 },
       "bend and turn": { "spine.forward": 30, "spine.twist": 15, "neck.forward": 10 },
     }[name] ?? {};

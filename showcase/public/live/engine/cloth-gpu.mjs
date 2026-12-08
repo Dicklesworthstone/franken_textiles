@@ -29,7 +29,9 @@ export const VBD_ITERATIONS = 10;
 // contact) and NeDO.
 const STRUCTS = /* wgsl */ `
 struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32, S: u32, pad1: u32, pad2: u32, pad3: u32 };
-struct Phys { a: vec4f, b: vec4f, c: vec4f };   // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, -)
+// a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, block-descent step cap)
+// d = (velocity kept per step exp(−c·h) for the damping rate c, -, -, -)
+struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 fn finite3(v: vec3f) -> bool {
   let m = 0x7f800000u;
   return (bitcast<u32>(v.x) & m) != m && (bitcast<u32>(v.y) & m) != m && (bitcast<u32>(v.z) & m) != m;
@@ -435,11 +437,23 @@ fn relax(i: u32) {
       H += (0.25 * P.b.w * lamE * f1y) * (I3 - outer(nrm, nrm));
     }
   }
+  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane at the substep's start
+  var sn = vec3f(0.0); var sd = 1e30;
+  if ((C.flags & 4u) != 0u) {
+    let q = 3u * (C.n + C.E) + 2u * i;
+    let s0 = contact[q];
+    if (s0.w != 0.0) {
+      sn = contact[q + 1u].xyz;
+      sd = dot(sn, xi - s0.xyz);
+      if (sd < P.c.y) { f += P.c.z * (P.c.y - sd) * sn; H += P.c.z * outer(sn, sn); }
+    }
+  }
   var dx = solve3(H, f);
   // A step that ends inside a penalty it started outside of would land deep behind it (the model left the penalty out):
   // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
   var more = false;
   if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
+  if (sd < 1e29 && sd >= P.c.y && sd + dot(sn, dx) < P.c.y) { f += P.c.z * (P.c.y - sd) * sn; H += P.c.z * outer(sn, sn); more = true; }
   for (var j = e0; j < e1; j++) {
     let slot = C.eBase + C.n + 1u + 2u * j;
     let q = 3u * (C.n + inc[slot]);
@@ -675,7 +689,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (i >= C.n) { return; }
   let p = x[i];
   xPrev[i] = p;
-  let predicted = p.xyz + P.a.y * v[i].xyz;
+  // air drag and the cloth's internal friction as a velocity damping rate (upstream NeDO's damping_rate)
+  let predicted = p.xyz + P.a.y * P.d.x * v[i].xyz;
   xt[i] = vec4f(predicted, xt[i].w);
   // Vertex block descent starts from x + h·v + h²·ã, ã the part of gravity this vertex last accelerated with
   // (v.w, written by END; VBD's adaptive initialisation): a cloth at rest starts at rest, a falling one falls. Gravity
@@ -840,10 +855,10 @@ export class ClothSim {
     this.solver = o.solver ?? "vbd";
     if (this.solver !== "vbd" && this.solver !== "nedo") throw new Error(`unknown cloth solver ${this.solver}`);
     if (this.solver === "nedo" && !o.nedo) throw new Error("the NeDO solver needs its weights (o.nedo)");
-    // cloth-cloth contact truncates NeDO's proposed update (self-gpu.mjs); block descent has no such hook yet
-    if (o.selfContact && this.solver !== "nedo") throw new Error("cloth-cloth contact runs with the NeDO solver only");
     this.iterations = o.iterations ?? (this.solver === "vbd" ? VBD_ITERATIONS : 5);
     this.maxStep = o.maxStep ?? 0.01;
+    // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction
+    this.damping = o.damping ?? 0;
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
     contact.eps = contact.eps ?? 0.01 * this.dt;
     this.contact = contact;
@@ -852,7 +867,7 @@ export class ClothSim {
     const buf = (size, usage = S | CD | CS) => { const b = device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage }); owned.push(b); return b; };
     const U = GPUBufferUsage.UNIFORM | CD;
     this.counts = buf(48, U);
-    this.phys = buf(48, U);
+    this.phys = buf(64, U);
     this.coll = buf(16 + 8 * 16, U);
     // edges for edge-midpoint contact (cloth-gpu VERTEX, body-gpu CONTACT)
     this.edges = uniqueEdges(model.tris);
@@ -904,6 +919,11 @@ export class ClothSim {
     }
     this.upload(model);
 
+    // with cloth-cloth contact each vertex's displacement is truncated (self-gpu.mjs): its fraction (trunc) and the
+    // displacement it takes (applied); NeDO truncates each proposed update, block descent the solved substep
+    this.trunc = buf(n * 4);
+    device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
+    this.applied = o.selfContact ? buf(n * 16) : null;
     this.net = null;
     if (this.solver === "nedo") {
       const graphEdges = meshEdges(model.tris);
@@ -911,9 +931,6 @@ export class ClothSim {
       const graph = buildGraph(n, graphEdges);
       // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application:
       // self-gpu.mjs writes each vertex's fraction (trunc) and then the displacement it takes (applied)
-      this.trunc = buf(n * 4);
-      device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
-      this.applied = o.selfContact ? buf(n * 16) : null;
       this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
         buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
     }
@@ -970,7 +987,8 @@ export class ClothSim {
     this.device.queue.writeBuffer(this.phys, 0, new Float32Array([
       1 / (this.dt * this.dt), this.dt, c.radius, c.stiffness,
       gravity[0], gravity[1], gravity[2], c.friction,
-      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, this.maxStep ?? 0.01]));
+      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, this.maxStep ?? 0.01,
+      Math.exp(-(this.damping ?? 0) * this.dt), 0, 0, 0]));
   }
 
   upload(model) {
@@ -1061,7 +1079,9 @@ export class ClothSim {
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
     if (this.solver === "vbd") {
       if (this.iterations !== this.sweepsWritten) this.writeSweeps();
+      this.self?.encodeGrid(pass);
       this.encodePasses(pass, this.passes.vbd);
+      if (this.self?.truncate) this.self.encodeSolved(pass);
     } else {
       this.self?.encodeSubstepStart(pass);
       for (let k = 0; k < this.iterations; k++) {
