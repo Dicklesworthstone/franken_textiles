@@ -17,13 +17,13 @@ const POSE_LABEL: Record<string, string> = { rest: "Stand", "arms up": "Arms up"
 
 // The garments the live figure wears (public/live/<id>/, scripts/bake-live-garment.mjs), each with its pattern.
 const GARMENTS = [
-  { id: "bolero", name: "Zouave bolero", form: "a child's form", print: { href: "/patterns/bolero.pdf", label: "Print this pattern · A4 PDF", download: true,
+  { id: "bolero", defaultCloth: "default", name: "Zouave bolero", form: "a child's form", print: { href: "/patterns/bolero.pdf", label: "Print this pattern · A4 PDF", download: true,
     note: "The bolero on the form is cut from exactly these pieces: tile the pages, cut and sew." } },
-  { id: "dolman", name: "Hussar dolman, 1761", form: "an adult form", print: { href: "/wardrobe/hussar/", label: "The hussar's pattern", download: false,
+  { id: "dolman", defaultCloth: "default", name: "Hussar dolman, 1761", form: "an adult form", print: { href: "/wardrobe/hussar/", label: "The hussar's pattern", download: false,
     note: "The dolman and the rest of the 1761 uniform, piece by piece, with full-scale PDFs." } },
-  { id: "sundress", name: "Garden sundress", form: "a woman's form", print: { href: "/wardrobe/sundress/", label: "The sundress pattern", download: false,
+  { id: "sundress", defaultCloth: "shirting", name: "Garden sundress", form: "a woman's form", print: { href: "/wardrobe/sundress/", label: "The sundress pattern", download: false,
     note: "The bodice and both skirt cuts, compared on the same fitted form, printable at full size." } },
-  { id: "trousers", name: "Gathered trousers", form: "a child's form", print: { href: "/patterns/trousers.pdf", label: "Print this pattern · A4 PDF", download: true,
+  { id: "trousers", defaultCloth: "default", name: "Gathered trousers", form: "a child's form", print: { href: "/patterns/trousers.pdf", label: "Print this pattern · A4 PDF", download: true,
     note: "The gathered trousers on the form are cut from these seven pieces, with elastic waistband and cuffs." } },
 ] as const;
 type GarmentId = (typeof GARMENTS)[number]["id"];
@@ -46,27 +46,44 @@ function stateLine(s: LiveStatus, garment: string) {
 }
 
 export default function LiveRoom() {
+  const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<LiveStatus>({ phase: "checking" });
   const [garment, setGarment] = useState<GarmentId>("bolero");
+  const [nedo, setNedo] = useState(false);
   const [cloths, setCloths] = useState<LiveCloth[]>([]);
   const [cloth, setCloth] = useState("default");
   const [pose, setPose] = useState("rest");
   const command = useRef<((c: LiveCommand) => void) | null>(null);
   const onStatus = useCallback((next: LiveStatus) => setStatus(next), []);
+  // /live/?garment=dolman opens on that garment without first starting the bolero; ?solver=nedo runs NeDO
   useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const asked = params.get("garment");
+    const initial = GARMENTS.find(x => x.id === asked);
+    if (initial) {
+      setGarment(initial.id);
+      setCloth(initial.defaultCloth);
+    }
+    setNedo(params.get("solver") === "nedo");
+    setReady(true);
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
     let alive = true;
     fetch(`/live/${garment}/manifest.json`).then(r => (r.ok ? r.json() : null))
-      .then(m => { if (alive && m) { setCloths(m.cloths); setCloth(m.cloths[0]?.id ?? "default"); } }).catch(() => {});
+      .then(m => {
+        if (alive && m) {
+          setCloths(m.cloths);
+          setCloth(prev => (m.cloths.some((c: LiveCloth) => c.id === prev) ? prev : m.cloths[0]?.id ?? "default"));
+        }
+      }).catch(() => {});
     return () => { alive = false; };
-  }, [garment]);
-  // /live/?garment=dolman opens on that garment
-  useEffect(() => {
-    const asked = new URLSearchParams(location.search).get("garment");
-    if (asked && GARMENTS.some(x => x.id === asked)) setGarment(asked as GarmentId);
-  }, []);
+  }, [garment, ready]);
   const live = status.phase === "live";
   const g = GARMENTS.find(x => x.id === garment)!;
   const garmentWord = g.name.split(",")[0].toLowerCase().replace("zouave ", "");
+  const nedoHref = garment === "bolero" ? "/live/?solver=nedo" : `/live/?garment=${garment}&solver=nedo`;
+  const vbdHref = garment === "bolero" ? "/live/" : `/live/?garment=${garment}`;
 
   return <>
     <SiteHeader />
@@ -84,7 +101,7 @@ export default function LiveRoom() {
 
         <div className="live-bench">
           <figure className="live-figure" data-phase={status.phase}>
-            <LiveFigure key={garment} onStatus={onStatus} command={command} clothId={cloth} garmentId={garment} />
+            {ready ? <LiveFigure key={garment} onStatus={onStatus} command={command} clothId={cloth} garmentId={garment} /> : <div className="live-stage" />}
             <figcaption className="live-state">
               <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status, garmentWord)}</span>
             </figcaption>
@@ -101,7 +118,7 @@ export default function LiveRoom() {
             <h2>Garment</h2>
             <div className="live-chips" role="group" aria-label="Garment">
               {GARMENTS.map(x => <button key={x.id} type="button" aria-pressed={garment === x.id}
-                onClick={() => { if (x.id !== garment) { setGarment(x.id); setPose("rest"); setCloths([]); setCloth("default"); } }}>{x.name}</button>)}
+                onClick={() => { if (x.id !== garment) { setStatus({ phase: "checking" }); setGarment(x.id); setPose("rest"); setCloths([]); setCloth(x.defaultCloth); } }}>{x.name}</button>)}
             </div>
             <p className="live-note">Each is the site&rsquo;s own sewn garment on {g.form}, exactly as the production solver left it.</p>
 
@@ -117,7 +134,7 @@ export default function LiveRoom() {
               <h2 className="live-h2">Cloth</h2>
               <div className="live-chips" role="group" aria-label="Cloth">
                 {cloths.map(c => <button key={c.id} type="button" aria-pressed={cloth === c.id}
-                  onClick={() => { setCloth(c.id); setPose("rest"); }}>{clothName(garment, c)}</button>)}
+                  onClick={() => { if (c.id !== cloth) { setStatus({ phase: "checking" }); setCloth(c.id); setPose("rest"); } }}>{clothName(garment, c)}</button>)}
               </div>
               <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver.</p>
             </>}
@@ -150,7 +167,7 @@ export default function LiveRoom() {
             <p className="live-note">{g.print.note}</p>
 
             <dl className="live-readout">
-              <div><dt>Solver</dt><dd>Vertex block descent, WebGPU</dd></div>
+              <div><dt>Solver</dt><dd>{nedo ? "NeDO (2026-12-05), WebGPU" : "Vertex block descent, WebGPU"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
               <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
@@ -158,7 +175,7 @@ export default function LiveRoom() {
             <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy, colour by
               colour, in WebGPU compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024.
               The neural optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs on
-              request: <a href="/live/?solver=nedo">/live/?solver=nedo</a>.</p>
+              request: {nedo ? <>currently active (<a href={vbdHref}>switch back to vertex block descent</a>).</> : <><a href={nedoHref}>{nedoHref}</a>.</>}</p>
           </aside>
         </div>
       </div>

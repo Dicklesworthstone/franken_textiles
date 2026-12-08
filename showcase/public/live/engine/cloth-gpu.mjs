@@ -1110,5 +1110,5 @@ export class ClothSim {
     return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st ? st[0] : null, logScale: st ? [st[8], st[9], st[10]] : null, time: this.time };
   }
 
-  destroy() { this.net?.destroy(); for (const b of this.owned) b.destroy(); }
+  destroy() { this.self?.destroy(); this.net?.destroy(); for (const b of this.owned) b.destroy(); }
 }

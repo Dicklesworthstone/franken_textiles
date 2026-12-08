@@ -56,6 +56,7 @@ export type LiveCloth = { id: string; name: string; header: string; data: string
 export type LiveStatus = {
   phase: "checking" | "loading" | "live" | "unsupported" | "failed";
   message?: string;
+  solver?: "vbd" | "nedo";
   /** Cloth seconds per wall-clock second over the last second (1 = real time). */
   speed?: number;
   fps?: number;
@@ -245,10 +246,10 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       if (!alive) { engine.destroy(); return; }
       // the exported drape comes to rest on the live contact model before it is shown (live-engine.mjs settle)
-      await engine.settle();
+      const settled = await engine.settle();
       if (!alive) return;  // the effect's cleanup destroyed it
-      build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header);
-      Object.assign(status, { phase: "live", vertices: engine.model.n });
+      build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header, settled);
+      Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
       publish();
       // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
       if (new URLSearchParams(location.search).has("debug")) {
@@ -293,9 +294,24 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
 
+    function writeClothPoints(x: Float32Array) {
+      if (!garment) return;
+      if (meshOf) {
+        for (let i = 0; i < meshOf.length; i++) {
+          const s = meshOf[i];
+          meshPoints[3 * i] = x[3 * s];
+          meshPoints[3 * i + 1] = x[3 * s + 2];
+          meshPoints[3 * i + 2] = -x[3 * s + 1];
+        }
+        garment.update(meshPoints);
+      } else {
+        garment.update(toThree(x, meshPoints));
+      }
+    }
+
     function build(formHeader: { floor_mm: number; trunk_cut_above_floor_mm?: number; landmarks: { torso: { snp: number } } },
       garmentHeader: { arrays: Record<string, { offset: number; count: number }>; display: { pieces: { id: string; first: number; end: number }[]; seams: { side_a: number[]; side_b: number[] }[]; mesh_vertices: number } },
-      garmentBin: Uint8Array, clothIdNow: string, headerFile: string) {
+      garmentBin: Uint8Array, clothIdNow: string, headerFile: string, settled: Float32Array) {
       if (!engine) return;
       sessionUrl = (garmentHeader as unknown as { source?: { session?: object } }).source?.session ? BASE + headerFile : "";
       const display = engine.rig.surfaces.display;
@@ -423,9 +439,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
       }, Float32Array.from(flat, v => v / 1000), material.look, { sewn: toThree(meshXyz), edge: material.edge ?? "braid" });
       garment.tintAmount.value = 0;
-      garment.update(toThree(meshXyz));
-      // Frame the garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).
-      fitBox = new THREE.Box3().setFromArray(toThree(meshXyz));
+      writeClothPoints(settled);
+      // Frame the settled garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).
+      fitBox = new THREE.Box3().setFromArray(meshPoints);
       fitHome();
       scene.add(garment.mesh);
     }
@@ -529,7 +545,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
-      if (!engine || !rigModule || !sessionUrl || engine.latest.frame < 0) return;
+      if (!engine || !rigModule || !sessionUrl) return;
       const transforms = history.get(engine.latest.frame) ?? engine.transforms();
       frozen = { id: ++checks, live: engine.latest.positions.slice(), transforms, checked: null };
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
@@ -609,7 +625,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
       const shown = engine.latest.frame;
-      const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame)!;
+      const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
       if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
       if (bodyGeometry && rigModule) {
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
@@ -626,17 +642,9 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           capRig.cap.quaternion.setFromRotationMatrix(turn);
         }
       }
-      if (garment && shown >= 0) {
+      if (garment && (frozen || shown >= 0)) {
         const x = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live) : engine.latest.positions;
-        if (meshOf) {
-          for (let i = 0; i < meshOf.length; i++) {
-            const s = meshOf[i];
-            meshPoints[3 * i] = x[3 * s]; meshPoints[3 * i + 1] = x[3 * s + 2]; meshPoints[3 * i + 2] = -x[3 * s + 1];
-          }
-          garment.update(meshPoints);
-        } else {
-          garment.update(toThree(x, meshPoints));
-        }
+        writeClothPoints(x);
       }
       orbit.update();
       renderer.render(scene, camera);
@@ -652,6 +660,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           diagBusy = true;
           engine.diagnostics().then(d => {
             diagBusy = false;
+            if (!alive) return;
             status.clearanceMm = Number.isFinite(d.minDistance) ? d.minDistance * 1000 : undefined;
             if (d.nonFinite) Object.assign(status, { phase: "failed", message: "The cloth simulation went unstable; reload to start again." });
             publish();

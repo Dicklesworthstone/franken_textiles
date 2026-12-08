@@ -83,9 +83,9 @@ $("run").onclick = async () => {
     }
     device.destroy();
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-    // as on the page (block descent; the sundress is the largest garment), the old NeDO settings, and NeDO with the
-    // (opt-in) cloth-cloth contact to show what it costs
-    for (const [garment, solver, selfContact] of [["bolero", "vbd", false], ["sundress", "vbd", false], ["bolero", "nedo", false], ["bolero", "nedo", true]]) {
+    // as on the page (block descent; the trousers are the largest garment at 3,528 vertices with elastic segments),
+    // the old NeDO settings, and NeDO with the (opt-in) cloth-cloth contact to show what it costs
+    for (const [garment, solver, selfContact] of [["bolero", "vbd", false], ["sundress", "vbd", false], ["trousers", "vbd", false], ["bolero", "nedo", false], ["bolero", "nedo", true]]) {
       $("state").textContent = `the ${garment} on the form, ${solver}…`;
       const manifest = await (await fetch(`/live/${garment}/manifest.json`)).json();
       const cloth = manifest.cloths[0];
@@ -95,7 +95,7 @@ $("run").onclick = async () => {
         fetch(`/live/${garment}/` + cloth.header).then(r => r.json()),
         fetch(`/live/${garment}/` + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
       ]);
-      const engine = await LiveEngine.create(await webGpuAdapter(), { solver, weights: weightsBytes, selfContact: selfContact ? {} : undefined,
+      const engine = await LiveEngine.create(await webGpuAdapter(), { solver, weights: solver === "nedo" ? weightsBytes : undefined, selfContact: selfContact ? {} : undefined,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       // at most two frames in flight, as on the page: wait for the queue when both are busy
       const ms = await time(engine.device, async () => { while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone(); engine.step(); });

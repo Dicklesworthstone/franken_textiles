@@ -75,6 +75,7 @@ export class LiveEngine {
 
   constructor(device, o, weights) {
     this.device = device;
+    this.destroyed = false;
     this.lost = false;
     device.lost.then(info => { this.lost = info; });
     this.rig = parseRig(o.body.header, o.body.bin);
@@ -129,7 +130,7 @@ export class LiveEngine {
   transforms() { return forwardKinematics(this.rig, this.poser.deltas()).transforms; }
 
   /** Can a frame be submitted now? At most two frames run on the GPU at once, so a slow GPU never builds a backlog. */
-  canStep() { return !this.lost && this.inFlight < 2; }
+  canStep() { return !this.destroyed && !this.lost && this.inFlight < 2; }
 
   /**
    * Let the exported drape come to rest on this engine's contact model before anyone sees it: `frames` frames at the
@@ -144,6 +145,7 @@ export class LiveEngine {
     const { device, sim } = this;
     const S = this.substeps;
     for (let f = 0; f < frames + freeFrames; f++) {
+      if (this.destroyed || this.lost) return this.latest.positions;
       this.collider.setPose(packTransforms(this.transforms()), S);
       const enc = device.createCommandEncoder({ label: `live settle ${f}` });
       this.collider.encodeFrame(enc);
@@ -154,10 +156,15 @@ export class LiveEngine {
         if (f < frames) enc.clearBuffer(sim.v);
       }
       device.queue.submit([enc.finish()]);
-      if (f % 5 === 4) await device.queue.onSubmittedWorkDone();  // keep the queue short on a slow GPU
+      if (f % 5 === 4) {
+        await device.queue.onSubmittedWorkDone();  // keep the queue short on a slow GPU
+        if (this.destroyed || this.lost) return this.latest.positions;
+      }
     }
     await device.queue.onSubmittedWorkDone();
+    if (this.destroyed || this.lost) return this.latest.positions;
     const x = await sim.readPositions();
+    if (this.destroyed || this.lost) return this.latest.positions;
     this.latest = { positions: x, frame: -1, time: 0 };
     return x;
   }
@@ -189,6 +196,7 @@ export class LiveEngine {
     slot.busy = true;
     const time = this.clothTime;
     slot.buffer.mapAsync(GPUMapMode.READ).then(() => {
+      if (this.destroyed) { try { slot.buffer.unmap(); } catch {} slot.busy = false; return; }
       const raw = new Float32Array(slot.buffer.getMappedRange());
       if (frame > this.latest.frame) {
         const out = this.latest.frame < 0 ? new Float32Array(3 * this.model.n) : this.latest.positions;
@@ -205,6 +213,8 @@ export class LiveEngine {
   diagnostics() { return this.sim.diagnostics(); }
 
   destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
     for (const r of this.ring) r.buffer.destroy();
     this.collider.destroy();
     this.sim.destroy();
