@@ -21,7 +21,12 @@ pinned `kat` / `kat_contact` digests:
 - `sparse::advanced` + `NewtonStrategy`: `Bsr`, `Precond` (`IdentityPrecond`, `Jacobi`, `Chebyshev`,
   `Ilu0`, `ilu0_shifted`, `ilu0_spd_shifted`), `CsrF32` + `mixed_cg_refine`, fail-closed `pminres`
   with true Euclidean residual and Rigal–Gaches backward-error certification, `eisenstat_walker`,
-  and `steihaug_cg`. `Solver::newton_strategy` / `DrapeOptions::newton_strategy` adds opt-in
+  and `steihaug_cg`. **Sparse boundary with `ftx-core::sparse`:** `ftx-core::sparse` owns the small
+  dependency-free canonical CSR + SPD-only solver (used by `ftx-pattern` AutoKnit Laplacians without
+  crate cycles), whereas `ftx-drape::sparse` owns indefinite supernodal KKT LDLᵀ (with 2×2 pivots,
+  fixed-pattern `CsrFill`, parallel wavefront scheduling, and optional FrankenTorch `dgemm_bt`) and
+  iterative preconditioners, connected via lossless `Csr::from(&SparseCsr)` / `Csr::to_core_sparse`
+  (bit-exact `spmv` and SPD solve equivalence checked in `sparse::tests`). `Solver::newton_strategy` / `DrapeOptions::newton_strategy` adds opt-in
   `AdaptiveIlu` (SPD-shifted `ILU(0)`-PCG with Eisenstat–Walker forcing) and factorization-free
   `TrustRegionSteihaug` (unprojected exact Hessian with negative-curvature boundary escape and
   contact CCD); defaults omit the field from `report["numerical"]` and `DrapeOptions` JSON.

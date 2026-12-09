@@ -948,6 +948,23 @@ fn finish(
         }
     }
     let original = mesh.positions.clone();
+    let project_normal = |v: usize, mut n: Vec3| -> Result<Vec3, Refusal> {
+        for (index, plane) in planes.iter().enumerate() {
+            if mesh.boundaries[v] & (1 << index) != 0
+                && let Some(plane) = plane
+            {
+                n = n - plane.normal * n.dot(plane.normal);
+            }
+        }
+        let length = n.norm();
+        if !length.is_finite() || length == 0.0 {
+            return Err(geometry(
+                "anatomical ease has no representable boundary-compatible normal",
+            ));
+        }
+        Ok(n / length)
+    };
+    let mut raw_dirs = vec![Vec3::ZERO; mesh.positions.len()];
     for v in 0..mesh.positions.len() {
         let offset = mesh.offsets[v];
         if offset >= 0.0 && offset < spec.min_clearance_m {
@@ -961,37 +978,90 @@ fn finish(
             )
             .repair("Reduce the requested negative ease or supply a qualified offset surface."));
         }
-        if offset == 0.0 {
-            continue;
+        raw_dirs[v] = project_normal(v, normals[v])?;
+        if offset != 0.0 {
+            mesh.positions[v] = original[v] + raw_dirs[v] * offset;
         }
-        let mut normal = normals[v];
-        for (index, plane) in planes.iter().enumerate() {
-            if mesh.boundaries[v] & (1 << index) != 0
-                && let Some(plane) = plane
-            {
-                normal = normal - plane.normal * normal.dot(plane.normal);
+    }
+    let has_any_offset = mesh.offsets.iter().any(|&offset| offset != 0.0);
+    let orientation_ok = |positions: &[Vec3]| -> bool {
+        mesh.triangles.iter().all(|&[a, b, c]| {
+            let before = (original[b] - original[a]).cross(original[c] - original[a]);
+            let after = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
+            after.is_finite() && before.dot(after) > 0.0
+        })
+    };
+    if has_any_offset {
+        let mut accepted = orientation_ok(&mesh.positions)
+            && audit_open_shell(&mesh.positions, &triangles).is_ok();
+        if !accepted {
+            // Raw unsmoothed normals jump across razor-thin plane-cut slivers and sharp anatomical
+            // creases. Smooth only the unit offset direction field with damped inverse-distance
+            // Jacobi (ω = 0.5), re-projecting boundary normals onto their exact cutting planes each
+            // pass so every vertex retains its exact requested displacement magnitude |offset| and
+            // every planar opening stays strictly on its cutting plane.
+            let mut neighbors: Vec<Vec<(usize, f64)>> = vec![Vec::new(); original.len()];
+            for &(a, b) in graph.edges.keys() {
+                let len = (original[b] - original[a]).norm().max(1e-6);
+                let w = 1.0 / len;
+                neighbors[a].push((b, w));
+                neighbors[b].push((a, w));
+            }
+            let mut dirs = raw_dirs.clone();
+            let mut prev_passes = 0usize;
+            for target_passes in [16usize, 32, 48, 64] {
+                for _ in prev_passes..target_passes {
+                    let mut next = Vec::with_capacity(dirs.len());
+                    for (v, &cur) in dirs.iter().enumerate() {
+                        let (mut wsum, mut acc) = (0.0, Vec3::ZERO);
+                        for &(u, w) in &neighbors[v] {
+                            wsum += w;
+                            acc += dirs[u] * w;
+                        }
+                        let blended = if wsum > 0.0 {
+                            cur * 0.5 + (acc / wsum) * 0.5
+                        } else {
+                            cur
+                        };
+                        next.push(project_normal(v, blended)?);
+                    }
+                    dirs = next;
+                }
+                prev_passes = target_passes;
+                if dirs
+                    .iter()
+                    .zip(&raw_dirs)
+                    .any(|(&d, &raw)| d.dot(raw) <= 0.0)
+                {
+                    continue;
+                }
+                let candidate: Vec<Vec3> = original
+                    .iter()
+                    .enumerate()
+                    .map(|(v, &p)| {
+                        let offset = mesh.offsets[v];
+                        if offset == 0.0 {
+                            p
+                        } else {
+                            p + dirs[v] * offset
+                        }
+                    })
+                    .collect();
+                if orientation_ok(&candidate) && audit_open_shell(&candidate, &triangles).is_ok() {
+                    mesh.positions = candidate;
+                    accepted = true;
+                    break;
+                }
+            }
+            if !accepted {
+                if !orientation_ok(&mesh.positions) {
+                    return Err(geometry(
+                        "requested anatomical ease inverts or collapses a triangle",
+                    ));
+                }
+                audit_open_shell(&mesh.positions, &triangles)?;
             }
         }
-        let length = normal.norm();
-        if !length.is_finite() || length == 0.0 {
-            return Err(geometry(
-                "anatomical ease has no representable boundary-compatible normal",
-            ));
-        }
-        mesh.positions[v] += normal * (offset / length);
-    }
-    for &[a, b, c] in &mesh.triangles {
-        let before = (original[b] - original[a]).cross(original[c] - original[a]);
-        let after =
-            (mesh.positions[b] - mesh.positions[a]).cross(mesh.positions[c] - mesh.positions[a]);
-        if before.dot(after) <= 0.0 || !after.is_finite() {
-            return Err(geometry(
-                "requested anatomical ease inverts or collapses a triangle",
-            ));
-        }
-    }
-    if mesh.offsets.iter().any(|&offset| offset != 0.0) {
-        audit_open_shell(&mesh.positions, &triangles)?;
     }
     let mut boundary_rings = Vec::new();
     for (index, ring) in rings {

@@ -44,7 +44,12 @@ fixtures below pass on aarch64-apple, x86-64-linux and wasm32-wasip1 (Node WASI)
 
 `raster::TargetRaster` is a zero-dependency POD carrying straight sRGB pixels, explicit `[0, 1]` foreground
 `alpha_weight`, and `source_sha256` across the `ftx-trace` → `ftx-pattern`/`ftx-drape` seam without leaking
-image decoders into numerical crates. `receipt::canonical_json_sha256` hashes `Serialize` values with
+image decoders into numerical crates. `sparse::{SparseCoo, SparseCsr}` provides deterministic canonical CSR
+assembly and an SPD-only linear solver (exact dense LDLᵀ for `n <= 256`, Jacobi-PCG for larger SPD
+Laplacians) shared by `ftx-pattern` (AutoKnit harmonic time fields) and lightweight callers; indefinite
+supernodal KKT LDLᵀ, fixed-pattern `CsrFill`, parallel front scheduling, and BSR/ILU/PMINRES remain owned by
+`ftx-drape::sparse` with lossless CSR conversion (`Csr::from(&SparseCsr)` / `Csr::to_core_sparse`).
+`receipt::canonical_json_sha256` hashes `Serialize` values with
 `BTreeMap`-ordered keys and `-0.0 → 0.0` normalization, refusing non-finite values fail-closed. `RefusalCode`
 includes five process-generic variants (`unqualified_process`, `opaque_proprietary_target`,
 `machine_state_infeasible`, `material_process_hazard`, `verification_mismatch`).

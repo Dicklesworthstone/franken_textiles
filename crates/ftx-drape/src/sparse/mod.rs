@@ -382,6 +382,31 @@ impl Csr {
     pub fn values_mut(&mut self) -> &mut [f64] {
         &mut self.vals
     }
+
+    /// Exports this matrix into `ftx-core`'s canonical SPD/Laplacian CSR representation without
+    /// altering sparsity order or floating-point values.
+    #[must_use]
+    pub fn to_core_sparse(&self) -> ftx_core::sparse::SparseCsr {
+        ftx_core::sparse::SparseCsr {
+            nrows: self.nrows,
+            ncols: self.ncols,
+            row_ptr: self.row_ptr.clone(),
+            col_idx: self.col_idx.clone(),
+            vals: self.vals.clone(),
+        }
+    }
+}
+
+impl From<&ftx_core::sparse::SparseCsr> for Csr {
+    fn from(core: &ftx_core::sparse::SparseCsr) -> Self {
+        Csr::from_parts(
+            core.nrows,
+            core.ncols,
+            core.row_ptr.clone(),
+            core.col_idx.clone(),
+            core.vals.clone(),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -469,6 +494,34 @@ pub(crate) mod tests {
         let x2 = s2.factor(&a, &LdltOptions::default()).unwrap().solve(&b);
         for (p, q) in x1.iter().zip(&x2) {
             assert!((p - q).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn core_sparse_csr_conversion_roundtrips_and_matches_spd_solution() {
+        let a = laplacian_2d(6);
+        let core = a.to_core_sparse();
+        let roundtrip = Csr::from(&core);
+        assert_eq!(roundtrip, a);
+
+        let b: Vec<f64> = (0..36).map(|i| f64::from(i) * 0.1 - 1.0).collect();
+        let mut y_drape = vec![0.0; 36];
+        a.spmv(&b, &mut y_drape);
+        let y_core = core.spmv(&b);
+        assert_eq!(
+            y_drape.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            y_core.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "CSR spmv must be bit-identical across ftx-drape::sparse::Csr and ftx-core::sparse::SparseCsr"
+        );
+
+        let x_drape = SymbolicLdlt::analyze(&a, DirectOrdering::Amd)
+            .unwrap()
+            .factor(&a, &LdltOptions::default())
+            .unwrap()
+            .solve(&b);
+        let x_core = core.solve_spd(&b, 1e-13, 2_000).unwrap();
+        for (p, q) in x_drape.iter().zip(&x_core) {
+            assert!((p - q).abs() < 1e-11, "LDLT {p} vs core SPD {q}");
         }
     }
 }

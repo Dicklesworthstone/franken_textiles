@@ -34,6 +34,90 @@ pub(super) struct AnnularField {
     bands: Vec<CoareaBand>,
 }
 
+/// One tubular segment in a genus-zero Reeb merge tree between boundary rings and/or merge saddles.
+#[derive(Debug)]
+pub(super) struct ReebBranch {
+    pub start_ring: Option<String>,
+    pub end_ring: Option<String>,
+    pub t_end: f64,
+    pub height_m: f64,
+    pub start_centroid_x: f64,
+    bands: Vec<CoareaBand>,
+}
+
+impl ReebBranch {
+    /// Returns harmonic time and metric contour length at a fraction of this branch's normal span.
+    pub(super) fn contour(&self, fraction: f64) -> (f64, f64) {
+        sample_bands(&self.bands, self.height_m, fraction)
+    }
+}
+
+/// A Reeb-graph merge saddle where two or more lower tubular branches join into one upper branch.
+#[derive(Clone, Debug)]
+pub(super) struct ReebMergeSaddle {
+    pub harmonic_time: f64,
+    pub in_branches: Vec<usize>,
+    pub out_branch: usize,
+}
+
+/// Genus-zero multi-branch harmonic Reeb merge tree (e.g., two sleeves + torso joining into a yoke).
+#[derive(Debug)]
+pub(super) struct ReebMergeTree {
+    pub flips: usize,
+    pub min_weight: f64,
+    pub branches: Vec<ReebBranch>,
+    pub saddles: Vec<ReebMergeSaddle>,
+    pub root_branch: usize,
+}
+
+/// Solved intrinsic harmonic field: either a single annular tube or a genus-zero Reeb merge tree.
+pub(super) enum HarmonicField {
+    Annular(AnnularField),
+    MergeTree(ReebMergeTree),
+}
+
+impl HarmonicField {
+    pub(super) fn build(shell: &EaseShellMesh, max_flips: usize) -> Result<Self, Refusal> {
+        if shell.boundary_rings.len() == 2
+            && shell.boundary_rings.iter().filter(|r| r.is_start).count() == 1
+        {
+            return Ok(Self::Annular(AnnularField::build(shell, max_flips)?));
+        }
+        Ok(Self::MergeTree(ReebMergeTree::build(shell, max_flips)?))
+    }
+}
+
+fn sample_bands(bands: &[CoareaBand], height_m: f64, fraction: f64) -> (f64, f64) {
+    if fraction <= 0.0 {
+        let first = &bands[0];
+        return (first.t0, first.p0);
+    }
+    if fraction >= 1.0 {
+        let last = bands.last().expect("nonempty bands");
+        return (last.t1, last.p1);
+    }
+    let target = fraction * height_m;
+    let index = bands
+        .partition_point(|b| b.start_m + b.height_m < target)
+        .min(bands.len() - 1);
+    let band = &bands[index];
+    let distance = (target - band.start_m).clamp(0.0, band.height_m);
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..56 {
+        let mid = 0.5 * (lo + hi);
+        if band.distance(mid) < distance {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let f = 0.5 * (lo + hi);
+    (
+        band.t0 + f * (band.t1 - band.t0),
+        band.p0 + f * (band.p1 - band.p0),
+    )
+}
+
 #[derive(Debug)]
 struct CoareaBand {
     t0: f64,
@@ -71,18 +155,32 @@ impl CoareaBand {
 
 impl AnnularField {
     pub(super) fn build(shell: &EaseShellMesh, max_flips: usize) -> Result<Self, Refusal> {
-        let mut metric = admit_annulus(shell)?;
-        let flips = metric.make_delaunay(max_flips)?;
+        let orig_metric = admit_surface(shell)?;
+        let mut idt_metric = orig_metric.clone();
+        let flips = idt_metric.make_delaunay(max_flips)?;
         let mut fixed = vec![None; shell.vertices_m.len()];
         for ring in &shell.boundary_rings {
             for &v in &ring.vertices {
                 fixed[v as usize] = Some(if ring.is_start { 0.0 } else { 1.0 });
             }
         }
-        let (time, min_weight) = metric.harmonic_time(&fixed)?;
-        let mut faces = Vec::with_capacity(metric.triangles.len());
-        for &triangle in &metric.triangles {
-            faces.push(SliceFace::new(triangle, &metric, &time)?);
+        let (time, min_weight) = idt_metric.harmonic_time(&fixed)?;
+        // Prefer slicing the intrinsic Delaunay triangulation (exact existing behavior), falling
+        // back to slicing the original ear-free triangulation with the same IDT-harmonic scalar
+        // field whenever an IDT flip created a constant-time boundary ear (Sharp et al. 2019).
+        let idt_has_boundary_ear = idt_metric.triangles.iter().any(|&tri| {
+            let t0 = time[tri[0]].min(time[tri[1]]).min(time[tri[2]]);
+            let t2 = time[tri[0]].max(time[tri[1]]).max(time[tri[2]]);
+            t0 == t2
+        });
+        let slice_metric = if idt_has_boundary_ear {
+            &orig_metric
+        } else {
+            &idt_metric
+        };
+        let mut faces = Vec::with_capacity(slice_metric.triangles.len());
+        for &triangle in &slice_metric.triangles {
+            faces.push(SliceFace::new(triangle, slice_metric, &time)?);
         }
 
         // Sweeping all vertex levels checks every possible contour topology,
@@ -205,34 +303,481 @@ impl AnnularField {
 
     /// Returns harmonic time and metric contour length at a fraction of normal span.
     pub(super) fn contour(&self, fraction: f64) -> (f64, f64) {
-        if fraction == 0.0 {
-            let first = &self.bands[0];
-            return (0.0, first.p0);
+        sample_bands(&self.bands, self.height_m, fraction)
+    }
+}
+
+struct SlabCycle {
+    edges: BTreeSet<Edge>,
+    bot_verts: BTreeSet<usize>,
+    bot_edges: BTreeSet<Edge>,
+    top_verts: BTreeSet<usize>,
+    top_edges: BTreeSet<Edge>,
+    p0: f64,
+    p1: f64,
+    d0: f64,
+    d1: f64,
+}
+
+#[derive(Clone)]
+struct SlabFootprint {
+    top_verts: BTreeSet<usize>,
+    top_edges: BTreeSet<Edge>,
+}
+
+fn extract_cycles(
+    links: &BTreeMap<Edge, Vec<Edge>>,
+    active: &BTreeSet<usize>,
+    faces: &[SliceFace],
+    time: &[f64],
+    t0: f64,
+    t1: f64,
+) -> Result<Vec<SlabCycle>, Refusal> {
+    if links.is_empty() || links.values().any(|neighbors| neighbors.len() != 2) {
+        return Err(bad("AutoKnit iso-contour is open or branching"));
+    }
+    let mut visited: BTreeSet<Edge> = BTreeSet::new();
+    let mut edge_cycle: BTreeMap<Edge, usize> = BTreeMap::new();
+    let mut cycle_edges: Vec<BTreeSet<Edge>> = Vec::new();
+    for &start in links.keys() {
+        if !visited.insert(start) {
+            continue;
         }
-        if fraction == 1.0 {
-            let last = self.bands.last().expect("nonempty bands");
-            return (1.0, last.p1);
-        }
-        let target = fraction * self.height_m;
-        let index = self
-            .bands
-            .partition_point(|b| b.start_m + b.height_m < target);
-        let band = &self.bands[index];
-        let distance = target - band.start_m;
-        let (mut lo, mut hi) = (0.0, 1.0);
-        for _ in 0..56 {
-            let mid = 0.5 * (lo + hi);
-            if band.distance(mid) < distance {
-                lo = mid;
-            } else {
-                hi = mid;
+        let cid = cycle_edges.len();
+        let mut comp = BTreeSet::new();
+        let mut pending = vec![start];
+        while let Some(e) = pending.pop() {
+            comp.insert(e);
+            edge_cycle.insert(e, cid);
+            for &nbr in &links[&e] {
+                if visited.insert(nbr) {
+                    pending.push(nbr);
+                }
             }
         }
-        let f = 0.5 * (lo + hi);
-        (
-            band.t0 + f * (band.t1 - band.t0),
-            band.p0 + f * (band.p1 - band.p0),
-        )
+        cycle_edges.push(comp);
+    }
+    let mut cycles: Vec<SlabCycle> = cycle_edges
+        .into_iter()
+        .map(|edges| {
+            let mut bot_verts = BTreeSet::new();
+            let mut bot_edges = BTreeSet::new();
+            let mut top_verts = BTreeSet::new();
+            let mut top_edges = BTreeSet::new();
+            for &(a, b) in &edges {
+                if time[a] == t0 {
+                    bot_verts.insert(a);
+                } else if time[b] == t0 {
+                    bot_verts.insert(b);
+                } else {
+                    bot_edges.insert((a, b));
+                }
+                if time[a] == t1 {
+                    top_verts.insert(a);
+                } else if time[b] == t1 {
+                    top_verts.insert(b);
+                } else {
+                    top_edges.insert((a, b));
+                }
+            }
+            SlabCycle {
+                edges,
+                bot_verts,
+                bot_edges,
+                top_verts,
+                top_edges,
+                p0: 0.0,
+                p1: 0.0,
+                d0: 0.0,
+                d1: 0.0,
+            }
+        })
+        .collect();
+    for &i in active {
+        let face = &faces[i];
+        let mut crossings = Vec::with_capacity(2);
+        for (a, b) in [
+            (face.vertices[0], face.vertices[1]),
+            (face.vertices[1], face.vertices[2]),
+            (face.vertices[2], face.vertices[0]),
+        ] {
+            if (time[a] <= t0 && time[b] >= t1) || (time[b] <= t0 && time[a] >= t1) {
+                crossings.push(edge(a, b));
+            }
+        }
+        let cid = edge_cycle[&crossings[0]];
+        if edge_cycle[&crossings[1]] != cid {
+            return Err(bad("AutoKnit iso-contour face bridges distinct cycles"));
+        }
+        let l0 = face.length(t0);
+        let l1 = face.length(t1);
+        cycles[cid].p0 += l0;
+        cycles[cid].p1 += l1;
+        cycles[cid].d0 += l0 / face.gradient;
+        cycles[cid].d1 += l1 / face.gradient;
+    }
+    for cyc in &cycles {
+        if [cyc.p0, cyc.p1, cyc.d0, cyc.d1]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+        {
+            return Err(bad(
+                "harmonic shell branch has an unmeasurable contour or normal span",
+            ));
+        }
+    }
+    Ok(cycles)
+}
+
+impl ReebMergeTree {
+    pub(super) fn build(shell: &EaseShellMesh, max_flips: usize) -> Result<Self, Refusal> {
+        let orig_metric = admit_surface(shell)?;
+        let start_rings: Vec<_> = shell.boundary_rings.iter().filter(|r| r.is_start).collect();
+        let end_rings: Vec<_> = shell
+            .boundary_rings
+            .iter()
+            .filter(|r| !r.is_start)
+            .collect();
+        if start_rings.len() < 2 || end_rings.len() != 1 {
+            return Err(bad(format!(
+                "AutoKnit multi-branch synthesis requires a bottom-up merge tree (>= 2 start openings merging into 1 terminal opening; got {} start, {} end)",
+                start_rings.len(),
+                end_rings.len()
+            ))
+            .repair("orient multiple limb starts (is_start=true) merging into one terminal opening (is_start=false), or use separate annular shells / the panel drafter"));
+        }
+        let mut idt_metric = orig_metric.clone();
+        let flips = idt_metric.make_delaunay(max_flips)?;
+        let mut fixed = vec![None; shell.vertices_m.len()];
+        for ring in &shell.boundary_rings {
+            for &v in &ring.vertices {
+                fixed[v as usize] = Some(if ring.is_start { 0.0 } else { 1.0 });
+            }
+        }
+        let (time, min_weight) = idt_metric.harmonic_time(&fixed)?;
+        let idt_has_boundary_ear = idt_metric.triangles.iter().any(|&tri| {
+            let t0 = time[tri[0]].min(time[tri[1]]).min(time[tri[2]]);
+            let t2 = time[tri[0]].max(time[tri[1]]).max(time[tri[2]]);
+            t0 == t2
+        });
+        let slice_metric = if idt_has_boundary_ear {
+            &orig_metric
+        } else {
+            &idt_metric
+        };
+        let mut faces = Vec::with_capacity(slice_metric.triangles.len());
+        for &triangle in &slice_metric.triangles {
+            faces.push(SliceFace::new(triangle, slice_metric, &time)?);
+        }
+
+        let mut events = Vec::with_capacity(faces.len() * 3);
+        for (i, face) in faces.iter().enumerate() {
+            events.push((face.times[0], i, 1_i8));
+            events.push((face.times[1], i, 0_i8));
+            events.push((face.times[2], i, -1_i8));
+        }
+        events.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+
+        let ring_centroid_x = |verts: &[u32]| -> f64 {
+            verts
+                .iter()
+                .map(|&v| shell.vertices_m[v as usize][0])
+                .sum::<f64>()
+                / verts.len().max(1) as f64
+        };
+        let cycle_centroid_x = |cyc: &SlabCycle| -> f64 {
+            let mut sum = 0.0;
+            let mut cnt = 0usize;
+            for &(a, b) in &cyc.edges {
+                sum += 0.5 * (shell.vertices_m[a][0] + shell.vertices_m[b][0]);
+                cnt += 1;
+            }
+            sum / cnt.max(1) as f64
+        };
+
+        let mut active = BTreeSet::new();
+        let mut cursor = 0;
+        let mut visits = 0usize;
+        let mut branches: Vec<ReebBranch> = Vec::new();
+        let mut saddles: Vec<ReebMergeSaddle> = Vec::new();
+        let mut prev_active: Vec<(usize, SlabFootprint)> = Vec::new();
+        let mut first_slab = true;
+        let mut last_t1 = 0.0;
+
+        while cursor < events.len() {
+            let t0 = events[cursor].0;
+            while cursor < events.len() && events[cursor].0 == t0 {
+                let (_, face, action) = events[cursor];
+                if action == 1 {
+                    active.insert(face);
+                } else if action == -1 {
+                    active.remove(&face);
+                }
+                cursor += 1;
+            }
+            if cursor == events.len() {
+                break;
+            }
+            let t1 = events[cursor].0;
+            last_t1 = t1;
+            visits = visits.checked_add(active.len()).ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "AutoKnit contour work overflow",
+                )
+            })?;
+            if visits > MAX_CONTOUR_FACE_VISITS {
+                return Err(Refusal::new(
+                    RefusalCode::BudgetExceeded,
+                    "AutoKnit Reeb-graph contour sweep exceeds its bounded face work",
+                )
+                .repair(
+                    "supply a smaller branched shell while preserving its measured boundaries",
+                ));
+            }
+            let mut links: BTreeMap<Edge, Vec<Edge>> = BTreeMap::new();
+            for &i in &active {
+                let face = &faces[i];
+                let mut crossings = Vec::with_capacity(2);
+                for (a, b) in [
+                    (face.vertices[0], face.vertices[1]),
+                    (face.vertices[1], face.vertices[2]),
+                    (face.vertices[2], face.vertices[0]),
+                ] {
+                    if (time[a] <= t0 && time[b] >= t1) || (time[b] <= t0 && time[a] >= t1) {
+                        crossings.push(edge(a, b));
+                    }
+                }
+                if crossings.len() != 2 {
+                    return Err(bad("harmonic shell has a degenerate iso-contour face"));
+                }
+                links.entry(crossings[0]).or_default().push(crossings[1]);
+                links.entry(crossings[1]).or_default().push(crossings[0]);
+            }
+            let cycles = extract_cycles(&links, &active, &faces, &time, t0, t1)?;
+            let make_band = |cyc: &SlabCycle, start_m: f64| -> Result<CoareaBand, Refusal> {
+                let mut band = CoareaBand {
+                    t0,
+                    t1,
+                    p0: cyc.p0,
+                    p1: cyc.p1,
+                    d0: cyc.d0,
+                    d1: cyc.d1,
+                    start_m,
+                    height_m: 0.0,
+                };
+                band.height_m = band.distance(1.0);
+                if !band.height_m.is_finite() || band.height_m <= 0.0 {
+                    return Err(bad(
+                        "harmonic shell normal-span integration is not positive and finite",
+                    ));
+                }
+                Ok(band)
+            };
+
+            if first_slab {
+                first_slab = false;
+                if t0 != 0.0 || cycles.len() != start_rings.len() {
+                    return Err(bad(format!(
+                        "harmonic Reeb sweep at t=0 found {} initial cycles for {} declared start rings",
+                        cycles.len(),
+                        start_rings.len()
+                    )));
+                }
+                let mut matched_rings = BTreeSet::new();
+                let mut next_active = Vec::with_capacity(cycles.len());
+                for cyc in &cycles {
+                    let ring = start_rings
+                        .iter()
+                        .find(|r| {
+                            let rset: BTreeSet<usize> =
+                                r.vertices.iter().map(|&v| v as usize).collect();
+                            !cyc.bot_verts.is_empty() && cyc.bot_verts.is_subset(&rset)
+                        })
+                        .ok_or_else(|| {
+                            bad("initial Reeb contour does not match a declared start boundary ring")
+                        })?;
+                    if !matched_rings.insert(ring.name.as_str()) {
+                        return Err(bad(
+                            "multiple initial Reeb contours matched the same start boundary ring",
+                        ));
+                    }
+                    if (cyc.p0 - ring.perimeter_m).abs() > 1e-8 * ring.perimeter_m.max(1.0) {
+                        return Err(bad(format!(
+                            "start ring '{}' intrinsic contour perimeter disagrees with source boundary",
+                            ring.name
+                        )));
+                    }
+                    let band = make_band(cyc, 0.0)?;
+                    let id = branches.len();
+                    let height_m = band.height_m;
+                    branches.push(ReebBranch {
+                        start_ring: Some(ring.name.clone()),
+                        end_ring: None,
+                        t_end: t1,
+                        height_m,
+                        start_centroid_x: ring_centroid_x(&ring.vertices),
+                        bands: vec![band],
+                    });
+                    next_active.push((
+                        id,
+                        SlabFootprint {
+                            top_verts: cyc.top_verts.clone(),
+                            top_edges: cyc.top_edges.clone(),
+                        },
+                    ));
+                }
+                prev_active = next_active;
+                continue;
+            }
+
+            // Match previous slab branches to current slab cycles via shared crossing edges or
+            // shared vertices at harmonic level t0.
+            let n_prev = prev_active.len();
+            let n_cur = cycles.len();
+            let mut adj_prev = vec![Vec::<usize>::new(); n_prev];
+            let mut adj_cur = vec![Vec::<usize>::new(); n_cur];
+            for (pi, (_, fp)) in prev_active.iter().enumerate() {
+                for (ci, cyc) in cycles.iter().enumerate() {
+                    if !fp.top_edges.is_disjoint(&cyc.bot_edges)
+                        || !fp.top_verts.is_disjoint(&cyc.bot_verts)
+                    {
+                        adj_prev[pi].push(ci);
+                        adj_cur[ci].push(pi);
+                    }
+                }
+            }
+            let mut seen_prev = vec![false; n_prev];
+            let mut seen_cur = vec![false; n_cur];
+            let mut next_active = Vec::with_capacity(n_cur);
+
+            for pi0 in 0..n_prev {
+                if seen_prev[pi0] {
+                    continue;
+                }
+                let mut comp_prev = Vec::new();
+                let mut comp_cur = Vec::new();
+                let mut stack_p = vec![pi0];
+                seen_prev[pi0] = true;
+                while let Some(p) = stack_p.pop() {
+                    comp_prev.push(p);
+                    for &c in &adj_prev[p] {
+                        if !seen_cur[c] {
+                            seen_cur[c] = true;
+                            comp_cur.push(c);
+                            for &p2 in &adj_cur[c] {
+                                if !seen_prev[p2] {
+                                    seen_prev[p2] = true;
+                                    stack_p.push(p2);
+                                }
+                            }
+                        }
+                    }
+                }
+                match (comp_prev.len(), comp_cur.len()) {
+                    (1, 1) => {
+                        let bid = prev_active[comp_prev[0]].0;
+                        let cyc = &cycles[comp_cur[0]];
+                        let band = make_band(cyc, branches[bid].height_m)?;
+                        branches[bid].height_m += band.height_m;
+                        branches[bid].t_end = t1;
+                        branches[bid].bands.push(band);
+                        next_active.push((
+                            bid,
+                            SlabFootprint {
+                                top_verts: cyc.top_verts.clone(),
+                                top_edges: cyc.top_edges.clone(),
+                            },
+                        ));
+                    }
+                    (k, 1) if k >= 2 => {
+                        let mut in_branches: Vec<usize> =
+                            comp_prev.iter().map(|&p| prev_active[p].0).collect();
+                        in_branches.sort_by(|&a, &b| {
+                            branches[a]
+                                .start_centroid_x
+                                .total_cmp(&branches[b].start_centroid_x)
+                                .then(a.cmp(&b))
+                        });
+                        let cyc = &cycles[comp_cur[0]];
+                        let band = make_band(cyc, 0.0)?;
+                        let out_id = branches.len();
+                        let height_m = band.height_m;
+                        branches.push(ReebBranch {
+                            start_ring: None,
+                            end_ring: None,
+                            t_end: t1,
+                            height_m,
+                            start_centroid_x: cycle_centroid_x(cyc),
+                            bands: vec![band],
+                        });
+                        saddles.push(ReebMergeSaddle {
+                            harmonic_time: t0,
+                            in_branches,
+                            out_branch: out_id,
+                        });
+                        next_active.push((
+                            out_id,
+                            SlabFootprint {
+                                top_verts: cyc.top_verts.clone(),
+                                top_edges: cyc.top_edges.clone(),
+                            },
+                        ));
+                    }
+                    (1, k) if k >= 2 => {
+                        return Err(bad(format!(
+                            "AutoKnit Reeb graph detected a split saddle at harmonic level {t0:.4} (1 -> {k} branches); closed-tube bottom-up synthesis requires a merge tree"
+                        ))
+                        .repair("use a genus-zero merge-tree shell (limb starts merging into one trunk/neck) or the branched panel drafter"));
+                    }
+                    (k1, k2) => {
+                        return Err(bad(format!(
+                            "AutoKnit Reeb graph encountered unsupported {k1} -> {k2} saddle topology at harmonic level {t0:.4}"
+                        ))
+                        .repair("repair the source shell topology so saddles form clean binary/ternary merges"));
+                    }
+                }
+            }
+            if seen_cur.iter().any(|&s| !s) {
+                return Err(bad(format!(
+                    "AutoKnit Reeb graph detected a spurious interior contour birth at harmonic level {t0:.4}"
+                )));
+            }
+            prev_active = next_active;
+        }
+
+        if prev_active.len() != 1 || last_t1 != 1.0 {
+            return Err(bad(
+                "AutoKnit Reeb merge tree did not converge to one terminal opening at t=1",
+            ));
+        }
+        let root_branch = prev_active[0].0;
+        let end_ring = end_rings[0];
+        let last_band = branches[root_branch]
+            .bands
+            .last()
+            .expect("root branch has bands");
+        if (last_band.p1 - end_ring.perimeter_m).abs() > 1e-8 * end_ring.perimeter_m.max(1.0) {
+            return Err(bad(format!(
+                "terminal ring '{}' intrinsic contour perimeter disagrees with source boundary",
+                end_ring.name
+            )));
+        }
+        branches[root_branch].end_ring = Some(end_ring.name.clone());
+        // Strict tree invariant: starting leaves minus total merged children + 1 == 1 root.
+        let total_merged_in: usize = saddles.iter().map(|s| s.in_branches.len()).sum();
+        if start_rings.len() + saddles.len() != total_merged_in + 1 {
+            return Err(bad(
+                "AutoKnit Reeb graph failed strict merge-tree acyclicity verification",
+            ));
+        }
+        Ok(Self {
+            flips,
+            min_weight,
+            branches,
+            saddles,
+            root_branch,
+        })
     }
 }
 
@@ -302,6 +847,7 @@ impl SliceFace {
     }
 }
 
+#[derive(Clone)]
 struct MetricMesh {
     triangles: Vec<[usize; 3]>,
     lengths: BTreeMap<Edge, f64>,
@@ -467,7 +1013,7 @@ impl MetricMesh {
     }
 }
 
-fn admit_annulus(shell: &EaseShellMesh) -> Result<MetricMesh, Refusal> {
+fn admit_surface(shell: &EaseShellMesh) -> Result<MetricMesh, Refusal> {
     if shell.vertices_m.len() > MAX_VERTICES || shell.triangles.len() > MAX_TRIANGLES {
         return Err(Refusal::new(
             RefusalCode::BudgetExceeded,
@@ -478,14 +1024,17 @@ fn admit_annulus(shell: &EaseShellMesh) -> Result<MetricMesh, Refusal> {
     }
     if shell.vertices_m.len() < 6 || shell.triangles.len() < 4 {
         return Err(bad(
-            "AutoKnit shell has too few vertices or faces for an annulus",
+            "AutoKnit shell has too few vertices or faces for an orientable shaping surface",
         ));
     }
-    if shell.boundary_rings.len() != 2
-        || shell.boundary_rings.iter().filter(|r| r.is_start).count() != 1
-    {
-        return Err(bad("AutoKnit currently requires one start and one end boundary on a connected annulus; multi-ring branch synthesis is unsupported")
-            .repair("supply a sleeve/tube annulus or use the explicit branched pullover drafter"));
+    let ring_count = shell.boundary_rings.len();
+    let start_count = shell.boundary_rings.iter().filter(|r| r.is_start).count();
+    let end_count = ring_count.saturating_sub(start_count);
+    if !(2..=6).contains(&ring_count) || start_count == 0 || end_count == 0 {
+        return Err(bad(
+            "AutoKnit requires 2–6 named boundary openings with at least one start and one end opening",
+        )
+        .repair("supply an annular shell or a genus-zero merge-tree shell with valid start/end openings"));
     }
     if shell.source_body_sha256.trim().is_empty() {
         return Err(Refusal::new(
@@ -572,8 +1121,13 @@ fn admit_annulus(shell: &EaseShellMesh) -> Result<MetricMesh, Refusal> {
             "AutoKnit rings do not cover every source boundary edge",
         ));
     }
-    if vertices.len() as i64 - incidence.len() as i64 + triangles.len() as i64 != 0 {
-        return Err(bad("AutoKnit shell is not a genus-zero annulus"));
+    let expected_chi = 2 - ring_count as i64;
+    let actual_chi = vertices.len() as i64 - incidence.len() as i64 + triangles.len() as i64;
+    if actual_chi != expected_chi {
+        return Err(bad(format!(
+            "AutoKnit shell is not a genus-zero surface (Euler characteristic {actual_chi} != {expected_chi} for {ring_count} openings)"
+        ))
+        .repair("remove handles or non-manifold tunnels so the shaping shell has genus zero"));
     }
     let mut adjacency = vec![Vec::new(); vertices.len()];
     for &(a, b) in incidence.keys() {

@@ -15,6 +15,7 @@ use ftx_core::shaping::EaseShellMesh;
 use ftx_core::{Refusal, RefusalCode};
 use serde::{Deserialize, Serialize};
 
+use super::draft::{HalfGaugeRounds, connect_half_gauge_increases};
 use super::ir::{
     Bed, CamStitchSetting, CarrierId, CourseDir, GaugeSpec, KNIT_SCHEMA, KnitDoc, KnitPass,
     LoopKind, ParentRef, StitchNode, YarnRun,
@@ -155,7 +156,12 @@ pub fn draft_autoknit_from_shell(
             "AutoKnit max_idt_flips exceeds the bounded limit of 100000",
         ));
     }
-    let field = geometry::AnnularField::build(shell, cfg.max_idt_flips)?;
+    let field = match geometry::HarmonicField::build(shell, cfg.max_idt_flips)? {
+        geometry::HarmonicField::Annular(field) => field,
+        geometry::HarmonicField::MergeTree(tree) => {
+            return draft_autoknit_merge_tree(shell, tree, gauge, profile, cfg);
+        }
+    };
     let source_shell_sha256 = canonical_json_sha256(shell)?;
     let shell_height_mm = field.height_m * 1000.0;
 
@@ -519,6 +525,736 @@ fn check_shaping_reach(from: i32, to: i32, profile: &MachineProfile) -> Result<(
         .repair("reduce the source shell taper per course or use a finer course gauge"));
     }
     Ok(())
+}
+
+/// Synthesize a V-bed-VM-verifiable interleaved half-gauge multi-tube `KnitDoc` from a genus-zero
+/// Reeb merge tree (e.g., two sleeves + torso merging at underarm saddles into one raglan yoke).
+fn draft_autoknit_merge_tree(
+    shell: &EaseShellMesh,
+    tree: geometry::ReebMergeTree,
+    gauge: &GaugeSpec,
+    profile: &MachineProfile,
+    cfg: &AutoKnitConfig,
+) -> Result<AutoKnitReport, Refusal> {
+    let source_shell_sha256 = canonical_json_sha256(shell)?;
+    let course_height_mm = gauge.blocked_course_height_mm();
+    let wale_pitch_mm = gauge.blocked_wale_pitch_mm();
+
+    // Collapse any tiny (< 2 course) intermediate non-leaf branch between near-simultaneous
+    // left/right underarm saddles directly into its parent merge saddle so symmetric and slightly
+    // staggered anatomical armpits produce one clean 3-tube raglan join without 0-course stubs.
+    let mut saddle_by_out: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut saddle_time: BTreeMap<usize, f64> = BTreeMap::new();
+    for s in &tree.saddles {
+        saddle_by_out.insert(s.out_branch, s.in_branches.clone());
+        saddle_time.insert(s.out_branch, s.harmonic_time);
+    }
+    let mut active_saddles: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    fn collect_effective_children(
+        branch_id: usize,
+        tree: &geometry::ReebMergeTree,
+        saddle_by_out: &BTreeMap<usize, Vec<usize>>,
+        course_height_mm: f64,
+        out_children: &mut Vec<usize>,
+        active_saddles: &mut BTreeMap<usize, Vec<usize>>,
+    ) {
+        let Some(children) = saddle_by_out.get(&branch_id) else {
+            out_children.push(branch_id);
+            return;
+        };
+        let mut resolved = Vec::new();
+        for &c in children {
+            let is_leaf = tree.branches[c].start_ring.is_some();
+            let c_courses = (tree.branches[c].height_m * 1000.0 / course_height_mm).round();
+            if !is_leaf && c_courses < 2.0 && saddle_by_out.contains_key(&c) {
+                collect_effective_children(
+                    c,
+                    tree,
+                    saddle_by_out,
+                    course_height_mm,
+                    &mut resolved,
+                    active_saddles,
+                );
+            } else {
+                if saddle_by_out.contains_key(&c) {
+                    let mut sub = Vec::new();
+                    collect_effective_children(
+                        c,
+                        tree,
+                        saddle_by_out,
+                        course_height_mm,
+                        &mut sub,
+                        active_saddles,
+                    );
+                    active_saddles.insert(c, sub);
+                }
+                resolved.push(c);
+            }
+        }
+        out_children.extend(resolved);
+    }
+    let mut root_children = Vec::new();
+    collect_effective_children(
+        tree.root_branch,
+        &tree,
+        &saddle_by_out,
+        course_height_mm,
+        &mut root_children,
+        &mut active_saddles,
+    );
+    active_saddles.insert(tree.root_branch, root_children);
+
+    // Order children deterministically left-to-right (anatomical left_wrist_cuff | waist_hem |
+    // right_wrist_cuff when present, else by start_centroid_x).
+    let branch_sort_key = |bid: usize| -> (u8, i64, usize) {
+        let b = &tree.branches[bid];
+        let rank = match b.start_ring.as_deref() {
+            Some("left_wrist_cuff" | "left_ankle_cuff") => 0,
+            Some("waist_hem" | "hem") => 1,
+            Some("right_wrist_cuff" | "right_ankle_cuff") => 2,
+            _ => 1,
+        };
+        (rank, (b.start_centroid_x * 1e6).round() as i64, bid)
+    };
+    for children in active_saddles.values_mut() {
+        children.sort_by_key(|&bid| branch_sort_key(bid));
+        if children.len() > 3 {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "AutoKnit merge saddle joins {} branches simultaneously; single-round underarm racking supports at most 3 branches",
+                    children.len()
+                ),
+            )
+            .repair("separate merge saddles or supply a 2- or 3-branch merge tree"));
+        }
+    }
+
+    // Collect participating branches and leaf order via left-to-right DFS from root.
+    let mut leaves: Vec<usize> = Vec::new();
+    let mut topo_bottom_up: Vec<usize> = Vec::new();
+    fn dfs_order(
+        bid: usize,
+        active_saddles: &BTreeMap<usize, Vec<usize>>,
+        leaves: &mut Vec<usize>,
+        post: &mut Vec<usize>,
+    ) {
+        if let Some(children) = active_saddles.get(&bid) {
+            for &c in children {
+                dfs_order(c, active_saddles, leaves, post);
+            }
+        } else {
+            leaves.push(bid);
+        }
+        post.push(bid);
+    }
+    dfs_order(
+        tree.root_branch,
+        &active_saddles,
+        &mut leaves,
+        &mut topo_bottom_up,
+    );
+
+    if leaves.len() < 2 {
+        return Err(Refusal::new(
+            RefusalCode::DegenerateGeometry,
+            "AutoKnit merge tree requires at least two starting leaf branches",
+        ));
+    }
+
+    // Assign distinct available yarn carriers from profile.carrier_ids, with cfg.carrier_id on
+    // the leftmost leaf so the final unified upper tube finishes on cfg.carrier_id.
+    let mut leaf_carriers: Vec<CarrierId> = Vec::with_capacity(leaves.len());
+    leaf_carriers.push(cfg.carrier_id.clone());
+    for cid in &profile.carrier_ids {
+        if leaf_carriers.len() == leaves.len() {
+            break;
+        }
+        if !leaf_carriers.contains(cid) {
+            leaf_carriers.push(cid.clone());
+        }
+    }
+    if leaf_carriers.len() < leaves.len() {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "AutoKnit Reeb merge tree requires {} distinct available yarn carriers, but '{}' provides {}",
+                leaves.len(),
+                profile.id,
+                profile.carrier_ids.len()
+            ),
+        )
+        .repair("select a multi-carrier V-bed machine profile with enough yarn carriers"));
+    }
+    let mut branch_carrier: BTreeMap<usize, CarrierId> = BTreeMap::new();
+    for (&leaf_id, cid) in leaves.iter().zip(&leaf_carriers) {
+        branch_carrier.insert(leaf_id, cid.clone());
+    }
+    for &bid in &topo_bottom_up {
+        if let Some(children) = active_saddles.get(&bid) {
+            let inherited = branch_carrier[&children[0]].clone();
+            branch_carrier.insert(bid, inherited);
+        }
+    }
+
+    // Course counts per branch (every branch has at least 4 courses for clean anchor + shaping;
+    // root includes terminal bind-off on its last course).
+    let mut branch_courses: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut depth_below: BTreeMap<usize, u32> = BTreeMap::new();
+    for &bid in &topo_bottom_up {
+        let h_mm = tree.branches[bid].height_m * 1000.0;
+        let raw = (h_mm / course_height_mm).round();
+        if !raw.is_finite() || raw > f64::from(MAX_AUTOKNIT_COURSES) {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!("AutoKnit branch {bid} height {h_mm:.1} mm exceeds course cap"),
+            ));
+        }
+        let min_c = if bid == tree.root_branch { 4.0 } else { 4.0 };
+        if raw < 2.0 {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!(
+                    "AutoKnit branch {bid} ({h_mm:.1} mm) is too short for formed courses at the selected gauge"
+                ),
+            ));
+        }
+        let c = raw.max(min_c) as u32;
+        branch_courses.insert(bid, c);
+        let below = match active_saddles.get(&bid) {
+            Some(children) => children.iter().map(|ch| depth_below[ch]).max().unwrap_or(0),
+            None => 0,
+        };
+        let total = below.checked_add(c).ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::BudgetExceeded,
+                "AutoKnit merge-tree course count overflow",
+            )
+        })?;
+        if total > MAX_AUTOKNIT_COURSES {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!("AutoKnit merge tree exceeds {MAX_AUTOKNIT_COURSES}-course cap"),
+            ));
+        }
+        depth_below.insert(bid, total);
+    }
+
+    // Schedule global [start_course, finish_course] for every branch so sibling branches finish
+    // simultaneously on `join_course - 1`. Course 0 is the earliest cast-on; `end_course` is the
+    // terminal bind-off course of `root_branch`.
+    let root_total = depth_below[&tree.root_branch];
+    let end_course = root_total; // course 0..=end_course (root_total formed courses after earliest cast-on)
+    let mut start_course: BTreeMap<usize, u32> = BTreeMap::new();
+    let mut finish_course: BTreeMap<usize, u32> = BTreeMap::new();
+    fn assign_schedule(
+        bid: usize,
+        finish: u32,
+        is_root: bool,
+        active_saddles: &BTreeMap<usize, Vec<usize>>,
+        branch_courses: &BTreeMap<usize, u32>,
+        start_course: &mut BTreeMap<usize, u32>,
+        finish_course: &mut BTreeMap<usize, u32>,
+    ) {
+        let len = branch_courses[&bid];
+        // For root: finish = end_course, bind-off on end_course, so root runs len+1 indices
+        // (join_course ..= end_course) where join_course = end_course - len + 1? Keep exact
+        // `len` active rounds for non-root (`finish + 1 - len ..= finish`), and for root
+        // `join_course = finish - len` ..= `finish` (len formed rounds + bind-off at finish).
+        let start = if is_root {
+            finish - len + 1
+        } else {
+            finish + 1 - len
+        };
+        start_course.insert(bid, start);
+        finish_course.insert(bid, finish);
+        if let Some(children) = active_saddles.get(&bid) {
+            for &c in children {
+                assign_schedule(
+                    c,
+                    start - 1,
+                    false,
+                    active_saddles,
+                    branch_courses,
+                    start_course,
+                    finish_course,
+                );
+            }
+        }
+    }
+    assign_schedule(
+        tree.root_branch,
+        end_course,
+        true,
+        &active_saddles,
+        &branch_courses,
+        &mut start_course,
+        &mut finish_course,
+    );
+    // Shift so earliest leaf cast-on starts at course 0.
+    let min_start = *start_course.values().min().unwrap_or(&0);
+    if min_start > 0 {
+        for v in start_course.values_mut() {
+            *v -= min_start;
+        }
+        for v in finish_course.values_mut() {
+            *v -= min_start;
+        }
+    }
+    let final_end_course = finish_course[&tree.root_branch];
+
+    // Compute per-branch logical wale width schedules (HalfGaugeRounds uses 2*width physical
+    // needles per tube: Front on 2*w, Back on 2*w+1) and contiguous bed intervals.
+    let target_logical_width = |girth_mm: f64| -> Result<i32, Refusal> {
+        let per_bed = (girth_mm / (2.0 * wale_pitch_mm)).round();
+        if !per_bed.is_finite() || per_bed > f64::from(profile.needle_count / 2) {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "AutoKnit branch girth {girth_mm:.1} mm exceeds half-gauge bed capacity on '{}'",
+                    profile.id
+                ),
+            ));
+        }
+        if per_bed < 4.0 {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!(
+                    "AutoKnit branch girth {girth_mm:.1} mm is too narrow for an eight-stitch tube at the selected gauge"
+                ),
+            ));
+        }
+        Ok(per_bed as i32)
+    };
+
+    // Plan each branch's logical width per local course index (respecting <= 2 logical wales/round
+    // change for half-gauge connected increases & racking, and matching join-saddle width cleanly).
+    let mut branch_widths: BTreeMap<usize, Vec<i32>> = BTreeMap::new();
+    let mut branch_girths_mm: BTreeMap<usize, Vec<(f64, f64)>> = BTreeMap::new();
+    let mut branch_left_at_finish: BTreeMap<usize, i32> = BTreeMap::new();
+    let mut branch_right_at_finish: BTreeMap<usize, i32> = BTreeMap::new();
+
+    // First pass: leaf widths (anchor round 0 and 1 equal so connected increases have an established
+    // plain edge, and rate-limit per-round growth/shrink to <= 2 logical wales = 1 per edge).
+    for &bid in &topo_bottom_up {
+        let s = start_course[&bid];
+        let f = finish_course[&bid];
+        let n_rounds = (f - s + 1) as usize;
+        let b = &tree.branches[bid];
+        let mut samples = Vec::with_capacity(n_rounds);
+        let mut raw_w = Vec::with_capacity(n_rounds);
+        for k in 0..n_rounds {
+            let frac = if n_rounds <= 1 {
+                1.0
+            } else {
+                k as f64 / (n_rounds - 1) as f64
+            };
+            let (ht, perim_m) = b.contour(frac);
+            let girth_mm = perim_m * 1000.0;
+            samples.push((ht, girth_mm));
+            raw_w.push(target_logical_width(girth_mm)?);
+        }
+        let mut planned = raw_w.clone();
+        if let Some(children) = active_saddles.get(&bid) {
+            // Merge output starts at the exact joined width: sum(child final widths) - (k - 1),
+            // then narrows monotonically at <= 2 logical wales/round toward the terminal opening.
+            let joined_w: i32 = children
+                .iter()
+                .map(|c| *branch_widths[c].last().expect("child widths"))
+                .sum::<i32>()
+                - (children.len() as i32 - 1);
+            planned[0] = joined_w.max(4);
+            for k in 1..n_rounds {
+                let prev = planned[k - 1];
+                let tgt = raw_w[k];
+                let lo = (prev - 2).max(4);
+                planned[k] = tgt.clamp(lo, prev);
+            }
+            if bid == tree.root_branch && n_rounds >= 2 {
+                // Terminal bind-off must match penultimate course width cleanly.
+                let term = planned[n_rounds - 2];
+                planned[n_rounds - 1] = term;
+            }
+        } else {
+            // Leaf tube: keep width <= final arrival width so sibling tubes pack contiguously on
+            // the needle bed without inter-tube collisions, keep rounds 0..=1 identical so
+            // connected increases always start on an established plain round, and hold at least
+            // one plain round after any decrease before increasing again so every half-gauge split
+            // originates from a plain single-parent Knit/Purl edge stitch.
+            let max_reachable = raw_w[0].max(4) + 2 * (n_rounds.saturating_sub(2) as i32);
+            let final_w = (*raw_w.last().expect("leaf raw widths"))
+                .min(max_reachable)
+                .max(4);
+            planned[0] = raw_w[0].min(final_w).max(4);
+            if n_rounds >= 2 {
+                planned[1] = planned[0];
+            }
+            for k in 2..n_rounds {
+                let prev = planned[k - 1];
+                let prev_decreased = planned[k - 1] < planned[k - 2];
+                let rem = (n_rounds - 1 - k) as i32;
+                let min_needed = (final_w - 2 * rem).max(4);
+                let hi = if prev_decreased {
+                    prev
+                } else {
+                    (prev + 2).min(final_w)
+                };
+                // Only decrease if there is room for one mandatory plain round after the decrease
+                // before climbing back to `final_w` at +2 wales/round.
+                let min_after_dec = if rem > 0 {
+                    (final_w - 2 * (rem - 1)).max(4)
+                } else {
+                    final_w
+                };
+                let lo = if raw_w[k] < prev {
+                    (prev - 2).max(min_after_dec).min(prev)
+                } else {
+                    prev
+                };
+                let lo = lo.max(min_needed).min(hi);
+                planned[k] = raw_w[k].clamp(lo, hi);
+            }
+        }
+        branch_widths.insert(bid, planned);
+        branch_girths_mm.insert(bid, samples);
+    }
+
+    // Allocate contiguous logical needle intervals left-to-right across leaves.
+    let mut cursor_wale = 0i32;
+    let mut leaf_slot: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    for &lid in &leaves {
+        let w = *branch_widths[&lid].last().expect("leaf final width");
+        leaf_slot.insert(lid, (cursor_wale, w));
+        cursor_wale += w;
+    }
+    let required_needles = 2 * i64::from(cursor_wale);
+    if required_needles > i64::from(profile.needle_count) {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "AutoKnit Reeb merge tree needs {required_needles} half-gauge needles, but '{}' has {}",
+                profile.id, profile.needle_count
+            ),
+        )
+        .repair("use a wider needle bed or a coarser gauge"));
+    }
+
+    // Track logical interval [left, right] of every branch at every course and synthesize stitches
+    // via HalfGaugeRounds.
+    let est_loop_mm = 2.6 * wale_pitch_mm;
+    let mut builder = HalfGaugeRounds {
+        yarn_id: &cfg.yarn_id,
+        cam_setting: cfg.cam_setting,
+        profile,
+        loop_length_mm: est_loop_mm,
+        stitches: Vec::new(),
+        passes: Vec::new(),
+    };
+    let mut live_loops: BTreeMap<usize, BTreeMap<(Bed, i32), u32>> = BTreeMap::new();
+    let mut courses_report: Vec<AutoKnitCourse> = Vec::with_capacity(final_end_course as usize + 1);
+    let mut saddle_courses: Vec<(usize, u32, f64, usize)> = Vec::new();
+
+    // Compute per-branch logical [left, width] for leaves from leaf_slot; internal branches inherit
+    // exact joined bounds at their saddle course.
+    let mut branch_center: BTreeMap<usize, (i32, i32)> = leaf_slot.clone();
+
+    for course in 0..=final_end_course {
+        let mut course_girth_mm = 0.0;
+        let mut course_stitches = 0u32;
+        let mut course_t_sum = 0.0;
+        let mut course_t_cnt = 0usize;
+
+        for &bid in &topo_bottom_up {
+            let s = start_course[&bid];
+            let f = finish_course[&bid];
+            if course < s || course > f {
+                continue;
+            }
+            let local = (course - s) as usize;
+            let (ht, girth_mm) = branch_girths_mm[&bid][local];
+            let width = branch_widths[&bid][local];
+            let carrier = &branch_carrier[&bid];
+            let is_bind_off = bid == tree.root_branch && course == final_end_course;
+
+            let parents: BTreeMap<(Bed, i32), Vec<u32>> =
+                if local == 0 && active_saddles.contains_key(&bid) {
+                    // Merge saddle join course: shift outer children inward by 1 logical wale to
+                    // form real 2-parent underarm decreases on both Front and Back beds!
+                    let children = &active_saddles[&bid];
+                    let k = children.len();
+                    let mid = k / 2;
+                    let mut joined: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
+                    // Process middle child first so its loops stay at the base of decrease stacks.
+                    let mut order: Vec<usize> = Vec::with_capacity(k);
+                    order.push(mid);
+                    for i in 0..k {
+                        if i != mid {
+                            order.push(i);
+                        }
+                    }
+                    let mut min_w = i32::MAX;
+                    let mut max_w = i32::MIN;
+                    for ci in order {
+                        let child_id = children[ci];
+                        let shift = mid as i32 - ci as i32; // +1 left child, 0 center, -1 right child
+                        let child_live = live_loops
+                            .remove(&child_id)
+                            .expect("child live loops ready at merge saddle");
+                        for (&(bed, wale), &id) in &child_live {
+                            let target = wale + shift;
+                            min_w = min_w.min(target);
+                            max_w = max_w.max(target);
+                            joined.entry((bed, target)).or_default().push(id);
+                        }
+                    }
+                    let joined_w = max_w - min_w + 1;
+                    branch_center.insert(bid, (min_w, joined_w));
+                    saddle_courses.push((
+                        bid,
+                        course,
+                        *saddle_time.get(&bid).unwrap_or(&ht),
+                        children.len(),
+                    ));
+                    joined
+                } else {
+                    let (slot_left, slot_w) = branch_center[&bid];
+                    let left = slot_left + (slot_w - width) / 2;
+                    let right = left + width - 1;
+                    let prev_map = live_loops.get(&bid);
+                    let mut map: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
+                    for bed in [Bed::Front, Bed::Back] {
+                        for wale in left..=right {
+                            let own = prev_map
+                                .and_then(|m| m.get(&(bed, wale)).copied())
+                                .into_iter()
+                                .collect::<Vec<_>>();
+                            map.insert((bed, wale), own);
+                        }
+                        if let Some(prev_m) = prev_map {
+                            for (&(old_bed, old_w), &id) in prev_m {
+                                if old_bed == bed && old_w < left {
+                                    check_shaping_reach(2 * old_w, 2 * left, profile)?;
+                                    map.get_mut(&(bed, left)).expect("left edge").push(id);
+                                }
+                            }
+                            for (&(old_bed, old_w), &id) in prev_m.iter().rev() {
+                                if old_bed == bed && old_w > right {
+                                    check_shaping_reach(2 * old_w, 2 * right, profile)?;
+                                    map.get_mut(&(bed, right)).expect("right edge").push(id);
+                                }
+                            }
+                        }
+                    }
+                    if course == f {
+                        branch_left_at_finish.insert(bid, left);
+                        branch_right_at_finish.insert(bid, right);
+                    }
+                    map
+                };
+
+            let next_live = builder.push(course, carrier, &parents, false, is_bind_off)?;
+            let emitted = (parents.len()) as u32;
+            course_stitches = course_stitches.saturating_add(emitted);
+            course_girth_mm += girth_mm;
+            course_t_sum += ht;
+            course_t_cnt += 1;
+            live_loops.insert(bid, next_live);
+        }
+
+        if builder.stitches.len() > MAX_AUTOKNIT_STITCHES {
+            return Err(Refusal::new(
+                RefusalCode::BudgetExceeded,
+                format!("AutoKnit merge-tree graph exceeds {MAX_AUTOKNIT_STITCHES}-stitch budget"),
+            ));
+        }
+        courses_report.push(AutoKnitCourse {
+            course,
+            harmonic_time: if course_t_cnt > 0 {
+                course_t_sum / course_t_cnt as f64
+            } else {
+                0.0
+            },
+            distance_from_start_mm: f64::from(course) * course_height_mm,
+            shell_girth_mm: course_girth_mm,
+            stitch_count: course_stitches,
+            girth_residual_mm: f64::from(course_stitches) * wale_pitch_mm - course_girth_mm,
+        });
+    }
+
+    // Connect single-wale edge growths on leaf branches to their established neighbor loops.
+    let mut connected_splits = 0usize;
+    for &lid in &leaves {
+        let s = start_course[&lid];
+        let f = finish_course[&lid];
+        if f > s + 1 {
+            connected_splits += connect_half_gauge_increases(
+                &mut builder.stitches,
+                &branch_carrier[&lid],
+                s,
+                s + 1,
+                f,
+            )?;
+        }
+    }
+
+    // Build YarnRun per active leaf carrier.
+    let mut yarn_runs = Vec::with_capacity(leaves.len());
+    for (idx, (&lid, cid)) in leaves.iter().zip(&leaf_carriers).enumerate() {
+        let yarn_m = builder
+            .stitches
+            .iter()
+            .filter(|n| n.carrier_ids.first() == Some(cid))
+            .filter_map(|n| n.yarn_length_mm)
+            .sum::<f64>()
+            / 1000.0;
+        let run_end = if idx == 0 {
+            final_end_course
+        } else {
+            finish_course[&lid]
+        };
+        yarn_runs.push(YarnRun {
+            run_id: idx as u32,
+            carrier_id: cid.clone(),
+            yarn_id: cfg.yarn_id.clone(),
+            start_course: start_course[&lid],
+            end_course: run_end,
+            total_yarn_length_m: yarn_m,
+            cut_tail_mm: Some(15.0),
+        });
+    }
+
+    // Total max path height from earliest start to root terminal ring.
+    fn max_path_height_m(
+        bid: usize,
+        tree: &geometry::ReebMergeTree,
+        active_saddles: &BTreeMap<usize, Vec<usize>>,
+    ) -> f64 {
+        let below = active_saddles
+            .get(&bid)
+            .map(|ch| {
+                ch.iter()
+                    .map(|&c| max_path_height_m(c, tree, active_saddles))
+                    .fold(0.0_f64, f64::max)
+            })
+            .unwrap_or(0.0);
+        below + tree.branches[bid].height_m
+    }
+    let shell_height_mm = max_path_height_m(tree.root_branch, &tree, &active_saddles) * 1000.0;
+    let height_residual_mm = f64::from(final_end_course) * course_height_mm - shell_height_mm;
+    let max_abs_girth_residual_mm = courses_report
+        .iter()
+        .map(|c| c.girth_residual_mm.abs())
+        .fold(0.0_f64, f64::max);
+
+    let mut metadata = BTreeMap::new();
+    metadata.insert(
+        "pathway".to_string(),
+        "autoknit_reeb_merge_tree_intrinsic_harmonic".to_string(),
+    );
+    metadata.insert(
+        "tube_structure".to_string(),
+        "interleaved_half_gauge".to_string(),
+    );
+    let start_names: Vec<String> = leaves
+        .iter()
+        .filter_map(|&lid| tree.branches[lid].start_ring.clone())
+        .collect();
+    let end_name = tree.branches[tree.root_branch]
+        .end_ring
+        .clone()
+        .unwrap_or_else(|| "terminal".to_string());
+    let topology_label = if start_names.iter().any(|n| n.contains("wrist"))
+        && start_names.iter().any(|n| n.contains("waist"))
+    {
+        "branched_upper_body_merge_tree"
+    } else if start_names.iter().any(|n| n.contains("ankle")) {
+        "branched_lower_body_merge_tree"
+    } else {
+        "branched_merge_tree"
+    };
+    metadata.insert("surface_topology".to_string(), topology_label.to_string());
+    metadata.insert("source_start_boundaries".to_string(), start_names.join(","));
+    metadata.insert("source_end_boundary".to_string(), end_name);
+    metadata.insert("reeb_leaf_count".to_string(), leaves.len().to_string());
+    metadata.insert(
+        "reeb_saddle_count".to_string(),
+        saddle_courses.len().to_string(),
+    );
+    metadata.insert(
+        "reeb_saddle_summary".to_string(),
+        saddle_courses
+            .iter()
+            .map(|(bid, c, t, k)| format!("branch={bid}:course={c}:t={t:.4}:in={k}"))
+            .collect::<Vec<_>>()
+            .join(";"),
+    );
+    metadata.insert(
+        "connected_split_count".to_string(),
+        connected_splits.to_string(),
+    );
+    metadata.insert(
+        "source_body_sha256".to_string(),
+        shell.source_body_sha256.clone(),
+    );
+    metadata.insert("idt_flips_applied".to_string(), tree.flips.to_string());
+    metadata.insert(
+        "shell_height_mm".to_string(),
+        format!("{shell_height_mm:.2}"),
+    );
+    metadata.insert(
+        "max_abs_girth_residual_mm".to_string(),
+        format!("{max_abs_girth_residual_mm:.2}"),
+    );
+    metadata.insert(
+        "source_shell_sha256".to_string(),
+        source_shell_sha256.clone(),
+    );
+    metadata.insert(
+        "geometry_method".to_string(),
+        "intrinsic_metric_harmonic_reeb_merge_tree_coarea".to_string(),
+    );
+    metadata.insert(
+        "height_residual_mm".to_string(),
+        format!("{height_residual_mm:+.6}"),
+    );
+    metadata.insert(
+        "construction_scope".to_string(),
+        "Genus-zero multi-branch Reeb merge tree on interleaved half-gauge beds; no local short-row correction, drape, or physical-fit claim."
+            .to_string(),
+    );
+    metadata.insert(
+        "yarn_length_basis".to_string(),
+        "Geometric estimate: 2.6 times blocked wale pitch per loop; not measured yarn consumption."
+            .to_string(),
+    );
+
+    let doc = KnitDoc {
+        schema: KNIT_SCHEMA.to_string(),
+        name: cfg.name.clone(),
+        wearer_age_class: cfg.wearer_age_class,
+        gauge: gauge.clone(),
+        stitches: builder.stitches,
+        short_row_turns: vec![],
+        passes: builder.passes,
+        cable_groups: vec![],
+        yarn_runs,
+        has_hood_or_neck_drawstring: cfg.has_hood_or_neck_drawstring,
+        metadata,
+    };
+    doc.validate()?;
+
+    Ok(AutoKnitReport {
+        doc,
+        source_shell_sha256,
+        geometry_method: "intrinsic_metric_harmonic_reeb_merge_tree_coarea".to_string(),
+        idt_flips_applied: tree.flips,
+        min_cotangent_weight: tree.min_weight,
+        shell_height_mm,
+        course_count: final_end_course,
+        height_residual_mm,
+        max_abs_girth_residual_mm,
+        courses: courses_report,
+    })
 }
 
 #[cfg(test)]
@@ -1097,5 +1833,322 @@ mod tests {
         assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
         assert!(err.message.contains("3:1"));
         assert!(!err.repairs.is_empty());
+    }
+
+    /// Builds a watertight, manifold, outward-oriented shell from a 2D cell grid `(ix, iz)`
+    /// extruded over `y in [-half_y, +half_y]`, leaving `open_caps` unsealed as exact named
+    /// `BoundaryRing` openings (`(side, ix, iz, name, is_start)` where side is 0=-x, 1=+x,
+    /// 2=-z, 3=+z).
+    fn voxel_shell(
+        xs: &[f64],
+        zs: &[f64],
+        half_y: f64,
+        cells: &std::collections::BTreeSet<(usize, usize)>,
+        open_caps: &[(u8, usize, usize, &str, bool)],
+        source_id: &str,
+    ) -> EaseShellMesh {
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let mut vertices_m: Vec<[f64; 3]> = Vec::new();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut vmap: BTreeMap<(usize, usize, usize), u32> = BTreeMap::new();
+        let mut get_v = |ix: usize, iy: usize, iz: usize| -> u32 {
+            *vmap.entry((ix, iy, iz)).or_insert_with(|| {
+                let id = vertices_m.len() as u32;
+                let y = if iy == 0 { -half_y } else { half_y };
+                vertices_m.push([xs[ix], y, zs[iz]]);
+                id
+            })
+        };
+        let mut push_quad = |c: [(usize, usize, usize); 4]| {
+            let ids = [
+                get_v(c[0].0, c[0].1, c[0].2),
+                get_v(c[1].0, c[1].1, c[1].2),
+                get_v(c[2].0, c[2].1, c[2].2),
+                get_v(c[3].0, c[3].1, c[3].2),
+            ];
+            triangles.push([ids[0], ids[1], ids[2]]);
+            triangles.push([ids[0], ids[2], ids[3]]);
+        };
+
+        let is_open = |side: u8, x: usize, z: usize| -> bool {
+            open_caps
+                .iter()
+                .any(|&(s, cx, cz, _, _)| s == side && cx == x && cz == z)
+        };
+
+        for &(x, z) in cells {
+            // -x face (normal -x)
+            if (x == 0 || !cells.contains(&(x - 1, z))) && !is_open(0, x, z) {
+                push_quad([(x, 0, z), (x, 0, z + 1), (x, 1, z + 1), (x, 1, z)]);
+            }
+            // +x face (normal +x)
+            if !cells.contains(&(x + 1, z)) && !is_open(1, x, z) {
+                push_quad([
+                    (x + 1, 0, z),
+                    (x + 1, 1, z),
+                    (x + 1, 1, z + 1),
+                    (x + 1, 0, z + 1),
+                ]);
+            }
+            // -y face (normal -y)
+            push_quad([(x, 0, z), (x + 1, 0, z), (x + 1, 0, z + 1), (x, 0, z + 1)]);
+            // +y face (normal +y)
+            push_quad([(x, 1, z), (x, 1, z + 1), (x + 1, 1, z + 1), (x + 1, 1, z)]);
+            // -z face (normal -z)
+            if (z == 0 || !cells.contains(&(x, z - 1))) && !is_open(2, x, z) {
+                push_quad([(x, 0, z), (x, 1, z), (x + 1, 1, z), (x + 1, 0, z)]);
+            }
+            // +z face (normal +z)
+            if !cells.contains(&(x, z + 1)) && !is_open(3, x, z) {
+                push_quad([
+                    (x, 0, z + 1),
+                    (x + 1, 0, z + 1),
+                    (x + 1, 1, z + 1),
+                    (x, 1, z + 1),
+                ]);
+            }
+        }
+
+        // Extract exact oriented boundary cycles from directed half-edges with no twin.
+        let mut directed: BTreeSet<(u32, u32)> = BTreeSet::new();
+        for &[a, b, c] in &triangles {
+            directed.insert((a, b));
+            directed.insert((b, c));
+            directed.insert((c, a));
+        }
+        let mut next_map: BTreeMap<u32, u32> = BTreeMap::new();
+        for &(u, v) in &directed {
+            if !directed.contains(&(v, u)) {
+                next_map.insert(u, v);
+            }
+        }
+        let mut visited: BTreeSet<u32> = BTreeSet::new();
+        let mut raw_cycles: Vec<Vec<u32>> = Vec::new();
+        for (&start, _) in &next_map {
+            if !visited.insert(start) {
+                continue;
+            }
+            let mut cyc = vec![start];
+            let mut cur = next_map[&start];
+            while cur != start {
+                visited.insert(cur);
+                cyc.push(cur);
+                cur = next_map[&cur];
+            }
+            raw_cycles.push(cyc);
+        }
+
+        // Group open_caps by ring name and match each extracted cycle by centroid proximity.
+        let mut ring_specs: BTreeMap<String, (bool, Vec<[f64; 3]>)> = BTreeMap::new();
+        for &(side, cx, cz, name, is_start) in open_caps {
+            let center = match side {
+                0 => [xs[cx], 0.0, 0.5 * (zs[cz] + zs[cz + 1])],
+                1 => [xs[cx + 1], 0.0, 0.5 * (zs[cz] + zs[cz + 1])],
+                2 => [0.5 * (xs[cx] + xs[cx + 1]), 0.0, zs[cz]],
+                _ => [0.5 * (xs[cx] + xs[cx + 1]), 0.0, zs[cz + 1]],
+            };
+            ring_specs
+                .entry(name.to_string())
+                .or_insert_with(|| (is_start, Vec::new()))
+                .1
+                .push(center);
+        }
+        let mut boundary_rings = Vec::new();
+        for cyc in raw_cycles {
+            let mut c_sum = [0.0; 3];
+            for &v in &cyc {
+                for a in 0..3 {
+                    c_sum[a] += vertices_m[v as usize][a];
+                }
+            }
+            let c_mid = [
+                c_sum[0] / cyc.len() as f64,
+                c_sum[1] / cyc.len() as f64,
+                c_sum[2] / cyc.len() as f64,
+            ];
+            let (best_name, best_start) = ring_specs
+                .iter()
+                .min_by(|(_, (_, pts_a)), (_, (_, pts_b))| {
+                    let avg = |pts: &[[f64; 3]]| {
+                        let mut s = [0.0; 3];
+                        for p in pts {
+                            for a in 0..3 {
+                                s[a] += p[a] / pts.len() as f64;
+                            }
+                        }
+                        s
+                    };
+                    let da = (Vec3::from(avg(pts_a)) - Vec3::from(c_mid)).norm();
+                    let db = (Vec3::from(avg(pts_b)) - Vec3::from(c_mid)).norm();
+                    da.total_cmp(&db)
+                })
+                .map(|(n, (st, _))| (n.clone(), *st))
+                .expect("matching ring spec");
+            let mut perimeter_m = 0.0;
+            for i in 0..cyc.len() {
+                let u = Vec3::from(vertices_m[cyc[i] as usize]);
+                let v = Vec3::from(vertices_m[cyc[(i + 1) % cyc.len()] as usize]);
+                perimeter_m += (v - u).norm();
+            }
+            boundary_rings.push(BoundaryRing {
+                name: best_name,
+                is_start: best_start,
+                vertices: cyc,
+                perimeter_m,
+            });
+        }
+
+        EaseShellMesh {
+            vertices_m,
+            triangles,
+            boundary_rings,
+            source_body_sha256: source_id.to_string(),
+        }
+    }
+
+    fn three_branch_pullover_shell(invert_direction: bool) -> EaseShellMesh {
+        // Toddler-scale genus-0 3-branch shell: torso (columns 2..=4), right sleeve (0..=1 at z=3),
+        // left sleeve (5..=6 at z=3), neck (column 3 at z=4).
+        let xs = [-0.24, -0.16, -0.08, -0.035, 0.035, 0.08, 0.16, 0.24];
+        let zs = [0.00, 0.06, 0.12, 0.175, 0.225, 0.28];
+        let mut cells = std::collections::BTreeSet::new();
+        for z in 0..=3 {
+            for x in 2..=4 {
+                cells.insert((x, z));
+            }
+        }
+        cells.insert((0, 3));
+        cells.insert((1, 3));
+        cells.insert((5, 3));
+        cells.insert((6, 3));
+        cells.insert((3, 4));
+        let start_bottom = !invert_direction;
+        let open_caps = vec![
+            (2, 2, 0, "waist_hem", start_bottom),
+            (2, 3, 0, "waist_hem", start_bottom),
+            (2, 4, 0, "waist_hem", start_bottom),
+            (0, 0, 3, "right_wrist_cuff", start_bottom),
+            (1, 6, 3, "left_wrist_cuff", start_bottom),
+            (3, 3, 4, "neck", !start_bottom),
+        ];
+        voxel_shell(
+            &xs,
+            &zs,
+            0.035,
+            &cells,
+            &open_caps,
+            "synthetic-three-branch-pullover",
+        )
+    }
+
+    #[test]
+    fn autoknit_reeb_merge_tree_compiles_three_branch_pullover_and_enforces_child_safety() {
+        let shell = three_branch_pullover_shell(false);
+        let prof = MachineProfile::kniterate_7e();
+        let (gauge, mut cfg) = settings(&prof);
+        cfg.name = "toddler_reeb_pullover".to_string();
+        cfg.wearer_age_class = WearerAgeClass::InfantUnder3;
+
+        let rep = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap();
+        assert_eq!(
+            rep.doc.metadata.get("pathway").map(String::as_str),
+            Some("autoknit_reeb_merge_tree_intrinsic_harmonic")
+        );
+        assert_eq!(
+            rep.doc.metadata.get("reeb_leaf_count").map(String::as_str),
+            Some("3")
+        );
+        let saddle_count: usize = rep
+            .doc
+            .metadata
+            .get("reeb_saddle_count")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(saddle_count >= 1);
+        assert_eq!(rep.doc.yarn_runs.len(), 3);
+        assert!(
+            rep.doc
+                .stitches
+                .iter()
+                .any(|s| s.kind == LoopKind::Decrease && s.parents.len() == 2),
+            "merge saddle must emit real two-parent underarm decreases"
+        );
+        assert!(rep.doc.stitches.iter().any(|s| s.kind == LoopKind::BindOff));
+
+        // Compile through full V-bed VM & Knitout v2 pipeline with swatch qualification.
+        let qualified = qualification(&prof, &gauge);
+        let compiled = compile_knit_doc(
+            &rep.doc,
+            &prof,
+            Some(&qualified),
+            Some(&qualified.material_sha256),
+            None,
+        )
+        .unwrap();
+        assert!(compiled.vm_report.total_transfers > 0);
+        compiled.cert.verify_integrity().unwrap();
+        assert!(!compiled.cert.physical_knitting_validated);
+        assert!(!compiled.cert.hardware_execution_authorized);
+
+        // Child safety guard: EN 14682 refuses hood/neck drawstrings on child wearers in the V-bed VM.
+        let mut unsafe_cfg = cfg.clone();
+        unsafe_cfg.has_hood_or_neck_drawstring = true;
+        let unsafe_rep = draft_autoknit_from_shell(&shell, &gauge, &prof, &unsafe_cfg).unwrap();
+        let err = compile_knit_doc(
+            &unsafe_rep.doc,
+            &prof,
+            Some(&qualified),
+            Some(&qualified.material_sha256),
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::MaterialProcessHazard);
+
+        // Insufficient distinct yarn carriers must refuse fail-closed without silent reuse.
+        let mut two_carrier_prof = prof.clone();
+        two_carrier_prof.carrier_ids.truncate(2);
+        let err = draft_autoknit_from_shell(&shell, &gauge, &two_carrier_prof, &cfg).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+    }
+
+    #[test]
+    fn autoknit_refuses_high_genus_handle_and_split_saddle_topologies_fail_closed() {
+        let prof = MachineProfile::kniterate_7e();
+        let (gauge, cfg) = settings(&prof);
+
+        // 1. Split saddle (1 start -> 3 ends): refused fail-closed.
+        let split_shell = three_branch_pullover_shell(true);
+        let err = draft_autoknit_from_shell(&split_shell, &gauge, &prof, &cfg).unwrap_err();
+        assert_eq!(err.code, RefusalCode::DegenerateGeometry);
+
+        // 2. High-genus handle (3x3 ring missing center cell -> genus 1, 2 openings -> chi = -2 != 0).
+        let xs = [-0.09, -0.03, 0.03, 0.09];
+        let zs = [0.00, 0.06, 0.12, 0.18];
+        let mut ring_cells = std::collections::BTreeSet::new();
+        for x in 0..3 {
+            for z in 0..3 {
+                if (x, z) != (1, 1) {
+                    ring_cells.insert((x, z));
+                }
+            }
+        }
+        let open_caps = vec![(2, 1, 0, "hem", true), (3, 1, 2, "neck", false)];
+        let torus_shell = voxel_shell(
+            &xs,
+            &zs,
+            0.03,
+            &ring_cells,
+            &open_caps,
+            "synthetic-genus1-handle",
+        );
+        let err = draft_autoknit_from_shell(&torus_shell, &gauge, &prof, &cfg).unwrap_err();
+        assert_eq!(err.code, RefusalCode::DegenerateGeometry);
+        assert!(
+            err.message.contains("genus-zero"),
+            "unexpected error: {}",
+            err.message
+        );
     }
 }
