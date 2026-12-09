@@ -422,6 +422,43 @@ Production ends with no crossings, at 0.003 m/s.
 - **Trousers against production**, arms 35° → 45° → 35° (the 2 mm variant): 3.8 mm RMS (p95 7.4 mm, max 15 mm),
   p95 stretch 0.80 % vs 0.85 %, no crossings either side.
 
+**The engine tests then failed on the dolman and the trousers** (scripted 2 s: rest, arms up, wave, rest):
+- **Every exported drape is free of crossings**, so every crossing is the live solver's. The dolman ended with 11–16
+  cloth edges through the cloth, the trousers with 2. All were between triangles one ring apart near seams, at the
+  dolman's underarms and the trousers' hems. An edge slid sideways through a neighbouring panel's triangle while both
+  its ends stayed clear, which a vertex-against-triangle penalty cannot see.
+- **Edge midpoints got planes too.** Each edge's midpoint now has the closest triangle sharing neither end, as each
+  vertex does. The dolman went to 4 crossings and the trousers to none.
+- **But the held trousers crept**: 5.9 mm in 0.3 s on a still form, 7.4 mm after 0.5 s, and 4.2 mm with vertex planes
+  only. With cloth-cloth contact off they held still (0.18 mm after 0.5 s). The penalty pushed the point away from
+  the triangle and never pushed the triangle back, so near other cloth the forces did not cancel and the cloth pushed
+  itself along.
+- **It is now a pair force.** The potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))², with b the closest point's
+  barycentric coordinates, acts on the point and, weighted by b_j, against the triangle's three vertices. Each
+  triangle vertex finds its pairs in a per-substep list that PENALTY appends to (up to 31 per vertex; drops are
+  counted with the grid overflow). The held trousers now drift 0.19 mm in 0.5 s, the same as with no cloth-cloth
+  contact, and settling moves the export 0.9 mm RMS instead of 5–7 mm.
+- **With the pair force all four garments pass the engine test** (no crossings, held still):
+
+| Garment | Hold drift | Crossings at the end | Worst p95 stretch | Closest to the form during the run |
+|---|---|---|---|---|
+| bolero | 0.08 mm | 0 | 6.9 % | 1.81 mm |
+| dolman | 0.07 mm | 0 | 16.2 % | 1.22 mm |
+| trousers | 0.12 mm | 0 | 0.81 % | 1.97 mm |
+| sundress | 0.34 mm | 0 | 0.65 % | 1.98 mm |
+
+  The dolman's 16 % comes from the test's "arms up", which raises its shoulders to 100°. Production baked the dolman
+  only between 45° and 55°, so nothing here says what the dolman should do there.
+- **Against production with the pair force** (arms at 50°/s, then held 1 s; live minus production after the hold):
+  - bolero 35° → 90° → 35°: 7.7 mm RMS (p95 13.0 mm, max 21 mm), no crossings (production 2), p95 stretch 1.19 %
+    (production 1.68 %), at rest (0.002 m/s);
+  - trousers 35° → 45° → 35°: 1.4 mm RMS (p95 1.9 mm, max 4.4 mm; 3.8 mm with the one-sided penalty), no crossings
+    either side, p95 stretch 0.81 % vs 0.85 %;
+  - sundress (shirting) 22° → 35° → 22°: 1.8 mm RMS (p95 3.5 mm, max 12.6 mm), no crossings either side, p95 stretch
+    0.46 % vs 0.57 %; its fastest vertex still moved at 0.019 m/s at the end of the hold (production 0.002 m/s).
+- **The triangle vertices are stored as f32 numbers** in the plane record, which is exact below 2²⁴. Bitcast u32 bits
+  would be subnormal floats, and an implementation may flush those to zero.
+
 **Bolero, the old "Arms up" (35° → 130° → 35°):**
 - **At the poser's old 3.2 rad/s (180°/s) both solvers tangled the jacket.** Production ended with 77 crossings and
   p95 stretch 4.5 %; the live engine with 562.

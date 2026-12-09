@@ -420,8 +420,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // Penalty planes at the substep's start, for each vertex and each edge's midpoint: the closest cloth triangle within
 // the query radius that shares no vertex with it, the barycentric coordinates b of its closest point and the unit
 // direction n from that point to the point P (two-sided cloth: the side P is on), after the body planes in the contact
-// buffer: contact[3(n + E) + 3i] = (b, found), [.. + 1] = (n, P's radius), [.. + 2] = (the triangle's vertices as u32
-// bits, -), i < n a vertex, i = n + e edge e. The solve applies the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))²:
+// buffer: contact[3(n + E) + 3i] = (b, found), [.. + 1] = (n, P's radius), [.. + 2] = (the triangle's vertices as f32
+// numbers, -), i < n a vertex, i = n + e edge e. The solve applies the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))²:
 // to P along n and, weighted by b_j, to the triangle's vertices against it, so the cloth-cloth forces cancel in sum.
 // A force on P alone (the first version) pushed cloth near other cloth along: the held trousers crept 4-7 mm in half a
 // second, and held still (0.2 mm) without cloth-cloth contact. Each triangle vertex finds its pairs in a per-substep
@@ -491,7 +491,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let k = 3u * (S.n + S.E) + 3u * i;
   contact[k] = vec4f(bw, select(0.0, 1.0, ok));
   contact[k + 1u] = vec4f(nrm, r);
-  contact[k + 2u] = vec4f(bitcast<f32>(bt.x), bitcast<f32>(bt.y), bitcast<f32>(bt.z), 0.0);
+  contact[k + 2u] = vec4f(f32(bt.x), f32(bt.y), f32(bt.z), 0.0);  // exact below 2^24; bitcasts would be denormals
   if (ok) { listAppend(bt.x, i); listAppend(bt.y, i); listAppend(bt.z, i); }
 }`;
 

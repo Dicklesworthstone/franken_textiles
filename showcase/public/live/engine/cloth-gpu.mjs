@@ -269,7 +269,7 @@ const SELF_FNS = /* wgsl */ `
 fn selfPlane(p: u32) -> u32 { return 3u * (C.n + C.E) + 3u * p; }
 fn selfTriPoint(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
-  return b.x * x[bitcast<u32>(t.x)].xyz + b.y * x[bitcast<u32>(t.y)].xyz + b.z * x[bitcast<u32>(t.z)].xyz;
+  return b.x * x[u32(t.x)].xyz + b.y * x[u32(t.y)].xyz + b.z * x[u32(t.z)].xyz;
 }
 fn selfPoint(p: u32) -> vec3f {
   if (p < C.n) { return x[p].xyz; }
@@ -278,7 +278,7 @@ fn selfPoint(p: u32) -> vec3f {
 }
 fn selfBary(k: u32, v: u32) -> f32 {
   let b = contact[k]; let t = contact[k + 2u];
-  return select(select(b.z, b.y, bitcast<u32>(t.y) == v), b.x, bitcast<u32>(t.x) == v);
+  return select(select(b.z, b.y, u32(t.y) == v), b.x, u32(t.x) == v);
 }
 fn selfWord(w: u32) -> u32 { let q = contact[C.selfLists + w / 4u]; return bitcast<u32>(q[w % 4u]); }
 const SELF_LIST_CAP: u32 = ${SELF_LIST_CAP}u;
