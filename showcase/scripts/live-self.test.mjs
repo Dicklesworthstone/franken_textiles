@@ -1,7 +1,8 @@
 // Cloth-cloth contact on the GPU (public/live/engine/self-gpu.mjs) in headless Chromium on SwiftShader: a vertical
 // sheet dropped on the floor buckles and piles onto itself. Without cloth-cloth contact its layers pass through each
-// other; with it, an exact audit of the final state (every cloth edge against every cloth triangle that shares no
-// vertex with it) finds no crossing, and the run stays finite. Logs both counts and the wall time.
+// other; with it (the live page's pair penalty, 3 mm and 20,000 N/m), solved by block descent and by guarded NeDO with
+// its block-descent polish, an exact audit of the final state (every cloth edge against every cloth triangle that
+// shares no vertex with it) finds no crossing, and the runs stay finite. Logs the counts and the wall times.
 //   node --test scripts/live-self.test.mjs        (LIVE_SELF_FRAMES=n frames of 5 substeps, default 45)
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -67,7 +68,9 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
     const w = await parseFtxnedo(await (await fetch("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer());
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
     const out = [];
-    for (const self of [null, { thickness: 1e-3 }]) {
+    // as LiveEngine sets them for the page
+    const pageSelf = { thickness: 1e-3, penaltyRadius: 3e-3, penaltyStiffness: 20000 };
+    for (const [solver, self] of [["vbd", null], ["vbd", pageSelf], ["nedo", pageSelf]]) {
       // a 24 × 24 sheet of 12.5 mm cells standing on its edge 1 cm above the floor, with a small sideways wave so it
       // buckles one way
       const s = sheet(24, 24, 0.0125);
@@ -78,9 +81,8 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
         x[3 * i] = u; x[3 * i + 1] = 0.004 * Math.sin(9 * v + 2 * u); x[3 * i + 2] = 0.01 + v - vMin;
       }
       const model = buildModel(s.uv, x, s.tris, { density: 0.2, material: orthotropic(300, 300, 0.3, 40, 0.1), bending: 2e-5 });
-      // NeDO both times: cloth-cloth contact truncates its update (block descent has no such hook)
-      const sim = new ClothSim(device, model, { solver: "nedo", iterations: 5, contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 },
-        nedo: { W: w.W, D: w.D, params: w.params }, selfContact: self });
+      const sim = new ClothSim(device, model, { solver, iterations: solver === "nedo" ? 5 : undefined, damping: 10,
+        contact: { radius: 2e-3, stiffness: 1000, friction: 0.4 }, nedo: { W: w.W, D: w.D, params: w.params }, selfContact: self });
       await sim.ready;
       sim.setColliders({ floorZ: 0 });
       const t0 = performance.now();
@@ -89,24 +91,26 @@ test("a sheet piling onto itself on the floor: no cloth-cloth crossing with clot
       const d = await sim.diagnostics();
       const pos = await sim.readPositions();
       const overflow = sim.self ? await sim.self.overflowCount() : 0;
-      out.push({ self: !!self, x: Array.from(pos), tris: Array.from(model.tris), edges: Array.from(sim.edges), nonFinite: d.nonFinite,
+      out.push({ solver, self: !!self, x: Array.from(pos), tris: Array.from(model.tris), edges: Array.from(sim.edges), nonFinite: d.nonFinite,
         minFloorMm: 1000 * d.minDistance, wall: (performance.now() - t0) / 1000, overflow, params: sim.self?.params ?? null });
       sim.destroy();
     }
     device.destroy();
     return out;
   }, { frames: FRAMES });
-  const [plain, withSelf] = runs.map(r => ({ ...r, crossings: crossings(r.x, r.tris, r.edges) }));
-  for (const r of [plain, withSelf]) {
-    console.log(`${r.self ? "with" : "without"} cloth-cloth contact: ${r.crossings} edge-triangle crossings after ${FRAMES} frames ` +
+  const [plain, ...withSelf] = runs.map(r => ({ ...r, crossings: crossings(r.x, r.tris, r.edges) }));
+  for (const r of [plain, ...withSelf]) {
+    console.log(`${r.solver}, ${r.self ? "with" : "without"} cloth-cloth contact: ${r.crossings} edge-triangle crossings after ${FRAMES} frames ` +
       `(${(FRAMES * 5 / 300).toFixed(2)} s of cloth, ${r.wall.toFixed(1)} s wall on SwiftShader), non-finite ${r.nonFinite}, ` +
       `floor clearance ${r.minFloorMm.toFixed(2)} mm${r.self ? `, grid overflow ${r.overflow}` : ""}`);
   }
-  console.log("self-contact parameters:", JSON.stringify(withSelf.params));
-  assert.equal(withSelf.nonFinite, 0);
-  assert.equal(withSelf.overflow, 0, "grid entries dropped");
+  console.log("self-contact parameters:", JSON.stringify(withSelf[0].params));
   assert.ok(plain.crossings > 0, "the scene must make an unprotected sheet cross itself, or it tests nothing");
-  assert.equal(withSelf.crossings, 0, "cloth-cloth crossings with contact");
+  for (const r of withSelf) {
+    assert.equal(r.nonFinite, 0, `${r.solver}: non-finite`);
+    assert.equal(r.overflow, 0, `${r.solver}: grid entries dropped`);
+    assert.equal(r.crossings, 0, `${r.solver}: cloth-cloth crossings with contact`);
+  }
   assert.deepEqual(errors, []);
   await page.close();
 });

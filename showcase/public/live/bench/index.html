@@ -23,8 +23,9 @@
 <main>
   <h1>Live cloth benchmark</h1>
   <p>Times the live figure's cloth step on this computer's graphics card: the cloth's stretch, bending, gravity and body
-    contact solved by vertex block descent (what the live page runs) and by NeDO, the neural optimizer (five 1/300 s steps
-    per frame, once with cloth-cloth contact). "Iterations" are block-descent sweeps or NeDO passes per step. "Real time"
+    contact solved by vertex block descent (what the live page runs) and by NeDO, the neural optimizer, as
+    <code>?solver=nedo</code> runs it (guarded, then polished by block descent) and alone (five 1/300 s steps per frame).
+    "Iterations" are block-descent sweeps, or NeDO passes + polish sweeps, per step. "Real time"
     means one second of cloth per second of wall clock. Nothing is uploaded; copy the summary at the bottom to share it.</p>
   <p><button id="run">Run the benchmark</button> <span id="state"></span></p>
   <table><thead><tr><th>Scene</th><th>Solver</th><th>Vertices</th><th>Steps × iterations</th><th>ms / frame</th><th>Cloth speed</th></tr></thead><tbody id="rows"></tbody></table>
@@ -77,15 +78,17 @@ $("run").onclick = async () => {
         await sim.ready;
         sim.setColliders({ floorZ: 0, spheres: [{ c0: [0, 0, 0.15], c1: [0, 0, 0.15], r: 0.15 }] });
         const ms = await time(device, () => sim.step(5));
-        row("sheet over sphere", solver, model.n, 5, sim.iterations, 5 * sim.dt, ms);
+        row("sheet over sphere", solver, model.n, 5, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, 5 * sim.dt, ms);
         sim.destroy();
       }
     }
     device.destroy();
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
-    // as on the page (block descent; the trousers are the largest garment at 3,528 vertices with elastic segments),
-    // the old NeDO settings, and NeDO with the (opt-in) cloth-cloth contact to show what it costs
-    for (const [garment, solver, selfContact] of [["bolero", "vbd", false], ["sundress", "vbd", false], ["trousers", "vbd", false], ["bolero", "nedo", false], ["bolero", "nedo", true]]) {
+    // as on the page, cloth-cloth contact on (block descent; the trousers are the largest garment at 3,528 vertices with
+    // elastic segments; NeDO as ?solver=nedo runs it, guarded and polished by block descent), then NeDO's guarded
+    // passes alone (polish 0) and block descent without cloth-cloth contact, to show what each part costs
+    for (const [garment, solver, selfContact, polish] of [["bolero", "vbd", true], ["sundress", "vbd", true], ["trousers", "vbd", true],
+      ["bolero", "nedo", true], ["bolero", "nedo", true, 0], ["bolero", "vbd", false]]) {
       $("state").textContent = `the ${garment} on the form, ${solver}…`;
       const manifest = await (await fetch(`/live/${garment}/manifest.json`)).json();
       const cloth = manifest.cloths[0];
@@ -95,11 +98,12 @@ $("run").onclick = async () => {
         fetch(`/live/${garment}/` + cloth.header).then(r => r.json()),
         fetch(`/live/${garment}/` + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
       ]);
-      const engine = await LiveEngine.create(await webGpuAdapter(), { solver, weights: solver === "nedo" ? weightsBytes : undefined, selfContact: selfContact ? {} : undefined,
+      const engine = await LiveEngine.create(await webGpuAdapter(), { solver, polish, weights: solver === "nedo" ? weightsBytes : undefined, selfContact: selfContact ? {} : false,
         body: { header: formHeader, bin: formBin }, garment: { header: garmentHeader, bin: garmentBin } });
       // at most two frames in flight, as on the page: wait for the queue when both are busy
       const ms = await time(engine.device, async () => { while (!engine.canStep()) await engine.device.queue.onSubmittedWorkDone(); engine.step(); });
-      row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, engine.sim.iterations, engine.substeps * engine.dt, ms);
+      const sim = engine.sim;
+      row(`${garment}${selfContact ? " + cloth-cloth" : " on the form"}`, solver, engine.model.n, engine.substeps, sim.polish ? sim.iterations + " + " + sim.polish : sim.iterations, engine.substeps * engine.dt, ms);
       engine.destroy();
     }
     $("state").textContent = "done";

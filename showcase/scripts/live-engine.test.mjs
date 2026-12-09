@@ -7,10 +7,9 @@
 // with the cloth's principal stretch.
 //   node --test scripts/live-engine.test.mjs        (LIVE_SECONDS=n sets the simulated time, default 2;
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
-//                                                    LIVE_SOLVER=nedo the learned optimizer, LIVE_ITERS=n its passes
-//                                                    or block-descent sweeps per substep,
-//                                                    LIVE_SELF=1 NeDO with its cloth-cloth contact (block descent has
-//                                                    cloth-cloth contact on by default);
+//                                                    LIVE_SOLVER=nedo the learned optimizer (guarded, polished by
+//                                                    block descent), LIVE_ITERS=n its passes or block-descent sweeps
+//                                                    per substep; cloth-cloth contact is on for both solvers;
 //                                                    LIVE_DUMP=path saves the final cloth, f32 xyz;
 //                                                    LIVE_OPTIONS='{...}' engine options as JSON)
 import assert from "node:assert/strict";
@@ -21,13 +20,13 @@ import { STAGED } from "./stage-nedo-weights.mjs";
 
 const GARMENT = process.env.LIVE_GARMENT ?? "bolero";
 const MANIFEST = new URL(`../public/live/${GARMENT}/manifest.json`, import.meta.url);
-const SOLVER = process.env.LIVE_SOLVER ?? (process.env.LIVE_SELF === "1" ? "nedo" : "vbd");
+const SOLVER = process.env.LIVE_SOLVER ?? "vbd";
 const skip = (SOLVER === "nedo" && !existsSync(STAGED) && "weights not staged") || (!existsSync(MANIFEST) && `${GARMENT} not baked`);
 const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH ?? "default";
 // The experiments' knobs (docs/live-cloth-plan.md): body contact stiffness (N/m), solver and its iterations per substep.
 const OPTIONS = { solver: SOLVER, contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined,
-  iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined, selfContact: process.env.LIVE_SELF === "1" ? {} : undefined,
+  iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined,
   ...JSON.parse(process.env.LIVE_OPTIONS ?? "{}") };  // LIVE_OPTIONS: engine options as JSON, for A/B runs
 // a settled drape on a still form may drift this much over the held phase (mm, RMS over the cloth's vertices)
 const HOLD_DRIFT_MM = 3;
@@ -106,6 +105,9 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
         }
         const row = { t: +d.time.toFixed(3), pose: name, clearanceMm: +(1000 * d.minDistance).toFixed(2), maxSpeed: +d.maxSpeed.toFixed(3),
           stretchPct: stretch(x), nonFinite: d.nonFinite, ...(d.logScale ? { logScale: d.logScale.map(v => +v.toFixed(2)) } : {}),
+          // NeDO's guard since the start: substeps, those where a proposal beat the start, its last proposal refused
+          ...(d.guard ? { guard: { substeps: d.guard.substeps, improved: d.guard.improved, rolledBack: d.guard.rolledBack,
+            nedoDropJ: +d.guard.drop.toPrecision(3), ...(d.guard.measured ? { polishDropJ: +d.guard.polishDrop.toPrecision(3) } : {}) } } : {}),
           ...(held ? { holdDriftMm: +holdDriftMm.toFixed(2) } : {}), wall: +((performance.now() - t0) / 1000).toFixed(1) };
         log.push(row);
         console.log(JSON.stringify(row));

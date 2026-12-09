@@ -167,7 +167,7 @@ export default function LiveRoom() {
             <p className="live-note">{g.print.note}</p>
 
             <dl className="live-readout">
-              <div><dt>Solver</dt><dd>{nedo ? "NeDO (2026-12-05), WebGPU" : "Vertex block descent, WebGPU"}</dd></div>
+              <div><dt>Solver</dt><dd>{nedo ? "NeDO (2026-12-05) + block descent, WebGPU" : "Vertex block descent, WebGPU"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
               <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
@@ -175,7 +175,9 @@ export default function LiveRoom() {
             <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy, colour by
               colour, in WebGPU compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024.
               The neural optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs on
-              request: {nedo ? <>currently active (<a href={vbdHref}>switch back to vertex block descent</a>).</> : <><a href={nedoHref}>{nedoHref}</a>.</>}</p>
+              request the way the production solver runs it: every step keeps NeDO&rsquo;s lowest-energy iterate, never
+              one that raised the energy, and block descent finishes it:{" "}
+              {nedo ? <>currently active (<a href={vbdHref}>switch back to vertex block descent</a>).</> : <><a href={nedoHref}>{nedoHref}</a>.</>}</p>
           </aside>
         </div>
       </div>
