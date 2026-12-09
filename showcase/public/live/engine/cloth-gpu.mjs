@@ -1126,7 +1126,8 @@ export class ClothSim {
   /**
    * @param {GPUDevice} device
    * @param {object} model see cloth-mesh.mjs buildModel / WebDrapeSession.live_export
-   * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, maxStep?:number, gravity?:number[],
+   * @param {{solver?:"vbd"|"nedo", dt?:number, iterations?:number, polish?:number, measure?:boolean, maxStep?:number,
+   *          gravity?:number[],
    *          contact?:{radius:number, stiffness:number, friction:number, eps?:number},
    *          nedo?:{W:number, D:number, params:Float32Array, eps?:number, initialScale?:number},
    *          selfContact?:object|null}} o
@@ -1453,7 +1454,7 @@ export class ClothSim {
    * Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only):
    * the network's gradient RMS and log scales, and the guard's totals since creation (substeps, substeps where a
    * proposal beat the start, roll-backs of the last proposal, the summed G drop the proposals bought and the summed
-   * rise the guard refused, J).
+   * rise the guard refused, J; with `measure`, also polishDrop, what the polish lowered G by, over `measured` substeps).
    */
   async diagnostics() {
     const { readBuffer } = await import("./nedo-net.mjs");

@@ -524,7 +524,7 @@ export class SelfContact {
    * @param {import("./cloth-gpu.mjs").ClothSim} sim  built with `selfContact` (its contact buffer has room for the
    *   penalty planes; with `truncate` its NeDO runs split: propose, truncate, apply)
    * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number,
-   *   bodyBand?:number, edgePlanes?:boolean}} o
+   *   bodyBand?:number, edgePlanes?:boolean, truncate?:boolean}} o
    *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
    *   substep from its inertial path, far more than any acceleration needs in 1/300 s), damping γ (0.85), penalty r (m, 2 mm)
    *   and k (N/m, 1000; upstream NeDO's), and the body band (m, default the body contact radius + 2 mm) within which

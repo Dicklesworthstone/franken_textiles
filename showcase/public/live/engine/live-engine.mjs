@@ -64,7 +64,8 @@ export class LiveEngine {
   /**
    * @param {GPUAdapter} adapter
    * @param {{weights?: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
-   *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, polish?: number, substeps?: number, selfContact?: object}} o
+   *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, polish?: number, measure?: boolean, substeps?: number,
+   *   selfContact?: object|false|null}} o
    *   solver: vertex block descent by default; NeDO (weights required) when asked for, guarded and polished by
    *   `polish` block-descent sweeps (cloth-gpu.mjs). Both solve the same incremental potential: the same damping,
    *   friction and cloth-cloth contact.
