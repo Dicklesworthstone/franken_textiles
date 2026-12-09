@@ -2888,7 +2888,14 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let option_tokens = &argv[..argv.iter().position(|a| a == "--").unwrap_or(argv.len())];
     if option_tokens.iter().any(|a| a == "--version") {
-        println!("ftx {}", env!("CARGO_PKG_VERSION"));
+        // A published build names itself ("nightly 597ba78f1c2d 2026-12-09 x86_64-unknown-linux-gnu
+        // x86-64-v3", set by `.github/workflows/dist.yml`); `install.sh` compares its commit.
+        match option_env!("FTX_BUILD_INFO") {
+            Some(build) if !build.is_empty() => {
+                println!("ftx {} ({build})", env!("CARGO_PKG_VERSION"))
+            }
+            _ => println!("ftx {}", env!("CARGO_PKG_VERSION")),
+        }
         return ExitCode::SUCCESS;
     }
     // `ftx --help` (whole usage; the skill's `ftx_has` greps it), `ftx drape --help`, `ftx help drape`

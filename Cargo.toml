@@ -97,6 +97,15 @@ lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
 
+# Published binaries (`.github/workflows/dist.yml`, `install.sh`): whole-program LTO on top of
+# `release-perf`; built with `--features parallel` and a per-tier `-C target-cpu`. Neither changes
+# results: no level contracts or reorders floating-point arithmetic, and `parallel` is bit-identical.
+[profile.dist]
+inherits = "release-perf"
+lto = "fat"
+debug = false
+strip = "debuginfo"
+
 [profile.wasm-release]
 inherits = "release"
 # Speed over size: the posing room's browser sew took 31.0 s at "s" and 24.7 s at 3 (Node, same

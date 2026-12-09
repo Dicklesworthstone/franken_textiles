@@ -16,13 +16,16 @@ use ftx_core::{Mat3, Refusal, RefusalCode, Vec3};
 use serde::Deserialize;
 
 /// The converted model file this crate reads by default: `$FTX_ANNY_MODEL`, else
-/// `$HOME/.cache/franken_textiles/anny-0.6.1-default.ftxbody`.
+/// `$HOME/.cache/franken_textiles/anny-0.6.1-default.ftxbody` (`%USERPROFILE%` when Windows has no
+/// `HOME`, the path `install.ps1` writes to).
 #[must_use]
 pub fn default_model_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("FTX_ANNY_MODEL") {
         return Some(PathBuf::from(p));
     }
-    let home = std::env::var_os("HOME")?;
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".cache/franken_textiles/anny-0.6.1-default.ftxbody"))
 }
 
