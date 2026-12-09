@@ -1123,7 +1123,10 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
             .map_or_else(|| default_cam_setting(&profile), |q| q.cam_stitch_setting),
     )?;
     let has_hood_or_neck_drawstring = args.options.contains_key("has-drawstring");
-    let max_idt_flips = opt_u32(args, "max-idt-flips", 200)? as usize;
+    // Real Anny anatomical shells (~2.7k-6k triangles for torso / full_upper_body / full_lower_body)
+    // routinely need 450-1,000+ intrinsic Delaunay flips; default to 4,096 while still allowing
+    // callers to tighten or raise `--max-idt-flips` up to AutoKnit's 100,000 cap.
+    let max_idt_flips = opt_u32(args, "max-idt-flips", 4096)? as usize;
 
     let has_shell = args.options.contains_key("shell");
     let has_input = args.options.contains_key("input");

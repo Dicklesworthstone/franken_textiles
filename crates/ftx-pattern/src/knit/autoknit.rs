@@ -604,14 +604,14 @@ fn draft_autoknit_merge_tree(
     );
     active_saddles.insert(tree.root_branch, root_children);
 
-    // Order children deterministically left-to-right (anatomical left_wrist_cuff | waist_hem |
-    // right_wrist_cuff when present, else by start_centroid_x).
+    // Order children deterministically left-to-right (anatomical left_wrist_cuff/left_armhole |
+    // waist_hem/neck | right_wrist_cuff/right_armhole when present, else by start_centroid_x).
     let branch_sort_key = |bid: usize| -> (u8, i64, usize) {
         let b = &tree.branches[bid];
         let rank = match b.start_ring.as_deref() {
-            Some("left_wrist_cuff" | "left_ankle_cuff") => 0,
-            Some("waist_hem" | "hem") => 1,
-            Some("right_wrist_cuff" | "right_ankle_cuff") => 2,
+            Some("left_wrist_cuff" | "left_ankle_cuff" | "left_armhole") => 0,
+            Some("waist_hem" | "hem" | "neck") => 1,
+            Some("right_wrist_cuff" | "right_ankle_cuff" | "right_armhole") => 2,
             _ => 1,
         };
         (rank, (b.start_centroid_x * 1e6).round() as i64, bid)
@@ -710,16 +710,33 @@ fn draft_autoknit_merge_tree(
                 format!("AutoKnit branch {bid} height {h_mm:.1} mm exceeds course cap"),
             ));
         }
-        let min_c = 4.0;
-        if raw < 2.0 {
-            return Err(Refusal::new(
-                RefusalCode::OutOfRange,
-                format!(
-                    "AutoKnit branch {bid} ({h_mm:.1} mm) is too short for formed courses at the selected gauge"
-                ),
-            ));
-        }
-        let c = raw.max(min_c) as u32;
+        let is_leaf = !active_saddles.contains_key(&bid);
+        let c = if tree.reversed_top_down && is_leaf {
+            // Top-down split shells (such as sleeveless torso openings {left_armhole, neck,
+            // right_armhole} joining across narrow shoulder bridges) can have short (~3-6 mm)
+            // collar/shoulder leaf spans; allow any positive >= 1.0 mm leaf opening with at least
+            // 2 rounds (cast-on + plain anchor round) while retaining exact height_residual_mm.
+            if h_mm < 1.0 {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!(
+                        "AutoKnit branch {bid} ({h_mm:.1} mm) is too short for formed courses at the selected gauge"
+                    ),
+                ));
+            }
+            raw.max(2.0) as u32
+        } else {
+            let min_c = 4.0;
+            if raw < 2.0 {
+                return Err(Refusal::new(
+                    RefusalCode::OutOfRange,
+                    format!(
+                        "AutoKnit branch {bid} ({h_mm:.1} mm) is too short for formed courses at the selected gauge"
+                    ),
+                ));
+            }
+            raw.max(min_c) as u32
+        };
         branch_courses.insert(bid, c);
         let below = match active_saddles.get(&bid) {
             Some(children) => children.iter().map(|ch| depth_below[ch]).max().unwrap_or(0),
@@ -1163,7 +1180,13 @@ fn draft_autoknit_merge_tree(
         .end_ring
         .clone()
         .unwrap_or_else(|| "terminal".to_string());
-    let topology_label = if start_names.iter().any(|n| n.contains("wrist"))
+    let topology_label = if tree.reversed_top_down {
+        if start_names.iter().any(|n| n.contains("armhole")) && end_name.contains("waist") {
+            "branched_torso_top_down_merge_tree"
+        } else {
+            "branched_top_down_merge_tree"
+        }
+    } else if start_names.iter().any(|n| n.contains("wrist"))
         && start_names.iter().any(|n| n.contains("waist"))
     {
         "branched_upper_body_merge_tree"
@@ -1173,6 +1196,12 @@ fn draft_autoknit_merge_tree(
         "branched_merge_tree"
     };
     metadata.insert("surface_topology".to_string(), topology_label.to_string());
+    if tree.reversed_top_down {
+        metadata.insert(
+            "course_growth_direction".to_string(),
+            "downward".to_string(),
+        );
+    }
     metadata.insert("source_start_boundaries".to_string(), start_names.join(","));
     metadata.insert("source_end_boundary".to_string(), end_name);
     metadata.insert("reeb_leaf_count".to_string(), leaves.len().to_string());
@@ -1219,8 +1248,12 @@ fn draft_autoknit_merge_tree(
     );
     metadata.insert(
         "construction_scope".to_string(),
-        "Genus-zero multi-branch Reeb merge tree on interleaved half-gauge beds; no local short-row correction, drape, or physical-fit claim."
-            .to_string(),
+        if tree.reversed_top_down {
+            "Genus-zero 1->N split shell oriented top-down as a multi-branch Reeb merge tree on interleaved half-gauge beds; no local short-row correction, drape, or physical-fit claim."
+        } else {
+            "Genus-zero multi-branch Reeb merge tree on interleaved half-gauge beds; no local short-row correction, drape, or physical-fit claim."
+        }
+        .to_string(),
     );
     metadata.insert(
         "yarn_length_basis".to_string(),
@@ -2114,16 +2147,133 @@ mod tests {
     }
 
     #[test]
-    fn autoknit_refuses_high_genus_handle_and_split_saddle_topologies_fail_closed() {
+    fn autoknit_orients_one_to_n_split_shell_top_down_and_refuses_mixed_or_high_genus() {
         let prof = MachineProfile::kniterate_7e();
         let (gauge, cfg) = settings(&prof);
 
-        // 1. Split saddle (1 start -> 3 ends): refused fail-closed.
+        // 1. 1-start -> 3-end split shell (e.g. sleeveless torso): oriented top-down via harmonic
+        //    duality (1 - t) and verified through the full V-bed VM.
         let split_shell = three_branch_pullover_shell(true);
-        let err = draft_autoknit_from_shell(&split_shell, &gauge, &prof, &cfg).unwrap_err();
+        let split_rep = draft_autoknit_from_shell(&split_shell, &gauge, &prof, &cfg).unwrap();
+        assert_eq!(
+            split_rep
+                .doc
+                .metadata
+                .get("course_growth_direction")
+                .map(String::as_str),
+            Some("downward")
+        );
+        assert_eq!(
+            split_rep
+                .doc
+                .metadata
+                .get("reeb_leaf_count")
+                .map(String::as_str),
+            Some("3")
+        );
+        let qualified = KnitSwatchQualification {
+            id: "synthetic-top-down-swatch".to_string(),
+            material_sha256: "b".repeat(64),
+            machine_sha256: prof.canonical_sha256().unwrap(),
+            yarn_lot_id: cfg.yarn_id.clone(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: gauge.wales_per_100mm,
+            courses_per_100mm: gauge.courses_per_100mm,
+            thickness_mm: gauge.thickness_mm.unwrap_or(2.0),
+            cam_stitch_setting: cfg.cam_setting,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: Some(0.001),
+            yarn_intake_drift_sigma_eta: Some(0.005),
+            evidence: Evidence::Estimate,
+            source: Source {
+                reference: "synthetic:top_down_split_test".to_string(),
+                accessed_on: "2026-12-09".to_string(),
+                note: "synthetic software test".to_string(),
+            },
+            method: "synthetic".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: true,
+        };
+        compile_knit_doc(
+            &split_rep.doc,
+            &prof,
+            Some(&qualified),
+            Some(&qualified.material_sha256),
+            None,
+        )
+        .expect("top-down split shell must compile and pass V-bed VM");
+
+        // 2. Torso-named 1-start -> 3-end shell (waist_hem -> left_armhole, neck, right_armhole)
+        //    with a short (~15 mm) shoulder/collar branch at coarse hand-knit gauge.
+        let mut torso_shell = three_branch_pullover_shell(true);
+        for ring in &mut torso_shell.boundary_rings {
+            match ring.name.as_str() {
+                "neck" => {
+                    ring.name = "waist_hem".to_string();
+                    ring.is_start = true;
+                }
+                "left_wrist_cuff" => {
+                    ring.name = "left_armhole".to_string();
+                    ring.is_start = false;
+                }
+                "right_wrist_cuff" => {
+                    ring.name = "right_armhole".to_string();
+                    ring.is_start = false;
+                }
+                "waist_hem" => {
+                    ring.name = "neck".to_string();
+                    ring.is_start = false;
+                }
+                _ => {}
+            }
+        }
+        let hand = MachineProfile::hand_knit(4.0);
+        let (hand_gauge, hand_cfg) = settings(&hand);
+        let torso_rep =
+            draft_autoknit_from_shell(&torso_shell, &hand_gauge, &hand, &hand_cfg).unwrap();
+        assert_eq!(
+            torso_rep
+                .doc
+                .metadata
+                .get("surface_topology")
+                .map(String::as_str),
+            Some("branched_torso_top_down_merge_tree")
+        );
+        assert_eq!(
+            torso_rep
+                .doc
+                .metadata
+                .get("course_growth_direction")
+                .map(String::as_str),
+            Some("downward")
+        );
+        assert_eq!(
+            torso_rep
+                .doc
+                .metadata
+                .get("source_start_boundaries")
+                .map(String::as_str),
+            Some("left_armhole,neck,right_armhole")
+        );
+        assert_eq!(
+            torso_rep
+                .doc
+                .metadata
+                .get("source_end_boundary")
+                .map(String::as_str),
+            Some("waist_hem")
+        );
+        compile_knit_doc(&torso_rep.doc, &hand, None, None, None)
+            .expect("top-down torso shell must compile and pass hand-knit VM");
+
+        // 3. Mixed 2-start -> 2-end shell (requires both merge and split saddles): refused fail-closed.
+        let mut mixed_shell = three_branch_pullover_shell(false);
+        mixed_shell.boundary_rings[0].is_start = false;
+        let err = draft_autoknit_from_shell(&mixed_shell, &gauge, &prof, &cfg).unwrap_err();
         assert_eq!(err.code, RefusalCode::DegenerateGeometry);
 
-        // 2. High-genus handle (3x3 ring missing center cell -> genus 1, 2 openings -> chi = -2 != 0).
+        // 4. High-genus handle (3x3 ring missing center cell -> genus 1, 2 openings -> chi = -2 != 0).
         let xs = [-0.09, -0.03, 0.03, 0.09];
         let zs = [0.00, 0.06, 0.12, 0.18];
         let mut ring_cells = std::collections::BTreeSet::new();

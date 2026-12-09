@@ -60,7 +60,9 @@ pub(super) struct ReebMergeSaddle {
     pub out_branch: usize,
 }
 
-/// Genus-zero multi-branch harmonic Reeb merge tree (e.g., two sleeves + torso joining into a yoke).
+/// Genus-zero multi-branch harmonic Reeb merge tree (e.g., two sleeves + torso joining into a yoke,
+/// or a 1-start -> N-end split shell such as a sleeveless torso knitted top-down from its upper
+/// openings into the hem).
 #[derive(Debug)]
 pub(super) struct ReebMergeTree {
     pub flips: usize,
@@ -68,6 +70,10 @@ pub(super) struct ReebMergeTree {
     pub branches: Vec<ReebBranch>,
     pub saddles: Vec<ReebMergeSaddle>,
     pub root_branch: usize,
+    /// `true` when the input shell declared 1 start opening and `>= 2` terminal openings (a split
+    /// shell such as `KnitShellRegion::Torso`), oriented top-down by harmonic duality (`1 - t`) so
+    /// the upper openings merge into the single lower opening.
+    pub reversed_top_down: bool,
 }
 
 /// Solved intrinsic harmonic field: either a single annular tube or a genus-zero Reeb merge tree.
@@ -438,20 +444,29 @@ impl ReebMergeTree {
             .iter()
             .filter(|r| !r.is_start)
             .collect();
-        if start_rings.len() < 2 || end_rings.len() != 1 {
+        let (source_rings, terminal_ring, reversed_top_down) = if start_rings.len() >= 2
+            && end_rings.len() == 1
+        {
+            (start_rings, end_rings[0], false)
+        } else if start_rings.len() == 1 && end_rings.len() >= 2 {
+            // Exact harmonic duality: a genus-zero 1 -> k split shell (e.g. waist_hem splitting
+            // into left_armhole, neck, right_armhole) is a k -> 1 top-down merge tree under 1-t.
+            (end_rings, start_rings[0], true)
+        } else {
             return Err(bad(format!(
-                "AutoKnit multi-branch synthesis requires a bottom-up merge tree (>= 2 start openings merging into 1 terminal opening; got {} start, {} end)",
-                start_rings.len(),
-                end_rings.len()
-            ))
-            .repair("orient multiple limb starts (is_start=true) merging into one terminal opening (is_start=false), or use separate annular shells / the panel drafter"));
-        }
+                    "AutoKnit multi-branch synthesis requires a genus-zero merge or top-down split tree (>= 2 openings meeting 1 opening; got {} start, {} end)",
+                    start_rings.len(),
+                    end_rings.len()
+                ))
+                .repair("orient multiple openings against one opposing opening (e.g. full_upper_body, full_lower_body, or torso), or use separate annular shells / the panel drafter"));
+        };
         let mut idt_metric = orig_metric.clone();
         let flips = idt_metric.make_delaunay(max_flips)?;
         let mut fixed = vec![None; shell.vertices_m.len()];
         for ring in &shell.boundary_rings {
+            let is_harmonic_source = ring.is_start ^ reversed_top_down;
             for &v in &ring.vertices {
-                fixed[v as usize] = Some(if ring.is_start { 0.0 } else { 1.0 });
+                fixed[v as usize] = Some(if is_harmonic_source { 0.0 } else { 1.0 });
             }
         }
         let (time, min_weight) = idt_metric.harmonic_time(&fixed)?;
@@ -577,17 +592,17 @@ impl ReebMergeTree {
 
             if first_slab {
                 first_slab = false;
-                if t0 != 0.0 || cycles.len() != start_rings.len() {
+                if t0 != 0.0 || cycles.len() != source_rings.len() {
                     return Err(bad(format!(
-                        "harmonic Reeb sweep at t=0 found {} initial cycles for {} declared start rings",
+                        "harmonic Reeb sweep at t=0 found {} initial cycles for {} declared source rings",
                         cycles.len(),
-                        start_rings.len()
+                        source_rings.len()
                     )));
                 }
                 let mut matched_rings = BTreeSet::new();
                 let mut next_active = Vec::with_capacity(cycles.len());
                 for cyc in &cycles {
-                    let ring = start_rings
+                    let ring = source_rings
                         .iter()
                         .find(|r| {
                             let rset: BTreeSet<usize> =
@@ -595,7 +610,7 @@ impl ReebMergeTree {
                             !cyc.bot_verts.is_empty() && cyc.bot_verts.is_subset(&rset)
                         })
                         .ok_or_else(|| {
-                            bad("initial Reeb contour does not match a declared start boundary ring")
+                            bad("initial Reeb contour does not match a declared source boundary ring")
                         })?;
                     if !matched_rings.insert(ring.name.as_str()) {
                         return Err(bad(
@@ -752,7 +767,7 @@ impl ReebMergeTree {
             ));
         }
         let root_branch = prev_active[0].0;
-        let end_ring = end_rings[0];
+        let end_ring = terminal_ring;
         let last_band = branches[root_branch]
             .bands
             .last()
@@ -766,7 +781,7 @@ impl ReebMergeTree {
         branches[root_branch].end_ring = Some(end_ring.name.clone());
         // Strict tree invariant: starting leaves minus total merged children + 1 == 1 root.
         let total_merged_in: usize = saddles.iter().map(|s| s.in_branches.len()).sum();
-        if start_rings.len() + saddles.len() != total_merged_in + 1 {
+        if source_rings.len() + saddles.len() != total_merged_in + 1 {
             return Err(bad(
                 "AutoKnit Reeb graph failed strict merge-tree acyclicity verification",
             ));
@@ -777,6 +792,7 @@ impl ReebMergeTree {
             branches,
             saddles,
             root_branch,
+            reversed_top_down,
         })
     }
 }
