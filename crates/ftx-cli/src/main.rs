@@ -2888,8 +2888,9 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let option_tokens = &argv[..argv.iter().position(|a| a == "--").unwrap_or(argv.len())];
     if option_tokens.iter().any(|a| a == "--version") {
-        // A published build names itself ("nightly 597ba78f1c2d 2026-12-09 x86_64-unknown-linux-gnu
-        // x86-64-v3", set by `.github/workflows/dist.yml`); `install.sh` compares its commit.
+        // A published build names itself ("release 597ba78f1c2d x86_64-unknown-linux-gnu", set by the
+        // dsr release recipe; "source …" from `install.sh --from-source`); `install.sh --check` reads
+        // the version in front of it. A plain `cargo build` prints the version alone.
         match option_env!("FTX_BUILD_INFO") {
             Some(build) if !build.is_empty() => {
                 println!("ftx {} ({build})", env!("CARGO_PKG_VERSION"))

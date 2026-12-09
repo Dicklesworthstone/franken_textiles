@@ -97,9 +97,9 @@ lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
 
-# Published binaries (`.github/workflows/dist.yml`, `install.sh`): whole-program LTO on top of
-# `release-perf`; built with `--features parallel` and a per-tier `-C target-cpu`. Neither changes
-# results: no level contracts or reorders floating-point arithmetic, and `parallel` is bit-identical.
+# Published binaries (built by dsr; `install.sh --from-source` adds `-C target-cpu=native`): whole-program
+# LTO on top of `release-perf`, built with `--features parallel`. Neither changes results: no level
+# contracts or reorders floating-point arithmetic, and `parallel` is bit-identical.
 [profile.dist]
 inherits = "release-perf"
 lto = "fat"

@@ -1,23 +1,23 @@
 <#
-FrankenTextiles installer for Windows PowerShell: ftx.exe and ftx-materials.exe, prebuilt and optimized for this PC.
+FrankenTextiles installer for Windows PowerShell: ftx.exe and ftx-materials.exe, prebuilt for this PC.
 
   irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex
   # with options: save it, then run it
   irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 -OutFile ftx-install.ps1
   powershell -ExecutionPolicy Bypass -File ftx-install.ps1 -BodyModel
 
-Chooses the newest versioned release, else the rolling nightly build of main; x64 in the AVX2/FMA tier
-(x86-64-v3) when the CPU has it, else baseline; ARM64 natively. Checks SHA-256, test-runs the binaries on this
-PC, installs them and adds the directory to the user PATH. Git Bash / MSYS2: use install.sh.
+Installs the newest release (built, checksummed and signed with dsr) for x64 or ARM64. Checks the archive
+against the release's SHA256SUMS and, when minisign.exe is on PATH, its minisign signature; test-runs the
+binaries on this PC, installs them and adds the directory to the user PATH. Git Bash / MSYS2: use install.sh.
 Exit (when run with -File): 0 ok, 1 failed, 3 refused to replace a source build, 4 ftx ok but the body model
 not installed; -Check: 0 current, 10 update available, 11 not installed, 12 a source build.
 #>
 param(
-  [string]$Version = "",       # a release tag (v0.1.0) or "nightly"; default: newest release, else nightly
+  [string]$Version = "",       # a release tag such as v0.1.0; default: the newest release
   [string]$Dest = "",          # default: $env:FTX_INSTALL_DIR or %LOCALAPPDATA%\Programs\franken_textiles\bin
-  [ValidateSet("auto", "v3", "baseline")][string]$Cpu = "auto",
   [switch]$BodyModel,          # also the Anny 0.6.1 body model (145 MiB) that drapes need
   [string]$ModelPath = "",     # default: $env:FTX_ANNY_MODEL or <home>\.cache\franken_textiles\anny-0.6.1-default.ftxbody
+  [switch]$RequireSignature,   # refuse unless minisign.exe is on PATH and the release signature verifies
   [switch]$Check,              # report the installed build against the newest; install nothing
   [switch]$Force,              # reinstall when current; replace an ftx without build info (a source build)
   [switch]$NoPathUpdate
@@ -29,6 +29,7 @@ try {
 
 $Repo = "Dicklesworthstone/franken_textiles"
 $Releases = "https://github.com/$Repo/releases"
+$MinisignPublicKey = "RWTQoKUb0Ue4NsqTpPWnABCrIU0+m25zsMlbv6UcRClQ7jmRP3A7NmTB"   # dsr release key 36B847D11BA5A0D0
 $ModelTag = "body-model-anny-0.6.1"
 $ModelName = "anny-0.6.1-default.ftxbody"
 $ModelSha256 = "8f0bb151ba19975437147d239b7ff237642a7fa63659a6fac49fa23c299a0915"   # tools/body-model/PIN.md
@@ -57,30 +58,32 @@ function Get-Target {
   }
 }
 
-# $true / $false from the CPU (PowerShell 7+), $null when this PowerShell cannot tell: then v3 is tried and the
-# test run decides.
-function Test-CpuV3 {
+# The release tag to install: -Version (v added when missing), else the newest release's.
+function Resolve-Release {
+  if ($Version) { if ($Version -like "v*") { return $Version } else { return "v$Version" } }
   try {
-    return ([System.Runtime.Intrinsics.X86.Avx2]::IsSupported -and [System.Runtime.Intrinsics.X86.Fma]::IsSupported -and
-            [System.Runtime.Intrinsics.X86.Bmi1]::IsSupported -and [System.Runtime.Intrinsics.X86.Bmi2]::IsSupported -and
-            [System.Runtime.Intrinsics.X86.Lzcnt]::IsSupported)
-  } catch { return $null }
+    $latest = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
+    if ($latest.tag_name -like "v*") { return [string]$latest.tag_name }
+  } catch { }
+  throw "No published release at $Releases yet. Build from source with cargo (see README)."
 }
 
-function Resolve-Release([string]$Tmp) {
-  $tag = $Version
-  if (-not $tag) {
-    $tag = "nightly"
-    try {
-      $latest = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest"
-      if ($latest.tag_name -like "v*") { $tag = $latest.tag_name }
-    } catch { }   # no versioned release yet
+# Checks the release's minisign signature when minisign.exe is on PATH; a present, failing signature refuses.
+function Test-Signature([string]$File, [string]$Asset, [string]$Tag) {
+  $minisign = Get-Command minisign -ErrorAction SilentlyContinue
+  if (-not $minisign) {
+    if ($RequireSignature) { throw "-RequireSignature: minisign is not on PATH." }
+    return
   }
-  $path = Join-Path $Tmp "manifest.json"
-  try { Save-Url "$Releases/download/$tag/manifest.json" $path } catch { throw "No published build '$tag' at $Releases." }
-  $manifest = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
-  if ($manifest.commit -notmatch "^[0-9a-f]{40}$") { throw "The $tag manifest names no commit." }
-  [pscustomobject]@{ Tag = $tag; Commit = $manifest.commit; Short = $manifest.commit.Substring(0, 12) }
+  try { Save-Url "$Releases/download/$Tag/$Asset.minisig" "$File.minisig" } catch {
+    if ($RequireSignature) { throw "-RequireSignature: no minisign signature for $Asset in $Tag." }
+    Write-Warn "no minisign signature for $Asset; relying on SHA-256"
+    return
+  }
+  $ErrorActionPreference = "Continue"
+  & $minisign.Source -Vm $File -x "$File.minisig" -P $MinisignPublicKey *> $null
+  if ($LASTEXITCODE -ne 0) { throw "minisign signature check failed for ${Asset}: not installing it." }
+  Write-Ok "minisign signature verified: $Asset"
 }
 
 # The first line of `EXE --version`, or $null when it fails or cannot start (wrong architecture). The output
@@ -98,13 +101,14 @@ function Get-Installed([string]$Exe) {
   return Get-VersionLine $Exe
 }
 
-function Get-BuildCommit([string]$VersionLine) {
-  if ($VersionLine -match "^ftx \S+ \([a-z]+ ([0-9a-f]{12})") { return $Matches[1] }
+# "ftx 0.1.0 (release …)" or "(source …)" -> "0.1.0"; a plain cargo build names no build -> $null.
+function Get-BuildVersion([string]$VersionLine) {
+  if ($VersionLine -match "^ftx (\S+) \((release|source) ") { return $Matches[1] }
   return $null
 }
 
-# Runs the unpacked binaries on this PC before anything is replaced: a wrong CPU tier or a missing runtime
-# fails here, not in the user's first fitting.
+# Runs the unpacked binaries on this PC before anything is replaced: a wrong architecture or a missing
+# runtime fails here, not in the user's first fitting.
 function Test-Build([string]$Dir, [string]$Tmp) {
   $ErrorActionPreference = "Continue"
   $ftx = Join-Path $Dir "ftx.exe"
@@ -160,59 +164,52 @@ function Invoke-Main {
   try {
     $target = Get-Target
     $current = Get-Installed $exe
-    $currentCommit = if ($current) { Get-BuildCommit $current } else { $null }
+    $currentVersion = if ($current) { Get-BuildVersion $current } else { $null }
 
     if ($Check) {
-      $rel = Resolve-Release $tmp
-      if (-not $current) { Write-Host "not installed in $Dest; newest: $($rel.Tag) $($rel.Short)"; return 11 }
-      if (-not $currentCommit) { Write-Host "$current at $Dest is a source build (no build info); newest: $($rel.Tag) $($rel.Short)"; return 12 }
-      if ($currentCommit -eq $rel.Short) { Write-Host "current: $current"; return 0 }
-      Write-Host "update available: $current -> $($rel.Tag) $($rel.Short)"; return 10
+      $tag = Resolve-Release
+      if (-not $current) { Write-Host "not installed in $Dest; newest: $tag"; return 11 }
+      if (-not $currentVersion) { Write-Host "$current at $Dest is a source build (no build info); newest: $tag"; return 12 }
+      if ("v$currentVersion" -eq $tag) { Write-Host "current: $current"; return 0 }
+      Write-Host "update available: $current -> $tag"; return 10
     }
-    if ($current -and -not $currentCommit -and -not $Force) {
+    if ($current -and -not $currentVersion -and -not $Force) {
       Write-Warn "$exe is a source build ($current, no build info): leaving it in place"
       Write-Warn "rerun with -Force to replace it, or -Dest DIR to install elsewhere"
       if ($BodyModel) { [void](Install-Model $tmp) }
       return 3
     }
 
-    $rel = Resolve-Release $tmp
+    $tag = Resolve-Release
     $modelOk = $true
-    if ($currentCommit -and $currentCommit -eq $rel.Short -and -not $Force) {
+    if ($currentVersion -and "v$currentVersion" -eq $tag -and -not $Force) {
       Write-Ok "already current: $current ($Dest)"
       if ($BodyModel) { $modelOk = Install-Model $tmp }
       if ($modelOk) { return 0 } else { return 4 }
     }
 
-    $tiers = @("baseline")
-    if ($target -like "x86_64-*") {
-      $v3 = if ($Cpu -eq "v3") { $true } elseif ($Cpu -eq "baseline") { $false } else { Test-CpuV3 }
-      if ($v3 -ne $false) { $tiers = @("v3", "baseline") }
-    }
+    $asset = "ftx-$target.zip"
     $sums = Join-Path $tmp "SHA256SUMS"
-    Save-Url "$Releases/download/$($rel.Tag)/SHA256SUMS" $sums
-    $built = $null
-    foreach ($tier in $tiers) {
-      $suffix = if ($tier -eq "v3") { "-x86-64-v3" } else { "" }
-      $asset = "ftx-$target$suffix.zip"
-      Write-Step "downloading $asset ($($rel.Tag), $($rel.Short))"
-      $zip = Join-Path $tmp $asset
-      try { Save-Url "$Releases/download/$($rel.Tag)/$asset" $zip } catch { Write-Warn "no $asset in $($rel.Tag)"; continue }
-      $want = $null
-      foreach ($row in Get-Content -LiteralPath $sums) {
-        $parts = $row -split "\s+", 2
-        if ($parts.Count -eq 2 -and $parts[1].TrimStart("*") -eq $asset) { $want = $parts[0].ToLowerInvariant() }
-      }
-      if (-not $want) { throw "$asset is not listed in SHA256SUMS." }
-      $got = Get-Sha256 $zip
-      if ($got -ne $want) { throw "SHA-256 mismatch for $asset (expected $want, got $got): not installing it." }
-      Write-Ok "SHA-256 verified: $asset"
-      $dir = Join-Path $tmp "unpacked-$tier"
-      Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
-      if (Test-Build $dir $tmp) { $built = $dir; break }
-      Write-Warn "the $tier build does not run on this PC"
+    try { Save-Url "$Releases/download/$tag/SHA256SUMS" $sums } catch { throw "SHA256SUMS missing from $tag." }
+    Write-Step "downloading $asset ($tag)"
+    $zip = Join-Path $tmp $asset
+    try { Save-Url "$Releases/download/$tag/$asset" $zip } catch { throw "No $asset in $tag. Build from source with cargo (see README)." }
+    $want = $null
+    foreach ($row in Get-Content -LiteralPath $sums) {
+      $parts = $row.Trim() -split "\s+", 2
+      if ($parts.Count -eq 2 -and $parts[1].TrimStart("*") -eq $asset) { $want = $parts[0].ToLowerInvariant() }
     }
-    if (-not $built) { throw "No published build runs on this PC. Build from source with cargo (see README)." }
+    if (-not $want) { throw "$asset is not listed in SHA256SUMS." }
+    $got = Get-Sha256 $zip
+    if ($got -ne $want) { throw "SHA-256 mismatch for $asset (expected $want, got $got): not installing it." }
+    Write-Ok "SHA-256 verified: $asset"
+    Test-Signature $zip $asset $tag
+    $unpacked = Join-Path $tmp "unpacked"
+    Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -Force
+    $found = Get-ChildItem -LiteralPath $unpacked -Recurse -Depth 1 -Filter "ftx.exe" | Select-Object -First 1
+    if (-not $found) { throw "No ftx.exe in $asset." }
+    $built = $found.DirectoryName
+    if (-not (Test-Build $built $tmp)) { throw "The $tag build does not run on this PC. Build from source with cargo (see README)." }
 
     New-Item -ItemType Directory -Force -Path $Dest | Out-Null
     foreach ($name in @("ftx.exe", "ftx-materials.exe")) {

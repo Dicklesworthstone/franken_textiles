@@ -1,40 +1,38 @@
 #!/usr/bin/env bash
-# FrankenTextiles installer: `ftx` and `ftx-materials`, prebuilt and optimized for this machine.
+# FrankenTextiles installer: `ftx` and `ftx-materials`, prebuilt for this machine.
 #
 #   curl -fsSL "https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh?$(date +%s)" | bash
 #   curl -fsSL ".../install.sh?$(date +%s)" | bash -s -- --body-model    # plus the Anny body model drapes need
 #
-# Chooses the newest versioned release, else the rolling nightly build of main; the archive for this OS,
-# libc and CPU (x86-64-v3 = AVX2/FMA/BMI2 when the CPU has them, apple-m1 on Apple silicon); checks its
-# SHA-256 (and its Sigstore signature when cosign is installed); test-runs it here; then installs it.
-# No prebuilt for this machine, or --from-source: builds with cargo and `-C target-cpu=native`.
-# Linux, macOS and Windows (Git Bash/MSYS2). Native PowerShell: install.ps1.
+# Installs the newest release (built, checksummed and signed with dsr): the archive for this OS and CPU
+# architecture, checked against the release's SHA256SUMS and, when minisign is installed, its minisign
+# signature; test-runs it here; then installs it. With no prebuilt for this machine (or --from-source) it builds
+# with cargo for this exact CPU (`-C target-cpu=native`).
+# Linux (glibc 2.28+), macOS, Windows (Git Bash/MSYS2). Native PowerShell: install.ps1.
 set -euo pipefail
 shopt -s lastpipe 2>/dev/null || true
 umask 022
 
 REPO="Dicklesworthstone/franken_textiles"
 RELEASES="https://github.com/$REPO/releases"
+MINISIGN_PUBLIC_KEY="RWTQoKUb0Ue4NsqTpPWnABCrIU0+m25zsMlbv6UcRClQ7jmRP3A7NmTB"   # dsr release key 36B847D11BA5A0D0
 MODEL_TAG="body-model-anny-0.6.1"
 MODEL_NAME="anny-0.6.1-default.ftxbody"
 MODEL_SHA256="8f0bb151ba19975437147d239b7ff237642a7fa63659a6fac49fa23c299a0915"   # tools/body-model/PIN.md
 MODEL_BYTES=152042752
-GLIBC_MIN="2.35"   # the gnu archives are built on Ubuntu 22.04; older glibc gets the static musl build
+GLIBC_MIN="2.28"   # the Linux archives are linked for glibc 2.28 (cargo zigbuild); musl or older: --from-source
 
 DEST="${FTX_INSTALL_DIR:-$HOME/.local/bin}"
-VERSION=""; CPU=auto; BODY_MODEL=0; MODEL_ONLY=0; MODEL_PATH=""; FROM_SOURCE=0; SOURCE_DIR=""; ARCHIVE=""; SUMS=""
-CHECK=0; FORCE=0; QUIET=0; DRY_RUN=0; ADD_TO_PATH=0
+VERSION=""; BODY_MODEL=0; MODEL_ONLY=0; MODEL_PATH=""; FROM_SOURCE=0; SOURCE_DIR=""; ARCHIVE=""; SUMS=""
+CHECK=0; FORCE=0; QUIET=0; DRY_RUN=0; ADD_TO_PATH=0; REQUIRE_SIGNATURE=0
 
 usage() {
   cat <<'EOF'
-FrankenTextiles installer: ftx and ftx-materials, prebuilt and optimized for this machine.
+FrankenTextiles installer: ftx and ftx-materials, prebuilt for this machine.
 
 Usage: install.sh [options]
   --dest DIR          install directory (default: $FTX_INSTALL_DIR or ~/.local/bin)
-  --version TAG       a release tag (v0.1.0) or "nightly" (default: newest release, else nightly)
-  --nightly           same as --version nightly
-  --cpu auto|v3|baseline
-                      x86-64 tier (default auto: v3 when the CPU has AVX2, FMA, BMI1/2, LZCNT, MOVBE, F16C)
+  --version TAG       a release tag such as v0.1.0 (default: the newest release)
   --body-model        also install the Anny 0.6.1 body model (145 MiB; drape, place, body, qualify need it)
   --model-path FILE   where to put it (default: $FTX_ANNY_MODEL or ~/.cache/franken_textiles/anny-0.6.1-default.ftxbody)
   --model-only        install only the body model; leave ftx as it is
@@ -42,7 +40,8 @@ Usage: install.sh [options]
   --source DIR        with --from-source: build this checkout instead of cloning
   --archive FILE      install this already-downloaded archive (offline); --sums SHA256SUMS checks it
   --sums FILE         SHA256SUMS for --archive
-  --check             report the installed build against the newest one; install nothing
+  --require-signature refuse a download unless minisign is installed and the release signature verifies
+  --check             report the installed build against the newest release; install nothing
                       (exit 0 current, 10 update available, 11 not installed, 12 a source build we leave alone)
   --force             reinstall even when current; replace an ftx that has no build info (a source build)
   --add-to-path       append DEST to PATH in ~/.bashrc, ~/.zshrc and ~/.profile (those that exist)
@@ -68,17 +67,17 @@ die()  { err "$*"; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dest|--version|--cpu|--model-path|--source|--archive|--sums)
+    --dest|--version|--model-path|--source|--archive|--sums)
       [ $# -ge 2 ] || { err "$1 needs a value"; usage >&2; exit 2; }
       case "$1" in
-        --dest) DEST="$2" ;; --version) VERSION="$2" ;; --cpu) CPU="$2" ;; --model-path) MODEL_PATH="$2" ;;
+        --dest) DEST="$2" ;; --version) VERSION="$2" ;; --model-path) MODEL_PATH="$2" ;;
         --source) SOURCE_DIR="$2" ;; --archive) ARCHIVE="$2" ;; --sums) SUMS="$2" ;;
       esac
       shift 2 ;;
-    --nightly) VERSION=nightly; shift ;;
     --body-model) BODY_MODEL=1; shift ;;
     --model-only) BODY_MODEL=1; MODEL_ONLY=1; shift ;;
     --from-source) FROM_SOURCE=1; shift ;;
+    --require-signature) REQUIRE_SIGNATURE=1; shift ;;
     --check) CHECK=1; shift ;;
     --force) FORCE=1; shift ;;
     --add-to-path) ADD_TO_PATH=1; shift ;;
@@ -88,8 +87,8 @@ while [ $# -gt 0 ]; do
     *) err "unknown option: $1"; usage >&2; exit 2 ;;
   esac
 done
-case "$CPU" in auto|v3|baseline) ;; *) err "--cpu must be auto, v3 or baseline"; exit 2 ;; esac
 [ -z "$SOURCE_DIR" ] || FROM_SOURCE=1
+case "$VERSION" in ""|v*) ;; *) VERSION="v$VERSION" ;; esac
 
 TMP=""; LOCK=""
 # shellcheck disable=SC2317  # run by the EXIT trap
@@ -102,7 +101,7 @@ trap 'exit 130' INT TERM
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ftx-install.XXXXXX")"
 
 # ---------------------------------------------------------------------------------------------- platform
-OS=""; ARCH=""; TARGET=""; EXE=""; LIBC=""
+OS=""; ARCH=""; TARGET=""; EXE=""; NO_PREBUILT=""
 detect_platform() {
   case "$(uname -s)" in
     Linux) OS=linux ;;
@@ -124,11 +123,11 @@ detect_platform() {
   fi
   case "$OS-$ARCH" in
     linux-x86_64|linux-aarch64)
-      if glibc_at_least "$GLIBC_MIN"; then LIBC=gnu; else LIBC=musl; fi
-      TARGET="$ARCH-unknown-linux-$LIBC" ;;
+      if glibc_at_least "$GLIBC_MIN"; then TARGET="$ARCH-unknown-linux-gnu"
+      else NO_PREBUILT="the Linux builds need glibc $GLIBC_MIN or newer; this system has musl or an older glibc"; fi ;;
     macos-x86_64|macos-aarch64) TARGET="$ARCH-apple-darwin" ;;
     windows-x86_64|windows-aarch64) TARGET="$ARCH-pc-windows-msvc" ;;
-    *) TARGET="" ;;
+    *) NO_PREBUILT="no release build for $OS $ARCH" ;;
   esac
   if [ "$OS" = linux ] && grep -qi microsoft /proc/version 2>/dev/null; then
     info "WSL: installing the Linux build (use it from the WSL shell)"
@@ -145,40 +144,8 @@ glibc_at_least() {
   [ "$major" -gt "$want_major" ] || { [ "$major" -eq "$want_major" ] && [ "$minor" -ge "$want_minor" ]; }
 }
 
-# x86-64-v3: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE (and OS-enabled AVX state, which the
-# kernel's flag list already implies). Linux and MSYS read /proc/cpuinfo; macOS reads sysctl.
-cpu_has_v3() {
-  local flags=""
-  case "$OS" in
-    linux|windows) flags="$(grep -m 1 -i '^flags' /proc/cpuinfo 2>/dev/null || true)" ;;
-    macos) flags="$(sysctl -n machdep.cpu.features machdep.cpu.leaf7_features machdep.cpu.extfeatures 2>/dev/null || true)" ;;
-  esac
-  flags=" $(printf '%s' "$flags" | tr 'A-Z\n\t' 'a-z  ' | sed 's/avx1\.0/avx/g') "
-  local f
-  for f in avx avx2 bmi1 bmi2 f16c fma movbe; do
-    case "$flags" in *" $f "*) ;; *) return 1 ;; esac
-  done
-  case "$flags" in *" abm "*|*" lzcnt "*) return 0 ;; *) return 1 ;; esac
-}
-
-tier_for_target() {   # prints "v3" or "baseline"
-  case "$TARGET" in
-    x86_64-unknown-linux-gnu|x86_64-apple-darwin|x86_64-pc-windows-msvc) ;;
-    *) echo baseline; return ;;
-  esac
-  case "$CPU" in
-    v3) echo v3 ;;
-    baseline) echo baseline ;;
-    *) if cpu_has_v3; then echo v3; else echo baseline; fi ;;
-  esac
-}
-
-asset_for() {   # tier (v3, baseline, or musl: the static Linux build) -> archive name
-  local ext=tar.gz suffix="" target="$TARGET"
-  [ "$OS" = windows ] && ext=zip
-  [ "$1" = v3 ] && suffix="-x86-64-v3"
-  [ "$1" = musl ] && target="$ARCH-unknown-linux-musl"
-  echo "ftx-$target$suffix.$ext"
+asset_for() {   # the release archive for TARGET
+  if [ "$OS" = windows ]; then echo "ftx-$TARGET.zip"; else echo "ftx-$TARGET.tar.xz"; fi
 }
 
 # ---------------------------------------------------------------------------------------------- tools
@@ -206,15 +173,17 @@ verify_sum() {   # file name sums
 }
 
 verify_signature() {   # file name tag
-  command -v cosign >/dev/null 2>&1 || return 0
-  if ! fetch "$RELEASES/download/$3/$2.sigstore.json" "$1.sigstore.json" 2>/dev/null; then
-    warn "no Sigstore bundle for $2; relying on SHA-256"; return 0
+  if ! command -v minisign >/dev/null 2>&1; then
+    [ "$REQUIRE_SIGNATURE" -eq 0 ] || die "--require-signature: minisign is not installed"
+    return 0
   fi
-  cosign verify-blob --bundle "$1.sigstore.json" \
-    --certificate-identity-regexp "^https://github.com/$REPO/\.github/workflows/dist\.yml@" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$1" >/dev/null 2>&1 \
-    || die "Sigstore signature check failed for $2: not installing it"
-  ok "Sigstore signature verified: $2"
+  if ! fetch "$RELEASES/download/$3/$2.minisig" "$1.minisig" 2>/dev/null; then
+    [ "$REQUIRE_SIGNATURE" -eq 0 ] || die "--require-signature: no minisign signature for $2 in $3"
+    warn "no minisign signature for $2; relying on SHA-256"; return 0
+  fi
+  minisign -Vm "$1" -x "$1.minisig" -P "$MINISIGN_PUBLIC_KEY" >/dev/null 2>&1 \
+    || die "minisign signature check failed for $2: not installing it"
+  ok "minisign signature verified: $2"
 }
 
 extract() {   # archive dir
@@ -225,12 +194,22 @@ extract() {   # archive dir
       elif command -v powershell.exe >/dev/null 2>&1; then
         powershell.exe -NoProfile -Command "Expand-Archive -Force -LiteralPath '$(cygpath -w "$1")' -DestinationPath '$(cygpath -w "$2")'"
       else die "unzip is required to unpack $1"; fi ;;
+    *.tar.xz)
+      [ "$OS" = macos ] || command -v xz >/dev/null 2>&1 || die "xz is required to unpack $1 (install xz-utils)"
+      tar -xJf "$1" -C "$2" ;;
     *) tar -xzf "$1" -C "$2" ;;
   esac
 }
 
+bin_dir_in() {   # the directory under DIR holding ftx (the archive root, or one folder down)
+  local found
+  found="$(find "$1" -maxdepth 2 -type f -name "ftx$EXE" 2>/dev/null | head -n 1)"
+  [ -n "$found" ] || return 1
+  dirname "$found"
+}
+
 # Runs the binaries here, on this CPU and C library, before anything is replaced: a version check and a
-# measured draft exercise the numerical code a wrong tier or a missing library would break.
+# measured draft exercise the numerical code a wrong build or a missing library would break.
 test_run() {   # dir
   local d="$1" out
   out="$("$d/ftx$EXE" --version 2>&1)" || { warn "ftx --version failed here: $out"; return 1; }
@@ -246,25 +225,22 @@ installed_info() {   # prints the installed ftx --version line, or nothing
   "$DEST/ftx$EXE" --version 2>/dev/null | head -n 1 || true
 }
 
-commit_of() {   # "ftx 0.1.0 (nightly 597ba78f1c2d 2026-12-09 …)" -> 597ba78f1c2d
-  printf '%s\n' "$1" | sed -n 's/^ftx [^ ]* ([a-z]* \([0-9a-f]\{12\}\).*/\1/p'
+published_version() {   # "ftx 0.1.0 (release x86_64-unknown-linux-gnu)" or "(source …)" -> 0.1.0; a plain cargo build -> nothing
+  printf '%s\n' "$1" | sed -nE 's/^ftx ([^ ]+) \((release|source) .*/\1/p'
 }
 
 # ---------------------------------------------------------------------------------------------- release
-TAG=""; COMMIT=""
+TAG=""
+latest_tag() {   # the newest release's tag (v…), or nothing
+  local url
+  need curl "to find the newest release"
+  url="$(curl -fsSL --proto '=https' --connect-timeout 20 -o /dev/null -w '%{url_effective}' "$RELEASES/latest" 2>/dev/null || true)"
+  case "$url" in */tag/v*) printf '%s\n' "${url##*/tag/}" ;; esac
+}
+
 resolve_release() {
-  if [ -n "$VERSION" ]; then
-    TAG="$VERSION"
-  else
-    local url
-    need curl "to find the newest release"
-    url="$(curl -fsSL --proto '=https' --connect-timeout 20 -o /dev/null -w '%{url_effective}' "$RELEASES/latest" 2>/dev/null || true)"
-    case "$url" in */tag/v*) TAG="${url##*/tag/}" ;; *) TAG=nightly ;; esac
-  fi
-  fetch "$RELEASES/download/$TAG/manifest.json" "$TMP/manifest.json" \
-    || die "no published build '$TAG' ($RELEASES): try --from-source"
-  COMMIT="$(sed -n 's/.*"commit": *"\([0-9a-f]\{40\}\)".*/\1/p' "$TMP/manifest.json" | head -n 1)"
-  [ -n "$COMMIT" ] || die "the $TAG manifest names no commit"
+  TAG="${VERSION:-$(latest_tag)}"
+  [ -n "$TAG" ] || die "no published release at $RELEASES yet: try --from-source"
 }
 
 lock() {   # LOCK is set only once this installer owns the lock, so cleanup never frees another's
@@ -297,20 +273,21 @@ build_from_source() {   # -> prints the directory holding the built binaries
   need git "to fetch the source"
   command -v cargo >/dev/null 2>&1 || die "cargo is required for --from-source: install rustup from https://rustup.rs"
   command -v rustup >/dev/null 2>&1 || warn "no rustup: cargo must already provide the nightly pinned in rust-toolchain.toml"
-  local src="$SOURCE_DIR"
+  local src="$SOURCE_DIR" ref="${TAG:-}"
   if [ -z "$src" ]; then
     src="$TMP/src"
-    info "cloning $REPO ${VERSION:-main}"
-    if [ -n "$VERSION" ] && [ "$VERSION" != nightly ]; then
-      git clone --quiet --depth 1 --branch "$VERSION" "https://github.com/$REPO.git" "$src" >&2
+    [ -n "$ref" ] || ref="$(latest_tag)"
+    info "cloning $REPO ${ref:-main}"
+    if [ -n "$ref" ]; then
+      git clone --quiet --depth 1 --branch "$ref" "https://github.com/$REPO.git" "$src" >&2
     else
       git clone --quiet --depth 1 "https://github.com/$REPO.git" "$src" >&2
     fi
   fi
   [ -f "$src/Cargo.toml" ] || die "$src is not a FrankenTextiles checkout"
-  local short; short="$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"   # unknown: --check leaves it
+  local short; short="$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
   info "building for this CPU (-C target-cpu=native, profile dist): several minutes"
-  ( cd "$src" && FTX_BUILD_INFO="source $short $(date -u +%Y-%m-%d) host native" \
+  ( cd "$src" && FTX_BUILD_INFO="source $short $(date -u +%Y-%m-%d) native" \
       RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native" \
       cargo build --locked --profile dist --features parallel -p ftx-cli --bins >&2 )
   echo "${CARGO_TARGET_DIR:-$src/target}/dist"
@@ -355,7 +332,7 @@ add_to_path() {
 # ---------------------------------------------------------------------------------------------- main
 detect_platform
 current="$(installed_info)"
-current_commit="$(commit_of "$current")"
+current_version="$(published_version "$current")"
 MODEL_FAILED=0
 model() { [ "$BODY_MODEL" -eq 1 ] || return 0; install_model || MODEL_FAILED=1; }
 finish() { if [ "$MODEL_FAILED" -eq 1 ]; then exit 4; fi; exit "${1:-0}"; }
@@ -367,13 +344,13 @@ fi
 
 if [ "$CHECK" -eq 1 ]; then
   resolve_release
-  if [ -z "$current" ]; then echo "not installed in $DEST; newest: $TAG ${COMMIT:0:12}"; exit 11; fi
-  if [ -z "$current_commit" ]; then echo "$current at $DEST is a source build (no build info); newest: $TAG ${COMMIT:0:12}"; exit 12; fi
-  if [ "$current_commit" = "${COMMIT:0:12}" ]; then echo "current: $current"; exit 0; fi
-  echo "update available: $current -> $TAG ${COMMIT:0:12}"; exit 10
+  if [ -z "$current" ]; then echo "not installed in $DEST; newest: $TAG"; exit 11; fi
+  if [ -z "$current_version" ]; then echo "$current at $DEST is a source build (no build info); newest: $TAG"; exit 12; fi
+  if [ "v$current_version" = "$TAG" ]; then echo "current: $current"; exit 0; fi
+  echo "update available: $current -> $TAG"; exit 10
 fi
 
-if [ -n "$current" ] && [ -z "$current_commit" ] && [ "$FORCE" -eq 0 ]; then
+if [ -n "$current" ] && [ -z "$current_version" ] && [ "$FORCE" -eq 0 ]; then
   warn "$DEST/ftx$EXE is a source build ($current, no build info): leaving it in place"
   warn "rerun with --force to replace it, or --dest DIR to install elsewhere"
   model
@@ -388,38 +365,36 @@ if [ -n "$ARCHIVE" ]; then
   else warn "no --sums given: $ARCHIVE is installed unchecked"; fi
   [ "$DRY_RUN" -eq 0 ] || { info "would install $ARCHIVE into $DEST"; exit 0; }
   extract "$ARCHIVE" "$TMP/unpacked"
-  test_run "$TMP/unpacked" >/dev/null || die "$ARCHIVE does not run on this machine"
-  built_dir="$TMP/unpacked"
+  built_dir="$(bin_dir_in "$TMP/unpacked")" || die "no ftx$EXE in $ARCHIVE"
+  test_run "$built_dir" >/dev/null || die "$ARCHIVE does not run on this machine"
 elif [ "$FROM_SOURCE" -eq 0 ] && [ -n "$TARGET" ]; then
   resolve_release
-  if [ -n "$current_commit" ] && [ "$current_commit" = "${COMMIT:0:12}" ] && [ "$FORCE" -eq 0 ]; then
+  if [ -n "$current_version" ] && [ "v$current_version" = "$TAG" ] && [ "$FORCE" -eq 0 ]; then
     ok "already current: $current ($DEST)"
     model
     finish 0
   fi
-  if [ "$(tier_for_target)" = v3 ]; then tiers="v3 baseline"; else tiers="baseline"; fi
-  # A glibc build that cannot start here (no /lib64 loader, as on NixOS) still leaves the static one.
-  [ "$LIBC" != gnu ] || tiers="$tiers musl"
-  for try in $tiers; do
-    asset="$(asset_for "$try")"
-    if [ "$DRY_RUN" -eq 1 ]; then
-      info "would install $RELEASES/download/$TAG/$asset (${COMMIT:0:12}) into $DEST"
-      model
-      exit 0
-    fi
-    info "downloading $asset ($TAG, ${COMMIT:0:12}) for $OS $ARCH"
-    [ -f "$TMP/SHA256SUMS" ] || fetch "$RELEASES/download/$TAG/SHA256SUMS" "$TMP/SHA256SUMS" \
-      || die "SHA256SUMS missing from $TAG"
-    if ! fetch "$RELEASES/download/$TAG/$asset" "$TMP/$asset"; then warn "no $asset in $TAG"; continue; fi
+  asset="$(asset_for)"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    info "would install $RELEASES/download/$TAG/$asset into $DEST"
+    model
+    exit 0
+  fi
+  info "downloading $asset ($TAG) for $OS $ARCH"
+  fetch "$RELEASES/download/$TAG/SHA256SUMS" "$TMP/SHA256SUMS" || die "SHA256SUMS missing from $TAG"
+  if fetch "$RELEASES/download/$TAG/$asset" "$TMP/$asset"; then
     verify_sum "$TMP/$asset" "$asset" "$TMP/SHA256SUMS"
     verify_signature "$TMP/$asset" "$asset" "$TAG"
-    extract "$TMP/$asset" "$TMP/unpacked-$try"
-    if test_run "$TMP/unpacked-$try" >/dev/null; then built_dir="$TMP/unpacked-$try"; break; fi
-    warn "the $try build does not run on this machine"
-  done
-  [ -n "$built_dir" ] || { warn "no published build runs here; building from source"; FROM_SOURCE=1; }
+    extract "$TMP/$asset" "$TMP/unpacked"
+    dir="$(bin_dir_in "$TMP/unpacked")" || die "no ftx$EXE in $asset"
+    if test_run "$dir" >/dev/null; then built_dir="$dir"
+    else warn "the $TAG build does not run on this machine; building from source"; fi
+  else
+    warn "no $asset in $TAG; building from source"
+  fi
+  [ -n "$built_dir" ] || FROM_SOURCE=1
 else
-  [ -n "$TARGET" ] || warn "no prebuilt ftx for $OS $ARCH; building from source"
+  [ -n "$TARGET" ] || [ "$FROM_SOURCE" -eq 1 ] || warn "${NO_PREBUILT:-no release build for this machine}; building from source"
   FROM_SOURCE=1
 fi
 if [ -z "$built_dir" ]; then

@@ -382,14 +382,21 @@ curl -fsSL "https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles
 Windows PowerShell: `irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex`
 (into `%LOCALAPPDATA%\Programs\franken_textiles\bin`, added to the user PATH).
 
-The installer takes the newest versioned release, else the rolling `nightly` build of `main`. It picks the
-archive for the OS, C library (glibc 2.35+, else, or when the glibc build cannot start, a static musl build) and CPU: x86-64 in an AVX2/FMA tier
-(`x86-64-v3`) when the CPU has it, else baseline, and Apple silicon tuned for `apple-m1`. It checks the
-archive's SHA-256, and its Sigstore signature when `cosign` is installed, then runs a test draft on this
-machine before installing into `~/.local/bin`. Every published build uses `--profile dist --features
-parallel` (fat LTO; the parallel solver gives the same bits as the serial one). `install.sh --check` compares
-the installed build with the newest; `--from-source` builds with `-C target-cpu=native` instead;
-`--help` lists the rest. From a checkout: `cargo build --profile dist --features parallel -p ftx-cli --bins`.
+The installer takes the newest release and the archive for the OS and CPU architecture:
+
+- Linux x86-64 and arm64, needing glibc 2.28 or newer.
+- macOS on Apple silicon and Intel.
+- Windows x64 and arm64.
+
+It checks the archive against the release's `SHA256SUMS`, and its minisign signature when `minisign` is
+installed (`--require-signature` makes that mandatory). It runs a test draft on this machine before
+installing into `~/.local/bin`.
+
+Releases are built and signed with dsr, using `--profile dist --features parallel`: fat LTO, and the
+parallel solver gives the same bits as the serial one. `install.sh --check` compares the installed build
+with the newest. With no build for the machine (musl, older glibc), or with `--from-source`, it builds
+with `-C target-cpu=native` instead; `--help` lists the rest. From a checkout:
+`cargo build --profile dist --features parallel -p ftx-cli --bins`.
 
 ## Command surface
 
