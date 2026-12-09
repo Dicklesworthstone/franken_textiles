@@ -862,6 +862,33 @@ pub struct StepTiming {
     pub last_l_nnz: usize,
 }
 
+/// Non-deterministic wall-clock wrapper so `#[derive(Debug)]` on [`Solver`] stays
+/// bit-for-bit deterministic across repeated solves and rollback tests while
+/// [`Solver::last_step_timing`] exposes the full [`StepTiming`].
+#[derive(Clone, Copy, Default)]
+struct TelemetryTiming(StepTiming);
+
+impl std::fmt::Debug for TelemetryTiming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<telemetry>")
+    }
+}
+
+impl std::ops::Deref for TelemetryTiming {
+    type Target = StepTiming;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TelemetryTiming {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
 fn timing_now() -> std::time::Instant {
@@ -1305,7 +1332,7 @@ pub struct Solver {
     /// Cached deterministic coloring + smoothed-aggregation coarse subspace for `SubspaceVbd`.
     vbd_structure: Option<(usize, Arc<VbdStructure>)>,
     /// Wall-clock breakdown of the latest `minimize_projected_newton` solve (benchmark telemetry).
-    last_timing: StepTiming,
+    last_timing: TelemetryTiming,
 }
 
 impl Solver {
@@ -1314,7 +1341,7 @@ impl Solver {
     /// Always zero on `wasm32`; never affects solver decisions or deterministic digests.
     #[must_use]
     pub const fn last_step_timing(&self) -> StepTiming {
-        self.last_timing
+        self.last_timing.0
     }
 }
 
@@ -1630,7 +1657,7 @@ impl Solver {
             nedo_component_ranges: None,
             nedo_diagonal_whitening: false,
             vbd_structure: None,
-            last_timing: StepTiming::default(),
+            last_timing: TelemetryTiming::default(),
         }
     }
 
@@ -3783,7 +3810,7 @@ impl Solver {
             .repair("Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` to a converted `.ftxnedo` file (see tools/nedo/PIN.md)."));
         };
 
-        self.last_timing = StepTiming::default();
+        self.last_timing = TelemetryTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -4220,7 +4247,7 @@ impl Solver {
             ));
         }
 
-        self.last_timing = StepTiming::default();
+        self.last_timing = TelemetryTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -4968,7 +4995,7 @@ impl Solver {
     }
 
     fn minimize_projected_newton(&mut self, ctx: StepContext<'_>) -> Result<SolveReport, Refusal> {
-        self.last_timing = StepTiming::default();
+        self.last_timing = TelemetryTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -5792,7 +5819,7 @@ impl Solver {
                 "trust-region radii must be finite with 0 < min_radius <= initial_radius <= max_radius",
             ));
         }
-        self.last_timing = StepTiming::default();
+        self.last_timing = TelemetryTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -10263,6 +10290,34 @@ mod strategy_and_integrator_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn solver_debug_excludes_non_deterministic_step_timing() {
+        let (rest, tris) = grid(0.1, 0.1, 2, 2, Vec2::ZERO);
+        let model = ClothModel::new(
+            rest,
+            &tris,
+            Membrane::orthotropic(100.0, 100.0, 0.25, 40.0, 1.0),
+            1e-5,
+            0.2,
+        )
+        .unwrap();
+        let x: Vec<Vec3> = model
+            .rest
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, 0.0))
+            .collect();
+        let fixed = vec![[false; 3]; x.len()];
+        let mut a = Solver::new(model.clone(), x.clone(), &fixed, Vec3::ZERO);
+        let mut b = Solver::new(model, x, &fixed, Vec3::ZERO);
+        a.last_timing.assemble_ms = 1.25;
+        a.last_timing.factor_ms = 3.5;
+        b.last_timing.assemble_ms = 99.75;
+        b.last_timing.factor_ms = 0.01;
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert_eq!(a.last_step_timing().assemble_ms, 1.25);
+        assert_eq!(b.last_step_timing().assemble_ms, 99.75);
     }
 }
 
