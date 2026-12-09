@@ -1,12 +1,12 @@
 // Local-only worker: no source image or user JSON is sent to a server. The only fetches load the
 // application module. One immutable traced sheet is kept until replacement or worker termination.
-import init, * as ftx from "./pkg/ftx_wasm.js";
+import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-12-08.1";
 const { WebTrace } = ftx;
-const EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-30.1";
+const EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-12-08.1";
 
 let sheet = null;
 let loadFailure = null;
-const ready = init().then(() => {
+const ready = init({ module_or_path: new URL("./pkg/ftx_wasm_bg.wasm?v=2026-12-08.1", import.meta.url) }).then(() => {
   if ((typeof ftx.initSync === "function" || "wasm_interface_stamp" in ftx) &&
       (typeof ftx.wasm_interface_stamp !== "function" || ftx.wasm_interface_stamp() !== EXPECTED_WASM_STAMP)) {
     throw new Error("Stale web/pkg bundle: rebuild web/pkg via ./tools/build_web.sh");

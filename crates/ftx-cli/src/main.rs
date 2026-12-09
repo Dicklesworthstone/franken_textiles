@@ -1840,7 +1840,7 @@ pub(crate) fn write_drape_output(
     workspace::write_new(&out.join("sim_report.json"), &bytes)
 }
 
-/// Maximum size of a NeDO weight file loaded through CLI (16 MiB; pinned `2026-12-05.ftxnedo` is ~423 KiB).
+/// Maximum size of a NeDO weight file loaded through CLI (16 MiB; pinned `nedo-2026-12-05.ftxnedo` is ~423 KiB).
 const MAX_NEDO_WEIGHTS_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Resolves and validates NeDO weights when `NewtonStrategy::Nedo` is active; returns `Ok(None)`

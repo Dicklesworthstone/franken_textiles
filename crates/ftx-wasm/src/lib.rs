@@ -32,7 +32,7 @@ pub mod zip;
 /// `web/materials-worker.js`, `web/photo-worker.js`, `web/trace-worker.js`, and
 /// `web/knit-worker.js` so a stale local `web/pkg/` bundle fails fast with `./tools/build_web.sh`
 /// instead of cryptic mid-workflow schema errors.
-pub const WASM_INTERFACE_STAMP: &str = "ftx-wasm-interface/2026-11-30.1";
+pub const WASM_INTERFACE_STAMP: &str = "ftx-wasm-interface/2026-12-08.1";
 
 /// Return [`WASM_INTERFACE_STAMP`] for native and browser callers.
 #[must_use]
@@ -47,7 +47,7 @@ pub fn web_wasm_interface_stamp() -> String {
     WASM_INTERFACE_STAMP.to_owned()
 }
 
-/// Maximum admitted NeDO weight binary size in the browser (16 MiB; pinned `2026-12-05.ftxnedo` is ~423 KiB).
+/// Maximum admitted NeDO weight binary size in the browser (16 MiB; pinned `nedo-2026-12-05.ftxnedo` is ~423 KiB).
 pub const MAX_NEDO_WEIGHTS_BYTES: usize = 16 * 1024 * 1024;
 
 /// Validate a local `.ftxnedo` or `NEDW` (raw or gzipped) NeDO weight binary completely in

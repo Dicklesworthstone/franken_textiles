@@ -90,8 +90,8 @@ assert(!page.includes("tr.innerHTML"), "knit-page.js must build table rows with 
 assert(html.includes('id="panelLength" type="number" min="120"'), "panelLength min must stay >= 120 mm");
 
 // 5. Worker enforces WASM interface stamp, cache-busting revision, & local-only execution (no fetch/XMLHttpRequest)
-assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-11-30.1"'), "worker missing updated stamp check");
-assert(worker.includes('ftx_wasm.js?v=2026-11-30.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-11-30.1'), "worker missing matching ?v=2026-11-30.1 cache buster");
+assert(worker.includes('EXPECTED_WASM_STAMP = "ftx-wasm-interface/2026-12-08.1"'), "worker missing updated stamp check");
+assert(worker.includes('ftx_wasm.js?v=2026-12-08.1') && worker.includes('ftx_wasm_bg.wasm?v=2026-12-08.1'), "worker missing matching ?v=2026-12-08.1 cache buster");
 assert(worker.includes("ftx.knit_swatch_json"), "worker missing knit_swatch_json call");
 assert(worker.includes("ftx.knit_panel_preview_json"), "worker missing knit_panel_preview_json call");
 assert(worker.includes("ftx.knit_inspect_json"), "worker missing knit_inspect_json call");
@@ -3933,7 +3933,7 @@ assert.equal(activeUrls.size, 0);
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
-  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-11-30.1";', "")
+  .replace('import init, * as ftx from "./pkg/ftx_wasm.js?v=2026-12-08.1";', "")
   .replace("import.meta.url", '"https://local.invalid/knit-worker.js"');
 let forwardedRequest;
 let forwardedModel;
@@ -3944,7 +3944,7 @@ let forwardedShellExplicit;
 let forwardedShellAnny;
 let forwardedInspect;
 const workerApi = {
-  wasm_interface_stamp: () => "ftx-wasm-interface/2026-11-30.1",
+  wasm_interface_stamp: () => "ftx-wasm-interface/2026-12-08.1",
   knit_swatch_json: () => '{"ok":true,"result":{}}',
   knit_panel_preview_json: () => '{"ok":true,"result":{}}',
   knit_inspect_json: (raw) => {

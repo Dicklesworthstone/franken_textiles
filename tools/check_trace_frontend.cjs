@@ -37,12 +37,15 @@ async function workerModule({ rejectLoad = false, failFiles = false } = {}) {
       }; reviews.push(r); return r;
     }
   }
-  const context = vm.createContext({ Uint8Array, JSON, Error, self: {}, postMessage: m => sent.push(m) });
+  const context = vm.createContext({ Uint8Array, JSON, Error, URL, self: {}, postMessage: m => sent.push(m) });
   const imports = new vm.SyntheticModule(['default', 'WebTrace'], function () {
     this.setExport('default', () => rejectLoad ? Promise.reject(Error('load failure')) : Promise.resolve());
     this.setExport('WebTrace', WebTrace);
   }, { context });
-  const module = new vm.SourceTextModule(read('trace-worker.js'), { context });
+  const module = new vm.SourceTextModule(read('trace-worker.js'), {
+    context,
+    initializeImportMeta: meta => { meta.url = 'https://unit.invalid/trace-worker.js'; },
+  });
   await module.link(() => imports); await module.evaluate();
   const send = async data => { await context.self.onmessage({ data }); return sent.at(-1); };
   return { send, sent, instances, reviews };
@@ -273,16 +276,20 @@ test('load errors and image read limits do not hang the page or publish files', 
 });
 
 test('all five browser workers reject missing or mismatched wasm_interface_stamp on real web/pkg bundles and accept the matching stamp', async () => {
-  const EXPECTED_STAMP = 'ftx-wasm-interface/2026-11-30.1';
+  const rustLib = fs.readFileSync(path.join(__dirname, '..', 'crates', 'ftx-wasm', 'src', 'lib.rs'), 'utf8');
+  const stampMatch = rustLib.match(/pub const WASM_INTERFACE_STAMP: &str = "([^"]+)";/);
+  assert.ok(stampMatch, 'crates/ftx-wasm/src/lib.rs must define WASM_INTERFACE_STAMP');
+  const EXPECTED_STAMP = 'ftx-wasm-interface/2026-12-08.1';
+  assert.equal(stampMatch[1], EXPECTED_STAMP, 'crates/ftx-wasm/src/lib.rs WASM_INTERFACE_STAMP must match worker tests');
   const EXPECTED_REV = EXPECTED_STAMP.split('/')[1];
-  for (const w of ['worker.js', 'materials-worker.js', 'knit-worker.js']) {
+  for (const w of ['worker.js', 'materials-worker.js', 'knit-worker.js', 'photo-worker.js', 'trace-worker.js']) {
     assert.ok(read(w).includes(`?v=${EXPECTED_REV}`), `${w} must carry matching ?v=${EXPECTED_REV} WASM cache-buster`);
   }
   for (const mode of ['missing', 'mismatch', 'previous', 'match']) {
     const stampExport = mode === 'missing'
       ? {}
       : { wasm_interface_stamp: () => (mode === 'match' ? EXPECTED_STAMP :
-        mode === 'previous' ? 'ftx-wasm-interface/2026-11-26.1' : 'ftx-wasm-interface/stale') };
+        mode === 'previous' ? 'ftx-wasm-interface/2026-11-30.1' : 'ftx-wasm-interface/stale') };
 
     // 1. web/worker.js
     {
@@ -364,11 +371,14 @@ test('all five browser workers reject missing or mismatched wasm_interface_stamp
     {
       const sent = [];
       const values = { default: () => Promise.resolve(), initSync: () => {}, WebTrace: class {}, ...stampExport };
-      const context = vm.createContext({ Uint8Array, JSON, Error, self: {}, postMessage: m => sent.push(m) });
+      const context = vm.createContext({ Uint8Array, JSON, Error, URL, self: {}, postMessage: m => sent.push(m) });
       const imports = new vm.SyntheticModule(Object.keys(values), function () {
         for (const [k, v] of Object.entries(values)) this.setExport(k, v);
       }, { context });
-      const mod = new vm.SourceTextModule(read('trace-worker.js'), { context });
+      const mod = new vm.SourceTextModule(read('trace-worker.js'), {
+        context,
+        initializeImportMeta: meta => { meta.url = 'https://unit.invalid/trace-worker.js'; },
+      });
       await mod.link(() => imports); await mod.evaluate();
       await new Promise(resolve => setImmediate(resolve));
       if (mode === 'match') {
@@ -474,4 +484,56 @@ test('edited-mask traces strip channel-stage options and bind edit drafts to mas
   await q.e.draftFile.handlers.change();
   assert.equal(q.e.names.value, '{}');
   assert.equal(q.e.error.hidden, false);
+});
+
+test('compiled WASM bundles share the exact source stamp, export surface, and Cloudflare 25 MiB cap', {
+  skip: process.env.FTX_REAL_WASM !== '1' && 'set FTX_REAL_WASM=1 to verify compiled WASM bundles',
+}, async () => {
+  const root = path.join(__dirname, '..');
+  const rustLib = fs.readFileSync(path.join(root, 'crates', 'ftx-wasm', 'src', 'lib.rs'), 'utf8');
+  const stampMatch = rustLib.match(/pub const WASM_INTERFACE_STAMP: &str = "([^"]+)";/);
+  assert.ok(stampMatch, 'WASM_INTERFACE_STAMP missing in crates/ftx-wasm/src/lib.rs');
+  const expectedStamp = stampMatch[1];
+  const CLOUDFLARE_LIMIT = 26_214_400; // 25 MiB
+
+  const webPkgDir = path.join(root, 'web', 'pkg');
+  const dts = fs.readFileSync(path.join(webPkgDir, 'ftx_wasm.d.ts'), 'utf8');
+  const expectedTopLevel = [...dts.matchAll(/^export (?:function|class) ([A-Za-z0-9_]+)/gm)].map(m => m[1]).sort();
+  assert.ok(expectedTopLevel.length >= 100, `expected >= 100 exports in web/pkg/ftx_wasm.d.ts, got ${expectedTopLevel.length}`);
+  const sessionBlock = dts.match(/export class WebDrapeSession \{[\s\S]*?\n\}/);
+  assert.ok(sessionBlock, 'WebDrapeSession declaration missing from web/pkg/ftx_wasm.d.ts');
+  const expectedSessionMethods = [...sessionBlock[0].matchAll(/^\s+(?:static\s+)?([a-z][A-Za-z0-9_]*)\s*\(/gm)]
+    .map(m => m[1])
+    .filter(m => m !== 'free')
+    .sort();
+
+  const bundles = [
+    { label: 'web/pkg', dir: webPkgDir, required: true },
+    { label: 'showcase/public/workbench/pkg', dir: path.join(root, 'showcase', 'public', 'workbench', 'pkg'), required: false },
+    { label: 'showcase/public/workbench/pkg-threads', dir: path.join(root, 'showcase', 'public', 'workbench', 'pkg-threads'), required: false },
+    { label: 'showcase/public/live/engine/wasm', dir: path.join(root, 'showcase', 'public', 'live', 'engine', 'wasm'), required: false },
+  ];
+  for (const b of bundles) {
+    const wasmPath = path.join(b.dir, 'ftx_wasm_bg.wasm');
+    const jsPath = path.join(b.dir, 'ftx_wasm.js');
+    if (!fs.existsSync(wasmPath)) {
+      assert.equal(b.required, false, `missing required WASM bundle ${wasmPath}`);
+      continue;
+    }
+    const bytes = fs.readFileSync(wasmPath);
+    assert.ok(bytes.length <= CLOUDFLARE_LIMIT, `${b.label}: ${bytes.length} B exceeds 25 MiB Cloudflare limit`);
+    const jsText = fs.readFileSync(jsPath, 'utf8');
+    assert.ok(bytes.toString('latin1').includes(expectedStamp), `${b.label}: binary missing stamp ${expectedStamp}`);
+    const missingTop = expectedTopLevel.filter(sym => !new RegExp(`export (?:function|class) ${sym}\\b`).test(jsText));
+    assert.deepEqual(missingTop, [], `${b.label}: missing top-level exports vs web/pkg/ftx_wasm.d.ts`);
+    const missingMethods = expectedSessionMethods.filter(m => !new RegExp(`\\b${m}\\s*\\(`).test(jsText));
+    assert.deepEqual(missingMethods, [], `${b.label}: missing WebDrapeSession methods vs web/pkg/ftx_wasm.d.ts`);
+  }
+
+  // Ensure Next.js static export never duplicates ftx_wasm_bg.wasm into out/_next/static/media/.
+  const nextMedia = path.join(root, 'showcase', 'out', '_next', 'static', 'media');
+  if (fs.existsSync(nextMedia)) {
+    const dupWasm = fs.readdirSync(nextMedia).filter(name => name.endsWith('.wasm'));
+    assert.deepEqual(dupWasm, [], `Turbopack duplicated WASM into showcase/out/_next/static/media/: ${dupWasm.join(', ')}`);
+  }
 });
