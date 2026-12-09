@@ -97,7 +97,9 @@ export class LiveEngine {
     // about ε_v: the production session's ε_v (1 mm/s for these garments). NeDO used to keep the 1 cm/s it was trained
     // with (upstream friction_eps 0.01), and a held garment crept at up to that speed.
     const frictionEpsV = o.frictionEpsV ?? contact.friction_eps_v_m_s ?? 0.01;
-    const selfContact = o.selfContact === false ? null : { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact };
+    const selfContact = o.selfContact === false || o.selfContact === null
+      ? null
+      : { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact };
     this.sim = new ClothSim(device, this.model, {
       solver: this.solver, dt: this.dt, iterations: o.iterations, polish: o.polish, measure: o.measure, maxStep: o.maxStep, coarse: o.coarse,
       damping: o.damping ?? DAMPING,

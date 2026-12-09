@@ -46,6 +46,7 @@ export class ClothShell {
   private readonly press: Float32Array;      // per solver vertex, two numbers
   private readonly around: Float32Array;     // scratch: neighbour sum (3), neighbour count, edge-length sum
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
+  private readonly seamParent: Int32Array;   // scratch: union-find roots for active sewn seam junctions
   private restInverse?: Float32Array;        // per solver triangle, the inverse of its two flat edge vectors
   /** Scales `press` before it reaches the material: 0 hides drawn wrinkles while pieces are still being assembled. */
   detail = 1;
@@ -111,6 +112,7 @@ export class ClothShell {
     this.press = new Float32Array(n * 2);
     this.around = new Float32Array(n * 5);
     this.weight = new Float32Array(n);
+    this.seamParent = new Int32Array(n);
     this.position = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.normal = new THREE.BufferAttribute(new Float32Array(total * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.geometry.setAttribute("position", this.position);
@@ -166,8 +168,8 @@ export class ClothShell {
   }
 
   /** Measure `fold` and `press` on the solver's own triangles and hand them to the geometry. */
-  private measure() {
-    const { n, coarse, points, normals, pairs, fold, press, around, weight, restInverse } = this;
+  private measure(hasSeam: boolean) {
+    const { n, coarse, points, normals, fold, press, around, weight, restInverse, seamParent } = this;
     around.fill(0); press.fill(0); weight.fill(0);
     // Vertex `i` hears from the other two of its triangle, `j` and `k`, along edges of the given total length.
     // An interior edge is heard twice, which a mean ignores. (A function, so the loop below allocates nothing:
@@ -199,12 +201,16 @@ export class ClothShell {
       press[ib * 2] += x; press[ib * 2 + 1] += y; weight[ib] += area;
       press[ic * 2] += x; press[ic * 2 + 1] += y; weight[ic] += area;
     }
-    // A sewn seam is one surface: both of its vertices take the sum of what each heard.
-    for (let p = 0; p < pairs.length; p += 2) {
-      const i = pairs[p], j = pairs[p + 1], a = i * 3, c = j * 3;
-      const dx = points[a] - points[c], dy = points[a + 1] - points[c + 1], dz = points[a + 2] - points[c + 2];
-      if (dx * dx + dy * dy + dz * dz > 1e-6) continue;
-      for (let k = 0; k < 5; k++) around[i * 5 + k] = around[j * 5 + k] = around[i * 5 + k] + around[j * 5 + k];
+    // A sewn seam is one surface: sum every vertex in an active seam component once without double-counting 3/4-way junctions.
+    if (hasSeam) {
+      for (let i = 0; i < n; i++) {
+        const r = seamParent[i];
+        if (r !== i) for (let k = 0; k < 5; k++) around[r * 5 + k] += around[i * 5 + k];
+      }
+      for (let i = 0; i < n; i++) {
+        const r = seamParent[i];
+        if (r !== i) for (let k = 0; k < 5; k++) around[i * 5 + k] = around[r * 5 + k];
+      }
     }
     for (let i = 0; i < n; i++) {
       const o5 = i * 5, count = around[o5 + 3] || 1, reach = around[o5 + 4] / count || 1, a = i * 3;
@@ -219,7 +225,7 @@ export class ClothShell {
 
   /** Place the shell around the solver's vertex positions (x, y, z per vertex, y up). */
   update(solver: ArrayLike<number>) {
-    const { n, m, coarse, points, normals, out, pairs, parents } = this, b = this.rimVertex.length, half = this.thickness / 2;
+    const { n, m, coarse, points, normals, out, pairs, parents, seamParent } = this, b = this.rimVertex.length, half = this.thickness / 2;
     for (let i = 0; i < n * 3; i++) points[i] = solver[i];
     normals.fill(0, 0, n * 3);
     for (let t = 0; t < coarse.length; t += 3) {
@@ -231,19 +237,55 @@ export class ClothShell {
       normals[c] += x; normals[c + 1] += y; normals[c + 2] += z;
       normals[d] += x; normals[d + 1] += y; normals[d + 2] += z;
     }
-    // Where two pieces are sewn (their vertices coincide) the surface is continuous, so shade it as one.
-    // Two passes let a corner shared by several seams settle.
-    for (let pass = 0; pass < 2; pass++) for (let p = 0; p < pairs.length; p += 2) {
-      const a = pairs[p] * 3, c = pairs[p + 1] * 3;
-      const dx = points[a] - points[c], dy = points[a + 1] - points[c + 1], dz = points[a + 2] - points[c + 2];
-      if (dx * dx + dy * dy + dz * dz > 1e-6) continue;                              // more than 1 mm apart: not yet sewn
-      for (let k = 0; k < 3; k++) normals[a + k] = normals[c + k] = normals[a + k] + normals[c + k];
+    // Where pieces are sewn (their vertices coincide within 1 mm), group every welded 2/3/4-way corner into
+    // one connected component so each incident face is summed once and every corner vertex gets the exact same
+    // unit normal (preventing wedge cracks when the shell is extruded with nonzero thickness).
+    let hasSeam = false;
+    if (pairs.length > 0) {
+      for (let i = 0; i < n; i++) seamParent[i] = i;
+      const find = (x: number) => {
+        while (seamParent[x] !== x) {
+          seamParent[x] = seamParent[seamParent[x]];
+          x = seamParent[x];
+        }
+        return x;
+      };
+      for (let p = 0; p < pairs.length; p += 2) {
+        const i = pairs[p], j = pairs[p + 1], a = i * 3, c = j * 3;
+        const dx = points[a] - points[c], dy = points[a + 1] - points[c + 1], dz = points[a + 2] - points[c + 2];
+        if (dx * dx + dy * dy + dz * dz > 1e-6) continue;                            // more than 1 mm apart: not yet sewn
+        const ri = find(i), rj = find(j);
+        if (ri !== rj) {
+          if (ri < rj) seamParent[rj] = ri; else seamParent[ri] = rj;
+          hasSeam = true;
+        }
+      }
+      if (hasSeam) {
+        // Because union always picks the smaller index as root, an ascending pass flattens every root in O(n).
+        for (let i = 0; i < n; i++) {
+          const r = seamParent[seamParent[i]];
+          seamParent[i] = r;
+          if (r !== i) {
+            normals[r * 3] += normals[i * 3];
+            normals[r * 3 + 1] += normals[i * 3 + 1];
+            normals[r * 3 + 2] += normals[i * 3 + 2];
+          }
+        }
+        for (let i = 0; i < n; i++) {
+          const r = seamParent[i];
+          if (r !== i) {
+            normals[i * 3] = normals[r * 3];
+            normals[i * 3 + 1] = normals[r * 3 + 1];
+            normals[i * 3 + 2] = normals[r * 3 + 2];
+          }
+        }
+      }
     }
     for (let i = 0; i < n * 3; i += 3) {
       const length = Math.hypot(normals[i], normals[i + 1], normals[i + 2]) || 1;
       normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length;
     }
-    this.measure();
+    this.measure(hasSeam);
     // Refine. A midpoint starts on the chord and moves toward the tangent planes at its two ends.
     // Both pieces at a sewn seam see the same end points and normals, so they refine identically.
     for (let v = n, p = 0; v < m; v++, p += 2) {

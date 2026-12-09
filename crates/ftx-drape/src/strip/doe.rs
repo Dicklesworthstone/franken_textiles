@@ -235,7 +235,21 @@ fn symmetric_jacobi_eigen(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     for (i, row) in v.iter_mut().enumerate() {
         row[i] = 1.0;
     }
-    for _sweep in 0..80 {
+    let mut scale = 0.0_f64;
+    for row in &a {
+        for &val in row {
+            if !val.is_finite() {
+                return (vec![0.0; n], v);
+            }
+            scale = scale.max(val.abs());
+        }
+    }
+    if scale == 0.0 {
+        return (vec![0.0; n], v);
+    }
+    let tol = 1e-14 * scale;
+    // Up to 300 single-pair rotations (~14 full cyclic sweeps on a 7x7 Fisher matrix).
+    for _rot in 0..300 {
         let mut max_off = 0.0_f64;
         let mut p = 0usize;
         let mut q = 0usize;
@@ -249,7 +263,7 @@ fn symmetric_jacobi_eigen(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
                 }
             }
         }
-        if max_off <= 1e-15 {
+        if !max_off.is_finite() || max_off <= tol {
             break;
         }
         let app = a[p][p];
@@ -1302,5 +1316,76 @@ mod tests {
             "add_inclined_plane_skin_friction"
         );
         assert!(rep.recommended_additions[0].identifiable_after);
+    }
+
+    #[test]
+    fn symmetric_jacobi_eigen_converges_on_large_scale_7x7_matrix() {
+        // Dense 7x7 SPD matrix at ~1e9 Fisher-matrix scale with wide eigenvalue spread (1e9..1e1).
+        // Under the old 80-rotation cap and unscaled 1e-15 cutoff, off-diagonal residual stalled.
+        let n = 7usize;
+        let mut q = vec![vec![0.0_f64; n]; n];
+        // Build an orthogonal matrix from deterministic Householder reflections.
+        for (i, row) in q.iter_mut().enumerate() {
+            row[i] = 1.0;
+        }
+        let householder_vecs = [
+            [1.0, -2.0, 0.5, 1.5, -0.75, 2.25, -1.25],
+            [-0.5, 1.25, 2.0, -1.0, 1.75, -0.25, 0.75],
+            [0.75, 0.5, -1.5, 2.25, 0.25, 1.0, -2.0],
+        ];
+        for h in &householder_vecs {
+            let norm2: f64 = h.iter().map(|x| x * x).sum();
+            let mut next = q.clone();
+            for c in 0..n {
+                let dot: f64 = (0..n).map(|r| h[r] * q[r][c]).sum();
+                let factor = 2.0 * dot / norm2;
+                for r in 0..n {
+                    next[r][c] = q[r][c] - factor * h[r];
+                }
+            }
+            q = next;
+        }
+        let target_eigs = [1.0e9, 3.0e7, 5.0e6, 2.0e5, 8.0e3, 4.0e2, 1.5e1];
+        let mut a = vec![vec![0.0_f64; n]; n];
+        for i in 0..n {
+            for j in 0..n {
+                let mut s = 0.0;
+                for (k, &lam) in target_eigs.iter().enumerate() {
+                    s += q[i][k] * lam * q[j][k];
+                }
+                a[i][j] = s;
+            }
+        }
+        let (eigs, vecs) = symmetric_jacobi_eigen(&a);
+        for (&got, &want) in eigs.iter().zip(&target_eigs) {
+            let rel = (got - want).abs() / want.max(1.0);
+            assert!(
+                rel < 1e-6,
+                "eigenvalue mismatch: got={got:.6e} want={want:.6e} rel={rel:.3e}"
+            );
+        }
+        // Verify A * V == V * diag(eigs) and V^T * V == I.
+        let mut max_res = 0.0_f64;
+        for c in 0..n {
+            for r in 0..n {
+                let av: f64 = (0..n).map(|k| a[r][k] * vecs[k][c]).sum();
+                let lv = eigs[c] * vecs[r][c];
+                max_res = max_res.max((av - lv).abs());
+            }
+        }
+        assert!(
+            max_res <= 1e-11 * target_eigs[0],
+            "eigen-residual too large: {max_res:.3e}"
+        );
+        for i in 0..n {
+            for j in 0..n {
+                let dot: f64 = (0..n).map(|r| vecs[r][i] * vecs[r][j]).sum();
+                let expected = if i == j { 1.0 } else { 0.0 };
+                assert!(
+                    (dot - expected).abs() < 1e-12,
+                    "eigenvectors not orthonormal at ({i},{j}): {dot}"
+                );
+            }
+        }
     }
 }

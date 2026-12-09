@@ -500,7 +500,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   contact[k] = vec4f(bw, select(0.0, 1.0, ok));
   contact[k + 1u] = vec4f(nrm, bestR);
   contact[k + 2u] = vec4f(f32(bt.x), f32(bt.y), f32(bt.z), lamSelf);  // exact below 2^24; .w holds lagged normal force
-  if (ok) { listAppend(bt.x, i); listAppend(bt.y, i); listAppend(bt.z, i); }
+  if (ok) {
+    if (bw.x > 0.0) { listAppend(bt.x, i); }
+    if (bw.y > 0.0) { listAppend(bt.y, i); }
+    if (bw.z > 0.0) { listAppend(bt.z, i); }
+  }
 }`;
 
 // Each substep's lists start empty.

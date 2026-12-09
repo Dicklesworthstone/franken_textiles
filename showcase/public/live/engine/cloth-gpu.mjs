@@ -36,6 +36,7 @@ struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, eList: u
 // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, block-descent step cap)
 // d = (velocity kept per step exp(−c·h) for the damping rate c, -, -, -)
 struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
+fn finite1(v: f32) -> bool { return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u; }
 fn finite3(v: vec3f) -> bool {
   let m = 0x7f800000u;
   return (bitcast<u32>(v.x) & m) != m && (bitcast<u32>(v.y) & m) != m && (bitcast<u32>(v.z) & m) != m;
@@ -996,23 +997,28 @@ fn main(@builtin(local_invocation_index) li: u32) {
     workgroupBarrier();
   }
   if (MODE == 2u) {
-    if (li == 0u) { guard[11] += guard[0] - sSum[0]; guard[12] += 1.0; }
+    if (li == 0u) {
+      let G = sSum[0];
+      if (finite1(G) && finite1(guard[0])) { guard[11] += guard[0] - G; }
+      guard[12] += 1.0;
+    }
     return;
   }
   if (li == 0u) {
     let G = sSum[0];
+    let okG = finite1(G);
     let k = guard[2];
-    // the first evaluation of a substep is the start; a non-finite G never beats it
-    let better = k == 0.0 || G < guard[0];
-    if (k == 0.0) { guard[1] = G; guard[10] += G; }
+    // the first evaluation of a substep is the start; a non-finite G (including -Inf) never beats it
+    let better = k == 0.0 || (okG && (!finite1(guard[0]) || G < guard[0]));
+    if (k == 0.0) { guard[1] = G; if (okG) { guard[10] += G; } }
     if (better) { guard[0] = G; guard[3] = k; }
     guard[2] = k + 1.0;
     guard[9] += 1.0;
     if (FINISH) {
       guard[4] += 1.0;
       if (guard[3] > 0.0) { guard[5] += 1.0; }
-      guard[6] += guard[1] - guard[0];
-      if (!better) { guard[7] += G - guard[0]; guard[8] += 1.0; }
+      if (finite1(guard[1]) && finite1(guard[0])) { guard[6] += guard[1] - guard[0]; }
+      if (!better) { if (okG && finite1(guard[0])) { guard[7] += G - guard[0]; } guard[8] += 1.0; }
       guard[2] = 0.0;
     }
     keep = select(0u, 1u, better);
