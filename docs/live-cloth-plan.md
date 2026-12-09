@@ -531,10 +531,10 @@ Checks (SwiftShader, correctness only; probes `energy-fd.mjs`, `hold-probe.mjs`,
   20 mm; block descent 7.7 mm), no crossings (production 2), p95 stretch 1.04 % (production 1.68 %), at rest
   (0.003 m/s).
 - **What the network itself does.** Its step scale settles at e⁻¹⁶ ≈ 1e-7 m per pass at rest (it proposes nothing
-  below `gTol`, 1e-5 N RMS) and near e⁻¹⁰ ≈ 0.05 mm while the arms move. Over the settle (380 substeps) its kept
-  passes lowered G by 1.00e-2 J from free flight and the polish by a further 1.11e-2 J; in the hold both are near
-  zero, and in 94 of 120 held substeps its last proposal was worse than an earlier one and was refused. Whether the
-  network lets the polish run fewer sweeps is not measured.
+  below `gTol`, 1e-5 N RMS) and near e⁻¹⁰ ≈ 0.05 mm while the arms move. Over the settle and the first 0.1 s of
+  the hold (380 substeps) its kept passes lowered G by 1.00e-2 J from free flight and the polish by a further
+  1.11e-2 J; in the hold both are near zero, and in 94 of 120 held substeps its last proposal was worse than an
+  earlier one and was refused. Whether the network lets the polish run fewer sweeps is not measured.
 - **The page** `/live/?solver=nedo` goes live on SwiftShader with no page errors.
 
 Not measured: NeDO on the dolman, sundress and trousers, and any real-GPU cost (`/live/bench/` has the rows).
