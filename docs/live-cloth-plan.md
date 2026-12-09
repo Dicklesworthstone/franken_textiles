@@ -460,8 +460,9 @@ Production ends with no crossings, at 0.003 m/s.
   would be subnormal floats, and an implementation may flush those to zero.
 - **With the pair force the dolman also passes on vertex planes alone** (`selfContact: {edgePlanes: false}`): no
   crossings, so most of the dolman's crossings came from the one-sided push. The midpoint planes stay on as cover for
-  an edge sliding through a triangle. What they cost per frame on a real GPU has not been measured; `/live/bench/`
-  measures it.
+  an edge sliding through a triangle. On SwiftShader, a CPU emulation and no measure of a real GPU, settling the
+  trousers (70 frames) took 200.6 s without cloth-cloth contact, 242.5 s with vertex pairs and 261.0 s with midpoint
+  pairs too. Real GPUs are measured by `/live/bench/`, which has not been run on this change.
 - **A sheet piling onto itself** (live-self.test.mjs) ends with no crossings. 31 pairs per triangle vertex overflowed
   there (743 dropped over 45 frames); the lists now hold 63.
 
