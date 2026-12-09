@@ -222,6 +222,7 @@ pub(super) fn cmd_body(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "out",
             "pose",
             "skinning",
+            "hand-pose",
             "thumb-pose",
             "model",
         ],
@@ -230,7 +231,7 @@ pub(super) fn cmd_body(args: &Args) -> Result<(Value, i32, String), Refusal> {
         return Err(bad_input("body takes named options, not positional files"));
     }
     let pose_name = args.options.get("pose").map_or("drape", String::as_str);
-    let pose = match pose_name {
+    let mut pose = match pose_name {
         "rest" => Pose::rest(),
         "drape" => Pose::drape(),
         "arms-up" => Pose::arms_up(),
@@ -242,6 +243,8 @@ pub(super) fn cmd_body(args: &Args) -> Result<(Value, i32, String), Refusal> {
             ));
         }
     };
+    let hand_pose = crate::parse_hand_pose(args)?;
+    pose = pose.with_hand_pose(hand_pose);
     let skinning = crate::parse_skinning(args)?;
     let thumbs = crate::parse_thumb_pose(args)?;
     let out = PathBuf::from(required(args, "out")?);

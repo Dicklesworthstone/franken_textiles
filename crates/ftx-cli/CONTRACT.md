@@ -387,12 +387,16 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   It fits an Anny body of the wearer's age (`wearer.age_months`) and sex (`wearer.sex`; unknown = sexes
   averaged), fitted on the drape pose to whichever of the 21 tape measurements of
   `ftx_body::TAPE_FIELDS` the file has fused values for (the stature from `wearer.stature_mm` first) and
-  to `wearer.weight_kg` or `wearer.bmi` when given (`ftx_body::fit_tape`; `Pose::drape`, hands and feet
-  left out of contact). `--hands wrist|palm|knuckle|full` (also on `place`, `round` and `qualify`;
-  native, default `wrist`, the reference's collider) chooses how much of each hand the clothing collider
-  keeps: `palm` to the finger bases, `knuckle` to the second finger joints, `full` the whole hand. The
-  word is validated before any file is read, the report records `hand_collider` when it is not `wrist`,
-  and the report's `pose` line says what the chosen collider leaves out of contact
+  to `wearer.weight_kg` or `wearer.bmi` when given (`ftx_body::fit_tape`; `Pose::drape`).
+  `--hands convex|wrist|palm|knuckle|full` (also on `place`, `round` and `qualify`; canonical default
+  `convex`, enclosing each hand in a closed 3D convex hull distal to the trimmed wrist cap so solver
+  contact covers the displayed hand across all ages without infant finger-web self-intersections;
+  `wrist` is the legacy reference cap, `palm` cuts at finger bases, `knuckle` at second finger joints,
+  `full` keeps the whole hand) and `--hand-pose open|tucked` (default `open`; `tucked` adducts the
+  thumb alongside the palm for long-sleeve donning) are validated before any file is read. The report
+  records `hand_collider` whenever it is not `wrist`, `hand_pose` whenever it is not `open`,
+  `body.hand_diagnostics` (left/right radial reach, convex girth, distal extent), and a `pose` line
+  stating what the chosen collider leaves out of contact
   (`ftx_body::HandCollider`; `ftx-body/CONTRACT.md` and spec 05 have the geometry and its limits). Then
   `ftx_drape::run::drape`, writing `sim_report.json` (the metrics and flags plus run fields: pattern path
   as given, measurements SHA-256, wall time, and `body` with the fit's target and body value per

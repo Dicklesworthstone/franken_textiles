@@ -119,10 +119,13 @@ preserving dynamic results. Reference drag coefficients remain uncalibrated; thi
 neither a resolved airflow field nor empirical garment qualification.
 
 **Opt-in drape solver strategies, Generalized-α, hand colliders, microclimate, and viscoelastic lowering.**
-`fold::FoldSettings` carries opt-in `hand_collider` (`"wrist"` default reference cap omitted from
-JSON; `"palm"`, `"knuckle"` and `"full"` native sleeve colliders forwarding into `clothing_skin_with_hands`
-and recorded on `sim_report.json["hand_collider"]` only when non-default, wired across both browser
-workbenches, workers and round handoffs), `newton_strategy`
+`fold::FoldSettings` carries `hand_collider` (`"convex"` canonical default omitted from settings JSON,
+enclosing each hand in a closed 3D convex hull so browser drapes cover displayed hands by default;
+`"wrist"`, `"palm"`, `"knuckle"` and `"full"` explicit overrides forwarding into
+`clothing_skin_with_hands` and recorded on `sim_report.json["hand_collider"]` whenever not `"wrist"`,
+wired across both browser workbenches, workers and round handoffs) and `hand_pose` (`"open"` default
+omitted from JSON; `"tucked"` for long-sleeve donning, emitting `sim_report.json["hand_pose"]` and
+`body.hand_diagnostics`), `newton_strategy`
 (`ProjectedNewton` default omitted from JSON;
 `AdaptiveIlu`, `TrustRegionSteihaug`, and `Nedo`), `integrator` (`ImplicitEuler` default omitted from
 JSON; `GeneralizedAlpha { rho_inf }`), opt-in physics/damping options including `damping.air_drag`

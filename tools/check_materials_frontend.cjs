@@ -1452,7 +1452,7 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   for(const id of ['studyPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -2154,7 +2154,7 @@ test('material body handoff retains exact model, report and pose until explicit 
   p.e.studyBodySource.value='accepted';p.e.studyBodySource.handlers.change();
   await p.e.scenario.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+raw+',"arm_abduction_deg":50}');
+    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+raw+',"arm_abduction_deg":50,"hand_collider":"convex"}');
   assert.deepEqual([...new Uint8Array(p.current().messages.at(-1).bytes)],[3,5,7]);p.emit(scenarioReport());
   p.e.body.files=[new Blob([new Uint8Array([11])])];p.e.body.handlers.change();
   assert.equal(p.e.bodyFitConsent.checked,false);assert.equal(p.e.fold.disabled,true);
@@ -2655,7 +2655,7 @@ test('preview-pose tape studies retain exact measurements and explicit arm and l
     assert.equal(p.e[op].disabled,false,'The explicit preview-pose source needs no hand-authored body request');
     await p.e[op].onclick();const msg=p.current().messages.at(-1);
     assert.equal(msg.measurements,'{"schema":"ftx-scenario-body/1","measurements":'+raw+
-      ',"arm_abduction_deg":'+angle+',"legs":"seated","leg_fraction":0.25}');
+      ',"arm_abduction_deg":'+angle+',"legs":"seated","leg_fraction":0.25,"hand_collider":"convex"}');
     assert.equal(msg.measurementAcceptedFit,undefined);
   }
 });
@@ -2702,7 +2702,7 @@ test('supplemental fusion retains a preview tape pose and refuses malformed pose
   const p=await pageModule();await p.load();scenarioInputs(p);p.e.studyBodySource.value='preview';p.e.studyBodySource.handlers.change();
   p.e.supplementalFiles.files=[new Blob(['{"records":[]}'])];p.e.supplementalConsent.checked=true;
   p.e.bodyArmDeg.value='0';p.e.drapeLegs.value='seated';p.e.drapeLegFraction.value='0.25';await p.e.scenario.onclick();
-  const msg=p.current().messages.at(-1);assert.deepEqual(plain(msg.measurementPose),pose);assert.equal(msg.measurementPrimary,'{"length":10.0}');
+  const msg=p.current().messages.at(-1);assert.deepEqual(plain(msg.measurementPose),{...pose,hand_collider:'convex'});assert.equal(msg.measurementPrimary,'{"length":10.0}');
 });
 test('compiled WASM preview-pose studies fuse real evidence and reproduce native manufacturing and scenario reports',
   {skip:process.env.FTX_REAL_WASM!=='1'||!process.env.FTX_PREVIEW_STUDY_DIR||!process.env.FTX_ANNY_MODEL},async()=>{
@@ -2753,7 +2753,7 @@ test('selected accepted body supplies the same exact source to manufacturing, si
   assert.equal(p.e.study.disabled,false);assert.equal(p.e.scenario.disabled,false);
   p.select('scenarioBody','{}');p.e.scenarioBody.files[0].arrayBuffer=()=>{throw Error('unused request read');};
   const expected='{"schema":"ftx-scenario-body/1","measurements":'+measurements+
-    ',"accepted_body_fit":'+fit+',"arm_abduction_deg":50}',calls=[],freed=[];
+    ',"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex"}',calls=[],freed=[];
   let result;
   const w=await workerModule({bindings:{default:async()=>{},
     WebBody:class {constructor(bytes){assert.deepEqual([...bytes],[3,5,7]);}free(){freed.push('body');}},
@@ -2776,7 +2776,7 @@ test('selected accepted body supplies the same exact source to manufacturing, si
   p.e.bodyFitConsent.checked=true;p.e.bodyFitConsent.handlers.change();
   await p.e.scenario.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+fit+',"arm_abduction_deg":50}');
+    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex"}');
 });
 
 test('selected accepted studies refuse missing association, malformed sources and invalid pose without falling back', async () => {
@@ -6118,7 +6118,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
   assert.equal(new Set(ids).size,ids.length,'index.html must not contain duplicate element IDs');
   const e=Object.fromEntries(ids.map(id=>[id,new Element()]));
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='wrist';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -22597,7 +22597,7 @@ test('selected-body design saves preserve the live request and unfused measureme
   assert.equal(JSON.parse(bundle.request.studyRequest).schema,'ftx-design-study/1');assert.equal(bundle.request.onBody,true);
   assert.equal(bundle.request.measurementPrimary,primary);
   assert.equal(bundle.request.measurementSources,JSON.stringify([supplemental]));assert.equal(bundle.request.measurementConsent,true);
-  assert.deepEqual(bundle.request.measurementPose,{arm_abduction_deg:50,arm_pose:{left_abduction_deg:15,right_abduction_deg:85},legs:'seated',leg_fraction:0.25});
+  assert.deepEqual(bundle.request.measurementPose,{arm_abduction_deg:50,arm_pose:{left_abduction_deg:15,right_abduction_deg:85},legs:'seated',leg_fraction:0.25,hand_collider:'convex'});
   assert.deepEqual(bundle.body_model,{sha256:require('node:crypto').createHash('sha256').update(Buffer.from([1,3,5])).digest('hex'),byte_length:3});
   await p.e.study.onclick();const sent=p.current().messages.at(-1);
   assert.deepEqual(savedMessageInputs(sent),bundle.request,'Save and Run must assemble identical sources');
@@ -24206,7 +24206,7 @@ test('opt-in DQS skinning routes through fold_up_configured, invalidates stale d
   st.e.supplementalFiles.files = [new Blob([extra])]; st.e.supplementalFiles.handlers.change();
   st.e.supplementalConsent.checked = true; st.e.supplementalConsent.handlers.change();
   const { bundle } = await savedStudyDownload(st);
-  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, skinning: 'dqs' });
+  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex' });
   assert.equal(JSON.parse(bundle.request.measurements).skinning, 'dqs');
   await st.e.study.onclick();
   const studyMsg = st.current().messages.at(-1);
@@ -24933,10 +24933,10 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   p.e.studyBodySource.value = 'accepted'; p.e.studyBodySource.handlers.change();
   p.e.bodyArmDeg.value = '40'; p.e.bodyArmDeg.handlers.input();
 
-  // Default standing / 1 / lbs retains legacy accepted JSON without extra keys.
+  // Default standing / 1 / lbs / convex emits canonical convex hand collider on scenario body wire JSON.
   await p.e.study.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit + ',"arm_abduction_deg":40}');
+    '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit + ',"arm_abduction_deg":40,"hand_collider":"convex"}');
   p.emit({ alternatives: [] }, [{ name: 'body-input.json', text: '{}' }]);
   assert.equal(p.live.size, 1);
 
@@ -24949,7 +24949,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   const nonDefaultMsg = p.current().messages.at(-1);
   assert.equal(nonDefaultMsg.measurements,
     '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit +
-    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs"}');
+    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex"}');
   const inFlight = p.current();
   p.e.drapeSkinning.value = 'lbs'; p.e.drapeSkinning.handlers.change();
   assert.equal(inFlight.dead, true, 'changing drapeSkinning must cancel in-flight accepted-fit study worker');
@@ -24961,7 +24961,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   p.e.supplementalConsent.checked = true; p.e.supplementalConsent.handlers.change();
   p.e.bodyFitConsent.checked = true; p.e.bodyFitConsent.handlers.change();
   const { bundle } = await savedStudyDownload(p);
-  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, skinning: 'dqs' });
+  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex' });
 
   const calls = [], merged = '{"schema":"fabric-measurements/1","fused":{"chest":{"value_mm":540}}}';
   const w = await workerModule({ bindings: {
@@ -24974,7 +24974,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   assert.equal(ok.type, 'result', ok.message);
   assert.equal(calls.at(-1),
     '{"schema":"ftx-scenario-body/1","measurements":' + merged + ',"accepted_body_fit":' + fit +
-    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs"}');
+    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex"}');
   const bad = await w.send({ ...bundle.request, request: 702, bytes: new ArrayBuffer(8), measurementAcceptedPose: { skinning: 'bogus' } });
   assert.equal(bad.type, 'error');
   assert.match(bad.message, /accepted-fit pose/i);
@@ -25654,7 +25654,7 @@ test('opt-in hand_collider wires fail-closed across both workbenches, workers an
     type: 'ftx-material-pattern', token: badRevToken, pattern: new Blob(['{"pieces":[]}']), source_sha256: '6'.repeat(64),
     evaluatedInputs: { fit: new Blob(['{}']), measurements: new Blob(['{}']), model: new Blob([new Uint8Array([1])]),
       drapeSettings: { self_contact_mm: 2, two_start: false, arm_abduction_deg: 35, legs: 'standing', leg_fraction: 1, max_settle_steps: 0, hand_collider: 'mitten' } } } });
-  assert.equal(badRev.e.drapeHands.value, 'wrist');
+  assert.equal(badRev.e.drapeHands.value, 'convex');
   assert.match(badRev.e.traceImportText.textContent, /incomplete/i);
 });
 
@@ -25662,14 +25662,22 @@ test('study body source forwards opt-in hand_collider in preview and accepted mo
   const p = await pageModule(); await p.load(); scenarioInputs(p);
   p.e.studyBodySource.value = 'preview'; p.e.studyBodySource.handlers.change();
 
-  // Default wrist keeps hand_collider off the wire.
+  // Default convex fold selection forwards hand_collider='convex' into ftx-scenario-body/1,
+  // while switching to legacy wrist keeps hand_collider off the scenario wire.
   await p.e.scenario.onclick();
   let bodyReq = JSON.parse(p.current().messages.at(-1).measurements);
   assert.equal(bodyReq.schema, 'ftx-scenario-body/1');
-  assert.equal(Object.hasOwn(bodyReq, 'hand_collider'), false);
+  assert.equal(bodyReq.hand_collider, 'convex');
   p.emit(scenarioReport());
   const scenSection = section(p, 'Fresh drape and heat alternatives');
   assert.equal(scenSection.hidden, false);
+
+  p.e.drapeHands.value = 'wrist'; p.e.drapeHands.handlers.change();
+  assert.equal(scenSection.hidden, true);
+  await p.e.scenario.onclick();
+  bodyReq = JSON.parse(p.current().messages.at(-1).measurements);
+  assert.equal(Object.hasOwn(bodyReq, 'hand_collider'), false);
+  p.emit(scenarioReport());
 
   // Switching to knuckle invalidates the previous scenario and forwards hand_collider.
   p.e.drapeHands.value = 'knuckle'; p.e.drapeHands.handlers.change();

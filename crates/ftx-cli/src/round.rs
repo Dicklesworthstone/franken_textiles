@@ -87,6 +87,7 @@ const SIM_OPTIONS: &[&str] = &[
     "arm-deg",
     "left-arm-deg",
     "right-arm-deg",
+    "hand-pose",
     "thumb-pose",
     "legs",
     "leg-fraction",
@@ -487,6 +488,7 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "arm-deg",
             "left-arm-deg",
             "right-arm-deg",
+            "hand-pose",
             "thumb-pose",
             "legs",
             "leg-fraction",
@@ -1111,6 +1113,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             "arm-deg",
             "left-arm-deg",
             "right-arm-deg",
+            "hand-pose",
             "thumb-pose",
             "legs",
             "leg-fraction",
@@ -1327,6 +1330,9 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             if !hands.is_wrist() {
                 report["hand_collider"] = json!(hands.as_str());
             }
+            if !pose.hand_pose.is_open() {
+                report["hand_pose"] = json!(pose.hand_pose.as_str());
+            }
             if let Some(selected) = &fabric_override {
                 report["fabric_override"] = selected.receipt().clone();
             }
@@ -1349,6 +1355,12 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
                 super::record_leg_pose(&mut b, &pose);
                 if !skinning.is_lbs() {
                     b.insert("skinning".into(), json!(skinning.as_str()));
+                }
+                if !pose.hand_pose.is_open() {
+                    b.insert("hand_pose".into(), json!(pose.hand_pose.as_str()));
+                }
+                if let Ok(diag) = ftx_body::hand_section_diagnostics(&model, &posed, &frames) {
+                    b.insert("hand_diagnostics".into(), json!(diag));
                 }
                 b.extend(authored_pose.clone());
                 o.insert("body".into(), Value::Object(b));
@@ -1477,6 +1489,9 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     }
     if !hands.is_wrist() {
         rec["hand_collider"] = json!(hands.as_str());
+    }
+    if !pose.hand_pose.is_open() {
+        rec["hand_pose"] = json!(pose.hand_pose.as_str());
     }
     if !authored_pose.is_empty() {
         rec["body"] = Value::Object(authored_pose);

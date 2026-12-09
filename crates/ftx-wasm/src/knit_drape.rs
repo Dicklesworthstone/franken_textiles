@@ -161,8 +161,8 @@ pub struct KnitDrapeRequest {
     /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
     #[serde(default)]
     pub skinning: SkinningMode,
-    /// Hand collider cut (`"wrist"` default reference cap; `"palm"`, `"knuckle"`, or `"full"`).
-    #[serde(default)]
+    /// Hand collider cut (`"wrist"` default knit-scenario cap; `"palm"`, `"knuckle"`, `"full"`, or `"convex"`).
+    #[serde(default = "default_hand_collider_wrist")]
     pub hand_collider: HandCollider,
     /// Bounded physical schedule and explicit self-contact choice.
     #[serde(default)]
@@ -180,6 +180,10 @@ pub struct KnitDrapeRequest {
 
 fn default_arm_angle() -> f64 {
     Pose::A_POSE_DEG
+}
+
+fn default_hand_collider_wrist() -> HandCollider {
+    HandCollider::Wrist
 }
 
 fn invalid(message: impl Into<String>) -> Refusal {

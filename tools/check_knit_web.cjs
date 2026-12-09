@@ -157,7 +157,7 @@ for (const id of [
 }
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
-  ["drapeHands", new Set(["wrist", "palm", "knuckle", "full"])],
+  ["drapeHands", new Set(["wrist", "convex", "palm", "knuckle", "full"])],
   ["drapeNewtonStrategy", new Set(["projected_newton", "adaptive_ilu", "trust_region_steihaug", "nedo", "nedo_fixed"])],
   ["drapeIntegrator", new Set(["implicit_euler", "generalized_alpha"])],
   ["drapeBendingModel", new Set(["quadratic", "discrete_shells"])],

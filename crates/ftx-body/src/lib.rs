@@ -19,6 +19,7 @@ pub mod correspondence;
 pub mod data;
 pub mod drape;
 pub mod fit;
+pub mod hand_hull;
 pub mod kinematics;
 pub mod knit_shell;
 pub mod landmarks;
@@ -28,7 +29,7 @@ pub mod tape;
 
 pub use data::{AnnyData, default_model_path};
 pub use drape::{
-    DEFAULT_POSE_AUDIT_PAIR_BUDGET, ElbowPose, HandCollider, JointRotation,
+    DEFAULT_POSE_AUDIT_PAIR_BUDGET, ElbowPose, HandCollider, HandPose, JointRotation,
     LBS_VOLUME_CHANGE_ADVISORY_FRACTION, LegJointPose, Legs, Pose, PoseGeometryReport, SPINE_BONES,
     SkinIntersectionAudit, SkinMesh, SkinReport, TORSO_LIMITS_DEG, ThumbPose, TorsoPose,
     body_pose_geometry_json, body_pose_geometry_json_with_skinning, clothing_skin,
@@ -42,6 +43,7 @@ pub use fit::{
     TapeTarget, Wearer, calibrate_nappy, fit_sigma, fit_stature, fit_tape, is_girth,
     nappy_occupancy, partial_tape_readings, seat_girth, tape_readings, tape_targets,
 };
+pub use hand_hull::{HandClearanceDiagnostics, HandSideDiagnostics, hand_section_diagnostics};
 pub use kinematics::{Affine, SkinningMode, dual_quaternion_skinning};
 pub use landmarks::{BodyFrames, Frame};
 pub use model::{

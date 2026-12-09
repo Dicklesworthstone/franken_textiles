@@ -116,13 +116,44 @@ debug and release (`wasm32-wasip1` was not run in that pass). At `548ffcd9`, com
 (`b7e922ae86a61fe930a5e92302768936936be126f4c27ed504638cdb74b0b6ae`); for opt-in DQS, `web/pkg`
 (`wasm-release`), `ftx drape --skinning dqs`, and `ftx round --sim --skinning dqs` agree
 byte-for-byte (`8de9ffcd00a5c0d5075cbb59e40f5121d1e8f9a85c56ff5c4c2c9651582f661e`).
-**Open regression on default 92 cm `zouave_bolero`:** under `3162abca`'s `ReplayContact::check`
-(checking `frames[first_sewn - 1..]` against the untrimmed `body.display` mesh), the default drafted
-92 cm bolero currently refuses at `physical frame 87` (`cloth triangle 1976 crosses displayed body
+**Resolved (2026-12-09, `ftx-default-bolero-collider-hand-pose-2ilu` / `ftx-jnqs`):**
+- **Unified default hand collider (`HandCollider::Convex`):** Rather than weakening
+  `ReplayContact::check` or leaving a split-brain between `--hands wrist` and full `body.display`
+  (which previously caused the default 92 cm and 80 cm `zouave_bolero` drapes to refuse at physical
+  frame 87, while `--hands full` refused `Body::new` on 80 cm/13-month infant bodies because Anny
+  0.6.1's own `finger3-1.R`/`finger4-1.R` touch in 38 crossing pairs), `HandCollider::Convex` is now
+  the canonical default across `ftx-body`, `ftx-cli`, `ftx-wasm`, and both browser workbenches
+  (`clothing_skin()` retains `HandCollider::Wrist` for `kat9_fitted_pipeline_digest` parity, and
+  `--hands wrist|palm|knuckle|full` remain explicit overrides). On pinned `anny-0.6.1-default.ftxbody`,
+  `HandCollider::Convex` adds `0` hand self-intersections across all 5 cohorts (`0.5 y`, `80 cm`,
+  `92 cm`, `116 cm`, `30 y`, both LBS and DQS), and all four flagship garments (`80 cm`, `92 cm`,
+  `116 cm` `zouave_bolero` and `92 cm` `zouave_trousers`) complete with default flags (`exit 0`,
+  `gating: []`, `settled: true`, full `1.5 mm` body offset, `0` `ReplayContact` crossings against
+  unmodified `body.display`).
+- **Long-sleeve donning pose (`HandPose::Tucked`, `--hand-pose open|tucked`) and `ftx-jnqs` 385 mm
+  sleeve:** `HandPose::Tucked` deterministically adducts the thumb chain alongside the palm with
+  palmar opposition, shrinking hand radial reach `24–26%` (`61.0 -> 45.9 mm` on 92 cm) and convex
+  girth `11–13%` (`182.1 -> 161.1 mm` on 92 cm) with `0` self-intersections across `92 cm`, `116 cm`,
+  and `30 y` under both LBS and DQS (`Full` and `Convex`) and `|ΔV/V_rest| <= 0.37%`. Combined with
+  `HandCollider::Convex`, the previously blocked `ftx-jnqs` 385 mm sleeve / 201.7 mm cuff (`cuff_ease:
+  59`, `sleeve_extra: 66`) on the unchanged 92 cm public-prior wearer completes with `exit 0`,
+  `gating: []`, `advisory: []`, `settled: true`, and `0` `ReplayContact` crossings across all 49
+  physical frames against unmodified `body.display` (`ftx drape --hand-pose tucked --hands convex`).
+  Negative controls (`cuff_ease: -40` and 385 mm sleeve with `cuff_ease: 0`, ~142 mm cuff < 161.1 mm
+  tucked hand girth) continue to refuse fail-closed (`exit 2`, `gating: ["body thickness ramp did not
+  reach its target"]`) with exact `EdgeEdge` pair diagnostics. Native x86_64 `ftx drape` and compiled
+  `wasm32-unknown-unknown` `web/pkg/ftx_wasm_bg.wasm` (`22,116,310 B`, `< 25 MiB`) produce byte-identical
+  `fold_viewer.html` on both the default 92 cm bolero
+  (`bbaeb6af8acb2fb552f1d6cb4050ff2d6a397d0ca4cc777c35fea82d3a98d92a`) and the tucked-hand 385 mm
+  `ftx-jnqs` sleeve (`e8289ab8ddbe7b3707fce7f90c2f19caa0a001eb51fafeaad903b81c1d86dc40`). No
+  real-garment fit claim is made.
+
+Historical context (prior to `HandCollider::Convex` and `HandPose::Tucked`): under `3162abca`'s `ReplayContact::check`
+(checking `frames[first_sewn - 1..]` against the untrimmed `body.display` mesh), the legacy `--hands wrist`
+92 cm bolero refused at `physical frame 87` (`cloth triangle 1976 crosses displayed body
 triangle 7014`, where the relaxed pre-sewn right sleeve cuff grazes the displayed hand omitted from
 `clothing_skin`); neither `ReplayContact::check` nor the oracle-frozen bolero draft has been weakened
-to mask it. The default is unchanged and still refuses (re-run 2026-12-03, same frame and triangles).
-Since `d6f6dcc3` that refusal names `--hands full` among its repairs whenever the collider leaves part of
+to mask it. Since `d6f6dcc3` that refusal names `--hands convex` and `--hands full` among its repairs whenever the collider leaves part of
 a hand out, and the skill's `fab` passes `--hands full` to ftx fold-ups by default (`FABRIC_HANDS`;
 skill commit `34e0003cd`); with it the same draft drapes settled with no gating or advisory flags (one
 run, 2026-12-03). The native, opt-in `--hands knuckle` collider

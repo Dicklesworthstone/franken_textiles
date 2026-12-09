@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Legs,
-    NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, ThumbPose, Wearer,
-    accepted_shape::AcceptedShape, clothing_skin_with_hands, fit_tape, joint_rotations,
+    Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider,
+    HandPose, Legs, NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, ThumbPose,
+    Wearer, accepted_shape::AcceptedShape, clothing_skin_with_hands, fit_tape, joint_rotations,
     partial_tape_readings, pose_deltas, pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs,
     skin_mesh, tape_targets,
 };
@@ -49,9 +49,15 @@ pub struct BodyRequest {
     /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
     #[serde(default, skip_serializing_if = "skinning_is_lbs")]
     pub skinning: SkinningMode,
-    /// Hand collider cut (`"wrist"` default reference cap; `"palm"`, `"knuckle"`, or `"full"` opt-in sleeve colliders).
-    #[serde(default, skip_serializing_if = "hand_collider_is_wrist")]
+    /// Hand collider cut (`"wrist"` default scenario cap; `"palm"`, `"knuckle"`, `"full"`, or `"convex"` opt-in sleeve colliders).
+    #[serde(
+        default = "default_hand_collider_wrist",
+        skip_serializing_if = "hand_collider_is_wrist"
+    )]
     pub hand_collider: HandCollider,
+    /// Optional deterministic hand posture preset (`"open"` default; `"tucked"` for long-sleeve donning).
+    #[serde(default, skip_serializing_if = "hand_pose_is_open")]
+    pub hand_pose: HandPose,
     /// Optional source-local left/right thumb-root rotation vectors in radians.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb_pose: Option<ThumbPose>,
@@ -72,8 +78,14 @@ fn is_full_leg_fraction(fraction: &f64) -> bool {
 fn skinning_is_lbs(mode: &SkinningMode) -> bool {
     mode.is_lbs()
 }
+fn default_hand_collider_wrist() -> HandCollider {
+    HandCollider::Wrist
+}
 fn hand_collider_is_wrist(hands: &HandCollider) -> bool {
     hands.is_wrist()
+}
+fn hand_pose_is_open(pose: &HandPose) -> bool {
+    pose.is_open()
 }
 
 impl BodyRequest {
@@ -114,6 +126,7 @@ impl BodyRequest {
                     "leg_fraction",
                     "skinning",
                     "hand_collider",
+                    "hand_pose",
                     "thumb_pose",
                 ]
                 .iter()
@@ -134,6 +147,7 @@ impl BodyRequest {
                     leg_fraction: 1.0,
                     skinning: SkinningMode::LinearBlend,
                     hand_collider: HandCollider::Wrist,
+                    hand_pose: HandPose::Open,
                     thumb_pose: None,
                 }
             }
@@ -366,6 +380,7 @@ impl FittedBody {
             leg_fraction: 1.0,
             skinning: SkinningMode::LinearBlend,
             hand_collider: HandCollider::Wrist,
+            hand_pose: HandPose::Open,
             thumb_pose: None,
         };
         Self::prepare(model, "", &request)
@@ -397,6 +412,7 @@ impl FittedBody {
         pose.arm_pose = request.arm_pose;
         pose.legs = request.legs;
         pose.leg_fraction = request.leg_fraction;
+        pose.hand_pose = request.hand_pose;
         let rest = model.rest(occupied_params)?;
         let rest_collision =
             clothing_skin_with_hands(model, &rest.vertices, request.hand_collider)?;
@@ -457,6 +473,9 @@ impl FittedBody {
         }
         if !request.hand_collider.is_wrist() {
             report["pose"]["hand_collider"] = json!(request.hand_collider);
+        }
+        if !request.hand_pose.is_open() {
+            report["pose"]["hand_pose"] = json!(request.hand_pose);
         }
         if let Some(thumbs) = request.thumb_pose {
             report["pose"]["thumb_pose"] = json!(thumbs);
@@ -602,6 +621,7 @@ impl FittedBody {
             pose.arm_pose = keyframe.arm_pose;
             pose.elbow_pose = keyframe.elbow_pose;
             pose.leg_joint_pose = keyframe.leg_joint_pose;
+            pose.hand_pose = keyframe.hand_pose.unwrap_or(self.initial_pose.hand_pose);
             if let Some(legs) = keyframe.leg_pose {
                 pose.legs = match legs.posture {
                     motion::LegPosture::Seated => Legs::Seated,
@@ -2615,6 +2635,7 @@ mod tests {
             ("palm", HandCollider::Palm),
             ("knuckle", HandCollider::Knuckle),
             ("full", HandCollider::Full),
+            ("convex", HandCollider::Convex),
         ] {
             let mut configured = base.clone();
             configured["hand_collider"] = json!(label);

@@ -204,11 +204,23 @@ chart prior; calibration never creates measurement readiness. This is a geometri
 not a characterized nappy garment, added body mass or an inferred thermal/friction/material law.
 
 Production `clothing_skin` selects wrists, feet and, where present, paired `levator05` facial-detail
-regions. `clothing_skin_with_hands` takes a `HandCollider`: `Wrist` is exactly `clothing_skin` (the
-reference collider); the native, opt-in `Palm` cuts at the five finger bases instead (wrist and
-metacarpals kept, the whole thumb cut), `Knuckle` at the second joint of each finger (thumb's first
-bone and the first phalanges kept too), and `Full` cuts nothing of the hand, so the collider is the
-display skin there. Spec 05 "Clothing collider" has the roots and the measured
+regions (`HandCollider::Wrist`, preserved for low-level callers and `kat9_fitted_pipeline_digest`).
+`clothing_skin_with_hands` takes a `HandCollider`: `Convex` (canonical default since 2026-12-09) trims
+each wrist on a flat plane `0.5 mm` proximal to the most proximal displayed hand vertex and encloses
+100% of every trimmed wrist and hand vertex inside a closed, strictly outward 3D convex polyhedron
+(`hand_hull.rs`) separated `+0.35 mm` distally from the forearm cap — eliminating both the `Wrist`
+displayed-hand blind spot (frame-87 refusal on default 80/92 cm boleros) and the 13-month baby raw
+finger-web self-intersection present in `Full`; `Wrist` is exactly `clothing_skin` (the reference
+collider); `Palm` cuts at the five finger bases instead (wrist and metacarpals kept, the whole thumb
+cut); `Knuckle` cuts at the second joint of each finger (thumb's first bone and the first phalanges
+kept too); and `Full` cuts nothing of the hand, so the collider is the display skin there.
+`HandPose::Tucked` (`Pose::with_hand_pose`, `--hand-pose open|tucked`) deterministically adducts the
+thumb chain along the palm with palmar opposition and mild ulnar separation (`append_tucked_hand_rotations`),
+shrinking hand radial reach by `24–26%` and enclosing girth by `11–13%` across 0.5 y–30 y cohorts
+under both LBS and DQS with `0` self-intersections on 92 cm/116 cm/30 y (`Full`) and `0` hand
+intersections at all 5 cohorts (`Convex`, `tests/drape_poses.rs::tucked_hand_pose_and_convex_hand_collider_pass_all_cohorts_lbs_and_dqs`);
+`hand_section_diagnostics` reports left/right `max_radial_reach_mm`, `max_convex_girth_mm`,
+`distal_extent_mm`, and `vertex_count`. Spec 05 "Clothing collider" has the roots and the measured
 vertex counts; `tests/drape_poses.rs::the_hand_colliders_keep_source_vertices_and_close_trim_openings`
 checks all three against the admitted model (it is ignored where the model is absent; its `Full`
 assertions were replayed on the model on 2026-11-21: 11026 vertices, four caps against the wrist

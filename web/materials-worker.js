@@ -189,15 +189,16 @@ self.onmessage = async ({ data: msg }) => {
       if (typeof ftx.measurement_file !== "function") throw Error("Rebuild web/pkg: missing shared measurement fusion.");
       const pose = msg.measurementPose;
       if (pose !== undefined && (!pose || typeof pose !== "object" || Array.isArray(pose) ||
-          Object.keys(pose).some(key => !["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "thumb_pose"].includes(key)) ||
+          Object.keys(pose).some(key => !["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "hand_pose", "thumb_pose"].includes(key)) ||
           !["arm_abduction_deg", "legs", "leg_fraction"].every(key => Object.hasOwn(pose, key)) ||
           !Number.isFinite(pose.arm_abduction_deg) || pose.arm_abduction_deg < 0 || pose.arm_abduction_deg > 180 ||
           !["standing", "seated", "squat"].includes(pose.legs) || !Number.isFinite(pose.leg_fraction) ||
           pose.leg_fraction < 0 || pose.leg_fraction > 1 ||
           (Object.hasOwn(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning)) ||
-          (Object.hasOwn(pose, "hand_collider") && !["wrist", "palm", "knuckle", "full"].includes(pose.hand_collider)) ||
+          (Object.hasOwn(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider)) ||
+          (Object.hasOwn(pose, "hand_pose") && !["open", "tucked"].includes(pose.hand_pose)) ||
           msg.measurementAcceptedFit !== undefined)) {
-        throw Error("Supplemental tape-fit preview pose must contain valid arm, leg, skinning, hand-collider and thumb-pose settings without an accepted-fit source.");
+        throw Error("Supplemental tape-fit preview pose must contain valid arm, leg, skinning, hand-collider, hand-pose and thumb-pose settings without an accepted-fit source.");
       }
       if (pose !== undefined && Object.hasOwn(pose, "thumb_pose")) checkedThumbPose(pose.thumb_pose);
       if (pose !== undefined && Object.hasOwn(pose, "arm_pose")) checkedArmPose(pose.arm_pose);
@@ -208,13 +209,14 @@ self.onmessage = async ({ data: msg }) => {
       const acceptedPose = msg.measurementAcceptedPose;
       if (acceptedPose !== undefined) {
         const keys = acceptedPose && typeof acceptedPose === "object" && !Array.isArray(acceptedPose) ? Object.keys(acceptedPose) : null;
-        if (!keys || !keys.length || keys.some(key => !["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "thumb_pose"].includes(key)) ||
+        if (!keys || !keys.length || keys.some(key => !["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "hand_pose", "thumb_pose"].includes(key)) ||
             msg.measurementAcceptedFit === undefined || pose !== undefined ||
             (Object.hasOwn(acceptedPose, "legs") && !["standing", "seated", "squat"].includes(acceptedPose.legs)) ||
             (Object.hasOwn(acceptedPose, "leg_fraction") && (!Number.isFinite(acceptedPose.leg_fraction) || acceptedPose.leg_fraction < 0 || acceptedPose.leg_fraction > 1)) ||
             (Object.hasOwn(acceptedPose, "skinning") && !["lbs", "dqs"].includes(acceptedPose.skinning)) ||
-            (Object.hasOwn(acceptedPose, "hand_collider") && !["wrist", "palm", "knuckle", "full"].includes(acceptedPose.hand_collider))) {
-          throw Error("Supplemental accepted-fit pose requires an accepted body-fit source and valid leg, skinning, hand-collider and thumb-pose settings.");
+            (Object.hasOwn(acceptedPose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(acceptedPose.hand_collider)) ||
+            (Object.hasOwn(acceptedPose, "hand_pose") && !["open", "tucked"].includes(acceptedPose.hand_pose))) {
+          throw Error("Supplemental accepted-fit pose requires an accepted body-fit source and valid leg, skinning, hand-collider, hand-pose and thumb-pose settings.");
         }
         if (Object.hasOwn(acceptedPose, "thumb_pose")) checkedThumbPose(acceptedPose.thumb_pose);
         if (Object.hasOwn(acceptedPose, "arm_pose")) checkedArmPose(acceptedPose.arm_pose);
@@ -587,13 +589,16 @@ self.onmessage = async ({ data: msg }) => {
         }
         const skinning = msg.skinning ?? "lbs";
         if (!["lbs", "dqs"].includes(skinning)) throw Error("Choose lbs or dqs skinning.");
-        const handCollider = msg.handCollider ?? "wrist";
-        if (!["wrist", "palm", "knuckle", "full"].includes(handCollider)) throw Error("Choose wrist, palm, knuckle or full hand collider.");
+        const handCollider = msg.handCollider ?? "convex";
+        if (!["convex", "wrist", "palm", "knuckle", "full"].includes(handCollider)) throw Error("Choose convex, wrist, palm, knuckle or full hand collider.");
+        const handPose = msg.handPose ?? "open";
+        if (!["open", "tucked"].includes(handPose)) throw Error("Choose open or tucked hand pose.");
         const settings = { self_contact_mm: msg.selfContactMm ?? 0, two_start: msg.twoStart ?? false,
           arm_abduction_deg: !imported && msg.armDeg === undefined ? 35 : msg.armDeg, legs: msg.legs ?? "standing",
           leg_fraction: msg.legFraction ?? 1, max_settle_steps: msg.maxSettleSteps ?? 0,
           ...(skinning !== "lbs" ? { skinning } : {}),
-          ...(handCollider !== "wrist" ? { hand_collider: handCollider } : {}),
+          ...(handCollider !== "convex" ? { hand_collider: handCollider } : {}),
+          ...(handPose !== "open" ? { hand_pose: handPose } : {}),
           ...(msg.thumbPose !== undefined ? { thumb_pose: checkedThumbPose(msg.thumbPose) } : {}),
           ...(msg.armPose !== undefined ? { arm_pose: checkedArmPose(msg.armPose) } : {}) };
         if (!Number.isFinite(settings.arm_abduction_deg) || settings.arm_abduction_deg < 0 || settings.arm_abduction_deg > 180) {
@@ -914,7 +919,7 @@ self.onmessage = async ({ data: msg }) => {
         }
         const configured = (!imported && settings.arm_abduction_deg !== 35) ||
           settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
-          handCollider !== "wrist" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
+          handCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
           settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
           settings.newton_strategy !== undefined || settings.integrator !== undefined ||
           settings.step_s !== undefined || settings.sew_steps !== undefined ||

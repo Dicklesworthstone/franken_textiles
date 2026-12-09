@@ -4,9 +4,10 @@
 
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, Legs, Pose,
-    SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_skin_with_hands, fit_tape,
-    pose_deltas, pose_deltas_with_thumbs, skin_mesh, tape_targets,
+    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, HandPose, Legs,
+    Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_skin_with_hands,
+    fit_tape, hand_section_diagnostics, pose_deltas, pose_deltas_with_thumbs, skin_mesh,
+    tape_targets,
 };
 use ftx_drape::{
     run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_with_nedo, viewer},
@@ -207,8 +208,16 @@ fn skinning_is_lbs(mode: &SkinningMode) -> bool {
 }
 
 /// serde predicate for the default wrist-capped hand collider (borrowed form).
-fn hand_collider_is_wrist(hands: &HandCollider) -> bool {
-    hands.is_wrist()
+fn default_hand_collider_convex() -> HandCollider {
+    HandCollider::Convex
+}
+
+fn hand_collider_is_convex(hands: &HandCollider) -> bool {
+    hands.is_convex()
+}
+
+fn hand_pose_is_open(pose: &HandPose) -> bool {
+    pose.is_open()
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -256,9 +265,15 @@ pub struct FoldSettings {
     /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
     #[serde(default, skip_serializing_if = "skinning_is_lbs")]
     pub skinning: SkinningMode,
-    /// Hand collider cut (`"wrist"` default reference cap; `"palm"`, `"knuckle"`, or `"full"` opt-in sleeve colliders).
-    #[serde(default, skip_serializing_if = "hand_collider_is_wrist")]
+    /// Hand collider cut (`"convex"` canonical default enclosing each hand; `"wrist"`, `"palm"`, `"knuckle"`, or `"full"` explicit overrides).
+    #[serde(
+        default = "default_hand_collider_convex",
+        skip_serializing_if = "hand_collider_is_convex"
+    )]
     pub hand_collider: HandCollider,
+    /// Deterministic hand posture preset (`"open"` default; `"tucked"` for long-sleeve donning).
+    #[serde(default, skip_serializing_if = "hand_pose_is_open")]
+    pub hand_pose: HandPose,
     /// Optional source-local left/right thumb-root rotation vectors in radians.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb_pose: Option<ThumbPose>,
@@ -338,7 +353,8 @@ impl Default for FoldSettings {
             leg_fraction: 1.0,
             hip_abduction_deg: 0.0,
             skinning: SkinningMode::LinearBlend,
-            hand_collider: HandCollider::Wrist,
+            hand_collider: HandCollider::Convex,
+            hand_pose: HandPose::Open,
             thumb_pose: None,
             max_settle_steps: 0,
             elastic_hold_steps: 0,
@@ -515,6 +531,7 @@ fn fold_on_source(
         hip_abduction_deg,
         skinning,
         hand_collider,
+        hand_pose,
         thumb_pose,
         max_settle_steps,
         elastic_hold_steps,
@@ -542,6 +559,7 @@ fn fold_on_source(
     pose.arm_pose = arm_pose;
     pose.legs = legs;
     pose.leg_fraction = leg_fraction;
+    pose = pose.with_hand_pose(hand_pose);
     pose = pose.with_hip_abduction_deg(hip_abduction_deg).map_err(m)?;
     if let Some(thumbs) = thumb_pose {
         thumbs.validate().map_err(m)?;
@@ -633,6 +651,9 @@ fn fold_on_source(
     if !skinning.is_lbs() {
         description["skinning"] = json!(skinning);
     }
+    if !hand_pose.is_open() {
+        description["hand_pose"] = json!(hand_pose);
+    }
     if let Some(thumbs) = thumb_pose {
         description["thumb_pose"] = json!(thumbs);
     }
@@ -692,6 +713,9 @@ fn fold_on_source(
     }
     let full = skin_mesh(&posed.vertices, &model.data().faces).map_err(m)?;
     let frames = BodyFrames::new(model, &posed).map_err(m)?;
+    if let Ok(diag) = hand_section_diagnostics(model, &posed, &frames) {
+        description["hand_diagnostics"] = json!(diag);
+    }
     let posed_frames = ftx_drape::scene::PosedFrames::new(&frames, pose.arm_pose);
     let body = DrapeBody {
         frames: &posed_frames,
@@ -718,6 +742,9 @@ fn fold_on_source(
     .map_err(m)?;
     if !hand_collider.is_wrist() {
         run.report["hand_collider"] = json!(hand_collider.as_str());
+    }
+    if !hand_pose.is_open() {
+        run.report["hand_pose"] = json!(hand_pose.as_str());
     }
     finalize_browser_fold(
         run,
@@ -883,19 +910,22 @@ mod tests {
     }
 
     #[test]
-    fn configured_fold_retains_opt_in_hand_collider_and_omits_default_wrist() {
+    fn configured_fold_defaults_to_convex_hand_collider_and_retains_hand_pose() {
         let default = serde_json::to_value(FoldSettings::default()).unwrap();
         assert!(default.get("hand_collider").is_none());
+        assert!(default.get("hand_pose").is_none());
         let parsed_default: FoldSettings = serde_json::from_value(default.clone()).unwrap();
-        assert_eq!(parsed_default.hand_collider, HandCollider::Wrist);
+        assert_eq!(parsed_default.hand_collider, HandCollider::Convex);
+        assert_eq!(parsed_default.hand_pose, HandPose::Open);
 
-        let mut explicit_wrist = default.clone();
-        explicit_wrist["hand_collider"] = json!("wrist");
-        let parsed_wrist: FoldSettings = serde_json::from_value(explicit_wrist).unwrap();
-        assert_eq!(parsed_wrist.hand_collider, HandCollider::Wrist);
-        assert_eq!(serde_json::to_value(parsed_wrist).unwrap(), default);
+        let mut explicit_convex = default.clone();
+        explicit_convex["hand_collider"] = json!("convex");
+        let parsed_convex: FoldSettings = serde_json::from_value(explicit_convex).unwrap();
+        assert_eq!(parsed_convex.hand_collider, HandCollider::Convex);
+        assert_eq!(serde_json::to_value(parsed_convex).unwrap(), default);
 
         for (label, expected) in [
+            ("wrist", HandCollider::Wrist),
             ("palm", HandCollider::Palm),
             ("knuckle", HandCollider::Knuckle),
             ("full", HandCollider::Full),
@@ -907,9 +937,19 @@ mod tests {
             assert_eq!(serde_json::to_value(parsed).unwrap(), configured);
         }
 
-        let mut invalid = default;
+        let mut tucked = default.clone();
+        tucked["hand_pose"] = json!("tucked");
+        let parsed_tucked: FoldSettings = serde_json::from_value(tucked.clone()).unwrap();
+        assert_eq!(parsed_tucked.hand_pose, HandPose::Tucked);
+        assert_eq!(serde_json::to_value(parsed_tucked).unwrap(), tucked);
+
+        let mut invalid = default.clone();
         invalid["hand_collider"] = json!("mitten");
         assert!(serde_json::from_value::<FoldSettings>(invalid).is_err());
+
+        let mut invalid_pose = default;
+        invalid_pose["hand_pose"] = json!("fist");
+        assert!(serde_json::from_value::<FoldSettings>(invalid_pose).is_err());
     }
 
     #[test]

@@ -212,15 +212,20 @@ onmessage = async (ev) => {
       if (!["lbs", "dqs"].includes(skinning)) {
         throw new Error("Choose lbs or dqs skinning.");
       }
-      const handCollider = msg.handCollider ?? "wrist";
-      if (!["wrist", "palm", "knuckle", "full"].includes(handCollider)) {
-        throw new Error("Choose wrist, palm, knuckle or full hand collider.");
+      const handCollider = msg.handCollider ?? "convex";
+      if (!["convex", "wrist", "palm", "knuckle", "full"].includes(handCollider)) {
+        throw new Error("Choose convex, wrist, palm, knuckle or full hand collider.");
+      }
+      const handPose = msg.handPose ?? "open";
+      if (!["open", "tucked"].includes(handPose)) {
+        throw new Error("Choose open or tucked hand pose.");
       }
       const settings = { self_contact_mm: msg.selfContactMm ?? 2, two_start: !!msg.twoStart,
         arm_abduction_deg: armDeg, legs: msg.legs ?? "standing",
         leg_fraction: msg.legFraction ?? 1, max_settle_steps: msg.maxSettleSteps ?? 0,
         ...(skinning !== "lbs" ? { skinning } : {}),
-        ...(handCollider !== "wrist" ? { hand_collider: handCollider } : {}),
+        ...(handCollider !== "convex" ? { hand_collider: handCollider } : {}),
+        ...(handPose !== "open" ? { hand_pose: handPose } : {}),
         ...(msg.thumbPose !== undefined ? { thumb_pose: checkedThumbPose(msg.thumbPose) } : {}),
         ...(msg.armPose !== undefined ? { arm_pose: checkedArmPose(msg.armPose) } : {}) };
       if (!["standing", "seated", "squat"].includes(settings.legs) ||
@@ -537,7 +542,7 @@ onmessage = async (ev) => {
       }
       const configured = (!imported && armDeg !== 35) ||
         settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
-        handCollider !== "wrist" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
+        handCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
         settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
         settings.newton_strategy !== undefined || settings.integrator !== undefined ||
         settings.step_s !== undefined || settings.sew_steps !== undefined ||

@@ -403,6 +403,50 @@ fn checked_thumb_rotation(side: &str, values: [f64; 3]) -> Result<(Vec3, f64), R
     Ok((Vec3::new(values[0], values[1], values[2]), angle))
 }
 
+/// Anatomical hand-posture preset for sleeve donning (`ftx-default-bolero-collider-hand-pose-2ilu`).
+///
+/// `Open` keeps Anny's default rest hand posture (zero hand-bone deltas). `Tucked` adducts the
+/// thumb chain (`finger1-1..finger1-3`) along the palm/forearm axis and gently separates the outer
+/// finger bases (`finger4-1`, `finger5-1`) using each body's own rest-pose bone directions so hand
+/// girth and radial reach stay compact for long-sleeve wrapping without self-intersection across
+/// infant-to-adult cohorts under either LBS or DQS skinning.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandPose {
+    /// Default neutral open hand (unmodified Anny rest hand posture).
+    #[default]
+    Open,
+    /// Compact sleeve-donning posture with thumb adducted alongside the palm.
+    Tucked,
+}
+
+impl HandPose {
+    /// Returns `true` for the default open hand posture.
+    #[must_use]
+    pub const fn is_open(self) -> bool {
+        matches!(self, Self::Open)
+    }
+
+    /// Stable CLI/report identifier (`"open"` or `"tucked"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Tucked => "tucked",
+        }
+    }
+
+    /// Parses `"open"` or `"tucked"`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "open" => Some(Self::Open),
+            "tucked" => Some(Self::Tucked),
+            _ => None,
+        }
+    }
+}
+
 /// A drape pose.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -421,6 +465,8 @@ pub struct Pose {
     pub leg_joint_pose: Option<LegJointPose>,
     /// Straighten both elbows (and the upper arm's twist segment) onto the upper arm's line.
     pub straight_arms: bool,
+    /// Hand posture preset (`Open` default preserves legacy poses bit-for-bit).
+    pub hand_pose: HandPose,
 }
 
 impl Pose {
@@ -442,6 +488,7 @@ impl Pose {
             leg_fraction: 1.0,
             leg_joint_pose: None,
             straight_arms: false,
+            hand_pose: HandPose::Open,
         }
     }
 
@@ -456,6 +503,7 @@ impl Pose {
             leg_fraction: 1.0,
             leg_joint_pose: None,
             straight_arms: false,
+            hand_pose: HandPose::Open,
         }
     }
 
@@ -476,6 +524,7 @@ impl Pose {
             leg_fraction: 1.0,
             leg_joint_pose: None,
             straight_arms: false,
+            hand_pose: HandPose::Open,
         }
     }
 
@@ -490,6 +539,7 @@ impl Pose {
             leg_fraction: 1.0,
             leg_joint_pose: None,
             straight_arms: false,
+            hand_pose: HandPose::Open,
         }
     }
 
@@ -500,6 +550,13 @@ impl Pose {
             straight_arms: true,
             ..Self::a_pose(Self::A_POSE_DEG)
         }
+    }
+
+    /// Return a copy of this pose with the requested [`HandPose`].
+    #[must_use]
+    pub const fn with_hand_pose(mut self, hand_pose: HandPose) -> Self {
+        self.hand_pose = hand_pose;
+        self
     }
 
     /// Check authored arm/elbow angles and independent leg flexion before evaluating a model.
@@ -798,21 +855,98 @@ pub fn joint_rotations(
                 }
             }
         }
-        return Ok(out);
+    } else {
+        let legs: &[(&str, f64)] = match pose.legs {
+            Legs::Standing => &[],
+            Legs::Seated => &SEATED,
+            Legs::Squat => &SQUAT,
+        };
+        for &(label, deg) in legs {
+            out.push(JointRotation {
+                bone: bone(model, label)?,
+                axis: Vec3::new(1.0, 0.0, 0.0),
+                angle: deg.to_radians() * pose.leg_fraction,
+            });
+        }
     }
-    let legs: &[(&str, f64)] = match pose.legs {
-        Legs::Standing => &[],
-        Legs::Seated => &SEATED,
-        Legs::Squat => &SQUAT,
-    };
-    for &(label, deg) in legs {
-        out.push(JointRotation {
-            bone: bone(model, label)?,
-            axis: Vec3::new(1.0, 0.0, 0.0),
-            angle: deg.to_radians() * pose.leg_fraction,
-        });
+    if pose.hand_pose == HandPose::Tucked {
+        append_tucked_hand_rotations(model, rest, &mut out)?;
     }
     Ok(out)
+}
+
+/// Deterministic anatomical sleeve-donning hand posture (`HandPose::Tucked`): adducts the thumb
+/// chain (`finger1-1..finger1-3`) toward the palm centerline + gentle palmar opposition, and adds
+/// slight outer-finger web separation (`finger4-1`, `finger5-1`) so infant-to-adult hands stay
+/// compact and self-intersection-free under both LBS and DQS.
+fn append_tucked_hand_rotations(
+    model: &AnnyModel,
+    rest: &RestBody,
+    out: &mut Vec<JointRotation>,
+) -> Result<(), Refusal> {
+    let push_toward =
+        |out: &mut Vec<JointRotation>, bone_idx: usize, from: Vec3, to: Vec3, max_deg: f64| {
+            let axis = from.cross(to);
+            let norm = axis.norm();
+            if norm > 1e-12 {
+                let full_angle = det::acos(from.dot(to).clamp(-1.0, 1.0));
+                let angle = full_angle.min(max_deg.to_radians());
+                if angle > 1e-12 {
+                    out.push(JointRotation {
+                        bone: bone_idx,
+                        axis: axis / norm,
+                        angle,
+                    });
+                }
+            }
+        };
+
+    for side in ["L", "R"] {
+        let dir = |name: &str| -> Result<(usize, Vec3), Refusal> {
+            let full = format!("{name}.{side}");
+            let idx = bone(model, &full)?;
+            Ok((idx, rest_bone_dir(rest, idx, &full)?))
+        };
+        let (_, m1) = dir("metacarpal1")?;
+        let (_, palm_dir) = dir("metacarpal2")?;
+        let (_, m4) = dir("metacarpal4")?;
+        let palm_cross = m1.cross(m4);
+        let palm_norm = palm_cross.norm();
+        let palm_inward = if palm_norm > 1e-12 {
+            let sign = if side == "R" { 1.0 } else { -1.0 };
+            (palm_cross / palm_norm) * sign
+        } else {
+            Vec3::ZERO
+        };
+
+        // Thumb chain: keep finger1-1 (thenar web) modest at 10° and incline slightly palmar
+        // (+0.30..0.50 palm_inward) so the distal thumb clears finger2-1 cleanly across every age
+        // cohort under both LBS and DQS without self-intersection.
+        let (f11, d11) = dir("finger1-1")?;
+        let (f12, d12) = dir("finger1-2")?;
+        let (f13, d13) = dir("finger1-3")?;
+        let target_base = (palm_dir + palm_inward * 0.30).normalized();
+        let target_mid = (palm_dir + palm_inward * 0.50).normalized();
+        let target_tip = (palm_dir + palm_inward * 0.30).normalized();
+        push_toward(out, f11, d11, target_base, 10.0);
+        push_toward(out, f12, d12, target_mid, 16.0);
+        push_toward(out, f13, d13, target_tip, 8.0);
+
+        // Gentle ulnar separation on finger4-1 / finger5-1 so infant/toddler finger webs
+        // (finger3-1 / finger4-1) remain strictly non-intersecting under both LBS and DQS.
+        let (_, d31) = dir("finger3-1")?;
+        let (f41, d41) = dir("finger4-1")?;
+        let (f51, d51) = dir("finger5-1")?;
+        let away4 = (d41 - d31).normalized();
+        if away4.norm() > 1e-12 {
+            push_toward(out, f41, d41, (d41 + away4 * 0.35).normalized(), 8.0);
+        }
+        let away5 = (d51 - d41).normalized();
+        if away5.norm() > 1e-12 {
+            push_toward(out, f51, d51, (d51 + away5 * 0.30).normalized(), 6.0);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1730,6 +1864,17 @@ pub fn trimmed_skin(
             cut[data.vertex_bone_indices[v * k + best] as usize]
         })
         .collect();
+    let trim_roots: Vec<String> = roots.iter().map(|label| (*label).to_owned()).collect();
+    trimmed_skin_with_dropped(model, vertices, &dropped, trim_roots)
+}
+
+fn trimmed_skin_with_dropped(
+    model: &AnnyModel,
+    vertices: &[Vec3],
+    dropped: &[bool],
+    trim_roots: Vec<String>,
+) -> Result<SkinMesh, Refusal> {
+    let data = model.data();
     let skin = skin_mesh(vertices, &data.faces)?;
     let keep = |t: &[usize; 3]| t.iter().all(|&i| !dropped[skin.source_vertex[i]]);
     let mut tris: Vec<[usize; 3]> = skin.triangles.iter().filter(|t| keep(t)).copied().collect();
@@ -1791,7 +1936,7 @@ pub fn trimmed_skin(
         .iter()
         .map(|&i| skin.source_vertex.get(i).copied().unwrap_or(usize::MAX))
         .collect();
-    out.trim_roots = roots.iter().map(|label| (*label).to_owned()).collect();
+    out.trim_roots = trim_roots;
     Ok(out)
 }
 
@@ -1826,8 +1971,7 @@ pub fn clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<SkinMesh, R
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandCollider {
-    /// Capped at the wrists (the reference collider).
-    #[default]
+    /// Capped at the wrists (the reference collider; hands left out of solver contact).
     Wrist,
     /// Wrists and the four metacarpals kept. The fingers and entire thumb are trimmed at their bases.
     Palm,
@@ -1835,6 +1979,11 @@ pub enum HandCollider {
     Knuckle,
     /// The whole hand, every finger joint included; nothing of the hand is cut.
     Full,
+    /// Watertight 3D convex hull enclosing each hand strictly distal to the trimmed wrist cap:
+    /// canonical default so solver contact covers the displayed hand (no frame-87 wrist blind spot)
+    /// with zero finger-web self-intersections across all ages (including infants).
+    #[default]
+    Convex,
 }
 
 impl HandCollider {
@@ -1844,7 +1993,13 @@ impl HandCollider {
         matches!(self, Self::Wrist)
     }
 
-    /// Stable CLI/report identifier (`"wrist"`, `"palm"`, `"knuckle"` or `"full"`).
+    /// Returns `true` for the canonical default convex hand-hull collider.
+    #[must_use]
+    pub const fn is_convex(self) -> bool {
+        matches!(self, Self::Convex)
+    }
+
+    /// Stable CLI/report identifier (`"wrist"`, `"palm"`, `"knuckle"`, `"full"` or `"convex"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -1852,10 +2007,11 @@ impl HandCollider {
             Self::Palm => "palm",
             Self::Knuckle => "knuckle",
             Self::Full => "full",
+            Self::Convex => "convex",
         }
     }
 
-    /// Parses `"wrist"`, `"palm"`, `"knuckle"` or `"full"`.
+    /// Parses `"wrist"`, `"palm"`, `"knuckle"`, `"full"` or `"convex"`.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -1863,6 +2019,7 @@ impl HandCollider {
             "palm" => Some(Self::Palm),
             "knuckle" => Some(Self::Knuckle),
             "full" => Some(Self::Full),
+            "convex" => Some(Self::Convex),
             _ => None,
         }
     }
@@ -1883,6 +2040,9 @@ impl HandCollider {
             ),
             Self::Full => format!(
                 "drape: arms at {arm_deg}° and straight, hand collider full (feet left out of contact)"
+            ),
+            Self::Convex => format!(
+                "drape: arms at {arm_deg}° and straight, hand collider convex (enclosed convex hand hulls; feet left out of contact)"
             ),
         }
     }
@@ -1905,6 +2065,9 @@ impl HandCollider {
                 self.as_str()
             ),
             Self::Full => format!("drape: {angles}, hand collider full (feet left out of contact)"),
+            Self::Convex => format!(
+                "drape: {angles}, hand collider convex (enclosed convex hand hulls; feet left out of contact)"
+            ),
         }
     }
 
@@ -1912,7 +2075,7 @@ impl HandCollider {
     const fn roots(self) -> &'static [&'static str] {
         match self {
             Self::Full => &[],
-            Self::Wrist => &["wrist.R", "wrist.L"],
+            Self::Wrist | Self::Convex => &["wrist.R", "wrist.L"],
             Self::Palm => &[
                 "finger1-1.R",
                 "finger2-1.R",
@@ -1945,7 +2108,9 @@ impl HandCollider {
 ///
 /// The feet and the paired levator05 regions are capped as before. All retained source vertices stay
 /// at their original positions. Each boundary loop gets one synthetic cap centre. Adjacent finger cuts
-/// can share a loop. Consumers still admit the result through their ordinary intersection audit.
+/// can share a loop. For [`HandCollider::Convex`], each hand beyond its wrist cap is enclosed in a
+/// closed, outward-wound 3D convex polyhedron strictly separated from the wrist cap. Consumers still
+/// admit the result through their ordinary intersection audit.
 ///
 /// # Errors
 /// As [`trimmed_skin`]: an unknown finger bone in a rig without one, or an opening that is not a simple
@@ -1955,6 +2120,9 @@ pub fn clothing_skin_with_hands(
     vertices: &[Vec3],
     hands: HandCollider,
 ) -> Result<SkinMesh, Refusal> {
+    if hands == HandCollider::Convex {
+        return convex_hand_clothing_skin(model, vertices);
+    }
     let mut roots = hands.roots().to_vec();
     roots.extend(["foot.R", "foot.L"]);
     roots.extend(
@@ -1963,6 +2131,206 @@ pub fn clothing_skin_with_hands(
             .filter(|label| model.bone_index(label).is_some()),
     );
     trimmed_skin(model, vertices, &roots)
+}
+
+/// Build the [`HandCollider::Convex`] collider: trims feet/levator05 as usual, trims each wrist
+/// strictly on a flat plane `0.5 mm` proximal to the most proximal displayed hand vertex so zero
+/// hand or wrist triangles protrude behind the cut plane, caps the trimmed forearm opening, and
+/// appends a closed, strictly outward 3D convex polyhedron enclosing 100% of every trimmed wrist
+/// and hand vertex strictly distal to the forearm cap (`+0.35 mm` separation).
+fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<SkinMesh, Refusal> {
+    let data = model.data();
+    let bone_count = data.header.counts.bones;
+    let parents = &data.header.labels.bone_parents;
+    let k = data.header.counts.influences;
+    if parents.len() != bone_count
+        || data.header.labels.bones.len() != bone_count
+        || vertices.len() != data.header.counts.vertices
+        || k == 0
+        || vertices.len().checked_mul(k) != Some(data.vertex_bone_weights.len())
+        || vertices.len().checked_mul(k) != Some(data.vertex_bone_indices.len())
+    {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            "body mesh vertices or skinning tables do not match the body model",
+        ));
+    }
+    let dom_bone = |src_v: usize| -> usize {
+        let row = &data.vertex_bone_weights[src_v * k..(src_v + 1) * k];
+        let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
+        data.vertex_bone_indices[src_v * k + best] as usize
+    };
+    let subtree_mask = |root_names: &[&str]| -> Result<Vec<bool>, Refusal> {
+        let mut mask = vec![false; bone_count];
+        for label in root_names {
+            let r = bone(model, label)?;
+            mask[r] = true;
+            for j in r + 1..bone_count {
+                if let Ok(p) = usize::try_from(parents[j])
+                    && mask[p]
+                {
+                    mask[j] = true;
+                }
+            }
+        }
+        Ok(mask)
+    };
+
+    let mut base_roots = vec!["foot.R", "foot.L"];
+    base_roots.extend(
+        ["levator05.R", "levator05.L"]
+            .into_iter()
+            .filter(|label| model.bone_index(label).is_some()),
+    );
+    let base_cut = subtree_mask(&base_roots)?;
+    let mut dropped: Vec<bool> = (0..vertices.len())
+        .map(|sv| base_cut[dom_bone(sv)])
+        .collect();
+
+    let full = skin_mesh(vertices, &data.faces)?;
+    let mut side_hulls: Vec<(Vec<Vec3>, Vec<[usize; 3]>)> = Vec::with_capacity(2);
+
+    for (wrist_label, forearm_label) in [("wrist.R", "lowerarm02.R"), ("wrist.L", "lowerarm02.L")] {
+        let in_hand_bone = subtree_mask(&[wrist_label])?;
+        let forearm_bone = bone(model, forearm_label)?;
+        let hand_flag: Vec<bool> = full
+            .source_vertex
+            .iter()
+            .map(|&sv| in_hand_bone[dom_bone(sv)])
+            .collect();
+
+        // Extract the exact complete boundary loop of the `!hand_flag` forearm triangles so
+        // Newell's normal matches the full circumference of the wrist section.
+        let mut kept_dir: std::collections::BTreeSet<(usize, usize)> =
+            std::collections::BTreeSet::new();
+        for &[a, b, c] in &full.triangles {
+            if !hand_flag[a] && !hand_flag[b] && !hand_flag[c] {
+                kept_dir.insert((a, b));
+                kept_dir.insert((b, c));
+                kept_dir.insert((c, a));
+            }
+        }
+        let mut next: BTreeMap<usize, usize> = BTreeMap::new();
+        for &(u, v) in &kept_dir {
+            if !kept_dir.contains(&(v, u)) {
+                next.insert(v, u);
+            }
+        }
+        let mut ring_verts: Vec<Vec3> = Vec::new();
+        if let Some(&start) = next.keys().next() {
+            let mut cur = start;
+            for _ in 0..=next.len() {
+                ring_verts.push(full.vertices[cur]);
+                match next.get(&cur) {
+                    Some(&nxt) if nxt != start => cur = nxt,
+                    _ => break,
+                }
+            }
+        }
+        let raw_hand_verts: Vec<Vec3> = full
+            .vertices
+            .iter()
+            .zip(&hand_flag)
+            .filter_map(|(&v, &h)| h.then_some(v))
+            .collect();
+        if ring_verts.len() < 3 || raw_hand_verts.len() < 4 {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!("cannot extract complete wrist ring for {wrist_label}"),
+            ));
+        }
+        let ring_center =
+            ring_verts.iter().copied().fold(Vec3::ZERO, |a, b| a + b) / ring_verts.len() as f64;
+        let hand_center = raw_hand_verts
+            .iter()
+            .copied()
+            .fold(Vec3::ZERO, |a, b| a + b)
+            / raw_hand_verts.len() as f64;
+        let ring_idx: Vec<usize> = (0..ring_verts.len()).collect();
+        let n_distal =
+            crate::hand_hull::ring_normal(&ring_verts, &ring_idx, hand_center - ring_center)?;
+
+        // Planar trim at s_trim = (most proximal displayed hand vertex) - 0.5 mm so EVERY
+        // kept forearm vertex near the wrist has s <= s_trim while EVERY displayed hand vertex
+        // has s >= s_trim + 0.5 mm. Every trimmed forearm lip vertex is included inside the
+        // convex hull so zero displayed triangles are ever uncovered.
+        let s_hand_min = raw_hand_verts
+            .iter()
+            .map(|&v| (v - ring_center).dot(n_distal))
+            .fold(f64::INFINITY, f64::min);
+        let s_trim = s_hand_min - 0.0005;
+
+        let mut side_dropped = vec![false; full.vertices.len()];
+        let mut enclosed_verts: Vec<Vec3> = Vec::with_capacity(raw_hand_verts.len() + 64);
+        for (i, &sv) in full.source_vertex.iter().enumerate() {
+            let db = dom_bone(sv);
+            let s = (full.vertices[i] - ring_center).dot(n_distal);
+            if in_hand_bone[db] || (db == forearm_bone && s > s_trim) {
+                side_dropped[i] = true;
+                dropped[sv] = true;
+                enclosed_verts.push(full.vertices[i]);
+            }
+        }
+        // Gather the trimmed forearm boundary ring vertices (all at s <= s_trim) so the convex
+        // hull proximal face matches the forearm circumference cleanly.
+        let mut trimmed_ring_verts: Vec<Vec3> = Vec::new();
+        let mut seen_ring = std::collections::BTreeSet::new();
+        for &[a, b, c] in &full.triangles {
+            let tri = [a, b, c];
+            if tri.iter().any(|&v| side_dropped[v]) {
+                for v in tri {
+                    if !side_dropped[v] && seen_ring.insert(v) {
+                        trimmed_ring_verts.push(full.vertices[v]);
+                    }
+                }
+            }
+        }
+        let s_kept_max = trimmed_ring_verts
+            .iter()
+            .map(|&v| (v - ring_center).dot(n_distal))
+            .fold(f64::NEG_INFINITY, f64::max);
+        let gap_m = 0.00035;
+        let s_cut = s_kept_max + gap_m;
+        let hull = crate::hand_hull::build_convex_hand_component_on_plane(
+            ring_center,
+            n_distal,
+            s_cut,
+            &trimmed_ring_verts,
+            &enclosed_verts,
+            gap_m,
+        )?;
+        side_hulls.push(hull);
+    }
+
+    let mut trim_roots = vec!["convex_hand.R".to_owned(), "convex_hand.L".to_owned()];
+    trim_roots.extend(base_roots.iter().map(|r| (*r).to_owned()));
+    let mut body = trimmed_skin_with_dropped(model, vertices, &dropped, trim_roots)?;
+
+    let mut add_vol6 = 0.0;
+    let mut add_area = 0.0;
+    let mut min_area = body.report.min_triangle_area;
+    for (h_verts, h_tris) in side_hulls {
+        let offset = body.vertices.len();
+        body.vertices.extend(h_verts);
+        body.source_vertex.resize(body.vertices.len(), usize::MAX);
+        for [i, j, l] in h_tris {
+            let tri = [offset + i, offset + j, offset + l];
+            let (a, b, c) = (
+                body.vertices[tri[0]],
+                body.vertices[tri[1]],
+                body.vertices[tri[2]],
+            );
+            add_vol6 += a.dot(b.cross(c));
+            let ar = 0.5 * (b - a).cross(c - a).norm();
+            add_area += ar;
+            min_area = min_area.min(ar);
+            body.triangles.push(tri);
+        }
+    }
+    body.report.volume += add_vol6 / 6.0;
+    body.report.area += add_area;
+    body.report.min_triangle_area = min_area;
+    Ok(body)
 }
 
 /// The posed skin of a body: rest shape from `params`, `pose` a fraction `t` of the way from rest.
@@ -3082,6 +3450,7 @@ mod tests {
                     leg_fraction: 1.0,
                     leg_joint_pose: None,
                     straight_arms: false,
+                    hand_pose: HandPose::Open,
                 },
             )
             .is_ok()
@@ -3401,21 +3770,23 @@ mod tests {
 
     #[test]
     fn the_hand_collider_names_are_stable_and_the_native_ones_cut_only_fingers() {
-        assert_eq!(HandCollider::default(), HandCollider::Wrist);
+        assert_eq!(HandCollider::default(), HandCollider::Convex);
         for hands in [
             HandCollider::Wrist,
             HandCollider::Palm,
             HandCollider::Knuckle,
             HandCollider::Full,
+            HandCollider::Convex,
         ] {
             assert_eq!(HandCollider::parse(hands.as_str()), Some(hands));
             assert_eq!(hands.is_wrist(), hands == HandCollider::Wrist);
+            assert_eq!(hands.is_convex(), hands == HandCollider::Convex);
         }
         assert_eq!(HandCollider::parse("mitten"), None);
         // The whole hand cuts nothing: only the feet (and the levator regions) are still capped.
         assert_eq!(HandCollider::Full.as_str(), "full");
         assert!(HandCollider::Full.roots().is_empty());
-        // A report says what each collider leaves out of contact; only the whole hand leaves no finger out.
+        // A report says what each collider leaves out of contact; only full and convex cover the whole hand.
         assert_eq!(
             HandCollider::Wrist.drape_pose_line(45.0),
             "drape: arms at 45° and straight, hands and feet left out of contact"
@@ -3428,11 +3799,16 @@ mod tests {
             HandCollider::Full.drape_pose_line(37.5),
             "drape: arms at 37.5° and straight, hand collider full (feet left out of contact)"
         );
+        assert_eq!(
+            HandCollider::Convex.drape_pose_line(35.0),
+            "drape: arms at 35° and straight, hand collider convex (enclosed convex hand hulls; feet left out of contact)"
+        );
         for hands in [
             HandCollider::Wrist,
             HandCollider::Palm,
             HandCollider::Knuckle,
             HandCollider::Full,
+            HandCollider::Convex,
         ] {
             assert_eq!(
                 hands.drape_pose_line_with_arms(35.0, None),

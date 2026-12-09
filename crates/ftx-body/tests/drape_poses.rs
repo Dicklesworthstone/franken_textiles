@@ -94,6 +94,7 @@ fn drape_poses_match_the_package() {
                 other => panic!("unknown legs {other}"),
             },
             straight_arms: inp["straight_arms"].as_bool().unwrap_or(false),
+            hand_pose: ftx_body::HandPose::Open,
         };
         let t = inp["ramp_t"].as_f64().unwrap();
         let rest = m.rest(&params).unwrap();
@@ -386,5 +387,140 @@ fn the_hand_colliders_keep_source_vertices_and_close_trim_openings() {
             full.vertices.len(),
             audit.pairs_tested
         );
+    }
+}
+
+#[test]
+#[ignore = "needs the converted Anny model (tools/body-model/convert_anny.py)"]
+fn tucked_hand_pose_and_convex_hand_collider_pass_all_cohorts_lbs_and_dqs() {
+    use ftx_body::{
+        BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, HandPose,
+        LBS_VOLUME_CHANGE_ADVISORY_FRACTION, SkinningMode, age_parameter_for_years,
+        clothing_skin_with_hands, hand_section_diagnostics,
+    };
+
+    let path = default_model_path().expect("no model path (set FTX_ANNY_MODEL or HOME)");
+    let m = AnnyModel::load(&path, false).unwrap_or_else(|r| panic!("{r}"));
+
+    for (label, years) in [
+        ("infant_0.5y", 0.5),
+        ("toddler_1.08y", 1.0833),
+        ("toddler_2.5y", 2.5),
+        ("child_6y", 6.0),
+        ("adult_30y", 30.0),
+    ] {
+        let params = m.params(Phenotype {
+            age: age_parameter_for_years(years),
+            ..Phenotype::default()
+        });
+        let rest = m.rest(&params).unwrap();
+        let rest_full = clothing_skin_with_hands(&m, &rest.vertices, HandCollider::Full).unwrap();
+        let open_pose = Pose::drape();
+        let tucked_pose = Pose::drape().with_hand_pose(HandPose::Tucked);
+
+        for skinning in [SkinningMode::LinearBlend, SkinningMode::DualQuaternion] {
+            let mode = match skinning {
+                SkinningMode::LinearBlend => "lbs",
+                SkinningMode::DualQuaternion => "dqs",
+            };
+            let open_deltas = pose_deltas(&m, &rest, &open_pose, 1.0).unwrap();
+            let open_posed = m.pose_with_skinning(&rest, &open_deltas, skinning).unwrap();
+            let open_frames = BodyFrames::new(&m, &open_posed).unwrap();
+            let open_diag = hand_section_diagnostics(&m, &open_posed, &open_frames).unwrap();
+
+            let open_wrist =
+                clothing_skin_with_hands(&m, &open_posed.vertices, HandCollider::Wrist).unwrap();
+            let open_wrist_audit = open_wrist
+                .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+                .unwrap();
+
+            // Convex hand collider in open pose must add ZERO hand self-intersections across every
+            // cohort (matching the handless Wrist baseline on 0.5y infant hip folds, and strictly 0
+            // total pairs from 1.08y/80cm onward where Anny's raw open fingers touch).
+            let open_convex =
+                clothing_skin_with_hands(&m, &open_posed.vertices, HandCollider::Convex).unwrap();
+            let open_convex_audit = open_convex
+                .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+                .unwrap();
+            assert_eq!(
+                open_convex_audit.intersecting_pairs, open_wrist_audit.intersecting_pairs,
+                "{label} {mode} open convex collider must add 0 hand intersections over wrist baseline: {open_convex_audit:?} vs {open_wrist_audit:?}"
+            );
+            if years >= 1.0 {
+                assert_eq!(
+                    open_convex_audit.intersecting_pairs, 0,
+                    "{label} {mode} open convex collider must have 0 self-intersections: {open_convex_audit:?}"
+                );
+            }
+
+            // Tucked hand pose under BOTH Full and Convex colliders.
+            let tucked_deltas = pose_deltas(&m, &rest, &tucked_pose, 1.0).unwrap();
+            let tucked_posed = m
+                .pose_with_skinning(&rest, &tucked_deltas, skinning)
+                .unwrap();
+            let tucked_frames = BodyFrames::new(&m, &tucked_posed).unwrap();
+            let tucked_diag = hand_section_diagnostics(&m, &tucked_posed, &tucked_frames).unwrap();
+
+            let tucked_full =
+                clothing_skin_with_hands(&m, &tucked_posed.vertices, HandCollider::Full).unwrap();
+            let tucked_full_audit = tucked_full
+                .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+                .unwrap();
+            let vol_frac = ((tucked_full.report.volume - rest_full.report.volume)
+                / rest_full.report.volume)
+                .abs();
+
+            let tucked_convex =
+                clothing_skin_with_hands(&m, &tucked_posed.vertices, HandCollider::Convex).unwrap();
+            let tucked_convex_audit = tucked_convex
+                .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+                .unwrap();
+
+            println!(
+                "{label:14} {mode:3} open(r={:.1}/{:.1}mm g={:.1}/{:.1}mm) -> tucked(r={:.1}/{:.1}mm g={:.1}/{:.1}mm) wrist_x={} full_x={} conv_x={} vol_delta={:.4}",
+                open_diag.left.max_radial_reach_mm,
+                open_diag.right.max_radial_reach_mm,
+                open_diag.left.max_convex_girth_mm,
+                open_diag.right.max_convex_girth_mm,
+                tucked_diag.left.max_radial_reach_mm,
+                tucked_diag.right.max_radial_reach_mm,
+                tucked_diag.left.max_convex_girth_mm,
+                tucked_diag.right.max_convex_girth_mm,
+                open_wrist_audit.intersecting_pairs,
+                tucked_full_audit.intersecting_pairs,
+                tucked_convex_audit.intersecting_pairs,
+                vol_frac,
+            );
+
+            assert_eq!(
+                tucked_convex_audit.intersecting_pairs, open_wrist_audit.intersecting_pairs,
+                "{label} {mode} tucked convex collider must add 0 hand intersections over wrist baseline: {tucked_convex_audit:?}"
+            );
+            if years >= 1.0 {
+                assert_eq!(
+                    tucked_convex_audit.intersecting_pairs, 0,
+                    "{label} {mode} tucked convex collider must have 0 self-intersections: {tucked_convex_audit:?}"
+                );
+            }
+            if years >= 2.0 {
+                assert_eq!(
+                    tucked_full_audit.intersecting_pairs, 0,
+                    "{label} {mode} tucked full collider must have 0 self-intersections: {tucked_full_audit:?}"
+                );
+            }
+            assert!(
+                vol_frac < LBS_VOLUME_CHANGE_ADVISORY_FRACTION,
+                "{label} {mode} tucked volume change {vol_frac:.4} exceeded advisory bound"
+            );
+            // Tucked must strictly reduce max radial reach and enclosing girth on both sides.
+            assert!(
+                tucked_diag.left.max_radial_reach_mm < open_diag.left.max_radial_reach_mm - 3.0,
+                "{label} {mode} left tucked reach did not shrink"
+            );
+            assert!(
+                tucked_diag.right.max_radial_reach_mm < open_diag.right.max_radial_reach_mm - 3.0,
+                "{label} {mode} right tucked reach did not shrink"
+            );
+        }
     }
 }

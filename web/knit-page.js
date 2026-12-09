@@ -3641,8 +3641,8 @@ runDrapeBtn.addEventListener("click", async () => {
     const skinning = document.getElementById("drapeSkinning").value || "lbs";
     if (!["lbs", "dqs"].includes(skinning)) throw new Error("Choose a supported body skinning mode (lbs or dqs).");
     const handCollider = document.getElementById("drapeHands").value || "wrist";
-    if (!["wrist", "palm", "knuckle", "full"].includes(handCollider)) {
-      throw new Error("Choose a supported hand collider (wrist, palm, knuckle, or full).");
+    if (!["wrist", "convex", "palm", "knuckle", "full"].includes(handCollider)) {
+      throw new Error("Choose a supported hand collider (wrist, convex, palm, knuckle, or full).");
     }
     const patch = document.getElementById("drapePatch").value;
     if (!["", "all", "boundary", "selvedge"].includes(patch)) throw new Error("Choose a supported patch report.");

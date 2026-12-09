@@ -73,6 +73,11 @@ pub struct Keyframe {
     /// origin, applied after source posing. Omission means zero, never the previous offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_translation_m: Option<[f64; 3]>,
+    /// Optional hand posture preset at this endpoint (`open` or `tucked`). Omission preserves the
+    /// study's initial hand posture; specifying `open` after an initial `tucked` posture smoothly
+    /// ramps the finger joints through source joint interpolation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_pose: Option<ftx_body::HandPose>,
     /// Absolute root rotation vector (axis times angle in radians), with norm at most pi.
     /// Rotate the posed source surface about its root-relative origin before world translation.
     /// Omission/null means identity at this endpoint, never the previous rotation.

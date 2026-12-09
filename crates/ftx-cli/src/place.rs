@@ -1298,6 +1298,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "arm-deg",
             "left-arm-deg",
             "right-arm-deg",
+            "hand-pose",
             "thumb-pose",
             "legs",
             "leg-fraction",
