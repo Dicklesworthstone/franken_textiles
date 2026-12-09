@@ -615,7 +615,7 @@ export default function ShapeStudio({ baked, onKnit, onProgram, onWatch, onInval
       {(machine === "brother-kh930-ayab" || machine === "brother-kh270-ayab") && draftMachine !== machine && <button type="button" className="ks-redraft-target" onClick={() => redraftFor(machine)}>
         Redraft outline for {machineName} (single bed, Feeder A/B)</button>}
       {draftMachine !== "kniterate-7e" && <p className="ks-note ks-draft-profile" role="status">
-        Drafted for {draftProfile.label}: single-bed (0 rib courses), {draftProfile.pitchMm} mm needle pitch, Feeders A and B.
+        {`Drafted for ${draftProfile.label}: single-bed (0 rib courses), ${draftProfile.pitchMm} mm needle pitch, Feeders A and B. `}
         Download the stitch graph JSON to export the 1-bit AYAB PNG and manual-carriage checklist with your washed swatch qualification in the <a href="/workbench/knit.html">knitting workbench</a>.{" "}
         <button type="button" className="ks-redraft-reset" onClick={() => redraftFor("kniterate-7e")}>Back to default 7E draft</button>
       </p>}
