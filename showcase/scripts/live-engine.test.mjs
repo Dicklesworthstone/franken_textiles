@@ -9,9 +9,11 @@
 //                                                    LIVE_GARMENT=sundress|trousers|dolman another baked garment,
 //                                                    LIVE_SOLVER=nedo the learned optimizer, LIVE_ITERS=n its passes
 //                                                    or block-descent sweeps per substep,
-//                                                    LIVE_SELF=1 with cloth-cloth contact (NeDO), which is opt-in)
+//                                                    LIVE_SELF=1 NeDO with its cloth-cloth contact (block descent has
+//                                                    cloth-cloth contact on by default);
+//                                                    LIVE_DUMP=path saves the final cloth, f32 xyz)
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { launchWebGpu, startServer, webGpuPage } from "./live/webgpu-harness.mjs";
 import { STAGED } from "./stage-nedo-weights.mjs";
@@ -42,7 +44,7 @@ after(async () => {
 test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body crossing`, { skip, timeout: 3600_000 }, async () => {
   const { page, errors } = await webGpuPage(browser, base);
   page.on("console", m => { if (m.type() === "log") console.log("  page:", m.text()); });
-  const result = await page.evaluate(async ({ seconds, clothId, options, garment }) => {
+  const result = await page.evaluate(async ({ seconds, clothId, options, garment, dump }) => {
     const { LiveEngine, webGpuAdapter } = await import("/live/engine/live-engine.mjs");
     const { skin, forwardKinematics } = await import("/live/engine/rig.mjs");
     const gunzip = async r => new Uint8Array(await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
@@ -198,9 +200,12 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const wall = (performance.now() - t0) / 1000;
     engine.destroy();
     return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
-      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations };
-  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT });
+      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations,
+      x: dump ? Array.from(x) : null };
+  }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP });
   assert.ok(!result.error, result.error);
+  // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
+  if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
   console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations: worst clearance during the run ${worst} mm; ` +
     `held still after settling: ${result.holdDriftMm.toFixed(2)} mm RMS drift; worst p95 stretch ${Math.max(...result.log.map(r => r.stretchPct.p95))}%`);
