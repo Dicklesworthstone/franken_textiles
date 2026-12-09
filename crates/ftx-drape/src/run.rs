@@ -1393,6 +1393,19 @@ fn static_equilibrium(scene: &Scene, policy: &StaticEquilibriumOptions, material
                 inertial_predictor,
                 monotone_guard,
             };
+        } else if let NewtonStrategy::SubspaceVbd {
+            cycles,
+            vbd_sweeps,
+            coarse_blocks,
+            polish: NedoPolish::FixedIterations,
+        } = trial.newton_strategy
+        {
+            trial.newton_strategy = NewtonStrategy::SubspaceVbd {
+                cycles,
+                vbd_sweeps,
+                coarse_blocks,
+                polish: NedoPolish::ProjectedNewton,
+            };
         }
         let solve = trial.static_solve().map_err(|mut refusal| {
             if refusal.code == RefusalCode::NotConverged {

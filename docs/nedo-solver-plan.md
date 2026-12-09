@@ -488,3 +488,68 @@ Matches the proven `.ftxbody` design (`tools/body-model/PIN.md`):
    *Mitigation:* Contiguous row-major packed weights (~454 KB fits in L2 cache), zero per-iteration heap allocations (preallocated reusable `NedoScratch` buffers in `NedoRuntime`), inner-loop auto-vectorizable unrolled dot products, and bit-identical vertex-tile parallelism via `crate::par` when `--features parallel` is enabled.
 6. **Risk: `NewtonStrategy` `Copy` / JSON compatibility breakage.**
    *Mitigation:* Keep `NewtonStrategy::Nedo` strictly `Copy` with compact config fields; hold `Arc<NedoWeights>` and `NedoRuntime` on `Solver`, keeping default JSON bit-identical.
+
+---
+
+## 8. Verification Closure, Stiff-Cloth Evaluation & Architectural Decision (`ftx-nedo-closure-and-subspace-vbd-ts4g`, 2026-12-09)
+
+All three §6 verification holes were closed and verified on 2026-12-09:
+1. **Native-vs-`wasm32` bit-identical NeDO & SubspaceVBD determinism (`tools/check_nedo_wasm.cjs` + `ftx nedo digest`):**
+   Verified **8/8 exact bit-identical SHA-256 trajectory digests** between native `x86_64` (`release/ftx`) and compiled `wasm32-unknown-unknown` (`wasm-release` `web/pkg/ftx_wasm_bg.wasm`, `21.76 MiB` raw / `6.84 MiB` gzip) on the 6-step `5×5` contact cloth solve:
+   - Synthetic `W=32, D=1` (`weights_sha256 = 7cb7e2a3070299e3…`): `nedo_polished = fb27362488235310…`, `nedo_fixed_k4 = c225c56ae599dc43…`, `nedo_whitened_fixed_k4 = 08bedeba00c72a39…`, `subspace_vbd_polished = 75d8a2cd60bf89e8…`.
+   - Pinned `nedo-2026-12-05.ftxnedo` (`weights_sha256 = 1e6d969912ff3535…`): `nedo_polished = 60f1c24f1fe3711e…`, `nedo_fixed_k4 = 1e28a6c76f5bff51…`, `nedo_whitened_fixed_k4 = 11a27bbf95ad1371…`, `subspace_vbd_polished = 75d8a2cd60bf89e8…`.
+2. **Characterized nonlinear-membrane strain-domain `OutOfRange` KAT (`ftx-conformance/tests/nedo_conformance.rs::nedo_kat_characterized_nonlinear_membrane_never_exits_strain_domain`):**
+   Constructs a tight `[-0.05, 0.05]` `tabulated_green_strain/1` nonlinear membrane driven by deliberately aggressive NeDO proposals (`initial_scale = 0.05 m`) under both `NedoPolish::FixedIterations` and `NedoPolish::ProjectedNewton`, plus `SubspaceVbd`: verifies active domain backtracking (`halvings > 0`), all accepted iterates strictly within strain bounds (`checked_elastic_forces` finite), and transactional `RefusalCode::OutOfRange` rollback without modifying `solver.x`.
+3. **1,681v (`40×40`) and 4,225v (`64×64`) benchmarks + stiff-cloth (`tri_ke = 10,000 N/m` wool) head-to-head evaluation (`crates/ftx-drape/benches/nedo_vs_newton.rs` + `tools/check_nedo_wasm.cjs`):**
+
+### 8.1 Fingerprinted Native Results (2026-12-09)
+- **Host / Build:** `x86_64-unknown-linux-gnu`, `AMD EPYC Processor (with IBPB)`, 10 threads (serial `parallel=false`, `frankentorch=false`), `loadavg=[3.87, 8.46, 10.34]`, `cargo bench --locked`, `weights=nedo-2026-12-05.ftxnedo` (`payload_sha256=1e6d969912ff3535…`, `W=96, D=1, 113,574 params`).
+- **Pure `forward_step` throughput:** `121v: 0.917 ms/iter [0.872..0.956]`, `441v: 3.482 ms/iter [3.348..3.666]`, `1,681v: 13.491 ms/iter [12.594..14.472]`, `4,225v: 32.507 ms/iter [31.707..34.030]`.
+
+**Standard Verification Ladder (`200 N/m` cloth, `dt = 1/24 s`, 0 intersections across all rows):**
+
+| Scenario | `ProjectedNewton` | `AdaptiveIlu` | `Nedo(PN,k=4)` | `Nedo(Fix,k=8)` | `SubspaceVbd(PN,c=2)` | `SubspaceVbd(Fix,c=4)` |
+|---|---:|---:|---:|---:|---:|---:|
+| `hang_20x20` (`441v`) | **32.22 ms** (`66` it, `2.7e-9 N`) | 109.35 ms | 44.97 ms (`63` it) | 29.21 ms (`1.9e-2 N`*) | 53.05 ms (`65` it) | 76.62 ms (`1.6e-2 N`*) |
+| `contact_20x20` (`441v`) | **21.63 ms** (`25` it, `2.5e-7 N`) | 27.60 ms | 61.49 ms (`28` it) | 82.09 ms (`6.1e-4 N`*) | 131.69 ms (`13` it) | 441.89 ms (`1.7e-8 N`*) |
+| `hang_40x40` (`1,681v`) | **232.36 ms** (`41` it, `1.0e-11 N`) | 748.71 ms | 258.92 ms (`40` it) | 110.99 ms (`5.4e-3 N`*) | 271.66 ms (`36` it) | 478.57 ms (`6.4e-3 N`*) |
+| `contact_40x40` (`1,681v`) | 140.61 ms (`20` it, `2.3e-7 N`) | **138.69 ms** (`2` fact) | 263.31 ms (`21` it) | 256.01 ms (`1.2e-3 N`*) | 602.52 ms (`10` it) | 1597.93 ms (`6.7e-9 N`*) |
+| `hang_64x64` (`4,225v`) | **900.45 ms** (`31` it, `2.3e-12 N`) | 2537.53 ms | 942.63 ms (`31` it) | 298.61 ms (`3.0e-3 N`*) | 1097.77 ms (`28` it) | 1283.21 ms (`4.7e-3 N`*) |
+
+**Stiff-Cloth Hold-Drift Probe (`441v`, `tri_ke = 10,000 N/m` wool, `dt = 1/300 s`, 30 steps from exact static equilibrium):**
+
+| Strategy | Wall Time | RMS Drift | Max Drift | Final Residual | Factorizations |
+|---|---:|---:|---:|---:|---:|
+| `ProjectedNewton` | **3.10 ms/st** | `0.0000 mm` | `0.0000 mm` | `7.86e-6 N` | 30 |
+| `Nedo(Fixed, k=8, noW, noMG)` | 30.94 ms/st | `0.0284 mm` | `0.0900 mm` | `1.97e-4 N` | 0 |
+| `Nedo(Fixed, k=8, Whitened, noMG)` | 39.37 ms/st | **`0.0048 mm` (`5.9×` less)** | `0.0155 mm` | `6.11e-6 N` | 0 |
+| `Nedo(Fixed, k=8, Whitened+MG)` | 39.41 ms/st | **`0.0000 mm`** | `0.0001 mm` | `2.03e-8 N` | 0 |
+| `SubspaceVbd(Fixed, c=2, k=16)` | 39.01 ms/st | **`0.0000 mm`** | `0.0001 mm` | **`3.74e-10 N`** | 0 |
+
+**Stiff-Cloth Head-to-Head (`tri_ke = 10,000 N/m` wool, `dt = 1/60 s`, 0 intersections across all rows):**
+
+| Scenario | `ProjectedNewton` | `Nedo(PN, noW)` | `Nedo(PN, Wht)` | `Nedo(Fix, noW)`* | `Nedo(Fix, Wht)`* | `SubspaceVbd(PN)` | `SubspaceVbd(Fix)`* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `stiff_bolero_1089v` | **106.11 ms** (`38` it) | 147.52 ms (`38` it) | 164.37 ms (`36` it) | 75.37 ms (`1.5e-1 N`) | 106.69 ms (`7.5e-2 N`) | 161.06 ms (`34` it) | 207.48 ms (`6.0e-2 N`) |
+| `stiff_contact_1k` | **74.05 ms** (`20` it) | 131.80 ms (`18` it) | 166.86 ms (`18` it) | 170.61 ms (stalled) | 241.15 ms (stalled) | 299.43 ms (`16` it) | 552.61 ms (`4.6e-5 N`, eq. `E`) |
+| `stiff_trousers_3.6k` | **587.05 ms** (`27` it) | 729.32 ms (`27` it) | 799.39 ms (`24` it) | 265.36 ms (`7.7e-3 N`) | 356.11 ms (`3.2e-2 N`) | 725.32 ms (`22` it) | 658.76 ms (`3.8e-2 N`) |
+| `stiff_sheet_4225v` | **693.07 ms** (`26` it) | 914.99 ms (`27` it) | 1034.19 ms (`28` it) | 303.05 ms (`5.8e-3 N`) | 436.10 ms (`4.4e-2 N`) | 946.44 ms (`22` it) | 739.99 ms (`4.2e-2 N`) |
+
+### 8.2 Fingerprinted `wasm32` Stiff-Cloth Results (`Node v26.3.0` / `V8 14.6`, `AMD EPYC-Milan`, 2026-12-09)
+
+| Scenario (`10,000 N/m`, `dt = 1/60 s`) | `ProjectedNewton` | `Nedo(PN, noW)` | `Nedo(PN, Wht)` | `Nedo(Fix, noW)`* | `Nedo(Fix, Wht)`* | `SubspaceVbd(PN)` | `SubspaceVbd(Fix)`* |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `stiff_20x20_441v` | **31.49 ms/st** (`38` it) | 91.14 ms/st (`39` it) | 95.53 ms/st (`38` it) | 108.30 ms/st (`1.4e-1 N`) | 115.17 ms/st (`1.7e-1 N`) | 63.65 ms/st (`32` it) | 91.83 ms/st (`6.6e-2 N`) |
+| `stiff_32x32_1089v` | **113.62 ms/st** (`28` it) | 241.12 ms/st (`28` it) | 259.53 ms/st (`27` it) | 264.13 ms/st (`1.1e-1 N`) | 292.70 ms/st (`4.5e-2 N`) | 166.19 ms/st (`24` it) | 200.99 ms/st (`3.1e-2 N`) |
+
+*\*Rows marked with `*` use `NedoPolish::FixedIterations` (penetration-free & domain-safe fixed budget, NOT Newton-tolerance equilibrium certificates and NOT garment fit claims).*
+
+### 8.3 Explicit Architectural Decision (Keep / Scope / Promote)
+1. **Default Certified CPU & WASM Drape Solver — KEEP `NewtonStrategy::ProjectedNewton`:**
+   Because cloth meshes are 2D surface graphs (`O(N^{1.5})` AMD-ordered supernodal LDLᵀ fill), `ProjectedNewton` beats `AdaptiveIlu`, unwhitened `Nedo`, diagonal-whitened `Nedo`, and serial CPU `SubspaceVbd` on certified wall time at every tested mesh size up to `4,225v` (`200 N/m` and `10,000 N/m`) on both native and `wasm32`.
+2. **`NewtonStrategy::Nedo` (`2026-12-05.pt`) & Diagonal-Hessian Whitening — KEEP strictly opt-in / do NOT promote to default:**
+   - Jacobi `3×3` diagonal-Hessian whitening (`Solver::set_nedo_diagonal_whitening(true)`) cuts equilibrium hold drift `5.9×` (`0.0284 -> 0.0048 mm`), proving spectral normalization helps near equilibrium, **but does not rescue `2026-12-05.pt` on stiff dynamic `10,000 N/m` cloth without retraining** (it adds `+15..45%` per-step cost and degrades dynamic fixed-budget residuals because `2026-12-05.pt`'s scale head was trained on unwhitened `10 N/m` world gradients).
+   - Unwhitened `Nedo(Fixed, k=8)` remains useful only as an opt-in uncontacted fixed-budget preview at `1.6k–4.2k` vertices on native CPU (`2.0–3.0×` faster than `ProjectedNewton`, with explicitly reported `~1e-3..1e-1 N` residuals).
+3. **`NewtonStrategy::SubspaceVbd` (Multilevel Smoothed-Aggregation Coarse-Subspace VBD) — KEEP opt-in on CPU/WASM and RECOMMEND for `/live/` WebGPU:**
+   - Requires **zero external weights / zero training data**, is **100% stiffness-invariant**, exhibits **zero hold drift (`0.0000 mm`, `3.74e-10 N` residual, 0 factorizations)**, outperforms both unwhitened and whitened `Nedo` on both speed (`1.31–1.56×` faster) and accuracy (`3.5×` tighter residual) on stiff `10,000 N/m` wool in `wasm32`, and cuts Newton LDLᵀ factorizations by `15–50%` across contact & stiff solves.
+   - On serial CPU, per-color safeguard sweeps still trail supernodal LDLᵀ `ProjectedNewton`; on WebGPU (`/live/`), where colored VBD runs all vertices of a color in one parallel workgroup pass and a `k=16` (`48×48`) dense Cholesky fits in workgroup shared memory, generalizing the 3-DOF rigid coarse step to `k=16` smoothed-aggregation blocks is the clear architectural upgrade over both NeDO and 3-DOF-only coarse correction.

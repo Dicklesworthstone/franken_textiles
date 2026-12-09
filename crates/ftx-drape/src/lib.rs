@@ -54,6 +54,7 @@ pub mod study_input;
 pub mod thermal;
 pub mod two_start;
 pub mod vapor;
+pub mod vbd;
 pub mod winding;
 
 pub use cloth::{

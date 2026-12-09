@@ -2482,8 +2482,200 @@ impl Contact {
         (energy, grad)
     }
 
-    /// Smoothed Coulomb / stick-slip friction energy and gradient only (no 12×12 Hessian).
-    fn friction_gradient_only(&self, f: &FrictionPair, x: &[Vec3]) -> (f64, [f64; 12]) {
+    /// Evaluates active contact barrier + lagged friction energy, nodal gradients, and exact
+    /// per-vertex `3×3` SPD diagonal Hessian blocks (`b2 * dg_slot * dg_slotᵀ` + tangent friction
+    /// curvature), with zero sparse matrix allocation.
+    pub(crate) fn gradient_and_diag3x3(
+        &self,
+        x: &[Vec3],
+        friction: bool,
+    ) -> (f64, Vec<Vec3>, Vec<[[f64; 3]; 3]>) {
+        enum PairGradDiag {
+            Inactive,
+            Penetrating,
+            Active(f64, [Option<usize>; 4], [f64; 12], [[[f64; 3]; 3]; 4]),
+        }
+
+        let mut energy = 0.0_f64;
+        let mut grad = vec![Vec3::ZERO; x.len()];
+        let mut diag = vec![[[0.0_f64; 3]; 3]; x.len()];
+        let pairs = self.candidates(x, None, self.activation_range());
+        let contribs = par::map(pairs.len(), |i| {
+            let pair = pairs[i];
+            let p = &self.pair_params(pair);
+            let st = stencil(pair, x, &self.body, &self.cloth);
+            let (kind, _) = classify(pair, &st.pts);
+            let gap = pair_gap(&st, kind, p);
+            if gap >= p.dhat {
+                return PairGradDiag::Inactive;
+            }
+            if gap <= 0.0 {
+                return PairGradDiag::Penetrating;
+            }
+            let mollified = st.mollifier_eps.is_some_and(|eps| {
+                let (a, b) = (st.pts[1] - st.pts[0], st.pts[3] - st.pts[2]);
+                a.cross(b).norm2() < eps
+            });
+            if mollified {
+                return match pair_energy(&st, kind, p) {
+                    PairEnergy::Active(e) => {
+                        let mut blocks = [[[0.0_f64; 3]; 3]; 4];
+                        for (slot, blk) in blocks.iter_mut().enumerate() {
+                            if st.cloth[slot].is_some() {
+                                for r in 0..3 {
+                                    for c in 0..3 {
+                                        blk[r][c] = e.h[3 * slot + r][3 * slot + c];
+                                    }
+                                }
+                            }
+                        }
+                        PairGradDiag::Active(e.v, st.cloth, e.g, blocks)
+                    }
+                    PairEnergy::Penetrating => PairGradDiag::Penetrating,
+                    _ => PairGradDiag::Inactive,
+                };
+            }
+            let d2 = squared_distance_grad(st.pts, st.fixed, kind);
+            let d = d2.v.sqrt();
+            let dg: [f64; 12] = std::array::from_fn(|k| d2.g[k] / (2.0 * d));
+            let (b, b1, b2) = barrier_f64(d - p.thickness, p);
+            let g: [f64; 12] = std::array::from_fn(|k| b1 * dg[k]);
+            let mut blocks = [[[0.0_f64; 3]; 3]; 4];
+            if b2 > 0.0 {
+                for (slot, blk) in blocks.iter_mut().enumerate() {
+                    if st.cloth[slot].is_some() {
+                        for r in 0..3 {
+                            for c in 0..3 {
+                                blk[r][c] = b2 * dg[3 * slot + r] * dg[3 * slot + c];
+                            }
+                        }
+                    }
+                }
+            }
+            PairGradDiag::Active(b, st.cloth, g, blocks)
+        });
+        for item in contribs {
+            match item {
+                PairGradDiag::Inactive => {}
+                PairGradDiag::Penetrating => return (f64::INFINITY, grad, diag),
+                PairGradDiag::Active(e, cloth_verts, g, blocks) => {
+                    energy += e;
+                    for (slot, maybe_v) in cloth_verts.iter().enumerate() {
+                        if let Some(v) = *maybe_v {
+                            grad[v] += Vec3::new(g[3 * slot], g[3 * slot + 1], g[3 * slot + 2]);
+                            for r in 0..3 {
+                                for c in 0..3 {
+                                    diag[v][r][c] += blocks[slot][r][c];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if friction && self.has_friction() {
+            for f in &self.lag {
+                let (e, g, coeff, a0, a1) = self.friction_gradient_and_tangents(f, x);
+                energy += e;
+                let st = stencil(f.pair, x, &self.body, &self.cloth);
+                for (slot, maybe_v) in st.cloth.iter().enumerate() {
+                    if let Some(v) = *maybe_v {
+                        grad[v] += Vec3::new(g[3 * slot], g[3 * slot + 1], g[3 * slot + 2]);
+                        if coeff > 0.0 {
+                            for r in 0..3 {
+                                for c in 0..3 {
+                                    diag[v][r][c] += coeff
+                                        * (a0[3 * slot + r] * a0[3 * slot + c]
+                                            + a1[3 * slot + r] * a1[3 * slot + c]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (energy, grad, diag)
+    }
+
+    /// Directly projects active contact barrier + lagged friction gradients and SPD Gauss-Newton
+    /// Hessians into the dense multilevel coarse subspace `(g_c, h_c)` in `O(C)` time with zero
+    /// sparse matrix allocation.
+    pub(crate) fn accumulate_coarse_contact(
+        &self,
+        x: &[Vec3],
+        friction: bool,
+        vbd: &crate::vbd::VbdStructure,
+        free: &[Option<usize>],
+        g_c: &mut [f64],
+        h_c: &mut [f64],
+    ) -> f64 {
+        let mut energy = 0.0_f64;
+        let pairs = self.candidates(x, None, self.activation_range());
+        for pair in pairs {
+            let p = &self.pair_params(pair);
+            let st = stencil(pair, x, &self.body, &self.cloth);
+            let (kind, _) = classify(pair, &st.pts);
+            let gap = pair_gap(&st, kind, p);
+            if gap >= p.dhat {
+                continue;
+            }
+            if gap <= 0.0 {
+                return f64::INFINITY;
+            }
+            let d2 = squared_distance_grad(st.pts, st.fixed, kind);
+            let d = d2.v.sqrt();
+            if d <= 0.0 || !d.is_finite() {
+                return f64::INFINITY;
+            }
+            let dg: [f64; 12] = std::array::from_fn(|k| d2.g[k] / (2.0 * d));
+            let (b, b1, b2) = barrier_f64(d - p.thickness, p);
+            energy += b;
+            vbd.accumulate_coarse_rank1(st.cloth, &dg, b1, b2.max(0.0), free, g_c, h_c);
+        }
+        if friction && self.has_friction() {
+            for f in &self.lag {
+                let (e, _g, coeff, a0, a1) = self.friction_gradient_and_tangents(f, x);
+                energy += e;
+                let st_now = stencil(f.pair, x, &self.body, &self.cloth);
+                let st_lag = stencil(f.pair, &self.lag_x, &self.body, &self.cloth);
+                let mut rel: Vec3 = (0..4)
+                    .map(|i| (st_now.pts[i] - st_lag.pts[i]) * f.beta[i])
+                    .fold(Vec3::ZERO, |a, b| a + b);
+                if let Some(slip) = f.body_slip {
+                    rel += slip;
+                }
+                let u0 = f.tangent[0].dot(rel);
+                let u1 = f.tangent[1].dot(rel);
+                vbd.accumulate_coarse_rank1(
+                    st_now.cloth,
+                    &a0,
+                    coeff * u0,
+                    coeff.max(0.0),
+                    free,
+                    g_c,
+                    h_c,
+                );
+                vbd.accumulate_coarse_rank1(
+                    st_now.cloth,
+                    &a1,
+                    coeff * u1,
+                    coeff.max(0.0),
+                    free,
+                    g_c,
+                    h_c,
+                );
+            }
+        }
+        energy
+    }
+
+    /// Smoothed Coulomb / stick-slip friction energy, gradient, and tangent basis vectors
+    /// `(energy, grad_12, tangent_stiffness_coeff, a0_12, a1_12)`.
+    fn friction_gradient_and_tangents(
+        &self,
+        f: &FrictionPair,
+        x: &[Vec3],
+    ) -> (f64, [f64; 12], f64, [f64; 12], [f64; 12]) {
         let st_now = stencil(f.pair, x, &self.body, &self.cloth);
         let st_lag = stencil(f.pair, &self.lag_x, &self.body, &self.cloth);
         let mut rel: Vec3 = (0..4)
@@ -2496,15 +2688,9 @@ impl Contact {
         let y = (u[0] * u[0] + u[1] * u[1]).sqrt();
         let params = self.pair_params(f.pair);
         let eps = params.eps_v * self.lag_h;
-        let (energy, gu) = if let Some(ss) = self.pair_stick_slip(f.pair) {
+        let (energy, coeff) = if let Some(ss) = self.pair_stick_slip(f.pair) {
             let rad = stick_slip_radial(y, eps, ss, self.lag_h);
-            (
-                f.lambda * rad.d_val,
-                [
-                    f.lambda * rad.tau_over_y * u[0],
-                    f.lambda * rad.tau_over_y * u[1],
-                ],
-            )
+            (f.lambda * rad.d_val, f.lambda * rad.tau_over_y)
         } else {
             let c = params.mu * f.lambda;
             let (f0, f1_over_y) = if y < eps {
@@ -2515,15 +2701,24 @@ impl Contact {
             } else {
                 (y, 1.0 / y)
             };
-            (c * f0, [c * f1_over_y * u[0], c * f1_over_y * u[1]])
+            (c * f0, c * f1_over_y)
         };
+        let gu = [coeff * u[0], coeff * u[1]];
         let mut g = [0.0; 12];
+        let mut a0 = [0.0; 12];
+        let mut a1 = [0.0; 12];
         for j in 0..12 {
-            let a0 = f.beta[j / 3] * f.tangent[0][j % 3];
-            let a1 = f.beta[j / 3] * f.tangent[1][j % 3];
-            g[j] = a0 * gu[0] + a1 * gu[1];
+            a0[j] = f.beta[j / 3] * f.tangent[0][j % 3];
+            a1[j] = f.beta[j / 3] * f.tangent[1][j % 3];
+            g[j] = a0[j] * gu[0] + a1[j] * gu[1];
         }
-        (energy, g)
+        (energy, g, coeff, a0, a1)
+    }
+
+    /// Smoothed Coulomb / stick-slip friction energy and gradient only (no 12×12 Hessian).
+    fn friction_gradient_only(&self, f: &FrictionPair, x: &[Vec3]) -> (f64, [f64; 12]) {
+        let (e, g, _, _, _) = self.friction_gradient_and_tangents(f, x);
+        (e, g)
     }
 
     /// Freezes the friction pairs (normal forces, tangent bases, contact weights) at `x` for a step of

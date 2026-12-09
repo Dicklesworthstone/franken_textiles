@@ -984,6 +984,54 @@ pub fn validate_nedo_weights(bytes: &[u8]) -> Result<String, JsError> {
         .map_err(|e| JsError::new(&e.to_string()))
 }
 
+/// Run the shared native / `wasm32` deterministic NeDO & SubspaceVBD trajectory digest kernel
+/// (`docs/nedo-solver-plan.md` §6). Pass an empty slice for synthetic weights, or local `.ftxnedo`
+/// / `NEDW` bytes for a pretrained checkpoint.
+///
+/// # Errors
+/// Oversized, corrupt weight bytes, or solver refusal.
+#[wasm_bindgen]
+pub fn nedo_determinism_digest_json(bytes: &[u8]) -> Result<String, JsError> {
+    if bytes.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+        return Err(JsError::new(&format!(
+            "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+            bytes.len(),
+            crate::MAX_NEDO_WEIGHTS_BYTES
+        )));
+    }
+    let opt = (!bytes.is_empty()).then_some(bytes);
+    ftx_drape::nedo::determinism_digest_json(opt)
+        .map(|value| value.to_string())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Run the shared stiff-cloth (`tri_ke = 10,000 N/m`) evaluation workload in `wasm32` for
+/// head-to-head benchmarking of `ProjectedNewton`, unwhitened/diagonal-whitened `Nedo`, and
+/// `SubspaceVbd`.
+///
+/// # Errors
+/// Invalid strategy/dimensions, corrupt weights, or solver refusal.
+#[wasm_bindgen]
+pub fn nedo_stiff_cloth_eval_json(
+    bytes: &[u8],
+    strategy_name: &str,
+    nx: usize,
+    ny: usize,
+    steps: usize,
+) -> Result<String, JsError> {
+    if bytes.len() > crate::MAX_NEDO_WEIGHTS_BYTES {
+        return Err(JsError::new(&format!(
+            "NeDO weight binary ({} bytes) exceeds browser {}-byte limit",
+            bytes.len(),
+            crate::MAX_NEDO_WEIGHTS_BYTES
+        )));
+    }
+    let opt = (!bytes.is_empty()).then_some(bytes);
+    ftx_drape::nedo::stiff_cloth_eval_json(opt, strategy_name, nx, ny, steps)
+        .map(|value| value.to_string())
+        .map_err(|e| JsError::new(&e.to_string()))
+}
+
 /// As [`fold_up_configured`], supplying local `.ftxnedo` or `NEDW` weight bytes for `NewtonStrategy::Nedo`.
 ///
 /// # Errors

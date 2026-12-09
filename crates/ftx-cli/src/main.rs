@@ -1384,9 +1384,11 @@ fn drape_options(args: &Args) -> Result<DrapeOptions, Refusal> {
             "trust-region" => NewtonStrategy::trust_region_default(),
             "nedo" => NewtonStrategy::nedo_default(),
             "nedo-fixed" => NewtonStrategy::nedo_fixed_default(),
+            "subspace-vbd" => NewtonStrategy::subspace_vbd_default(),
+            "subspace-vbd-fixed" => NewtonStrategy::subspace_vbd_fixed_default(),
             _ => {
                 return Err(bad_input(
-                    "--newton-strategy must be projected, adaptive-ilu, trust-region, nedo or nedo-fixed",
+                    "--newton-strategy must be projected, adaptive-ilu, trust-region, nedo, nedo-fixed, subspace-vbd or subspace-vbd-fixed",
                 ));
             }
         };
@@ -1938,9 +1940,9 @@ pub(crate) fn load_nedo_weights(
 
 /// `ftx nedo inspect WEIGHTS [--json]`: verify container integrity and print weight metadata.
 fn cmd_nedo(args: &Args) -> Result<(Value, i32, String), Refusal> {
-    known_options(args, "nedo", &[])?;
     match args.positional.get(1).map(String::as_str) {
         Some("inspect") => {
+            known_options(args, "nedo inspect", &[])?;
             if args.positional.len() != 3 {
                 return Err(
                     bad_input("ftx nedo inspect requires exactly one weight file")
@@ -1991,8 +1993,36 @@ fn cmd_nedo(args: &Args) -> Result<(Value, i32, String), Refusal> {
             );
             Ok((result, 0, text))
         }
-        _ => Err(bad_input("unknown ftx nedo subcommand")
-            .repair("usage: ftx nedo inspect WEIGHTS [--json]")),
+        Some("digest") => {
+            known_options(args, "nedo digest", &["weights"])?;
+            let bytes = if let Some(path) = args.options.get("weights") {
+                Some(read_regular_bounded(
+                    std::path::Path::new(path),
+                    MAX_NEDO_WEIGHTS_BYTES,
+                    "NeDO weights",
+                )?)
+            } else {
+                None
+            };
+            let result = ftx_drape::nedo::determinism_digest_json(bytes.as_deref())?;
+            let text = format!(
+                "NeDO determinism digest ({}, weights_sha256={}):\n  nedo_polished:          {}\n  nedo_fixed_k4:          {}\n  nedo_whitened_fixed_k4: {}\n  subspace_vbd_polished:  {}",
+                result["weights_kind"].as_str().unwrap_or("?"),
+                result["weights_sha256"].as_str().unwrap_or("?"),
+                result["nedo_polished"]["digest"].as_str().unwrap_or("?"),
+                result["nedo_fixed_k4"]["digest"].as_str().unwrap_or("?"),
+                result["nedo_whitened_fixed_k4"]["digest"]
+                    .as_str()
+                    .unwrap_or("?"),
+                result["subspace_vbd_polished"]["digest"]
+                    .as_str()
+                    .unwrap_or("?"),
+            );
+            Ok((result, 0, text))
+        }
+        _ => Err(bad_input("unknown ftx nedo subcommand").repair(
+            "usage: ftx nedo inspect WEIGHTS [--json] | ftx nedo digest [--weights PATH] [--json]",
+        )),
     }
 }
 

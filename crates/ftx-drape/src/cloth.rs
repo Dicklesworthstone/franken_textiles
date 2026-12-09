@@ -34,6 +34,10 @@ use crate::sparse::advanced::{
 };
 use crate::sparse::precond::{PcgFailure, pcg, pcg_matvec, pcg_matvec_inexact_spd};
 use crate::sparse::{Coo, Csr, CsrFill, LdltFactor, LdltOptions, SymbolicLdlt, amd_order};
+use crate::vbd::{
+    MAX_COARSE_BLOCKS, VbdStructure, dense_cholesky_solve, sym3_inv_sqrt_spd, sym3_matvec,
+    sym3_solve_spd,
+};
 
 /// Edge (lo, hi) → its uses as (edge start, edge end, opposite vertex, triangle).
 type EdgeUses = std::collections::BTreeMap<(usize, usize), Vec<(usize, usize, usize, usize)>>;
@@ -1038,6 +1042,31 @@ pub enum NewtonStrategy {
         #[serde(default = "default_true")]
         monotone_guard: bool,
     },
+    /// Multilevel coarse-subspace Vertex Block Descent (VBD): colored `3×3` vertex-block
+    /// Gauss-Seidel sweeps interleaved with a `k`-block smoothed-aggregation dense Cholesky
+    /// coarse correction (`O(N)` per cycle, zero training data, stiffness-invariant) and
+    /// configurable second-order polish.
+    SubspaceVbd {
+        /// Multilevel V-cycles per solve (`1..=128`, default `4`).
+        cycles: usize,
+        /// Colored VBD sweeps before and after each coarse solve (`1..=32`, default `2`).
+        #[serde(default = "default_vbd_sweeps")]
+        vbd_sweeps: usize,
+        /// Number of smoothed-aggregation coarse subspace blocks (`1..=32`, default `16`).
+        #[serde(default = "default_coarse_blocks")]
+        coarse_blocks: usize,
+        /// Post-VBD completion / exact-convergence polish (default: [`NedoPolish::ProjectedNewton`]).
+        #[serde(default)]
+        polish: NedoPolish,
+    },
+}
+
+const fn default_vbd_sweeps() -> usize {
+    2
+}
+
+const fn default_coarse_blocks() -> usize {
+    16
 }
 
 impl NewtonStrategy {
@@ -1082,6 +1111,28 @@ impl NewtonStrategy {
             truncation: NedoTruncation::Dat,
             inertial_predictor: true,
             monotone_guard: true,
+        }
+    }
+
+    /// Default parameters for [`NewtonStrategy::SubspaceVbd`] with exact `ProjectedNewton` polish.
+    #[must_use]
+    pub const fn subspace_vbd_default() -> Self {
+        Self::SubspaceVbd {
+            cycles: 4,
+            vbd_sweeps: 2,
+            coarse_blocks: 16,
+            polish: NedoPolish::ProjectedNewton,
+        }
+    }
+
+    /// Opt-in fixed-budget [`NewtonStrategy::SubspaceVbd`] rollout mode (no second-order polish).
+    #[must_use]
+    pub const fn subspace_vbd_fixed_default() -> Self {
+        Self::SubspaceVbd {
+            cycles: 4,
+            vbd_sweeps: 2,
+            coarse_blocks: 16,
+            polish: NedoPolish::FixedIterations,
         }
     }
 
@@ -1142,6 +1193,34 @@ impl NewtonStrategy {
                     return Err(Refusal::new(
                         RefusalCode::OutOfRange,
                         format!("NeDO iterations {iterations} must lie in 1..=512"),
+                    ));
+                }
+                Ok(())
+            }
+            Self::SubspaceVbd {
+                cycles,
+                vbd_sweeps,
+                coarse_blocks,
+                ..
+            } => {
+                if !(1..=128).contains(&cycles) {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!("SubspaceVbd cycles {cycles} must lie in 1..=128"),
+                    ));
+                }
+                if !(1..=32).contains(&vbd_sweeps) {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!("SubspaceVbd vbd_sweeps {vbd_sweeps} must lie in 1..=32"),
+                    ));
+                }
+                if !(1..=MAX_COARSE_BLOCKS).contains(&coarse_blocks) {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!(
+                            "SubspaceVbd coarse_blocks {coarse_blocks} must lie in 1..={MAX_COARSE_BLOCKS}"
+                        ),
                     ));
                 }
                 Ok(())
@@ -1221,6 +1300,10 @@ pub struct Solver {
     nedo_axis_frame: AxisFrame,
     /// Optional per-garment vertex ranges for multi-layer outfit independent `log_scale`.
     nedo_component_ranges: Option<Vec<Range<usize>>>,
+    /// Opt-in Jacobi `3×3` diagonal-Hessian whitening (`D^{-1/2} g -> NeDO -> D^{-1/2} dx`).
+    nedo_diagonal_whitening: bool,
+    /// Cached deterministic coloring + smoothed-aggregation coarse subspace for `SubspaceVbd`.
+    vbd_structure: Option<(usize, Arc<VbdStructure>)>,
     /// Wall-clock breakdown of the latest `minimize_projected_newton` solve (benchmark telemetry).
     last_timing: StepTiming,
 }
@@ -1545,6 +1628,8 @@ impl Solver {
             nedo_runtime: None,
             nedo_axis_frame: AxisFrame::YUpCanonical,
             nedo_component_ranges: None,
+            nedo_diagonal_whitening: false,
+            vbd_structure: None,
             last_timing: StepTiming::default(),
         }
     }
@@ -1578,6 +1663,21 @@ impl Solver {
     /// Resets NeDO's recurrent gradient/update history and `log_scale` back to `initial_scale`.
     pub fn reset_nedo_history(&mut self) {
         self.nedo_runtime = None;
+    }
+
+    /// Enables or disables Jacobi `3×3` diagonal-Hessian whitening (`D^{-1/2} g -> NeDO -> D^{-1/2} dx`)
+    /// during [`NewtonStrategy::Nedo`] solves. Changing the mode resets recurrent NeDO history.
+    pub fn set_nedo_diagonal_whitening(&mut self, enabled: bool) {
+        if self.nedo_diagonal_whitening != enabled {
+            self.nedo_diagonal_whitening = enabled;
+            self.nedo_runtime = None;
+        }
+    }
+
+    /// Whether Jacobi `3×3` diagonal-Hessian whitening is active for [`NewtonStrategy::Nedo`].
+    #[must_use]
+    pub const fn nedo_diagonal_whitening(&self) -> bool {
+        self.nedo_diagonal_whitening
     }
 
     /// Sets the coordinate-frame adapter used by [`NewtonStrategy::Nedo`] (default:
@@ -3236,6 +3336,188 @@ impl Solver {
         Ok(g)
     }
 
+    /// Evaluates the exact nodal free gradient `g` AND per-vertex `3×3` SPD diagonal Hessian
+    /// blocks `diag3[v]` (`inertia + membrane + hinge + panel + elastic + damping + contact`)
+    /// in `O(N + E + C)` time with zero sparse matrix allocation.
+    fn gradient_and_diag3x3_ctx(
+        &self,
+        x: &[Vec3],
+        ctx: StepContext<'_>,
+    ) -> Result<(Vec<f64>, Vec<[[f64; 3]; 3]>), Refusal> {
+        let x_eval_buf = match ctx {
+            StepContext::GeneralizedAlpha { x0, params, .. } => Some(
+                x.iter()
+                    .zip(x0)
+                    .map(|(&xn, &xo)| params.eval_pos(xn, xo))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let x_el = x_eval_buf.as_deref().unwrap_or(x);
+        let dynamic = ctx.is_dynamic();
+        let hess_scale = match ctx {
+            StepContext::GeneralizedAlpha { params, .. } => params.elastic_weight(),
+            _ => 1.0,
+        };
+        let mut g = vec![0.0; self.nfree];
+        let mut diag = vec![[[0.0_f64; 3]; 3]; x.len()];
+
+        let add_elem = |vs: &[usize],
+                        grad: &[f64],
+                        hess: &mut [f64],
+                        psd: bool,
+                        scale: f64,
+                        g: &mut [f64],
+                        diag: &mut [[[f64; 3]; 3]]| {
+            let ld = 3 * vs.len();
+            if !psd {
+                project_psd_translation_free(hess, vs.len());
+            }
+            for (slot, &v) in vs.iter().enumerate() {
+                let base = 3 * slot;
+                for r in 0..3 {
+                    if let Some(fa) = self.free[3 * v + r] {
+                        g[fa] += grad[base + r];
+                    }
+                    let row = (base + r) * ld + base;
+                    for c in 0..3 {
+                        diag[v][r][c] += scale * hess[row + c];
+                    }
+                }
+            }
+        };
+
+        for (i, e) in self.model.membranes.iter().enumerate() {
+            let mut l = self.eval_membrane_local(i, x_el, dynamic, ctx.time_step());
+            add_elem(
+                &e.v,
+                &l.grad,
+                &mut l.hess,
+                l.psd,
+                hess_scale,
+                &mut g,
+                &mut diag,
+            );
+        }
+        for (i, h) in self.model.hinges.iter().enumerate() {
+            let mut l = self.model.hinge_local(i, x_el);
+            add_elem(
+                &h.v,
+                &l.grad,
+                &mut l.hess,
+                l.psd,
+                hess_scale,
+                &mut g,
+                &mut diag,
+            );
+        }
+        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+            let mut l = self
+                .plasticity
+                .as_ref()
+                .and_then(|field| field.local(i, x_el, dynamic))
+                .unwrap_or_else(|| self.model.panel_patch_local(i, x_el));
+            add_elem(
+                &p.v,
+                &l.grad,
+                &mut l.hess,
+                l.psd,
+                hess_scale,
+                &mut g,
+                &mut diag,
+            );
+        }
+        for e in &self.model.elastics {
+            let mut l = e.local(x_el);
+            add_elem(
+                &e.v,
+                &l.grad,
+                &mut l.hess,
+                l.psd,
+                hess_scale,
+                &mut g,
+                &mut diag,
+            );
+        }
+        if let Some(damping) = ctx.damping() {
+            for (i, e) in self.model.membranes.iter().enumerate() {
+                if let Some(mut l) = damping.air_drag_local(i, e.v, x) {
+                    add_elem(&e.v, &l.grad, &mut l.hess, l.psd, 1.0, &mut g, &mut diag);
+                }
+                if let Some(mut l) = damping.rayleigh_membrane_local(&self.model, i, x) {
+                    add_elem(&e.v, &l.grad, &mut l.hess, l.psd, 1.0, &mut g, &mut diag);
+                }
+            }
+            for (i, h) in self.model.hinges.iter().enumerate() {
+                if let Some(mut l) = damping.rayleigh_bending_local(&self.model, i, x) {
+                    add_elem(&h.v, &l.grad, &mut l.hess, l.psd, 1.0, &mut g, &mut diag);
+                }
+            }
+            for (i, patch) in self.model.panel_bending_patches().iter().enumerate() {
+                if let Some(mut l) = damping.rayleigh_panel_local(&self.model, i, x) {
+                    add_elem(
+                        &patch.v,
+                        &l.grad,
+                        &mut l.hess,
+                        l.psd,
+                        1.0,
+                        &mut g,
+                        &mut diag,
+                    );
+                }
+            }
+        }
+        for (i, &m) in self.model.mass.iter().enumerate() {
+            match ctx {
+                StepContext::ImplicitEuler { xt, h, .. } => {
+                    let cm = m / (h * h);
+                    for k in 0..3 {
+                        diag[i][k][k] += cm;
+                        if let Some(f) = self.free[3 * i + k] {
+                            g[f] += cm * (x[i][k] - xt[i][k]);
+                        }
+                    }
+                }
+                StepContext::GeneralizedAlpha { xt, h, params, .. } => {
+                    let cm = params.mass_coeff(h) * m;
+                    for k in 0..3 {
+                        diag[i][k][k] += cm;
+                        if let Some(f) = self.free[3 * i + k] {
+                            g[f] += cm * (x[i][k] - xt[i][k]);
+                        }
+                    }
+                }
+                StepContext::Static => {
+                    for k in 0..3 {
+                        if let Some(f) = self.free[3 * i + k] {
+                            g[f] -= m * self.gravity[k];
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(c) = &self.contact {
+            let (c_energy, cgrad, cdiag) = c.gradient_and_diag3x3(x, dynamic);
+            if !c_energy.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "contact barrier is penetrating or non-finite during diagonal Hessian evaluation",
+                ));
+            }
+            for (v, (cg, cd)) in cgrad.iter().zip(&cdiag).enumerate() {
+                for r in 0..3 {
+                    if let Some(f) = self.free[3 * v + r] {
+                        g[f] += cg[r];
+                    }
+                    for col in 0..3 {
+                        diag[v][r][col] += cd[r][col];
+                    }
+                }
+            }
+        }
+        Ok((g, diag))
+    }
+
     fn symbolic(&mut self, a: &Csr) -> Result<&SymbolicLdlt, Refusal> {
         self.symbolic_with_wings(a, false)
     }
@@ -3430,6 +3712,7 @@ impl Solver {
             self.knit_split_masks = None;
             self.precond = None;
             self.element_pattern = None;
+            self.vbd_structure = None;
             self.cached_panel_count = count;
         }
         match self.newton_strategy {
@@ -3452,6 +3735,19 @@ impl Solver {
                 truncation,
                 inertial_predictor && allow_inertial_predictor,
                 monotone_guard,
+                !allow_inertial_predictor,
+            ),
+            NewtonStrategy::SubspaceVbd {
+                cycles,
+                vbd_sweeps,
+                coarse_blocks,
+                polish,
+            } => self.minimize_subspace_vbd(
+                ctx,
+                cycles,
+                vbd_sweeps,
+                coarse_blocks,
+                polish,
                 !allow_inertial_predictor,
             ),
             NewtonStrategy::ProjectedNewton | NewtonStrategy::AdaptiveIlu { .. } => {
@@ -3631,9 +3927,33 @@ impl Solver {
         let mut early_stationary = false;
         let mut trial_buf = vec![Vec3::ZERO; self.x.len()];
 
+        let whitening = self.nedo_diagonal_whitening;
+        let mut d_inv_sqrt: Vec<[[f64; 3]; 3]> = Vec::new();
+        let mut d_sqrt: Vec<[[f64; 3]; 3]> = Vec::new();
+
         let loop_res: Result<(), Refusal> = (|| {
             for _ in 0..iterations {
-                let g_free = self.gradient_ctx(&self.x, ctx)?;
+                let g_free = if whitening {
+                    let (g, diag3) = self.gradient_and_diag3x3_ctx(&self.x, ctx)?;
+                    d_inv_sqrt.resize(
+                        self.x.len(),
+                        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    );
+                    d_sqrt.resize(
+                        self.x.len(),
+                        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                    );
+                    let inv_h2 = ctx.time_step().map_or(1.0, |h| 1.0 / (h * h));
+                    for (i, &h_ii) in diag3.iter().enumerate() {
+                        let floor = (self.model.mass[i] * inv_h2).max(1e-9);
+                        let (isq, sq) = sym3_inv_sqrt_spd(h_ii, floor);
+                        d_inv_sqrt[i] = isq;
+                        d_sqrt[i] = sq;
+                    }
+                    g
+                } else {
+                    self.gradient_ctx(&self.x, ctx)?
+                };
                 if g_free.iter().any(|v| !v.is_finite()) {
                     return Err(Refusal::new(
                         RefusalCode::NonFinite,
@@ -3648,15 +3968,29 @@ impl Solver {
                     break;
                 }
                 let g_world = self.displacement(&g_free);
+                let g_net_in: Vec<Vec3> = if whitening {
+                    g_world
+                        .iter()
+                        .zip(&d_inv_sqrt)
+                        .map(|(&gv, &isq)| sym3_matvec(isq, gv))
+                        .collect()
+                } else {
+                    g_world
+                };
                 let mut pred_dx = forward_step(
                     &weights,
                     &runtime.graph,
-                    &g_world,
+                    &g_net_in,
                     &free_mask,
                     runtime.axis_frame,
                     &mut runtime.history,
                     &mut runtime.scratch,
                 )?;
+                if whitening {
+                    for (d, &isq) in pred_dx.iter_mut().zip(&d_inv_sqrt) {
+                        *d = sym3_matvec(isq, *d);
+                    }
+                }
 
                 // Zero fixed components in place before truncation.
                 for (d, mask) in pred_dx.iter_mut().zip(&free_mask) {
@@ -3751,9 +4085,20 @@ impl Solver {
                     m.max(d.x.abs()).max(d.y.abs()).max(d.z.abs())
                 });
                 rep.last_step = step_inf;
-                runtime
-                    .history
-                    .record_applied_update(&actual_dx, runtime.axis_frame)?;
+                if whitening {
+                    let applied_white: Vec<Vec3> = actual_dx
+                        .iter()
+                        .zip(&d_sqrt)
+                        .map(|(&dx_i, &sq)| sym3_matvec(sq, dx_i))
+                        .collect();
+                    runtime
+                        .history
+                        .record_applied_update(&applied_white, runtime.axis_frame)?;
+                } else {
+                    runtime
+                        .history
+                        .record_applied_update(&actual_dx, runtime.axis_frame)?;
+                }
 
                 let mut escalated = false;
                 if let Some(c) = self.contact.as_mut()
@@ -3839,6 +4184,732 @@ impl Solver {
                 Ok(merge_nedo_and_polish(rep, polish_rep))
             }
         }
+    }
+
+    /// Multilevel coarse-subspace Vertex Block Descent (VBD): colored `3×3` vertex-block
+    /// Gauss-Seidel sweeps interleaved with a smoothed-aggregation `k`-block dense Cholesky
+    /// coarse correction, guaranteed penetration-free and energy-monotone, with optional exact
+    /// second-order polish.
+    fn minimize_subspace_vbd(
+        &mut self,
+        ctx: StepContext<'_>,
+        cycles: usize,
+        vbd_sweeps: usize,
+        coarse_blocks: usize,
+        polish: NedoPolish,
+        is_followup_round: bool,
+    ) -> Result<SolveReport, Refusal> {
+        if !(1..=128).contains(&cycles) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("SubspaceVbd cycles {cycles} must lie in 1..=128"),
+            ));
+        }
+        if !(1..=32).contains(&vbd_sweeps) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("SubspaceVbd vbd_sweeps {vbd_sweeps} must lie in 1..=32"),
+            ));
+        }
+        if !(1..=MAX_COARSE_BLOCKS).contains(&coarse_blocks) {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!(
+                    "SubspaceVbd coarse_blocks {coarse_blocks} must lie in 1..={MAX_COARSE_BLOCKS}"
+                ),
+            ));
+        }
+
+        self.last_timing = StepTiming::default();
+        let mut rep = SolveReport {
+            energy_start: self.potential_ctx(&self.x, ctx)?,
+            ..SolveReport::default()
+        };
+        let mut energy = rep.energy_start;
+        if self.nfree == 0 {
+            rep.converged = true;
+            rep.energy_end = energy;
+            return Ok(rep);
+        }
+
+        let need_vbd_rebuild = match &self.vbd_structure {
+            None => true,
+            Some((k_req, s)) => *k_req != coarse_blocks || s.num_verts != self.x.len(),
+        };
+        if need_vbd_rebuild {
+            let built = Arc::new(VbdStructure::build(&self.model, &self.free, coarse_blocks));
+            self.vbd_structure = Some((coarse_blocks, built));
+        }
+        let vbd = Arc::clone(&self.vbd_structure.as_ref().expect("vbd structure").1);
+
+        // Energy-decreasing inertial predictor warm-start (round 0 of dynamic ImplicitEuler only).
+        if !is_followup_round && let StepContext::ImplicitEuler { h, xt, .. } = ctx {
+            let vel_target: Vec<Vec3> = self
+                .x
+                .iter()
+                .zip(&self.v)
+                .map(|(&xi, &vi)| xi + vi * h)
+                .collect();
+            for candidate_target in [&vel_target[..], xt] {
+                let target_dx: Vec<Vec3> = candidate_target
+                    .iter()
+                    .zip(&self.x)
+                    .enumerate()
+                    .map(|(i, (&t, &cur))| {
+                        Vec3::new(
+                            if self.free[3 * i].is_some() {
+                                t.x - cur.x
+                            } else {
+                                0.0
+                            },
+                            if self.free[3 * i + 1].is_some() {
+                                t.y - cur.y
+                            } else {
+                                0.0
+                            },
+                            if self.free[3 * i + 2].is_some() {
+                                t.z - cur.z
+                            } else {
+                                0.0
+                            },
+                        )
+                    })
+                    .collect();
+                if target_dx.iter().all(|d| d.norm2() == 0.0) {
+                    continue;
+                }
+                let (step_dx, _, _) = self.project_nedo_step(target_dx, ctx, None)?;
+                let trial: Vec<Vec3> = self.x.iter().zip(&step_dx).map(|(&a, &b)| a + b).collect();
+                if let Ok(trial_e) = self.potential_ctx(&trial, ctx)
+                    && trial_e < energy
+                {
+                    self.x = trial;
+                    energy = trial_e;
+                }
+            }
+        }
+
+        let scale = ctx.scale();
+        let mut early_converged = false;
+        let mut dx_buf = vec![Vec3::ZERO; self.x.len()];
+        let mut trial_buf = vec![Vec3::ZERO; self.x.len()];
+
+        for _cycle in 0..cycles {
+            // 1. Pre-smoothing: colored Gauss-Seidel VBD sweeps.
+            for _ in 0..vbd_sweeps {
+                energy = self.vbd_colored_sweep(
+                    ctx,
+                    &vbd,
+                    energy,
+                    &mut dx_buf,
+                    &mut trial_buf,
+                    &mut rep,
+                )?;
+            }
+
+            // 2. Multilevel coarse-subspace dense Cholesky correction (`3k × 3k`, `k <= 32`).
+            energy = self.vbd_coarse_subspace_step(ctx, &vbd, energy, &mut trial_buf, &mut rep)?;
+
+            // 3. Post-smoothing: colored Gauss-Seidel VBD sweeps.
+            for _ in 0..vbd_sweeps {
+                energy = self.vbd_colored_sweep(
+                    ctx,
+                    &vbd,
+                    energy,
+                    &mut dx_buf,
+                    &mut trial_buf,
+                    &mut rep,
+                )?;
+            }
+
+            rep.nedo_iterations += 1;
+
+            if let Some(c) = self.contact.as_mut()
+                && c.escalate_barrier_if_crushed(&self.x)
+            {
+                energy = self.potential_ctx(&self.x, ctx)?;
+            }
+
+            if polish != NedoPolish::FixedIterations {
+                let g_check = self.gradient_ctx(&self.x, ctx)?;
+                let res_inf = max_abs_or_nan(&g_check);
+                rep.residual = res_inf;
+                if res_inf == 0.0 || (rep.last_step / scale < 0.25 * self.tol && res_inf < 1e-6) {
+                    early_converged = res_inf == 0.0;
+                    break;
+                }
+            }
+        }
+
+        rep.energy_end = energy;
+        if early_converged {
+            rep.converged = true;
+            return Ok(rep);
+        }
+
+        match polish {
+            NedoPolish::FixedIterations => {
+                let g_final = self.gradient_ctx(&self.x, ctx)?;
+                if g_final.iter().any(|v| !v.is_finite()) {
+                    return Err(Refusal::new(
+                        RefusalCode::NonFinite,
+                        "SubspaceVbd final gradient is non-finite",
+                    ));
+                }
+                rep.residual = max_abs_or_nan(&g_final);
+                rep.nedo_fixed_budget = true;
+                rep.converged = true;
+                Ok(rep)
+            }
+            NedoPolish::ProjectedNewton => {
+                let polish_rep = self.minimize_projected_newton(ctx)?;
+                Ok(merge_nedo_and_polish(rep, polish_rep))
+            }
+            NedoPolish::TrustRegion => {
+                let polish_rep = self.minimize_trust_region(ctx, 0.05, 0.5, 1e-12, 0)?;
+                Ok(merge_nedo_and_polish(rep, polish_rep))
+            }
+        }
+    }
+
+    /// Executes one full colored Gauss-Seidel VBD sweep over `vbd.colors`, evaluating exact local
+    /// incident element gradients and `3×3` SPD diagonal Hessians per vertex with per-color exact
+    /// CCD, dihedral, strain-domain, and monotone energy safeguarding.
+    fn vbd_colored_sweep(
+        &mut self,
+        ctx: StepContext<'_>,
+        vbd: &VbdStructure,
+        mut energy: f64,
+        dx_buf: &mut [Vec3],
+        trial_buf: &mut [Vec3],
+        rep: &mut SolveReport,
+    ) -> Result<f64, Refusal> {
+        let dynamic = ctx.is_dynamic();
+        let hess_scale = match ctx {
+            StepContext::GeneralizedAlpha { params, .. } => params.elastic_weight(),
+            _ => 1.0,
+        };
+        let inv_h2 = ctx.time_step().map_or(1.0, |h| 1.0 / (h * h));
+
+        let contact_cache = if let Some(c) = &self.contact {
+            let (ce, cg, cd) = c.gradient_and_diag3x3(&self.x, dynamic);
+            if !ce.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "contact barrier is non-finite during VBD sweep",
+                ));
+            }
+            Some((cg, cd))
+        } else {
+            None
+        };
+
+        for bucket in &vbd.colors {
+            if bucket.is_empty() {
+                continue;
+            }
+            let x_eval_buf = match ctx {
+                StepContext::GeneralizedAlpha { x0, params, .. } => Some(
+                    self.x
+                        .iter()
+                        .zip(x0)
+                        .map(|(&xn, &xo)| params.eval_pos(xn, xo))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            };
+            let x_el = x_eval_buf.as_deref().unwrap_or(&self.x);
+
+            dx_buf.fill(Vec3::ZERO);
+            let mut max_raw = 0.0_f64;
+
+            for &v in bucket {
+                let mut gv = [0.0_f64; 3];
+                let mut hv = [[0.0_f64; 3]; 3];
+
+                // Inertia / static gravity
+                let m = self.model.mass[v];
+                match ctx {
+                    StepContext::ImplicitEuler { xt, h, .. } => {
+                        let cm = m / (h * h);
+                        for k in 0..3 {
+                            gv[k] += cm * (self.x[v][k] - xt[v][k]);
+                            hv[k][k] += cm;
+                        }
+                    }
+                    StepContext::GeneralizedAlpha { xt, h, params, .. } => {
+                        let cm = params.mass_coeff(h) * m;
+                        for k in 0..3 {
+                            gv[k] += cm * (self.x[v][k] - xt[v][k]);
+                            hv[k][k] += cm;
+                        }
+                    }
+                    StepContext::Static => {
+                        for k in 0..3 {
+                            gv[k] -= m * self.gravity[k];
+                        }
+                    }
+                }
+
+                // Incident membrane triangles
+                for &(ei, slot_u8) in &vbd.vert_membranes[v] {
+                    let slot = slot_u8 as usize;
+                    let mut l = self.eval_membrane_local(ei, x_el, dynamic, ctx.time_step());
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 3);
+                    }
+                    let base = 3 * slot;
+                    for r in 0..3 {
+                        gv[r] += l.grad[base + r];
+                        let row = (base + r) * 9 + base;
+                        for c in 0..3 {
+                            hv[r][c] += hess_scale * l.hess[row + c];
+                        }
+                    }
+                }
+
+                // Incident scalar hinges
+                for &(hi, slot_u8) in &vbd.vert_hinges[v] {
+                    let slot = slot_u8 as usize;
+                    let mut l = self.model.hinge_local(hi, x_el);
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 4);
+                    }
+                    let base = 3 * slot;
+                    for r in 0..3 {
+                        gv[r] += l.grad[base + r];
+                        let row = (base + r) * 12 + base;
+                        for c in 0..3 {
+                            hv[r][c] += hess_scale * l.hess[row + c];
+                        }
+                    }
+                }
+
+                // Incident panel bending patches
+                for &(pi, slot_u8) in &vbd.vert_panels[v] {
+                    let slot = slot_u8 as usize;
+                    let p_n = self.model.panel_bending_patches()[pi].v.len();
+                    let ld = 3 * p_n;
+                    let mut l = self
+                        .plasticity
+                        .as_ref()
+                        .and_then(|field| field.local(pi, x_el, dynamic))
+                        .unwrap_or_else(|| self.model.panel_patch_local(pi, x_el));
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, p_n);
+                    }
+                    let base = 3 * slot;
+                    for r in 0..3 {
+                        gv[r] += l.grad[base + r];
+                        let row = (base + r) * ld + base;
+                        for c in 0..3 {
+                            hv[r][c] += hess_scale * l.hess[row + c];
+                        }
+                    }
+                }
+
+                // Incident elastic segments
+                for &(ei, slot_u8) in &vbd.vert_elastics[v] {
+                    let slot = slot_u8 as usize;
+                    let mut l = self.model.elastics[ei].local(x_el);
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 2);
+                    }
+                    let base = 3 * slot;
+                    for r in 0..3 {
+                        gv[r] += l.grad[base + r];
+                        let row = (base + r) * 6 + base;
+                        for c in 0..3 {
+                            hv[r][c] += hess_scale * l.hess[row + c];
+                        }
+                    }
+                }
+
+                // Optional aerodynamic drag / Rayleigh damping
+                if let Some(damping) = ctx.damping() {
+                    for &(ei, slot_u8) in &vbd.vert_membranes[v] {
+                        let e = &self.model.membranes[ei];
+                        let base = 3 * (slot_u8 as usize);
+                        if let Some(mut l) = damping.air_drag_local(ei, e.v, &self.x) {
+                            if !l.psd {
+                                project_psd_translation_free(&mut l.hess, 3);
+                            }
+                            for r in 0..3 {
+                                gv[r] += l.grad[base + r];
+                                let row = (base + r) * 9 + base;
+                                for c in 0..3 {
+                                    hv[r][c] += l.hess[row + c];
+                                }
+                            }
+                        }
+                        if let Some(mut l) =
+                            damping.rayleigh_membrane_local(&self.model, ei, &self.x)
+                        {
+                            if !l.psd {
+                                project_psd_translation_free(&mut l.hess, 3);
+                            }
+                            for r in 0..3 {
+                                gv[r] += l.grad[base + r];
+                                let row = (base + r) * 9 + base;
+                                for c in 0..3 {
+                                    hv[r][c] += l.hess[row + c];
+                                }
+                            }
+                        }
+                    }
+                    for &(hi, slot_u8) in &vbd.vert_hinges[v] {
+                        let base = 3 * (slot_u8 as usize);
+                        if let Some(mut l) =
+                            damping.rayleigh_bending_local(&self.model, hi, &self.x)
+                        {
+                            if !l.psd {
+                                project_psd_translation_free(&mut l.hess, 4);
+                            }
+                            for r in 0..3 {
+                                gv[r] += l.grad[base + r];
+                                let row = (base + r) * 12 + base;
+                                for c in 0..3 {
+                                    hv[r][c] += l.hess[row + c];
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Cached active contact gradient + 3×3 block
+                if let Some((cg, cd)) = &contact_cache {
+                    gv[0] += cg[v].x;
+                    gv[1] += cg[v].y;
+                    gv[2] += cg[v].z;
+                    for r in 0..3 {
+                        for c in 0..3 {
+                            hv[r][c] += cd[v][r][c];
+                        }
+                    }
+                }
+
+                // Restrict to free axes on partially pinned vertices.
+                for r in 0..3 {
+                    if self.free[3 * v + r].is_none() {
+                        gv[r] = 0.0;
+                        for c in 0..3 {
+                            hv[r][c] = 0.0;
+                            hv[c][r] = 0.0;
+                        }
+                        hv[r][r] = 1.0;
+                    }
+                }
+
+                let floor = (m * inv_h2).max(1e-9);
+                let step = sym3_solve_spd(hv, [-gv[0], -gv[1], -gv[2]], floor);
+                let d = Vec3::new(
+                    if self.free[3 * v].is_some() {
+                        step[0]
+                    } else {
+                        0.0
+                    },
+                    if self.free[3 * v + 1].is_some() {
+                        step[1]
+                    } else {
+                        0.0
+                    },
+                    if self.free[3 * v + 2].is_some() {
+                        step[2]
+                    } else {
+                        0.0
+                    },
+                );
+                max_raw = max_raw.max(d.x.abs()).max(d.y.abs()).max(d.z.abs());
+                dx_buf[v] = d;
+            }
+
+            if max_raw == 0.0 {
+                continue;
+            }
+
+            // Exact contact CCD + dihedral step cap for the color batch.
+            let mut alpha = self
+                .contact
+                .as_ref()
+                .map_or(1.0, |c| c.step_bound(&self.x, dx_buf));
+            if !alpha.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "VBD color CCD step bound became non-finite",
+                ));
+            }
+            let dih_alpha = self.dihedral_step_bound_dx(dx_buf, ctx);
+            if dih_alpha < alpha {
+                alpha = dih_alpha;
+            }
+            if alpha < 1.0 {
+                rep.ccd_limited += 1;
+            }
+
+            // Monotone energy & characterized strain-domain backtracking on this color.
+            for _ in 0..12 {
+                trial_buf.copy_from_slice(&self.x);
+                for &v in bucket {
+                    trial_buf[v] += dx_buf[v] * alpha;
+                }
+                match self.potential_ctx(trial_buf, ctx) {
+                    Ok(trial_e) if trial_e <= energy + 1e-12 * energy.abs().max(1.0) => {
+                        self.x.copy_from_slice(trial_buf);
+                        energy = trial_e;
+                        rep.last_step = max_raw * alpha;
+                        break;
+                    }
+                    Ok(_) => {
+                        alpha *= 0.5;
+                        rep.halvings += 1;
+                    }
+                    Err(err) if err.code == RefusalCode::OutOfRange => {
+                        alpha *= 0.5;
+                        rep.halvings += 1;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+
+        Ok(energy)
+    }
+
+    /// Assembles the smoothed-aggregation coarse gradient `g_c = Pᵀ g` and dense SPD coarse
+    /// Hessian `H_c = Pᵀ H P` (`3k × 3k`, `k <= 32`) in `O(N + E + C)` time, solves via dense
+    /// Cholesky, prolongates `dx = P q`, and accepts a penetration-free, energy-decreasing step.
+    fn vbd_coarse_subspace_step(
+        &mut self,
+        ctx: StepContext<'_>,
+        vbd: &VbdStructure,
+        mut energy: f64,
+        trial_buf: &mut [Vec3],
+        rep: &mut SolveReport,
+    ) -> Result<f64, Refusal> {
+        let m = 3 * vbd.coarse_count;
+        if m == 0 {
+            return Ok(energy);
+        }
+        let x_eval_buf = match ctx {
+            StepContext::GeneralizedAlpha { x0, params, .. } => Some(
+                self.x
+                    .iter()
+                    .zip(x0)
+                    .map(|(&xn, &xo)| params.eval_pos(xn, xo))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let x_el = x_eval_buf.as_deref().unwrap_or(&self.x);
+        let dynamic = ctx.is_dynamic();
+        let hess_scale = match ctx {
+            StepContext::GeneralizedAlpha { params, .. } => params.elastic_weight(),
+            _ => 1.0,
+        };
+
+        let mut g_c = vec![0.0_f64; m];
+        let mut h_c = vec![0.0_f64; m * m];
+
+        for (i, e) in self.model.membranes.iter().enumerate() {
+            let mut l = self.eval_membrane_local(i, x_el, dynamic, ctx.time_step());
+            if !l.psd {
+                project_psd_translation_free(&mut l.hess, 3);
+            }
+            if hess_scale != 1.0 {
+                for v in &mut l.hess {
+                    *v *= hess_scale;
+                }
+            }
+            vbd.accumulate_coarse_element(&e.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c);
+        }
+        for (i, h) in self.model.hinges.iter().enumerate() {
+            let mut l = self.model.hinge_local(i, x_el);
+            if !l.psd {
+                project_psd_translation_free(&mut l.hess, 4);
+            }
+            if hess_scale != 1.0 {
+                for v in &mut l.hess {
+                    *v *= hess_scale;
+                }
+            }
+            vbd.accumulate_coarse_element(&h.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c);
+        }
+        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+            let mut l = self
+                .plasticity
+                .as_ref()
+                .and_then(|field| field.local(i, x_el, dynamic))
+                .unwrap_or_else(|| self.model.panel_patch_local(i, x_el));
+            if !l.psd {
+                project_psd_translation_free(&mut l.hess, p.v.len());
+            }
+            if hess_scale != 1.0 {
+                for v in &mut l.hess {
+                    *v *= hess_scale;
+                }
+            }
+            vbd.accumulate_coarse_element(&p.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c);
+        }
+        for e in &self.model.elastics {
+            let mut l = e.local(x_el);
+            if !l.psd {
+                project_psd_translation_free(&mut l.hess, 2);
+            }
+            if hess_scale != 1.0 {
+                for v in &mut l.hess {
+                    *v *= hess_scale;
+                }
+            }
+            vbd.accumulate_coarse_element(&e.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c);
+        }
+        if let Some(damping) = ctx.damping() {
+            for (i, e) in self.model.membranes.iter().enumerate() {
+                if let Some(mut l) = damping.air_drag_local(i, e.v, &self.x) {
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 3);
+                    }
+                    vbd.accumulate_coarse_element(
+                        &e.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c,
+                    );
+                }
+                if let Some(mut l) = damping.rayleigh_membrane_local(&self.model, i, &self.x) {
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 3);
+                    }
+                    vbd.accumulate_coarse_element(
+                        &e.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c,
+                    );
+                }
+            }
+            for (i, h) in self.model.hinges.iter().enumerate() {
+                if let Some(mut l) = damping.rayleigh_bending_local(&self.model, i, &self.x) {
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, 4);
+                    }
+                    vbd.accumulate_coarse_element(
+                        &h.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c,
+                    );
+                }
+            }
+            for (i, patch) in self.model.panel_bending_patches().iter().enumerate() {
+                if let Some(mut l) = damping.rayleigh_panel_local(&self.model, i, &self.x) {
+                    if !l.psd {
+                        project_psd_translation_free(&mut l.hess, patch.v.len());
+                    }
+                    vbd.accumulate_coarse_element(
+                        &patch.v, &l.grad, &l.hess, &self.free, &mut g_c, &mut h_c,
+                    );
+                }
+            }
+        }
+        for (i, &mass) in self.model.mass.iter().enumerate() {
+            match ctx {
+                StepContext::ImplicitEuler { xt, h, .. } => {
+                    let cm = mass / (h * h);
+                    let gv = [
+                        cm * (self.x[i].x - xt[i].x),
+                        cm * (self.x[i].y - xt[i].y),
+                        cm * (self.x[i].z - xt[i].z),
+                    ];
+                    let hv = [[cm, 0.0, 0.0], [0.0, cm, 0.0], [0.0, 0.0, cm]];
+                    vbd.accumulate_coarse_nodal(i, gv, hv, &self.free, &mut g_c, &mut h_c);
+                }
+                StepContext::GeneralizedAlpha { xt, h, params, .. } => {
+                    let cm = params.mass_coeff(h) * mass;
+                    let gv = [
+                        cm * (self.x[i].x - xt[i].x),
+                        cm * (self.x[i].y - xt[i].y),
+                        cm * (self.x[i].z - xt[i].z),
+                    ];
+                    let hv = [[cm, 0.0, 0.0], [0.0, cm, 0.0], [0.0, 0.0, cm]];
+                    vbd.accumulate_coarse_nodal(i, gv, hv, &self.free, &mut g_c, &mut h_c);
+                }
+                StepContext::Static => {
+                    let gv = [
+                        -mass * self.gravity.x,
+                        -mass * self.gravity.y,
+                        -mass * self.gravity.z,
+                    ];
+                    vbd.accumulate_coarse_nodal(
+                        i,
+                        gv,
+                        [[0.0; 3]; 3],
+                        &self.free,
+                        &mut g_c,
+                        &mut h_c,
+                    );
+                }
+            }
+        }
+        if let Some(c) = &self.contact {
+            let ce =
+                c.accumulate_coarse_contact(&self.x, dynamic, vbd, &self.free, &mut g_c, &mut h_c);
+            if !ce.is_finite() {
+                return Err(Refusal::new(
+                    RefusalCode::NonFinite,
+                    "contact barrier is non-finite during coarse subspace assembly",
+                ));
+            }
+        }
+
+        let rhs: Vec<f64> = g_c.iter().map(|&v| -v).collect();
+        let Some(q) = dense_cholesky_solve(&h_c, &rhs, m) else {
+            return Ok(energy);
+        };
+        let slope: f64 = g_c.iter().zip(&q).map(|(&g, &qi)| g * qi).sum();
+        if !slope.is_finite() || slope >= 0.0 {
+            return Ok(energy);
+        }
+
+        let dx = vbd.prolongate(&q, &self.free);
+        let max_dx = dx.iter().fold(0.0_f64, |acc, d| {
+            acc.max(d.x.abs()).max(d.y.abs()).max(d.z.abs())
+        });
+        if max_dx == 0.0 {
+            return Ok(energy);
+        }
+
+        let mut alpha = self
+            .contact
+            .as_ref()
+            .map_or(1.0, |c| c.step_bound(&self.x, &dx));
+        if !alpha.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "coarse subspace CCD step bound became non-finite",
+            ));
+        }
+        let dih_alpha = self.dihedral_step_bound_dx(&dx, ctx);
+        if dih_alpha < alpha {
+            alpha = dih_alpha;
+        }
+        if alpha < 1.0 {
+            rep.ccd_limited += 1;
+        }
+
+        for _ in 0..16 {
+            for ((dst, &xi), &di) in trial_buf.iter_mut().zip(&self.x).zip(&dx) {
+                *dst = xi + di * alpha;
+            }
+            match self.potential_ctx(trial_buf, ctx) {
+                Ok(trial_e) if trial_e <= energy + 1e-4 * alpha * slope => {
+                    self.x.copy_from_slice(trial_buf);
+                    energy = trial_e;
+                    rep.last_step = max_dx * alpha;
+                    break;
+                }
+                Ok(_) => {
+                    alpha *= 0.5;
+                    rep.halvings += 1;
+                }
+                Err(err) if err.code == RefusalCode::OutOfRange => {
+                    alpha *= 0.5;
+                    rep.halvings += 1;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(energy)
     }
 
     /// Applies per-vertex DAT (when enabled), exact additive CCD (`Contact::step_bound`), and
@@ -6147,6 +7218,9 @@ impl Solver {
         if matches!(
             self.newton_strategy,
             NewtonStrategy::Nedo {
+                polish: NedoPolish::FixedIterations,
+                ..
+            } | NewtonStrategy::SubspaceVbd {
                 polish: NedoPolish::FixedIterations,
                 ..
             }

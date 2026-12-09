@@ -206,6 +206,16 @@ impl Scenario {
             } => pcg_iters <= 256 && max_shifts <= 16,
             crate::NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
             crate::NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
+            crate::NewtonStrategy::SubspaceVbd {
+                cycles,
+                vbd_sweeps,
+                coarse_blocks,
+                ..
+            } => {
+                (1..=32).contains(&cycles)
+                    && (1..=16).contains(&vbd_sweeps)
+                    && (1..=32).contains(&coarse_blocks)
+            }
         };
         if !(3..=32_768).contains(&self.max_mesh_points)
             || !(1..=64_000_000).contains(&self.max_vertex_frames)

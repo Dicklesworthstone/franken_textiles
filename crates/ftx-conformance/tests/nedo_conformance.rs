@@ -780,3 +780,358 @@ fn nedo_determinism_digest_is_bit_identical_across_repeated_runs() {
         "NeDO trajectory digest must be bit-identical across runs"
     );
 }
+
+#[test]
+fn nedo_shared_native_wasm_determinism_digest_is_reproducible() {
+    let d1 = ftx_drape::nedo::determinism_digest_json(None).expect("synthetic digest 1");
+    let d2 = ftx_drape::nedo::determinism_digest_json(None).expect("synthetic digest 2");
+    assert_eq!(d1, d2, "shared determinism digest must be bit-identical");
+    for key in [
+        "nedo_polished",
+        "nedo_fixed_k4",
+        "nedo_whitened_fixed_k4",
+        "subspace_vbd_polished",
+    ] {
+        let hex = d1[key]["digest"].as_str().expect("digest hex");
+        assert_eq!(hex.len(), 64, "{key} digest must be 64 hex chars");
+    }
+
+    // If pinned weights are provided via FTX_NEDO_WEIGHTS, verify reproducibility on them too.
+    if let Ok(path) = std::env::var("FTX_NEDO_WEIGHTS")
+        && !path.trim().is_empty()
+    {
+        let bytes = std::fs::read(&path).expect("read FTX_NEDO_WEIGHTS");
+        let r1 = ftx_drape::nedo::determinism_digest_json(Some(&bytes)).expect("pinned digest 1");
+        let r2 = ftx_drape::nedo::determinism_digest_json(Some(&bytes)).expect("pinned digest 2");
+        assert_eq!(r1, r2, "pinned checkpoint digest must be bit-identical");
+        assert_eq!(r1["weights_kind"], "provided");
+    }
+}
+
+#[test]
+fn nedo_kat_characterized_nonlinear_membrane_never_exits_strain_domain() {
+    use ftx_core::RefusalCode;
+    use ftx_pattern::material_catalog::Selection;
+    use ftx_pattern::materials::{CATALOG_SCHEMA, Catalog, Material};
+
+    // Build a characterized tabulated nonlinear membrane with a tight strain domain:
+    // warp/weft in [-0.05, 0.05], shear in [-0.05, 0.05].
+    let nl_json = serde_json::json!({
+        "id": "synthetic-tight-domain-nonlinear",
+        "name": "Synthetic tight-domain nonlinear sheet for NeDO OutOfRange KAT",
+        "form": "woven",
+        "properties": {
+            "areal_density": {"value": 0.2, "unit": "kg/m2", "evidence": "estimate", "source": "test", "method": "KAT"},
+            "bending_rigidity": {"value": 0.00003, "unit": "N*m", "evidence": "estimate", "source": "test", "method": "KAT"},
+            "thickness": {"value": 0.0006, "unit": "m", "evidence": "estimate", "source": "test", "method": "KAT"},
+            "friction_skin": {"value": 0.3, "unit": "1", "evidence": "estimate", "source": "test", "method": "KAT"},
+            "friction_self": {"value": 0.4, "unit": "1", "evidence": "estimate", "source": "test", "method": "KAT"}
+        },
+        "membrane_response": {
+            "model": "tabulated_green_strain/1",
+            "warp": {
+                "points": [[-0.05, -10.0], [-0.01, -2.0], [0.0, 0.0], [0.02, 5.0], [0.05, 25.0]],
+                "source": "test", "evidence": "estimate", "method": "KAT"
+            },
+            "weft": {
+                "points": [[-0.05, -8.0], [-0.01, -1.6], [0.0, 0.0], [0.02, 4.0], [0.05, 20.0]],
+                "source": "test", "evidence": "estimate", "method": "KAT"
+            },
+            "shear": {
+                "points": [[-0.05, -4.0], [-0.01, -0.8], [0.0, 0.0], [0.01, 0.8], [0.05, 4.0]],
+                "source": "test", "evidence": "estimate", "method": "KAT"
+            },
+            "coupling": {"value": 5.0, "unit": "N/m", "evidence": "estimate", "source": "test", "method": "KAT"}
+        },
+        "sources": {
+            "test": {"reference": "test:nedo-tight-domain", "accessed_on": "2026-12-09", "note": "Synthetic KAT"}
+        }
+    });
+    let nl_record: Material = serde_json::from_value(nl_json).expect("parse nonlinear material");
+    let sel = Selection {
+        id: nl_record.id.clone(),
+        record: Some(nl_record),
+        overrides: Default::default(),
+        sources: Default::default(),
+        allow_estimates: true,
+        expected_sha256: None,
+    };
+    let snap = Catalog {
+        schema: CATALOG_SCHEMA.into(),
+        materials: Vec::new(),
+    }
+    .resolve(&sel)
+    .expect("resolve nonlinear material");
+    let compiled = snap
+        .membrane_response()
+        .expect("compile response")
+        .expect("compiled nonlinear membrane");
+    let strain_bounds = compiled.strain_range();
+
+    let (rest, tris) = grid(0.08, 0.08, 2, 2, Vec2::ZERO);
+    let x0: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.2)).collect();
+    let mut fixed = vec![[false; 3]; x0.len()];
+    for f in fixed.iter_mut().take(3) {
+        *f = [true; 3];
+    }
+    let mut model = ClothModel::new(
+        rest,
+        &tris,
+        Membrane::orthotropic(250.0, 200.0, 0.0, 80.0, 1.0),
+        3e-5,
+        0.2,
+    )
+    .unwrap();
+    model
+        .set_membrane_responses(&vec![Some(compiled); tris.len()])
+        .expect("bind nonlinear membrane responses");
+
+    // Deliberately aggressive initial_scale = 0.05 m (exceeds 0.05 Green strain on a 40 mm edge!)
+    // so raw NeDO proposals shoot outside the characterized domain and MUST be halved back in.
+    let n_params = expected_param_count(16, 1);
+    let mut state = 9001_u64;
+    let mut params = Vec::with_capacity(n_params);
+    for _ in 0..n_params {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let u = ((state >> 40) as f32) / ((1u32 << 24) as f32);
+        params.push((u - 0.5) * 0.25);
+    }
+    let aggressive_weights = Arc::new(
+        NedoWeights::from_raw_params(
+            16,
+            1,
+            0.05,
+            1e-5,
+            params,
+            NedoUpstreamProvenance {
+                repo: "conformance-synthetic".into(),
+                commit: "synthetic".into(),
+                checkpoint: "aggressive-domain-test".into(),
+                checkpoint_sha256: "0".repeat(64),
+                license: "Apache-2.0".into(),
+            },
+        )
+        .expect("aggressive weights"),
+    );
+
+    for (label, strategy) in [
+        (
+            "nedo_fixed_aggressive",
+            NewtonStrategy::Nedo {
+                iterations: 6,
+                polish: NedoPolish::FixedIterations,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: false,
+                monotone_guard: true,
+            },
+        ),
+        (
+            "nedo_polished_aggressive",
+            NewtonStrategy::Nedo {
+                iterations: 6,
+                polish: NedoPolish::ProjectedNewton,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: false,
+                monotone_guard: true,
+            },
+        ),
+        (
+            "subspace_vbd_polished",
+            NewtonStrategy::SubspaceVbd {
+                cycles: 2,
+                vbd_sweeps: 2,
+                coarse_blocks: 4,
+                polish: NedoPolish::ProjectedNewton,
+            },
+        ),
+    ] {
+        let mut solver = Solver::new(
+            model.clone(),
+            x0.clone(),
+            &fixed,
+            Vec3::new(0.0, 0.0, -9.81),
+        );
+        if matches!(strategy, NewtonStrategy::Nedo { .. }) {
+            solver.set_nedo_weights(Arc::clone(&aggressive_weights));
+        }
+        solver.newton_strategy = strategy;
+        let mut total_halvings = 0usize;
+        for step in 0..4 {
+            let rep = solver
+                .step(1.0 / 60.0)
+                .unwrap_or_else(|e| panic!("{label} step {step} failed: {e}"));
+            assert!(rep.converged, "{label} step {step}");
+            total_halvings += rep.halvings;
+            // Every accepted state must stay finite and strictly inside the characterized strain domain!
+            assert!(
+                solver.x.iter().all(|p| p.is_finite()),
+                "{label} step {step} produced non-finite position"
+            );
+            let forces = solver
+                .checked_elastic_forces()
+                .unwrap_or_else(|e| panic!("{label} step {step} left strain domain: {e}"));
+            assert!(forces.iter().all(|f| f.is_finite()));
+            for (ei, elem) in solver.model.membranes.iter().enumerate() {
+                let s = elem.strain(&solver.x);
+                let comps = [s[0], s[1], s[2]];
+                for axis in 0..3 {
+                    assert!(
+                        comps[axis] >= strain_bounds[axis][0] - 1e-12
+                            && comps[axis] <= strain_bounds[axis][1] + 1e-12,
+                        "{label} step {step} tri {ei} axis {axis} strain {} outside [{}, {}]",
+                        comps[axis],
+                        strain_bounds[axis][0],
+                        strain_bounds[axis][1]
+                    );
+                }
+            }
+        }
+        if label.starts_with("nedo_") {
+            assert!(
+                total_halvings > 0,
+                "{label}: aggressive initial_scale=0.05 should actively trigger OutOfRange domain halving"
+            );
+        }
+    }
+
+    // Adversarial impossible state outside strain domain must refuse cleanly with
+    // RefusalCode::OutOfRange and leave solver.x completely unmodified (transactional rollback).
+    let mut out_of_domain = x0;
+    for p in out_of_domain.iter_mut().skip(3) {
+        p.y += 0.25; // > 300% strain, far outside [-0.05, 0.05]
+    }
+    let mut s_refuse = Solver::new(
+        model,
+        out_of_domain.clone(),
+        &fixed,
+        Vec3::new(0.0, 0.0, -9.81),
+    );
+    s_refuse.set_nedo_weights(aggressive_weights);
+    s_refuse.newton_strategy = NewtonStrategy::nedo_default();
+    let err = s_refuse
+        .step(1.0 / 60.0)
+        .expect_err("out-of-domain state must refuse");
+    assert_eq!(err.code, RefusalCode::OutOfRange, "unexpected error: {err}");
+    assert_eq!(
+        s_refuse.x, out_of_domain,
+        "RefusalCode::OutOfRange must leave solver.x untouched"
+    );
+}
+
+#[test]
+fn subspace_vbd_kat_stiff_cloth_equilibrium_and_zero_penetration_contact() {
+    // 1. Stiff 10,000 N/m wool sheet hanging under gravity: SubspaceVbd(ProjectedNewton) must
+    //    match ProjectedNewton equilibrium within 1e-5 m and SubspaceVbd(Fixed) must descend
+    //    energy monotonically with zero blowup.
+    let (rest, tris) = grid(0.20, 0.20, 6, 6, Vec2::ZERO);
+    let x0: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.30)).collect();
+    let mut fixed = vec![[false; 3]; x0.len()];
+    for f in fixed.iter_mut().take(7) {
+        *f = [true; 3];
+    }
+    let model = ClothModel::new(
+        rest.clone(),
+        &tris,
+        Membrane::orthotropic(10_000.0, 10_000.0, 0.25, 4_000.0, 1.0),
+        1e-4,
+        0.28,
+    )
+    .unwrap();
+
+    let mut s_pn = Solver::new(
+        model.clone(),
+        x0.clone(),
+        &fixed,
+        Vec3::new(0.0, 0.0, -9.81),
+    );
+    let mut s_vbd = Solver::new(
+        model.clone(),
+        x0.clone(),
+        &fixed,
+        Vec3::new(0.0, 0.0, -9.81),
+    );
+    s_vbd.newton_strategy = NewtonStrategy::subspace_vbd_default();
+    let mut s_vbd_fixed = Solver::new(model, x0, &fixed, Vec3::new(0.0, 0.0, -9.81));
+    s_vbd_fixed.newton_strategy = NewtonStrategy::subspace_vbd_fixed_default();
+
+    for step in 0..5 {
+        let r_pn = s_pn.step(1.0 / 60.0).expect("PN stiff step");
+        let r_vbd = s_vbd
+            .step(1.0 / 60.0)
+            .expect("SubspaceVbd polished stiff step");
+        let r_fix = s_vbd_fixed
+            .step(1.0 / 60.0)
+            .expect("SubspaceVbd fixed stiff step");
+        assert!(r_pn.converged && r_vbd.converged && r_fix.converged);
+        assert!(r_fix.nedo_fixed_budget);
+        assert!(
+            r_fix.energy_end <= r_fix.energy_start + 1e-10,
+            "step {step}: SubspaceVbd(Fixed) must descend energy monotonically ({} -> {})",
+            r_fix.energy_start,
+            r_fix.energy_end
+        );
+        let max_err = s_pn
+            .x
+            .iter()
+            .zip(&s_vbd.x)
+            .map(|(a, b)| (*a - *b).norm())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_err <= 1e-5,
+            "stiff wool step {step}: SubspaceVbd(PN) vs PN max err {max_err:.3e} m"
+        );
+    }
+
+    // 2. Contact + thickness offset: zero intersections and min_z > thickness on every step.
+    let x0_c: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.015)).collect();
+    let fixed_c = vec![[false; 3]; x0_c.len()];
+    let model_c = ClothModel::new(
+        rest,
+        &tris,
+        Membrane::orthotropic(10_000.0, 10_000.0, 0.25, 4_000.0, 1.0),
+        1e-4,
+        0.28,
+    )
+    .unwrap();
+    let body = Body::new(
+        vec![
+            Vec3::new(-0.2, -0.2, 0.0),
+            Vec3::new(0.4, -0.2, 0.0),
+            Vec3::new(0.4, 0.4, 0.0),
+            Vec3::new(-0.2, 0.4, 0.0),
+        ],
+        vec![[0, 1, 2], [0, 2, 3]],
+        0.05,
+    )
+    .unwrap();
+    let mut cp = DrapeOptions::default().contact;
+    cp.thickness = 0.0015;
+    let contact = Contact::new(body, cp, tris, |a, b| (x0_c[a] - x0_c[b]).norm());
+    let mut s_c = Solver::new(model_c, x0_c, &fixed_c, Vec3::new(0.0, 0.0, -9.81));
+    s_c.contact = Some(contact);
+    s_c.newton_strategy = NewtonStrategy::SubspaceVbd {
+        cycles: 3,
+        vbd_sweeps: 2,
+        coarse_blocks: 8,
+        polish: NedoPolish::FixedIterations,
+    };
+    for step in 0..6 {
+        let rep = s_c.step(1.0 / 30.0).expect("SubspaceVbd contact step");
+        assert!(rep.converged);
+        assert!(
+            s_c.contact
+                .as_ref()
+                .unwrap()
+                .first_intersection(&s_c.x)
+                .is_none(),
+            "SubspaceVbd contact step {step}: intersection detected"
+        );
+        let min_z = s_c.x.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!(
+            min_z > cp.thickness,
+            "SubspaceVbd contact step {step}: min_z={min_z:.6} violated thickness"
+        );
+    }
+}

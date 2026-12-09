@@ -499,6 +499,16 @@ fn validate_browser_schedule(
         } => pcg_iters <= 256 && max_shifts <= 16,
         ftx_drape::NewtonStrategy::TrustRegionSteihaug { cg_iters, .. } => cg_iters <= 4096,
         ftx_drape::NewtonStrategy::Nedo { iterations, .. } => (1..=128).contains(&iterations),
+        ftx_drape::NewtonStrategy::SubspaceVbd {
+            cycles,
+            vbd_sweeps,
+            coarse_blocks,
+            ..
+        } => {
+            (1..=32).contains(&cycles)
+                && (1..=16).contains(&vbd_sweeps)
+                && (1..=32).contains(&coarse_blocks)
+        }
     };
     if !strategy_within_budget {
         return Err("configured newton_strategy exceeds the browser solver work budget".into());

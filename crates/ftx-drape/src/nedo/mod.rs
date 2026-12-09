@@ -94,6 +94,347 @@ impl NedoRuntime {
     }
 }
 
+/// Builds deterministic synthetic NeDO weights `(width=32, depth=1, seed=2026)` used by the
+/// unconditional native-vs-`wasm32` determinism digest kernel when no external `.ftxnedo` file is
+/// supplied.
+///
+/// # Errors
+/// Never fails for valid internal parameters.
+pub fn synthetic_determinism_weights() -> Result<Arc<NedoWeights>, Refusal> {
+    let n = expected_param_count(32, 1);
+    let mut state = 2026_u64 | 1;
+    let mut params = Vec::with_capacity(n);
+    for _ in 0..n {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let u = ((state >> 40) as f32) / ((1u32 << 24) as f32);
+        params.push((u - 0.5) * 0.08);
+    }
+    let w = NedoWeights::from_raw_params(
+        32,
+        1,
+        1e-4,
+        1e-5,
+        params,
+        NedoUpstreamProvenance {
+            repo: "conformance-synthetic".into(),
+            commit: "synthetic".into(),
+            checkpoint: "synth-w32-d1-s2026".into(),
+            checkpoint_sha256: "0".repeat(64),
+            license: "Apache-2.0".into(),
+        },
+    )?;
+    let bytes = w.to_ftxnedo_bytes(true)?;
+    Ok(Arc::new(NedoWeights::from_ftxnedo_bytes(&bytes)?))
+}
+
+/// Shared native / `wasm32` deterministic NeDO & SubspaceVBD trajectory digest kernel
+/// (`docs/nedo-solver-plan.md` §6 Verification Matrix item: native vs `wasm32` bit-identity).
+///
+/// Pass `None` (or empty slice via WASM) to evaluate with deterministic synthetic `W=32, D=1`
+/// weights, or `Some(bytes)` to evaluate with a validated `.ftxnedo` / `NEDW` checkpoint such as
+/// pinned `nedo-2026-12-05.ftxnedo`.
+///
+/// # Errors
+/// Corrupt weights or non-convergent solve.
+pub fn determinism_digest_json(weights_bytes: Option<&[u8]>) -> Result<serde_json::Value, Refusal> {
+    use crate::cloth::{ClothModel, NewtonStrategy, Solver, grid};
+    use crate::contact::{Body, Contact};
+    use crate::elements::Membrane;
+    use crate::run::DrapeOptions;
+    use ftx_core::receipt::Sha256;
+    use ftx_core::{Vec2, Vec3};
+
+    let (weights, weights_kind) = match weights_bytes {
+        Some(b) if !b.is_empty() => (Arc::new(NedoWeights::from_auto_bytes(b)?), "provided"),
+        _ => (synthetic_determinism_weights()?, "synthetic_w32_d1_s2026"),
+    };
+
+    let run_case = |strategy: NewtonStrategy,
+                    whitening: bool|
+     -> Result<(String, f64, usize, usize), Refusal> {
+        let (rest, tris) = grid(0.125, 0.125, 5, 5, Vec2::ZERO);
+        let x0: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.015)).collect();
+        let fixed = vec![[false; 3]; x0.len()];
+        let model = ClothModel::new(
+            rest,
+            &tris,
+            Membrane::orthotropic(150.0, 150.0, 0.25, 60.0, 1.0),
+            2e-5,
+            0.2,
+        )?;
+        let body = Body::new(
+            vec![
+                Vec3::new(-0.2, -0.2, 0.0),
+                Vec3::new(0.4, -0.2, 0.0),
+                Vec3::new(0.4, 0.4, 0.0),
+                Vec3::new(-0.2, 0.4, 0.0),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+            0.05,
+        )?;
+        let cp = DrapeOptions::default().contact;
+        let contact = Contact::new(body, cp, tris, |a, b| (x0[a] - x0[b]).norm());
+        let mut solver = Solver::new(model, x0, &fixed, Vec3::new(0.0, 0.0, -9.81));
+        solver.contact = Some(contact);
+        if matches!(strategy, NewtonStrategy::Nedo { .. }) {
+            solver.set_nedo_weights(Arc::clone(&weights));
+            solver.set_nedo_diagonal_whitening(whitening);
+        }
+        solver.newton_strategy = strategy;
+
+        let mut h = Sha256::new();
+        let mut total_newton = 0usize;
+        let mut total_nedo = 0usize;
+        let mut final_res = 0.0_f64;
+        for _ in 0..6 {
+            let rep = solver.step(1.0 / 24.0)?;
+            for p in &solver.x {
+                h.update(&p.x.to_bits().to_le_bytes());
+                h.update(&p.y.to_bits().to_le_bytes());
+                h.update(&p.z.to_bits().to_le_bytes());
+            }
+            h.update(&rep.residual.to_bits().to_le_bytes());
+            h.update(&(rep.nedo_iterations as u64).to_le_bytes());
+            h.update(&(rep.iterations as u64).to_le_bytes());
+            total_newton += rep.iterations;
+            total_nedo += rep.nedo_iterations;
+            final_res = rep.residual;
+        }
+        let digest = h
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        Ok((digest, final_res, total_newton, total_nedo))
+    };
+
+    let (pol_hex, pol_res, pol_newt, pol_nedo) = run_case(NewtonStrategy::nedo_default(), false)?;
+    let (fix_hex, fix_res, fix_newt, fix_nedo) = run_case(
+        NewtonStrategy::Nedo {
+            iterations: 4,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        },
+        false,
+    )?;
+    let (wh_hex, wh_res, wh_newt, wh_nedo) = run_case(
+        NewtonStrategy::Nedo {
+            iterations: 4,
+            polish: NedoPolish::FixedIterations,
+            truncation: NedoTruncation::Dat,
+            inertial_predictor: true,
+            monotone_guard: true,
+        },
+        true,
+    )?;
+    let (vbd_hex, vbd_res, vbd_newt, vbd_cyc) = run_case(
+        NewtonStrategy::SubspaceVbd {
+            cycles: 2,
+            vbd_sweeps: 2,
+            coarse_blocks: 8,
+            polish: NedoPolish::ProjectedNewton,
+        },
+        false,
+    )?;
+
+    Ok(serde_json::json!({
+        "schema": "ftx-nedo-determinism-digest/1",
+        "weights_kind": weights_kind,
+        "weights_sha256": weights.payload_sha256(),
+        "width": weights.width(),
+        "depth": weights.depth(),
+        "nedo_polished": {
+            "digest": pol_hex,
+            "final_residual_n": pol_res,
+            "newton_iters": pol_newt,
+            "nedo_iters": pol_nedo,
+        },
+        "nedo_fixed_k4": {
+            "digest": fix_hex,
+            "final_residual_n": fix_res,
+            "newton_iters": fix_newt,
+            "nedo_iters": fix_nedo,
+        },
+        "nedo_whitened_fixed_k4": {
+            "digest": wh_hex,
+            "final_residual_n": wh_res,
+            "newton_iters": wh_newt,
+            "nedo_iters": wh_nedo,
+        },
+        "subspace_vbd_polished": {
+            "digest": vbd_hex,
+            "final_residual_n": vbd_res,
+            "newton_iters": vbd_newt,
+            "vbd_cycles": vbd_cyc,
+        },
+    }))
+}
+
+/// Shared native / `wasm32` stiff-cloth (`tri_ke = 10,000 N/m` wool) evaluation workload for
+/// comparing plain `ProjectedNewton`, unwhitened/diagonal-whitened `Nedo`, and `SubspaceVbd`.
+///
+/// # Errors
+/// Invalid mesh dimensions (`nx, ny` in `4..=64`, `steps` in `1..=32`) or solver refusal.
+pub fn stiff_cloth_eval_json(
+    weights_bytes: Option<&[u8]>,
+    strategy_name: &str,
+    nx: usize,
+    ny: usize,
+    steps: usize,
+) -> Result<serde_json::Value, Refusal> {
+    use crate::cloth::{ClothModel, NewtonStrategy, Solver, grid};
+    use crate::elements::Membrane;
+    use ftx_core::receipt::Sha256;
+    use ftx_core::{RefusalCode, Vec2, Vec3};
+
+    if !(4..=64).contains(&nx) || !(4..=64).contains(&ny) || !(1..=32).contains(&steps) {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "stiff_cloth_eval_json requires nx, ny in 4..=64 and steps in 1..=32",
+        ));
+    }
+
+    let weights = match weights_bytes {
+        Some(b) if !b.is_empty() => Arc::new(NedoWeights::from_auto_bytes(b)?),
+        _ => synthetic_determinism_weights()?,
+    };
+
+    let (strategy, whitening) = match strategy_name {
+        "projected_newton" => (NewtonStrategy::ProjectedNewton, false),
+        "nedo_pn_k4" => (
+            NewtonStrategy::Nedo {
+                iterations: 4,
+                polish: NedoPolish::ProjectedNewton,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+            false,
+        ),
+        "nedo_whitened_pn_k4" => (
+            NewtonStrategy::Nedo {
+                iterations: 4,
+                polish: NedoPolish::ProjectedNewton,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+            true,
+        ),
+        "nedo_fixed_k8" => (
+            NewtonStrategy::Nedo {
+                iterations: 8,
+                polish: NedoPolish::FixedIterations,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+            false,
+        ),
+        "nedo_whitened_fixed_k8" => (
+            NewtonStrategy::Nedo {
+                iterations: 8,
+                polish: NedoPolish::FixedIterations,
+                truncation: NedoTruncation::Dat,
+                inertial_predictor: true,
+                monotone_guard: true,
+            },
+            true,
+        ),
+        "subspace_vbd_pn" => (
+            NewtonStrategy::SubspaceVbd {
+                cycles: 2,
+                vbd_sweeps: 2,
+                coarse_blocks: 16,
+                polish: NedoPolish::ProjectedNewton,
+            },
+            false,
+        ),
+        "subspace_vbd_fixed" => (
+            NewtonStrategy::SubspaceVbd {
+                cycles: 4,
+                vbd_sweeps: 2,
+                coarse_blocks: 16,
+                polish: NedoPolish::FixedIterations,
+            },
+            false,
+        ),
+        _ => {
+            return Err(Refusal::new(
+                RefusalCode::InvalidDocument,
+                format!("unknown stiff cloth strategy '{strategy_name}'"),
+            ));
+        }
+    };
+
+    let (rest, tris) = grid(0.35, 0.35, nx, ny, Vec2::ZERO);
+    let x0: Vec<Vec3> = rest.iter().map(|p| Vec3::new(p.x, p.y, 0.40)).collect();
+    let mut fixed = vec![[false; 3]; x0.len()];
+    for f in fixed.iter_mut().take(nx + 1) {
+        *f = [true; 3];
+    }
+    let model = ClothModel::new(
+        rest,
+        &tris,
+        Membrane::orthotropic(10_000.0, 10_000.0, 0.25, 4_000.0, 1.0),
+        1e-4,
+        0.28,
+    )?;
+    let mut solver = Solver::new(model, x0, &fixed, Vec3::new(0.0, 0.0, -9.81));
+    if matches!(strategy, NewtonStrategy::Nedo { .. }) {
+        solver.set_nedo_weights(Arc::clone(&weights));
+        solver.set_nedo_diagonal_whitening(whitening);
+    }
+    solver.newton_strategy = strategy;
+
+    let mut newton_iters = 0usize;
+    let mut aux_iters = 0usize;
+    let mut factorizations = 0usize;
+    let mut final_res = 0.0_f64;
+    let mut final_energy = 0.0_f64;
+    let mut fixed_budget = false;
+    for _ in 0..steps {
+        let rep = solver.step(1.0 / 60.0)?;
+        newton_iters += rep.iterations;
+        aux_iters += rep.nedo_iterations;
+        factorizations += rep.factorizations;
+        final_res = rep.residual;
+        final_energy = rep.energy_end;
+        fixed_budget |= rep.nedo_fixed_budget;
+    }
+
+    let mut h = Sha256::new();
+    for p in &solver.x {
+        h.update(&p.x.to_bits().to_le_bytes());
+        h.update(&p.y.to_bits().to_le_bytes());
+        h.update(&p.z.to_bits().to_le_bytes());
+    }
+    let digest = h
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+
+    Ok(serde_json::json!({
+        "schema": "ftx-stiff-cloth-eval/1",
+        "strategy": strategy_name,
+        "verts": solver.x.len(),
+        "tris": solver.model.membranes.len(),
+        "steps": steps,
+        "newton_iters": newton_iters,
+        "aux_iters": aux_iters,
+        "factorizations": factorizations,
+        "final_residual_n": final_res,
+        "final_energy_j": final_energy,
+        "fixed_budget": fixed_budget,
+        "digest": digest,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
