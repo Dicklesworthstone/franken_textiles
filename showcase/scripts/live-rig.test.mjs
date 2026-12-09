@@ -45,7 +45,7 @@ test("a dragged hand follows its target within limits and the speed cap", { skip
   const dofs = poser.grab(wrist, p0);
   assert.ok(dofs.includes("elbowL.forward") && dofs.includes("shoulderL.outward"), dofs.join(","));
   let maxStep = 0, remaining = Infinity;
-  for (let f = 0; f < 90; f++) {
+  for (let f = 0; f < 180; f++) {  // 3 s: the poser moves each joint at most 1 rad/s
     const a = Math.min(1, f / 60);
     const before = poser.values();
     remaining = poser.solve([p0[0], p0[1] - 0.15 * a, p0[2] + 0.10 * a], 1 / 60);
