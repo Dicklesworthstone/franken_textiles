@@ -175,8 +175,8 @@ export default function LiveRoom() {
             <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy, colour by
               colour, in WebGPU compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024.
               The neural optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs on
-              request the way the production solver runs it: every step keeps NeDO&rsquo;s lowest-energy iterate, never
-              one that raised the energy, and block descent finishes it:{" "}
+              request, guarded as the production solver guards it: every step keeps NeDO&rsquo;s lowest-energy iterate,
+              never one that raised the energy, and block descent finishes it:{" "}
               {nedo ? <>currently active (<a href={vbdHref}>switch back to vertex block descent</a>).</> : <><a href={nedoHref}>{nedoHref}</a>.</>}</p>
           </aside>
         </div>

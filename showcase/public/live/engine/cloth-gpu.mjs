@@ -972,62 +972,75 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
 // NeDO's monotone guard (production cloth.rs `monotone_guard`): after each gradient pass, G at the current iterate is
 // the sum of grad.w; the substep keeps its lowest-G iterate in xBest, and MODE 1 (after the last proposal's gradient)
 // returns it, so a learned step that raises G is never kept. MODE 2 (opt-in, after the polish) only measures what the
-// polish lowered G by. One workgroup. guard (f32): 0 best G, 1 G at the start, 2 evaluations this substep, 3 the best
-// one's index; totals since creation: 4 substeps, 5 substeps a proposal improved on the start, 6 Σ(G start − G best),
-// 7 Σ(G last − G best) where the last proposal was rolled back, 8 those roll-backs, 9 evaluations, 10 Σ G start,
-// 11 Σ(G best − G polished), 12 substeps measured (J).
+// polish lowered G by. One workgroup.
+// Iterates are ranked by Σ_i (share_i − best share_i), the best iterate's shares kept in xBest.w: nearby f32 values
+// subtract exactly, so an unchanged iterate is exactly a tie (kept, not refused) and the ranking does not drown in the
+// rounding of the absolute G (0.6 J on the trousers, resolved to ~4e-8 J, against ~1e-8 J of kinetic energy at rest).
+// guard (f32): 0 best G, 1 G at the start, 2 evaluations this substep, 3 the best one's index; totals since creation:
+// 4 substeps, 5 substeps a proposal improved on the start, 6 Σ(G start − G best), 7 Σ(G last − G best) where the last
+// proposal was rolled back, 8 those roll-backs, 9 evaluations, 10 Σ G start, 11 Σ(G kept − G polished), 12 substeps
+// measured (J).
 const GUARD = STRUCTS + /* wgsl */ `
 override MODE: u32 = 0u;   // 0 track, 1 finish, 2 measure
 override FINISH: bool = MODE == 1u;
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<storage, read> grad: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
-@group(0) @binding(3) var<storage, read_write> xBest: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> xBest: array<vec4f>;   // best iterate's positions, its shares of G in w
 @group(0) @binding(4) var<storage, read_write> guard: array<f32>;
-var<workgroup> sSum: array<f32, 256>;
+var<workgroup> sAbs: array<f32, 256>;
+var<workgroup> sDif: array<f32, 256>;
 var<workgroup> keep: u32;
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_index) li: u32) {
-  var s = 0.0;
-  for (var i = li; i < C.n; i += 256u) { s += grad[i].w; }
-  sSum[li] = s;
+  var a = 0.0;
+  var d = 0.0;
+  for (var i = li; i < C.n; i += 256u) { let e = grad[i].w; a += e; d += e - xBest[i].w; }
+  sAbs[li] = a;
+  sDif[li] = d;
   workgroupBarrier();
   for (var w = 128u; w > 0u; w >>= 1u) {
-    if (li < w) { sSum[li] += sSum[li + w]; }
+    if (li < w) { sAbs[li] += sAbs[li + w]; sDif[li] += sDif[li + w]; }
     workgroupBarrier();
   }
   if (MODE == 2u) {
     if (li == 0u) {
-      let G = sSum[0];
-      if (finite1(G) && finite1(guard[0])) { guard[11] += guard[0] - G; }
+      let dG = sDif[0];
+      if (finite1(dG) && finite1(guard[0])) { guard[11] -= dG; }
       guard[12] += 1.0;
     }
     return;
   }
   if (li == 0u) {
-    let G = sSum[0];
+    let G = sAbs[0];
+    let dG = sDif[0];
     let okG = finite1(G);
+    let bestOk = finite1(guard[0]);
     let k = guard[2];
-    // the first evaluation of a substep is the start; a non-finite G (including -Inf) never beats it
-    let better = k == 0.0 || (okG && (!finite1(guard[0]) || G < guard[0]));
+    // the first evaluation of a substep is the start; later ones win by lowering the shares' sum; a non-finite G
+    // (including -Inf) never wins, and any finite G beats a non-finite best
+    let better = k == 0.0 || (okG && (!bestOk || (finite1(dG) && dG < 0.0)));
+    let tie = !better && okG && bestOk && dG == 0.0;
     if (k == 0.0) { guard[1] = G; if (okG) { guard[10] += G; } }
-    if (better) { guard[0] = G; guard[3] = k; }
+    if (better) { guard[0] = select(guard[0] + dG, G, k == 0.0 || !bestOk); guard[3] = k; }
     guard[2] = k + 1.0;
     guard[9] += 1.0;
     if (FINISH) {
       guard[4] += 1.0;
       if (guard[3] > 0.0) { guard[5] += 1.0; }
       if (finite1(guard[1]) && finite1(guard[0])) { guard[6] += guard[1] - guard[0]; }
-      if (!better) { if (okG && finite1(guard[0])) { guard[7] += G - guard[0]; } guard[8] += 1.0; }
+      if (!better && !tie) { if (okG && finite1(dG)) { guard[7] += dG; } guard[8] += 1.0; }
       guard[2] = 0.0;
     }
-    keep = select(0u, 1u, better);
+    keep = select(0u, 1u, better || tie);
   }
   workgroupBarrier();
-  let better = keep != 0u;
+  let kept = keep != 0u;
+  // track: a new best becomes xBest; finish: a kept last iterate becomes xBest too (MODE 2's baseline), a refused one
+  // is replaced by xBest (x.w is carried, not used)
   for (var i = li; i < C.n; i += 256u) {
-    if (!FINISH && better) { xBest[i] = x[i]; }
-    if (FINISH && !better) { x[i] = xBest[i]; }
+    if (kept) { xBest[i] = vec4f(x[i].xyz, grad[i].w); }
+    if (FINISH && !kept) { x[i] = vec4f(xBest[i].xyz, x[i].w); }
   }
 }`;
 

@@ -16,7 +16,10 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of
   - friction at edge midpoints as well as at vertices;
   - the exported drape settled onto the live contact model before it is shown.
 
-  NeDO remains available at `/live/?solver=nedo` and on `/live/bench/`.
+  NeDO remains available at `/live/?solver=nedo` and on `/live/bench/`. Since 2026-12-09 it runs guarded, as the
+  production solver runs it: the same potential as block descent (damping, friction band, cloth-cloth pairs), every
+  substep keeps NeDO's lowest-energy iterate and block descent polishes it (Measurements, "NeDO on the page,
+  guarded").
 - Built: the WebGPU VBD solver (default, with 3-DOF rigid coarse translation correction and 10/s velocity damping)
   and opt-in NeDO network, the rig, IK and drag, GPU body contact, GPU pair-force cloth-cloth penalty contact,
   the live loop, `/live/` (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult
@@ -33,8 +36,7 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of
 - Cloth-cloth contact (verified and closed 2026-12-09 across `ftx-ruyy.3.7`, `ftx-ruyy.3`, and `ftx-ruyy`):
   pair-force cloth-cloth penalty contact with rest-gap exclusion (`public/live/engine/self-gpu.mjs`, applied
   to both vertex and edge-midpoint pairs inside each vertex's initial gap) is **on by default** on `/live/`
-  (replacing the earlier opt-in NeDO DAT truncation path, which remains opt-in only under `?solver=nedo` since
-  VBD is the shipped default). All 8 live-cloth test scripts (`22/22` tests, `0` fail, `0` skip) passed on
+  for both solvers (DAT truncation of NeDO's updates or of the solved step stays opt-in, `truncate: true`). All 8 live-cloth test scripts (`22/22` tests, `0` fail, `0` skip) passed on
   headless Chromium SwiftShader against the freshly rebuilt `showcase/out`: all four garments (`bolero` `0.08 mm`,
   `trousers` `0.12 mm`, `sundress` `0.33 mm`, `dolman` `0.07 mm` hold drift) finished 2 s scripted poses with
   `0` body crossings, `0` cloth-cloth crossings, and `0` grid overflows; `live-self` reduced sheet crossings
@@ -191,7 +193,7 @@ Safari-safe fallback build.
 ## No-claim boundaries
 
 The live view is a fixed-budget preview on a synthetic form (ten block-descent sweeps per substep, or NeDO's
-passes): not a Newton-tolerance equilibrium,
+guarded passes and ten polish sweeps): not a Newton-tolerance equilibrium,
 not a fit claim, and its speed figures are the visitor's hardware, not ours. Parity (network vs PyTorch)
 and physics (known answers) are reported separately, as everywhere in this project.
 
@@ -367,8 +369,8 @@ certified drape):
   trousers settle 3.7 mm over 0.8 s at a speed falling to 0.009 m/s, and stretch stays at p95 0.70 %.
 - **The rest of the trousers' sag.** Smoothed lagged friction treats slip below ε_v·h per step as sticking, which
   lets a resting garment creep at up to about ε_v. Block descent now takes the production session's
-  ε_v = 1 mm/s; NeDO keeps the 10 mm/s it was trained with. With that, the trousers' waist stops sinking 0.17 s
-  into the hold.
+  ε_v = 1 mm/s (NeDO too since 2026-12-09; it had kept the 10 mm/s it was trained with). With that, the trousers'
+  waist stops sinking 0.17 s into the hold.
 - **The settle now ends with motion.** After its creeping part, `settle()` runs 40 ordinary frames at the same pose.
   Without them the trousers sagged another 4 mm in the first 0.4 s, then stopped. They now do it before the first
   picture.
@@ -489,3 +491,50 @@ Production ends with no crossings, at 0.003 m/s.
 
 Not covered: production's sessions sample only the arms (the woman's and child's forms also a sit or trunk channel),
 so leg, elbow and trunk poses on the live page have no production motion to compare with.
+
+### NeDO on the page, guarded (2026-12-09)
+
+The maintainer still saw, under `?solver=nedo`, an unrealistic drape, cloth through cloth, cloth with no thickness
+and clothes moving on their own. The NeDO path lacked everything block descent had been given:
+- **No cloth-cloth contact.** The page turned it on for block descent only, so NeDO's layers lay in and passed
+  through one another.
+- **No damping, and a friction band ten times wider** (10 mm/s, the checkpoint's), so a held garment could creep at
+  up to 1 cm/s.
+- **No energy check.** NeDO kept whatever its last pass proposed. Out of distribution on this cloth (above), a
+  proposal that raised the incremental potential G was kept, and the held bolero sped up (39 mm in 0.5 s).
+
+What changed (`cloth-gpu.mjs`, `live-engine.mjs`):
+- **Both solvers minimise the same G**: damping 10/s, the session's ε_v, the cloth-cloth pair penalty (3 mm,
+  20,000 N/m).
+- **Every gradient pass also gives G.** Each element writes its share of the energy in its force vector's w,
+  `VERTEX` adds the vertex's own terms (inertia and gravity from x̃, the penalties, the lagged friction) into
+  `grad.w`.
+- **`GUARD` keeps the substep's lowest-G iterate** (production's `monotone_guard`); after the last proposal a worse
+  iterate is replaced by it. Iterates are ranked by the sum of per-vertex share differences from the best one, so
+  an unchanged iterate is an exact tie and the ranking does not drown in the rounding of the absolute G (0.6 J on
+  the trousers).
+- **Then `polish` block-descent sweeps** (default 10) from the kept iterate. Production's default NeDO polishes with
+  projected Newton; the GPU has block descent. The page says "NeDO + block descent".
+
+Checks (SwiftShader, correctness only; probes `energy-fd.mjs`, `hold-probe.mjs`, `live-compare.mjs`, session scratch):
+- **G is the potential of the GPU gradient.** Along the gradient and a random direction, G(x + s·d) − G(x − s·d)
+  against ∫ g·d (24-panel trapezoid), s = 0.1 and 0.3 mm: within 0.5 % on the bolero (axis-aligned softening,
+  quadratic hinges, body and cloth-cloth contact, friction), 0.8 % on the sundress (principal softening, Discrete
+  Shells), 0.9 % on the trousers (elastic segments). A 3-point rule disagreed by 30 %: hundreds of resting vertices
+  sit at a penalty's kink, where the slope is continuous and the curvature is not. Measured before the cloth-cloth
+  friction terms were added (their energy is written beside their force the same way).
+- **Hold, bolero, 0.5 s after settling:** drift 0.16 mm RMS (block descent 0.13 mm), fastest vertex 1.3 mm/s
+  (0.9 mm/s), kinetic energy 4.5e-9 J falling to 4.0e-9 J (block descent 2.9e-9 J).
+- **`live-engine.test.mjs`, `LIVE_SOLVER=nedo`, bolero, 2 s of scripted poses: passes.** Hold drift 0.10 mm, no cloth
+  edge through the cloth, no vertex inside the form, closest 1.82 mm, worst p95 stretch 6.8 % (block descent 6.9 %).
+- **Against production, bolero 35° → 90° → 35° at 50°/s, then 1 s:** 7.3 mm RMS after the hold (p95 13.4 mm, max
+  20 mm; block descent 7.7 mm), no crossings (production 2), p95 stretch 1.04 % (production 1.68 %), at rest
+  (0.003 m/s).
+- **What the network itself does.** Its step scale settles at e⁻¹⁶ ≈ 1e-7 m per pass at rest (it proposes nothing
+  below `gTol`, 1e-5 N RMS) and near e⁻¹⁰ ≈ 0.05 mm while the arms move. Over the settle (380 substeps) its kept
+  passes lowered G by 1.00e-2 J from free flight and the polish by a further 1.11e-2 J; in the hold both are near
+  zero, and in 94 of 120 held substeps its last proposal was worse than an earlier one and was refused. Whether the
+  network lets the polish run fewer sweeps is not measured.
+- **The page** `/live/?solver=nedo` goes live on SwiftShader with no page errors.
+
+Not measured: NeDO on the dolman, sundress and trousers, and any real-GPU cost (`/live/bench/` has the rows).
