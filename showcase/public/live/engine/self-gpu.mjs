@@ -25,7 +25,7 @@
 // overtaking it and showing through.
 
 const COMMON = /* wgsl */ `
-struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, band: f32, pad1: u32,
+struct SelfParams { n: u32, T: u32, E: u32, mask: u32, capacity: u32, edgeList: u32, band: f32, points: u32,
   cell: f32, pad: f32, query: f32, budget: f32, margin: f32, gamma: f32, penaltyR: f32, penaltyK: f32 };
 fn cellOf(p: vec3f, c: f32) -> vec3i { return vec3i(floor(p / c)); }
 fn bucket(c: vec3i, mask: u32) -> u32 {
@@ -417,27 +417,40 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   x[i] = vec4f(p.xyz + applied[i].xyz, p.w);
 }`;
 
-// Penalty planes at the substep's start: the closest other (non-incident) cloth triangle within r, its closest point
-// and the unit direction from it to the vertex (two-sided cloth: the side the vertex is on), after the body planes in
-// the contact buffer: contact[3(n + E) + 2i] = (point, active), [.. + 1] = (normal, -).
+// Penalty planes at the substep's start, for each vertex and each edge's midpoint: the closest cloth triangle within
+// the query radius that shares no vertex with it, its closest point and the unit direction from it to the point
+// (two-sided cloth: the side the point is on), after the body planes in the contact buffer:
+// contact[3(n + E) + 2i] = (point, found), [.. + 1] = (normal, its radius), i < n a vertex, i = n + e edge e.
+// Vertex planes alone let an edge slide sideways through a neighbouring panel's triangle near a seam while both its
+// ends stay clear (the dolman's underarm); the midpoint planes see that edge-edge approach.
+// Rest exclusion: the first time it runs (the exported drape, which production settled free of crossings) each point
+// records its gap to the nearest other cloth, between 0.5 mm and r, and its penalty acts only inside that gap from then
+// on. Cloth that production keeps closer than r at rest (the trousers' gathers sit 2-3 mm apart) is not pushed apart,
+// and nothing may close further. A plane is recorded out to the query radius, so a step that would enter the radius
+// from outside it is caught by the block solve's active-set refinement.
 const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> S: SelfParams;
 @group(0) @binding(1) var<storage, read> xPrev: array<vec4f>;
 @group(0) @binding(3) var<storage, read> tri: array<vec4u>;
 @group(0) @binding(4) var<storage, read> grid: array<u32>;
 @group(0) @binding(5) var<storage, read_write> contact: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> restR: array<f32>;
+@group(0) @binding(7) var<storage, read> inc: array<u32>;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
-  if (i >= S.n) { return; }
-  let p = xPrev[i].xyz;
+  if (i >= S.points) { return; }
+  // the point's ends: a vertex is both, an edge's midpoint has two
+  var ea = i; var eb = i;
+  if (i >= S.n) { ea = inc[S.edgeList + 2u * (i - S.n)]; eb = inc[S.edgeList + 2u * (i - S.n) + 1u]; }
+  let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
   let b = bucket(cellOf(p, S.cell), S.mask);
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
-  var best = S.penaltyR; var q = vec3f(0.0); var nrm = vec3f(0.0); var found = false;
+  var best = S.query; var q = vec3f(0.0); var nrm = vec3f(0.0); var found = false;
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
-    if (v.x == i || v.y == i || v.z == i) { continue; }
+    if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
     let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
     let cq = closestOnTri(a, bb, c, p);
     let d = length(p - cq);
@@ -447,9 +460,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
     }
   }
+  var r = restR[i];
+  if (r == 0.0) { r = clamp(best, 5e-4, S.penaltyR); restR[i] = r; }
   let k = 3u * (S.n + S.E) + 2u * i;
   contact[k] = vec4f(q, select(0.0, 1.0, found && dot(nrm, nrm) > 0.0));
-  contact[k + 1u] = vec4f(nrm, 0.0);
+  contact[k + 1u] = vec4f(nrm, r);
 }`;
 
 const nextPow2 = v => 2 ** Math.ceil(Math.log2(Math.max(2, v)));
@@ -460,11 +475,11 @@ export class SelfContact {
    * @param {import("./cloth-gpu.mjs").ClothSim} sim  built with `selfContact` (its contact buffer has room for the
    *   penalty planes and its NeDO runs split: propose, truncate, apply)
    * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number,
-   *   bodyBand?:number}} o
+   *   bodyBand?:number, edgePlanes?:boolean}} o
    *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
    *   substep from its inertial path, far more than any acceleration needs in 1/300 s), damping γ (0.85), penalty r (m, 2 mm)
    *   and k (N/m, 1000; upstream NeDO's), and the body band (m, default the body contact radius + 2 mm) within which
-   *   a step away from the form is never truncated
+   *   a step away from the form is never truncated; edgePlanes (default true) adds a penalty plane per edge midpoint
    */
   constructor(device, sim, o = {}) {
     this.device = device;
@@ -496,7 +511,8 @@ export class SelfContact {
     this.params = { thickness, gamma, query, margin, pad, cell, budget: 0.5 * gamma * query, longest };
     this.uniform = buf(64, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const u = new ArrayBuffer(64);
-    new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, 0]);
+    const points = o.edgePlanes === false ? n : n + E;  // penalty planes: the vertices, then the edges' midpoints
+    new Uint32Array(u, 0, 8).set([n, T, E, H - 1, this.capacity, sim.edgeListBase, 0, points]);
     new Float32Array(u, 32, 8).set([cell, pad, query, 0.5 * gamma * query, margin, gamma, penaltyR, penaltyK]);
     const band = o.bodyBand ?? sim.contact.radius + 2e-3;
     new Float32Array(u, 24, 1).set([band]);
@@ -508,6 +524,7 @@ export class SelfContact {
     this.grid = buf(4 * (H + 2 + this.capacity));
     this.overflow = buf(16);
     this.pred = buf(16 * n);
+    this.restR = buf(4 * (n + E));  // zero: recorded on the first penalty pass (vertices, then edge midpoints)
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
@@ -525,7 +542,7 @@ export class SelfContact {
       { p: p.count, g: group(p.count, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.counts]]), n: nt },
       { p: p.scan, g: group(p.scan, [[0, U], [1, this.counts], [2, this.grid]]), n: 1 },
       { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
-      { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf]]), n: Math.ceil(n / 64) },
+      { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf], [6, this.restR], [7, sim.inc]]), n: Math.ceil(points / 64) },
     ];
     // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
     const truncation = dx => [

@@ -438,14 +438,24 @@ fn relax(i: u32) {
     }
   }
   // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane at the substep's start
-  var sn = vec3f(0.0); var sd = 1e30;
+  var sn = vec3f(0.0); var sd = 1e30; var sr = 0.0;
   if ((C.flags & 4u) != 0u) {
     let q = 3u * (C.n + C.E) + 2u * i;
     let s0 = contact[q];
     if (s0.w != 0.0) {
       sn = contact[q + 1u].xyz;
+      sr = contact[q + 1u].w;  // this vertex's radius (rest exclusion)
       sd = dot(sn, xi - s0.xyz);
-      if (sd < P.c.y) { f += P.c.z * (P.c.y - sd) * sn; H += P.c.z * outer(sn, sn); }
+      if (sd < sr) { f += P.c.z * (sr - sd) * sn; H += P.c.z * outer(sn, sn); }
+    }
+    // the edges' midpoint planes: ½·k·max(0, r_e − d)² at m = (x_i + x_o)/2
+    for (var j = e0; j < e1; j++) {
+      let slot = C.eBase + C.n + 1u + 2u * j;
+      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      if (contact[qe].w == 0.0) { continue; }
+      let pe = contact[qe + 1u];
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      if (d < pe.w) { f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); }
     }
   }
   var dx = solve3(H, f);
@@ -453,7 +463,7 @@ fn relax(i: u32) {
   // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
   var more = false;
   if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
-  if (sd < 1e29 && sd >= P.c.y && sd + dot(sn, dx) < P.c.y) { f += P.c.z * (P.c.y - sd) * sn; H += P.c.z * outer(sn, sn); more = true; }
+  if (sd < 1e29 && sd >= sr && sd + dot(sn, dx) < sr) { f += P.c.z * (sr - sd) * sn; H += P.c.z * outer(sn, sn); more = true; }
   for (var j = e0; j < e1; j++) {
     let slot = C.eBase + C.n + 1u + 2u * j;
     let q = 3u * (C.n + inc[slot]);
@@ -462,6 +472,18 @@ fn relax(i: u32) {
     let nrm = contact[q + 1u].xyz;
     let d = dot(nrm, 0.5 * (xi + x[inc[slot + 1u]].xyz) - ce.xyz);
     if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
+  }
+  if ((C.flags & 4u) != 0u) {
+    for (var j = e0; j < e1; j++) {
+      let slot = C.eBase + C.n + 1u + 2u * j;
+      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      if (contact[qe].w == 0.0) { continue; }
+      let pe = contact[qe + 1u];
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
+        f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); more = true;
+      }
+    }
   }
   if (more) { dx = solve3(H, f); }
   let len = length(dx);
@@ -623,14 +645,24 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       g += 0.5 * P.b.w * lamE * frictionScale(length(ut), P.c.x) * ut;
     }
   }
-  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, r and k in P.c.yz
+  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, k in P.c.z, the vertex's own
+  // radius (rest exclusion) in the plane's w
   if ((C.flags & 4u) != 0u) {
     let q = 3u * (C.n + C.E) + 2u * i;
     let s0 = contact[q];
     if (s0.w != 0.0) {
       let sn = contact[q + 1u].xyz;
       let d = dot(sn, xi - s0.xyz);
-      if (d < P.c.y) { g -= P.c.z * (P.c.y - d) * sn; }
+      let sr = contact[q + 1u].w;
+      if (d < sr) { g -= P.c.z * (sr - d) * sn; }
+    }
+    for (var j = e0; j < e1; j++) {
+      let slot = C.eBase + C.n + 1u + 2u * j;
+      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      if (contact[qe].w == 0.0) { continue; }
+      let pe = contact[qe + 1u];
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; }
     }
   }
   grad[i] = vec4f(g, 0.0);
@@ -880,7 +912,7 @@ export class ClothSim {
     this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
     this.grad = buf(n * 16);
     // vertex planes, then edge-midpoint planes, then (cloth-cloth contact) a penalty plane per vertex
-    this.contactBuf = buf((n + this.E) * 48 + (o.selfContact ? n * 32 : 0));
+    this.contactBuf = buf((n + this.E) * 48 + (o.selfContact ? (n + this.E) * 32 : 0));
     this.triForce = buf(3 * T * 16);
     this.hingeForce = buf(Math.max(1, 4 * H + 2 * nEl) * 16);
     this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);

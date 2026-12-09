@@ -410,6 +410,17 @@ Production ends with no crossings, at 0.003 m/s.
   other triangle within 3 mm at 20,000 N/m, as a block in each vertex's Newton step, with no truncation. The cloth
   ended with no crossings, 7.0 mm RMS from production (p95 11.5 mm, max 19 mm), p95 stretch 1.07 % (production
   1.68 %), at rest.
+- **The trousers needed rest exclusion.** At 3 mm and 20,000 N/m the penalty fought the trousers' waistband elastic:
+  the gathers sit 2–3 mm apart at rest, and the held trousers kept pumping (27 mm RMS, 0.15 m/s, p95 stretch 7.4 %).
+  At 2 mm they held (0.38 mm, p95 0.79 %), but the bolero then ended its arm move with 13 crossings.
+- **Rest exclusion serves both.** Each vertex now records its gap to the nearest other cloth on the first substep
+  (between 0.5 mm and 3 mm); its penalty acts only inside that gap. Results:
+  - bolero up and down at 57°/s: no crossings, 7.3 mm RMS from production (p95 12.2 mm, max 17.6 mm), at rest.
+    `certify` (repair lifted cloth by at most 0.65 mm) settled that end state in 27 steps and moved it 1.5 mm RMS
+    (p95 3.0 mm, max 7.2 mm).
+  - trousers: hold settles (2.4 mm RMS over 0.5 s, p95 stretch 1.0 %).
+- **Trousers against production**, arms 35° → 45° → 35° (the 2 mm variant): 3.8 mm RMS (p95 7.4 mm, max 15 mm),
+  p95 stretch 0.80 % vs 0.85 %, no crossings either side.
 
 **Bolero, the old "Arms up" (35° → 130° → 35°):**
 - **At the poser's old 3.2 rad/s (180°/s) both solvers tangled the jacket.** Production ended with 77 crossings and
