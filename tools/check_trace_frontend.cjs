@@ -524,7 +524,7 @@ test('compiled WASM bundles share the exact source stamp, export surface, and Cl
     assert.ok(bytes.length <= CLOUDFLARE_LIMIT, `${b.label}: ${bytes.length} B exceeds 25 MiB Cloudflare limit`);
     const jsText = fs.readFileSync(jsPath, 'utf8');
     assert.ok(bytes.toString('latin1').includes(expectedStamp), `${b.label}: binary missing stamp ${expectedStamp}`);
-    const missingTop = expectedTopLevel.filter(sym => !new RegExp(`export (?:function|class) ${sym}\\b`).test(jsText));
+    const missingTop = expectedTopLevel.filter(sym => !new RegExp(`(?:export (?:function|class) ${sym}\\b|export \\{[^}]*\\b${sym}\\b)`).test(jsText));
     assert.deepEqual(missingTop, [], `${b.label}: missing top-level exports vs web/pkg/ftx_wasm.d.ts`);
     const missingMethods = expectedSessionMethods.filter(m => !new RegExp(`\\b${m}\\s*\\(`).test(jsText));
     assert.deepEqual(missingMethods, [], `${b.label}: missing WebDrapeSession methods vs web/pkg/ftx_wasm.d.ts`);

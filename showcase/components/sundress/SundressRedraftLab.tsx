@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import SiteHeader from "../site/SiteHeader";
 import SiteFooter from "../site/SiteFooter";
 import Crumbs from "../site/Crumbs";
-import { SUNDRESS_WEARERS } from "../../public/labs/sundress-redraft.mjs";
+import { SUNDRESS_WEARERS } from "../../public/labs/sundress-wearers.mjs";
 import "./sundress-redraft.css";
 
 type CutKind = "dress" | "light";

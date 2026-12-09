@@ -11,36 +11,15 @@
 //   and names the checked second cut distinctly (`SUNDRESS_REDRAFT_*`).
 // - Never silently clamp an invalid geometry: any refusal from `ftx` surfaces directly.
 import { getStudioEngine } from "./studio-engine.mjs";
+import { SUNDRESS_WEARERS } from "./sundress-wearers.mjs";
+
+export { SUNDRESS_WEARERS };
 
 const TODAY = "2026-10-12";
 const CREATED = "2026-10-12T00:00:00Z";
 
 export const DEFAULT_BUST_BAND_MM = [20, 40, 65];
 export const DEFAULT_WAIST_BAND_MM = [25, 60, 90];
-
-export const SUNDRESS_WEARERS = [
-  {
-    id: "close",
-    label: "Close (93.5 / 77.0 cm)",
-    chestCm: 93.5,
-    waistCm: 77.0,
-    note: "Fixed 94 / 78 cm dress falls below minimum bust (+5 mm) and waist (+10 mm) ease.",
-  },
-  {
-    id: "beyond",
-    label: "Beyond garment (96.5 / 80.5 cm)",
-    chestCm: 96.5,
-    waistCm: 80.5,
-    note: "Model exceeds the fixed dress by 25 mm at both bust and waist (negative ease).",
-  },
-  {
-    id: "reference",
-    label: "Reference (90.0 / 72.0 cm)",
-    chestCm: 90.0,
-    waistCm: 72.0,
-    note: "Nominal reference form: unchanged ease request matches the fixed draft 1:1.",
-  },
-];
 
 export function buildFitSpec(reqBustEaseMm = 40, reqWaistEaseMm = 60) {
   const bustBand =
