@@ -331,7 +331,7 @@ export default function SundressRedraftLab() {
   );
 
   useEffect(() => {
-    const worker = new Worker(new URL("../../public/labs/sundress-redraft.mjs", import.meta.url), {
+    const worker = new Worker("/labs/sundress-redraft.mjs", {
       type: "module",
     });
     workerRef.current = worker;

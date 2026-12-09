@@ -5,7 +5,7 @@
 //   node scripts/stage-nedo-weights.mjs [PATH]      (default: $FTX_NEDO_WEIGHTS)
 //
 // Upstream: https://github.com/zhojyu/nedo @ ef77a7c9, checkpoints/2026-12-05.pt, Apache-2.0.
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseFtxnedo } from "../public/live/engine/nedo-weights.mjs";
@@ -35,13 +35,26 @@ export async function verifyPinned(bytes) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const source = process.argv[2] || process.env.FTX_NEDO_WEIGHTS;
+  const ensure = process.argv.includes("--ensure");
+  const positional = process.argv.slice(2).find(a => !a.startsWith("--"));
+  const source = positional || process.env.FTX_NEDO_WEIGHTS;
+  if (ensure && (!source || !existsSync(source))) {
+    if (existsSync(STAGED)) {
+      await verifyPinned(readFileSync(STAGED));
+      chmodSync(STAGED, 0o644);
+      console.log(`verified staged ${STAGED} (payload ${PINNED.payloadSha256})`);
+      process.exit(0);
+    }
+    console.error(`missing ${STAGED}; set FTX_NEDO_WEIGHTS or run: node scripts/stage-nedo-weights.mjs PATH.ftxnedo`);
+    process.exit(2);
+  }
   if (!source || !existsSync(source)) {
-    console.error("usage: node scripts/stage-nedo-weights.mjs PATH.ftxnedo (or set FTX_NEDO_WEIGHTS); convert with tools/nedo/convert_nedo.py");
+    console.error("usage: node scripts/stage-nedo-weights.mjs [--ensure] [PATH.ftxnedo] (or set FTX_NEDO_WEIGHTS); convert with tools/nedo/convert_nedo.py");
     process.exit(2);
   }
   await verifyPinned(readFileSync(source));
   copyFileSync(source, STAGED);
+  chmodSync(STAGED, 0o644);
   await verifyPinned(readFileSync(STAGED));
   console.log(`staged ${STAGED} (payload ${PINNED.payloadSha256})`);
 }

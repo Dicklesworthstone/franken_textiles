@@ -16,6 +16,20 @@
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 /workbench/pkg/*
   Cache-Control: public, no-cache, no-transform
+/live/engine/wasm/*
+  Cache-Control: public, no-cache, no-transform
+/live/engine/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/live/nedo-2026-12-05.ftxnedo
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/live/bolero/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/live/dolman/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/live/sundress/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+/live/trousers/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 /icons/*
   Cache-Control: public, max-age=86400
 

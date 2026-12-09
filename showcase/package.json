@@ -4,7 +4,9 @@
   "scripts": {
     "dev": "next dev",
     "workbench": "sh scripts/stage-workbench.sh",
-    "build": "bun run workbench && next build",
+    "live-engine": "sh scripts/stage-live-engine.sh",
+    "live-weights": "node scripts/stage-nedo-weights.mjs --ensure",
+    "build": "bun run workbench && bun run live-engine && bun run live-weights && next build",
     "deploy": "bun run build && wrangler deploy && wrangler deploy --config www-redirect/wrangler.jsonc",
     "films": "node scripts/render-films.mjs"
   },

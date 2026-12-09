@@ -470,7 +470,7 @@ export default function FrictionSledLab() {
 
   // Live WASM calibration verification whenever active synthetic surface state or consent changes.
   useEffect(() => {
-    const worker = new Worker(new URL("../public/labs/friction-sled-worker.mjs", import.meta.url), {
+    const worker = new Worker("/labs/friction-sled-worker.mjs", {
       type: "module",
     });
     workerRef.current = worker;
