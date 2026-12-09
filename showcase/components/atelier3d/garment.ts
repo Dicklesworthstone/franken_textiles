@@ -12,6 +12,8 @@ export interface DressOptions {
   sewn?: ArrayLike<number>;
   /** How the unsewn edges are finished: a bound edge with two cords, or a turned and stitched hem. */
   edge?: "braid" | "hem";
+  /** Displayed shell thickness in metres (0 draws the exact mid-surface; positive extrudes face, reverse and rim). */
+  thickness?: number;
 }
 
 /** For every vertex, the flat-pattern distance in metres to the nearest of the given edges, capped at 8 cm. */
@@ -71,9 +73,9 @@ const hook = (edge: DressOptions["edge"], tintAmount: { value: number }) => ({
  * flat pattern in metres (two numbers per vertex), which is what lays the weave along the grain.
  */
 export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, fabric: Fabric, options: DressOptions = {}) {
-  // Curved tessellation or an extruded shell can extend past a neighbouring panel.
-  // Yarn, seam relief and smooth normals shade the exact contact surface.
-  const shell = new ClothShell(topology, 0, options.sewn, 0);
+  // Keep levels = 0 (exact solver triangles, no curved Phong overshoot); extrude face/reverse/rim only to the
+  // requested clearance-safe physical thickness.
+  const shell = new ClothShell(topology, options.thickness ?? 0, options.sewn, 0);
   shell.attribute("uv", flat, 2);
   shell.rest(flat);
   const n = topology.vertices, count = new Map<number, number>();

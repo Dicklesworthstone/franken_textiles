@@ -437,7 +437,13 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         vertices: m, triangles: meshTris,
         seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
         panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
-      }, Float32Array.from(flat, v => v / 1000), material.look, { sewn: toThree(meshXyz), edge: material.edge ?? "braid" });
+      }, Float32Array.from(flat, v => v / 1000), material.look, {
+        sewn: toThree(meshXyz),
+        edge: material.edge ?? "braid",
+        // Extrude real fabric thickness (face + reverse + rounded edge rim) clamped inside contact/inset clearance
+        // (body plaster is inset 2.5 mm + 2.0 mm contact offset = 4.5 mm gap; cloth-cloth penalty radius is 3.0 mm).
+        thickness: Math.min(material.look.thickness, 0.0018),
+      });
       garment.tintAmount.value = 0;
       writeClothPoints(settled);
       // Frame the settled garment, with room for raised arms, across and down whatever shape the canvas has (fitHome).

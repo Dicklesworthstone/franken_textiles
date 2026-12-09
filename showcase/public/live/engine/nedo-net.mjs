@@ -80,7 +80,7 @@ export function packWeights(params, W, D) {
 
 const COMMON = /* wgsl */ `
 const TINY: f32 = ${TINY.toExponential(16)};
-struct Params { n: u32, nTiles: u32, frameYUp: u32, nPrep: u32 };
+struct Params { n: u32, nTiles: u32, frameYUp: u32, nPrep: u32, gTol: f32, maxLogScale: f32, pad0: f32, pad1: f32 };
 fn toNet(v: vec3f, yup: u32) -> vec3f { if (yup == 1u) { return vec3f(v.x, v.z, -v.y); } return v; }
 fn fromNet(v: vec3f, yup: u32) -> vec3f { if (yup == 1u) { return vec3f(v.x, -v.z, v.y); } return v; }
 fn finite(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) != 0x7f800000u; }
@@ -501,9 +501,13 @@ fn main(@builtin(local_invocation_index) c: u32) {
       let w = wv[${m["scale2.w"]}u + q * 3u + c];
       acc += w.x * B[4u * q] + w.y * B[4u * q + 1u] + w.z * B[4u * q + 2u] + w.w * B[4u * q + 3u];
     }
-    let ls = stats[8u + c] + 2.0 * tanhs(0.5 * acc) - 1.0;
-    stats[8u + c] = ls;
-    stats[12u + c] = exp(ls);
+    if (P.gTol > 0.0 && (stats[0] < P.gTol || stats[2] > 0.0)) {
+      stats[12u + c] = 0.0;
+    } else {
+      let ls = min(stats[8u + c] + 2.0 * tanhs(0.5 * acc) - 1.0, P.maxLogScale);
+      stats[8u + c] = ls;
+      stats[12u + c] = exp(ls);
+    }
   }
 }`;
 }
@@ -607,8 +611,11 @@ export class NedoNet {
     const buf = (size, usage = S | CD | CS) => device.createBuffer({ size: Math.max(16, Math.ceil(size / 16) * 16), usage });
     const own = [];
     const mk = (size) => { const b = buf(size); own.push(b); return b; };
-    this.params = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | CD });
-    device.queue.writeBuffer(this.params, 0, new Uint32Array([n, this.nTiles, o.frame === "yup" ? 1 : 0, this.nPrep]));
+    this.params = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | CD });
+    const pb = new ArrayBuffer(32);
+    new Uint32Array(pb, 0, 4).set([n, this.nTiles, o.frame === "yup" ? 1 : 0, this.nPrep]);
+    new Float32Array(pb, 16, 4).set([o.gTol ?? 0.0, o.maxLogScale ?? 1e9, 0.0, 0.0]);
+    device.queue.writeBuffer(this.params, 0, pb);
     this.grad = o.buffers?.grad ?? mk(n * 16);
     this.x = o.buffers?.x ?? mk(n * 16);
     this.trunc = o.buffers?.trunc ?? mk(n * 4);
