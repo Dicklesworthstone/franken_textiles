@@ -435,7 +435,7 @@ Production ends with no crossings, at 0.003 m/s.
   itself along.
 - **It is now a pair force.** The potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))², with b the closest point's
   barycentric coordinates, acts on the point and, weighted by b_j, against the triangle's three vertices. Each
-  triangle vertex finds its pairs in a per-substep list that PENALTY appends to (up to 31 per vertex; drops are
+  triangle vertex finds its pairs in a per-substep list that PENALTY appends to (up to 63 per vertex; drops are
   counted with the grid overflow). The held trousers now drift 0.19 mm in 0.5 s, the same as with no cloth-cloth
   contact, and settling moves the export 0.9 mm RMS instead of 5–7 mm.
 - **With the pair force all four garments pass the engine test** (no crossings, held still):
@@ -458,6 +458,12 @@ Production ends with no crossings, at 0.003 m/s.
     0.46 % vs 0.57 %; its fastest vertex still moved at 0.019 m/s at the end of the hold (production 0.002 m/s).
 - **The triangle vertices are stored as f32 numbers** in the plane record, which is exact below 2²⁴. Bitcast u32 bits
   would be subnormal floats, and an implementation may flush those to zero.
+- **With the pair force the dolman also passes on vertex planes alone** (`selfContact: {edgePlanes: false}`): no
+  crossings, so most of the dolman's crossings came from the one-sided push. The midpoint planes stay on as cover for
+  an edge sliding through a triangle. What they cost per frame on a real GPU has not been measured; `/live/bench/`
+  measures it.
+- **A sheet piling onto itself** (live-self.test.mjs) ends with no crossings. 31 pairs per triangle vertex overflowed
+  there (743 dropped over 45 frames); the lists now hold 63.
 
 **Bolero, the old "Arms up" (35° → 130° → 35°):**
 - **At the poser's old 3.2 rad/s (180°/s) both solvers tangled the jacket.** Production ended with 77 crossings and

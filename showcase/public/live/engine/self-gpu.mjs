@@ -434,7 +434,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // and nothing may close further. A plane is recorded out to the query radius, so a step that would enter the radius
 // from outside it is caught by the block solve's active-set refinement.
 /** Pairs a triangle vertex can take part in per substep (the lists in the contact buffer). */
-export const SELF_LIST_CAP = 31;
+export const SELF_LIST_CAP = 63;  // a sheet piled in many layers overflowed 31
 
 const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> S: SelfParams;

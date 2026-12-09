@@ -11,7 +11,8 @@
 //                                                    or block-descent sweeps per substep,
 //                                                    LIVE_SELF=1 NeDO with its cloth-cloth contact (block descent has
 //                                                    cloth-cloth contact on by default);
-//                                                    LIVE_DUMP=path saves the final cloth, f32 xyz)
+//                                                    LIVE_DUMP=path saves the final cloth, f32 xyz;
+//                                                    LIVE_OPTIONS='{...}' engine options as JSON)
 import assert from "node:assert/strict";
 import { existsSync, writeFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -26,7 +27,8 @@ const SECONDS = Number(process.env.LIVE_SECONDS ?? 2);
 const CLOTH = process.env.LIVE_CLOTH ?? "default";
 // The experiments' knobs (docs/live-cloth-plan.md): body contact stiffness (N/m), solver and its iterations per substep.
 const OPTIONS = { solver: SOLVER, contactStiffness: process.env.LIVE_K ? Number(process.env.LIVE_K) : undefined,
-  iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined, selfContact: process.env.LIVE_SELF === "1" ? {} : undefined };
+  iterations: process.env.LIVE_ITERS ? Number(process.env.LIVE_ITERS) : undefined, selfContact: process.env.LIVE_SELF === "1" ? {} : undefined,
+  ...JSON.parse(process.env.LIVE_OPTIONS ?? "{}") };  // LIVE_OPTIONS: engine options as JSON, for A/B runs
 // a settled drape on a still form may drift this much over the held phase (mm, RMS over the cloth's vertices)
 const HOLD_DRIFT_MM = 3;
 
