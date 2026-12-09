@@ -75,7 +75,7 @@ test("/live/?garment=dolman puts the hussar dolman on the adult form", { skip, t
 
 test("/live/?garment=sundress puts the sundress on the woman's form", { skip, timeout: 900_000 }, async () => {
   const { page, errors } = await open(gpu, "/live/?garment=sundress");
-  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
+  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 600_000 });  // SwiftShader settles 3,300+ vertices in 4-5 min
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("sundress:", readout);
   assert.match(readout, /3,306/);
@@ -87,7 +87,7 @@ test("/live/?garment=sundress puts the sundress on the woman's form", { skip, ti
 
 test("/live/?garment=trousers puts the gathered trousers on the child form", { skip, timeout: 900_000 }, async () => {
   const { page, errors } = await open(gpu, "/live/?garment=trousers");
-  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 300_000 });
+  await page.waitForFunction(() => /Live on/.test(document.querySelector(".live-state")?.textContent ?? ""), null, { timeout: 600_000 });  // SwiftShader settles 3,300+ vertices in 4-5 min
   const readout = (await page.textContent(".live-readout")).replace(/\s+/g, " ");
   log("trousers:", readout);
   assert.match(readout, /3,528/);
