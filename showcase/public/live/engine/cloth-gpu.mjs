@@ -988,6 +988,7 @@ override FINISH: bool = MODE == 1u;
 @group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> xBest: array<vec4f>;   // best iterate's positions, its shares of G in w
 @group(0) @binding(4) var<storage, read_write> guard: array<f32>;
+@group(0) @binding(5) var<storage, read_write> hist: array<vec4f>;    // NedoNet history: (last gradient, last update) per vertex
 var<workgroup> sAbs: array<f32, 256>;
 var<workgroup> sDif: array<f32, 256>;
 var<workgroup> keep: u32;
@@ -1037,10 +1038,11 @@ fn main(@builtin(local_invocation_index) li: u32) {
   workgroupBarrier();
   let kept = keep != 0u;
   // track: a new best becomes xBest; finish: a kept last iterate becomes xBest too (MODE 2's baseline), a refused one
-  // is replaced by xBest (x.w is carried, not used)
+  // is replaced by xBest (x.w is carried, not used) and NeDO forgets the update it never kept: its history's last
+  // update is zeroed, as production's guard does on a roll-back (NedoHistory::clear_last_update)
   for (var i = li; i < C.n; i += 256u) {
     if (kept) { xBest[i] = vec4f(x[i].xyz, grad[i].w); }
-    if (FINISH && !kept) { x[i] = vec4f(xBest[i].xyz, x[i].w); }
+    if (FINISH && !kept) { x[i] = vec4f(xBest[i].xyz, x[i].w); hist[2u * i + 1u] = vec4f(0.0); }
   }
 }`;
 
@@ -1268,7 +1270,7 @@ export class ClothSim {
       diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
     };
     if (this.net) {
-      const guarded = [[0, this.counts], [1, this.grad], [2, this.x], [3, this.xBest], [4, this.guard]];
+      const guarded = [[0, this.counts], [1, this.grad], [2, this.x], [3, this.xBest], [4, this.guard], [5, this.net.hist]];
       this.passes.track = [{ p: p.track, g: group(p.track, guarded), n: 1 }];
       this.passes.finish = [{ p: p.finish, g: group(p.finish, guarded), n: 1 }];
       // opt-in (o.measure): G after the polish too, so diagnostics() can split each step's drop between NeDO and the polish
