@@ -611,6 +611,116 @@ impl KnitHysteresisBank {
         })
     }
 
+    /// Zero-allocation trial incremental potential density (`J/m²`) matching
+    /// [`Self::evaluate_potential_trial`] bit-for-bit without cloning `committed.play_backstrain`.
+    ///
+    /// # Errors
+    /// [`RefusalCode::NonFinite`] or [`RefusalCode::OutOfRange`] on invalid strain.
+    pub fn evaluate_potential_energy_only(
+        &self,
+        e: [f64; 3],
+        committed: &KnitHysteresisState,
+    ) -> Result<f64, Refusal> {
+        if e.iter().any(|v| !v.is_finite()) {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "hysteresis strain is non-finite",
+            ));
+        }
+        let n = self.thresholds.len();
+        let eps = self.huber_eps;
+        let eps2 = eps * eps;
+        let mut energy_density = 0.0;
+        for k in 0..n {
+            let rk = self.thresholds[k];
+            let wk = self.weights[k];
+            let p_old = committed
+                .play_backstrain
+                .get(k)
+                .copied()
+                .unwrap_or([0.0; 3]);
+            let d = [e[0] - p_old[0], e[1] - p_old[1], e[2] - p_old[2]];
+            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let norm = (d2 + eps2).sqrt();
+            if norm > rk {
+                energy_density += wk * (rk * (norm - rk) + 0.5 * (rk * rk - eps2));
+            } else {
+                energy_density += 0.5 * wk * d2;
+            }
+        }
+        if !energy_density.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "hysteresis energy density overflow",
+            ));
+        }
+        Ok(energy_density)
+    }
+
+    /// Zero-allocation trial `(energy_density, stress, tangent)` matching
+    /// [`Self::evaluate_potential_trial`] bit-for-bit without cloning `committed.play_backstrain`.
+    ///
+    /// # Errors
+    /// [`RefusalCode::NonFinite`] or [`RefusalCode::OutOfRange`] on invalid strain.
+    pub fn evaluate_potential_stress_tangent(
+        &self,
+        e: [f64; 3],
+        committed: &KnitHysteresisState,
+    ) -> Result<(f64, [f64; 3], [[f64; 3]; 3]), Refusal> {
+        if e.iter().any(|v| !v.is_finite()) {
+            return Err(Refusal::new(
+                RefusalCode::NonFinite,
+                "hysteresis strain is non-finite",
+            ));
+        }
+        let n = self.thresholds.len();
+        let eps = self.huber_eps;
+        let eps2 = eps * eps;
+        let mut energy_density = 0.0;
+        let mut stress = [0.0; 3];
+        let mut tangent = [[0.0; 3]; 3];
+        for k in 0..n {
+            let rk = self.thresholds[k];
+            let wk = self.weights[k];
+            let p_old = committed
+                .play_backstrain
+                .get(k)
+                .copied()
+                .unwrap_or([0.0; 3]);
+            let d = [e[0] - p_old[0], e[1] - p_old[1], e[2] - p_old[2]];
+            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let norm = (d2 + eps2).sqrt();
+            if norm > rk {
+                let scale = rk / norm;
+                let slip = 1.0 - scale;
+                let rel = [
+                    e[0] - (p_old[0] + slip * d[0]),
+                    e[1] - (p_old[1] + slip * d[1]),
+                    e[2] - (p_old[2] + slip * d[2]),
+                ];
+                energy_density += wk * (rk * (norm - rk) + 0.5 * (rk * rk - eps2));
+                for i in 0..3 {
+                    stress[i] += wk * rel[i];
+                }
+                let factor = wk * scale;
+                let inv_n2 = 1.0 / (norm * norm);
+                for i in 0..3 {
+                    tangent[i][i] += factor;
+                    for j in 0..3 {
+                        tangent[i][j] -= factor * d[i] * d[j] * inv_n2;
+                    }
+                }
+            } else {
+                energy_density += 0.5 * wk * d2;
+                for i in 0..3 {
+                    stress[i] += wk * d[i];
+                    tangent[i][i] += wk;
+                }
+            }
+        }
+        Ok((energy_density, stress, tangent))
+    }
+
     /// Pure-functional trial evaluation returning `(stress_delta, tangent_delta, trial_next_state)`.
     #[must_use]
     pub fn evaluate_trial(

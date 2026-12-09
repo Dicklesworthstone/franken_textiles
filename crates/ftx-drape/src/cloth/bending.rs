@@ -494,6 +494,15 @@ impl ClothModel {
             .and_then(Option::as_ref)
     }
 
+    /// Whether any panel bending patch is bound to an [`AsymmetricKnitBending`] law.
+    #[must_use]
+    pub fn has_knit_panel_bending(&self) -> bool {
+        self.panel_bending
+            .as_ref()
+            .and_then(|p| p.knit_laws.as_ref())
+            .is_some_and(|laws| laws.iter().any(Option::is_some))
+    }
+
     /// Immutable curvature patches in source-triangle order (unselected scalar panels omitted).
     #[must_use]
     pub fn panel_bending_patches(&self) -> &[BendingPatch] {

@@ -9,6 +9,8 @@
 
 pub mod constitutive;
 pub mod drape;
+#[doc(hidden)]
+pub mod exp1;
 pub mod local_patch_audit;
 pub mod poincloux;
 pub mod poincloux_measured;

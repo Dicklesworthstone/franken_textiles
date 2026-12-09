@@ -13,6 +13,7 @@ use crate::elements::{Local, MembraneElement};
 
 mod normal;
 mod rate;
+pub(crate) use normal::{KNIT_WING_ONLY_MASK, KnitWingSplits, knit_pair_is_split};
 pub(crate) use rate::PanelRateState;
 
 fn bad(message: impl Into<String>) -> Refusal {

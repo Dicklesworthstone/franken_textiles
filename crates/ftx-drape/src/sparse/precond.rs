@@ -41,7 +41,57 @@ pub fn pcg(
     max_iters: usize,
 ) -> Result<(Vec<f64>, PcgReport), PcgFailure> {
     let n = b.len();
-    if a.nrows() != n || a.ncols() != n || !(tol.is_finite() && tol > 0.0) {
+    if a.nrows() != n || a.ncols() != n {
+        return Err(PcgFailure::NotConverged(0));
+    }
+    pcg_matvec(n, |v, out| a.spmv(v, out), b, m, tol, max_iters)
+}
+
+/// Matrix-free preconditioned conjugate gradients solving `A x = b` via a deterministic linear
+/// operator `matvec(v, out)` (`out = A v`) and preconditioner `m`, with true recomputed residual
+/// admission (`‖b − A x‖₂ ≤ tol ‖b‖₂`).
+///
+/// # Errors
+/// [`PcgFailure`] on non-positive curvature, non-finite intermediates, or iteration budget exhaustion.
+pub fn pcg_matvec(
+    n: usize,
+    matvec: impl Fn(&[f64], &mut [f64]),
+    b: &[f64],
+    m: impl Fn(&[f64]) -> Vec<f64>,
+    tol: f64,
+    max_iters: usize,
+) -> Result<(Vec<f64>, PcgReport), PcgFailure> {
+    pcg_matvec_core(n, matvec, b, m, tol, max_iters, false)
+}
+
+/// Bounded inexact matrix-free PCG for SPD projected Newton systems: stops as soon as `‖r‖₂ ≤ tol ‖b‖₂`
+/// or returns the latest SPD iterate `x_k` after `max_iters` provided it is finite and strictly
+/// descent (`bᵀ x_k > 0`). Non-positive curvature (`pᵀ A p ≤ 0`) still fails closed immediately.
+///
+/// # Errors
+/// [`PcgFailure::NegativeCurvature`] on indefinite curvature or [`PcgFailure::NotConverged`] on
+/// non-finite / non-descent states.
+pub fn pcg_matvec_inexact_spd(
+    n: usize,
+    matvec: impl Fn(&[f64], &mut [f64]),
+    b: &[f64],
+    m: impl Fn(&[f64]) -> Vec<f64>,
+    tol: f64,
+    max_iters: usize,
+) -> Result<(Vec<f64>, PcgReport), PcgFailure> {
+    pcg_matvec_core(n, matvec, b, m, tol, max_iters, true)
+}
+
+fn pcg_matvec_core(
+    n: usize,
+    matvec: impl Fn(&[f64], &mut [f64]),
+    b: &[f64],
+    m: impl Fn(&[f64]) -> Vec<f64>,
+    tol: f64,
+    max_iters: usize,
+    accept_inexact_descent: bool,
+) -> Result<(Vec<f64>, PcgReport), PcgFailure> {
+    if b.len() != n || !(tol.is_finite() && tol > 0.0) {
         return Err(PcgFailure::NotConverged(0));
     }
     let norm = |v: &[f64]| -> f64 {
@@ -103,24 +153,25 @@ pub fn pcg(
     }
     let mut p = z.clone();
     let mut rz: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
+    let mut rel = norm(&r) / work_bnorm;
+    if !rel.is_finite() || !rz.is_finite() {
+        return Err(PcgFailure::NotConverged(0));
+    }
+    if rel <= tol {
+        return Ok((
+            x,
+            PcgReport {
+                iters: 0,
+                rel_residual: rel,
+            },
+        ));
+    }
     let mut ap = vec![0.0f64; n];
     for it in 0..max_iters {
-        let rel = norm(&r) / work_bnorm;
-        if !rel.is_finite() || !rz.is_finite() {
-            return Err(PcgFailure::NotConverged(it));
-        }
-        if rel <= tol {
-            if b_scale != 1.0 {
-                for xi in &mut x {
-                    *xi *= b_scale;
-                }
-            }
-            return accept(a, b, x, it, tol, bnorm, &norm);
-        }
         if rz <= 0.0 {
             return Err(PcgFailure::NotConverged(it));
         }
-        a.spmv(&p, &mut ap);
+        matvec(&p, &mut ap);
         let pap: f64 = p.iter().zip(&ap).map(|(a, b)| a * b).sum();
         if !pap.is_finite() {
             return Err(PcgFailure::NotConverged(it));
@@ -136,28 +187,70 @@ pub fn pcg(
             x[i] += alpha * p[i];
             r[i] -= alpha * ap[i];
         }
+        let next_it = it + 1;
+        rel = norm(&r) / work_bnorm;
+        if !rel.is_finite() {
+            return Err(PcgFailure::NotConverged(next_it));
+        }
+        if rel <= tol {
+            if b_scale != 1.0 {
+                for xi in &mut x {
+                    *xi *= b_scale;
+                }
+            }
+            if accept_inexact_descent {
+                let bx: f64 = b.iter().zip(&x).map(|(bi, xi)| bi * xi).sum();
+                if bx.is_finite() && bx > 0.0 && x.iter().all(|v| v.is_finite()) {
+                    return Ok((
+                        x,
+                        PcgReport {
+                            iters: next_it,
+                            rel_residual: rel,
+                        },
+                    ));
+                }
+                return Err(PcgFailure::NotConverged(next_it));
+            }
+            return accept_matvec(&matvec, b, x, next_it, tol, bnorm, &norm);
+        }
+        if next_it == max_iters {
+            break;
+        }
         z = m(&r);
         if z.len() != n {
-            return Err(PcgFailure::NotConverged(it + 1));
+            return Err(PcgFailure::NotConverged(next_it));
         }
         let rz_new: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
+        if !rz_new.is_finite() {
+            return Err(PcgFailure::NotConverged(next_it));
+        }
         let beta = rz_new / rz;
         if !beta.is_finite() {
-            return Err(PcgFailure::NotConverged(it + 1));
+            return Err(PcgFailure::NotConverged(next_it));
         }
         rz = rz_new;
         for i in 0..n {
             p[i] = beta * p[i] + z[i];
         }
     }
-    let rel = norm(&r) / work_bnorm;
-    if rel.is_finite() && rel <= tol {
+    if accept_inexact_descent && max_iters > 0 && rel.is_finite() {
         if b_scale != 1.0 {
             for xi in &mut x {
                 *xi *= b_scale;
             }
         }
-        accept(a, b, x, max_iters, tol, bnorm, &norm)
+        let bx: f64 = b.iter().zip(&x).map(|(bi, xi)| bi * xi).sum();
+        if bx.is_finite() && bx > 0.0 && x.iter().all(|v| v.is_finite()) {
+            Ok((
+                x,
+                PcgReport {
+                    iters: max_iters,
+                    rel_residual: rel,
+                },
+            ))
+        } else {
+            Err(PcgFailure::NotConverged(max_iters))
+        }
     } else {
         Err(PcgFailure::NotConverged(max_iters))
     }
@@ -166,8 +259,8 @@ pub fn pcg(
 /// The recomputed-residual gate (frankensim `fs-solver` `checked_cg`): the recursive residual drifts from
 /// `b − a x` in floating point, so an iterate is accepted only when the true residual meets the tolerance
 /// too; otherwise the solve reports no convergence and the caller factorizes.
-fn accept(
-    a: &Csr,
+fn accept_matvec(
+    matvec: &impl Fn(&[f64], &mut [f64]),
     b: &[f64],
     x: Vec<f64>,
     iters: usize,
@@ -176,7 +269,7 @@ fn accept(
     norm: &impl Fn(&[f64]) -> f64,
 ) -> Result<(Vec<f64>, PcgReport), PcgFailure> {
     let mut ax = vec![0.0f64; b.len()];
-    a.spmv(&x, &mut ax);
+    matvec(&x, &mut ax);
     let diff: Vec<f64> = b.iter().zip(&ax).map(|(bi, axi)| bi - axi).collect();
     let true_rel = norm(&diff) / bnorm;
     if true_rel.is_finite() && true_rel <= tol {

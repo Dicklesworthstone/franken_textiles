@@ -16,6 +16,7 @@ use ftx_core::{Refusal, RefusalCode, Vec2, Vec3};
 use ftx_pattern::material_response::{CompiledMembrane, StrainDomain};
 use serde::{Deserialize, Serialize};
 
+use crate::bending::{KNIT_WING_ONLY_MASK, KnitWingSplits, knit_pair_is_split};
 use crate::contact::{Body, Contact, ContactParams, Intersection};
 use crate::damping::{DampingOptions, DampingStep, VelocityMap};
 use crate::eigen::{project_psd, project_psd_translation_free};
@@ -31,7 +32,7 @@ use crate::par;
 use crate::sparse::advanced::{
     Precond, SteihaugConfig, eisenstat_walker, ilu0_spd_shifted, steihaug_cg,
 };
-use crate::sparse::precond::{PcgFailure, pcg};
+use crate::sparse::precond::{PcgFailure, pcg, pcg_matvec, pcg_matvec_inexact_spd};
 use crate::sparse::{Coo, Csr, CsrFill, LdltFactor, LdltOptions, SymbolicLdlt, amd_order};
 
 /// Edge (lo, hi) → its uses as (edge start, edge end, opposite vertex, triangle).
@@ -497,9 +498,12 @@ impl ClothModel {
                         })
                 },
             );
-            // Delegate PSD fallback strictly to `project_psd_translation_free` so `assemble_static_exact`
-            // keeps the exact unprojected tangent for IFT adjoints.
-            l.psd = false;
+            // When the quartic cross-coupling satisfies `3*c1111*c2222 >= c1122^2`, the combined
+            // linear + quartic + jamming-barrier tangent is provably SPD everywhere, so the exact
+            // geometric/softening PSD check in `local_with_response_model` is sound (skipping
+            // redundant 6x6 Jacobi projections on tensile triangles while leaving unprojected
+            // `assemble_static_exact` bit-identical).
+            l.psd &= 3.0 * knit.c1111 * knit.c2222 >= knit.c1122 * knit.c1122;
             return l;
         }
         self.membrane_response(i).map_or_else(
@@ -529,6 +533,48 @@ impl ClothModel {
                     hess: [f64::NAN; 324],
                     psd: false,
                 })
+            },
+        )
+    }
+
+    /// Panel patch local energy/gradient/Hessian for Newton steps: uses guaranteed-PSD analytical
+    /// Gauss-Newton (`psd: true`) on projected steps for asymmetric knit laws and exact `Jet<6>`
+    /// derivatives on unprojected steps.
+    pub(crate) fn panel_patch_local_for_newton(
+        &self,
+        patch_index: usize,
+        x: &[Vec3],
+        project_elements: bool,
+    ) -> Local<18, 324> {
+        let patch = &self.panel_bending_patches()[patch_index];
+        self.panel_knit_bending(patch_index).map_or_else(
+            || patch.local(x),
+            |law| {
+                let res = if project_elements {
+                    patch.knit_bending_local_gn(x, law)
+                } else {
+                    patch.knit_bending_local(x, law)
+                };
+                res.unwrap_or(Local {
+                    energy: f64::INFINITY,
+                    grad: [f64::NAN; 18],
+                    hess: [f64::NAN; 324],
+                    psd: false,
+                })
+            },
+        )
+    }
+
+    /// Panel patch gradient without assembling a 324-entry Hessian when asymmetric knit bending
+    /// is bound (exact bit-for-bit match to [`Self::panel_patch_local`]).
+    pub(crate) fn panel_patch_grad(&self, patch_index: usize, x: &[Vec3]) -> [f64; 18] {
+        let patch = &self.panel_bending_patches()[patch_index];
+        self.panel_knit_bending(patch_index).map_or_else(
+            || patch.local(x).grad,
+            |law| {
+                patch
+                    .knit_bending_grad(x, law)
+                    .map_or([f64::NAN; 18], |(_, g)| g)
             },
         )
     }
@@ -621,6 +667,119 @@ impl ClothModel {
         Ok(())
     }
 
+    /// Combined domain check and elastic energy for membrane triangles (bit-identical to calling
+    /// [`Self::check_membrane_domains`] followed by summing [`Self::membrane_elastic_energy`],
+    /// while eliminating redundant `CoupledKnitMembrane::evaluate` and strain/softening work
+    /// when `knit_hysteresis` is also bound).
+    fn checked_membrane_elastic_energy_with_hysteresis(
+        &self,
+        x: &[Vec3],
+        hyst: Option<&knit_hysteresis::Field>,
+    ) -> Result<f64, Refusal> {
+        let mut total = 0.0;
+        let mut hyst_total = 0.0;
+        for (i, e) in self.membranes.iter().enumerate() {
+            if let Some(domain) = self.membrane_domain(i) {
+                let strain = e.strain(x);
+                if !domain.contains(strain) {
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!(
+                            "membrane element {i}: physical Green strain {strain:?} is outside fitted ranges {:?}",
+                            domain.ranges()
+                        ),
+                    ));
+                }
+            }
+            if let Some(law) = self.membrane_response(i) {
+                let strain = e.strain(x);
+                if law.area_ratio_range().is_some() {
+                    law.check_domain(strain)?;
+                }
+                if !law.contains(strain) {
+                    let ranges = law.strain_range();
+                    return Err(Refusal::new(
+                        RefusalCode::OutOfRange,
+                        format!(
+                            "membrane element {i}: physical Green strain {strain:?} is outside characterized ranges {ranges:?}"
+                        ),
+                    ));
+                }
+                total +=
+                    e.response_energy_with_model(x, law, &self.material(i), self.compression_model);
+                if let Some(field) = hyst {
+                    let eff = crate::elements::effective_strain(
+                        strain,
+                        &self.material(i),
+                        self.compression_model,
+                    );
+                    hyst_total += field.element_energy_at_effective_strain(i, eff)?;
+                }
+                continue;
+            }
+            if let Some(knit) = self.coupled_knit_membrane(i) {
+                let strain = e.strain(x);
+                let raw_ev = knit.evaluate(strain).map_err(|mut refusal| {
+                    refusal.message = format!("membrane element {i}: {}", refusal.message);
+                    refusal
+                })?;
+                let eff = crate::elements::effective_strain(
+                    strain,
+                    &self.material(i),
+                    self.compression_model,
+                );
+                let ev = if eff == strain {
+                    raw_ev
+                } else {
+                    knit.evaluate(eff).map_err(|mut refusal| {
+                        refusal.message = format!(
+                            "membrane element {i} (effective strain): {}",
+                            refusal.message
+                        );
+                        refusal
+                    })?
+                };
+                total += e.area * ev.energy_density;
+                if let Some(field) = hyst {
+                    hyst_total += field.element_energy_at_effective_strain(i, eff)?;
+                }
+                continue;
+            }
+            total += self.membrane_energy(i, x);
+            if let Some(field) = hyst {
+                let eff = crate::elements::effective_strain(
+                    e.strain(x),
+                    &self.material(i),
+                    self.compression_model,
+                );
+                hyst_total += field.element_energy_at_effective_strain(i, eff)?;
+            }
+        }
+        if !hyst_total.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                "knit hysteresis field energy overflow",
+            ));
+        }
+        Ok(total + hyst_total)
+    }
+
+    /// Combined domain check and elastic energy for panel bending patches (bit-identical to
+    /// [`Self::check_panel_bending_domains`] followed by summing [`Self::panel_patch_energy`],
+    /// avoiding triple `physical_curvature` evaluation per line-search trial).
+    pub(crate) fn checked_panel_bending_energy(&self, x: &[Vec3]) -> Result<f64, Refusal> {
+        let mut total = 0.0;
+        for (i, patch) in self.panel_bending_patches().iter().enumerate() {
+            if let Some(law) = self.panel_knit_bending(i) {
+                total += patch.knit_bending_energy(x, law)?;
+            } else {
+                patch.check_domain(x)?;
+                total += patch.energy(x);
+            }
+        }
+        Ok(total)
+    }
+
     /// Elastic energy Ψ (membrane + bending + elastics) at positions `x`.
     #[must_use]
     pub fn elastic_energy(&self, x: &[Vec3]) -> f64 {
@@ -680,6 +839,47 @@ impl ClothModel {
     }
 }
 
+/// Optional non-serialized native wall-clock breakdown of the most recent solve (`GK3` / `Exp-1`
+/// benchmark telemetry; always zero on `wasm32` where `std::time::Instant` is unavailable and
+/// never affects solver decisions or deterministic outputs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StepTiming {
+    /// Assembly wall time (ms).
+    pub assemble_ms: f64,
+    /// Symbolic analysis + sparse LDLᵀ factorization wall time (ms).
+    pub factor_ms: f64,
+    /// Matrix-free 2-ring operator `Hv` wall time inside Krylov solves (ms).
+    pub hv_ms: f64,
+    /// Preconditioner triangular-solve wall time inside Krylov solves (ms).
+    pub precond_solve_ms: f64,
+    /// Armijo line search + CCD wall time (ms).
+    pub line_search_ms: f64,
+    /// Nonzeros in the last sparse LDLᵀ factor `L`.
+    pub last_l_nnz: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn timing_now() -> std::time::Instant {
+    std::time::Instant::now()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn timing_elapsed_ms(start: std::time::Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn timing_now() {}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn timing_elapsed_ms(_start: ()) -> f64 {
+    0.0
+}
+
 /// What one minimisation did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct SolveReport {
@@ -716,6 +916,10 @@ pub struct SolveReport {
     /// without running second-order Newton-tolerance certification (omitted from JSON when false).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nedo_fixed_budget: bool,
+    /// Projected Newton steps where 1-ring Loewner-preconditioned matrix-free 2-ring PCG fell back
+    /// to the guaranteed-SPD Loewner preconditioner direction `M⁻¹(−g)` (omitted when zero).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub knit_precond_fallbacks: usize,
 }
 
 const fn is_zero_usize(v: &usize) -> bool {
@@ -984,6 +1188,12 @@ pub struct Solver {
     symbolic: Option<SymbolicLdlt>,
     /// The Hessian pattern used by the current symbolic analysis.
     pattern: Option<Csr>,
+    /// Whether `pattern` / `symbolic` / `fill_slots` omits non-woven 2-ring knit patch blocks.
+    pattern_skip_knit_wings: bool,
+    /// Per-patch bitmask of off-diagonal pairs split out of `M` when `pattern_skip_knit_wings` is
+    /// active (`KNIT_WING_ONLY_MASK` on interior patches, plus any non-1ring/non-hinge boundary
+    /// wing pairs so `M` is strictly a subgraph of the woven 1-ring + 4-node hinge graph).
+    knit_split_masks: Option<std::sync::Arc<Vec<u16>>>,
     /// Without self-contact: where each element entry lands in `pattern` (shared by the trial
     /// copies a step makes; checked against the pattern before each use).
     fill_slots: Option<std::sync::Arc<FillSlots>>,
@@ -1011,6 +1221,18 @@ pub struct Solver {
     nedo_axis_frame: AxisFrame,
     /// Optional per-garment vertex ranges for multi-layer outfit independent `log_scale`.
     nedo_component_ranges: Option<Vec<Range<usize>>>,
+    /// Wall-clock breakdown of the latest `minimize_projected_newton` solve (benchmark telemetry).
+    last_timing: StepTiming,
+}
+
+impl Solver {
+    /// Wall-clock breakdown of the most recent [`NewtonStrategy::ProjectedNewton`] solve
+    /// (`assemble_ms`, `factor_ms`, `hv_ms`, `precond_solve_ms`, `line_search_ms`, `last_l_nnz`).
+    /// Always zero on `wasm32`; never affects solver decisions or deterministic digests.
+    #[must_use]
+    pub const fn last_step_timing(&self) -> StepTiming {
+        self.last_timing
+    }
 }
 
 /// The relative residual an inexact dynamic Newton direction is solved to.
@@ -1104,6 +1326,7 @@ struct FillSlots {
     pattern: Csr,
     free: Vec<Option<usize>>,
     counts: [usize; 4],
+    skip_knit_wings: bool,
     /// Each element's first entry in `slots`, in the order membranes, hinges, panel patches,
     /// elastics, then one past the end.
     starts: Vec<usize>,
@@ -1131,22 +1354,32 @@ struct GatherPlan {
 
 impl FillSlots {
     /// The slots of every element of `solver` in `pattern`, or `None` when an entry is missing from it.
-    fn build(solver: &Solver, pattern: &Csr) -> Option<FillSlots> {
+    fn build(
+        solver: &Solver,
+        pattern: &Csr,
+        skip_knit_wings: bool,
+        split_masks: &[u16],
+    ) -> Option<FillSlots> {
         let free = &solver.free;
         let mut starts = Vec::new();
         let mut slots = Vec::new();
         // Each slot entry's place in its element's row-major local Hessian (for the gather plan).
         #[cfg(feature = "parallel")]
         let mut locals: Vec<u16> = Vec::new();
-        let mut element = |vs: &[usize]| -> Option<()> {
+        let mut element = |vs: &[usize], split_mask: u16| -> Option<()> {
             starts.push(slots.len());
             let n = 3 * vs.len();
             for a in 0..n {
-                let Some(fa) = free[3 * vs[a / 3] + a % 3] else {
+                let va = a / 3;
+                let Some(fa) = free[3 * vs[va] + a % 3] else {
                     continue;
                 };
                 for b in 0..n {
-                    if let Some(fb) = free[3 * vs[b / 3] + b % 3] {
+                    let vb = b / 3;
+                    if split_mask != 0 && knit_pair_is_split(split_mask, va, vb) {
+                        continue;
+                    }
+                    if let Some(fb) = free[3 * vs[vb] + b % 3] {
                         slots.push(pattern.position(fa, fb)?);
                         #[cfg(feature = "parallel")]
                         locals.push(u16::try_from(a * n + b).ok()?);
@@ -1157,16 +1390,25 @@ impl FillSlots {
         };
         let m = &solver.model;
         for e in &m.membranes {
-            element(&e.v)?;
+            element(&e.v, 0)?;
         }
-        for h in &m.hinges {
-            element(&h.v)?;
+        for (i, h) in m.hinges.iter().enumerate() {
+            if skip_knit_wings && m.hinge_rigidity(i) == 0.0 {
+                element(&[], 0)?;
+            } else {
+                element(&h.v, 0)?;
+            }
         }
-        for p in m.panel_bending_patches() {
-            element(&p.v)?;
+        for (i, p) in m.panel_bending_patches().iter().enumerate() {
+            let mask = if skip_knit_wings {
+                split_masks.get(i).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            element(&p.v, mask)?;
         }
         for e in &m.elastics {
-            element(&e.v)?;
+            element(&e.v, 0)?;
         }
         starts.push(slots.len());
         let diagonal = (0..solver.nfree)
@@ -1201,6 +1443,7 @@ impl FillSlots {
             pattern: pattern.clone(),
             free: free.clone(),
             counts: solver.element_counts(),
+            skip_knit_wings,
             starts,
             slots,
             diagonal,
@@ -1210,8 +1453,9 @@ impl FillSlots {
     }
 
     /// Whether these slots index `pattern` for `solver`'s current free DOFs and elements.
-    fn fits(&self, solver: &Solver, pattern: &Csr) -> bool {
+    fn fits(&self, solver: &Solver, pattern: &Csr, skip_knit_wings: bool) -> bool {
         self.counts == solver.element_counts()
+            && self.skip_knit_wings == skip_knit_wings
             && self.free == solver.free
             && self.pattern.same_structure(pattern)
     }
@@ -1286,6 +1530,8 @@ impl Solver {
             nfree,
             symbolic: None,
             pattern: None,
+            pattern_skip_knit_wings: false,
+            knit_split_masks: None,
             fill_slots: None,
             element_pattern: None,
             cached_panel_count,
@@ -1299,6 +1545,7 @@ impl Solver {
             nedo_runtime: None,
             nedo_axis_frame: AxisFrame::YUpCanonical,
             nedo_component_ranges: None,
+            last_timing: StepTiming::default(),
         }
     }
 
@@ -1782,6 +2029,9 @@ impl Solver {
     }
 
     pub(crate) fn cached_factor_solve(&self, rhs: &[f64]) -> Option<Vec<f64>> {
+        if self.pattern_skip_knit_wings {
+            return None;
+        }
         self.precond
             .as_ref()
             .filter(|f| f.stats().n == rhs.len())
@@ -2011,24 +2261,51 @@ impl Solver {
         inertia: Option<(&[Vec3], f64)>,
         damping: Option<&DampingStep<'_>>,
     ) -> Result<f64, Refusal> {
-        self.model.check_membrane_domains(x)?;
-        self.model.check_panel_bending_domains(x)?;
+        let mut fused_hysteresis = false;
+        let membranes_override = if self.membrane_plasticity.is_some() {
+            self.model.check_membrane_domains(x)?;
+            None
+        } else if self.model.coupled_knit_membranes.is_some() {
+            fused_hysteresis = self.knit_hysteresis.is_some();
+            Some(self.model.checked_membrane_elastic_energy_with_hysteresis(
+                x,
+                self.knit_hysteresis.as_ref(),
+            )?)
+        } else {
+            self.model.check_membrane_domains(x)?;
+            None
+        };
+        let panels_override = if self.plasticity.is_some() {
+            self.model.check_panel_bending_domains(x)?;
+            None
+        } else if self.model.has_knit_panel_bending() {
+            Some(self.model.checked_panel_bending_energy(x)?)
+        } else {
+            self.model.check_panel_bending_domains(x)?;
+            None
+        };
         self.model.check_dihedral_domains(x)?;
-        let panels = self
-            .plasticity
-            .as_ref()
-            .map(|field| field.energy(&self.model, x, inertia.is_some()))
-            .transpose()?;
-        let membranes = self
-            .membrane_plasticity
-            .as_ref()
-            .map(|field| field.energy(&self.model, x, inertia.is_some()))
-            .transpose()?;
+        let panels = match panels_override {
+            Some(v) => Some(v),
+            None => self
+                .plasticity
+                .as_ref()
+                .map(|field| field.energy(&self.model, x, inertia.is_some()))
+                .transpose()?,
+        };
+        let membranes = match membranes_override {
+            Some(v) => Some(v),
+            None => self
+                .membrane_plasticity
+                .as_ref()
+                .map(|field| field.energy(&self.model, x, inertia.is_some()))
+                .transpose()?,
+        };
         let mut e = self.model.elastic_energy_with_fields(x, panels, membranes);
         if let Some(field) = &self.relaxation {
             e += field.energy(x, inertia.map(|(_, h)| h))?;
         }
-        if let Some(field) = &self.knit_hysteresis {
+        if !fused_hysteresis && let Some(field) = &self.knit_hysteresis {
             e += field.energy(x)?;
         }
         match inertia {
@@ -2071,6 +2348,14 @@ impl Solver {
         self.assemble_ctx(x, StepContext::from_inertia(inertia), project, true)
     }
 
+    /// Whether this step can split 2-ring knit panel wing couplings into a 1-ring + hinge Loewner
+    /// majorant preconditioner `M` plus exact matrix-free wing residual `ΔH_wings` (`GK3`).
+    fn use_knit_1ring_precond(&self, ctx: StepContext<'_>) -> bool {
+        self.model.has_knit_panel_bending()
+            && self.plasticity.is_none()
+            && (ctx.damping().is_none() || self.damping.rayleigh_bending_s == 0.0)
+    }
+
     fn assemble_ctx(
         &self,
         x: &[Vec3],
@@ -2078,6 +2363,163 @@ impl Solver {
         project_elements: bool,
         project_contact: bool,
     ) -> (Vec<f64>, Csr) {
+        let (g, a, _) =
+            self.assemble_ctx_with_wings(x, ctx, project_elements, project_contact, false);
+        (g, a)
+    }
+
+    /// Computes deterministic per-patch wing-split bitmasks: splits the 3 wing-to-wing 2-ring
+    /// pairs `(3,4), (3,5), (4,5)` (`KNIT_WING_ONLY_MASK`) on every knit patch so `M` retains the
+    /// full triangle-to-wing bending stencil (`κ(M⁻¹ H_2ring) ≈ 1.3`) while eliminating wing-to-wing
+    /// fill-in.
+    fn compute_knit_split_masks(&self) -> Vec<u16> {
+        let patches = self.model.panel_bending_patches();
+        if patches.is_empty() || !self.model.has_knit_panel_bending() {
+            return Vec::new();
+        }
+        (0..patches.len())
+            .map(|i| {
+                if self.model.panel_knit_bending(i).is_some() {
+                    KNIT_WING_ONLY_MASK
+                } else {
+                    0u16
+                }
+            })
+            .collect()
+    }
+
+    fn ensure_knit_split_masks(&mut self) -> std::sync::Arc<Vec<u16>> {
+        if let Some(m) = &self.knit_split_masks
+            && m.len() == self.model.panel_bending_patches().len()
+        {
+            return std::sync::Arc::clone(m);
+        }
+        let masks = std::sync::Arc::new(self.compute_knit_split_masks());
+        self.knit_split_masks = Some(std::sync::Arc::clone(&masks));
+        masks
+    }
+
+    /// Evaluates one membrane triangle's local energy/gradient/Hessian, fusing
+    /// `CoupledKnitMembrane` + `KnitHysteresisBank` into a single `local_with_response_model`
+    /// call when both act on the same effective Green strain (eliminating duplicate frame/strain/
+    /// `B^T Q B` work and tightening the combined PSD check).
+    fn eval_membrane_local(
+        &self,
+        i: usize,
+        x_el: &[Vec3],
+        dynamic: bool,
+        time_step: Option<f64>,
+    ) -> Local<9, 81> {
+        if self.membrane_plasticity.is_none()
+            && self.relaxation.is_none()
+            && let Some(knit) = self.model.coupled_knit_membrane(i)
+            && let Some(hyst) = &self.knit_hysteresis
+        {
+            let e = &self.model.membranes[i];
+            let mut l = e.local_with_response_model(
+                x_el,
+                &self.model.material(i),
+                self.model.compression_model,
+                |strain| {
+                    let ev = knit.evaluate(strain).ok()?;
+                    let mut energy = ev.energy_density;
+                    let mut stress = ev.stress;
+                    let mut tangent = ev.tangent;
+                    if let Some(hr) = hyst.response_at_effective_strain(i, strain) {
+                        energy += hr.energy;
+                        for r in 0..3 {
+                            stress[r] += hr.stress[r];
+                            for c in 0..3 {
+                                tangent[r][c] += hr.tangent[r][c];
+                            }
+                        }
+                    }
+                    Some(ftx_pattern::material_response::Response {
+                        energy,
+                        stress,
+                        tangent,
+                    })
+                },
+            );
+            l.psd &= 3.0 * knit.c1111 * knit.c2222 >= knit.c1122 * knit.c1122;
+            return l;
+        }
+        let mut l = self
+            .membrane_plasticity
+            .as_ref()
+            .and_then(|field| field.local(i, x_el, dynamic))
+            .unwrap_or_else(|| self.model.membrane_elastic_local(i, x_el));
+        if let Some(extra) = self
+            .relaxation
+            .as_ref()
+            .and_then(|field| field.local(i, x_el, time_step))
+        {
+            l.energy += extra.energy;
+            for (a, b) in l.grad.iter_mut().zip(extra.grad) {
+                *a += b;
+            }
+            for (a, b) in l.hess.iter_mut().zip(extra.hess) {
+                *a += b;
+            }
+            l.psd &= extra.psd;
+        }
+        if let Some(extra) = self
+            .knit_hysteresis
+            .as_ref()
+            .and_then(|field| field.local(i, x_el))
+        {
+            l.energy += extra.energy;
+            for (a, b) in l.grad.iter_mut().zip(extra.grad) {
+                *a += b;
+            }
+            for (a, b) in l.hess.iter_mut().zip(extra.hess) {
+                *a += b;
+            }
+            l.psd &= extra.psd;
+        }
+        l
+    }
+
+    fn assemble_ctx_with_wings(
+        &self,
+        x: &[Vec3],
+        ctx: StepContext<'_>,
+        project_elements: bool,
+        project_contact: bool,
+        split_knit_wings: bool,
+    ) -> (Vec<f64>, Csr, KnitWingSplits) {
+        self.assemble_ctx_with_wings_and_contact(
+            x,
+            ctx,
+            project_elements,
+            project_contact,
+            split_knit_wings,
+            None,
+        )
+    }
+
+    fn assemble_ctx_with_wings_and_contact(
+        &self,
+        x: &[Vec3],
+        ctx: StepContext<'_>,
+        project_elements: bool,
+        project_contact: bool,
+        split_knit_wings: bool,
+        mut cached_contact: Option<&mut Option<Vec<crate::contact::Block>>>,
+    ) -> (Vec<f64>, Csr, KnitWingSplits) {
+        let owned_masks;
+        let split_masks: &[u16] = if split_knit_wings {
+            if let Some(m) = &self.knit_split_masks
+                && m.len() == self.model.panel_bending_patches().len()
+            {
+                m.as_slice()
+            } else {
+                owned_masks = self.compute_knit_split_masks();
+                owned_masks.as_slice()
+            }
+        } else {
+            &[]
+        };
         let x_eval_buf = match ctx {
             StepContext::GeneralizedAlpha { x0, params, .. } => Some(
                 x.iter()
@@ -2096,29 +2538,59 @@ impl Solver {
         let mut g = vec![0.0; self.nfree];
         // The contact blocks (evaluated at endpoint `x`) come first so their sparsity positions
         // are known before element blocks are pushed; they are still scattered last.
-        let blocks = self
-            .contact
-            .as_ref()
-            .map(|c| c.terms(x, true, dynamic).blocks);
+        // When `cached_contact` is provided (always with `project_contact == true` on Newton
+        // exact -> projected fallback for the same `x`), reuse the projected blocks directly to
+        // avoid a duplicate body-contact BVH traversal.
+        let mut owned_blocks: Option<Vec<crate::contact::Block>>;
+        let blocks: Option<&mut [crate::contact::Block]> =
+            if let Some(slot) = cached_contact.as_deref_mut() {
+                if slot.is_none()
+                    && let Some(c) = &self.contact
+                {
+                    let mut computed = c.terms(x, true, dynamic).blocks;
+                    if project_contact {
+                        for block in &mut computed {
+                            if !block.psd {
+                                let m = block.dofs.len();
+                                project_psd(&mut block.hess, m);
+                                block.psd = true;
+                            }
+                        }
+                    }
+                    *slot = Some(computed);
+                }
+                slot.as_deref_mut()
+            } else {
+                owned_blocks = self
+                    .contact
+                    .as_ref()
+                    .map(|c| c.terms(x, true, dynamic).blocks);
+                owned_blocks.as_deref_mut()
+            };
         // Cloth–cloth contact can couple previously unrelated elements. Never scatter those blocks
         // into a stale fixed pattern (CsrFill rejects missing entries): the element pattern plus this
         // iterate's contact couplings is the structure the triplets would assemble to, filled in place
         // in the same order (bit for bit Coo's matrix). Body-only solves fill the analysed pattern.
-        let mut sink = if let (Some(p), false) = (&self.pattern, self.dynamic_contact()) {
+        let mut sink = if let (Some(p), false) = (&self.pattern, self.dynamic_contact())
+            && self.pattern_skip_knit_wings == split_knit_wings
+        {
             Sink::Fill(CsrFill::new(p))
-        } else if let Some((elements, counts)) = &self.element_pattern
+        } else if !split_knit_wings
+            && let Some((elements, counts)) = &self.element_pattern
             && *counts == self.element_counts()
             && self.dynamic_contact()
         {
             let mut coupled = Vec::new();
-            for block in blocks.iter().flatten() {
-                let free: Vec<usize> = block
-                    .dofs
-                    .iter()
-                    .filter_map(|&(v, k)| self.free[3 * v + k])
-                    .collect();
-                for &a in &free {
-                    coupled.extend(free.iter().map(|&b| (a, b)));
+            if let Some(bs) = blocks.as_deref() {
+                for block in bs {
+                    let free: Vec<usize> = block
+                        .dofs
+                        .iter()
+                        .filter_map(|&(v, k)| self.free[3 * v + k])
+                        .collect();
+                    for &a in &free {
+                        coupled.extend(free.iter().map(|&b| (a, b)));
+                    }
                 }
             }
             Sink::Fill(CsrFill::new(&elements.with_entries(&mut coupled)))
@@ -2127,7 +2599,9 @@ impl Solver {
         };
         // Filling the analysed body-only pattern: each element's entries go to known slots.
         let plan = match (&sink, &self.pattern, &self.fill_slots) {
-            (Sink::Fill(_), Some(p), Some(s)) if !self.dynamic_contact() && s.fits(self, p) => {
+            (Sink::Fill(_), Some(p), Some(s))
+                if !self.dynamic_contact() && s.fits(self, p, split_knit_wings) =>
+            {
                 Some(s.as_ref())
             }
             _ => None,
@@ -2192,103 +2666,111 @@ impl Solver {
         // Each membrane's and hinge's local terms, projected as `scatter` would project them, are a
         // function of `x` alone: they are evaluated independently (in parallel with the `parallel`
         // feature) and scattered below in element order, so the sums are the same bits either way.
-        let membranes = par::map(n_membranes, |i| {
-            let e = &self.model.membranes[i];
-            let mut l = self
-                .membrane_plasticity
-                .as_ref()
-                .and_then(|field| field.local(i, x_el, dynamic))
-                .unwrap_or_else(|| self.model.membrane_elastic_local(i, x_el));
-            if let Some(extra) = self
-                .relaxation
-                .as_ref()
-                .and_then(|field| field.local(i, x_el, ctx.time_step()))
-            {
-                l.energy += extra.energy;
-                for (a, b) in l.grad.iter_mut().zip(extra.grad) {
-                    *a += b;
-                }
-                for (a, b) in l.hess.iter_mut().zip(extra.hess) {
-                    *a += b;
-                }
-                l.psd &= extra.psd;
-            }
-            if let Some(extra) = self
-                .knit_hysteresis
-                .as_ref()
-                .and_then(|field| field.local(i, x_el))
-            {
-                l.energy += extra.energy;
-                for (a, b) in l.grad.iter_mut().zip(extra.grad) {
-                    *a += b;
-                }
-                for (a, b) in l.hess.iter_mut().zip(extra.hess) {
-                    *a += b;
-                }
-                l.psd &= extra.psd;
-            }
-            if project_elements && !l.psd {
-                project_psd_translation_free(&mut l.hess, e.v.len());
-                l.psd = true;
-            }
-            l
-        });
-        let hinges = par::map(n_hinges, |i| {
-            let mut l = self.model.hinge_local(i, x_el);
-            if project_elements && !l.psd {
-                project_psd_translation_free(&mut l.hess, self.model.hinges[i].v.len());
-                l.psd = true;
-            }
-            l
-        });
-        // With the `parallel` feature and a slot plan, the membrane and hinge entries are gathered
-        // slot by slot (see `GatherPlan`), the slots in parallel; the gradient is added serially in
-        // element order. Every entry is then the same sum as the scatter's, bit for bit.
         #[cfg(feature = "parallel")]
-        let gathered = match (plan, &mut sink) {
-            (Some(slots), Sink::Fill(fill)) => {
-                let mut gradient = |vs: &[usize], grad: &[f64]| {
-                    for (a, &value) in grad.iter().enumerate().take(3 * vs.len()) {
-                        if let Some(fa) = self.free[3 * vs[a / 3] + a % 3] {
-                            g[fa] += value;
+        {
+            let membranes = par::map(n_membranes, |i| {
+                let e = &self.model.membranes[i];
+                let mut l = self.eval_membrane_local(i, x_el, dynamic, ctx.time_step());
+                if project_elements && !l.psd {
+                    project_psd_translation_free(&mut l.hess, e.v.len());
+                    l.psd = true;
+                }
+                l
+            });
+            let hinges = par::map(n_hinges, |i| {
+                if split_knit_wings && self.model.hinge_rigidity(i) == 0.0 {
+                    return Local {
+                        energy: 0.0,
+                        grad: [0.0; 12],
+                        hess: [0.0; 144],
+                        psd: true,
+                    };
+                }
+                let mut l = self.model.hinge_local(i, x_el);
+                if project_elements && !l.psd {
+                    project_psd_translation_free(&mut l.hess, self.model.hinges[i].v.len());
+                    l.psd = true;
+                }
+                l
+            });
+            let gathered = match (plan, &mut sink) {
+                (Some(slots), Sink::Fill(fill)) => {
+                    let mut gradient = |vs: &[usize], grad: &[f64]| {
+                        for (a, &value) in grad.iter().enumerate().take(3 * vs.len()) {
+                            if let Some(fa) = self.free[3 * vs[a / 3] + a % 3] {
+                                g[fa] += value;
+                            }
+                        }
+                    };
+                    for (e, l) in self.model.membranes.iter().zip(&membranes) {
+                        gradient(&e.v, &l.grad);
+                    }
+                    for (i, (h, l)) in self.model.hinges.iter().zip(&hinges).enumerate() {
+                        if !(split_knit_wings && self.model.hinge_rigidity(i) == 0.0) {
+                            gradient(&h.v, &l.grad);
                         }
                     }
-                };
-                for (e, l) in self.model.membranes.iter().zip(&membranes) {
-                    gradient(&e.v, &l.grad);
-                }
-                for (h, l) in self.model.hinges.iter().zip(&hinges) {
-                    gradient(&h.v, &l.grad);
-                }
-                let locals: Vec<&[f64]> = membranes
-                    .iter()
-                    .map(|l| &l.hess[..])
-                    .chain(hinges.iter().map(|l| &l.hess[..]))
-                    .collect();
-                let gather = &slots.gather;
-                const CHUNK: usize = 2048;
-                par::for_each_chunk_mut(fill.values_mut(), CHUNK, |c, values| {
-                    for (k, value) in values.iter_mut().enumerate() {
-                        let s = c * CHUNK + k;
-                        let span = gather.first[s] as usize..gather.first[s + 1] as usize;
-                        for &(e, local) in &gather.sources[span] {
-                            let val = locals[e as usize][usize::from(local)];
-                            *value += if hess_scale != 1.0 {
-                                val * hess_scale
-                            } else {
-                                val
-                            };
+                    let locals: Vec<&[f64]> = membranes
+                        .iter()
+                        .map(|l| &l.hess[..])
+                        .chain(hinges.iter().map(|l| &l.hess[..]))
+                        .collect();
+                    let gather = &slots.gather;
+                    const CHUNK: usize = 2048;
+                    par::for_each_chunk_mut(fill.values_mut(), CHUNK, |c, values| {
+                        for (k, value) in values.iter_mut().enumerate() {
+                            let s = c * CHUNK + k;
+                            let span = gather.first[s] as usize..gather.first[s + 1] as usize;
+                            for &(e, local) in &gather.sources[span] {
+                                let val = locals[e as usize][usize::from(local)];
+                                *value += if hess_scale != 1.0 {
+                                    val * hess_scale
+                                } else {
+                                    val
+                                };
+                            }
                         }
+                    });
+                    true
+                }
+                _ => false,
+            };
+            if !gathered {
+                for (i, (e, mut l)) in self.model.membranes.iter().zip(membranes).enumerate() {
+                    scatter(
+                        &e.v,
+                        plan.map(|s| s.element(i)),
+                        &l.grad,
+                        &mut l.hess,
+                        l.psd,
+                        hess_scale,
+                        &mut sink,
+                        &mut g,
+                    );
+                }
+                for (i, (h, mut l)) in self.model.hinges.iter().zip(hinges).enumerate() {
+                    if split_knit_wings && self.model.hinge_rigidity(i) == 0.0 {
+                        continue;
                     }
-                });
-                true
+                    scatter(
+                        &h.v,
+                        plan.map(|s| s.element(n_membranes + i)),
+                        &l.grad,
+                        &mut l.hess,
+                        l.psd,
+                        hess_scale,
+                        &mut sink,
+                        &mut g,
+                    );
+                }
             }
-            _ => false,
-        };
+        }
         #[cfg(not(feature = "parallel"))]
-        let gathered = false;
-        if !gathered {
-            for (i, (e, mut l)) in self.model.membranes.iter().zip(membranes).enumerate() {
+        {
+            // Zero-allocation serial streaming (native single-threaded and wasm32): evaluates and
+            // scatters each element directly on stack in exact 0..n order (bit-identical to `par::map`).
+            for (i, e) in self.model.membranes.iter().enumerate() {
+                let mut l = self.eval_membrane_local(i, x_el, dynamic, ctx.time_step());
                 scatter(
                     &e.v,
                     plan.map(|s| s.element(i)),
@@ -2300,7 +2782,11 @@ impl Solver {
                     &mut g,
                 );
             }
-            for (i, (h, mut l)) in self.model.hinges.iter().zip(hinges).enumerate() {
+            for (i, h) in self.model.hinges.iter().enumerate() {
+                if split_knit_wings && self.model.hinge_rigidity(i) == 0.0 {
+                    continue;
+                }
+                let mut l = self.model.hinge_local(i, x_el);
                 scatter(
                     &h.v,
                     plan.map(|s| s.element(n_membranes + i)),
@@ -2313,22 +2799,180 @@ impl Solver {
                 );
             }
         }
-        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
-            let mut l = self
-                .plasticity
-                .as_ref()
-                .and_then(|field| field.local(i, x_el, dynamic))
-                .unwrap_or_else(|| self.model.panel_patch_local(i, x_el));
-            scatter(
-                &p.v,
-                plan.map(|s| s.element(n_membranes + n_hinges + i)),
-                &l.grad,
-                &mut l.hess,
-                l.psd,
-                hess_scale,
-                &mut sink,
-                &mut g,
-            );
+        let mut wings = KnitWingSplits::default();
+        let scatter_split_patch = |i: usize,
+                                   p: &crate::bending::BendingPatch,
+                                   mask: u16,
+                                   grad: &[f64; 18],
+                                   hess: &[f64; 324],
+                                   sink: &mut Sink,
+                                   g: &mut [f64]| {
+            let slots = plan.map(|s| s.element(n_membranes + n_hinges + i));
+            if let Some(slots) = slots {
+                let mut next = 0;
+                for va in 0..6 {
+                    let av = 3 * p.v[va];
+                    for ra in 0..3 {
+                        let Some(fa) = self.free[av + ra] else {
+                            continue;
+                        };
+                        let a = 3 * va + ra;
+                        g[fa] += grad[a];
+                        let row_off = a * 18;
+                        for vb in 0..6 {
+                            if knit_pair_is_split(mask, va, vb) {
+                                continue;
+                            }
+                            let bv = 3 * p.v[vb];
+                            let bo = row_off + 3 * vb;
+                            for rb in 0..3 {
+                                if let Some(fb) = self.free[bv + rb] {
+                                    let val = hess[bo + rb];
+                                    sink.push_at(
+                                        slots[next],
+                                        fa,
+                                        fb,
+                                        if hess_scale != 1.0 {
+                                            val * hess_scale
+                                        } else {
+                                            val
+                                        },
+                                    );
+                                    next += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for va in 0..6 {
+                    let av = 3 * p.v[va];
+                    for ra in 0..3 {
+                        let Some(fa) = self.free[av + ra] else {
+                            continue;
+                        };
+                        let a = 3 * va + ra;
+                        g[fa] += grad[a];
+                        let row_off = a * 18;
+                        for vb in 0..6 {
+                            if knit_pair_is_split(mask, va, vb) {
+                                continue;
+                            }
+                            let bv = 3 * p.v[vb];
+                            let bo = row_off + 3 * vb;
+                            for rb in 0..3 {
+                                if let Some(fb) = self.free[bv + rb] {
+                                    let val = hess[bo + rb];
+                                    sink.push(
+                                        fa,
+                                        fb,
+                                        if hess_scale != 1.0 {
+                                            val * hess_scale
+                                        } else {
+                                            val
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        let scatter_patch = |i: usize,
+                             p: &crate::bending::BendingPatch,
+                             mut l: Local<18, 324>,
+                             wings: &mut KnitWingSplits,
+                             sink: &mut Sink,
+                             g: &mut [f64]| {
+            let mask = if split_knit_wings {
+                split_masks.get(i).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            if mask != 0 {
+                wings.extract_into(p.v, mask, &mut l.hess);
+                scatter_split_patch(i, p, mask, &l.grad, &l.hess, sink, g);
+            } else {
+                scatter(
+                    &p.v,
+                    plan.map(|s| s.element(n_membranes + n_hinges + i)),
+                    &l.grad,
+                    &mut l.hess,
+                    l.psd,
+                    hess_scale,
+                    sink,
+                    g,
+                );
+            }
+        };
+        #[cfg(feature = "parallel")]
+        {
+            let panel_locals: Vec<Local<18, 324>> = par::map(n_patches, |i| {
+                let p = &self.model.panel_bending_patches()[i];
+                let mut l = self
+                    .plasticity
+                    .as_ref()
+                    .and_then(|field| field.local(i, x_el, dynamic))
+                    .unwrap_or_else(|| {
+                        self.model
+                            .panel_patch_local_for_newton(i, x_el, project_elements)
+                    });
+                if project_elements && !l.psd {
+                    project_psd_translation_free(&mut l.hess, p.v.len());
+                    l.psd = true;
+                }
+                l
+            });
+            for (i, (p, l)) in self
+                .model
+                .panel_bending_patches()
+                .iter()
+                .zip(panel_locals)
+                .enumerate()
+            {
+                scatter_patch(i, p, l, &mut wings, &mut sink, &mut g);
+            }
+        }
+        #[cfg(not(feature = "parallel"))]
+        {
+            for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+                let mask = if split_knit_wings {
+                    split_masks.get(i).copied().unwrap_or(0)
+                } else {
+                    0
+                };
+                if mask != 0
+                    && project_elements
+                    && self.plasticity.is_none()
+                    && let Some(law) = self.model.panel_knit_bending(i)
+                {
+                    match p.knit_bending_gn_split(x_el, law, mask, &mut wings) {
+                        Ok((grad, hess)) => {
+                            scatter_split_patch(i, p, mask, &grad, &hess, &mut sink, &mut g);
+                        }
+                        Err(_) => {
+                            let nan_g = [f64::NAN; 18];
+                            let nan_h = [f64::NAN; 324];
+                            scatter_split_patch(i, p, mask, &nan_g, &nan_h, &mut sink, &mut g);
+                        }
+                    }
+                    continue;
+                }
+                let mut l = self
+                    .plasticity
+                    .as_ref()
+                    .and_then(|field| field.local(i, x_el, dynamic))
+                    .unwrap_or_else(|| {
+                        self.model
+                            .panel_patch_local_for_newton(i, x_el, project_elements)
+                    });
+                if project_elements && !l.psd {
+                    project_psd_translation_free(&mut l.hess, p.v.len());
+                    l.psd = true;
+                }
+                scatter_patch(i, p, l, &mut wings, &mut sink, &mut g);
+            }
         }
         for (i, e) in self.model.elastics.iter().enumerate() {
             let mut l = e.local(x_el);
@@ -2431,10 +3075,11 @@ impl Solver {
             // Mollified edge pairs carry their full, indefinite Hessian and are projected here; the
             // Gauss–Newton barrier and friction blocks are PSD already. Self-contact blocks may
             // couple all four moving vertices across previously unrelated elements.
-            for mut block in blocks {
+            for block in blocks.iter_mut() {
                 let m = block.dofs.len();
                 if project_contact && !block.psd {
                     project_psd(&mut block.hess, m);
+                    block.psd = true;
                 }
                 for (ia, &(va, ka)) in block.dofs.iter().enumerate() {
                     let Some(fa) = self.free[3 * va + ka] else {
@@ -2449,7 +3094,7 @@ impl Solver {
                 }
             }
         }
-        (g, sink.finish())
+        (g, sink.finish(), wings)
     }
 
     /// Hessian-free exact gradient `∇G(x)` over free DOFs (and per-vertex 3D vector) for NeDO
@@ -2519,13 +3164,15 @@ impl Solver {
         for (h, grad) in self.model.hinges.iter().zip(&hinges) {
             add_grad(&h.v, grad);
         }
-        for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
-            let l = self
-                .plasticity
+        let n_patches = self.model.panel_bending_patches().len();
+        let panel_grads = par::map(n_patches, |i| {
+            self.plasticity
                 .as_ref()
                 .and_then(|field| field.local(i, x_el, dynamic))
-                .unwrap_or_else(|| self.model.panel_patch_local(i, x_el));
-            add_grad(&p.v, &l.grad);
+                .map_or_else(|| self.model.panel_patch_grad(i, x_el), |l| l.grad)
+        });
+        for (p, grad) in self.model.panel_bending_patches().iter().zip(&panel_grads) {
+            add_grad(&p.v, grad);
         }
         for e in &self.model.elastics {
             let l = e.local(x_el);
@@ -2590,15 +3237,30 @@ impl Solver {
     }
 
     fn symbolic(&mut self, a: &Csr) -> Result<&SymbolicLdlt, Refusal> {
-        if self.dynamic_contact()
-            && self.pattern.as_ref().is_some_and(|p| {
-                p.nrows() != a.nrows() || (0..a.nrows()).any(|r| p.row(r).0 != a.row(r).0)
-            })
+        self.symbolic_with_wings(a, false)
+    }
+
+    fn symbolic_with_wings(
+        &mut self,
+        a: &Csr,
+        skip_knit_wings: bool,
+    ) -> Result<&SymbolicLdlt, Refusal> {
+        if self.pattern_skip_knit_wings != skip_knit_wings
+            || self.pattern.as_ref().is_some_and(|p| !p.same_structure(a))
         {
             self.symbolic = None;
             self.pattern = None;
+            self.fill_slots = None;
+            if self.pattern_skip_knit_wings != skip_knit_wings {
+                self.precond = None;
+            }
         }
         if self.symbolic.is_none() {
+            let split_masks = if skip_knit_wings {
+                self.ensure_knit_split_masks()
+            } else {
+                std::sync::Arc::new(Vec::new())
+            };
             // Order the vertex graph, then expand each free vertex's DOFs in place.
             let n = self.model.rest.len();
             let mut vcoo = Coo::new(n, n);
@@ -2610,11 +3272,25 @@ impl Solver {
                 }
             };
             self.model.membranes.iter().for_each(|e| link(&e.v));
-            self.model.hinges.iter().for_each(|h| link(&h.v));
-            self.model
-                .panel_bending_patches()
-                .iter()
-                .for_each(|p| link(&p.v));
+            for (i, h) in self.model.hinges.iter().enumerate() {
+                if !(skip_knit_wings && self.model.hinge_rigidity(i) == 0.0) {
+                    link(&h.v);
+                }
+            }
+            for (i, p) in self.model.panel_bending_patches().iter().enumerate() {
+                let mask = if skip_knit_wings {
+                    split_masks.get(i).copied().unwrap_or(0)
+                } else {
+                    0
+                };
+                for (ia, &va) in p.v.iter().enumerate() {
+                    for (ib, &vb) in p.v.iter().enumerate() {
+                        if mask == 0 || !knit_pair_is_split(mask, ia, ib) {
+                            vcoo.push(va, vb, 1.0);
+                        }
+                    }
+                }
+            }
             if self.dynamic_contact() {
                 // Order the actual contact graph too, not only the rest-mesh adjacency.
                 let mut vertex = vec![0; self.nfree];
@@ -2647,10 +3323,11 @@ impl Solver {
             self.symbolic = Some(s);
             // Body-only assemblies fill this in place; self-contact compares the next pattern.
             self.pattern = Some(a.clone());
+            self.pattern_skip_knit_wings = skip_knit_wings;
             self.fill_slots = if self.dynamic_contact() {
                 None
             } else {
-                FillSlots::build(self, a).map(std::sync::Arc::new)
+                FillSlots::build(self, a, skip_knit_wings, &split_masks).map(std::sync::Arc::new)
             };
         }
         self.symbolic
@@ -2750,6 +3427,7 @@ impl Solver {
         if count != self.cached_panel_count {
             self.symbolic = None;
             self.pattern = None;
+            self.knit_split_masks = None;
             self.precond = None;
             self.element_pattern = None;
             self.cached_panel_count = count;
@@ -2809,6 +3487,7 @@ impl Solver {
             .repair("Pass `--nedo-weights <path>` or set `FTX_NEDO_WEIGHTS` to a converted `.ftxnedo` file (see tools/nedo/PIN.md)."));
         };
 
+        self.last_timing = StepTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -3218,6 +3897,7 @@ impl Solver {
     }
 
     fn minimize_projected_newton(&mut self, ctx: StepContext<'_>) -> Result<SolveReport, Refusal> {
+        self.last_timing = StepTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -3260,6 +3940,8 @@ impl Solver {
         let mut retried_exact_noop = false;
         let mut force_base_lin_tol = false;
         let mut force_exact_ldlt = false;
+        let mut knit_local_precond: Option<(LdltFactor, usize)> = None;
+        let mut prev_good_step = false;
         for it in 0..self.max_newton {
             let iter_adaptive_ilu = if force_exact_ldlt { None } else { adaptive_ilu };
             force_exact_ldlt = false;
@@ -3284,14 +3966,76 @@ impl Solver {
                 iter_lin_tol = Some(t);
                 t
             };
+            let split_knit = self.use_knit_1ring_precond(ctx) && iter_adaptive_ilu.is_none();
+            let hess_scale = match ctx {
+                StepContext::GeneralizedAlpha { params, .. } => params.elastic_weight(),
+                _ => 1.0,
+            };
+            let mut iter_contact_blocks: Option<Vec<crate::contact::Block>> = None;
             // Exact Hessian first (quadratic convergence near a minimum); element blocks projected to
-            // PSD only when the factorization reports negative inertia (plan §11.2).
-            let try_exact = !projecting || projected_full_steps >= exact_probe_interval;
+            // PSD only when the factorization reports negative inertia (plan §11.2). On `split_knit`,
+            // while still far from convergence (`last_step >= 25 * tol * scale`), probe exact `Jet<6>`
+            // at a wider cadence (`32` full steps) to avoid doomed exact probes during large-motion
+            // contact transitions, while still re-probing immediately once entering the local basin.
+            let knit_far = split_knit
+                && projecting
+                && rep.iterations > 0
+                && rep.last_step >= 25.0 * self.tol * scale;
+            let probe_needed = if knit_far {
+                exact_probe_interval.max(32)
+            } else {
+                exact_probe_interval
+            };
+            let try_exact = !projecting || projected_full_steps >= probe_needed;
             let (mut g, mut a_mat, mut p, mut used_lin_tol) = if !try_exact {
                 (Vec::new(), None, None, base_linear_tol)
-            } else {
-                let (g, a) = self.assemble_ctx(&self.x, ctx, false, true);
+            } else if split_knit {
+                let t_asm = timing_now();
+                let (g, m_mat, wings) = self.assemble_ctx_with_wings_and_contact(
+                    &self.x,
+                    ctx,
+                    false,
+                    true,
+                    true,
+                    Some(&mut iter_contact_blocks),
+                );
+                self.last_timing.assemble_ms += timing_elapsed_ms(t_asm);
                 let lin_tol = next_lin_tol(&g);
+                let p = self.solve_knit_2ring_preconditioned(
+                    &m_mat,
+                    &wings,
+                    hess_scale,
+                    &g,
+                    false,
+                    lin_tol,
+                    self.tol * scale,
+                    &mut knit_local_precond,
+                    false,
+                    64,
+                    &mut rep,
+                )?;
+                if p.is_some() {
+                    projecting = false;
+                    projected_full_steps = 0;
+                    exact_probe_interval = 4;
+                } else if projecting {
+                    exact_probe_interval = (exact_probe_interval * 2).min(16);
+                    projected_full_steps = 0;
+                }
+                (g, Some(m_mat), p, lin_tol)
+            } else {
+                let t_asm = timing_now();
+                let (g, a, _) = self.assemble_ctx_with_wings_and_contact(
+                    &self.x,
+                    ctx,
+                    false,
+                    true,
+                    false,
+                    Some(&mut iter_contact_blocks),
+                );
+                self.last_timing.assemble_ms += timing_elapsed_ms(t_asm);
+                let lin_tol = next_lin_tol(&g);
+                let t_fac = timing_now();
                 let p = self.solve_newton_linear(
                     &a,
                     &g,
@@ -3301,6 +4045,7 @@ impl Solver {
                     iter_adaptive_ilu,
                     &mut rep,
                 )?;
+                self.last_timing.factor_ms += timing_elapsed_ms(t_fac);
                 if p.is_some() {
                     projecting = false;
                     projected_full_steps = 0;
@@ -3319,26 +4064,73 @@ impl Solver {
                     exact_probe_interval = 4;
                 }
                 rep.projected_iterations += 1;
-                let (g2, a2) = self.assemble_ctx(&self.x, ctx, true, true);
-                g = g2;
-                let lin_tol = next_lin_tol(&g);
-                used_lin_tol = lin_tol;
-                p = self.solve_newton_linear(
-                    &a2,
-                    &g,
-                    true,
-                    lin_tol,
-                    base_linear_tol,
-                    iter_adaptive_ilu,
-                    &mut rep,
-                )?;
-                if p.is_none() {
-                    newton_correction = false;
-                    if !ctx.is_dynamic() {
-                        p = self.static_search_direction(&a2, &g, &mut rep)?;
+                if split_knit {
+                    let t_asm = timing_now();
+                    let (g2, m2, wings2) = self.assemble_ctx_with_wings_and_contact(
+                        &self.x,
+                        ctx,
+                        true,
+                        true,
+                        true,
+                        Some(&mut iter_contact_blocks),
+                    );
+                    self.last_timing.assemble_ms += timing_elapsed_ms(t_asm);
+                    g = g2;
+                    let lin_tol = next_lin_tol(&g);
+                    used_lin_tol = lin_tol;
+                    p = self.solve_knit_2ring_preconditioned(
+                        &m2,
+                        &wings2,
+                        hess_scale,
+                        &g,
+                        true,
+                        lin_tol,
+                        self.tol * scale,
+                        &mut knit_local_precond,
+                        prev_good_step && !force_exact_ldlt,
+                        32,
+                        &mut rep,
+                    )?;
+                    if p.is_none() {
+                        newton_correction = false;
+                        if !ctx.is_dynamic() {
+                            p = self.static_search_direction(&m2, &g, &mut rep)?;
+                        }
                     }
+                    a_mat = Some(m2);
+                } else {
+                    let t_asm = timing_now();
+                    let (g2, a2, _) = self.assemble_ctx_with_wings_and_contact(
+                        &self.x,
+                        ctx,
+                        true,
+                        true,
+                        false,
+                        Some(&mut iter_contact_blocks),
+                    );
+                    self.last_timing.assemble_ms += timing_elapsed_ms(t_asm);
+                    g = g2;
+                    let lin_tol = next_lin_tol(&g);
+                    used_lin_tol = lin_tol;
+                    let t_fac = timing_now();
+                    p = self.solve_newton_linear(
+                        &a2,
+                        &g,
+                        true,
+                        lin_tol,
+                        base_linear_tol,
+                        iter_adaptive_ilu,
+                        &mut rep,
+                    )?;
+                    self.last_timing.factor_ms += timing_elapsed_ms(t_fac);
+                    if p.is_none() {
+                        newton_correction = false;
+                        if !ctx.is_dynamic() {
+                            p = self.static_search_direction(&a2, &g, &mut rep)?;
+                        }
+                    }
+                    a_mat = Some(a2);
                 }
-                a_mat = Some(a2);
             }
             // If neither bounded linear path succeeds, retain steepest descent.
             let mut p = p.unwrap_or_else(|| g.iter().map(|v| -v).collect());
@@ -3435,6 +4227,7 @@ impl Solver {
                 break;
             }
             // Never step through the body or another cloth layer: cap α by additive CCD.
+            let t_ls = timing_now();
             let ccd_alpha = self.ccd_step_bound(&p);
             rep.ccd_limited += usize::from(ccd_alpha < 1.0);
             let mut alpha = ccd_alpha.min(self.dihedral_step_bound(&p, ctx));
@@ -3492,6 +4285,7 @@ impl Solver {
                     {
                         energy = self.potential_ctx(&self.x, ctx)?;
                         self.precond = None;
+                        knit_local_precond = None;
                         prev_grad_l2 = None;
                         ew_eta = eta_max;
                         escalated = true;
@@ -3502,9 +4296,14 @@ impl Solver {
                 alpha *= 0.5;
                 rep.halvings += 1;
             }
+            self.last_timing.line_search_ms += timing_elapsed_ms(t_ls);
             if !accepted {
                 rep.line_search_failures += 1;
                 break;
+            }
+            prev_good_step = alpha == 1.0 && !escalated && !unchanged;
+            if !prev_good_step {
+                knit_local_precond = None;
             }
             if projecting {
                 if alpha == 1.0 && !escalated && !unchanged {
@@ -3616,6 +4415,291 @@ impl Solver {
         self.newton_direction(a, g, projected, fallback_tolerance, rep)
     }
 
+    /// Solves the true 2-ring knit Newton system `(M + hess_scale · ΔH_wings) p = −g` using the
+    /// exact 1-ring + hinge Loewner-majorant supernodal LDLᵀ factor `M⁻¹` inside matrix-free PCG.
+    ///
+    /// On unprojected exact probes (`!projected`), negative inertia in `M` or negative curvature in
+    /// the 2-ring operator immediately returns `Ok(None)` so the caller switches to projected SPD
+    /// Gauss-Newton without wasting Krylov iterations. On projected steps (`projected`), `M` is
+    /// guaranteed SPD by Loewner majorization (`M ≥ H_GN ≥ 0`), so any PCG budget exhaustion falls
+    /// back safely to the strict descent direction `M⁻¹(−g)`.
+    #[allow(clippy::too_many_arguments)]
+    fn solve_knit_2ring_preconditioned(
+        &mut self,
+        m_mat: &Csr,
+        wings: &KnitWingSplits,
+        hess_scale: f64,
+        g: &[f64],
+        projected: bool,
+        linear_tolerance: f64,
+        step_tol_m: f64,
+        local_precond: &mut Option<(LdltFactor, usize)>,
+        allow_local_reuse: bool,
+        exact_pcg_cap: usize,
+        rep: &mut SolveReport,
+    ) -> Result<Option<Vec<f64>>, Refusal> {
+        let b: Vec<f64> = g.iter().map(|v| -v).collect();
+        let n = b.len();
+        if self.pcg_iters > 0
+            && self.pattern_skip_knit_wings
+            && let Some(f) = &self.precond
+            && f.stats().n == n
+        {
+            let free = &self.free;
+            let apply_2ring = |v: &[f64], out: &mut [f64]| {
+                m_mat.spmv(v, out);
+                wings.apply_add(free, v, out, hess_scale);
+            };
+            match pcg_matvec(
+                n,
+                apply_2ring,
+                &b,
+                |r: &[f64]| f.solve(r),
+                linear_tolerance,
+                self.pcg_iters,
+            ) {
+                Ok((p, pcg_rep)) => {
+                    rep.pcg_iterations += pcg_rep.iters;
+                    return Ok(Some(p));
+                }
+                Err(PcgFailure::NegativeCurvature(k)) if !projected => {
+                    rep.pcg_iterations += k;
+                    return Ok(None);
+                }
+                Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                    rep.pcg_iterations += k;
+                }
+            }
+        }
+        // Within one projected Newton solve, reuse the 1-ring+hinge `M_1ring` LDLᵀ factor across
+        // up to 10 consecutive full-step iterates as a preconditioner for the EXACT CURRENT 2-ring
+        // operator `H_2ring(x_k) = M_current + ΔH_wings_current`.
+        let hv_cell = std::cell::Cell::new(0.0_f64);
+        let ps_cell = std::cell::Cell::new(0.0_f64);
+        if projected
+            && allow_local_reuse
+            && !wings.is_empty()
+            && self.pattern_skip_knit_wings
+            && let Some((f, age)) = local_precond.as_mut()
+            && *age < 10
+            && f.stats().n == n
+        {
+            let free = &self.free;
+            let apply_2ring = |v: &[f64], out: &mut [f64]| {
+                let t = timing_now();
+                m_mat.spmv(v, out);
+                wings.apply_add(free, v, out, hess_scale);
+                hv_cell.set(hv_cell.get() + timing_elapsed_ms(t));
+            };
+            let inexact_tol = linear_tolerance.max(3e-2);
+            let res = pcg_matvec_inexact_spd(
+                n,
+                apply_2ring,
+                &b,
+                |r: &[f64]| {
+                    let t = timing_now();
+                    let z = f.solve(r);
+                    ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
+                    z
+                },
+                inexact_tol,
+                6,
+            );
+            self.last_timing.hv_ms += hv_cell.replace(0.0);
+            self.last_timing.precond_solve_ms += ps_cell.replace(0.0);
+            match res {
+                Ok((p, pcg_rep)) => {
+                    rep.pcg_iterations += pcg_rep.iters;
+                    let step_inf = max_abs_or_nan(&p);
+                    if pcg_rep.rel_residual <= 0.20 && step_inf >= 2.0 * step_tol_m {
+                        *age += 1;
+                        return Ok(Some(p));
+                    }
+                    if pcg_rep.rel_residual <= linear_tolerance {
+                        *age += 1;
+                        return Ok(Some(p));
+                    }
+                }
+                Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                    rep.pcg_iterations += k;
+                }
+            }
+        }
+        let t_fac = timing_now();
+        let sym = self.symbolic_with_wings(m_mat, true)?;
+        rep.factorizations += 1;
+        let fac_res = sym.factor(m_mat, &LdltOptions::default());
+        self.last_timing.factor_ms += timing_elapsed_ms(t_fac);
+        let factor = match fac_res {
+            Ok(f) if f.inertia().negative == 0 => {
+                self.last_timing.last_l_nnz = f.stats().nnz_l;
+                f
+            }
+            Err(_) if projected => {
+                *local_precond = None;
+                let free = &self.free;
+                let apply_2ring = |v: &[f64], out: &mut [f64]| {
+                    let t = timing_now();
+                    m_mat.spmv(v, out);
+                    wings.apply_add(free, v, out, hess_scale);
+                    hv_cell.set(hv_cell.get() + timing_elapsed_ms(t));
+                };
+                let res = pcg_matvec(
+                    n,
+                    apply_2ring,
+                    &b,
+                    |r: &[f64]| r.to_vec(),
+                    LdltOptions::default().zero_pivot_rel,
+                    n.min(32),
+                );
+                self.last_timing.hv_ms += hv_cell.replace(0.0);
+                return Ok(match res {
+                    Ok((p, pcg_rep)) => {
+                        rep.pcg_iterations += pcg_rep.iters;
+                        Some(p)
+                    }
+                    Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                        rep.pcg_iterations += k;
+                        None
+                    }
+                });
+            }
+            _ => return Ok(None),
+        };
+        if wings.is_empty() {
+            let t = timing_now();
+            let p = factor.solve(&b);
+            self.last_timing.precond_solve_ms += timing_elapsed_ms(t);
+            if self.pcg_iters > 0 {
+                self.precond = Some(factor);
+            } else if projected {
+                *local_precond = Some((factor, 0));
+            }
+            return Ok(Some(p));
+        }
+        let free = &self.free;
+        let apply_2ring = |v: &[f64], out: &mut [f64]| {
+            let t = timing_now();
+            m_mat.spmv(v, out);
+            wings.apply_add(free, v, out, hess_scale);
+            hv_cell.set(hv_cell.get() + timing_elapsed_ms(t));
+        };
+        if projected {
+            let inexact_tol = linear_tolerance.max(3e-2);
+            let res = pcg_matvec_inexact_spd(
+                n,
+                apply_2ring,
+                &b,
+                |r: &[f64]| {
+                    let t = timing_now();
+                    let z = factor.solve(r);
+                    ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
+                    z
+                },
+                inexact_tol,
+                4,
+            );
+            let out = match res {
+                Ok((p, pcg_rep)) => {
+                    rep.pcg_iterations += pcg_rep.iters;
+                    let p_out = if max_abs_or_nan(&p) < step_tol_m
+                        && pcg_rep.rel_residual > linear_tolerance
+                    {
+                        match pcg_matvec(
+                            n,
+                            apply_2ring,
+                            &b,
+                            |r: &[f64]| {
+                                let t = timing_now();
+                                let z = factor.solve(r);
+                                ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
+                                z
+                            },
+                            linear_tolerance,
+                            48,
+                        ) {
+                            Ok((p_tight, r_tight)) => {
+                                rep.pcg_iterations += r_tight.iters;
+                                p_tight
+                            }
+                            Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                                rep.pcg_iterations += k;
+                                p
+                            }
+                        }
+                    } else {
+                        p
+                    };
+                    if self.pcg_iters > 0 {
+                        self.precond = Some(factor);
+                    } else {
+                        *local_precond = Some((factor, 0));
+                    }
+                    Ok(Some(p_out))
+                }
+                Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                    rep.pcg_iterations += k;
+                    rep.knit_precond_fallbacks += 1;
+                    let t = timing_now();
+                    let p = factor.solve(&b);
+                    ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
+                    if self.pcg_iters > 0 {
+                        self.precond = Some(factor);
+                    } else {
+                        *local_precond = Some((factor, 0));
+                    }
+                    Ok(Some(p))
+                }
+            };
+            self.last_timing.hv_ms += hv_cell.replace(0.0);
+            self.last_timing.precond_solve_ms += ps_cell.replace(0.0);
+            return out;
+        }
+        let pcg_res = pcg_matvec(
+            n,
+            apply_2ring,
+            &b,
+            |r: &[f64]| {
+                let t = timing_now();
+                let z = factor.solve(r);
+                ps_cell.set(ps_cell.get() + timing_elapsed_ms(t));
+                z
+            },
+            linear_tolerance,
+            exact_pcg_cap,
+        );
+        self.last_timing.hv_ms += hv_cell.replace(0.0);
+        self.last_timing.precond_solve_ms += ps_cell.replace(0.0);
+        match pcg_res {
+            Ok((p, pcg_rep)) => {
+                rep.pcg_iterations += pcg_rep.iters;
+                if self.pcg_iters > 0 {
+                    self.precond = Some(factor);
+                }
+                Ok(Some(p))
+            }
+            Err(PcgFailure::NegativeCurvature(k)) if !projected => {
+                rep.pcg_iterations += k;
+                Ok(None)
+            }
+            Err(PcgFailure::NegativeCurvature(k) | PcgFailure::NotConverged(k)) => {
+                rep.pcg_iterations += k;
+                if projected {
+                    rep.knit_precond_fallbacks += 1;
+                    let p = factor.solve(&b);
+                    if self.pcg_iters > 0 {
+                        self.precond = Some(factor);
+                    } else {
+                        *local_precond = Some((factor, 0));
+                    }
+                    Ok(Some(p))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+    }
+
     /// Trust-region Newton with Steihaug–Toint truncated CG on the exact unprojected Hessian.
     fn minimize_trust_region(
         &mut self,
@@ -3637,6 +4721,7 @@ impl Solver {
                 "trust-region radii must be finite with 0 < min_radius <= initial_radius <= max_radius",
             ));
         }
+        self.last_timing = StepTiming::default();
         let mut rep = SolveReport {
             energy_start: self.potential_ctx(&self.x, ctx)?,
             ..SolveReport::default()
@@ -3922,6 +5007,7 @@ impl Solver {
         rep.factorizations += 1;
         Ok(match sym.factor(a, &LdltOptions::default()) {
             Ok(f) if f.inertia().negative == 0 => {
+                self.last_timing.last_l_nnz = f.stats().nnz_l;
                 let p = f.solve(&b);
                 if self.pcg_iters > 0 {
                     self.precond = Some(f);

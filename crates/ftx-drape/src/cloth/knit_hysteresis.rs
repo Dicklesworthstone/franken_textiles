@@ -86,12 +86,24 @@ impl Field {
         Ok(())
     }
 
+    pub(super) fn element_energy_at_effective_strain(
+        &self,
+        i: usize,
+        eff: [f64; 3],
+    ) -> Result<f64, Refusal> {
+        let Some(b) = &self.entries[i] else {
+            return Ok(0.0);
+        };
+        let density = b.bank.evaluate_potential_energy_only(eff, &b.state)?;
+        Ok(b.element.area * density)
+    }
+
     pub(super) fn energy(&self, x: &[Vec3]) -> Result<f64, Refusal> {
         let mut energy = 0.0;
         for b in self.entries.iter().flatten() {
             let eff = b.effective_strain(x)?;
-            let ev = b.bank.evaluate_potential_trial(eff, &b.state)?;
-            energy += b.element.area * ev.energy_density;
+            let density = b.bank.evaluate_potential_energy_only(eff, &b.state)?;
+            energy += b.element.area * density;
         }
         if !energy.is_finite() {
             return Err(bad("knit hysteresis field energy overflow"));
@@ -120,25 +132,36 @@ impl Field {
         Ok(energy)
     }
 
+    pub(super) fn response_at_effective_strain(&self, i: usize, eff: [f64; 3]) -> Option<Response> {
+        self.entries[i].as_ref().and_then(|b| {
+            b.bank
+                .evaluate_potential_stress_tangent(eff, &b.state)
+                .ok()
+                .map(|(energy, stress, tangent)| Response {
+                    energy,
+                    stress,
+                    tangent,
+                })
+        })
+    }
+
     pub(super) fn local(&self, i: usize, x: &[Vec3]) -> Option<Local<9, 81>> {
         self.entries[i].as_ref().map(|b| {
-            let mut l = b.element.local_with_response_model(
-                x,
-                &b.material,
-                b.compression_model,
-                |strain| {
+            // Every Huberized Prandtl–Ishlinskii play mode has a strictly PSD material tangent
+            // `w_k (r_k / norm) (I - d d^T / (d^2 + eps^2)) >= 0`, so `local_with_response_model`'s
+            // geometric/softening PSD check is sound (and `assemble_static_exact` passes
+            // `project_elements = false`, preserving exact unprojected tangents).
+            b.element
+                .local_with_response_model(x, &b.material, b.compression_model, |strain| {
                     b.bank
-                        .evaluate_potential_trial(strain, &b.state)
+                        .evaluate_potential_stress_tangent(strain, &b.state)
                         .ok()
-                        .map(|ev| Response {
-                            energy: ev.energy_density,
-                            stress: ev.stress,
-                            tangent: ev.tangent,
+                        .map(|(energy, stress, tangent)| Response {
+                            energy,
+                            stress,
+                            tangent,
                         })
-                },
-            );
-            l.psd = false;
-            l
+                })
         })
     }
 
@@ -934,6 +957,152 @@ mod tests {
         assert!(
             rep.converged,
             "non-Euclidean spherical cap static solve must converge cleanly: {rep:?}"
+        );
+    }
+
+    #[test]
+    fn knit_one_ring_loewner_preconditioned_krylov_matches_exact_two_ring_and_handles_indefinite_control()
+     {
+        use crate::bending::KnitWingSplits;
+        use crate::cloth::NewtonStrategy;
+
+        let (rest, tris) = super::super::hex_grid(0.08, 0.08, 0.016, Vec2::ZERO);
+        let mut model = ClothModel::new(
+            rest.clone(),
+            &tris,
+            Membrane::orthotropic(1200.0, 1200.0, 0.25, 400.0, 0.22),
+            1e-4,
+            0.25,
+        )
+        .unwrap();
+        let n_tri = model.membranes.len();
+        let coupled = vec![Some(CoupledKnitMembrane::reference_stockinette_estimate()); n_tri];
+        let bend = vec![Some(AsymmetricKnitBending::reference_stockinette_estimate()); n_tri];
+        let hyst = vec![Some(KnitHysteresisBank::reference_jersey_estimate()); n_tri];
+        let weld: Vec<usize> = (0..rest.len()).collect();
+        model.set_coupled_knit_membranes(&coupled).unwrap();
+        model
+            .set_knit_panel_bending(&rest, &tris, &weld, &bend)
+            .unwrap();
+
+        let x0: Vec<Vec3> = rest
+            .iter()
+            .map(|p| Vec3::new(p.x * 1.03, p.y, 0.004 * det::sin(30.0 * p.x)))
+            .collect();
+        let fixed: Vec<[bool; 3]> = rest
+            .iter()
+            .map(|p| {
+                let pin = p.y <= 1e-9;
+                [pin; 3]
+            })
+            .collect();
+
+        // 1. Default 1-ring Loewner-preconditioned matrix-free 2-ring Newton-Krylov path.
+        let mut solver_1ring = Solver::new(
+            model.clone(),
+            x0.clone(),
+            &fixed,
+            Vec3::new(0.0, 0.0, -9.81),
+        )
+        .with_knit_hysteresis(&hyst)
+        .unwrap();
+        solver_1ring.tol = 1e-8;
+        let rep_1ring = solver_1ring.step(0.01).unwrap();
+        assert!(
+            rep_1ring.converged,
+            "1-ring preconditioned solve failed: {rep_1ring:?}"
+        );
+        assert!(
+            rep_1ring.pcg_iterations > 0,
+            "1-ring preconditioned solve must exercise matrix-free 2-ring PCG: {rep_1ring:?}"
+        );
+
+        // 2. Reference full 2-ring exact solver via AdaptiveIlu (bypasses 1-ring split path).
+        let mut solver_2ring = Solver::new(model, x0, &fixed, Vec3::new(0.0, 0.0, -9.81))
+            .with_knit_hysteresis(&hyst)
+            .unwrap();
+        solver_2ring.tol = 1e-8;
+        solver_2ring.newton_strategy = NewtonStrategy::adaptive_ilu_default();
+        let rep_2ring = solver_2ring.step(0.01).unwrap();
+        assert!(
+            rep_2ring.converged,
+            "2-ring reference solve failed: {rep_2ring:?}"
+        );
+
+        // Exact equilibrium equivalence: vertex RMS diff << 1e-6 m.
+        let rms = det::sqrt(
+            solver_1ring
+                .x
+                .iter()
+                .zip(&solver_2ring.x)
+                .map(|(a, b)| (*a - *b).norm2())
+                .sum::<f64>()
+                / solver_1ring.x.len() as f64,
+        );
+        assert!(
+            rms < 1e-7,
+            "1-ring Loewner-preconditioned Krylov drifted from exact 2-ring Newton: rms={rms:.3e} m"
+        );
+
+        // 3. Negative control: an indefinite 2-ring wing perturbation refuses on !projected and
+        // falls back safely to guaranteed-descent M^-1(-g) (g^T p < 0) on projected!
+        solver_1ring.pcg_iters = 8;
+        let (g, m_mat, _wings) = solver_1ring.assemble_ctx_with_wings(
+            &solver_1ring.x,
+            super::super::StepContext::Static,
+            true,
+            true,
+            true,
+        );
+        let p0 = solver_1ring.model.panel_bending_patches()[0].v;
+        // Inject a huge negative diagonal shift in wings to simulate a strongly indefinite 2-ring
+        // operator while `m_mat` stays strictly SPD.
+        let poisoned =
+            KnitWingSplits::from_poisoned_diagonals(vec![(p0[3], [1.0e9; 3]), (p0[4], [1.0e9; 3])]);
+        let mut probe_rep = super::super::SolveReport::default();
+        let mut local_precond = None;
+        // Unprojected probe MUST refuse indefinite 2-ring operator (Ok(None)).
+        let unproj = solver_1ring
+            .solve_knit_2ring_preconditioned(
+                &m_mat,
+                &poisoned,
+                1.0,
+                &g,
+                false,
+                1e-6,
+                1e-8,
+                &mut local_precond,
+                false,
+                32,
+                &mut probe_rep,
+            )
+            .unwrap();
+        assert!(
+            unproj.is_none(),
+            "unprojected solve must refuse an indefinite 2-ring operator"
+        );
+        // Projected solve MUST fall back safely to strict descent M^-1(-g) with knit_precond_fallbacks == 1.
+        let proj = solver_1ring
+            .solve_knit_2ring_preconditioned(
+                &m_mat,
+                &poisoned,
+                1.0,
+                &g,
+                true,
+                1e-6,
+                1e-8,
+                &mut local_precond,
+                false,
+                32,
+                &mut probe_rep,
+            )
+            .unwrap()
+            .expect("projected fallback must return strict descent M^-1(-g)");
+        assert_eq!(probe_rep.knit_precond_fallbacks, 1);
+        let slope: f64 = g.iter().zip(&proj).map(|(a, b)| a * b).sum();
+        assert!(
+            slope < 0.0,
+            "projected fallback direction must be a strict descent direction, got g^T p = {slope}"
         );
     }
 }

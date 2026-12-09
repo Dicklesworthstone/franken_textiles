@@ -758,6 +758,36 @@ pub fn web_knit_drape_with_nedo(
     }
 }
 
+/// Runs the shared `Exp-1` (`GK3`) 4-stitch stockinette RVE benchmark kernel (identical to native).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_exp1_rve_json)]
+pub fn web_knit_exp1_rve_json() -> String {
+    match ftx_drape::knit::exp1::run_rve_4_stitch() {
+        Ok(result) => json!({"ok":true,"result":result}).to_string(),
+        Err(refusal) => json!({"ok":false,"refusal":refusal}).to_string(),
+    }
+}
+
+/// Runs the shared `Exp-1` (`GK3`) `zouave_bolero-920` woven baseline or coupled knit shell
+/// (`knit = true`) from caller-supplied pattern JSON (zero embedded fixture bloat in `.wasm`).
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = knit_exp1_bolero_json)]
+pub fn web_knit_exp1_bolero_json(pattern_json: &str, knit: bool) -> String {
+    let val: serde_json::Value = match serde_json::from_str(pattern_json) {
+        Ok(v) => v,
+        Err(e) => return json!({"ok":false,"refusal":invalid(e.to_string())}).to_string(),
+    };
+    let res = if knit {
+        ftx_drape::knit::exp1::run_bolero_knit(val)
+    } else {
+        ftx_drape::knit::exp1::run_bolero_baseline(val)
+    };
+    match res {
+        Ok(result) => json!({"ok":true,"result":result}).to_string(),
+        Err(refusal) => json!({"ok":false,"refusal":refusal}).to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
