@@ -4558,3 +4558,59 @@ Post-refinement `br stats --json` / `bv --robot-insights` / `bv --robot-triage`:
 | `cd showcase && node --test scripts/films.test.mjs scripts/knit-studio-engine.test.mjs scripts/seam-pair.test.mjs scripts/shape-session.test.mjs scripts/shape-studio-state.test.mjs` | **154 passed, 1 failed** (`shape-studio-state.test.mjs` failed locally with `ERR_MODULE_NOT_FOUND: react-test-renderer` due to stale `showcase/node_modules`). |
 | `sbh check --need 20G` | FAIL: `/` has `16.9 GiB` free (`20.0 GiB` required) — all Cargo runs offloaded to RCH. |
 | **Explicitly NOT run in this audit** | Full workspace `cargo test` (all 10 crates), `--release -- --include-ignored` Anny-backed body/drape/elastic/fitted KATs, `FTX_NEDO_WEIGHTS` real-checkpoint oracle, fresh `wasm-release` build, Chromium E2E (`check_web.cjs`, `check_materials_web.cjs`, `check_photo_web.cjs`, `live-*.test.mjs`), OpenCV/FFmpeg optional lanes, and M4 benchmarks. |
+
+---
+
+## 2026-12-09 Full 10-Crate Verification Matrix, Audit Fixes, and Four-Claims Scorecard (`ftx-g5-software-rc1-gauntlet-ruw7`)
+
+Evaluated across `edc05051..f41fdb0e` on `main` (mirrored to `master`). Machine fingerprint: `rustc 1.100.0-nightly (908501772 2026-08-30)`, `Linux 7.0.0-30-generic x86_64`, `Node v26.3.0`, `Python 3.14.4`. All Cargo compilation and test runs were offloaded via RCH because local `/dev/sda1` sits at `98%` (`6.3 GiB` free, below the `20 GiB` local build floor in `AGENTS.md`). Oracle fixtures remain untouched (`git diff tests/fixtures/oracle/` empty).
+
+### Defects uncovered and fixed during fresh-eyes audits and full-workspace sweep
+
+| Commit | Files | Root cause & verification |
+|---|---|---|
+| `edc05051` | `showcase/components/atelier3d/cloth.ts`, `showcase/public/live/engine/{cloth-gpu,live-engine,self-gpu}.mjs`, `crates/ftx-drape/src/strip/doe.rs` | Replaced 2-pass additive seam averaging with zero-allocation union-find `seamParent` (`0.0000 mm` crack on 4-panel `1.800 mm` shell corner); added `finite1()` guards in `GUARD`; handled `selfContact: null` consistently with `false`; gated `self-gpu.mjs` `listAppend` on `bw.* > 0.0`; upgraded `symmetric_jacobi_eigen` to scale-aware `1e-14 * scale` cutoff and `300`-rotation cap + `1e9`-scale `7×7` regression (`3/3` PASS). |
+| `af962450` | `crates/ftx-drape/src/cloth.rs` | Wrapped `Solver::last_timing` in `TelemetryTiming(StepTiming)` (`Debug` emits `"<telemetry>"`) + regression `solver_debug_excludes_non_deterministic_step_timing`, fixing all 21 `ftx-drape` determinism/rollback failures caused by wall-clock timing leaking into `format!("{:?}", solver)`. |
+| `060bd86a` | `crates/ftx-body/src/drape.rs` | Fixed `convex_hand_clothing_skin` to skip sides with zero hand vertices and fall back to the wrist's parent bone when `lowerarm02.{R,L}` is absent (preserving bit-identical Anny output and fail-closed refusal on malformed `1..=3`-vertex hands), fixing all 11 synthetic-body `accepted_body_workflow` failures. |
+| `597ba78f` | `crates/ftx-export/tests/design_study.rs` | Aligned 2 stale assertions with `0c83e3bf` (`BLOCKED` crossed outline + `invalid_document` binding refusal) and `7deb5809` (in-bounds zero-spread `slash_spread(at_mm: 10.0, add_mm: 0.0)`), bringing `ftx-export` to `1,190/1,190` PASS. |
+| `f41fdb0e` | `crates/ftx-cli/tests/knit_round_workflow.rs`, `crates/ftx-drape/tests/material_scenario.rs`, `crates/ftx-drape/tests/material_scenario/contact_loads.rs`, `crates/ftx-drape/tests/outfit.rs` | Removed duplicate merge-remnant `24×32` gauge / `"cccc..."` `mat_sha` block from `7b143375` and added unqualified `shape_unqual` for strict-knitout refusal (`knit_round_workflow` `1/1`); aligned `explicit_initial_arm_pairs` with `6df0915a`'s canonical symmetric `arm_pose` digest; set `growth_factor: 2.0` + `[1.06, 1.12]` radial cylinder expansion in `contact_loads_follow_adaptive_barrier_kappa_during_motion` so motion genuinely compresses the hoop below `min_gap_fraction * dhat` and exercises real per-substep `kappa` escalation (`material_scenario` `40/40`); aligned `outfit.rs` with `4e745552`'s mid-drape `run_phase_audited` early abort (`outfit` `29/29`). |
+
+### Verification matrix executed (2026-12-09)
+
+| Lane / Command | Scope / Commit | Result |
+|---|---|---|
+| `cargo fmt --check` | Workspace (`f41fdb0e`) | **PASS** (exit 0) |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` (RCH) | All 10 crates (`e6973e35`) + `-p ftx-drape -p ftx-cli --all-targets` (`f41fdb0e`) | **PASS** (exit 0, 0 warnings) |
+| `cargo clippy -p ftx-drape -p ftx-cli -p ftx-conformance --all-targets --locked --features parallel -- -D warnings` (RCH) | Parallel feature (`edc05051`) | **PASS** (exit 0, 0 warnings) |
+| `cargo clippy -p ftx-drape -p ftx-cli -p ftx-conformance --all-targets --locked --features frankentorch -- -D warnings` (RCH) | FrankenTorch feature (`edc05051`) | **PASS** (exit 0, 0 warnings) |
+| `cargo check --target wasm32-unknown-unknown -p ftx-wasm --locked` (RCH) | Browser WASM target (`edc05051`) | **PASS** (exit 0) |
+| `ubs` on all modified Rust/TS/MJS files | All touched files (`edc05051`..`f41fdb0e`) | **PASS** (`0` critical) |
+| Group A: `ftx-core`, `ftx-pattern`, `ftx-measure`, `ftx-trace` (RCH) | 82 binaries (incl. 4 doc targets) | **1,148 passed, 0 failed, 0 ignored** |
+| `ftx-body` (`cargo test --release -p ftx-body --tests`, RCH) | 6 binaries (`1` lib + `5` integration) | **118 passed, 0 failed, 20 ignored** (Anny) |
+| `ftx-drape` (`--release --tests` + `outfit` + `material_scenario`, RCH) | 68 binaries (`1` lib `715` + `67` integration `664`) | **1,379 passed, 0 failed, 7 ignored** (Anny) |
+| `ftx-export` (full crate, RCH) | 37 binaries (incl. doc) | **1,190 passed, 0 failed, 0 ignored** |
+| `ftx-cli` (`--release` full crate + `knit_round_workflow`, RCH) | 76 binaries (`2` bin unit `203` + `74` integration `576`, incl. `accepted_body_workflow` `91/91` retiring `§25.231`/`§25.233` SIGKILL gaps) | **779 passed, 0 failed, 16 ignored** (Anny/FFmpeg/OpenCV) |
+| `ftx-wasm` (full crate, RCH) | 33 binaries (incl. doc) | **284 passed, 0 failed, 2 ignored** |
+| `ftx-conformance` (`--release --no-fail-fast`, RCH) | 38 binaries (incl. doc) | **104 passed, 0 failed, 1 ignored** (`FTX_NEDO_WEIGHTS`) |
+| `ftx-conformance --release --features frankentorch --test nedo_conformance -- --include-ignored` (`FTX_NEDO_WEIGHTS=/data/projects/franken_textiles/showcase/public/live/nedo-2026-12-05.ftxnedo`, RCH) | Real checkpoint parity | **11 passed, 0 failed** (`0.95 s`) |
+| **10-Crate Rust Total** | **340 test binaries (+1 NeDO frankentorch lane)** | **5,002 passed (+11 NeDO), 0 failed, 46 ignored** |
+| `python3 -m unittest discover -s scripts -p "test*.py"` | Tooling/scripts | **119 passed, 0 failed** (`0.551 s`) |
+| 13 pure-Node frontend & WASM scripts (`check_{compression,design_worst_case,knit_wasm,knit_web,material_screen_builder,material_study_builder,materials,nedo_wasm,photo,stock_job,trace,video_masks}_frontend/wasm`, `check_body_draft_worker`) | `web/` + `web/pkg` (`check_nedo_wasm` 8/8 native==`wasm32` digests, `check_body_draft_worker` 8/8) | **13/13 exit 0, 0 failed** |
+| `showcase/`: `tsc --noEmit`, `live-rig`, `shape-studio-state`, `live-nedo-parity`, `live-gradient-parity`, `live-self`, `live-cloth`, `live-engine` (`LIVE_HOLD=1` VBD & guarded NeDO), + standalone film/knit/touch/seam/shape suites | WebGPU live cloth + showcase pure-JS | **PASS** (`tsc` 0 errors; `33/33` rig/shape, `2/2` NeDO parity, `1/1` gradient parity, `1/1` self-contact 0 crossings on VBD & NeDO, `3/3` cloth, `1/1` VBD hold `0.08 mm`, `1/1` guarded NeDO hold `0.10 mm` / `0` crossings / `5.05 J` drop, `183/183` standalone tests) |
+
+### Four-Claims honesty scorecard (`f41fdb0e`)
+
+| Claim | Certified evidence on `2026-12-09` | Remaining gaps / NOT claimed |
+|---|---|---|
+| **Parity** | `ftx-conformance` `104/104` + `nedo_conformance --features frankentorch` `11/11` against real `nedo-2026-12-05.ftxnedo`; `check_nedo_wasm` `8/8` native == `wasm32` digests; `live-nedo-parity` (`<= 8.62e-5`) and `live-gradient-parity` (`1.06e-5`); `5,002/5,002` across all 10 Rust crates with `0` failures and untouched oracle fixtures. | Local Anny-backed `--release -- --include-ignored` suites (`anny_parity`, `drape_poses`, `fit_tape`, `independent_tape_qualification`, `knit_shell_anny`, `kat_fitted`, `kat_elastic`, `body_model_fit`, `round_workflow`) did **not** run here; `ftx-knit-dye-gk6-dual-repo-sync-9n66` remains upstream-blocked on `/dp/frankensim` `FS-K09/K10/K12/K13`; newly filed `ftx-solj` (`ftx knit shape --measurements M --region torso|full_upper_body` refused on reference toddler) is open. |
+| **Physics** | All non-Anny `ftx-drape` KATs, `moving_contact`, `material_scenario` (`40/40`), `outfit` (`29/29`), `accepted_body_workflow` (`91/91`, retiring `§25.231`/`§25.233` SIGKILL runtime gaps), and SwiftShader WebGPU `live-self` / `live-cloth` / `live-engine` (VBD & guarded NeDO, `0` body/cloth crossings, `0` overflow) passed. | `0/449` built-in catalog fabrics have measured mechanical/friction parameters (`ftx-tm2`/`ftx-tm8` open); local Anny-backed fitted/elastic KATs (`--include-ignored`) did not run here. |
+| **Performance** | Recorded bounded sweeps (`Exp-1` knit bolero `1.37×` native / `1.23×` WASM in `f54e017d`, `nedo_conformance` `0.95 s`, `live-self` `133.2 s` SwiftShader). | No new M4-class native wall-clock benchmark or multi-round G5 performance ledger was executed here. |
+| **Fit** | **UNPROVEN.** Explicitly separated from software verification. | Zero real-person muslins (`ftx-onn.15`), zero real-photo/ruler checks (`ftx-onn.12`), zero physical knit/dye bench swatches (`ftx-knit-dye-gk5-gk6-lab-sync-1viw`), and zero matched measured textile coupons (`ftx-tm2`/`ftx-tm8`/`ftx-ms2`). |
+
+### Explicitly NOT run & blockers keeping `ftx-g5-software-rc1-gauntlet-ruw7` `in_progress`
+
+1. **Local Anny-backed `--release -- --include-ignored` suites (`46` ignored tests across `ftx-body`/`ftx-drape`/`ftx-cli`):** Public asset is present at `/home/ubuntu/.cache/franken_textiles/anny-0.6.1-default.ftxbody`, `.rchignore` excludes `*.ftxbody` by design, and local `/dev/sda1` has only `6.3 GiB` free (`98%`, vs `20 GiB` required by `AGENTS.md`), preventing safe local Cargo builds until local disk is freed.
+2. **Local `tools/check_all_web.sh --with-replays` and 28 showcase page tests** requiring a live local HTTP server (`:3000`/`:4173`) and locally compiled native `ftx-materials` binary (blocked by the same `6.3 GiB` local disk limit; peer verified `6/6` live page tests on release & `franken-textiles.com` in `f3b9c6a3`).
+3. **Multi-round G5 sibling gauntlet (`franken_textiles__gauntlet_workspace/`, `>= 10` rounds, 2 consecutive clean rounds) and maintainer sign-off** before tagging `v0.1.0-rc.1`.
+4. **Open software defect `ftx-solj`** (filed during dist verification: `ftx knit shape --measurements M --region torso|full_upper_body` refused on the synthetic reference toddler).
+5. **Untracked pre-existing stray artifacts (untouched per Rule 1, awaiting written deletion permission):** `crates/ftx-drape/src/dye/lifted_transport.rs` (`26,347 B`), `libfs_codim_kernel.rlib` (`1,089,444 B`), and `${RCH_TARGET_BASE:-${TMPDIR:-` (repo root).
