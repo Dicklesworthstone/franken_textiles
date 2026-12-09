@@ -542,6 +542,7 @@ impl BendingPatch {
     ///
     /// # Errors
     /// Invalid normal/metric domain or non-finite derivatives.
+    #[cfg(not(feature = "parallel"))]
     pub(crate) fn knit_bending_gn_split(
         &self,
         x: &[Vec3],
@@ -781,16 +782,15 @@ impl BendingPatch {
 
         // Precompute bilinear cross table: cross_t[t_idx][t_comp][j][cj] = Σ_a W[a][j] * ∂u_a[cj]/∂t_{t_idx, t_comp}.
         let mut cross_t = [[[[0.0; 3]; 6]; 3]; 2];
-        for t_idx in 0..2 {
-            for t_comp in 0..3 {
+        for (t_idx, cross_t_plane) in cross_t.iter_mut().enumerate() {
+            for (t_comp, cross_t_row) in cross_t_plane.iter_mut().enumerate() {
                 let k = 3 * t_idx + t_comp;
-                for j in 0..6 {
+                for (j, cross_t_j) in cross_t_row.iter_mut().enumerate() {
                     let w0 = self.weights[0][j];
                     let w1 = self.weights[1][j];
                     let w2 = self.weights[2][j];
                     for cj in 0..3 {
-                        cross_t[t_idx][t_comp][j][cj] =
-                            w0 * u0[cj].g[k] + w1 * u1[cj].g[k] + w2 * u2[cj].g[k];
+                        cross_t_j[cj] = w0 * u0[cj].g[k] + w1 * u1[cj].g[k] + w2 * u2[cj].g[k];
                     }
                 }
             }

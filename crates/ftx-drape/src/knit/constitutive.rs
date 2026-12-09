@@ -662,6 +662,7 @@ impl KnitHysteresisBank {
     ///
     /// # Errors
     /// [`RefusalCode::NonFinite`] or [`RefusalCode::OutOfRange`] on invalid strain.
+    #[allow(clippy::type_complexity)]
     pub fn evaluate_potential_stress_tangent(
         &self,
         e: [f64; 3],

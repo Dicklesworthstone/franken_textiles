@@ -446,6 +446,7 @@ pub fn run_rve_4_stitch() -> Result<Exp1RveResult, Refusal> {
     })
 }
 
+#[allow(clippy::type_complexity)]
 fn prepare_bolero_pattern(
     mut pattern_val: Value,
 ) -> Result<

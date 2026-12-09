@@ -239,9 +239,9 @@ fn symmetric_jacobi_eigen(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
         let mut max_off = 0.0_f64;
         let mut p = 0usize;
         let mut q = 0usize;
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let val = a[i][j].abs();
+        for (i, row_i) in a.iter().enumerate().take(n) {
+            for (j, &a_ij) in row_i.iter().enumerate().take(n).skip(i + 1) {
+                let val = a_ij.abs();
                 if val > max_off {
                     max_off = val;
                     p = i;

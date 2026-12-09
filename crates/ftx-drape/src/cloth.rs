@@ -2605,7 +2605,7 @@ impl Solver {
         project_elements: bool,
         project_contact: bool,
         split_knit_wings: bool,
-        mut cached_contact: Option<&mut Option<Vec<crate::contact::Block>>>,
+        cached_contact: Option<&mut Option<Vec<crate::contact::Block>>>,
     ) -> (Vec<f64>, Csr, KnitWingSplits) {
         let owned_masks;
         let split_masks: &[u16] = if split_knit_wings {
@@ -2642,31 +2642,30 @@ impl Solver {
         // exact -> projected fallback for the same `x`), reuse the projected blocks directly to
         // avoid a duplicate body-contact BVH traversal.
         let mut owned_blocks: Option<Vec<crate::contact::Block>>;
-        let blocks: Option<&mut [crate::contact::Block]> =
-            if let Some(slot) = cached_contact.as_deref_mut() {
-                if slot.is_none()
-                    && let Some(c) = &self.contact
-                {
-                    let mut computed = c.terms(x, true, dynamic).blocks;
-                    if project_contact {
-                        for block in &mut computed {
-                            if !block.psd {
-                                let m = block.dofs.len();
-                                project_psd(&mut block.hess, m);
-                                block.psd = true;
-                            }
+        let blocks: Option<&mut [crate::contact::Block]> = if let Some(slot) = cached_contact {
+            if slot.is_none()
+                && let Some(c) = &self.contact
+            {
+                let mut computed = c.terms(x, true, dynamic).blocks;
+                if project_contact {
+                    for block in &mut computed {
+                        if !block.psd {
+                            let m = block.dofs.len();
+                            project_psd(&mut block.hess, m);
+                            block.psd = true;
                         }
                     }
-                    *slot = Some(computed);
                 }
-                slot.as_deref_mut()
-            } else {
-                owned_blocks = self
-                    .contact
-                    .as_ref()
-                    .map(|c| c.terms(x, true, dynamic).blocks);
-                owned_blocks.as_deref_mut()
-            };
+                *slot = Some(computed);
+            }
+            slot.as_deref_mut()
+        } else {
+            owned_blocks = self
+                .contact
+                .as_ref()
+                .map(|c| c.terms(x, true, dynamic).blocks);
+            owned_blocks.as_deref_mut()
+        };
         // Cloth–cloth contact can couple previously unrelated elements. Never scatter those blocks
         // into a stale fixed pattern (CsrFill rejects missing entries): the element pattern plus this
         // iterate's contact couplings is the structure the triplets would assemble to, filled in place
@@ -2919,11 +2918,11 @@ impl Solver {
                         let a = 3 * va + ra;
                         g[fa] += grad[a];
                         let row_off = a * 18;
-                        for vb in 0..6 {
+                        for (vb, &pv_b) in p.v.iter().enumerate() {
                             if knit_pair_is_split(mask, va, vb) {
                                 continue;
                             }
-                            let bv = 3 * p.v[vb];
+                            let bv = 3 * pv_b;
                             let bo = row_off + 3 * vb;
                             for rb in 0..3 {
                                 if let Some(fb) = self.free[bv + rb] {
@@ -2954,11 +2953,11 @@ impl Solver {
                         let a = 3 * va + ra;
                         g[fa] += grad[a];
                         let row_off = a * 18;
-                        for vb in 0..6 {
+                        for (vb, &pv_b) in p.v.iter().enumerate() {
                             if knit_pair_is_split(mask, va, vb) {
                                 continue;
                             }
-                            let bv = 3 * p.v[vb];
+                            let bv = 3 * pv_b;
                             let bo = row_off + 3 * vb;
                             for rb in 0..3 {
                                 if let Some(fb) = self.free[bv + rb] {
@@ -3339,6 +3338,7 @@ impl Solver {
     /// Evaluates the exact nodal free gradient `g` AND per-vertex `3×3` SPD diagonal Hessian
     /// blocks `diag3[v]` (`inertia + membrane + hinge + panel + elastic + damping + contact`)
     /// in `O(N + E + C)` time with zero sparse matrix allocation.
+    #[allow(clippy::type_complexity)]
     fn gradient_and_diag3x3_ctx(
         &self,
         x: &[Vec3],

@@ -232,14 +232,14 @@ impl VbdStructure {
                     for &(cb, wb) in sup_b {
                         let col0 = 3 * (cb as usize);
                         let w_ab = wa * wb;
-                        for r in 0..3 {
-                            if !mask_a[r] {
+                        for (r, &is_free_r) in mask_a.iter().enumerate() {
+                            if !is_free_r {
                                 continue;
                             }
                             let hr = (3 * ia + r) * ld + 3 * ib;
                             let dst_row = (row0 + r) * m + col0;
-                            for c in 0..3 {
-                                if mask_b[c] {
+                            for (c, &is_free_c) in mask_b.iter().enumerate() {
+                                if is_free_c {
                                     h_c[dst_row + c] += w_ab * hess[hr + c];
                                 }
                             }
@@ -301,6 +301,7 @@ impl VbdStructure {
 
     /// Accumulates a rank-1 contact Hessian term `scale * (P^T d) (P^T d)^T` and gradient
     /// `grad_scale * (P^T d)` from up to 4 cloth stencil slots directly into `(g_c, h_c)`.
+    #[allow(clippy::too_many_arguments)]
     pub fn accumulate_coarse_rank1(
         &self,
         cloth_verts: [Option<usize>; 4],
@@ -346,13 +347,7 @@ impl VbdStructure {
                 },
             ];
             for &(cid, w) in sup {
-                let mut found = None;
-                for idx in 0..nt {
-                    if touched_clusters[idx] == cid {
-                        found = Some(idx);
-                        break;
-                    }
-                }
+                let found = touched_clusters[..nt].iter().position(|&c| c == cid);
                 let idx = if let Some(existing) = found {
                     existing
                 } else {
@@ -386,11 +381,11 @@ impl VbdStructure {
                 for ib in 0..nt {
                     let col0 = 3 * (touched_clusters[ib] as usize);
                     let vb = touched_vecs[ib];
-                    for r in 0..3 {
-                        let s = hess_scale * va[r];
+                    for (r, &va_r) in va.iter().enumerate() {
+                        let s = hess_scale * va_r;
                         let dst_row = (row0 + r) * m + col0;
-                        for c in 0..3 {
-                            h_c[dst_row + c] += s * vb[c];
+                        for (c, &vb_c) in vb.iter().enumerate() {
+                            h_c[dst_row + c] += s * vb_c;
                         }
                     }
                 }
@@ -933,8 +928,8 @@ mod tests {
         }
 
         // Verify exact partition of unity on all free vertices and zero on pinned vertices.
-        for v in 0..n {
-            let sup = vbd.coarse_weights[v].slice();
+        for (v, cw) in vbd.coarse_weights.iter().enumerate().take(n) {
+            let sup = cw.slice();
             if v < 9 {
                 assert!(
                     sup.is_empty(),

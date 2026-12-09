@@ -2495,6 +2495,7 @@ impl Contact {
         x: &[Vec3],
         friction: bool,
     ) -> (f64, Vec<Vec3>, Vec<[[f64; 3]; 3]>) {
+        #[allow(clippy::large_enum_variant)] // stack-allocated per candidate pair in hot par::map
         enum PairGradDiag {
             Inactive,
             Penetrating,

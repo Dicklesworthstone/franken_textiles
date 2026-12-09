@@ -430,7 +430,7 @@ fn three_archetype_bench_kit_doe_ingest_and_fixed_bolero_drape_e2e() {
     };
     let opts_with_self = DrapeOptions {
         self_contact: Some(DrapeOptions::default().contact),
-        ..opts.clone()
+        ..opts
     };
 
     let mut material_hashes = BTreeSet::new();

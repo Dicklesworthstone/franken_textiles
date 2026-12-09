@@ -145,6 +145,7 @@ fn percentile_sorted(sorted: &[f64], q: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_solver(
     width_m: f64,
     nx: usize,

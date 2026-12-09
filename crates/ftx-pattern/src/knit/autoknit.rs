@@ -710,7 +710,7 @@ fn draft_autoknit_merge_tree(
                 format!("AutoKnit branch {bid} height {h_mm:.1} mm exceeds course cap"),
             ));
         }
-        let min_c = if bid == tree.root_branch { 4.0 } else { 4.0 };
+        let min_c = 4.0;
         if raw < 2.0 {
             return Err(Refusal::new(
                 RefusalCode::OutOfRange,
@@ -1925,7 +1925,7 @@ mod tests {
         }
         let mut visited: BTreeSet<u32> = BTreeSet::new();
         let mut raw_cycles: Vec<Vec<u32>> = Vec::new();
-        for (&start, _) in &next_map {
+        for &start in next_map.keys() {
             if !visited.insert(start) {
                 continue;
             }
