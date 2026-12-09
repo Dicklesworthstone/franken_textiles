@@ -187,12 +187,19 @@ Pure-Rust, `#![forbid(unsafe_code)]`, zero-new-dependency integration of Zhou et
         faster than PyTorch 2.13 CPU 4T at `N=2500`).
 
 **Browser live figure (outside this crate, `ftx-ruyy`).** `showcase/public/live/engine/` is a separate WebGPU
-port, in f32, of the NeDO forward pass (checked against the PyTorch oracles) and of the membrane and quadratic-hinge
-gradients (checked against `live_elastic_gradient`), driven by the cloth model `ftx-wasm` exports
-(`WebDrapeSession::live_export`). Its body contact is a per-vertex and per-edge-midpoint plane penalty, not this
-crate's IPC barrier, and every step is a fixed budget of NeDO iterations. It claims nothing this contract claims:
-it is a preview. A pose is certified only by `WebDrapeSession::certify`, i.e. by this crate's admission checks and
-projected Newton. See `docs/live-cloth-plan.md`.
+port, in f32, of FrankenTextiles's cloth energy (orthotropic axis-aligned & principal softening, quadratic &
+Discrete Shells bending, waistband elastics — checked against `live_elastic_gradient`) and opt-in NeDO forward
+pass (checked against PyTorch oracles), driven by the cloth model `ftx-wasm` exports
+(`WebDrapeSession::live_export`). Its default solver is Vertex Block Descent (`VBD`, 10 Gauss–Seidel sweeps per
+substep + 3-DOF rigid coarse translation correction + 10/s velocity damping, with NeDO opt-in via `/live/?solver=nedo`),
+and its body and default cloth-cloth contacts are lagged pair-force plane penalties with rest-gap exclusion rather
+than this crate's IPC log barrier. It claims nothing this contract claims: it is a fixed-budget preview. A pose is
+certified only by `WebDrapeSession::certify`, i.e. by this crate's admission checks and projected Newton. See
+`docs/live-cloth-plan.md`. Within this crate (`ftx-drape::vbd`, `NewtonStrategy::SubspaceVbd`), a deterministic
+pure-Rust multilevel smoothed-aggregation coarse-subspace VBD solver (`k <= 32` dense Cholesky + colored `3×3` VBD
+sweeps) and optional Jacobi `3×3` diagonal-Hessian whitening for NeDO (`Solver::set_nedo_diagonal_whitening`) are
+available opt-in; see `docs/nedo-solver-plan.md` §8 for 441v–4,225v and `10,000 N/m` stiff-cloth native/`wasm32`
+benchmarks and bit-identical native-vs-`wasm32` digests (`tools/check_nedo_wasm.cjs`).
 
 **Physics and draping realism extensions (`FTX-27`).** Opt-in physical, meshing, start-state,
 contact, and rendering upgrades preserve bit-identical legacy defaults (every new option is omitted

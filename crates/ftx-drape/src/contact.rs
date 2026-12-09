@@ -3,6 +3,11 @@
 //! BVH fallback, a BVH for self-contact), additive CCD (Li et al. 2021) to cap each Newton step, and
 //! lagged smoothed Coulomb friction.
 //!
+//! Provenance & scope: FrankenTextiles IPC barrier, mollifier, ACCD, and lagged/stick-slip Coulomb
+//! friction implementation; delegates triangle-intersection predicates to `ftx_core::intersection`
+//! (lifted from frankensim `fs-topo`) and spatial acceleration to `crate::bvh` (frankensim-derived
+//! BVH; see per-module provenance headers in `bvh.rs`, `eigen.rs`, and `sparse/direct.rs`).
+//!
 //! Pairs: a cloth vertex against a body triangle, a body vertex against a cloth triangle, and a cloth
 //! edge against a body edge. Optional self-contact adds non-incident cloth vertex–triangle and
 //! edge–edge pairs; all four vertices move and the solver must rebuild its symbolic analysis when

@@ -122,7 +122,7 @@ const USAGE: &str = "usage:
   ftx render DRAPE_DIR --compare REVISED_DIR --view VIEW --out NEW_DIR [--res 960x540] [--shading standard|legible] [--json]
   ftx inspect-pixel ROUND_DIR --view front|side|back|three_quarter|strain_front|strain_back --pixel X,Y [--json]
   ftx inspect-pixel DRAPE_DIR --view VIEW --pixel X,Y [--pattern P] [--json]
-            (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `fab round` keeps it)
+            (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `ftx round` — and legacy `fab round` — keeps it)
   ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
   ftx viewer SIMDIR --check-contact [--view VIEW] [--json]
   ftx report WS [--json]

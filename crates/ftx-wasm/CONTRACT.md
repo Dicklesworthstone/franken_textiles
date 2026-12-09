@@ -667,10 +667,12 @@ physical fit. The ordinary fold-up remains a separate action with its existing p
 
 **The page.** `web/index.html` is the skill's `browser/index.html` with its Pyodide worker replaced by
 `web/worker.js` (a module worker loading `web/pkg`, built by `tools/build_web.sh`: `--profile wasm-release`
-with `opt-level = "s"`, thin LTO, single codegen unit, `panic = "abort"`, symbol stripping, and
-`wasm-bindgen --target web --remove-name-section --remove-producers-section`, producing a 15 MiB raw /
-4.3 MiB gzipped `ftx_wasm_bg.wasm` bundle down from 27.95 MiB / 6.3 MiB gzipped under default `--release`,
-and originally 3.2 MB in October 2026 before the materials/photo/trace workbenches were added). A round (draft, checks, every export, the zip) takes about a second.
+keeping hot solver crates `ftx-drape`/`ftx-core`/`spade` at `opt-level = 3` and cold glue/schema/export/trace
+crates at `opt-level = "s"`, thin LTO, single codegen unit, `panic = "abort"`, symbol stripping, and
+`wasm-bindgen --target web --remove-name-section --remove-producers-section`, producing a `21.76 MiB` raw
+(`22,818,811 B`) / `6.84 MiB` gzipped (`7,167,400 B`) `ftx_wasm_bg.wasm` bundle as of 2026-12-09 — under
+Cloudflare's 25 MiB asset limit; historically `15 MiB / 4.3 MiB` gz in Nov 2026 before knitting, dyeing, NeDO,
+bench-kit/DOE and SubspaceVBD were added, and `3.2 MB` in Oct 2026 before the materials/photo/trace workbenches). A round (draft, checks, every export, the zip) takes about a second.
 After a round whose pattern has fold-up placements, the page offers the fold-up: the wearer picks the
 converted model file (145 MB, read in about 0.1 s, kept for later rounds), and the worker drapes the round's
 own `pattern.json`, `measurements.json` and `fit_spec.json`, then shows the flags, the viewer in the page
@@ -876,7 +878,10 @@ The workbench uses the ordinary composed-pattern drape route; it does not append
 **Timed strips, cylindrical holders, and current-geometry vapor.** `materials::strip_history`,
 `materials::cylinder_experiment`, `materials::calibrate_cylinder`, and `thermal::vapor_surface`
 are file-free adapters to the shared production consumers, exported as `material_strip_history`,
-`material_cylinder_experiment`, `material_calibrate_cylinder`, and `thermal_vapor_surface` (interface stamp `ftx-wasm-interface/2026-11-11.4`). The material workbench retains complete state/source reports and
+`material_cylinder_experiment`, `material_calibrate_cylinder`, and `thermal_vapor_surface` (introduced at stamp
+`ftx-wasm-interface/2026-11-11.4`; current canonical stamp `ftx-wasm-interface/2026-12-08.1` also exports
+`material_bench_kit`, `material_bench_check_design`, `material_bench_ingest`, `nedo_determinism_digest_json`,
+and `nedo_stiff_cloth_eval_json`). The material workbench retains complete state/source reports and
 exact Rust-generated replay or conditional `Selection` JSON (`cylinderFit` adopts an accepted selection only when `calibration.accepted === true`, never promotes `reported_thickness` to unloaded contact `thickness`, and withdraws stale outputs on request changes). New request files withdraw their own previous results; material,
 fit and geometry changes also withdraw draped vapor outputs. Scenario displays retain independent
 initial and motion-endpoint vapor outcomes. Forward experiment controls do not create fitted selections, replace

@@ -1,5 +1,11 @@
 //! Cloth element energies with exact gradients and Hessians (plan §11.2).
 //!
+//! Provenance & scope: original FrankenTextiles implementation (orthotropic StVK membrane with
+//! C² compression softening and principal-strain / tabulated-response support, Bergou quadratic and
+//! Discrete Shells dihedral bending, tension-only elastic segments). Only the PSD eigensolver
+//! (`crate::eigen::jacobi_eigh`) and sparse direct solver (`crate::sparse::direct`) are lifted from
+//! frankensim (`93fc9b26f618bea6ebac6534f1d33c715d8a1c92`).
+//!
 //! - **Membrane**: constant-strain triangle, Green strain from the deformation gradient against the
 //!   piece's flat rest coordinates (rotation-invariant, so large rotations store no energy), orthotropic
 //!   plane-stress resultants `Q` (N/m) in the material frame (axis 1 = warp/grain, axis 2 = weft,

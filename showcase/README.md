@@ -2,6 +2,8 @@
 
 A Next.js sewing studio that runs FrankenTextiles on the visitor's device.
 
+- **Drag a live figure on your GPU.** At `/live/`, drag any limb of the child or adult tailor's form and watch the bolero, dolman, sundress, or gathered trousers respond in real time via the WebGPU vertex-block-descent preview engine (`public/live/engine/`), with "Check this pose" handing any pose back to the certified WASM solver and `/live/bench/` measuring real visitor-GPU timings.
+- **Knit and dye yarn.** At `/knitting/`, `/experiments/multiscale-knit/`, and `/experiments/dye-regimes/`, inspect shaped V-bed machine knitting, replay Knitout/KCode instructions, and compare continuous yarn-dyeing regimes.
 - **Change the skirt cut.** At `/studies/skirt/`, compare column and flared skirts graded to the selected adult waist. Inspect the bound edge up close, then compare the body and garment sections on the same horizontal plane. Each published size has its own native trajectory, flat source and full-size A4 pattern.
 - **Change the wearer and raise the arms.** The drape room on the homepage and `/sections/studies/` shows
   the same bolero on synthetic Anny forms fitted to 48, 52 and 54 cm chest targets. Choose
@@ -79,7 +81,7 @@ blender -b -P showcase/scripts/render-construction.py -- ensemble /path/to/new-o
 
 The original surface data for both figures come from the native Anny model. The face pigment and historical portrait are synthetic illustrations. The full model stays local. Run `scripts/prepare-fitted-bodies.py --help` for the display-sample inputs. To reproduce the historical PDFs, run `python3 scripts/prepare-hussar-patterns.py NEW_DIR`. For the replay PDFs and fez, use `python3 scripts/prepare-study-patterns.py NEW_DIR`.
 
-The four `/workbench/` pages open with native results. Pattern drafts the bolero, Materials lays its five pieces on softened linen, Tracing scales the bolero exercise, and Photo measures a 200 mm span on an illustrated sleeve. Each accepts replacement inputs locally.
+The five `/workbench/` pages open with native results. Pattern drafts the bolero, Materials lays its five pieces on softened linen (and includes the self-serve bench kit + D-optimal DOE advisor), Tracing scales the bolero exercise, Photo measures a 200 mm span on an illustrated sleeve, and Knitting & Dyeing compiles V-bed knit programs and yarn-dyeing plans. Each accepts replacement inputs locally.
 
 ## Run locally
 
@@ -126,9 +128,7 @@ and the wasm module, and a content security policy that keeps every request on t
 A workbench page therefore cannot send a pattern, measurements or a photograph anywhere else. Cloudflare
 serves the workbench pages without their `.html` extension and redirects the longer form.
 
-The site serves its own fonts, videos, geometry and workbench assets. Besides the exhibition it has
-`/how-it-works/`, `/get-started/`, a `robots.txt`, a sitemap and a web manifest. The commands printed on
-`/get-started/` were run against this repository; rerun them before changing that page.
+The site serves its own fonts, videos, geometry and workbench assets across 28 App Router page routes (including `/live/`, `/live/bench/`, `/knitting/`, `/studies/*`, `/wardrobe/*`, `/experiments/*`, `/altering/`, `/fitting/`, `/measuring/`, `/how-it-works/`, and `/get-started/`), plus a `robots.txt`, a sitemap and a web manifest. The commands printed on `/get-started/` were run against this repository; rerun them before changing that page.
 
 ## Share a section
 
@@ -323,15 +323,15 @@ FTX_STUDIO_URL=http://localhost:3000 CHROMIUM_EXECUTABLE=/path/to/chrome node sh
 | 1 | Trouser cross-sections · shipped | Slide a plane through the folds to see exactly where the cloth leaves room around each leg. | ftx-oew |
 | 2 | Elastic waistband · shipped | Compare casing stiffness with the distance the same waistband actually drops. | ftx-1ef |
 | 3 | Trouser posture · shipped | Examine shallow bends and see where deep flexion prevents the solver from starting. | ftx-ksp |
-| 4 | Wash and recut | Turn the measured warp and weft shrinkage after five washes into a compensated cutting pattern. | ftx-8mf |
-| 5 | Heat through layers | Build an exploded stack of measured sheets, change the boundary temperatures and inspect the temperature drop through each layer. | ftx-6ic |
-| 6 | Use the remnant | Fit a second garment into the exact polygon left on the cutting table after the first. | ftx-k4g |
-| 7 | Repair a seam | Walk mismatched sewing lines, make an alteration and see if they join after the correction. | ftx-9r5 |
-| 8 | Redraft the sundress | Change the ease that triggered a flat warning and print the second cut. | ftx-ahm |
-| 9 | Assemble a paper pattern | Arrange actual PDF tiles against their registration marks and master outline. | ftx-qiu |
-| 10 | Follow the braid in 3D | Pause a registered embroidery path at its placement stop and inspect that point on the dolman. | ftx-f9t |
-| 11 | Compare two dress drapes | Orbit two native dress runs at the same scale once qualified garment surfaces are available. | ftx-9zm |
-| 12 | Start the swatches sliding | Put a pair of surfaces on a virtual sled and find the transition from sticking to sliding. | ftx-13b |
-| 13 | Turn the lining out | Inspect facings and construction order inside a lined jacket. | ftx-z55 |
-| 14 | Tie a wrap skirt | Change its overlap and see how that changes coverage on the form. | ftx-kod |
-| 15 | Build a period waistcoat | Examine the working pocket and reconstruct its pieces from period references. | ftx-n4x |
+| 4 | Wash and recut · shipped | Turn the measured warp and weft shrinkage after five washes into a compensated cutting pattern (`/experiments/wash/`). | ftx-8mf |
+| 5 | Heat through layers · shipped | Build an exploded stack of measured sheets, change the boundary temperatures and inspect the temperature drop through each layer (`/experiments/thermal/`). | ftx-6ic |
+| 6 | Use the remnant · shipped | Fit a second garment into the exact polygon left on the cutting table after the first (`/sections/studio/`). | ftx-k4g |
+| 7 | Repair a seam · shipped | Walk mismatched sewing lines, make an alteration and see if they join after the correction (`/sections/repair/`). | ftx-9r5 |
+| 8 | Redraft the sundress · shipped | Change the ease that triggered a flat warning and print the second cut (`/wardrobe/sundress/redraft/`). | ftx-ahm |
+| 9 | Assemble a paper pattern · shipped | Arrange actual PDF tiles against their registration marks and master outline (`/studies/tiling/`). | ftx-qiu |
+| 10 | Follow the braid in 3D · shipped | Pause a registered embroidery path at its placement stop and inspect that point on the dolman (`/wardrobe/hussar/embroidery/`). | ftx-f9t |
+| 11 | Compare two dress drapes · shipped | Orbit two native dress runs at the same scale once qualified garment surfaces are available (`/wardrobe/sundress/compare/`). | ftx-9zm |
+| 12 | Start the swatches sliding · shipped | Put a pair of surfaces on a virtual sled and find the transition from sticking to sliding (`/experiments/friction/`). | ftx-13b |
+| 13 | Turn the lining out · shipped | Inspect facings and construction order inside a lined jacket (`/wardrobe/waistcoat/inside-out/`). | ftx-z55 |
+| 14 | Tie a wrap skirt · shipped | Change its overlap and see how that changes coverage on the form (`/studies/wrap-skirt/`). | ftx-kod |
+| 15 | Build a period waistcoat · shipped | Examine the working pocket and reconstruct its pieces from period references (`/wardrobe/waistcoat/`). | ftx-n4x |

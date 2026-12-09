@@ -489,7 +489,8 @@ Every metric and flag the reference reports is defined in solver-independent ter
 kept, with the same gating/advisory split and flag text (tightness demotion matches flags by text): seam
 closure, per-seam strain, landmark ring strain and contact, penetration, corner slip, hem heights, rise and
 balance, band positions (casing, cuffs), settledness, form crotch excess. New quantities are added, not
-substituted: exact minimum gap ever, contact pressure maps, the elastic's slip over the hold window, the
+substituted: exact minimum gap ever, contact barrier reaction maps in N (pressure remains unavailable
+without a justified physical contact area), the elastic's slip over the hold window, and the
 two-start spread when that explicit sensitivity check is requested.
 
 ### 11.7 Performance targets (not measurements)
@@ -555,12 +556,15 @@ crate. Traced patterns stay `UNSCALED` until scale-fit; exports refuse them (§6
 
 ## 14. The `ftx` command line and the skill boundary (`ftx-cli`)
 
-`ftx` mirrors the reference's `fab` commands so the skill's workflow does not change:
-`draft`, `round`, `validate`, `drape` (replacing `sim`; `qualify` becomes known-answer bands on the fitted
-body), `body fit|show|measure`, `measure …` (catalogue, prior, add, fuse, ready, photo-scale, measure-photo,
-calib-sheet, video), `export`, `trace …`, `alter …`, `outfit`, `viewer`, `report`. Every command prints
-human text and, with `--json`, a stable JSON envelope; exit codes are documented (0 converged / pass,
-2 not converged or flags, 3 refused input, 4 budget stop).
+`ftx` mirrors the reference's `fab` commands so the skill's workflow does not change and adds native
+extensions: `draft`, `round`, `validate`, `drape` (replacing `sim`; `qualify` runs chest-band checks on the
+fitted body), `place`, `render`, `inspect-pixel`, `sim-points`, `body`, `measure …` (catalogue, prior, add,
+fuse, ready, photo-scale, sheet-pose, calibrate-camera, measure-photo, girth-from-section, calib-sheet,
+video-select, still-window, triangulate, bundle-adjust, capture-review, fit-body), `export`, `check`,
+`import garmentcode`, `trace` / `annotate` / `scale-fit` / `audit`, `alter …`, `outfit`, `viewer`, `report`,
+`materials` (plus `ftx-materials` including `bench-kit` and `bench-ingest`), `knit …`, `dye …`, and `nedo …`.
+Every command prints human text and, with `--json`, a stable JSON envelope; exit codes are documented
+(0 converged / pass, 2 not converged or flags, 3 refused input, 4 budget stop).
 
 The round keeps the reference's semantics (`docs/spec/04`): a round directory per round, `rounds.jsonl`, the
 status precedence (BLOCKED → UNSCALED → flat status → drape gating → export checks → measurement gate →
@@ -628,7 +632,7 @@ maintainer decision alongside the §25 textile-materials, multiphysics and manuf
 | `ftx-export` | SVG, PDF, DXF, HPGL, cutter, GarmentCode, DST, cutting/sewing planners, acceptance checks |
 | `ftx-trace` | Tracing pattern sheets, printable calibration references, raster decoders |
 | `ftx-cli` | The `ftx` and `ftx-materials` binaries, rounds, reports |
-| `ftx-wasm` | Browser bindings for the local `web/` workbenches (`index.html`, `materials.html`, `photo.html`, `trace.html`, `calibration/`) |
+| `ftx-wasm` | Browser bindings for the five local HTML workbenches in `web/` (`index.html`, `materials.html`, `photo.html`, `trace.html`, `knit.html`) plus static printable sheets in `web/calibration/` |
 | `ftx-conformance` | Oracle fixtures, differential, known-answer, property and determinism tests |
 
 Dependency direction:
@@ -643,13 +647,16 @@ core/pattern <- trace
 everything <- cli, wasm, conformance
 ```
 
-Dependency policy: a small pinned allowlist. `serde`/`serde_json` (files only, never inside a solver loop),
-`spade` (constrained Delaunay), PNG/JPEG decoding crates for tracing and photos, `wasm-bindgen`/`js-sys`
-in `ftx-wasm` only. Forbidden in the library crates: Python at runtime, PyTorch, BLAS/LAPACK, C/C++ FFI,
-Tokio (nothing here is async), a mandatory Rayon pool (parallelism, if any, behind a feature with a
-deterministic reduction). Each candidate crate records its version, used API, wasm build result, transitive
-closure and demonstrated benefit. Sibling Franken projects are resources, not assumptions: frankensim code
-is lifted file by file with provenance, not depended on as a workspace.
+Dependency policy: a small pinned allowlist (exact pins in workspace `Cargo.toml`). `serde`/`serde_json`
+(files only, never inside a solver loop), `spade` (constrained Delaunay), `miniz_oxide` (pure-Rust DEFLATE
+for PDF/PNG/containers), `wasm-bindgen` in `ftx-wasm` only, optional feature-gated `rayon` (`parallel`) and
+`wasm-bindgen-rayon` (`ftx-wasm/threads`), and maintainer-approved native-only opt-in crates.io packages
+`frankentorch-core` / `frankentorch-kernel-cpu` behind `--features frankentorch` (never default or `wasm32`).
+Forbidden in the library crates: Python at runtime, PyTorch, BLAS/LAPACK, C/C++ FFI, Tokio (nothing here is
+async), a mandatory Rayon pool (parallelism, if any, stays behind a feature with deterministic reductions).
+Each candidate crate records its version, used API, wasm build result, transitive closure and demonstrated
+benefit. Sibling Franken repositories are never depended on as workspace crates: lift numerical kernels file
+by file with provenance (aside from the explicitly approved versioned crates.io `frankentorch-*` feature).
 
 ---
 
@@ -722,6 +729,11 @@ The usual wearer is a young child. Therefore:
 4. **G4 Browser**: the wasm page drafts, validates and exports with parity, and drapes a small garment.
 5. **G5 Gauntlet**: convergence per §17.6 before a 1.0 release.
 
+*(Status pointer as of 2026-12-09: G1, G2, G3, and G4 have passed their core software/parity gates as
+recorded in `FEATURE_PARITY.md` and `README.md`; G5 software & empirical qualification remains open. Major
+subsystem plans extending beyond the original Phases 0–5 live in `docs/knitting-integration-plan.md`,
+`docs/nedo-solver-plan.md`, and `docs/live-cloth-plan.md`.)*
+
 ---
 
 ## 20. Phases
@@ -786,9 +798,9 @@ G2.
   bellies, seats and nappies is unproven; local changes and photo terms are the remedy, residuals the report.
 - **A moving toddler**: still windows may be short or absent; the protocol (tape first, photos second) stays.
 - **wasm performance**: an estimated 1.5–2× slower than native without fused multiply-add; to be measured.
-- **Body-model size in the browser**: about 80 MB sparse even quantized. Options: an age-band subset of the
-  blend shapes, a coarser fitting mesh with the full mesh only for the drape, or fetching the converted data
-  from the user's own installation. Decided at G4, measured, not guessed.
+- **Body-model size in the browser**: the converted `anny-0.6.1-default.ftxbody` binary is `145 MB` (kept
+  outside git and picked locally from the user's own installation; read in ~0.1 s in Chromium, never
+  bundled into the `21.76 MiB` raw / `6.84 MiB` gzipped WASM module).
 - **The reference keeps moving** while the port happens; pins and fixture refreshes are deliberate events.
 
 ---
@@ -6404,6 +6416,7 @@ measured process timing and physical autonomous-feed qualification remain open.
 - Brégier et al., "Human Mesh Modeling for Anny Body", arXiv 2511.03589 (2025); github.com/naver/anny.
 - Li et al., "Incremental Potential Contact", SIGGRAPH 2020; Li et al., "Codimensional Incremental Potential
   Contact" (C-IPC), 2021; ipc-toolkit (MIT).
-- The reference implementation's behaviour specifications: `docs/spec/01…04`; the Anny forward model: `docs/spec/05`.
+- The reference implementation's behaviour specifications: `docs/spec/01…04`; the Anny forward model: `docs/spec/05`; the source-bearing textile/thermal platform: `docs/spec/06-textile-materials.md`.
+- Subsystem architecture and verification plans: `docs/knitting-integration-plan.md`, `docs/nedo-solver-plan.md`, `docs/live-cloth-plan.md`.
 - Research behind the reference (body measurement and body models; formats and manufacturing; Blender
   sewing; the frankensim cloth survey; the photogrammetry port survey), summarised where used above.

@@ -1,8 +1,8 @@
 # Live cloth: a posable figure whose garment is solved on the GPU in the browser
 
-Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of the GPU path: GoldenFalcon.
+Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of the GPU path: GoldenFalcon.
 
-## Status (2026-12-07)
+## Status (2026-12-09)
 
 - Solver (2026-12-07, evening): the live figure no longer solves the cloth with NeDO. The maintainer saw the garments
   move "like jello", and measurements confirmed it (Measurements, "Why the live figure left NeDO"):
@@ -16,8 +16,9 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of
   - friction at edge midpoints as well as at vertices;
   - the exported drape settled onto the live contact model before it is shown.
 
-  NeDO remains available at `/live/?solver=nedo` and on `/live/bench/`, and cloth-cloth contact uses it.
-- Built: the WebGPU NeDO network and cloth step, the rig, IK and drag, GPU body contact, GPU cloth-cloth contact,
+  NeDO remains available at `/live/?solver=nedo` and on `/live/bench/`.
+- Built: the WebGPU VBD solver (default, with 3-DOF rigid coarse translation correction and 10/s velocity damping)
+  and opt-in NeDO network, the rig, IK and drag, GPU body contact, GPU pair-force cloth-cloth penalty contact,
   the live loop, `/live/` (Zouave bolero in eight measured cloths on the child form; 1761 hussar dolman on an adult
   form shown on a torso mount; garden sundress in three cloths on the whole woman's form; gathered trousers in wool
   flannel with 124 tension-only elastic segments on the whole child form at 6° hip abduction), the home page's live
@@ -29,13 +30,14 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-live`). Owner of
   (`--hip-abduction-deg` / `hip-abduction=6`), `bake-posable-body` takes the fused `synthetic_tapes(520)` form so it
   matches `ftx drape` with 0 base crossings (`0.0058 mm` rig error), and `ELASTIC` tension-only casing segments are
   exported and ported to WebGPU (checked against `live_elastic_gradient`, Measurements).
-- Cloth-cloth contact (2026-12-07, `ftx-ruyy.3.7` still open): Divide-and-Truncate on the GPU plus a lagged penalty
-  (`public/live/engine/self-gpu.mjs`, Architecture), built and tested, but opt-in (`selfContact: {}`) and off on
-  the page. On a piling sheet it removes every crossing; on the bolero's scripted poses the form is kinematic, so
-  cloth squeezed between an arm coming down and the trunk cannot satisfy both contacts and the form ends up inside
-  the cloth (Measurements). Shipping it would trade hidden layer crossings for visible ones through the form.
+- Cloth-cloth contact (updated 2026-12-08; `ftx-ruyy.3.7` remains open for real-GPU `/live/bench/` timing and edge
+  cases): pair-force cloth-cloth penalty contact with rest-gap exclusion (`public/live/engine/self-gpu.mjs`, applied
+  to both vertex and edge-midpoint pairs inside each vertex's initial gap) is now **on by default** on `/live/`
+  (replacing the earlier opt-in DAT truncation path that tore triangles). All four garments pass the 2 s engine test
+  with `0` crossings, `0` vertices inside the form, and `< 0.35 mm` hold drift (Measurements, "Checked against
+  production").
 - Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's
-  machine, and what the opt-in cloth-cloth contact would cost.
+  machine, and what cloth-cloth contact costs on real hardware.
 
 ## Goal
 

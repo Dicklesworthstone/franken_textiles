@@ -98,8 +98,8 @@ stash another agent's changes.
 
 - `COMPREHENSIVE_PLAN_FOR_THE_DESIGN_OF_FRANKENTEXTILES.md` - the technical constitution (architecture,
   claims, gates, phases, crates, budgets).
-- `docs/spec/01…05-*.md` - the behaviour specifications extracted from the reference implementation
-  (01–04) and from the pinned Anny body model (05). **When
+- `docs/spec/01…06-*.md` - the behaviour specifications extracted from the reference implementation
+  (01–04), the pinned Anny body model (05), and the source-bearing textile/thermal platform (06). **When
   porting, implement from the spec, not from the legacy code.** If the spec is wrong or silent, fix the spec
   first (with the evidence), then the code.
 - `FEATURE_PARITY.md` - what is present, partial, missing or excluded, with the fixture IDs that prove it.
@@ -113,13 +113,14 @@ When this file and the plan disagree on a technical rule, the plan wins; flag th
 FrankenTextiles makes sewing patterns that demonstrably sew together and fit a specific body, and writes the
 files people and machines need. It is the mechanical core of the `fabric-pattern-creation-and-alteration`
 agent skill, rebuilt in Rust:
-- patterns: model, validation, alteration and measured drafting programs;
+- patterns: model, validation, alteration, measured drafting programs, source-bearing textile catalog & bench-kit characterization;
 - bodies: the Anny parametric body model (newborn to adult) fitted to tape measurements, photos and video;
-- draping: a contact-correct cloth solver (incremental potential, barrier contact, Coulomb friction);
+- draping: a contact-correct cloth solver (incremental potential, barrier contact, Coulomb friction, opt-in NeDO & SubspaceVBD);
+- knitting & dyeing: computational V-bed knitting (`ftx knit`, Knitout/KCode/AYAB) and programmed continuous yarn dyeing (`ftx dye`);
 - measurement: fusion, readiness, photo scale and photogrammetry of a moving child;
 - exports: SVG, tiled PDFs, copy-shop and projector PDFs, DXF-ASTM/AAMA, HPGL, cutter files, GarmentCode,
-  Tajima DST embroidery;
-- tracing AI or scanned pattern sheets; a CLI (`ftx`) and a wasm build for the browser.
+  Tajima DST embroidery, cutting/sewing planners;
+- tracing AI or scanned pattern sheets; a CLI (`ftx`, `ftx-materials`), a wasm build for five local HTML workbenches (`web/`), and the Next.js exhibition site (`showcase/`, including the `/live/` WebGPU preview engine).
 
 ### What this project is NOT
 
@@ -173,6 +174,7 @@ measurements fills the unmeasured from its prior: those values are `MODEL_FIT`, 
 
 - Python reference: the `fabric-pattern-creation-and-alteration` skill's scripts at revision `88e03965`.
 - Body model: `anny==0.6.1` (pin and wheel hash in `tools/body-model/PIN.md`).
+- NeDO optimizer: `zhojyu/nedo` at commit `ef77a7c9` (`checkpoints/2026-12-05.pt`, Apache-2.0, `tools/nedo/PIN.md`).
 - Lifted frankensim code: a provenance header on every lifted file naming the source path and commit.
 - Moving a pin is a deliberate event with new fixtures and the old results kept.
 
@@ -194,12 +196,17 @@ API; zero-copy views go through it, never through hand-written pointer casts.
 
 ### Dependency Policy
 
-Small, pinned allowlist (plan §16): `serde`/`serde_json` (files only), `spade` (constrained Delaunay),
-PNG/JPEG decoders, `wasm-bindgen`/`js-sys` in `ftx-wasm` only. **Forbidden in library crates**: Python at
-runtime, PyTorch, BLAS/LAPACK, C/C++ FFI, Tokio, a mandatory Rayon pool. For each new crate record version,
-used API, wasm build result, transitive closure and demonstrated benefit; prefer `default-features = false`.
-Sibling Franken projects are resources, not dependencies: lift files with provenance, do not depend on the
-workspace.
+Small, pinned allowlist (plan §16, exact pins in workspace `Cargo.toml`): `serde`/`serde_json` (files
+only), `spade` (constrained Delaunay), `miniz_oxide` (pure-Rust DEFLATE for PDF/PNG/containers),
+`wasm-bindgen` (in `ftx-wasm` only), optional feature-gated `rayon` (`parallel` feature only, deterministic
+reductions) and `wasm-bindgen-rayon` (`ftx-wasm/threads` feature only), and the maintainer-approved
+native-only opt-in crates.io packages `frankentorch-core` / `frankentorch-kernel-cpu` behind
+`--features frankentorch` (never enabled by default or on `wasm32`). **Forbidden in library crates**: Python
+at runtime, PyTorch, BLAS/LAPACK, C/C++ FFI, Tokio, a mandatory Rayon pool. For each new crate record
+version, used API, wasm build result, transitive closure and demonstrated benefit; prefer
+`default-features = false`. Sibling Franken repositories are never depended on as local workspace crates:
+lift numerical kernels with provenance headers (except the explicitly approved versioned crates.io
+`frankentorch-*` feature above).
 
 ---
 
@@ -273,9 +280,10 @@ crates. If you need to violate the direction, stop and redesign the API.
 
 ## Implementation Sequence
 
-Phase 0 first (plan §20): workspace, `ftx-core`, oracle capture, the Anny forward model, the drape core
-without contact. Work units `FTX-01 … FTX-24` (plan §21) are the Bead titles. Frontier work never borrows
-from the parity budget.
+Phases 0–4 (plan §20, `FTX-01 … FTX-23`) are implemented across all ten workspace crates; active work
+closes remaining verification, hygiene, and pre-release G5 gauntlet items (`FTX-24`, §25 textile/thermal/
+manufacturing tracks, knitting/dyeing, and `/live/` GPU polish). Frontier work never weakens parity or
+honesty gates.
 
 ---
 
@@ -307,7 +315,7 @@ After substantive Rust changes:
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo build --target wasm32-unknown-unknown -p ftx-wasm   # once ftx-wasm exists
+cargo build --target wasm32-unknown-unknown -p ftx-wasm
 ```
 
 Prefer DSR for repo-level gates and release builds (`dsr quality --tool franken_textiles`), RCH for heavy
@@ -381,10 +389,13 @@ Before committing code: `ubs $(git diff --name-only --cached)`. Fix true positiv
 
 The workspace contains all ten planned crates (`ftx-core`, `ftx-pattern`, `ftx-body`, `ftx-measure`,
 `ftx-drape`, `ftx-export`, `ftx-trace`, `ftx-cli`, `ftx-wasm`, `ftx-conformance`), the six behaviour and data
-specifications in `docs/spec/01…06-*.md`, the subsystem design notes in `docs/*.md`, the oracle capture and
-body-model conversion scripts in `tools/`, the captured oracle fixtures in `tests/fixtures/oracle/`, the
-five local browser workbenches in `web/` (`index.html`, `materials.html`, `photo.html`, `trace.html`,
-`calibration/`), `FEATURE_PARITY.md`, and `.beads/` (prefix `ftx`) holding the active work breakdown.
+specifications in `docs/spec/01…06-*.md`, the subsystem design notes and plans in `docs/*.md` (including
+`docs/knitting-integration-plan.md`, `docs/nedo-solver-plan.md`, `docs/live-cloth-plan.md`), the oracle
+capture, Anny body-model, and NeDO weight-conversion scripts in `tools/`, the captured oracle fixtures in
+`tests/fixtures/oracle/`, the five local HTML browser workbenches in `web/` (`index.html`, `materials.html`,
+`photo.html`, `trace.html`, `knit.html`) plus static printable sheets in `web/calibration/`, the Next.js
+exhibition site in `showcase/` (including the `/live/` WebGPU preview engine), `FEATURE_PARITY.md`, and
+`.beads/` (prefix `ftx`) holding the active work breakdown.
 
 ---
 

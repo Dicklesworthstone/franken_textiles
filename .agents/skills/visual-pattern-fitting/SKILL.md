@@ -81,7 +81,7 @@ is useful evidence when checking where the cloth ends.
 A plain `ftx drape --out DIR` without a round reads the same way. It writes no stills of a finished
 run: draw them with `ftx render DIR` (a refused drape already has its own under `DIR/refused/`), then
 run `ftx inspect-pixel DIR --view front --pixel X,Y --pattern PATTERN.json`. Without `--pattern` it
-reads the absolute path the drape recorded, else `DIR/../pattern.json` (as `fab round` keeps its
+reads the absolute path the drape recorded, else `DIR/../pattern.json` (as `ftx round` — and legacy `fab round` — keeps its
 `rounds/NNN/sim`); when neither is there, the refusal names the path the drape recorded. The answer
 names the file it read.
 

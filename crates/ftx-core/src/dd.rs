@@ -1,7 +1,8 @@
 //! Double-double arithmetic (~106-bit significand) built on [`crate::eft`].
 //!
-//! Provenance: lifted from `/dp/frankensim/crates/fs-math/src/dd.rs` (same author, MIT +
-//! OpenAI/Anthropic rider) so [`crate::det::erf`] and [`crate::det::erfc`] are bit-identical
+//! Provenance: lifted from `/dp/frankensim/crates/fs-math/src/dd.rs` (workspace snapshot
+//! `fs-math` `0.1.0`, complementing commit `f58c1acb88c7525ac5a2c3bac9531bf9a182b97b`, same author,
+//! MIT + OpenAI/Anthropic rider) so [`crate::det::erf`] and [`crate::det::erfc`] are bit-identical
 //! with FrankenSim on native and `wasm32`.
 
 use crate::eft::{quick_two_sum, two_prod, two_sum};

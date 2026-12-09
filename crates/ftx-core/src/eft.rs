@@ -1,7 +1,8 @@
 //! Error-free transformations (EFT): exact floating-point sum and product residuals.
 //!
-//! Provenance: lifted from `/dp/frankensim/crates/fs-math/src/eft.rs` (same author, MIT +
-//! OpenAI/Anthropic rider) for deterministic double-double arithmetic backing [`crate::det::erf`],
+//! Provenance: lifted from `/dp/frankensim/crates/fs-math/src/eft.rs` (workspace snapshot
+//! `fs-math` `0.1.0`, complementing commit `f58c1acb88c7525ac5a2c3bac9531bf9a182b97b`, same author,
+//! MIT + OpenAI/Anthropic rider) for deterministic double-double arithmetic backing [`crate::det::erf`],
 //! [`crate::det::erfc`], and [`crate::det::pow`]. Pure IEEE-754 `+`, `-`, `*`, and explicit
 //! `mul_add` — bit-identical on every conforming native and `wasm32` target.
 

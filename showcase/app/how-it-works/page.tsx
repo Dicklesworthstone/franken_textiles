@@ -10,12 +10,12 @@ export const metadata: Metadata = {
   alternates: { canonical: "/how-it-works/" },
 };
 
-// Figures below are taken from the repository README (2026-11-19) and FEATURE_PARITY.md. Update them together.
+// Figures below are taken from the repository README (2026-12-09) and FEATURE_PARITY.md. Update them together.
 const gates = [
   ["Body", "The Rust Anny 0.6.1 forward model stays within 0.05 mm of upstream PyTorch, and tape fitting recovers synthetic targets within 3 mm.", "Passed · 7/7 strict chart fits", "passed"],
   ["Drape", "Closed-form known-answer tests pass, and drafted garments settle on fitted toddler bodies with body and 2 mm cloth self-contact.", "Passed · 6/6 fitted known-answer tests", "passed"],
   ["Port", "Patterns, validation, drafting and exports pass their reference fixtures, and a complete numbered round runs through the ftx CLI.", "Passed", "passed"],
-  ["Browser", "The WebAssembly build matches the reference on all 25 cases and drapes garments bit-identically to the command line.", "Passed · 4.4 MiB gzipped", "passed"],
+  ["Browser", "The WebAssembly build matches the reference on all 25 cases and drapes garments bit-identically to the command line.", "Passed · 6.84 MiB gzipped", "passed"],
 ] as const;
 
 const dagLayers = [

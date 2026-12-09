@@ -38,6 +38,8 @@ const KEY_FILES: [(&str, &str); 8] = [
     ),
 ];
 
+// Preserved verbatim from the reference `webapp.py` (`web/webapp` oracle fixture asserts this
+// exact `basis.sim` string when a flat round runs without an interactive browser fold-up).
 const BROWSER_SIM: &str =
     "not run (the Blender fold-up needs the command line: `fab round WS --sim`)";
 const FLAT_ONLY: &str = "not applicable (no piece has a fold-up placement; judged flat)";
