@@ -10,6 +10,7 @@ use ftx_pattern::textile_import;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+mod bench;
 #[path = "bin/material_workbench/bending.rs"]
 mod bending_calibration;
 #[path = "bin/material_workbench/calibration.rs"]
@@ -180,6 +181,33 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
                 ));
             }
         };
+        let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
+        return Ok((result, 0, text));
+    }
+    if action == "bench-kit" {
+        known_options(args, "materials", &["check-design", "out", "svg"])?;
+        let [path] = &args.positional[2..] else {
+            return Err(bad_input(
+                "usage: ftx materials bench-kit REQUEST.json [--check-design] [--out WORKSHEET.json] [--svg CHECKLIST.svg] [--json]",
+            ));
+        };
+        let result = bench::bench_kit(
+            path,
+            args.options.contains_key("check-design"),
+            args.options.get("out").map(String::as_str),
+            args.options.get("svg").map(String::as_str),
+        )?;
+        let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
+        return Ok((result, 0, text));
+    }
+    if action == "bench-ingest" {
+        known_options(args, "materials", &["out"])?;
+        let [path] = &args.positional[2..] else {
+            return Err(bad_input(
+                "usage: ftx materials bench-ingest OBSERVATIONS.json [--out REPORT.json] [--json]",
+            ));
+        };
+        let result = bench::bench_ingest(path, args.options.get("out").map(String::as_str))?;
         let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
         return Ok((result, 0, text));
     }

@@ -503,6 +503,34 @@ self.onmessage = async ({ data: msg }) => {
         }
         break;
       }
+      case "benchKit": {
+        if (typeof ftx.material_bench_kit !== "function") throw Error("Rebuild web/pkg: missing material_bench_kit.");
+        raw = ftx.material_bench_kit(msg.benchRequest);
+        result = json(raw);
+        files = [
+          file("bench-kit-worksheet.json", raw),
+          file("bench-kit-checklist.svg", result.gauge_checklist_svg, "image/svg+xml"),
+          file("bench-observations-template.json", JSON.stringify(result.observation_template, null, 2)),
+        ];
+        break;
+      }
+      case "benchCheckDesign": {
+        if (typeof ftx.material_bench_check_design !== "function") throw Error("Rebuild web/pkg: missing material_bench_check_design.");
+        raw = ftx.material_bench_check_design(msg.benchRequest);
+        result = json(raw);
+        files = [file("bench-doe-report.json", raw), file("bench-doe-input.json", msg.benchRequest)];
+        break;
+      }
+      case "benchIngest": {
+        if (typeof ftx.material_bench_ingest !== "function") throw Error("Rebuild web/pkg: missing material_bench_ingest.");
+        raw = ftx.material_bench_ingest(msg.benchRequest);
+        result = json(raw);
+        files = [file("bench-ingest-report.json", raw), file("bench-observations-input.json", msg.benchRequest)];
+        if (typeof result.selection_json === "string") {
+          files.push(file("bench-measured-selection.json", result.selection_json));
+        }
+        break;
+      }
       case "screen":
         raw = ftx.material_screen(msg.screenRequest); result = json(raw);
         files = [file("material-screen.json", raw), file("screen-request.json", msg.screenRequest)];

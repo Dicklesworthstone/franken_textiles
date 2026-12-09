@@ -14,8 +14,8 @@ const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
 const boundOperations = ["exports", "fold", "heat", "vaporSurface", "coverage", "cut", "stock", "stockIdentities", "stockPrice", "cutJob", "price", "sew", "sewPreview"];
 const operations = [...boundOperations, "screen", "study", "scenario", "pressure", "linearizeOrigin", "treatment", "vapor", "calibrate",
-  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
-const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit"];
+  "stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest", "outfit", "thermalPoint", "thermalHistory", "microclimate", "lowerVisco", "garmentcode", "bodyCheck"];
+const selectionOperations = ["inspect", "pressure", "linearizeOrigin", "calibrate", "stripFit", "cylinderFit", "benchIngest"];
 let worker, epoch = 0, sequence = 0, pending = null, ready = false;
 let source = null, inspected = null, bound = null, drape = null;
 let patternTransfer = null;
@@ -245,7 +245,9 @@ for (const op of operations) {
     microclimate: "Microclimate air, convection and radiosity", lowerVisco: "Fractional viscoelastic Prony lowering",
     stripAcquisition: "Complete clamped-strip acquisitions", stripExperiment: "Clamped-strip experiment",
     stripHistory: "Strip loading and recovery", cylinderExperiment: "Cylindrical-holder forward experiment", vaporSurface: "Vapor transfer on this drape",
-    stripFit: "Clamped-strip identification", cylinderFit: "Cylindrical-holder identification", outfit: "Imported joint outfit", cutJob: "Complete mixed cutting job",
+    stripFit: "Clamped-strip identification", cylinderFit: "Cylindrical-holder identification",
+    benchKit: "Bench characterization worksheet & SVG checklist", benchCheckDesign: "Fisher-information D-optimal excitation check",
+    benchIngest: "Ingested bench material characterization", outfit: "Imported joint outfit", cutJob: "Complete mixed cutting job",
     stockIdentities: "Exact physical-stock identities", stockPrice: "Whole-item finite-stock prices", sewPreview: "Sewing operation preview",
     garmentcode: "Imported GarmentCode pattern — review required", bodyCheck: "Body target comparison" })[op] || op;
   const summary = document.createElement("pre"), links = document.createElement("div"); links.className = "links";
@@ -657,7 +659,7 @@ function controls() {
   $("calibrate").disabled ||= !has("calibrationRequest");
   $("stageInterface").disabled ||= !source || !interfaceReady || !calibratedPair;
   $("replaceCalibratedInterface").disabled = !!pending || !calibratedPair;
-  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"]) $(op).disabled ||= !has(`${op}Request`);
+  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
   const studyReady = guided ? studyCandidates.length > 0 && (!$("guidedDesign").checked || has("fit")) : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
@@ -5511,7 +5513,7 @@ function show(op, msg, request) {
       calibratedPair = r.interface_json;
       $("calibratedInterfaceSummary").textContent = `Calibrated pair: ${r.binding.interface.materials.join(" / ")}. Stage this pair after assigning those exact materials.`;
     }
-    if (op === "pressure" || op === "linearizeOrigin" || (op === "calibrate" && !pairCalibration) || op === "stripFit" || op === "cylinderFit") {
+    if (op === "pressure" || op === "linearizeOrigin" || (op === "calibrate" && !pairCalibration) || op === "stripFit" || op === "cylinderFit" || op === "benchIngest") {
       clear(["thermalPoint"]);
       ++selectionRead; preparedBy = op;
       if (typeof r.selection_json === "string" && (!["stripFit", "cylinderFit"].includes(op) || r.calibration?.accepted === true)) {
@@ -8340,6 +8342,7 @@ async function execute(op, studio = null) {
       msg.calibrationRequest = await read("calibrationRequest");
     }
     else if (["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"].includes(op)) msg.stripRequest = await read(`${op}Request`);
+    else if (["benchKit", "benchCheckDesign", "benchIngest"].includes(op)) msg.benchRequest = await read(`${op}Request`);
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
@@ -9613,7 +9616,7 @@ for (const id of [...originDomainFields.flat(), ...originRationaleFields, "origi
   });
 }
 for (const [id, operation] of [["compressionRequest", "pressure"], ["compressionLayer", "pressure"], ["calibrationRequest", "calibrate"],
-  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"]]) {
+  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"], ["benchIngestRequest", "benchIngest"]]) {
   $(id).addEventListener(id === "compressionLayer" ? "input" : "change", () => {
     if (preparedBy === operation) {
       resetOriginSource();
@@ -9694,6 +9697,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
   ...Object.fromEntries(REALISM_SUFFIXES.map(suffix => ["drape" + suffix, ["fold", "heat", "vaporSurface", "coverage"]])),
   stockRequest:["stock","stockIdentities","stockPrice"], stockPricing:["stockPrice"], cutJobRequest:["cutJob"], sewOptions:["sew"], sewOptimize:["sew"], heatConditions:["heat"], map:["coverage"], coverageConditions:["coverage"], vaporRequest:["vapor"], microclimateRequest:["microclimate"], viscoRequest:["lowerVisco"],
   stripAcquisitionRequest:["stripAcquisition"], stripExperimentRequest:["stripExperiment"],
+  benchKitRequest:["benchKit"], benchCheckDesignRequest:["benchCheckDesign"],
   stripHistoryRequest:["stripHistory"], cylinderExperimentRequest:["cylinderExperiment"], vaporSurfaceConditions:["vaporSurface"],
   treatmentRequest:["treatment"], screenRequest:["screen"], studyRequest:["study","scenario"], scenarioRequest:["scenario"], scenarioBody:[] })) {
   $(id).addEventListener("change", () => {

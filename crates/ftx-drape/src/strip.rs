@@ -48,6 +48,8 @@ fn require_memoryless_knit(law: Option<&crate::material::KnitMaterial>) -> Resul
     Ok(())
 }
 
+/// D-optimal Fisher-information excitation advisor (`F = J^T Sigma^{-1} J`) over gripped-strip FE.
+pub mod doe;
 mod experiment;
 /// Bounded identification from independent source-bearing clamped-strip experiments.
 pub mod fit;

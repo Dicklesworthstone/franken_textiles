@@ -1,5 +1,6 @@
 //! Material workbench companion to `ftx`: the same catalog, selection and drape resolution APIs.
 //! This executable does no network access and never overwrites a pattern when binding a material.
+#![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
@@ -13,6 +14,8 @@ use ftx_pattern::textile_import::{catalog, resolve_fabric};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[path = "../materials/bench.rs"]
+mod bench;
 #[path = "../materials/stock.rs"]
 mod finite_stock;
 #[path = "../materials/nonlinear.rs"]
@@ -91,6 +94,8 @@ ftx-materials calibrate-strip REQUEST.json [--allow-estimates]
 ftx-materials calibrate-cylinder REQUEST.json [--allow-estimates]
 ftx-materials calibrate-bending COUPONS.json [--allow-estimates]
 ftx-materials calibrate-friction SLIDING.json [--allow-estimates]
+ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]
+ftx-materials bench-ingest OBSERVATIONS.json [--out NEW.json]
 ftx-materials thermal-transient STACK.json
 ftx-materials thermal-compression HISTORY.json
 ftx-materials thermal-vapor STACK.json
@@ -151,6 +156,8 @@ JSON output. `show` includes a portable selection, missing-property coverage and
 `calibrate-cylinder` identifies bounded canonical membrane/bending coefficients from 3D cylindrical-holder force, torque and optional mid-radius observations with independent CHECK replay; rejected candidates retain their diagnostics without a selection, and reported_thickness is never promoted to unloaded contact thickness. --allow-estimates controls admission of fitted coefficients.
 `calibrate-bending` fits source-bearing moment/curvature coupons into the panel-bending tensor.
 `calibrate-friction` identifies explicit pair/self/body kinetic coefficients from corrected steady sliding forces.
+`bench-kit` generates a deterministic `ftx-bench-kit/1` acquisition worksheet + printable SVG ruler/Peirce checklist, or with `--check-design` computes the exact gripped-strip FE Fisher information matrix, Cramér–Rao bounds, and D-optimal next-cut recommendations before cutting swatches.
+`bench-ingest` validates repeats, conditioning metadata, unit boundaries (`g/m2` vs `mg/cm2`, `deg` vs `rad`, unloaded caliper vs presser-foot), held-out CHECK residuals, and zero-PII rules, publishing a source-bearing frozen selection without promoting `Evidence::Estimate` to `Measured`.
 `thermal-surface` calculates dry heat maps on frozen drape geometry, not whole-wearer comfort.
 `thermal-coverage` couples mapped layers and bare body areas; generated geometry receipts are replayed.
 `thermal-map` derives coverage polygons from actual cloth and body geometry under a local-normal closure.
@@ -433,6 +440,53 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
             entries.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
             Ok(json!({"schema":"ftx-material-list/1","count":entries.len(),"materials":entries}))
         }
+        ["bench-kit", rest @ ..] => {
+            let mut path: Option<&str> = None;
+            let mut check_design = false;
+            let mut out: Option<&str> = None;
+            let mut svg: Option<&str> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--check-design" => {
+                        check_design = true;
+                        i += 1;
+                    }
+                    "--out" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-kit --out requires a file path"));
+                        };
+                        out = Some(v);
+                        i += 2;
+                    }
+                    "--svg" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-kit --svg requires a file path"));
+                        };
+                        svg = Some(v);
+                        i += 2;
+                    }
+                    flag if flag.starts_with("--") => {
+                        return Err(invalid(format!("unknown bench-kit option {flag}")));
+                    }
+                    p if path.is_none() => {
+                        path = Some(p);
+                        i += 1;
+                    }
+                    extra => {
+                        return Err(invalid(format!("unexpected bench-kit argument {extra}")));
+                    }
+                }
+            }
+            let Some(path) = path else {
+                return Err(invalid(
+                    "usage: ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]",
+                ));
+            };
+            bench::bench_kit(path, check_design, out, svg)
+        }
+        ["bench-ingest", path] => bench::bench_ingest(path, None),
+        ["bench-ingest", path, "--out", out] => bench::bench_ingest(path, Some(out)),
         ["freeze", id] | ["freeze", id, "--allow-estimates"] => {
             let snapshot = catalog()?.resolve(&Selection {
                 id: (*id).into(),

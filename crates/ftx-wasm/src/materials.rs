@@ -832,3 +832,81 @@ pub fn lower_visco(input: &str) -> Result<String, Refusal> {
 pub fn material_lower_visco(input: &str) -> Result<String, wasm_bindgen::JsError> {
     lower_visco(input).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
 }
+
+/// Generate a deterministic `ftx-bench-kit/1` acquisition worksheet and printable SVG ruler/Peirce
+/// incline checklist completely locally without network access.
+///
+/// # Errors
+/// Oversized/invalid JSON, non-sheet form, insufficient repeats, invalid date, or PII.
+pub fn bench_kit(request: &str) -> Result<String, Refusal> {
+    budget(&[request])?;
+    let req: ftx_pattern::material_bench_kit::BenchKitRequest =
+        serde_json::from_str(request).map_err(invalid)?;
+    let worksheet = ftx_pattern::material_bench_kit::generate_bench_kit(&req)?;
+    serde_json::to_string(&worksheet).map_err(invalid)
+}
+
+/// Browser entry point for `ftx-bench-kit/1` worksheet and SVG checklist generation.
+///
+/// # Errors
+/// Same refusals as [`bench_kit`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_bench_kit(request: &str) -> Result<String, wasm_bindgen::JsError> {
+    bench_kit(request).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}
+
+/// Evaluate Fisher information (`F = J^T Sigma^{-1} J`), Cramér–Rao lower bounds, unidentifiable
+/// combinations, and D-optimal next-cut recommendations over gripped-strip FE locally.
+///
+/// # Errors
+/// Oversized/invalid JSON, unsupported schema, unstable nominal prior, or invalid fixture.
+pub fn bench_check_design(request: &str) -> Result<String, Refusal> {
+    budget(&[request])?;
+    let report = ftx_drape::strip::doe::analyze_design_json(request)?;
+    serde_json::to_string(&report).map_err(invalid)
+}
+
+/// Browser entry point for the Fisher-information D-optimal excitation advisor.
+///
+/// # Errors
+/// Same refusals as [`bench_check_design`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_bench_check_design(request: &str) -> Result<String, wasm_bindgen::JsError> {
+    bench_check_design(request).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}
+
+/// Validate and ingest `ftx-bench-observations/1` into a source-bearing frozen selection and
+/// structured uncertainty/CHECK report, enforcing all unit, conditioning, evidence and PII rules.
+///
+/// # Errors
+/// Oversized/invalid JSON or any fail-closed bench-ingest refusal.
+pub fn bench_ingest(observations: &str) -> Result<String, Refusal> {
+    budget(&[observations])?;
+    let obs: ftx_pattern::material_bench_kit::BenchObservations =
+        serde_json::from_str(observations).map_err(invalid)?;
+    let report = ftx_pattern::material_bench_kit::ingest_bench_observations(&obs)?;
+    let snapshot = textile_import::catalog()?.resolve(&report.selection)?;
+    let material_detail = detail(&snapshot)?;
+    let selection_json = serde_json::to_string_pretty(&report.selection).map_err(invalid)?;
+    serde_json::to_string(&json!({
+        "report": report,
+        "selection": report.selection,
+        "selection_json": selection_json,
+        "material": material_detail,
+        "fit_claim": false,
+        "empirical_validation_claim": false
+    }))
+    .map_err(invalid)
+}
+
+/// Browser entry point for fail-closed `ftx-bench-observations/1` ingestion.
+///
+/// # Errors
+/// Same refusals as [`bench_ingest`].
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn material_bench_ingest(observations: &str) -> Result<String, wasm_bindgen::JsError> {
+    bench_ingest(observations).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
+}

@@ -337,6 +337,19 @@ Uses the request's <code>allow_estimates</code> flag to admit fitted outputs (de
 never promotes pressure-specific <code>reported_thickness</code> to unloaded contact <code>thickness</code> or fabricates
 missing body friction, unobserved permanent-deformation properties or clamp-slip mechanics.</p>
 </details>
+<details><summary>Self-serve bench characterization protocol &amp; D-optimal excitation advisor</summary>
+<label>Bench kit request JSON (<code>ftx-bench-kit/1</code> worksheet + printable SVG ruler) <input id="benchKitRequest" type="file" accept=".json,application/json"></label>
+<button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
+<label>Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>
+<button id="benchCheckDesign" data-command="benchCheckDesign" disabled>Check Fisher-information excitation (D-optimal)</button>
+<label>Measured bench observations JSON (<code>ftx-bench-observations/1</code>) <input id="benchIngestRequest" type="file" accept=".json,application/json"></label>
+<button id="benchIngest" data-command="benchIngest" disabled>Ingest bench measurements into frozen selection</button>
+<p class="note">Generate a printable 100 mm calibration scale + ASTM D1388 Peirce 41.5° cantilever incline checklist locally before cutting swatches.
+Run the Fisher-information advisor (<code>F = J^T Σ^{-1} J</code>) to catch unidentifiable protocols (such as warp/weft-only tests lacking a 45° bias cut)
+and see per-parameter Cramér–Rao bounds before cutting. Ingestion enforces conditioning metadata, repeat counts, held-out CHECK residuals,
+unloaded stack-caliper thickness (refusing presser-foot loads), strict units (<code>g/m2</code> vs <code>mg/cm2</code>, <code>deg</code> vs <code>rad</code>),
+zero wearer PII, and never promotes <code>Evidence::Estimate</code> to <code>Measured</code>. No specimen data leaves this tab.</p>
+</details>
 </section>
 <section id="materialPattern"><h2>2. Bind the same pattern</h2>
 <p id="patternName">No pattern loaded. Export pattern.json from the drafting page or load an existing pattern.</p>
