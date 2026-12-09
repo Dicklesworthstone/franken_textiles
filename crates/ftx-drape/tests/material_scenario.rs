@@ -894,8 +894,23 @@ fn explicit_initial_arm_pairs_are_validated_and_bound_before_any_solver_work() {
     let mut body = body(&form);
     let scenario = scenario();
     let legacy = Session::new(&scenario, &body).unwrap().descriptor();
+    // Equal symmetric independent arms produce the same posed body as legacy `arm_deg` and
+    // preserve the matching canonical digest even when the overridden fallback `arm_deg` differs.
+    body.arm_deg = 50.;
     body.arm_pose = Some(ftx_body::drape::ArmPose {
         left_abduction_deg: 35.,
+        right_abduction_deg: 35.,
+    });
+    let equal = Session::new(&scenario, &body).unwrap().descriptor();
+    assert_eq!(
+        equal["body_geometry_sha256"],
+        legacy["body_geometry_sha256"]
+    );
+    assert_eq!(equal["scenario_sha256"], legacy["scenario_sha256"]);
+    // Asymmetric independent arms change the bound body and scenario identity before any solver work.
+    body.arm_deg = 35.;
+    body.arm_pose = Some(ftx_body::drape::ArmPose {
+        left_abduction_deg: 37.,
         right_abduction_deg: 35.,
     });
     let explicit = Session::new(&scenario, &body).unwrap().descriptor();

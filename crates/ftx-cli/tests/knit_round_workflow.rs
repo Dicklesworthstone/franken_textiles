@@ -462,39 +462,8 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
     );
     assert_eq!(reused["refusal"]["code"], "invalid_document");
 
-    // 2. `ftx knit shape` from accepted Anny body (`--body-fit` + `--region tube` + washed `--qual`) and from `--input` (unqualified)
-    let kniterate = MachineProfile::kniterate_7e();
-    let mat_sha = "c".repeat(64);
-    let knit_qual = KnitSwatchQualification {
-        id: "synthetic-round-swatch".to_string(),
-        material_sha256: mat_sha.clone(),
-        machine_sha256: kniterate.canonical_sha256().unwrap(),
-        yarn_lot_id: "lot-round".to_string(),
-        was_washed_and_blocked: true,
-        wales_per_100mm: 24.0,
-        courses_per_100mm: 32.0,
-        thickness_mm: 2.0,
-        cam_stitch_setting: 7.0,
-        wick_dispersion_mm: None,
-        shrinkage_axial_pct: None,
-        yarn_intake_drift_eps: Some(0.001),
-        yarn_intake_drift_sigma_eta: Some(0.01),
-        evidence: Evidence::Estimate,
-        source: Source {
-            reference: "synthetic:knit_round_workflow".to_string(),
-            accessed_on: "2026-11-27".to_string(),
-            note: "synthetic test qualification".to_string(),
-        },
-        method: "synthetic".to_string(),
-        conditioning: BTreeMap::new(),
-        allow_estimates: true,
-    };
-    fs::write(
-        root.join("knit_qual.json"),
-        serde_json::to_vec_pretty(&knit_qual).unwrap(),
-    )
-    .unwrap();
-
+    // 2. `ftx knit shape` from accepted Anny body (`--body-fit` + `--region tube` + washed `--qual`),
+    //    from `--input` (qualified for source-surface draping), and from `--input` (unqualified).
     let shape_body = run_json_expect(
         &root,
         &[
@@ -559,6 +528,23 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
     assert!(shape_input["result"]["stitches"].as_u64().unwrap() > 100);
     assert_eq!(shape_input["result"]["surface_topology"], "torso_tube");
 
+    let _shape_unqual = run_json_expect(
+        &root,
+        &[
+            "knit",
+            "shape",
+            "--input",
+            "anatomy.json",
+            "--age-class",
+            "adult",
+            "--machine",
+            "kniterate-7e",
+            "--out",
+            "shape_unqual",
+        ],
+        0,
+    );
+
     // 3. `ftx knit draft` with `--style rib` and `--measurements` / `--body-fit`
     let draft_rib = run_json_expect(
         &root,
@@ -599,7 +585,7 @@ fn plan_5_1_full_knit_and_dye_round_cli_and_woven_parity() {
         &[
             "knit",
             "verify",
-            "shape_input/pattern.knit.json",
+            "shape_unqual/pattern.knit.json",
             "--machine",
             "kniterate-7e",
             "--strict-knitout",

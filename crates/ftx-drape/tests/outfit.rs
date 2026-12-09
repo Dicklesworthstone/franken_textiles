@@ -1718,7 +1718,10 @@ fn a_later_display_crossing_still_returns_the_recorded_frame() {
     .expect("the complete physical trajectory remains audited");
     assert_eq!(refusal.code, RefusalCode::IntersectingTrajectory);
     assert_eq!(refusal.message, expected.2.message);
-    assert!(progress.iter().any(|line| line.starts_with("drape:")));
+    // Display audit runs per accepted step inside `run_phase_audited`, so the run completes `sew:`
+    // and aborts mid-drape before emitting a completed `drape:` summary.
+    assert!(progress.iter().any(|line| line.starts_with("sew:")));
+    assert!(!progress.iter().any(|line| line.starts_with("drape:")));
     let state = refused.expect("the later crossing frame is retained");
     assert_eq!(state.phase, "drape");
     assert_eq!(

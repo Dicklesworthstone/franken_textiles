@@ -313,26 +313,27 @@ fn contact_loads_follow_adaptive_barrier_kappa_during_motion() {
     let body = body(&form);
     let p = pattern();
     let mut s = motion_scenario();
-    // Wide barrier and aggressive adaptive growth force kappa to escalate during motion so
-    // stale t=0 kappa evaluation diverges visibly from the actual solver equilibrium forces.
+    // Wide barrier and adaptive growth keep the initial drape below saturation so radial cylinder
+    // expansion during motion compresses the band gap below `min_gap_fraction * dhat` and forces
+    // real kappa escalation during motion.
     s.options.contact.dhat = 0.02;
     s.options.adaptive_barrier = Some(ftx_drape::AdaptiveBarrierPolicy {
         target_gap_fraction: 0.9,
         min_gap_fraction: 0.85,
-        growth_factor: 4.0,
+        growth_factor: 2.0,
         membrane_floor_scale: 1e-6,
         kappa_min: 1e-3,
         kappa_max: 1e6,
     });
     s.contact_loads = Some(request());
-    // Push the cylinder slightly along +x to tighten the contact gap and force kappa growth.
-    let endpoints: Vec<Vec<Vec3>> = [0.002, 0.004]
+    // Expand the cylinder radially during motion to tighten the hoop contact gap and drive kappa growth.
+    let endpoints: Vec<Vec<Vec3>> = [1.06, 1.12]
         .into_iter()
-        .map(|dx| {
+        .map(|scale| {
             body.collision
                 .0
                 .iter()
-                .map(|v| *v + Vec3::new(dx, 0.0, 0.0))
+                .map(|v| Vec3::new(v.x * scale, v.y * scale, v.z))
                 .collect()
         })
         .collect();
