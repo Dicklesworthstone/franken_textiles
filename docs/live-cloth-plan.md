@@ -510,7 +510,8 @@ What changed (`cloth-gpu.mjs`, `live-engine.mjs`):
   `VERTEX` adds the vertex's own terms (inertia and gravity from x̃, the penalties, the lagged friction) into
   `grad.w`.
 - **`GUARD` keeps the substep's lowest-G iterate** (production's `monotone_guard`); after the last proposal a worse
-  iterate is replaced by it. Iterates are ranked by the sum of per-vertex share differences from the best one, so
+  iterate is replaced by it, and the network's history forgets the refused update (production's
+  `clear_last_update`). Iterates are ranked by the sum of per-vertex share differences from the best one, so
   an unchanged iterate is an exact tie and the ranking does not drown in the rounding of the absolute G (0.6 J on
   the trousers).
 - **Then `polish` block-descent sweeps** (default 10) from the kept iterate. Production's default NeDO polishes with
@@ -538,4 +539,15 @@ Checks (SwiftShader, correctness only; probes `energy-fd.mjs`, `hold-probe.mjs`,
   earlier one and was refused. Whether the network lets the polish run fewer sweeps is not measured.
 - **The page** `/live/?solver=nedo` goes live on SwiftShader with no page errors.
 
-Not measured: NeDO on the dolman, sundress and trousers, and any real-GPU cost (`/live/bench/` has the rows).
+- **The other three garments under NeDO** (`live-engine.test.mjs`, `LIVE_SOLVER=nedo`, 2 s of scripted poses) all
+  pass: no cloth edge through the cloth, no vertex inside the form, no dropped pair.
+
+| Garment | Hold drift (NeDO / block descent) | Worst p95 stretch (NeDO / block descent) | Closest to the form |
+|---|---|---|---|
+| sundress | 0.12 / 0.34 mm | 0.60 / 0.65 % | 1.98 mm |
+| trousers | 0.12 / 0.12 mm | 0.81 / 0.81 % | 1.97 mm |
+| dolman | 0.07 / 0.07 mm | 16.1 / 16.2 % | 1.30 mm |
+
+  The dolman's 16 % is the test raising its shoulders to 100°, outside anything production baked.
+
+Not measured: any real-GPU cost (`/live/bench/` has the rows).
