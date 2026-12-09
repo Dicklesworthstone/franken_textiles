@@ -1,12 +1,15 @@
-// The live cloth time step on WebGPU, solved by NeDO.
+// The live cloth time step on WebGPU, solved by vertex block descent (default) or by NeDO.
 //
 // Per substep (h, default 1/300 s, the checkpoint's own step):
-//   begin    x_prev = x, x̃ = x + h·v, candidate x = x̃; contact planes from the colliders at the substep's end
-//            (closest point, outward normal, body motion) and the lagged normal force at x_prev; with cloth-cloth
-//            contact (self-gpu.mjs) the step x_prev -> x̃ is first truncated against the cloth's own pairs
-//   k times  element gradients (membrane per triangle, hinge per interior edge) -> per-vertex gather with inertia
-//            m/h²·(x − x̃), gravity, body penalty ½·k·max(0, r − d)², smoothed lagged Coulomb friction and the
-//            cloth-cloth penalty -> NeDO forward pass -> x += admitted update (truncated per vertex by cloth-cloth DAT)
+//   begin    x_prev = x, x̃ = x_prev + h·v (damped), candidate x = x̃ (block descent: plus its share of gravity); contact
+//            planes from the colliders at the substep's end (closest point, outward normal, body motion) and the lagged
+//            normal force at x_prev; with cloth-cloth contact (self-gpu.mjs) the closest other cloth triangle's plane
+//            per vertex and edge midpoint
+//   solve    the minimum of the incremental potential G: inertia ½·m/h²·|x − x̃|², gravity, membrane, hinge and elastic
+//            energies, body penalty ½·k·max(0, r − d)², smoothed lagged Coulomb friction and the cloth-cloth pair
+//            penalty. Block descent: colour sweeps of per-vertex Newton steps (VBD). NeDO: k times element
+//            gradients -> per-vertex gather (G's gradient and each vertex's share of G) -> GUARD keeps the lowest-G
+//            iterate -> NeDO forward pass -> x += update; then the best iterate, polished by block-descent sweeps
 //   end      v = (x − x_prev)/h
 // The incremental potential is the production solver's discretisation (crates/ftx-drape/src/elements.rs:
 // `MembraneElement::local_with_model` gradient with axis-aligned or principal-strain compression softening,
@@ -41,6 +44,8 @@ fn finite3(v: vec3f) -> bool {
 fn tanhs(x: f32) -> f32 { let t = exp(-2.0 * abs(x)); let r = (1.0 - t) / (1.0 + t); return select(-r, r, x >= 0.0); }
 // f1(y)/y of the smoothed lagged Coulomb friction (IPC's f1, slip y per step, eps the static band)
 fn frictionScale(y: f32, eps: f32) -> f32 { if (y < eps) { return 2.0 / eps - y / (eps * eps); } return 1.0 / max(y, 1e-30); }
+// f0(y), the potential whose derivative is f1 (IPC's f0: y²/ε − y³/(3ε²) + ε/3 inside the static band, else y)
+fn frictionPotential(y: f32, eps: f32) -> f32 { if (y < eps) { return y * y / eps - y * y * y / (3.0 * eps * eps) + eps / 3.0; } return y; }
 `;
 
 // The principal-strain compression softening of elements/compression.rs (value and first derivative only: the GPU
@@ -141,9 +146,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let sig = vec3f(dot(m0.xyz, soft.eff), dot(m1.xyz, soft.eff), dot(m2.xyz, soft.eff));
     // stress pulled back to the raw strain: Σ_r σ_r ∂Φ_r/∂e_p
     let sr = area * vec3f(dot(sig, soft.jac[0]), dot(sig, soft.jac[1]), dot(sig, soft.jac[2]));
-    triForce[3u * t] = vec4f(sr.x * g0.x * f1 + sr.y * g0.y * f2 + sr.z * (g0.x * f2 + g0.y * f1), 0.0);
-    triForce[3u * t + 1u] = vec4f(sr.x * g1.x * f1 + sr.y * g1.y * f2 + sr.z * (g1.x * f2 + g1.y * f1), 0.0);
-    triForce[3u * t + 2u] = vec4f(sr.x * g2.x * f1 + sr.y * g2.y * f2 + sr.z * (g2.x * f2 + g2.y * f1), 0.0);
+    let psi = area * dot(sig, soft.eff) / 6.0;
+    triForce[3u * t] = vec4f(sr.x * g0.x * f1 + sr.y * g0.y * f2 + sr.z * (g0.x * f2 + g0.y * f1), psi);
+    triForce[3u * t + 1u] = vec4f(sr.x * g1.x * f1 + sr.y * g1.y * f2 + sr.z * (g1.x * f2 + g1.y * f1), psi);
+    triForce[3u * t + 2u] = vec4f(sr.x * g2.x * f1 + sr.y * g2.y * f2 + sr.z * (g2.x * f2 + g2.y * f1), psi);
     return;
   }
   // axis-aligned compression softening of the two normal strains (elements.rs soften): factor c, blend width delta
@@ -161,9 +167,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   let sigma = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
   let s0 = area * sigma.x * dphi.x; let s1 = area * sigma.y * dphi.y; let s2 = area * sigma.z;
-  triForce[3u * t] = vec4f(s0 * g0.x * f1 + s1 * g0.y * f2 + s2 * (g0.x * f2 + g0.y * f1), 0.0);
-  triForce[3u * t + 1u] = vec4f(s0 * g1.x * f1 + s1 * g1.y * f2 + s2 * (g1.x * f2 + g1.y * f1), 0.0);
-  triForce[3u * t + 2u] = vec4f(s0 * g2.x * f1 + s1 * g2.y * f2 + s2 * (g2.x * f2 + g2.y * f1), 0.0);
+  let psi = area * dot(sigma, eff) / 6.0;
+  triForce[3u * t] = vec4f(s0 * g0.x * f1 + s1 * g0.y * f2 + s2 * (g0.x * f2 + g0.y * f1), psi);
+  triForce[3u * t + 1u] = vec4f(s0 * g1.x * f1 + s1 * g1.y * f2 + s2 * (g1.x * f2 + g1.y * f1), psi);
+  triForce[3u * t + 2u] = vec4f(s0 * g2.x * f1 + s1 * g2.y * f2 + s2 * (g2.x * f2 + g2.y * f1), psi);
 }`;
 
 const HINGE = STRUCTS + /* wgsl */ `
@@ -189,32 +196,35 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let n0 = cross(e, p2 - p0); let n1 = cross(p3 - p0, e);
     let a0 = dot(n0, n0); let a1 = dot(n1, n1);
     var f0 = vec3f(0.0); var f1 = vec3f(0.0); var f2 = vec3f(0.0); var f3 = vec3f(0.0);
+    var psi = 0.0;
     if (l2 > 0.0 && a0 > 0.0 && a1 > 0.0) {
       let l = sqrt(l2);
       let y = dot(cross(n1, n0), e) / l; let c0 = dot(n0, n1);
       let sc = max(abs(c0), abs(y));
       let theta = k.y * atan2(y / sc, c0 / sc);
       let c = k.x * (theta - k.z) * k.y;
+      psi = 0.125 * k.x * (theta - k.z) * (theta - k.z);
       let g2 = n0 * (l / a0); let g3 = n1 * (l / a1);
       let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
       f0 = c * (-(1.0 - t0) * g2 - (1.0 - t1) * g3);
       f1 = c * (-t0 * g2 - t1 * g3);
       f2 = c * g2; f3 = c * g3;
     }
-    hingeForce[4u * h] = vec4f(f0, 0.0);
-    hingeForce[4u * h + 1u] = vec4f(f1, 0.0);
-    hingeForce[4u * h + 2u] = vec4f(f2, 0.0);
-    hingeForce[4u * h + 3u] = vec4f(f3, 0.0);
+    hingeForce[4u * h] = vec4f(f0, psi);
+    hingeForce[4u * h + 1u] = vec4f(f1, psi);
+    hingeForce[4u * h + 2u] = vec4f(f2, psi);
+    hingeForce[4u * h + 3u] = vec4f(f3, psi);
     return;
   }
   // Σ_i k_i x_i with Σ_i k_i = 0, from differences (exact in f32 for nearby vertices), as the membrane does
   let x0 = x[v.x].xyz;
   let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
   let c = hingeW[h] * s;
-  hingeForce[4u * h] = vec4f(k.x * c, 0.0);
-  hingeForce[4u * h + 1u] = vec4f(k.y * c, 0.0);
-  hingeForce[4u * h + 2u] = vec4f(k.z * c, 0.0);
-  hingeForce[4u * h + 3u] = vec4f(k.w * c, 0.0);
+  let psi = 0.125 * dot(c, s);
+  hingeForce[4u * h] = vec4f(k.x * c, psi);
+  hingeForce[4u * h + 1u] = vec4f(k.y * c, psi);
+  hingeForce[4u * h + 2u] = vec4f(k.z * c, psi);
+  hingeForce[4u * h + 3u] = vec4f(k.w * c, psi);
 }`;
 
 // Tension-only elastic segments (elements.rs ElasticSegment::local): (EA/rest)·g'(l − rest)·(d/|d|) with C²
@@ -238,20 +248,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let l = length(d);
   let e = l - rest;
   let onset = 1e-4;
+  // g'(e) and g(e): the C² blend's slope and its integral (zero when slack)
   var g1 = 0.0;
+  var g0 = 0.0;
   if (e >= 0.0) {
     g1 = e + 0.5 * onset;
+    g0 = 0.5 * e * e + 0.5 * onset * e + onset * onset / 6.0;
   } else if (e > -onset) {
     let t = e + onset;
     g1 = (t * t) / (2.0 * onset);
+    g0 = t * t * t / (6.0 * onset);
   }
   var f = vec3f(0.0);
+  var psi = 0.0;
   if (l > 0.0 && g1 > 0.0 && rest > 0.0) {
     f = ((ea / rest) * g1 / l) * d;
+    psi = 0.5 * (ea / rest) * g0;
   }
   let base = 4u * C.H + 2u * s;
-  hingeForce[base] = vec4f(-f, 0.0);
-  hingeForce[base + 1u] = vec4f(f, 0.0);
+  hingeForce[base] = vec4f(-f, psi);
+  hingeForce[base + 1u] = vec4f(f, psi);
 }`;
 
 // Vertex block descent (Chen, Liu, Yang & Yuksel, "Vertex Block Descent", SIGGRAPH 2024) on the same incremental
@@ -271,10 +287,21 @@ fn selfTriPoint(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
   return b.x * x[u32(t.x)].xyz + b.y * x[u32(t.y)].xyz + b.z * x[u32(t.z)].xyz;
 }
+fn selfTriDisp(k: u32) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
+  return b.x * (x[a].xyz - xPrev[a].xyz) + b.y * (x[c].xyz - xPrev[c].xyz) + b.z * (x[d].xyz - xPrev[d].xyz);
+}
 fn selfPoint(p: u32) -> vec3f {
   if (p < C.n) { return x[p].xyz; }
   let e = p - C.n;
   return 0.5 * (x[inc[C.eList + 2u * e]].xyz + x[inc[C.eList + 2u * e + 1u]].xyz);
+}
+fn selfPointDisp(p: u32) -> vec3f {
+  if (p < C.n) { return x[p].xyz - xPrev[p].xyz; }
+  let e = p - C.n;
+  let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
+  return 0.5 * ((x[a].xyz - xPrev[a].xyz) + (x[b].xyz - xPrev[b].xyz));
 }
 fn selfBary(k: u32, v: u32) -> f32 {
   let b = contact[k]; let t = contact[k + 2u];
@@ -298,6 +325,43 @@ struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, 
 @group(0) @binding(7) var<storage, read> topo: array<u32>;       // tri (v0, v1, v2, material) | hinge (4) | elastic (2) | colour lists
 @group(0) @binding(8) var<storage, read> coef: array<vec4f>;     // tri g (2 per tri, area in [1].z) | Q rows (3 per material) | hinge k | hinge w (4 per vec4) | (rest, EA)
 @group(0) @binding(9) var<storage, read> contact: array<vec4f>;
+@group(0) @binding(10) var<storage, read_write> xSnap: array<vec4f>; // colour-start snapshot so same-colour cloth-cloth pairs never data-race
+fn selfTriPointSnap(k: u32) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  return b.x * xSnap[u32(t.x)].xyz + b.y * xSnap[u32(t.y)].xyz + b.z * xSnap[u32(t.z)].xyz;
+}
+fn selfTriDispSnap(k: u32) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
+  return b.x * (xSnap[a].xyz - xPrev[a].xyz) + b.y * (xSnap[c].xyz - xPrev[c].xyz) + b.z * (xSnap[d].xyz - xPrev[d].xyz);
+}
+fn selfPointSnap(p: u32) -> vec3f {
+  if (p < C.n) { return xSnap[p].xyz; }
+  let e = p - C.n;
+  return 0.5 * (xSnap[inc[C.eList + 2u * e]].xyz + xSnap[inc[C.eList + 2u * e + 1u]].xyz);
+}
+fn selfPointDispSnap(p: u32) -> vec3f {
+  if (p < C.n) { return xSnap[p].xyz - xPrev[p].xyz; }
+  let e = p - C.n;
+  let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
+  return 0.5 * ((xSnap[a].xyz - xPrev[a].xyz) + (xSnap[b].xyz - xPrev[b].xyz));
+}
+fn selfTriPointWithI(k: u32, vSelf: u32, xv: vec3f) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
+  let pa = select(xSnap[a].xyz, xv, a == vSelf);
+  let pc = select(xSnap[c].xyz, xv, c == vSelf);
+  let pd = select(xSnap[d].xyz, xv, d == vSelf);
+  return b.x * pa + b.y * pc + b.z * pd;
+}
+fn selfTriDispWithI(k: u32, vSelf: u32, xv: vec3f) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
+  let da = select(xSnap[a].xyz, xv, a == vSelf) - xPrev[a].xyz;
+  let dc = select(xSnap[c].xyz, xv, c == vSelf) - xPrev[c].xyz;
+  let dd = select(xSnap[d].xyz, xv, d == vSelf) - xPrev[d].xyz;
+  return b.x * da + b.y * dc + b.z * dd;
+}
 struct Blk { g: vec3f, h: mat3x3f };
 fn outer(a: vec3f, b: vec3f) -> mat3x3f { return mat3x3f(a * b.x, a * b.y, a * b.z); }
 const I3 = mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
@@ -460,26 +524,48 @@ fn relax(i: u32) {
       H += (0.25 * P.b.w * lamE * f1y) * (I3 - outer(nrm, nrm));
     }
   }
-  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane at the substep's start
+  // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY): opposing layer read from colour-start xSnap
+  // with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent updates across same-colour
+  // colliding layers are race-free and provably energy-monotone (zero Jacobi overshoot/pumping).
   var sn = vec3f(0.0); var sd = 1e30; var sr = 0.0;
+  let ks = P.c.z; let muS = P.b.w;
   if ((C.flags & 4u) != 0u) {
     let q = selfPlane(i);
     if (contact[q].w != 0.0) {
       sn = contact[q + 1u].xyz;
-      sr = contact[q + 1u].w;  // this vertex's radius (rest exclusion)
-      sd = dot(sn, xi - selfTriPoint(q));
-      if (sd < sr) { f += P.c.z * (sr - sd) * sn; H += P.c.z * outer(sn, sn); }
+      sr = contact[q + 1u].w;  // per-pair rest-excluded radius
+      sd = dot(sn, xi - selfTriPointSnap(q));
+      if (sd < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); }
+      let lamS = contact[q + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = (xi - xPrev[i].xyz) - selfTriDispSnap(q);
+        let ut = uRel - dot(uRel, sn) * sn;
+        let f1y = frictionScale(length(ut), P.c.x);
+        let cF = muS * lamS * f1y;
+        f -= cF * ut;
+        H += (2.0 * cF) * (I3 - outer(sn, sn));
+      }
     }
-    // the edges' midpoint pairs: m = (x_i + x_o)/2, half at each end
+    // the edges' midpoint pairs: m = (x_i + x_o)/2, half at each end (α = 0.5 -> MM diagonal 2·0.5·k = k)
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
       let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
+      let o = inc[slot + 1u];
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
-      if (d < pe.w) { f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); }
+      let d = dot(pe.xyz, 0.5 * (xi + xSnap[o].xyz) - selfTriPointSnap(qe));
+      if (d < pe.w) { f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); }
+      let lamS = contact[qe + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = 0.5 * ((xi - xPrev[i].xyz) + (xSnap[o].xyz - xPrev[o].xyz)) - selfTriDispSnap(qe);
+        let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
+        let f1y = frictionScale(length(ut), P.c.x);
+        let cF = muS * lamS * f1y;
+        f -= (0.5 * cF) * ut;
+        H += cF * (I3 - outer(pe.xyz, pe.xyz));
+      }
     }
-    // the pairs whose triangle has this vertex: the reaction, weighted by its barycentric coordinate
+    // the pairs whose triangle has this vertex: reaction weighted by barycentric bi (α = bi -> MM diagonal 2·bi·k)
     let lb = i * (SELF_LIST_CAP + 1u);
     let lc = min(selfWord(lb), SELF_LIST_CAP);
     for (var s = 0u; s < lc; s++) {
@@ -487,8 +573,17 @@ fn relax(i: u32) {
       let k = selfPlane(pnt);
       let pn = contact[k + 1u];
       let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
-      if (d < pn.w) { f -= (P.c.z * bi * (pn.w - d)) * pn.xyz; H += (P.c.z * bi * bi) * outer(pn.xyz, pn.xyz); }
+      let d = dot(pn.xyz, selfPointSnap(pnt) - selfTriPointWithI(k, i, xi));
+      if (d < pn.w) { f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); }
+      let lamS = contact[k + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = selfPointDispSnap(pnt) - selfTriDispWithI(k, i, xi);
+        let ut = uRel - dot(uRel, pn.xyz) * pn.xyz;
+        let f1y = frictionScale(length(ut), P.c.x);
+        let cF = bi * muS * lamS * f1y;
+        f += cF * ut;
+        H += (2.0 * cF) * (I3 - outer(pn.xyz, pn.xyz));
+      }
     }
   }
   var dx = solve3(H, f);
@@ -496,7 +591,7 @@ fn relax(i: u32) {
   // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
   var more = false;
   if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
-  if (sd < 1e29 && sd >= sr && sd + dot(sn, dx) < sr) { f += P.c.z * (sr - sd) * sn; H += P.c.z * outer(sn, sn); more = true; }
+  if (sd < 1e29 && sd >= sr && sd + dot(sn, dx) < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); more = true; }
   for (var j = e0; j < e1; j++) {
     let slot = C.eBase + C.n + 1u + 2u * j;
     let q = 3u * (C.n + inc[slot]);
@@ -512,9 +607,9 @@ fn relax(i: u32) {
       let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
+      let d = dot(pe.xyz, 0.5 * (xi + xSnap[inc[slot + 1u]].xyz) - selfTriPointSnap(qe));
       if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
-        f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); more = true;
+        f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); more = true;
       }
     }
     let lb = i * (SELF_LIST_CAP + 1u);
@@ -524,9 +619,9 @@ fn relax(i: u32) {
       let k = selfPlane(pnt);
       let pn = contact[k + 1u];
       let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
+      let d = dot(pn.xyz, selfPointSnap(pnt) - selfTriPointWithI(k, i, xi));
       if (d >= pn.w && d - bi * dot(pn.xyz, dx) < pn.w) {
-        f -= (P.c.z * bi * (pn.w - d)) * pn.xyz; H += (P.c.z * bi * bi) * outer(pn.xyz, pn.xyz); more = true;
+        f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); more = true;
       }
     }
   }
@@ -613,6 +708,11 @@ fn translate(li: u32) {
 fn main(@builtin(local_invocation_index) li: u32) {
   for (var k = 0u; k < V.iterations; k++) {
     for (var c = 0u; c < V.colours; c++) {
+      if ((C.flags & 4u) != 0u) {
+        for (var j = li; j < C.n; j += 256u) { xSnap[j] = x[j]; }
+        storageBarrier();
+        workgroupBarrier();
+      }
       let r = V.ranges[c / 2u];
       let odd = (c & 1u) == 1u;
       let start = select(r.x, r.z, odd);
@@ -644,12 +744,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let t = xt[i];
   let m = t.w;
   var g = m * P.a.x * (xi - t.xyz) - m * P.b.xyz;
+  // this vertex's share of G (grad.w, summed by GUARD): inertia and gravity measured from x̃ (a constant offset within
+  // the substep, kept small so f32 resolves changes), its elements' shares (their kernels' .w), the penalties and
+  // friction at its own point, half of those at its edges' midpoints; a cloth-cloth pair counts at its point only
+  var en = 0.5 * m * P.a.x * dot(xi - t.xyz, xi - t.xyz) - m * dot(P.b.xyz, xi - t.xyz);
   let j0 = inc[i];
   let j1 = inc[i + 1u];
   let nt = 3u * C.T;
   for (var j = j0; j < j1; j++) {
     let e = inc[C.n + 1u + j];
-    if (e < nt) { g += triForce[e].xyz; } else { g += hingeForce[e - nt].xyz; }
+    var f: vec4f;
+    if (e < nt) { f = triForce[e]; } else { f = hingeForce[e - nt]; }
+    g += f.xyz;
+    en += f.w;
   }
   let c0 = contact[3u * i];
   if (c0.w != 0.0) {
@@ -657,13 +764,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let nrm = c1.xyz;
     let d = dot(nrm, xi - c0.xyz);
     let r = P.a.z;
-    if (d < r) { g -= P.a.w * (r - d) * nrm; }
+    if (d < r) { g -= P.a.w * (r - d) * nrm; en += 0.5 * P.a.w * (r - d) * (r - d); }
     let lam = c1.w;
     let mu = P.b.w;
     if (lam > 0.0 && mu > 0.0) {
       let u = (xi - xPrev[i].xyz) - contact[3u * i + 2u].xyz;
       let ut = u - dot(u, nrm) * nrm;
       g += mu * lam * frictionScale(length(ut), P.c.x) * ut;
+      en += mu * lam * frictionPotential(length(ut), P.c.x);
     }
   }
   // Edge midpoints: inc[eBase + i] .. inc[eBase + i + 1] index pairs (edge, other end) after the edge CSR's n+1 offsets.
@@ -681,32 +789,50 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let nrm = contact[q + 1u].xyz;
     let m = 0.5 * (xi + x[other].xyz);
     let d = dot(nrm, m - c0e.xyz);
-    if (d < r) { g -= 0.5 * k * (r - d) * nrm; }
+    if (d < r) { g -= 0.5 * k * (r - d) * nrm; en += 0.25 * k * (r - d) * (r - d); }
     // lagged friction at the midpoint: μ·λ_e·f0(|u_t|), u the midpoint's slip over the step, half of it on each end
     let lamE = contact[q + 1u].w;
     if (lamE > 0.0 && P.b.w > 0.0) {
       let u = 0.5 * ((xi - xPrev[i].xyz) + (x[other].xyz - xPrev[other].xyz)) - contact[q + 2u].xyz;
       let ut = u - dot(u, nrm) * nrm;
       g += 0.5 * P.b.w * lamE * frictionScale(length(ut), P.c.x) * ut;
+      en += 0.5 * P.b.w * lamE * frictionPotential(length(ut), P.c.x);
     }
   }
-  // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, k in P.c.z, the vertex's own
-  // radius (rest exclusion) in the plane's w
+  // cloth-cloth penalty + symmetric lagged Coulomb friction (self-gpu.mjs PENALTY)
   if ((C.flags & 4u) != 0u) {
+    let muS = P.b.w;
     let q = selfPlane(i);
     if (contact[q].w != 0.0) {
       let sn = contact[q + 1u].xyz;
       let d = dot(sn, xi - selfTriPoint(q));
       let sr = contact[q + 1u].w;
-      if (d < sr) { g -= P.c.z * (sr - d) * sn; }
+      if (d < sr) { g -= P.c.z * (sr - d) * sn; en += 0.5 * P.c.z * (sr - d) * (sr - d); }
+      let lamS = contact[q + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = (xi - xPrev[i].xyz) - selfTriDisp(q);
+        let ut = uRel - dot(uRel, sn) * sn;
+        let lenUt = length(ut);
+        g += (muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
+        en += muS * lamS * frictionPotential(lenUt, P.c.x);
+      }
     }
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
       let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
+      let o = inc[slot + 1u];
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
-      if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; }
+      let d = dot(pe.xyz, 0.5 * (xi + x[o].xyz) - selfTriPoint(qe));
+      if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; en += 0.25 * P.c.z * (pe.w - d) * (pe.w - d); }
+      let lamS = contact[qe + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - selfTriDisp(qe);
+        let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
+        let lenUt = length(ut);
+        g += (0.5 * muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
+        en += 0.5 * muS * lamS * frictionPotential(lenUt, P.c.x);
+      }
     }
     let lb = i * (SELF_LIST_CAP + 1u);
     let lc = min(selfWord(lb), SELF_LIST_CAP);
@@ -714,11 +840,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let pnt = selfWord(lb + 1u + s);
       let k = selfPlane(pnt);
       let pn = contact[k + 1u];
+      let bi = selfBary(k, i);
       let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
-      if (d < pn.w) { g += (P.c.z * selfBary(k, i) * (pn.w - d)) * pn.xyz; }
+      if (d < pn.w) { g += (P.c.z * bi * (pn.w - d)) * pn.xyz; }
+      let lamS = contact[k + 2u].w;
+      if (lamS > 0.0 && muS > 0.0) {
+        let uRel = selfPointDisp(pnt) - selfTriDisp(k);
+        let ut = uRel - dot(uRel, pn.xyz) * pn.xyz;
+        g -= (bi * muS * lamS * frictionScale(length(ut), P.c.x)) * ut;
+      }
     }
   }
-  grad[i] = vec4f(g, 0.0);
+  grad[i] = vec4f(g, en);
 }`;
 
 // Analytic colliders: a floor (z = floorZ) and up to four spheres moving linearly over the substep.
@@ -835,6 +968,63 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
   if (li == 0u) { diag[wid.x] = vec4f(sMin[0], sMax[0], sBad[0], 0.0); }
 }`;
 
+// NeDO's monotone guard (production cloth.rs `monotone_guard`): after each gradient pass, G at the current iterate is
+// the sum of grad.w; the substep keeps its lowest-G iterate in xBest, and MODE 1 (after the last proposal's gradient)
+// returns it, so a learned step that raises G is never kept. MODE 2 (opt-in, after the polish) only measures what the
+// polish lowered G by. One workgroup. guard (f32): 0 best G, 1 G at the start, 2 evaluations this substep, 3 the best
+// one's index; totals since creation: 4 substeps, 5 substeps a proposal improved on the start, 6 Σ(G start − G best),
+// 7 Σ(G last − G best) where the last proposal was rolled back, 8 those roll-backs, 9 evaluations, 10 Σ G start,
+// 11 Σ(G best − G polished), 12 substeps measured (J).
+const GUARD = STRUCTS + /* wgsl */ `
+override MODE: u32 = 0u;   // 0 track, 1 finish, 2 measure
+override FINISH: bool = MODE == 1u;
+@group(0) @binding(0) var<uniform> C: Counts;
+@group(0) @binding(1) var<storage, read> grad: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> x: array<vec4f>;
+@group(0) @binding(3) var<storage, read_write> xBest: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> guard: array<f32>;
+var<workgroup> sSum: array<f32, 256>;
+var<workgroup> keep: u32;
+@compute @workgroup_size(256)
+fn main(@builtin(local_invocation_index) li: u32) {
+  var s = 0.0;
+  for (var i = li; i < C.n; i += 256u) { s += grad[i].w; }
+  sSum[li] = s;
+  workgroupBarrier();
+  for (var w = 128u; w > 0u; w >>= 1u) {
+    if (li < w) { sSum[li] += sSum[li + w]; }
+    workgroupBarrier();
+  }
+  if (MODE == 2u) {
+    if (li == 0u) { guard[11] += guard[0] - sSum[0]; guard[12] += 1.0; }
+    return;
+  }
+  if (li == 0u) {
+    let G = sSum[0];
+    let k = guard[2];
+    // the first evaluation of a substep is the start; a non-finite G never beats it
+    let better = k == 0.0 || G < guard[0];
+    if (k == 0.0) { guard[1] = G; guard[10] += G; }
+    if (better) { guard[0] = G; guard[3] = k; }
+    guard[2] = k + 1.0;
+    guard[9] += 1.0;
+    if (FINISH) {
+      guard[4] += 1.0;
+      if (guard[3] > 0.0) { guard[5] += 1.0; }
+      guard[6] += guard[1] - guard[0];
+      if (!better) { guard[7] += G - guard[0]; guard[8] += 1.0; }
+      guard[2] = 0.0;
+    }
+    keep = select(0u, 1u, better);
+  }
+  workgroupBarrier();
+  let better = keep != 0u;
+  for (var i = li; i < C.n; i += 256u) {
+    if (!FINISH && better) { xBest[i] = x[i]; }
+    if (FINISH && !better) { x[i] = xBest[i]; }
+  }
+}`;
+
 /** Unique edges of the triangles as [a0, b0, a1, b1, ...] (a < b). */
 function uniqueEdges(tris) {
   const seen = new Set(), out = [];
@@ -923,7 +1113,10 @@ export class ClothSim {
    *          selfContact?:object|null}} o
    *   solver: "vbd" (vertex block descent, the default) or "nedo" (the learned optimizer; needs `nedo` weights);
    *   iterations: block-descent sweeps or NeDO passes per substep; maxStep: the longest block-descent move (m);
-   *   selfContact: cloth-cloth contact (self-gpu.mjs options), NeDO only
+   *   polish: NeDO only, block-descent sweeps after the guarded NeDO passes (production's default NeDO hands its
+   *   best iterate to a second-order polish; 0 = the neural passes alone); measure: NeDO only, also evaluate G after
+   *   the polish (one more gradient pass per substep) so diagnostics() reports what the polish lowered G by;
+   *   selfContact: cloth-cloth contact (self-gpu.mjs options)
    */
   constructor(device, model, o) {
     this.device = device;
@@ -941,6 +1134,9 @@ export class ClothSim {
     if (this.solver !== "vbd" && this.solver !== "nedo") throw new Error(`unknown cloth solver ${this.solver}`);
     if (this.solver === "nedo" && !o.nedo) throw new Error("the NeDO solver needs its weights (o.nedo)");
     this.iterations = o.iterations ?? (this.solver === "vbd" ? VBD_ITERATIONS : 5);
+    this.polish = this.solver === "nedo" ? o.polish ?? VBD_ITERATIONS : 0;
+    // block-descent sweeps run for the block-descent solver and for NeDO's polish
+    const sweeping = this.solver === "vbd" || this.polish > 0;
     this.maxStep = o.maxStep ?? 0.01;
     // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction
     this.damping = o.damping ?? 0;
@@ -984,7 +1180,7 @@ export class ClothSim {
     this.edgeListBase = incVertex.length + incEdge.length;
     // the production models of this garment (live_export header compression_model / bending_model)
     this.flags = (model.compressionModel === "principal" ? 1 : 0) | (model.bendingModel === "discrete_shells" ? 2 : 0)
-      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (this.solver === "vbd" && o.coarse !== false ? 16 : 0);
+      | (o.selfContact ? 4 : 0) | (this.solver === "vbd" ? 8 : 0) | (sweeping && o.coarse !== false ? 16 : 0);
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }
@@ -993,7 +1189,7 @@ export class ClothSim {
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
     device.queue.writeBuffer(this.inc, 0, incData);
-    if (this.solver === "vbd") {
+    if (sweeping) {
       this.colours = colourVertices(n, model.tris, model.hinges, model.elastics);
       if (this.colours.ranges.length > 32) throw new Error(`block descent supports 32 vertex colours, this garment needs ${this.colours.ranges.length}`);
       // topo = [tri (v0, v1, v2, material) | hinge (4) | elastic (2) | vertices by colour], coef (vec4) = [tri g (2) |
@@ -1006,8 +1202,8 @@ export class ClothSim {
     }
     this.upload(model);
 
-    // with cloth-cloth contact each vertex's displacement is truncated (self-gpu.mjs): its fraction (trunc) and the
-    // displacement it takes (applied); NeDO truncates each proposed update, block descent the solved substep
+    // with cloth-cloth contact each vertex's displacement may be truncated (self-gpu.mjs `truncate`): its fraction
+    // (trunc) and the displacement it takes (applied); NeDO truncates each proposed update, block descent the solved substep
     this.trunc = buf(n * 4);
     device.queue.writeBuffer(this.trunc, 0, new Float32Array(n).fill(1));
     this.applied = o.selfContact ? buf(n * 16) : null;
@@ -1016,21 +1212,27 @@ export class ClothSim {
       const graphEdges = meshEdges(model.tris);
       for (let s = 0; s < nEl; s++) graphEdges.push([model.elastics[2 * s], model.elastics[2 * s + 1]]);
       const graph = buildGraph(n, graphEdges);
-      // with cloth-cloth contact NeDO's update is truncated per vertex between its proposal and its application:
-      // self-gpu.mjs writes each vertex's fraction (trunc) and then the displacement it takes (applied)
-      this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact,
+      // with DAT truncation NeDO's update is cut per vertex between its proposal and its application: self-gpu.mjs
+      // writes each vertex's fraction (trunc) and then the displacement it takes (applied)
+      this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact?.truncate,
+        gTol: o.nedo.gTol ?? 1e-5, maxLogScale: o.nedo.maxLogScale ?? Math.log(0.005),
         buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
+      // the monotone guard's best iterate and its state (GUARD)
+      this.xBest = buf(n * 16);
+      this.guard = buf(64);
     }
 
-    const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
-      compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
+    const pipe = (code, label, constants) => device.createComputePipeline({ label, layout: "auto",
+      compute: { module: device.createShaderModule({ code, label }), entryPoint: "main", ...(constants ? { constants } : {}) } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
       entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
     const p = {
       tri: pipe(TRI, "cloth-tri"), hinge: pipe(HINGE, "cloth-hinge"), elastic: pipe(ELASTIC, "cloth-elastic"),
       vertex: pipe(VERTEX, "cloth-vertex"), coll: pipe(COLLIDERS, "cloth-colliders"), begin: pipe(BEGIN, "cloth-begin"),
       end: pipe(END, "cloth-end"), diag: pipe(DIAG, "cloth-diag"),
-      ...(this.solver === "vbd" ? { vbd: pipe(VBD, "cloth-vbd") } : {}),
+      ...(sweeping ? { vbd: pipe(VBD, "cloth-vbd") } : {}),
+      ...(this.net ? { track: pipe(GUARD, "cloth-guard"), finish: pipe(GUARD, "cloth-guard-finish", { MODE: 1 }) } : {}),
+      ...(this.net && o.measure ? { measure: pipe(GUARD, "cloth-guard-measure", { MODE: 2 }) } : {}),
     };
     const nv = Math.ceil(n / 256);
     this.passes = {
@@ -1045,12 +1247,20 @@ export class ClothSim {
       end: [{ p: p.end, g: group(p.end, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xPrev], [4, this.v]]), n: nv }],
       diag: [{ p: p.diag, g: group(p.diag, [[0, this.counts], [1, this.x], [2, this.v], [3, this.contactBuf], [4, this.diag]]), n: this.nDiag }],
     };
-    if (this.solver === "vbd") {
+    if (this.net) {
+      const guarded = [[0, this.counts], [1, this.grad], [2, this.x], [3, this.xBest], [4, this.guard]];
+      this.passes.track = [{ p: p.track, g: group(p.track, guarded), n: 1 }];
+      this.passes.finish = [{ p: p.finish, g: group(p.finish, guarded), n: 1 }];
+      // opt-in (o.measure): G after the polish too, so diagnostics() can split each step's drop between NeDO and the polish
+      this.passes.measure = p.measure ? [{ p: p.measure, g: group(p.measure, guarded), n: 1 }] : null;
+    }
+    if (sweeping) {
       // every sweep of a substep in one single-workgroup dispatch; the uniform holds the sweep count, the layout offsets
       // and the colour ranges
       this.sweeps = buf(48 + 16 * 16, U);
+      this.xSnap = buf(n * 16);
       this.writeSweeps();
-      this.passes.vbd = [{ p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, this.sweeps], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf]]), n: 1 }];
+      this.passes.vbd = [{ p: p.vbd, g: group(p.vbd, [[0, this.counts], [1, this.phys], [2, this.sweeps], [3, this.x], [4, this.xt], [5, this.xPrev], [6, this.inc], [7, this.topo], [8, this.coef], [9, this.contactBuf], [10, this.xSnap]]), n: 1 }];
     }
     this.colliderPass = this.passes.collide; // replaced by a mesh collider for bodies
     this.time = 0;
@@ -1059,14 +1269,17 @@ export class ClothSim {
     this.ready = Promise.all([this.net?.ready, this.self?.ready, device.popErrorScope().then(e => { if (e) throw new Error(`cloth GPU setup: ${e.message}`); })]);
   }
 
-  /** The block-descent uniform: sweeps per substep, layout offsets, colour ranges (re-written when `iterations` changes). */
+  /** Block-descent sweeps per substep: the solver's iterations, or NeDO's polish. */
+  get sweepCount() { return this.solver === "vbd" ? this.iterations : this.polish; }
+
+  /** The block-descent uniform: sweeps per substep, layout offsets, colour ranges (re-written when the count changes). */
   writeSweeps() {
     const L = this.vbdLayout, ranges = this.colours.ranges;
     const u = new Uint32Array(12 + 4 * 16);
-    u.set([this.iterations, ranges.length, L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase], 0);
+    u.set([this.sweepCount, ranges.length, L.colourBase, L.hingeBase, L.elBase, L.matBase, L.hkBase, L.hwBase, L.epBase], 0);
     ranges.forEach(([start, count], c) => u.set([start, count], 12 + 2 * c));
     this.device.queue.writeBuffer(this.sweeps, 0, u);
-    this.sweepsWritten = this.iterations;
+    this.sweepsWritten = this.sweepCount;
   }
 
   writePhys(gravity) {
@@ -1127,7 +1340,7 @@ export class ClothSim {
       for (let s = 0; s < nEl; s++) { ep[2 * s] = model.elasticRest[s]; ep[2 * s + 1] = model.elasticEa[s]; }
       device.queue.writeBuffer(this.elasticP, 0, ep);
     }
-    if (this.solver === "vbd") {
+    if (this.vbdLayout) {
       const L = this.vbdLayout;
       const topo = new Uint32Array(L.colourBase + n);
       topo.set(tri, 0);
@@ -1165,17 +1378,27 @@ export class ClothSim {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
     if (this.solver === "vbd") {
-      if (this.iterations !== this.sweepsWritten) this.writeSweeps();
+      if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
       this.self?.encodeGrid(pass);
       this.encodePasses(pass, this.passes.vbd);
       if (this.self?.truncate) this.self.encodeSolved(pass);
     } else {
-      this.self?.encodeSubstepStart(pass);
+      // NeDO as production runs it: guarded neural passes (each gradient pass also gives G, GUARD keeps the best
+      // iterate and returns it after the last proposal), then block-descent polish from there
+      if (this.self?.truncate) this.self.encodeSubstepStart(pass); else this.self?.encodeGrid(pass);
       for (let k = 0; k < this.iterations; k++) {
         this.encodePasses(pass, this.passes.gradient);
+        this.encodePasses(pass, this.passes.track);
         this.net.encodeInto(pass);
-        if (this.self) { this.self.encodeTruncation(pass); this.net.encodeApply(pass); }
+        if (this.self?.truncate) { this.self.encodeTruncation(pass); this.net.encodeApply(pass); }
       }
+      this.encodePasses(pass, this.passes.gradient);
+      this.encodePasses(pass, this.passes.finish);
+      if (this.polish > 0) {
+        if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
+        this.encodePasses(pass, this.passes.vbd);
+      }
+      if (this.passes.measure) { this.encodePasses(pass, this.passes.gradient); this.encodePasses(pass, this.passes.measure); }
     }
     this.encodePasses(pass, this.passes.end);
     this.time += this.dt;
@@ -1207,14 +1430,23 @@ export class ClothSim {
     return out;
   }
 
-  /** Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only). */
+  /**
+   * Min signed distance to the contact planes (m), max speed (m/s), non-finite vertex count, and NeDO stats (NeDO only):
+   * the network's gradient RMS and log scales, and the guard's totals since creation (substeps, substeps where a
+   * proposal beat the start, roll-backs of the last proposal, the summed G drop the proposals bought and the summed
+   * rise the guard refused, J).
+   */
   async diagnostics() {
     const { readBuffer } = await import("./nedo-net.mjs");
-    const [d, s] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16), this.net ? readBuffer(this.device, this.net.stats, 64) : null]);
-    const a = new Float32Array(d), st = s ? new Float32Array(s) : null;
+    const [d, s, gd] = await Promise.all([readBuffer(this.device, this.diag, this.nDiag * 16),
+      this.net ? readBuffer(this.device, this.net.stats, 64) : null, this.net ? readBuffer(this.device, this.guard, 64) : null]);
+    const a = new Float32Array(d), st = s ? new Float32Array(s) : null, g = gd ? new Float32Array(gd) : null;
     let minD = Infinity, maxV = 0, bad = 0;
     for (let k = 0; k < this.nDiag; k++) { minD = Math.min(minD, a[4 * k]); maxV = Math.max(maxV, a[4 * k + 1]); bad += a[4 * k + 2]; }
-    return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st ? st[0] : null, logScale: st ? [st[8], st[9], st[10]] : null, time: this.time };
+    return { minDistance: minD, maxSpeed: maxV, nonFinite: bad, rms: st ? st[0] : null, logScale: st ? [st[8], st[9], st[10]] : null,
+      guard: g ? { substeps: g[4], improved: g[5], rolledBack: g[8], drop: g[6], refused: g[7], evaluations: g[9], startEnergy: g[10],
+        ...(g[12] > 0 ? { polishDrop: g[11], measured: g[12] } : {}) } : null,
+      time: this.time };
   }
 
   destroy() { this.self?.destroy(); this.net?.destroy(); for (const b of this.owned) b.destroy(); }

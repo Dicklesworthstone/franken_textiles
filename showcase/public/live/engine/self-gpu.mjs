@@ -428,11 +428,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // list (count, then up to SELF_LIST_CAP points) after the planes, appended here.
 // Vertex planes alone let an edge slide sideways through a neighbouring panel's triangle near a seam while both its
 // ends stay clear (the dolman's underarm); the midpoint planes see that edge-edge approach.
-// Rest exclusion: the first time it runs (the exported drape, which production settled free of crossings) each point
-// records its gap to the nearest other cloth, between 0.5 mm and r, and its penalty acts only inside that gap from then
-// on. Cloth that production keeps closer than r at rest (the trousers' gathers sit 2-3 mm apart) is not pushed apart,
-// and nothing may close further. A plane is recorded out to the query radius, so a step that would enter the radius
-// from outside it is caught by the block solve's active-set refinement.
+// Per-pair rest exclusion: for each candidate triangle (a, b, c) not incident to point P, PENALTY evaluates the
+// pair's own initial rest distance dRest from the immutable exported pose xRest (clamped to [0.5 mm, r]). Pairs that
+// start close in a gather (e.g. trousers waistband) keep their exact rest gap without popping, while distant panels
+// (sleeve vs bodice, hem vs leg) always keep the full cloth-thickness clearance r without being poisoned by an
+// unrelated seam neighbor. Candidates are ranked by signed clearance (d − rPair), so an approaching/penetrating panel
+// always beats a non-penetrating gather neighbor. The lagged normal force lamSelf = k·max(0, rPair − d) is stored in
+// contact[k + 2].w so VBD and VERTEX apply symmetric lagged smoothed Coulomb cloth-cloth friction.
 /** Pairs a triangle vertex can take part in per substep (the lists in the contact buffer). */
 export const SELF_LIST_CAP = 63;  // a sheet piled in many layers overflowed 31
 
@@ -442,7 +444,7 @@ const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(3) var<storage, read> tri: array<vec4u>;
 @group(0) @binding(4) var<storage, read> grid: array<u32>;
 @group(0) @binding(5) var<storage, read_write> contact: array<vec4f>;
-@group(0) @binding(6) var<storage, read_write> restR: array<f32>;
+@group(0) @binding(6) var<storage, read> xRest: array<vec4f>;
 @group(0) @binding(7) var<storage, read> inc: array<u32>;
 @group(0) @binding(8) var<storage, read_write> lists: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read_write> overflow: array<atomic<u32>>;
@@ -469,29 +471,35 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var ea = i; var eb = i;
   if (i >= S.n) { ea = inc[S.edgeList + 2u * (i - S.n)]; eb = inc[S.edgeList + 2u * (i - S.n) + 1u]; }
   let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
+  let pRest = 0.5 * (xRest[ea].xyz + xRest[eb].xyz);
   let b = bucket(cellOf(p, S.cell), S.mask);
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
-  var best = S.query; var nrm = vec3f(0.0); var found = false; var bt = vec3u(0u); var bw = vec3f(0.0);
+  var bestClear = S.query; var bestD = S.query; var bestR = S.penaltyR;
+  var nrm = vec3f(0.0); var found = false; var bt = vec3u(0u); var bw = vec3f(0.0);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
     let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
     let cq = closestOnTri(a, bb, c, p);
     let d = length(p - cq);
-    if (d < best) {
-      best = d; found = true; bt = v; bw = baryOf(a, bb, c, cq);
+    if (d >= S.query) { continue; }
+    let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
+    let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
+    let rPair = clamp(dRest, 5e-4, S.penaltyR);
+    let clear = d - rPair;
+    if (!found || clear < bestClear) {
+      bestClear = clear; bestD = d; bestR = rPair; found = true; bt = v; bw = baryOf(a, bb, c, cq);
       let fnorm = featureCross(bb - a, c - a);
       nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
     }
   }
-  var r = restR[i];
-  if (r == 0.0) { r = clamp(best, 5e-4, S.penaltyR); restR[i] = r; }
   let ok = found && dot(nrm, nrm) > 0.0;
+  let lamSelf = select(0.0, S.penaltyK * max(0.0, bestR - bestD), ok);
   let k = 3u * (S.n + S.E) + 3u * i;
   contact[k] = vec4f(bw, select(0.0, 1.0, ok));
-  contact[k + 1u] = vec4f(nrm, r);
-  contact[k + 2u] = vec4f(f32(bt.x), f32(bt.y), f32(bt.z), 0.0);  // exact below 2^24; bitcasts would be denormals
+  contact[k + 1u] = vec4f(nrm, bestR);
+  contact[k + 2u] = vec4f(f32(bt.x), f32(bt.y), f32(bt.z), lamSelf);  // exact below 2^24; .w holds lagged normal force
   if (ok) { listAppend(bt.x, i); listAppend(bt.y, i); listAppend(bt.z, i); }
 }`;
 
@@ -510,7 +518,7 @@ export class SelfContact {
   /**
    * @param {GPUDevice} device
    * @param {import("./cloth-gpu.mjs").ClothSim} sim  built with `selfContact` (its contact buffer has room for the
-   *   penalty planes and its NeDO runs split: propose, truncate, apply)
+   *   penalty planes; with `truncate` its NeDO runs split: propose, truncate, apply)
    * @param {{thickness?:number, query?:number, gamma?:number, penaltyRadius?:number, penaltyStiffness?:number,
    *   bodyBand?:number, edgePlanes?:boolean}} o
    *   cloth thickness (m, default 1 mm), DAT query radius q (m, default 5 mm: a vertex may stray R = ½γq ≈ 2 mm per
@@ -521,8 +529,9 @@ export class SelfContact {
   constructor(device, sim, o = {}) {
     this.device = device;
     this.sim = sim;
-    // block descent: cut the solved substep back with DAT too (o.truncate), or rely on the penalty planes alone
-    this.truncate = o.truncate ?? !!sim.net;
+    // rely on the penalty planes alone (both solvers), or also cut the solved substep (block descent) or each proposed
+    // update (NeDO) back with DAT (o.truncate)
+    this.truncate = o.truncate ?? false;
     device.pushErrorScope("validation");
     const n = sim.n, T = sim.T, E = sim.E;
     const owned = (this.owned = []);
@@ -561,7 +570,11 @@ export class SelfContact {
     this.grid = buf(4 * (H + 2 + this.capacity));
     this.overflow = buf(16);
     this.pred = buf(16 * n);
-    this.restR = buf(4 * (n + E));  // zero: recorded on the first penalty pass (vertices, then edge midpoints)
+    // Immutable exported rest positions for exact per-pair rest-gap exclusion in PENALTY.
+    this.xRest = buf(16 * n);
+    const xr = new Float32Array(4 * n);
+    for (let i = 0; i < n; i++) { xr[4 * i] = x[3 * i]; xr[4 * i + 1] = x[3 * i + 1]; xr[4 * i + 2] = x[3 * i + 2]; }
+    device.queue.writeBuffer(this.xRest, 0, xr);
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
@@ -583,7 +596,7 @@ export class SelfContact {
       { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
       { p: p.clearLists, g: group(p.clearLists, [[0, this.nU], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
       { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf, 0, L.offset],
-        [6, this.restR], [7, sim.inc], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
+        [6, this.xRest], [7, sim.inc], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
     ];
     // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
     const truncation = dx => [
@@ -598,7 +611,7 @@ export class SelfContact {
       { p: p.applyPredict, g: group(p.applyPredict, [[1, applied], [2, sim.x], [3, this.nU]]), n: nv },
     ];
     // NeDO: each proposed update is truncated; block descent: the solved substep is truncated once at its end
-    this.updatePasses = sim.net ? truncation(sim.net.upd) : [];
+    this.updatePasses = sim.net && this.truncate ? truncation(sim.net.upd) : [];
     this.solvedPasses = [
       { p: p.solved, g: group(p.solved, [[0, sim.xPrev], [2, sim.x], [3, this.pred], [4, this.nU]]), n: nv },
       ...truncation(this.pred),

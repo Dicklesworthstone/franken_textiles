@@ -54,7 +54,7 @@ export async function webGpuAdapter() {
   }
 }
 
-// Velocity damping rate (1/s) for block descent: air drag and the fabric's internal friction. The production solver's
+// Velocity damping rate (1/s), either solver: air drag and the fabric's internal friction. The production solver's
 // implicit steps of 1/20 s dissipate a swinging cloth within a few steps; at 1/300 s the live steps hardly do, and the
 // undamped cloth kept flapping after the form stopped (the bolero's front panel still moved 95 mm in the second after
 // an arm raise, production 6 mm). 10/s settles like production (docs/live-cloth-plan.md, "Checked against production").
@@ -64,8 +64,10 @@ export class LiveEngine {
   /**
    * @param {GPUAdapter} adapter
    * @param {{weights?: ArrayBuffer, body: {header: object, bin: Uint8Array}, garment: {header: object, bin: Uint8Array},
-   *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, substeps?: number, selfContact?: object}} o
-   *   solver: vertex block descent by default; NeDO (weights required) when asked for
+   *   solver?: "vbd"|"nedo", dt?: number, iterations?: number, polish?: number, substeps?: number, selfContact?: object}} o
+   *   solver: vertex block descent by default; NeDO (weights required) when asked for, guarded and polished by
+   *   `polish` block-descent sweeps (cloth-gpu.mjs). Both solve the same incremental potential: the same damping,
+   *   friction and cloth-cloth contact.
    */
   static async create(adapter, o) {
     const device = await adapter.requestDevice({ label: "ftx-live" });
@@ -92,24 +94,23 @@ export class LiveEngine {
     this.substeps = o.substeps ?? 5;
     this.solver = o.solver ?? "vbd";
     // Smoothed lagged friction treats slip below ε_v·h per step as sticking, so a resting garment can creep at up to
-    // about ε_v. Block descent takes the production session's ε_v (1 mm/s for these garments); NeDO keeps the 1 cm/s
-    // it was trained with (upstream friction_eps 0.01).
-    const frictionEpsV = o.frictionEpsV ?? (this.solver === "vbd" ? contact.friction_eps_v_m_s ?? 0.01 : 0.01);
-    const selfContact = o.selfContact === false ? null
-      : this.solver === "vbd" ? { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact } : o.selfContact || null;
+    // about ε_v: the production session's ε_v (1 mm/s for these garments). NeDO used to keep the 1 cm/s it was trained
+    // with (upstream friction_eps 0.01), and a held garment crept at up to that speed.
+    const frictionEpsV = o.frictionEpsV ?? contact.friction_eps_v_m_s ?? 0.01;
+    const selfContact = o.selfContact === false ? null : { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact };
     this.sim = new ClothSim(device, this.model, {
-      solver: this.solver, dt: this.dt, iterations: o.iterations, maxStep: o.maxStep, coarse: o.coarse,
-      damping: o.damping ?? (this.solver === "vbd" ? DAMPING : 0),
+      solver: this.solver, dt: this.dt, iterations: o.iterations, polish: o.polish, measure: o.measure, maxStep: o.maxStep, coarse: o.coarse,
+      damping: o.damping ?? DAMPING,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4, eps: frictionEpsV * this.dt },
       nedo: weights ? { W: weights.W, D: weights.D, params: weights.params, eps: weights.header.layer_norm_eps, initialScale: weights.header.initial_scale } : undefined,
       // Cloth-cloth contact (self-gpu.mjs), at the production session's own cloth thickness where it simulates self
-      // contact (else 1 mm). Block descent has it on by default (`selfContact: false` turns it off) as penalty planes
+      // contact (else 1 mm), on by default for both solvers (`selfContact: false` turns it off) as penalty planes
       // inside the solve, 3 mm and 20,000 N/m (the body contact's stiffness): with them the bolero's arms up to 90° and
       // down again ended with no cloth edge through the cloth (10 without), 7 mm RMS from production. Cutting the
-      // solved step back with DAT as well (`truncate: true`) tore triangles and left more crossings (43). NeDO keeps
-      // it opt-in, with truncation of its updates (docs/live-cloth-plan.md, Measurements).
+      // solved step back with DAT as well (`truncate: true`) tore triangles and left more crossings (43); NeDO without
+      // any cloth-cloth contact passed cloth through cloth (docs/live-cloth-plan.md, Measurements).
       selfContact: selfContact ? { thickness: contact.self?.thickness_m ?? 1e-3, ...selfContact } : null,
     });
     const col = this.rig.surfaces.collision;
