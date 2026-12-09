@@ -418,9 +418,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 }`;
 
 // Penalty planes at the substep's start, for each vertex and each edge's midpoint: the closest cloth triangle within
-// the query radius that shares no vertex with it, its closest point and the unit direction from it to the point
-// (two-sided cloth: the side the point is on), after the body planes in the contact buffer:
-// contact[3(n + E) + 2i] = (point, found), [.. + 1] = (normal, its radius), i < n a vertex, i = n + e edge e.
+// the query radius that shares no vertex with it, the barycentric coordinates b of its closest point and the unit
+// direction n from that point to the point P (two-sided cloth: the side P is on), after the body planes in the contact
+// buffer: contact[3(n + E) + 3i] = (b, found), [.. + 1] = (n, P's radius), [.. + 2] = (the triangle's vertices as u32
+// bits, -), i < n a vertex, i = n + e edge e. The solve applies the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))²:
+// to P along n and, weighted by b_j, to the triangle's vertices against it, so the cloth-cloth forces cancel in sum.
+// A force on P alone (the first version) pushed cloth near other cloth along: the held trousers crept 4-7 mm in half a
+// second, and held still (0.2 mm) without cloth-cloth contact. Each triangle vertex finds its pairs in a per-substep
+// list (count, then up to SELF_LIST_CAP points) after the planes, appended here.
 // Vertex planes alone let an edge slide sideways through a neighbouring panel's triangle near a seam while both its
 // ends stay clear (the dolman's underarm); the midpoint planes see that edge-edge approach.
 // Rest exclusion: the first time it runs (the exported drape, which production settled free of crossings) each point
@@ -428,6 +433,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // on. Cloth that production keeps closer than r at rest (the trousers' gathers sit 2-3 mm apart) is not pushed apart,
 // and nothing may close further. A plane is recorded out to the query radius, so a step that would enter the radius
 // from outside it is caught by the block solve's active-set refinement.
+/** Pairs a triangle vertex can take part in per substep (the lists in the contact buffer). */
+export const SELF_LIST_CAP = 31;
+
 const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> S: SelfParams;
 @group(0) @binding(1) var<storage, read> xPrev: array<vec4f>;
@@ -436,6 +444,23 @@ const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(5) var<storage, read_write> contact: array<vec4f>;
 @group(0) @binding(6) var<storage, read_write> restR: array<f32>;
 @group(0) @binding(7) var<storage, read> inc: array<u32>;
+@group(0) @binding(8) var<storage, read_write> lists: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read_write> overflow: array<atomic<u32>>;
+fn listAppend(v: u32, pnt: u32) {
+  let at = v * (${SELF_LIST_CAP}u + 1u);
+  let s = atomicAdd(&lists[at], 1u);
+  if (s < ${SELF_LIST_CAP}u) { atomicStore(&lists[at + 1u + s], pnt); } else { atomicAdd(&overflow[0], 1u); }
+}
+// barycentric coordinates of a point on the triangle (a, b, c)
+fn baryOf(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
+  let v0 = b - a; let v1 = c - a; let v2 = p - a;
+  let d00 = dot(v0, v0); let d01 = dot(v0, v1); let d11 = dot(v1, v1); let d20 = dot(v2, v0); let d21 = dot(v2, v1);
+  let den = d00 * d11 - d01 * d01;
+  if (!(den > 0.0)) { return vec3f(1.0 / 3.0); }
+  let v = (d11 * d20 - d01 * d21) / den; let w = (d00 * d21 - d01 * d20) / den;
+  let l = max(vec3f(1.0 - v - w, v, w), vec3f(0.0));
+  return l / (l.x + l.y + l.z);
+}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let i = gid.x;
@@ -447,7 +472,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let b = bucket(cellOf(p, S.cell), S.mask);
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
-  var best = S.query; var q = vec3f(0.0); var nrm = vec3f(0.0); var found = false;
+  var best = S.query; var nrm = vec3f(0.0); var found = false; var bt = vec3u(0u); var bw = vec3f(0.0);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
@@ -455,16 +480,28 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let cq = closestOnTri(a, bb, c, p);
     let d = length(p - cq);
     if (d < best) {
-      best = d; q = cq; found = true;
+      best = d; found = true; bt = v; bw = baryOf(a, bb, c, cq);
       let fnorm = featureCross(bb - a, c - a);
       nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
     }
   }
   var r = restR[i];
   if (r == 0.0) { r = clamp(best, 5e-4, S.penaltyR); restR[i] = r; }
-  let k = 3u * (S.n + S.E) + 2u * i;
-  contact[k] = vec4f(q, select(0.0, 1.0, found && dot(nrm, nrm) > 0.0));
+  let ok = found && dot(nrm, nrm) > 0.0;
+  let k = 3u * (S.n + S.E) + 3u * i;
+  contact[k] = vec4f(bw, select(0.0, 1.0, ok));
   contact[k + 1u] = vec4f(nrm, r);
+  contact[k + 2u] = vec4f(bitcast<f32>(bt.x), bitcast<f32>(bt.y), bitcast<f32>(bt.z), 0.0);
+  if (ok) { listAppend(bt.x, i); listAppend(bt.y, i); listAppend(bt.z, i); }
+}`;
+
+// Each substep's lists start empty.
+const CLEAR_LISTS = /* wgsl */ `
+@group(0) @binding(0) var<uniform> n: vec4u;
+@group(0) @binding(1) var<storage, read_write> lists: array<u32>;
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  if (gid.x < n.x) { lists[gid.x * (${SELF_LIST_CAP}u + 1u)] = 0u; }
 }`;
 
 const nextPow2 = v => 2 ** Math.ceil(Math.log2(Math.max(2, v)));
@@ -528,13 +565,15 @@ export class SelfContact {
     const pipe = (code, label) => device.createComputePipeline({ label, layout: "auto",
       compute: { module: device.createShaderModule({ code, label }), entryPoint: "main" } });
     const group = (p, entries) => device.createBindGroup({ layout: p.getBindGroupLayout(0),
-      entries: entries.map(([binding, buffer]) => ({ binding, resource: { buffer } })) });
+      entries: entries.map(([binding, buffer, offset, size]) => ({ binding, resource: size ? { buffer, offset, size } : { buffer } })) });
     const p = {
       clear: pipe(CLEAR, "self-clear"), count: pipe(COUNT, "self-count"), scan: pipe(SCAN, "self-scan"), fill: pipe(FILL, "self-fill"),
       reset: pipe(RESET, "self-reset"), vt: pipe(VT, "self-vt"), ee: pipe(EE, "self-ee"), finalize: pipe(FINALIZE, "self-finalize"),
       predict: pipe(PREDICT, "self-predict"), applyPredict: pipe(APPLY_PREDICT, "self-apply-predict"), penalty: pipe(PENALTY, "self-penalty"),
-      solved: pipe(SOLVED, "self-solved"),
+      solved: pipe(SOLVED, "self-solved"), clearLists: pipe(CLEAR_LISTS, "self-clear-lists"),
     };
+    // the contact buffer: body planes, these planes, then the pair lists (cloth-gpu.mjs sizes it; separate ranges)
+    const L = sim.selfLists;
     const U = this.uniform, trunc = sim.trunc, applied = sim.applied;
     const nv = Math.ceil(n / 256), nt = Math.ceil(T / 64);
     this.gridPasses = [
@@ -542,7 +581,9 @@ export class SelfContact {
       { p: p.count, g: group(p.count, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.counts]]), n: nt },
       { p: p.scan, g: group(p.scan, [[0, U], [1, this.counts], [2, this.grid]]), n: 1 },
       { p: p.fill, g: group(p.fill, [[0, U], [1, sim.tri], [2, sim.xPrev], [3, sim.xt], [4, this.cursor], [5, this.grid], [6, this.overflow]]), n: nt },
-      { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf], [6, this.restR], [7, sim.inc]]), n: Math.ceil(points / 64) },
+      { p: p.clearLists, g: group(p.clearLists, [[0, this.nU], [1, sim.contactBuf, L.offset, L.size]]), n: nv },
+      { p: p.penalty, g: group(p.penalty, [[0, U], [1, sim.xPrev], [3, sim.tri], [4, this.grid], [5, sim.contactBuf, 0, L.offset],
+        [6, this.restR], [7, sim.inc], [8, sim.contactBuf, L.offset, L.size], [9, this.overflow]]), n: Math.ceil(points / 64) },
     ];
     // truncation of a displacement buffer `dx` (the predictor's, or NeDO's proposed update)
     const truncation = dx => [
@@ -581,7 +622,7 @@ export class SelfContact {
   /** Between NeDO's proposal and its apply pass: the per-vertex truncation of the proposed update. */
   encodeTruncation(pass) { this.sim.encodePasses(pass, this.updatePasses); }
 
-  /** Grid entries dropped for want of capacity since the last call (a nonzero count means missed pairs). */
+  /** Grid and pair-list entries dropped for want of capacity since the last call (nonzero means missed pairs). */
   async overflowCount() {
     const { readBuffer } = await import("./nedo-net.mjs");
     const c = new Uint32Array(await readBuffer(this.device, this.overflow, 4))[0];

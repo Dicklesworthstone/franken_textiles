@@ -18,7 +18,7 @@
 
 import { NedoNet, buildGraph } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
-import { SelfContact } from "./self-gpu.mjs";
+import { SelfContact, SELF_LIST_CAP } from "./self-gpu.mjs";
 
 /** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
 export const VBD_ITERATIONS = 10;
@@ -28,7 +28,8 @@ export const VBD_ITERATIONS = 10;
 // from free flight); otherwise the production defaults (axis-aligned softening, quadratic hinges, no cloth-cloth
 // contact) and NeDO.
 const STRUCTS = /* wgsl */ `
-struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, pad0: u32, flags: u32, S: u32, pad1: u32, pad2: u32, pad3: u32 };
+// eList: the edge endpoint pairs in inc; selfLists: the cloth-cloth pair lists' first vec4 in the contact buffer
+struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, eList: u32, flags: u32, S: u32, selfLists: u32, pad2: u32, pad3: u32 };
 // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, block-descent step cap)
 // d = (velocity kept per step exp(−c·h) for the damping rate c, -, -, -)
 struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
@@ -261,7 +262,29 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // tension; penalty k·n nᵀ (vertex and edge-midpoint planes); friction μλ·f1(y)/y·(I − n nᵀ) at both. Gradients are the
 // same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres. Every sweep lowers G (checked
 // against an f64 evaluation of G on the bolero, docs/live-cloth-plan.md).
-const VBD = STRUCTS + PRINCIPAL + /* wgsl */ `
+const SELF_FNS = /* wgsl */ `
+// Cloth-cloth pairs (self-gpu.mjs PENALTY): 3 vec4 per point P (vertex i < n, edge midpoint n + e) after the body
+// planes, (b, found), (n, r), (the triangle's vertices); the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))² acts on
+// P and on the triangle's vertices, so it cancels in sum. Lists per vertex (count, then points) after them, as u32 bits.
+fn selfPlane(p: u32) -> u32 { return 3u * (C.n + C.E) + 3u * p; }
+fn selfTriPoint(k: u32) -> vec3f {
+  let b = contact[k]; let t = contact[k + 2u];
+  return b.x * x[bitcast<u32>(t.x)].xyz + b.y * x[bitcast<u32>(t.y)].xyz + b.z * x[bitcast<u32>(t.z)].xyz;
+}
+fn selfPoint(p: u32) -> vec3f {
+  if (p < C.n) { return x[p].xyz; }
+  let e = p - C.n;
+  return 0.5 * (x[inc[C.eList + 2u * e]].xyz + x[inc[C.eList + 2u * e + 1u]].xyz);
+}
+fn selfBary(k: u32, v: u32) -> f32 {
+  let b = contact[k]; let t = contact[k + 2u];
+  return select(select(b.z, b.y, bitcast<u32>(t.y) == v), b.x, bitcast<u32>(t.x) == v);
+}
+fn selfWord(w: u32) -> u32 { let q = contact[C.selfLists + w / 4u]; return bitcast<u32>(q[w % 4u]); }
+const SELF_LIST_CAP: u32 = ${SELF_LIST_CAP}u;
+`;
+
+const VBD = STRUCTS + PRINCIPAL + SELF_FNS + /* wgsl */ `
 // ranges[c/2] holds colour c's (start, count) in .xy (even c) or .zw (odd c); at most 32 colours
 struct Sweeps { iterations: u32, colours: u32, colourBase: u32, hingeBase: u32, elBase: u32, matBase: u32, hkBase: u32, hwBase: u32,
   epBase: u32, pad0: u32, pad1: u32, pad2: u32, ranges: array<vec4u, 16> };
@@ -440,22 +463,32 @@ fn relax(i: u32) {
   // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane at the substep's start
   var sn = vec3f(0.0); var sd = 1e30; var sr = 0.0;
   if ((C.flags & 4u) != 0u) {
-    let q = 3u * (C.n + C.E) + 2u * i;
-    let s0 = contact[q];
-    if (s0.w != 0.0) {
+    let q = selfPlane(i);
+    if (contact[q].w != 0.0) {
       sn = contact[q + 1u].xyz;
       sr = contact[q + 1u].w;  // this vertex's radius (rest exclusion)
-      sd = dot(sn, xi - s0.xyz);
+      sd = dot(sn, xi - selfTriPoint(q));
       if (sd < sr) { f += P.c.z * (sr - sd) * sn; H += P.c.z * outer(sn, sn); }
     }
-    // the edges' midpoint planes: ½·k·max(0, r_e − d)² at m = (x_i + x_o)/2
+    // the edges' midpoint pairs: m = (x_i + x_o)/2, half at each end
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
       if (d < pe.w) { f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); }
+    }
+    // the pairs whose triangle has this vertex: the reaction, weighted by its barycentric coordinate
+    let lb = i * (SELF_LIST_CAP + 1u);
+    let lc = min(selfWord(lb), SELF_LIST_CAP);
+    for (var s = 0u; s < lc; s++) {
+      let pnt = selfWord(lb + 1u + s);
+      let k = selfPlane(pnt);
+      let pn = contact[k + 1u];
+      let bi = selfBary(k, i);
+      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
+      if (d < pn.w) { f -= (P.c.z * bi * (pn.w - d)) * pn.xyz; H += (P.c.z * bi * bi) * outer(pn.xyz, pn.xyz); }
     }
   }
   var dx = solve3(H, f);
@@ -476,12 +509,24 @@ fn relax(i: u32) {
   if ((C.flags & 4u) != 0u) {
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
       if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
         f += 0.5 * P.c.z * (pe.w - d) * pe.xyz; H += (0.25 * P.c.z) * outer(pe.xyz, pe.xyz); more = true;
+      }
+    }
+    let lb = i * (SELF_LIST_CAP + 1u);
+    let lc = min(selfWord(lb), SELF_LIST_CAP);
+    for (var s = 0u; s < lc; s++) {
+      let pnt = selfWord(lb + 1u + s);
+      let k = selfPlane(pnt);
+      let pn = contact[k + 1u];
+      let bi = selfBary(k, i);
+      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
+      if (d >= pn.w && d - bi * dot(pn.xyz, dx) < pn.w) {
+        f -= (P.c.z * bi * (pn.w - d)) * pn.xyz; H += (P.c.z * bi * bi) * outer(pn.xyz, pn.xyz); more = true;
       }
     }
   }
@@ -580,7 +625,7 @@ fn main(@builtin(local_invocation_index) li: u32) {
   }
 }`;
 
-const VERTEX = STRUCTS + /* wgsl */ `
+const VERTEX = STRUCTS + SELF_FNS + /* wgsl */ `
 @group(0) @binding(0) var<uniform> C: Counts;
 @group(0) @binding(1) var<uniform> P: Phys;
 @group(0) @binding(2) var<storage, read> x: array<vec4f>;
@@ -648,21 +693,29 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // cloth-cloth penalty (self-gpu.mjs PENALTY): the closest other cloth triangle's plane, k in P.c.z, the vertex's own
   // radius (rest exclusion) in the plane's w
   if ((C.flags & 4u) != 0u) {
-    let q = 3u * (C.n + C.E) + 2u * i;
-    let s0 = contact[q];
-    if (s0.w != 0.0) {
+    let q = selfPlane(i);
+    if (contact[q].w != 0.0) {
       let sn = contact[q + 1u].xyz;
-      let d = dot(sn, xi - s0.xyz);
+      let d = dot(sn, xi - selfTriPoint(q));
       let sr = contact[q + 1u].w;
       if (d < sr) { g -= P.c.z * (sr - d) * sn; }
     }
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = 3u * (C.n + C.E) + 2u * (C.n + inc[slot]);
+      let qe = selfPlane(C.n + inc[slot]);
       if (contact[qe].w == 0.0) { continue; }
       let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - contact[qe].xyz);
+      let d = dot(pe.xyz, 0.5 * (xi + x[inc[slot + 1u]].xyz) - selfTriPoint(qe));
       if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; }
+    }
+    let lb = i * (SELF_LIST_CAP + 1u);
+    let lc = min(selfWord(lb), SELF_LIST_CAP);
+    for (var s = 0u; s < lc; s++) {
+      let pnt = selfWord(lb + 1u + s);
+      let k = selfPlane(pnt);
+      let pn = contact[k + 1u];
+      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
+      if (d < pn.w) { g += (P.c.z * selfBary(k, i) * (pn.w - d)) * pn.xyz; }
     }
   }
   grad[i] = vec4f(g, 0.0);
@@ -912,7 +965,9 @@ export class ClothSim {
     this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
     this.grad = buf(n * 16);
     // vertex planes, then edge-midpoint planes, then (cloth-cloth contact) a penalty plane per vertex
-    this.contactBuf = buf((n + this.E) * 48 + (o.selfContact ? (n + this.E) * 32 : 0));
+    const listOffset = Math.ceil((n + this.E) * 96 / 256) * 256;
+    this.selfLists = o.selfContact ? { offset: listOffset, size: n * 4 * (SELF_LIST_CAP + 1) } : null;
+    this.contactBuf = buf(o.selfContact ? listOffset + this.selfLists.size : (n + this.E) * 48);
     this.triForce = buf(3 * T * 16);
     this.hingeForce = buf(Math.max(1, 4 * H + 2 * nEl) * 16);
     this.tri = buf(T * 16); this.triG = buf(T * 32); this.mats = buf(model.materials.length * 48);
@@ -933,7 +988,7 @@ export class ClothSim {
     if ((this.flags & 2) && H > 0 && !(model.hingeDihedralWeight && model.hingeOrient && model.hingeRest)) {
       throw new Error("a Discrete Shells garment needs hinge_dihedral_weight, hinge_orient and hinge_rest_angle (re-bake it)");
     }
-    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags, nEl, 0, 0, 0]));
+    device.queue.writeBuffer(this.counts, 0, new Uint32Array([n, T, H, 0, this.E, this.edgeBase, this.edgeListBase, this.flags, nEl, listOffset / 16, 0, 0]));
     this.inc = buf(incData.byteLength);
     this.nDiag = Math.ceil(n / 256);
     this.diag = buf(this.nDiag * 16);
