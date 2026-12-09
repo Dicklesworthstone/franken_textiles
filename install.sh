@@ -173,11 +173,12 @@ tier_for_target() {   # prints "v3" or "baseline"
   esac
 }
 
-asset_for() {   # tier -> archive name
-  local ext=tar.gz suffix=""
+asset_for() {   # tier (v3, baseline, or musl: the static Linux build) -> archive name
+  local ext=tar.gz suffix="" target="$TARGET"
   [ "$OS" = windows ] && ext=zip
   [ "$1" = v3 ] && suffix="-x86-64-v3"
-  echo "ftx-$TARGET$suffix.$ext"
+  [ "$1" = musl ] && target="$ARCH-unknown-linux-musl"
+  echo "ftx-$target$suffix.$ext"
 }
 
 # ---------------------------------------------------------------------------------------------- tools
@@ -307,7 +308,7 @@ build_from_source() {   # -> prints the directory holding the built binaries
     fi
   fi
   [ -f "$src/Cargo.toml" ] || die "$src is not a FrankenTextiles checkout"
-  local short; short="$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo 000000000000)"
+  local short; short="$(git -C "$src" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"   # unknown: --check leaves it
   info "building for this CPU (-C target-cpu=native, profile dist): several minutes"
   ( cd "$src" && FTX_BUILD_INFO="source $short $(date -u +%Y-%m-%d) host native" \
       RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=native" \
@@ -397,6 +398,8 @@ elif [ "$FROM_SOURCE" -eq 0 ] && [ -n "$TARGET" ]; then
     finish 0
   fi
   if [ "$(tier_for_target)" = v3 ]; then tiers="v3 baseline"; else tiers="baseline"; fi
+  # A glibc build that cannot start here (no /lib64 loader, as on NixOS) still leaves the static one.
+  [ "$LIBC" != gnu ] || tiers="$tiers musl"
   for try in $tiers; do
     asset="$(asset_for "$try")"
     if [ "$DRY_RUN" -eq 1 ]; then

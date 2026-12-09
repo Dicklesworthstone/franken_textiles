@@ -75,7 +75,7 @@ jobs:
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, tier: baseline, apt: musl-tools }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, tier: baseline }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, tier: baseline, apt: musl-tools }
-          - { os: macos-14, target: aarch64-apple-darwin, tier: apple-m1, cpu: apple-m1 }
+          - { os: macos-15, target: aarch64-apple-darwin, tier: apple-m1, cpu: apple-m1 }
           - { os: macos-15-intel, target: x86_64-apple-darwin, tier: x86-64-v3, cpu: x86-64-v3, suffix: -x86-64-v3 }
           - { os: macos-15-intel, target: x86_64-apple-darwin, tier: baseline }
           - { os: windows-2022, target: x86_64-pc-windows-msvc, tier: x86-64-v3, cpu: x86-64-v3, suffix: -x86-64-v3 }
@@ -234,7 +234,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, shell: bash }
           - { os: ubuntu-22.04-arm, shell: bash }
-          - { os: macos-14, shell: bash }
+          - { os: macos-15, shell: bash }
           - { os: macos-15-intel, shell: bash }
           - { os: windows-2022, shell: bash }
           - { os: windows-2022, shell: powershell }
@@ -255,10 +255,27 @@ jobs:
         shell: powershell
         run: |
           $dest = Join-Path $env:RUNNER_TEMP "ftx-bin"
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version "${{ needs.plan.outputs.tag }}" -Dest $dest -NoPathUpdate
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version "${{ needs.plan.outputs.tag }}" -Dest $dest
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited $LASTEXITCODE" }
           $v = & (Join-Path $dest "ftx.exe") --version
           Write-Host $v
           if ($v -notmatch "${{ needs.plan.outputs.short }}") { throw "installed ftx is not the published build" }
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment")
+          if ($key.GetValueKind("Path") -ne "ExpandString") { throw "the user PATH is no longer REG_EXPAND_SZ" }
+          if (-not (($key.GetValue("Path", "", "DoNotExpandEnvironmentNames") -split ";") -contains $dest)) { throw "the user PATH lacks $dest" }
           powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version "${{ needs.plan.outputs.tag }}" -Dest $dest -Check
           if ($LASTEXITCODE -ne 0) { throw "-Check after install gave $LASTEXITCODE" }
+          # The `irm | iex` form, run inside this step's script: it must not end the script or keep its preferences.
+          if ("${{ needs.plan.outputs.channel }}" -eq "nightly") {
+            $env:FTX_INSTALL_DIR = Join-Path $env:RUNNER_TEMP "ftx-bin-iex"
+            $before = $ErrorActionPreference
+            Get-Content -Raw .\install.ps1 | Invoke-Expression
+            if ($LASTEXITCODE -ne 0) { throw "install.ps1 through iex gave $LASTEXITCODE" }
+            if ($ErrorActionPreference -ne $before) { throw "install.ps1 through iex changed ErrorActionPreference" }
+            if (-not (Test-Path (Join-Path $env:FTX_INSTALL_DIR "ftx.exe"))) { throw "install.ps1 through iex installed nothing" }
+          }
+          New-Item -ItemType File -Path (Join-Path $env:RUNNER_TEMP "ps-checks-done") | Out-Null
+      - name: install.ps1 checks ran to the end
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: if (-not (Test-Path (Join-Path $env:RUNNER_TEMP "ps-checks-done"))) { throw "the iex run ended the calling script early" }

@@ -23,8 +23,6 @@ param(
   [switch]$NoPathUpdate
 )
 
-$ErrorActionPreference = "Stop"
-$ProgressPreference = "SilentlyContinue"   # Windows PowerShell 5.1 downloads crawl while drawing progress
 try {
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch { }
@@ -85,11 +83,19 @@ function Resolve-Release([string]$Tmp) {
   [pscustomobject]@{ Tag = $tag; Commit = $manifest.commit; Short = $manifest.commit.Substring(0, 12) }
 }
 
+# The first line of `EXE --version`, or $null when it fails or cannot start (wrong architecture). The output
+# is collected before it is cut: `| Select-Object -First 1` can stop the process early.
+function Get-VersionLine([string]$Exe) {
+  $ErrorActionPreference = "Continue"
+  try { $out = @(& $Exe --version 2>$null); $code = $LASTEXITCODE } catch { return $null }
+  if ($code -ne 0 -or $out.Count -eq 0) { return $null }
+  return [string]$out[0]
+}
+
+# An ftx that does not start here counts as not installed, as in install.sh.
 function Get-Installed([string]$Exe) {
   if (-not (Test-Path -LiteralPath $Exe)) { return $null }
-  $ErrorActionPreference = "Continue"
-  $line = & $Exe --version 2>$null | Select-Object -First 1
-  if ($line) { return [string]$line } else { return "ftx (unknown version)" }
+  return Get-VersionLine $Exe
 }
 
 function Get-BuildCommit([string]$VersionLine) {
@@ -102,17 +108,19 @@ function Get-BuildCommit([string]$VersionLine) {
 function Test-Build([string]$Dir, [string]$Tmp) {
   $ErrorActionPreference = "Continue"
   $ftx = Join-Path $Dir "ftx.exe"
-  $line = & $ftx --version 2>$null | Select-Object -First 1
-  if ($LASTEXITCODE -ne 0 -or -not $line) { return $null }
+  $line = Get-VersionLine $ftx
+  if (-not $line) { return $null }
   $id = [guid]::NewGuid().ToString("N")
   $m = Join-Path $Tmp "smoke-$id.json"
-  & $ftx measure reference --stature-mm 920 --age-months 30 --out $m *> $null
-  if ($LASTEXITCODE -ne 0) { return $null }
-  & $ftx draft zouave_bolero --measurements $m --ws (Join-Path $Tmp "smoke-ws-$id") *> $null
-  if ($LASTEXITCODE -ne 0) { return $null }
-  & (Join-Path $Dir "ftx-materials.exe") --help *> $null
-  if ($LASTEXITCODE -ne 0) { return $null }
-  return [string]$line
+  try {
+    & $ftx measure reference --stature-mm 920 --age-months 30 --out $m *> $null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    & $ftx draft zouave_bolero --measurements $m --ws (Join-Path $Tmp "smoke-ws-$id") *> $null
+    if ($LASTEXITCODE -ne 0) { return $null }
+    & (Join-Path $Dir "ftx-materials.exe") --help *> $null
+    if ($LASTEXITCODE -ne 0) { return $null }
+  } catch { return $null }
+  return $line
 }
 
 function Install-Model([string]$Tmp) {
@@ -217,12 +225,19 @@ function Invoke-Main {
     if ($current -and $current -ne $new) { Write-Step "replaced: $current" }
 
     if (-not $NoPathUpdate) {
-      $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-      if (-not $userPath) { $userPath = "" }
-      if (-not (($userPath -split ";") -contains $Dest)) {
-        [Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(";") + ";" + $Dest).TrimStart(";")), "User")
-        Write-Ok "added $Dest to your user PATH (new terminals see it)"
-      }
+      # Read and write the registry value unexpanded and as REG_EXPAND_SZ, so %VAR% entries survive;
+      # [Environment]::SetEnvironmentVariable would store it expanded, as REG_SZ.
+      $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Environment")
+      try {
+        $userPath = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if (-not (($userPath -split ";") -contains $Dest)) {
+          $key.SetValue("Path", ($userPath.TrimEnd(";") + ";" + $Dest).TrimStart(";"), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+          # Setting a user variable through .NET broadcasts WM_SETTINGCHANGE, so new terminals see the PATH.
+          [Environment]::SetEnvironmentVariable("FTX_INSTALL_PATH_UPDATE", "1", "User")
+          [Environment]::SetEnvironmentVariable("FTX_INSTALL_PATH_UPDATE", $null, "User")
+          Write-Ok "added $Dest to your user PATH (new terminals see it)"
+        }
+      } finally { $key.Close() }
       if (-not (($env:Path -split ";") -contains $Dest)) { $env:Path = "$env:Path;$Dest" }
     }
     if ($BodyModel) { $modelOk = Install-Model $tmp }
@@ -234,5 +249,12 @@ function Invoke-Main {
   }
 }
 
-$code = Invoke-Main
-if ($PSCommandPath) { exit $code } else { $global:LASTEXITCODE = $code }
+# Run with -File these preferences are the script's own; through `irm | iex` they would otherwise stay set in
+# the caller's session.
+$savedPreferences = $ErrorActionPreference, $ProgressPreference
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # Windows PowerShell 5.1 downloads crawl while drawing progress
+try { $code = Invoke-Main } finally { $ErrorActionPreference, $ProgressPreference = $savedPreferences }
+# Exit only when this file is the script being run. Through `irm | iex` the code has no file (and
+# $PSCommandPath would name the caller's script, which `exit` would end): set LASTEXITCODE instead.
+if (${function:Invoke-Main}.File) { exit $code } else { $global:LASTEXITCODE = $code }

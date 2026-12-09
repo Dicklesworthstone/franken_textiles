@@ -379,10 +379,11 @@ curl -fsSL "https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles
 curl -fsSL "https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.sh?$(date +%s)" | bash -s -- --body-model
 ```
 
-Windows PowerShell: `irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex`.
+Windows PowerShell: `irm https://raw.githubusercontent.com/Dicklesworthstone/franken_textiles/main/install.ps1 | iex`
+(into `%LOCALAPPDATA%\Programs\franken_textiles\bin`, added to the user PATH).
 
 The installer takes the newest versioned release, else the rolling `nightly` build of `main`. It picks the
-archive for the OS, C library (glibc 2.35+, else a static musl build) and CPU: x86-64 in an AVX2/FMA tier
+archive for the OS, C library (glibc 2.35+, else, or when the glibc build cannot start, a static musl build) and CPU: x86-64 in an AVX2/FMA tier
 (`x86-64-v3`) when the CPU has it, else baseline, and Apple silicon tuned for `apple-m1`. It checks the
 archive's SHA-256, and its Sigstore signature when `cosign` is installed, then runs a test draft on this
 machine before installing into `~/.local/bin`. Every published build uses `--profile dist --features
