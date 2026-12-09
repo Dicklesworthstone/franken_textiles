@@ -2189,15 +2189,37 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
 
     let full = skin_mesh(vertices, &data.faces)?;
     let mut side_hulls: Vec<(Vec<Vec3>, Vec<[usize; 3]>)> = Vec::with_capacity(2);
+    let mut trim_roots: Vec<String> = Vec::with_capacity(2 + base_roots.len());
 
-    for (wrist_label, forearm_label) in [("wrist.R", "lowerarm02.R"), ("wrist.L", "lowerarm02.L")] {
+    for (wrist_label, forearm_label, convex_label) in [
+        ("wrist.R", "lowerarm02.R", "convex_hand.R"),
+        ("wrist.L", "lowerarm02.L", "convex_hand.L"),
+    ] {
+        let wrist_bone = bone(model, wrist_label)?;
         let in_hand_bone = subtree_mask(&[wrist_label])?;
-        let forearm_bone = bone(model, forearm_label)?;
         let hand_flag: Vec<bool> = full
             .source_vertex
             .iter()
             .map(|&sv| in_hand_bone[dom_bone(sv)])
             .collect();
+        let raw_hand_verts: Vec<Vec3> = full
+            .vertices
+            .iter()
+            .zip(&hand_flag)
+            .filter_map(|(&v, &h)| h.then_some(v))
+            .collect();
+        // Minimal synthetic rigs can declare `wrist.R`/`wrist.L` bones with zero hand vertices
+        // attached; matching `trimmed_skin`, skip enclosing a hand that has no mesh vertices.
+        if raw_hand_verts.is_empty() {
+            continue;
+        }
+        let forearm_bone = match model.bone_index(forearm_label) {
+            Some(idx) => idx,
+            None => match usize::try_from(parents[wrist_bone]) {
+                Ok(parent) if parent < bone_count => parent,
+                _ => bone(model, forearm_label)?,
+            },
+        };
 
         // Extract the exact complete boundary loop of the `!hand_flag` forearm triangles so
         // Newell's normal matches the full circumference of the wrist section.
@@ -2227,12 +2249,6 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
                 }
             }
         }
-        let raw_hand_verts: Vec<Vec3> = full
-            .vertices
-            .iter()
-            .zip(&hand_flag)
-            .filter_map(|(&v, &h)| h.then_some(v))
-            .collect();
         if ring_verts.len() < 3 || raw_hand_verts.len() < 4 {
             return Err(Refusal::new(
                 RefusalCode::DegenerateGeometry,
@@ -2300,9 +2316,9 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
             gap_m,
         )?;
         side_hulls.push(hull);
+        trim_roots.push(convex_label.to_owned());
     }
 
-    let mut trim_roots = vec!["convex_hand.R".to_owned(), "convex_hand.L".to_owned()];
     trim_roots.extend(base_roots.iter().map(|r| (*r).to_owned()));
     let mut body = trimmed_skin_with_dropped(model, vertices, &dropped, trim_roots)?;
 
