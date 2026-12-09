@@ -986,16 +986,26 @@ fn self_intersection_is_blocked_even_when_canonical_signed_area_remains_positive
     let altered =
         Pattern::from_json(crossed["design"]["altered_pattern_json"].as_str().unwrap()).unwrap();
     // The right and left edges cross at (0, 60), despite a positive signed area.
+    // Canonical flat validation refuses self-crossing outlines directly (`0c83e3bf`).
     assert_eq!(altered.instance("front").unwrap().area().unwrap(), 100.0);
-    assert_eq!(
-        crossed["design"]["validation"]["flat"]["status"],
-        "CONVERGED"
+    assert_eq!(crossed["design"]["validation"]["flat"]["status"], "BLOCKED");
+    assert!(
+        crossed["design"]["validation"]["flat"]["structure_errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| {
+                let s = e.as_str().unwrap_or("");
+                s.contains("the outline crosses itself") && s.contains("near (0, 60) mm")
+            }),
+        "expected flat structure error naming crossing: {}",
+        crossed["design"]["validation"]["flat"]["structure_errors"]
     );
     assert_eq!(
         crossed["design"]["validation"]["outlines"]["status"],
         "refused"
     );
-    assert_eq!(crossed["binding"]["refusal"]["code"], "degenerate_geometry");
+    assert_eq!(crossed["binding"]["refusal"]["code"], "invalid_document");
     assert_eq!(crossed["cutting"]["status"], "refused");
     assert!(
         !report["comparison"]["frontier"]
@@ -1099,7 +1109,7 @@ fn history_and_numeric_representation_changes_do_not_claim_changed_geometry() {
     let pattern = Pattern::new(source);
     let mut input = request();
     input["designs"] = json!([{"key":"no-op","operations":[
-        {"op":"slash_spread","piece":"front","axis":"x","at_mm":100.0,"add_mm":8.0}]}]);
+        {"op":"slash_spread","piece":"front","axis":"x","at_mm":10.0,"add_mm":0.0}]}]);
     let report = evaluate(input, &pattern);
     let row = row(&report, "no-op", "light-sheet");
     assert_eq!(row["binding"]["status"], "available");
