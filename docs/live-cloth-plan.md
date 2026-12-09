@@ -521,8 +521,9 @@ Checks (SwiftShader, correctness only; probes `energy-fd.mjs`, `hold-probe.mjs`,
   against ∫ g·d (24-panel trapezoid), s = 0.1 and 0.3 mm: within 0.5 % on the bolero (axis-aligned softening,
   quadratic hinges, body and cloth-cloth contact, friction), 0.8 % on the sundress (principal softening, Discrete
   Shells), 0.9 % on the trousers (elastic segments). A 3-point rule disagreed by 30 %: hundreds of resting vertices
-  sit at a penalty's kink, where the slope is continuous and the curvature is not. Measured before the cloth-cloth
-  friction terms were added (their energy is written beside their force the same way).
+  sit at a penalty's kink, where the slope is continuous and the curvature is not. Re-checked on the deployed tree
+  with cloth-cloth friction acting (57 of the bolero's 579 paired points carry a lagged normal force): bolero
+  within 0.5 %, trousers within 0.9 %.
 - **Hold, bolero, 0.5 s after settling:** drift 0.16 mm RMS (block descent 0.13 mm), fastest vertex 1.3 mm/s
   (0.9 mm/s), kinetic energy 4.5e-9 J falling to 4.0e-9 J (block descent 2.9e-9 J).
 - **`live-engine.test.mjs`, `LIVE_SOLVER=nedo`, bolero, 2 s of scripted poses: passes.** Hold drift 0.10 mm, no cloth
