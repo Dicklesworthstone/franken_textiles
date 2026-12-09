@@ -33,6 +33,7 @@ export const exhibits: SiteLink[] = [
   { href: "/knitting/", thumb: "knitting", label: "Knitting", note: "Watch one yarn become a shaped sweater front, replay its machine program and plan a dyed yarn" },
   { href: "/experiments/dye-regimes/", thumb: "dye-regimes", label: "Dyeing regimes", note: "Compare circular vs flatbed boustrophedon yarn-dyeing drift, wicking, and 5-regime Pareto tradeoffs" },
   { href: "/experiments/multiscale-knit/", thumb: "multiscale-knit", label: "Multiscale knit bridge", note: "Link an illustrated stockinette loop to a homogenized jamming hull and a drafted toddler pullover" },
+  { href: "/experiments/geometry-video/", label: "Geometry Video 2D-DCT", note: "Pack flat sewing panels into a 64×64 video atlas and inspect live per-panel 2D-DCT spectra and zero-crack seam welding" },
   { href: "/sections/studies/#studies", thumb: "drape-gallery", label: "Drape gallery", note: "Follow panels from the board to the sewn garment" },
   { href: "/sections/tracing/", thumb: "tracing", label: "Tracing", note: "Recover cut lines from a drawn pattern sheet" },
   { href: "/sections/films/", thumb: "films", label: "Films", note: "Watch the garments, material rigs and workshops" },

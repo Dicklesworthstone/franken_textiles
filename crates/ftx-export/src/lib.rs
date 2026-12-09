@@ -16,6 +16,7 @@ pub mod dxf;
 pub mod dye;
 pub mod gc;
 pub mod geom;
+pub mod geometry_video;
 pub mod hpgl;
 pub mod knit;
 pub mod layout;

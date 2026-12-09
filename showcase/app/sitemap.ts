@@ -35,6 +35,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/fitting/", .9),
     page("/experiments/dye-regimes/", .7),
     page("/experiments/multiscale-knit/", .7),
+    page("/experiments/geometry-video/", .7),
     ...workbenches.map(item => page(item.href, .7)),
     ...sections.map(section => page(`/sections/${section}/`, .5)),
   ];

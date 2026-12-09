@@ -1,0 +1,1437 @@
+//! Pattern-Aligned Per-Panel 2D-DCT + Temporal-DPCM Geometry Video codec (`.ftxgv` v2).
+//!
+//! # Purpose & Four-Claims Honesty Boundary
+//! - **Display and web-replay transport only.** Decoded vertex positions are NEVER authoritative
+//!   for flat-pattern measurements, contact admission, collision auditing, or fit claims (those
+//!   stay on exact FP64 solver and flat-pattern outputs).
+//! - **Exploits sewing-pattern structure:** flat 2D sewing panels pack into disjoint `(w, h)` tiles
+//!   inside a single `W × H` Geometry Video atlas. Running an orthonormal 2D-DCT per panel tile
+//!   eliminates cross-panel step cliffs, while panel-private 1-ring tangent-plane extrapolation +
+//!   harmonic silhouette fill prevents Gibbs ringing along curved hems and armholes.
+//! - **Canonical seam welding:** active sewn seam vertex pairs are XOR-delta bitset encoded per
+//!   frame so standalone decoding collapses every sewn seam connected component to one canonical
+//!   3D coordinate (`0.0 mm` hairline seam crack, mathematically impossible to split).
+//! - **Determinism:** uses `ftx_core::det::cos`, IEEE-754 `f64::sqrt`, `BTreeMap` iteration, and
+//!   fixed-order sums so native and `wasm32-unknown-unknown` emit bit-identical streams.
+//! - **Units:** 3D frames and flat 2D coordinates are in metres; error metrics are reported in mm.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use ftx_core::det;
+use serde::{Deserialize, Serialize};
+
+/// Magic bytes for the `.ftxgv` v2 container header.
+pub const FTGV_MAGIC: [u8; 4] = *b"FTGV";
+/// Container format version (Pattern-Aligned Per-Panel 2D-DCT + Temporal DPCM + seam bitset).
+pub const FTGV_VERSION: u16 = 2;
+/// Fixed header size in bytes.
+pub const FTGV_HEADER_BYTES: usize = 48;
+
+/// Input multi-panel garment mesh topology for Geometry Video atlas packing.
+#[derive(Debug, Clone)]
+pub struct GarmentMeshInput {
+    /// Number of vertices in the garment mesh.
+    pub vertices: usize,
+    /// Triangle index triples referencing `[0..vertices)`.
+    pub triangles: Vec<[usize; 3]>,
+    /// Deterministic panel map: `panel_name -> (vertex_lo, vertex_hi)`.
+    pub panels: BTreeMap<String, (usize, usize)>,
+    /// Deterministic seam map: `seam_name -> (side_a_indices, side_b_indices)`.
+    pub seams: BTreeMap<String, (Vec<usize>, Vec<usize>)>,
+}
+
+/// Packed tile for one flat sewing panel inside the `W × H` Geometry Video atlas.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PanelTile {
+    /// Pattern panel name.
+    pub name: String,
+    /// Inclusive lower vertex index in the mesh.
+    pub lo: usize,
+    /// Exclusive upper vertex index in the mesh.
+    pub hi: usize,
+    /// Tile left x-origin in atlas texels.
+    pub x0: usize,
+    /// Tile top y-origin in atlas texels.
+    pub y0: usize,
+    /// Tile width in atlas texels.
+    pub w: usize,
+    /// Tile height in atlas texels.
+    pub h: usize,
+    /// Flat-pattern minimum u coordinate (metres).
+    pub u_min: f64,
+    /// Flat-pattern minimum v coordinate (metres).
+    pub v_min: f64,
+    /// Flat-pattern u metres-to-texels scale.
+    pub scale_x: f64,
+    /// Flat-pattern v metres-to-texels scale.
+    pub scale_y: f64,
+}
+
+/// Precomputed pattern-aligned atlas mapping between 3D garment vertices and `W × H` video texels.
+#[derive(Debug, Clone)]
+pub struct PatternAtlas {
+    /// Atlas width in texels.
+    pub width: usize,
+    /// Atlas height in texels.
+    pub height: usize,
+    /// Vertex count of the bound garment mesh.
+    pub vertices: usize,
+    /// Disjoint packed panel tiles.
+    pub panels: Vec<PanelTile>,
+    /// Per-vertex continuous atlas u coordinate (strictly inside owning panel texel centers).
+    pub vert_u: Vec<f64>,
+    /// Per-vertex continuous atlas v coordinate (strictly inside owning panel texel centers).
+    pub vert_v: Vec<f64>,
+    /// Owning panel tile index per vertex.
+    pub vert_panel: Vec<isize>,
+    /// True if atlas texel lies inside an active flat-pattern triangle.
+    pub texel_mask: Vec<bool>,
+    /// Source triangle index per active texel (`-1` for off-silhouette texels).
+    pub texel_tri: Vec<isize>,
+    /// Clamped barycentric weights `(w0, w1, w2)` per active texel.
+    pub texel_bary: Vec<[f64; 3]>,
+    /// Nearest active texel index within the same panel tile (`-1` outside panel tiles).
+    pub gutter_seed: Vec<isize>,
+    /// True for 1-ring boundary-adjacent texels using tangent-plane affine extrapolation.
+    pub skirt_mask: Vec<bool>,
+    /// Extrapolated boundary triangle index for 1-ring skirt texels (`-1` otherwise).
+    pub skirt_tri: Vec<isize>,
+    /// Affine barycentric weights `(w0, w1, w2)` for 1-ring skirt texels.
+    pub skirt_bary: Vec<[f64; 3]>,
+    /// Verified sewn seam pairs `(a, b)` oriented to match vertex-for-vertex.
+    pub seam_pairs: Vec<(usize, usize)>,
+    /// Fraction of atlas texels covered by active pattern triangles.
+    pub fill_fraction: f64,
+}
+
+/// Encoding options for `.ftxgv` v2 compression.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct GeometryVideoOptions {
+    /// Normalized radial 2D-DCT frequency cutoff in `[0.04, 1.0]` (`1.0` keeps 100% of modes).
+    pub freq_cutoff: f64,
+    /// Target framebuffer bit depth (`8`, `10`, `12`, or `16`).
+    pub bits: u8,
+    /// Enable panel-private 1-ring affine + harmonic silhouette fill before 2D-DCT.
+    pub harmonic_gutter: bool,
+    /// Enable standalone XOR-delta seam-active bitset + canonical union-find seam welding.
+    pub weld_seams: bool,
+    /// Optional explicit DCT quantization step (`None` derives `2.0 / ((1 << bits) - 1)`).
+    pub dct_quant_step: Option<f64>,
+}
+
+impl Default for GeometryVideoOptions {
+    fn default() -> Self {
+        Self {
+            freq_cutoff: 0.65,
+            bits: 12,
+            harmonic_gutter: true,
+            weld_seams: true,
+            dct_quant_step: Some(0.008),
+        }
+    }
+}
+
+/// Axis-aligned 3D bounding box (metres) used to normalize `(X, Y, Z) -> [0, 1]^3`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct BBox3 {
+    /// Minimum `(x, y, z)` corner in metres.
+    pub min: [f64; 3],
+    /// Maximum `(x, y, z)` corner in metres.
+    pub max: [f64; 3],
+}
+
+/// Structured codec error (never panics or clamps invalid headers silently).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GeometryVideoError {
+    /// Required sequence or panel list was empty.
+    EmptyInput(&'static str),
+    /// Invalid vertex count, atlas dimensions, or non-finite coordinates.
+    InvalidDimensions(String),
+    /// Unsupported bit depth, cutoff, or quantization step.
+    InvalidOptions(String),
+    /// Flat pattern panels did not fit inside the requested atlas rectangle.
+    PackingFailed(String),
+    /// Malformed or truncated `.ftxgv` container header or bitstream.
+    CorruptStream(String),
+}
+
+impl std::fmt::Display for GeometryVideoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyInput(msg) => write!(f, "empty geometry video input: {msg}"),
+            Self::InvalidDimensions(msg) => write!(f, "invalid geometry video dimensions: {msg}"),
+            Self::InvalidOptions(msg) => write!(f, "invalid geometry video options: {msg}"),
+            Self::PackingFailed(msg) => write!(f, "pattern atlas packing failed: {msg}"),
+            Self::CorruptStream(msg) => write!(f, "corrupt .ftxgv stream: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for GeometryVideoError {}
+
+/// Compression & reconstruction summary with explicit Four-Claims display-only guardrails.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GeometryVideoReport {
+    /// Always `true`: marks this stream strictly as display/web-replay transport.
+    pub display_transport_only: bool,
+    /// Always `false`: decoded positions are never contact-admission or flat-pattern authority.
+    pub measurement_or_contact_authority: bool,
+    /// Always `false`: compression never constitutes a garment fit claim.
+    pub fit_claimed: bool,
+    /// Number of encoded animation frames.
+    pub frames: usize,
+    /// Number of mesh vertices per frame.
+    pub vertices: usize,
+    /// Atlas width in texels.
+    pub atlas_width: usize,
+    /// Atlas height in texels.
+    pub atlas_height: usize,
+    /// Uncompressed FP32 sequence payload size in bytes (`frames * vertices * 3 * 4`).
+    pub raw_float32_bytes: usize,
+    /// Raw `.ftxgv` v2 DPCM+RLE stream size in bytes before DEFLATE.
+    pub dpcm_stream_bytes: usize,
+    /// Final DEFLATE-compressed `.ftxgv` payload size in bytes.
+    pub deflated_bytes: usize,
+    /// Compression ratio (`raw_float32_bytes / deflated_bytes`).
+    pub compression_ratio_vs_raw: f64,
+    /// Fraction of temporal DCT coefficient deltas quantized to exact zero.
+    pub zero_delta_fraction: f64,
+    /// Mean per-frame vertex RMS reconstruction error in millimetres.
+    pub mean_rms_mm: f64,
+    /// Worst single-frame vertex RMS reconstruction error in millimetres.
+    pub worst_rms_mm: f64,
+    /// Worst single-vertex reconstruction error across all frames in millimetres.
+    pub worst_max_mm: f64,
+    /// Worst active sewn-seam opening across all frames in millimetres (`0.0` when welded).
+    pub worst_seam_crack_mm: f64,
+}
+
+/// Precomputed orthonormal 1D DCT-II cosine matrix using deterministic `ftx_core::det::cos`.
+fn dct_cos_matrix(n: usize) -> Vec<f64> {
+    let mut table = vec![0.0_f64; n * n];
+    let inv_n = (1.0 / n as f64).sqrt();
+    let inv_2n = (2.0 / n as f64).sqrt();
+    let denom = 2.0 * n as f64;
+    for k in 0..n {
+        let alpha = if k == 0 { inv_n } else { inv_2n };
+        let row = k * n;
+        for x in 0..n {
+            let angle = std::f64::consts::PI * (2 * x + 1) as f64 * k as f64 / denom;
+            table[row + x] = alpha * det::cos(angle);
+        }
+    }
+    table
+}
+
+/// Deterministic orthonormal separable 2D DCT-II (`h × w` row-major).
+#[must_use]
+pub fn dct2d(src: &[f64], w: usize, h: usize) -> Vec<f64> {
+    let tw = dct_cos_matrix(w);
+    let th = dct_cos_matrix(h);
+    let mut tmp = vec![0.0_f64; w * h];
+    let mut out = vec![0.0_f64; w * h];
+    for y in 0..h {
+        let s_row = y * w;
+        for ku in 0..w {
+            let c_row = ku * w;
+            let mut sum = 0.0;
+            for x in 0..w {
+                sum += src[s_row + x] * tw[c_row + x];
+            }
+            tmp[s_row + ku] = sum;
+        }
+    }
+    for ku in 0..w {
+        for kv in 0..h {
+            let c_row = kv * h;
+            let mut sum = 0.0;
+            for y in 0..h {
+                sum += tmp[y * w + ku] * th[c_row + y];
+            }
+            out[kv * w + ku] = sum;
+        }
+    }
+    out
+}
+
+/// Deterministic orthonormal separable 2D IDCT-II (`h × w` row-major).
+#[must_use]
+pub fn idct2d(coeff: &[f64], w: usize, h: usize) -> Vec<f64> {
+    let tw = dct_cos_matrix(w);
+    let th = dct_cos_matrix(h);
+    let mut tmp = vec![0.0_f64; w * h];
+    let mut out = vec![0.0_f64; w * h];
+    for ku in 0..w {
+        for y in 0..h {
+            let mut sum = 0.0;
+            for kv in 0..h {
+                sum += coeff[kv * w + ku] * th[kv * h + y];
+            }
+            tmp[y * w + ku] = sum;
+        }
+    }
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let mut sum = 0.0;
+            for ku in 0..w {
+                sum += tmp[row + ku] * tw[ku * w + x];
+            }
+            out[row + x] = sum;
+        }
+    }
+    out
+}
+
+/// Deterministic diagonal zigzag scan order over a `w × h` DCT block.
+#[must_use]
+pub fn zigzag_order(w: usize, h: usize) -> Vec<usize> {
+    let mut coords: Vec<(usize, usize, usize)> = Vec::with_capacity(w * h);
+    for kv in 0..h {
+        for ku in 0..w {
+            coords.push((ku + kv, kv, ku));
+        }
+    }
+    coords.sort_by(|a, b| {
+        a.0.cmp(&b.0).then_with(|| {
+            if a.0 & 1 == 0 {
+                a.1.cmp(&b.1)
+            } else {
+                b.1.cmp(&a.1)
+            }
+        })
+    });
+    coords.into_iter().map(|(_, kv, ku)| kv * w + ku).collect()
+}
+
+/// Compute padded 3D bounding box over a sequence of frames.
+pub fn compute_bbox(frames: &[Vec<[f64; 3]>]) -> Result<BBox3, GeometryVideoError> {
+    if frames.is_empty() || frames[0].is_empty() {
+        return Err(GeometryVideoError::EmptyInput("frames"));
+    }
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for frame in frames {
+        for p in frame {
+            for c in 0..3 {
+                if !p[c].is_finite() {
+                    return Err(GeometryVideoError::InvalidDimensions(
+                        "non-finite vertex coordinate".to_string(),
+                    ));
+                }
+                if p[c] < min[c] {
+                    min[c] = p[c];
+                }
+                if p[c] > max[c] {
+                    max[c] = p[c];
+                }
+            }
+        }
+    }
+    let pad = 1e-4;
+    for c in 0..3 {
+        min[c] -= pad;
+        max[c] = (max[c] + pad).max(min[c] + 2.0 * pad);
+    }
+    Ok(BBox3 { min, max })
+}
+
+/// Shelf-pack flat sewing panels from `flat_uv` (`[u, v]` in metres per vertex) into disjoint
+/// tiles inside a `width × height` Geometry Video atlas.
+pub fn build_pattern_atlas(
+    mesh: &GarmentMeshInput,
+    flat_uv: &[[f64; 2]],
+    width: usize,
+    height: usize,
+    sewn_frame: Option<&[[f64; 3]]>,
+) -> Result<PatternAtlas, GeometryVideoError> {
+    if mesh.vertices == 0 || flat_uv.len() != mesh.vertices {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "flat_uv length must equal mesh.vertices (> 0)".to_string(),
+        ));
+    }
+    if width < 8 || height < 8 || width > u16::MAX as usize || height > u16::MAX as usize {
+        return Err(GeometryVideoError::InvalidDimensions(format!(
+            "atlas dimensions {width}x{height} out of supported range [8..65535]"
+        )));
+    }
+    if mesh.panels.is_empty() {
+        return Err(GeometryVideoError::EmptyInput("panels"));
+    }
+
+    struct RawPanel {
+        name: String,
+        lo: usize,
+        hi: usize,
+        u_min: f64,
+        v_min: f64,
+        du: f64,
+        dv: f64,
+    }
+    let mut raw: Vec<RawPanel> = Vec::with_capacity(mesh.panels.len());
+    for (name, &(lo, hi)) in &mesh.panels {
+        if lo >= hi || hi > mesh.vertices {
+            return Err(GeometryVideoError::InvalidDimensions(format!(
+                "invalid panel vertex range [{lo}..{hi}) for panel {name}"
+            )));
+        }
+        let mut u_min = f64::INFINITY;
+        let mut u_max = f64::NEG_INFINITY;
+        let mut v_min = f64::INFINITY;
+        let mut v_max = f64::NEG_INFINITY;
+        for uv in &flat_uv[lo..hi] {
+            if !uv[0].is_finite() || !uv[1].is_finite() {
+                return Err(GeometryVideoError::InvalidDimensions(
+                    "non-finite flat_uv coordinate".to_string(),
+                ));
+            }
+            u_min = u_min.min(uv[0]);
+            u_max = u_max.max(uv[0]);
+            v_min = v_min.min(uv[1]);
+            v_max = v_max.max(uv[1]);
+        }
+        raw.push(RawPanel {
+            name: name.clone(),
+            lo,
+            hi,
+            u_min,
+            v_min,
+            du: (u_max - u_min).max(1e-5),
+            dv: (v_max - v_min).max(1e-5),
+        });
+    }
+    raw.sort_by(|a, b| {
+        b.dv.total_cmp(&a.dv)
+            .then_with(|| b.du.total_cmp(&a.du))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let gap = 1_usize;
+    let min_dim = 4_usize;
+    let try_pack = |scale: f64| -> Option<Vec<PanelTile>> {
+        let mut placed = Vec::with_capacity(raw.len());
+        let mut cx = 0_usize;
+        let mut cy = 0_usize;
+        let mut shelf_h = 0_usize;
+        for p in &raw {
+            let pw = ((p.du * scale).ceil() as usize + 1).max(min_dim);
+            let ph = ((p.dv * scale).ceil() as usize + 1).max(min_dim);
+            if cx > 0 && cx + pw > width {
+                cx = 0;
+                cy += shelf_h + gap;
+                shelf_h = 0;
+            }
+            if cx + pw > width || cy + ph > height {
+                return None;
+            }
+            placed.push(PanelTile {
+                name: p.name.clone(),
+                lo: p.lo,
+                hi: p.hi,
+                x0: cx,
+                y0: cy,
+                w: pw,
+                h: ph,
+                u_min: p.u_min,
+                v_min: p.v_min,
+                scale_x: (pw - 1) as f64 / p.du,
+                scale_y: (ph - 1) as f64 / p.dv,
+            });
+            cx += pw + gap;
+            shelf_h = shelf_h.max(ph);
+        }
+        Some(placed)
+    };
+
+    let mut lo_scale = 0.5_f64;
+    let mut hi_scale = width.max(height) as f64 / 0.02;
+    for _ in 0..36 {
+        let mid = 0.5 * (lo_scale + hi_scale);
+        if try_pack(mid).is_some() {
+            lo_scale = mid;
+        } else {
+            hi_scale = mid;
+        }
+    }
+    let panels = try_pack(lo_scale)
+        .or_else(|| try_pack(lo_scale * 0.95))
+        .ok_or_else(|| {
+            GeometryVideoError::PackingFailed(format!(
+                "cannot pack {} panels into {width}x{height} atlas",
+                raw.len()
+            ))
+        })?;
+
+    let n = mesh.vertices;
+    let mut vert_u = vec![0.0_f64; n];
+    let mut vert_v = vec![0.0_f64; n];
+    let mut vert_panel = vec![-1_isize; n];
+    for (pi, p) in panels.iter().enumerate() {
+        for v in p.lo..p.hi {
+            if vert_panel[v] >= 0 {
+                return Err(GeometryVideoError::InvalidDimensions(format!(
+                    "vertex {v} is covered by more than one panel"
+                )));
+            }
+            vert_u[v] = p.x0 as f64 + 0.5 + (flat_uv[v][0] - p.u_min) * p.scale_x;
+            vert_v[v] = p.y0 as f64 + 0.5 + (flat_uv[v][1] - p.v_min) * p.scale_y;
+            vert_panel[v] = pi as isize;
+        }
+    }
+    if let Some((v, _)) = vert_panel.iter().enumerate().find(|(_, p)| **p < 0) {
+        return Err(GeometryVideoError::InvalidDimensions(format!(
+            "vertex {v} is not covered by any panel in mesh.panels"
+        )));
+    }
+
+    let total = width * height;
+    let mut texel_mask = vec![false; total];
+    let mut texel_tri = vec![-1_isize; total];
+    let mut texel_bary = vec![[0.0_f64; 3]; total];
+
+    for (ti, &[a, b, c]) in mesh.triangles.iter().enumerate() {
+        if a >= n || b >= n || c >= n {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "triangle index out of range".to_string(),
+            ));
+        }
+        let pi = vert_panel[a];
+        if pi < 0 || vert_panel[b] != pi || vert_panel[c] != pi {
+            continue;
+        }
+        let p = &panels[pi as usize];
+        let (ax, ay) = (vert_u[a], vert_v[a]);
+        let (bx, by) = (vert_u[b], vert_v[b]);
+        let (cx, cy) = (vert_u[c], vert_v[c]);
+        let det_v = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if det_v.abs() < 1e-10 {
+            continue;
+        }
+        let inv_det = 1.0 / det_v;
+        let min_x = (ax.min(bx).min(cx).floor() as isize - 1).max(p.x0 as isize) as usize;
+        let max_x = (ax.max(bx).max(cx).ceil() as usize + 1).min(p.x0 + p.w - 1);
+        let min_y = (ay.min(by).min(cy).floor() as isize - 1).max(p.y0 as isize) as usize;
+        let max_y = (ay.max(by).max(cy).ceil() as usize + 1).min(p.y0 + p.h - 1);
+        for gy in min_y..=max_y {
+            let py = gy as f64 + 0.5;
+            for gx in min_x..=max_x {
+                let px = gx as f64 + 0.5;
+                let w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) * inv_det;
+                let w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * inv_det;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    let idx = gy * width + gx;
+                    if !texel_mask[idx] {
+                        texel_mask[idx] = true;
+                        texel_tri[idx] = ti as isize;
+                        let c0 = w0.max(0.0);
+                        let c1 = w1.max(0.0);
+                        let c2 = w2.max(0.0);
+                        let s = if c0 + c1 + c2 > 0.0 {
+                            c0 + c1 + c2
+                        } else {
+                            1.0
+                        };
+                        texel_bary[idx] = [c0 / s, c1 / s, c2 / s];
+                    }
+                }
+            }
+        }
+    }
+
+    let mut gutter_seed = vec![-1_isize; total];
+    let mut skirt_mask = vec![false; total];
+    let mut skirt_tri = vec![-1_isize; total];
+    let mut skirt_bary = vec![[0.0_f64; 3]; total];
+    let mut active_count = 0_usize;
+    let mut queue: VecDeque<usize> = VecDeque::new();
+
+    for p in &panels {
+        queue.clear();
+        for ly in 0..p.h {
+            let gy = p.y0 + ly;
+            for lx in 0..p.w {
+                let gx = p.x0 + lx;
+                let idx = gy * width + gx;
+                if texel_mask[idx] {
+                    gutter_seed[idx] = idx as isize;
+                    queue.push_back(idx);
+                    active_count += 1;
+                }
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            let gx = cur % width;
+            let gy = cur / width;
+            let seed = gutter_seed[cur];
+            if gx > p.x0 && gutter_seed[cur - 1] < 0 {
+                gutter_seed[cur - 1] = seed;
+                queue.push_back(cur - 1);
+            }
+            if gx + 1 < p.x0 + p.w && gutter_seed[cur + 1] < 0 {
+                gutter_seed[cur + 1] = seed;
+                queue.push_back(cur + 1);
+            }
+            if gy > p.y0 && gutter_seed[cur - width] < 0 {
+                gutter_seed[cur - width] = seed;
+                queue.push_back(cur - width);
+            }
+            if gy + 1 < p.y0 + p.h && gutter_seed[cur + width] < 0 {
+                gutter_seed[cur + width] = seed;
+                queue.push_back(cur + width);
+            }
+        }
+        for ly in 0..p.h {
+            let gy = p.y0 + ly;
+            for lx in 0..p.w {
+                let gx = p.x0 + lx;
+                let idx = gy * width + gx;
+                if texel_mask[idx] || gutter_seed[idx] < 0 {
+                    continue;
+                }
+                let seed = gutter_seed[idx] as usize;
+                let sx = seed % width;
+                let sy = seed / width;
+                if gx.abs_diff(sx) > 1 || gy.abs_diff(sy) > 1 {
+                    continue;
+                }
+                let ti = texel_tri[seed];
+                if ti < 0 {
+                    continue;
+                }
+                let [a, b, c] = mesh.triangles[ti as usize];
+                let (ax, ay) = (vert_u[a], vert_v[a]);
+                let (bx, by) = (vert_u[b], vert_v[b]);
+                let (cx, cy) = (vert_u[c], vert_v[c]);
+                let det_v = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+                if det_v.abs() < 1e-10 {
+                    continue;
+                }
+                let inv_det = 1.0 / det_v;
+                let px = gx as f64 + 0.5;
+                let py = gy as f64 + 0.5;
+                let w0 = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) * inv_det;
+                let w1 = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) * inv_det;
+                let w2 = 1.0 - w0 - w1;
+                if w0.abs() <= 2.5 && w1.abs() <= 2.5 && w2.abs() <= 2.5 {
+                    skirt_mask[idx] = true;
+                    skirt_tri[idx] = ti;
+                    skirt_bary[idx] = [w0, w1, w2];
+                }
+            }
+        }
+    }
+
+    let mut seam_pairs = Vec::new();
+    for (seam_name, (side_a, side_b)) in &mesh.seams {
+        let len = side_a.len().min(side_b.len());
+        for k in 0..len {
+            if side_a[k] >= n || side_b[k] >= n {
+                return Err(GeometryVideoError::InvalidDimensions(format!(
+                    "seam '{seam_name}' references vertex index out of range 0..{n}"
+                )));
+            }
+        }
+        let mut reverse = true;
+        if let Some(sewn) = sewn_frame {
+            if sewn.len() != n {
+                return Err(GeometryVideoError::InvalidDimensions(
+                    "sewn_frame length must equal mesh.vertices".to_string(),
+                ));
+            }
+            if len > 0 {
+                let mut fwd_sum = 0.0;
+                let mut rev_sum = 0.0;
+                for k in 0..len {
+                    let a = sewn[side_a[k]];
+                    let bf = sewn[side_b[k]];
+                    let br = sewn[side_b[len - 1 - k]];
+                    fwd_sum += dist3(a, bf);
+                    rev_sum += dist3(a, br);
+                }
+                reverse = rev_sum <= fwd_sum;
+            }
+        }
+        for k in 0..len {
+            let b_idx = if reverse {
+                side_b[len - 1 - k]
+            } else {
+                side_b[k]
+            };
+            seam_pairs.push((side_a[k], b_idx));
+        }
+    }
+
+    Ok(PatternAtlas {
+        width,
+        height,
+        vertices: n,
+        panels,
+        vert_u,
+        vert_v,
+        vert_panel,
+        texel_mask,
+        texel_tri,
+        texel_bary,
+        gutter_seed,
+        skirt_mask,
+        skirt_tri,
+        skirt_bary,
+        seam_pairs,
+        fill_fraction: active_count as f64 / total as f64,
+    })
+}
+
+fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+fn push_signed_varint(out: &mut Vec<u8>, val: i64) {
+    let mut u: u64 = if val >= 0 {
+        (val as u64) * 2
+    } else {
+        ((-val) as u64) * 2 - 1
+    };
+    while u >= 0x80 {
+        out.push(((u & 0x7f) as u8) | 0x80);
+        u >>= 7;
+    }
+    out.push(u as u8);
+}
+
+fn read_signed_varint(buf: &[u8], pos: &mut usize) -> Result<i64, GeometryVideoError> {
+    let mut u: u64 = 0;
+    let mut shift = 0_u32;
+    loop {
+        if *pos >= buf.len() {
+            return Err(GeometryVideoError::CorruptStream(
+                "truncated varint".to_string(),
+            ));
+        }
+        let b = buf[*pos];
+        *pos += 1;
+        if shift >= 63 {
+            return Err(GeometryVideoError::CorruptStream(
+                "varint overflow".to_string(),
+            ));
+        }
+        u |= ((b & 0x7f) as u64) << shift;
+        if b & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    if u & 1 == 0 {
+        Ok((u >> 1) as i64)
+    } else {
+        Ok(-(((u + 1) >> 1) as i64))
+    }
+}
+
+fn rasterize_frame(
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+    frame: &[[f64; 3]],
+    bbox: BBox3,
+    harmonic_gutter: bool,
+) -> [Vec<f64>; 3] {
+    let total = atlas.width * atlas.height;
+    let mut ch = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
+    let inv = [
+        1.0 / (bbox.max[0] - bbox.min[0]),
+        1.0 / (bbox.max[1] - bbox.min[1]),
+        1.0 / (bbox.max[2] - bbox.min[2]),
+    ];
+
+    for i in 0..total {
+        if !atlas.texel_mask[i] {
+            continue;
+        }
+        let [a, b, c] = mesh.triangles[atlas.texel_tri[i] as usize];
+        let [w0, w1, w2] = atlas.texel_bary[i];
+        for axis in 0..3 {
+            let val = w0 * frame[a][axis] + w1 * frame[b][axis] + w2 * frame[c][axis];
+            ch[axis][i] = ((val - bbox.min[axis]) * inv[axis]).clamp(0.0, 1.0);
+        }
+    }
+
+    if harmonic_gutter {
+        for p in &atlas.panels {
+            for ly in 0..p.h {
+                let gy = p.y0 + ly;
+                for lx in 0..p.w {
+                    let idx = gy * atlas.width + (p.x0 + lx);
+                    if atlas.texel_mask[idx] {
+                        continue;
+                    }
+                    if atlas.skirt_mask[idx] {
+                        let [a, b, c] = mesh.triangles[atlas.skirt_tri[idx] as usize];
+                        let [w0, w1, w2] = atlas.skirt_bary[idx];
+                        for axis in 0..3 {
+                            let val =
+                                w0 * frame[a][axis] + w1 * frame[b][axis] + w2 * frame[c][axis];
+                            ch[axis][idx] = ((val - bbox.min[axis]) * inv[axis]).clamp(0.0, 1.0);
+                        }
+                    } else if atlas.gutter_seed[idx] >= 0 {
+                        let s = atlas.gutter_seed[idx] as usize;
+                        for plane in &mut ch {
+                            plane[idx] = plane[s];
+                        }
+                    }
+                }
+            }
+            for _ in 0..16 {
+                for ly in 0..p.h {
+                    let gy = p.y0 + ly;
+                    for lx in 0..p.w {
+                        let idx = gy * atlas.width + (p.x0 + lx);
+                        if atlas.texel_mask[idx] || atlas.skirt_mask[idx] {
+                            continue;
+                        }
+                        let mut sum = [0.0; 3];
+                        let mut cnt = 0.0;
+                        if lx > 0 {
+                            for axis in 0..3 {
+                                sum[axis] += ch[axis][idx - 1];
+                            }
+                            cnt += 1.0;
+                        }
+                        if lx + 1 < p.w {
+                            for axis in 0..3 {
+                                sum[axis] += ch[axis][idx + 1];
+                            }
+                            cnt += 1.0;
+                        }
+                        if ly > 0 {
+                            for axis in 0..3 {
+                                sum[axis] += ch[axis][idx - atlas.width];
+                            }
+                            cnt += 1.0;
+                        }
+                        if ly + 1 < p.h {
+                            for axis in 0..3 {
+                                sum[axis] += ch[axis][idx + atlas.width];
+                            }
+                            cnt += 1.0;
+                        }
+                        if cnt > 0.0 {
+                            for axis in 0..3 {
+                                ch[axis][idx] = sum[axis] / cnt;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ch
+}
+
+fn sample_atlas_to_vertices(
+    atlas: &PatternAtlas,
+    ch: &[Vec<f64>; 3],
+    bbox: BBox3,
+) -> Vec<[f64; 3]> {
+    let mut pos = vec![[0.0; 3]; atlas.vertices];
+    let span = [
+        bbox.max[0] - bbox.min[0],
+        bbox.max[1] - bbox.min[1],
+        bbox.max[2] - bbox.min[2],
+    ];
+    for v in 0..atlas.vertices {
+        let p = &atlas.panels[atlas.vert_panel[v] as usize];
+        let min_x = p.x0 as f64;
+        let max_x = (p.x0 + p.w - 1) as f64;
+        let min_y = p.y0 as f64;
+        let max_y = (p.y0 + p.h - 1) as f64;
+        let fx = (atlas.vert_u[v] - 0.5).clamp(min_x, max_x);
+        let fy = (atlas.vert_v[v] - 0.5).clamp(min_y, max_y);
+        let x0 = fx.floor() as usize;
+        let y0 = fy.floor() as usize;
+        let x1 = (x0 + 1).min(p.x0 + p.w - 1);
+        let y1 = (y0 + 1).min(p.y0 + p.h - 1);
+        let tx = fx - x0 as f64;
+        let ty = fy - y0 as f64;
+        let i00 = y0 * atlas.width + x0;
+        let i10 = y0 * atlas.width + x1;
+        let i01 = y1 * atlas.width + x0;
+        let i11 = y1 * atlas.width + x1;
+        let w00 = (1.0 - tx) * (1.0 - ty);
+        let w10 = tx * (1.0 - ty);
+        let w01 = (1.0 - tx) * ty;
+        let w11 = tx * ty;
+        for axis in 0..3 {
+            let n_val = w00 * ch[axis][i00]
+                + w10 * ch[axis][i10]
+                + w01 * ch[axis][i01]
+                + w11 * ch[axis][i11];
+            pos[v][axis] = bbox.min[axis] + n_val * span[axis];
+        }
+    }
+    pos
+}
+
+fn weld_seams_from_mask(pos: &mut [[f64; 3]], seam_pairs: &[(usize, usize)], active_bits: &[u8]) {
+    let n = pos.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let mut any = false;
+    for (k, &(a, b)) in seam_pairs.iter().enumerate() {
+        if (active_bits[k >> 3] >> (k & 7)) & 1 == 0 {
+            continue;
+        }
+        any = true;
+        let ra = find(&mut parent, a);
+        let rb = find(&mut parent, b);
+        if ra != rb {
+            if ra < rb {
+                parent[rb] = ra;
+            } else {
+                parent[ra] = rb;
+            }
+        }
+    }
+    if !any {
+        return;
+    }
+    let mut sum = vec![[0.0; 3]; n];
+    let mut cnt = vec![0_u32; n];
+    for i in 0..n {
+        let r = find(&mut parent, i);
+        parent[i] = r;
+        for axis in 0..3 {
+            sum[r][axis] += pos[i][axis];
+        }
+        cnt[r] += 1;
+    }
+    for i in 0..n {
+        let r = parent[i];
+        if cnt[r] > 1 {
+            let inv = 1.0 / cnt[r] as f64;
+            for axis in 0..3 {
+                pos[i][axis] = sum[r][axis] * inv;
+            }
+        }
+    }
+}
+
+/// Encode a multi-frame cloth sequence into a self-contained `.ftxgv` v2 raw DPCM bitstream.
+pub fn encode_sequence(
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+    frames: &[Vec<[f64; 3]>],
+    options: GeometryVideoOptions,
+) -> Result<(Vec<u8>, f64), GeometryVideoError> {
+    if frames.is_empty() {
+        return Err(GeometryVideoError::EmptyInput("frames"));
+    }
+    if !matches!(options.bits, 8 | 10 | 12 | 16) {
+        return Err(GeometryVideoError::InvalidOptions(format!(
+            "unsupported bit depth {}; expected 8, 10, 12, or 16",
+            options.bits
+        )));
+    }
+    if !options.freq_cutoff.is_finite() || options.freq_cutoff < 0.02 || options.freq_cutoff > 1.0 {
+        return Err(GeometryVideoError::InvalidOptions(format!(
+            "freq_cutoff {} must lie in [0.02, 1.0]",
+            options.freq_cutoff
+        )));
+    }
+    for f in frames {
+        if f.len() != atlas.vertices {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "frame vertex count mismatch".to_string(),
+            ));
+        }
+    }
+
+    let bbox = compute_bbox(frames)?;
+    let levels = ((1_u32 << options.bits) - 1) as f64;
+    let q_step = match options.dct_quant_step {
+        Some(q) if q.is_finite() && q > 0.0 => q,
+        Some(q) => {
+            return Err(GeometryVideoError::InvalidOptions(format!(
+                "dct_quant_step must be finite and > 0, got {q}"
+            )));
+        }
+        None => 2.0 / levels,
+    };
+    let cutoff_sq = if options.freq_cutoff >= 0.9999 {
+        f64::INFINITY
+    } else {
+        2.0 * options.freq_cutoff * options.freq_cutoff
+    };
+
+    let mut out = Vec::with_capacity(FTGV_HEADER_BYTES + frames.len() * 512);
+    out.extend_from_slice(&FTGV_MAGIC);
+    out.extend_from_slice(&FTGV_VERSION.to_le_bytes());
+    out.extend_from_slice(&(atlas.width as u16).to_le_bytes());
+    out.extend_from_slice(&(atlas.height as u16).to_le_bytes());
+    out.push(options.bits);
+    let flags = u8::from(options.harmonic_gutter) | (u8::from(options.weld_seams) << 1);
+    out.push(flags);
+    out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
+    for &v in &bbox.min {
+        out.extend_from_slice(&(v as f32).to_le_bytes());
+    }
+    for &v in &bbox.max {
+        out.extend_from_slice(&(v as f32).to_le_bytes());
+    }
+    out.extend_from_slice(&q_step.to_le_bytes());
+    debug_assert_eq!(out.len(), FTGV_HEADER_BYTES);
+
+    let panel_scans: Vec<Vec<usize>> = atlas
+        .panels
+        .iter()
+        .map(|p| zigzag_order(p.w, p.h))
+        .collect();
+    let mask_bytes = if options.weld_seams {
+        atlas.seam_pairs.len().div_ceil(8)
+    } else {
+        0
+    };
+    let mut prev_seam_mask = vec![0_u8; mask_bytes];
+    let mut prev_q: Vec<[Vec<i64>; 3]> = atlas
+        .panels
+        .iter()
+        .map(|p| [vec![0; p.w * p.h], vec![0; p.w * p.h], vec![0; p.w * p.h]])
+        .collect();
+
+    let mut total_coeffs = 0_u64;
+    let mut zero_deltas = 0_u64;
+
+    for (fi, frame) in frames.iter().enumerate() {
+        if options.weld_seams && mask_bytes > 0 {
+            let mut cur_mask = vec![0_u8; mask_bytes];
+            for (k, &(a, b)) in atlas.seam_pairs.iter().enumerate() {
+                if dist3(frame[a], frame[b]) <= 1e-3 {
+                    cur_mask[k >> 3] |= 1 << (k & 7);
+                }
+            }
+            for m in 0..mask_bytes {
+                out.push(cur_mask[m] ^ prev_seam_mask[m]);
+                prev_seam_mask[m] = cur_mask[m];
+            }
+        }
+
+        let ch = rasterize_frame(atlas, mesh, frame, bbox, options.harmonic_gutter);
+        for (pi, p) in atlas.panels.iter().enumerate() {
+            let block_len = p.w * p.h;
+            let scan = &panel_scans[pi];
+            for axis in 0..3 {
+                let mut block = vec![0.0_f64; block_len];
+                for ly in 0..p.h {
+                    let src_off = (p.y0 + ly) * atlas.width + p.x0;
+                    let dst_off = ly * p.w;
+                    block[dst_off..dst_off + p.w]
+                        .copy_from_slice(&ch[axis][src_off..src_off + p.w]);
+                }
+                let dct = dct2d(&block, p.w, p.h);
+                let mut cur_q = vec![0_i64; block_len];
+                let mut zero_run = 0_i64;
+                let denom_u = (p.w.saturating_sub(1)).max(1) as f64;
+                let denom_v = (p.h.saturating_sub(1)).max(1) as f64;
+                for &idx in scan {
+                    let ku = idx % p.w;
+                    let kv = idx / p.w;
+                    let nu = ku as f64 / denom_u;
+                    let nv = kv as f64 / denom_v;
+                    let q = if ku + kv > 0 && nu * nu + nv * nv > cutoff_sq {
+                        0
+                    } else {
+                        (dct[idx] / q_step).round() as i64
+                    };
+                    cur_q[idx] = q;
+                    let delta = if fi == 0 {
+                        q
+                    } else {
+                        q - prev_q[pi][axis][idx]
+                    };
+                    total_coeffs += 1;
+                    if delta == 0 {
+                        zero_deltas += 1;
+                        zero_run += 1;
+                    } else {
+                        if zero_run > 0 {
+                            out.push(0);
+                            push_signed_varint(&mut out, zero_run);
+                            zero_run = 0;
+                        }
+                        push_signed_varint(&mut out, delta);
+                    }
+                }
+                out.push(0);
+                out.push(0);
+                prev_q[pi][axis] = cur_q;
+            }
+        }
+    }
+
+    let zero_frac = zero_deltas as f64 / total_coeffs.max(1) as f64;
+    Ok((out, zero_frac))
+}
+
+/// Standalone decoder: reconstruct per-frame 3D positions from a `.ftxgv` v2 bitstream + `PatternAtlas`.
+pub fn decode_sequence(
+    atlas: &PatternAtlas,
+    bytes: &[u8],
+) -> Result<Vec<Vec<[f64; 3]>>, GeometryVideoError> {
+    if bytes.len() < FTGV_HEADER_BYTES || bytes[0..4] != FTGV_MAGIC {
+        return Err(GeometryVideoError::CorruptStream(
+            "invalid FTGV magic header".to_string(),
+        ));
+    }
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    if version != FTGV_VERSION {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "unsupported FTGV version {version}"
+        )));
+    }
+    let width = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
+    let height = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
+    if width != atlas.width || height != atlas.height {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "stream dimensions {width}x{height} do not match atlas {}x{}",
+            atlas.width, atlas.height
+        )));
+    }
+    let bits = bytes[10];
+    if !matches!(bits, 8 | 10 | 12 | 16) {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "unsupported bit depth {bits}"
+        )));
+    }
+    let flags = bytes[11];
+    let weld_seams = (flags & 2) != 0;
+    let frame_count = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let mut min = [0.0_f64; 3];
+    let mut max = [0.0_f64; 3];
+    for c in 0..3 {
+        let off = 16 + c * 4;
+        min[c] =
+            f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as f64;
+        let off2 = 28 + c * 4;
+        max[c] = f32::from_le_bytes([
+            bytes[off2],
+            bytes[off2 + 1],
+            bytes[off2 + 2],
+            bytes[off2 + 3],
+        ]) as f64;
+        if !min[c].is_finite() || !max[c].is_finite() || max[c] < min[c] {
+            return Err(GeometryVideoError::CorruptStream(
+                "invalid bounding box in header".to_string(),
+            ));
+        }
+    }
+    let q_step = f64::from_le_bytes([
+        bytes[40], bytes[41], bytes[42], bytes[43], bytes[44], bytes[45], bytes[46], bytes[47],
+    ]);
+    if !q_step.is_finite() || q_step <= 0.0 {
+        return Err(GeometryVideoError::CorruptStream(
+            "non-positive q_step".to_string(),
+        ));
+    }
+    let bbox = BBox3 { min, max };
+    let levels = ((1_u32 << bits) - 1) as f64;
+    let inv_levels = 1.0 / levels;
+    let total = width * height;
+    let panel_scans: Vec<Vec<usize>> = atlas
+        .panels
+        .iter()
+        .map(|p| zigzag_order(p.w, p.h))
+        .collect();
+    let mask_bytes = if weld_seams {
+        atlas.seam_pairs.len().div_ceil(8)
+    } else {
+        0
+    };
+    let mut seam_mask = vec![0_u8; mask_bytes];
+    let mut prev_q: Vec<[Vec<i64>; 3]> = atlas
+        .panels
+        .iter()
+        .map(|p| [vec![0; p.w * p.h], vec![0; p.w * p.h], vec![0; p.w * p.h]])
+        .collect();
+
+    let mut pos = FTGV_HEADER_BYTES;
+    // Cap initial allocation so malformed frame_count headers cannot trigger an OOM abort.
+    let mut out_frames = Vec::with_capacity(frame_count.min(4096));
+    for fi in 0..frame_count {
+        if weld_seams && mask_bytes > 0 {
+            if pos + mask_bytes > bytes.len() {
+                return Err(GeometryVideoError::CorruptStream(
+                    "truncated seam mask".to_string(),
+                ));
+            }
+            for byte in seam_mask.iter_mut().take(mask_bytes) {
+                *byte ^= bytes[pos];
+                pos += 1;
+            }
+        }
+        let mut ch = [vec![0.0; total], vec![0.0; total], vec![0.0; total]];
+        for (pi, p) in atlas.panels.iter().enumerate() {
+            let block_len = p.w * p.h;
+            let scan = &panel_scans[pi];
+            for axis in 0..3 {
+                let mut cur_q = if fi == 0 {
+                    vec![0_i64; block_len]
+                } else {
+                    prev_q[pi][axis].clone()
+                };
+                let mut s = 0_usize;
+                loop {
+                    if pos >= bytes.len() {
+                        return Err(GeometryVideoError::CorruptStream(
+                            "unexpected EOF in DCT channel".to_string(),
+                        ));
+                    }
+                    if bytes[pos] == 0 {
+                        pos += 1;
+                        let run = read_signed_varint(bytes, &mut pos)?;
+                        if run == 0 {
+                            break;
+                        }
+                        if run < 0 {
+                            return Err(GeometryVideoError::CorruptStream(
+                                "negative zero-run length".to_string(),
+                            ));
+                        }
+                        s = s.saturating_add(run as usize);
+                    } else {
+                        let delta = read_signed_varint(bytes, &mut pos)?;
+                        if s < block_len {
+                            let idx = scan[s];
+                            let base = if fi == 0 { 0 } else { prev_q[pi][axis][idx] };
+                            cur_q[idx] = base.saturating_add(delta);
+                        }
+                        s += 1;
+                    }
+                }
+                let deq: Vec<f64> = cur_q.iter().map(|&q| q as f64 * q_step).collect();
+                prev_q[pi][axis] = cur_q;
+                let rec = idct2d(&deq, p.w, p.h);
+                for ly in 0..p.h {
+                    let dst_off = (p.y0 + ly) * width + p.x0;
+                    let src_off = ly * p.w;
+                    for lx in 0..p.w {
+                        let q_val = (rec[src_off + lx].clamp(0.0, 1.0) * levels).round();
+                        ch[axis][dst_off + lx] = q_val * inv_levels;
+                    }
+                }
+            }
+        }
+        let mut verts = sample_atlas_to_vertices(atlas, &ch, bbox);
+        if weld_seams && mask_bytes > 0 {
+            weld_seams_from_mask(&mut verts, &atlas.seam_pairs, &seam_mask);
+        }
+        out_frames.push(verts);
+    }
+    Ok(out_frames)
+}
+
+/// Encode and DEFLATE-compress a sequence with `miniz_oxide`, then run a full standalone decode
+/// round-trip to report exact byte counts and millimetre reconstruction residuals.
+pub fn encode_and_verify_sequence(
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+    frames: &[Vec<[f64; 3]>],
+    options: GeometryVideoOptions,
+) -> Result<(Vec<u8>, GeometryVideoReport), GeometryVideoError> {
+    let (raw_stream, zero_delta_fraction) = encode_sequence(atlas, mesh, frames, options)?;
+    let deflated = miniz_oxide::deflate::compress_to_vec(&raw_stream, 9);
+    let inflated = miniz_oxide::inflate::decompress_to_vec(&deflated)
+        .map_err(|e| GeometryVideoError::CorruptStream(format!("deflate round-trip: {e}")))?;
+    let decoded = decode_sequence(atlas, &inflated)?;
+
+    let mut sum_rms = 0.0;
+    let mut worst_rms = 0.0_f64;
+    let mut worst_max = 0.0_f64;
+    let mut worst_seam_crack = 0.0_f64;
+
+    for (ref_frame, dec_frame) in frames.iter().zip(decoded.iter()) {
+        let mut sq = 0.0;
+        let mut mx = 0.0_f64;
+        for (r, d) in ref_frame.iter().zip(dec_frame.iter()) {
+            let err_mm = dist3(*r, *d) * 1000.0;
+            sq += err_mm * err_mm;
+            mx = mx.max(err_mm);
+        }
+        let rms = (sq / ref_frame.len().max(1) as f64).sqrt();
+        sum_rms += rms;
+        worst_rms = worst_rms.max(rms);
+        worst_max = worst_max.max(mx);
+
+        for &(a, b) in &atlas.seam_pairs {
+            if dist3(ref_frame[a], ref_frame[b]) <= 1e-3 {
+                let crack_mm = dist3(dec_frame[a], dec_frame[b]) * 1000.0;
+                worst_seam_crack = worst_seam_crack.max(crack_mm);
+            }
+        }
+    }
+
+    let raw_float32_bytes = frames.len() * atlas.vertices * 3 * 4;
+    let report = GeometryVideoReport {
+        display_transport_only: true,
+        measurement_or_contact_authority: false,
+        fit_claimed: false,
+        frames: frames.len(),
+        vertices: atlas.vertices,
+        atlas_width: atlas.width,
+        atlas_height: atlas.height,
+        raw_float32_bytes,
+        dpcm_stream_bytes: raw_stream.len(),
+        deflated_bytes: deflated.len(),
+        compression_ratio_vs_raw: raw_float32_bytes as f64 / deflated.len().max(1) as f64,
+        zero_delta_fraction,
+        mean_rms_mm: sum_rms / frames.len().max(1) as f64,
+        worst_rms_mm: worst_rms,
+        worst_max_mm: worst_max,
+        worst_seam_crack_mm: worst_seam_crack,
+    };
+    Ok((deflated, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type SyntheticGarment = (GarmentMeshInput, Vec<[f64; 2]>, Vec<Vec<[f64; 3]>>);
+
+    fn synthetic_two_panel_garment() -> SyntheticGarment {
+        // Two 12x12 rectangular woven panels sewn along their shared right/left border (x = 0.25 m).
+        let nx = 12_usize;
+        let ny = 12_usize;
+        let per_panel = nx * ny;
+        let mut flat_uv = Vec::with_capacity(per_panel * 2);
+        let mut triangles = Vec::new();
+
+        for p in 0..2 {
+            let base = p * per_panel;
+            for j in 0..ny {
+                for i in 0..nx {
+                    let u = (p as f64) * 0.25 + (i as f64 / (nx - 1) as f64) * 0.25;
+                    let v = (j as f64 / (ny - 1) as f64) * 0.30;
+                    flat_uv.push([u, v]);
+                }
+            }
+            for j in 0..(ny - 1) {
+                for i in 0..(nx - 1) {
+                    let a = base + j * nx + i;
+                    let b = a + 1;
+                    let c = a + nx;
+                    let d = c + 1;
+                    triangles.push([a, b, d]);
+                    triangles.push([a, d, c]);
+                }
+            }
+        }
+
+        let mut panels = BTreeMap::new();
+        panels.insert("front".to_string(), (0, per_panel));
+        panels.insert("back".to_string(), (per_panel, 2 * per_panel));
+
+        let side_a: Vec<usize> = (0..ny).map(|j| j * nx + (nx - 1)).collect();
+        let side_b: Vec<usize> = (0..ny).rev().map(|j| per_panel + j * nx).collect();
+        let mut seams = BTreeMap::new();
+        seams.insert("side_seam".to_string(), (side_a, side_b));
+
+        // 24 smooth traveling-wave draped frames (representing cloth bending under gravity + motion).
+        let mut frames = Vec::with_capacity(24);
+        for f in 0..24 {
+            let t = f as f64 / 23.0;
+            let mut verts = Vec::with_capacity(per_panel * 2);
+            for &[u, v] in &flat_uv {
+                let wave = 0.035 * det::cos(6.0 * u + 4.0 * v - 2.5 * t);
+                let drape_y = 0.025 * det::cos(3.0 * u - 1.5 * t) * (v / 0.30);
+                verts.push([u, wave, v - drape_y]);
+            }
+            frames.push(verts);
+        }
+
+        let mesh = GarmentMeshInput {
+            vertices: per_panel * 2,
+            triangles,
+            panels,
+            seams,
+        };
+        (mesh, flat_uv, frames)
+    }
+
+    #[test]
+    fn orthonormal_2d_dct_round_trips_to_machine_precision() {
+        let (w, h) = (16, 12);
+        let src: Vec<f64> = (0..w * h)
+            .map(|i| {
+                let x = (i % w) as f64;
+                let y = (i / w) as f64;
+                0.5 + 0.3 * det::cos(0.35 * x + 0.2 * y) + 0.12 * det::cos(0.8 * x - 0.5 * y)
+            })
+            .collect();
+        let spec = dct2d(&src, w, h);
+        let rec = idct2d(&spec, w, h);
+        let max_err = src
+            .iter()
+            .zip(rec.iter())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_err < 1e-12, "max 2D DCT/IDCT error = {max_err}");
+    }
+
+    #[test]
+    fn geometry_video_is_bit_deterministic_welds_seams_to_zero_and_compresses() {
+        let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
+        let atlas =
+            build_pattern_atlas(&mesh, &flat_uv, 48, 32, Some(&frames[frames.len() - 1])).unwrap();
+        let opts = GeometryVideoOptions::default();
+
+        let (bytes_a, rep_a) = encode_and_verify_sequence(&atlas, &mesh, &frames, opts).unwrap();
+        let (bytes_b, _rep_b) = encode_and_verify_sequence(&atlas, &mesh, &frames, opts).unwrap();
+
+        assert_eq!(bytes_a, bytes_b, "codec must be bit-identical across runs");
+        assert!(rep_a.display_transport_only);
+        assert!(!rep_a.measurement_or_contact_authority);
+        assert!(!rep_a.fit_claimed);
+        assert_eq!(
+            rep_a.worst_seam_crack_mm, 0.0,
+            "canonical seam welding must keep hairline seam cracks at exact 0.0 mm"
+        );
+        assert!(
+            rep_a.compression_ratio_vs_raw > 15.0,
+            "expected >15x compression on smooth 24-frame sequence, got {:.1}x",
+            rep_a.compression_ratio_vs_raw
+        );
+        assert!(
+            rep_a.mean_rms_mm < 1.5,
+            "expected <1.5 mm RMS, got {:.3} mm",
+            rep_a.mean_rms_mm
+        );
+        assert!(
+            rep_a.zero_delta_fraction > 0.90,
+            "expected >90% zeroed DCT deltas, got {:.1}%",
+            rep_a.zero_delta_fraction * 100.0
+        );
+
+        // Corrupt header and hostile frame_count headers must refuse cleanly rather than panicking.
+        let mut corrupt = bytes_a;
+        corrupt[0] ^= 0xff;
+        assert!(decode_sequence(&atlas, &corrupt).is_err());
+
+        let (raw_stream, _) = encode_sequence(&atlas, &mesh, &frames, opts).unwrap();
+        let mut hostile = raw_stream[..FTGV_HEADER_BYTES].to_vec();
+        hostile[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode_sequence(&atlas, &hostile).is_err());
+
+        // Uncovered vertices and out-of-range seam indices must refuse at atlas build time.
+        let mut incomplete = mesh.clone();
+        incomplete.panels.remove("back");
+        assert!(build_pattern_atlas(&incomplete, &flat_uv, 48, 32, None).is_err());
+    }
+}
