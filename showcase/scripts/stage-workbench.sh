@@ -27,11 +27,11 @@ echo "staged $dest/pkg ($serial_size bytes, gzip $(wc -c < "$dest/pkg/ftx_wasm_b
 # is cross-origin isolated (_headers); everywhere else the page uses pkg/.
 threads="${FTX_WASM_THREADS_ARTIFACT:-${CARGO_TARGET_DIR:-target}/threads/wasm32-unknown-unknown/wasm-release/ftx_wasm.wasm}"
 if [ -z "${FTX_WASM_THREADS_ARTIFACT:-}" ]; then
-  RUSTFLAGS="-C target-feature=+atomics,+bulk-memory -C link-arg=--shared-memory -C link-arg=--import-memory \
--C link-arg=--max-memory=1073741824 -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size \
--C link-arg=--export=__tls_align -C link-arg=--export=__tls_base" \
-    cargo build -Z build-std=panic_abort,std --profile wasm-release --locked --target wasm32-unknown-unknown \
-    -p ftx-wasm --features threads --target-dir "${CARGO_TARGET_DIR:-target}/threads"
+  # Pass rustflags via Cargo --config rather than RUSTFLAGS env so remote build wrappers (e.g. RCH)
+  # forward atomics/shared-memory flags identically to local builds.
+  cargo build -Z build-std=panic_abort,std --profile wasm-release --locked --target wasm32-unknown-unknown \
+    -p ftx-wasm --features threads --target-dir "${CARGO_TARGET_DIR:-target}/threads" \
+    --config 'target.wasm32-unknown-unknown.rustflags=["-C","target-feature=+atomics,+bulk-memory","-C","link-arg=--shared-memory","-C","link-arg=--import-memory","-C","link-arg=--max-memory=1073741824","-C","link-arg=--export=__wasm_init_tls","-C","link-arg=--export=__tls_size","-C","link-arg=--export=__tls_align","-C","link-arg=--export=__tls_base"]'
 fi
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section \
   --out-name ftx_wasm --out-dir "$dest/pkg-threads" "$threads"

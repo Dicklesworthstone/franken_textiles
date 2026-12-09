@@ -30,14 +30,19 @@ Status: plan and work log, opened 2026-12-06 (tracker epic `ftx-ruyy`). Owner of
   (`--hip-abduction-deg` / `hip-abduction=6`), `bake-posable-body` takes the fused `synthetic_tapes(520)` form so it
   matches `ftx drape` with 0 base crossings (`0.0058 mm` rig error), and `ELASTIC` tension-only casing segments are
   exported and ported to WebGPU (checked against `live_elastic_gradient`, Measurements).
-- Cloth-cloth contact (updated 2026-12-08; `ftx-ruyy.3.7` remains open for real-GPU `/live/bench/` timing and edge
-  cases): pair-force cloth-cloth penalty contact with rest-gap exclusion (`public/live/engine/self-gpu.mjs`, applied
-  to both vertex and edge-midpoint pairs inside each vertex's initial gap) is now **on by default** on `/live/`
-  (replacing the earlier opt-in DAT truncation path that tore triangles). All four garments pass the 2 s engine test
-  with `0` crossings, `0` vertices inside the form, and `< 0.35 mm` hold drift (Measurements, "Checked against
-  production").
-- Speed on real GPUs is not measured here (no GPU on this server): `/live/bench/` reports it on the visitor's
-  machine, and what cloth-cloth contact costs on real hardware.
+- Cloth-cloth contact (verified and closed 2026-12-09 across `ftx-ruyy.3.7`, `ftx-ruyy.3`, and `ftx-ruyy`):
+  pair-force cloth-cloth penalty contact with rest-gap exclusion (`public/live/engine/self-gpu.mjs`, applied
+  to both vertex and edge-midpoint pairs inside each vertex's initial gap) is **on by default** on `/live/`
+  (replacing the earlier opt-in NeDO DAT truncation path, which remains opt-in only under `?solver=nedo` since
+  VBD is the shipped default). All 8 live-cloth test scripts (`22/22` tests, `0` fail, `0` skip) passed on
+  headless Chromium SwiftShader against the freshly rebuilt `showcase/out`: all four garments (`bolero` `0.08 mm`,
+  `trousers` `0.12 mm`, `sundress` `0.33 mm`, `dolman` `0.07 mm` hold drift) finished 2 s scripted poses with
+  `0` body crossings, `0` cloth-cloth crossings, and `0` grid overflows; `live-self` reduced sheet crossings
+  `533 -> 0`; `live-gradient-parity` matched `live_elastic_gradient` (`rel 1.06e-5`); and `live.test.mjs` +
+  `live-touch.test.mjs` verified interactive drag, touch, WASM production "Check this pose" (`Settled`),
+  all garment routes, and the non-WebGPU fallback.
+- Speed on real GPUs is not measured here (no GPU on this server; SwiftShader establishes correctness only):
+  `/live/bench/` reports real-GPU frame times and cloth-cloth overhead on the visitor's machine.
 
 ## Goal
 
