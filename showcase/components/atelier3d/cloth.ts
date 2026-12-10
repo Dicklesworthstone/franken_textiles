@@ -16,6 +16,8 @@ export interface ClothTopology {
   triangles: ArrayLike<number>;
   /** Pairs of vertex runs that the pattern sews together. */
   seams: { side_a: number[]; side_b: number[] }[];
+  /** Optional display-vertex -> welded-solver-vertex map (unifies every welded seam/dart/corner normal and excludes sewn seams from the cut-edge rim). */
+  weld?: ArrayLike<number>;
 }
 
 /** How far a refined midpoint moves from the flat chord toward the curved surface (0 flat, 1 full). */
@@ -44,6 +46,9 @@ export class ClothShell {
   private readonly normal: THREE.BufferAttribute;
   private readonly fold: Float32Array;       // per solver vertex
   private readonly press: Float32Array;      // per solver vertex, two numbers
+  private readonly edgeReach: Float32Array;  // per solver vertex, mean incident edge length
+  private readonly minDot: Float32Array;     // per solver vertex, minimum dot(vertexNormal, incidentFaceNormal)
+  private readonly localHalf: Float32Array;  // per refined vertex, fold-safe half thickness
   private readonly around: Float32Array;     // scratch: neighbour sum (3), neighbour count, edge-length sum
   private readonly weight: Float32Array;     // scratch: triangle area gathered at each vertex
   private readonly seamParent: Int32Array;   // scratch: union-find roots for active sewn seam junctions
@@ -64,14 +69,50 @@ export class ClothShell {
     this.thickness = thickness;
     const n = this.n = topology.vertices;
     this.coarse = Uint32Array.from(topology.triangles);
+    // Identify sewn boundary edges so thickness rims are built ONLY on true unsewn cut/hem edges,
+    // never as duplicate internal walls z-fighting along sewn seams.
+    const edgeKey = (a: number, b: number, stride: number) => (a < b ? a * stride + b : b * stride + a);
+    let sewnEdges = new Set<number>();
+    for (const seam of topology.seams) {
+      for (const side of [seam.side_a, seam.side_b]) {
+        for (let i = 1; i < side.length; i++) sewnEdges.add(edgeKey(side[i - 1], side[i], n));
+      }
+    }
+    if (topology.weld && topology.weld.length === n) {
+      const w = topology.weld;
+      const coarseDir = new Set<number>();
+      for (let t = 0; t < this.coarse.length; t += 3) for (let k = 0; k < 3; k++) {
+        coarseDir.add(this.coarse[t + k] * n + this.coarse[t + (k + 1) % 3]);
+      }
+      const boundary: [number, number][] = [];
+      const weldUse = new Map<string, number>();
+      for (const key of coarseDir) {
+        const a = Math.floor(key / n), b = key % n;
+        if (!coarseDir.has(b * n + a)) {
+          boundary.push([a, b]);
+          const wa = w[a], wb = w[b];
+          const wk = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`;
+          weldUse.set(wk, (weldUse.get(wk) ?? 0) + 1);
+        }
+      }
+      for (const [a, b] of boundary) {
+        const wa = w[a], wb = w[b];
+        const wk = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`;
+        if ((weldUse.get(wk) ?? 0) >= 2) sewnEdges.add(edgeKey(a, b, n));
+      }
+    }
     let tris = this.coarse, count = n;
     const parents: number[] = [];
     for (let level = 0; level < levels; level++) {
       const middle = new Map<number, number>(), next = new Uint32Array(tris.length * 4);
+      const pendingSewn: number[] = [];
       const mid = (a: number, b: number) => {
-        const key = a < b ? a * count + b : b * count + a;   // `count` is fixed while this level's keys are made
+        const key = edgeKey(a, b, count);   // `count` is fixed while this level's keys are made
         let v = middle.get(key);
-        if (v === undefined) { v = base + middle.size; middle.set(key, v); parents.push(a, b); }
+        if (v === undefined) {
+          v = base + middle.size; middle.set(key, v); parents.push(a, b);
+          if (sewnEdges.has(key)) pendingSewn.push(a, v, v, b);
+        }
         return v;
       };
       const base = count;
@@ -80,28 +121,46 @@ export class ClothShell {
         next.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], t * 4);
       }
       count = base + middle.size;
+      const nextSewn = new Set<number>();
+      for (let i = 0; i < pendingSewn.length; i += 2) nextSewn.add(edgeKey(pendingSewn[i], pendingSewn[i + 1], count));
+      sewnEdges = nextSewn;
       tris = next;
     }
     const m = this.m = count;
     this.parents = Uint32Array.from(parents);
-    // An edge used by one triangle lies on the outline of its piece.
+    // An unsewn edge used by one triangle lies on the true cut/hem outline of the garment.
     const directed = new Set<number>();
     for (let t = 0; t < tris.length; t += 3) for (let k = 0; k < 3; k++) directed.add(tris[t + k] * m + tris[t + (k + 1) % 3]);
     const slot = new Map<number, number>(), rimVertex: number[] = [], rimEdges: number[] = [];
     const slotOf = (v: number) => { let s = slot.get(v); if (s === undefined) { s = rimVertex.length; slot.set(v, s); rimVertex.push(v); } return s; };
     for (const key of directed) {
       const a = Math.floor(key / m), b = key % m;
-      if (!directed.has(b * m + a)) rimEdges.push(slotOf(a), slotOf(b));
+      if (!directed.has(b * m + a) && !sewnEdges.has(edgeKey(a, b, m))) rimEdges.push(slotOf(a), slotOf(b));
     }
     this.rimVertex = Uint32Array.from(rimVertex);
     this.rimEdges = Uint32Array.from(rimEdges);
     const pairs: number[] = [];
+    const seenPair = new Set<number>();
+    const addPair = (a: number, b: number) => {
+      if (a === b) return;
+      const k = edgeKey(a, b, n);
+      if (!seenPair.has(k)) { seenPair.add(k); pairs.push(a, b); }
+    };
     const apart = (a: number, b: number) => sewn ? Math.hypot(sewn[a * 3] - sewn[b * 3], sewn[a * 3 + 1] - sewn[b * 3 + 1], sewn[a * 3 + 2] - sewn[b * 3 + 2]) : 0;
     for (const seam of topology.seams) {
       const length = Math.min(seam.side_a.length, seam.side_b.length);
       if (!length) continue;
       const flipped = apart(seam.side_a[0], seam.side_b[0]) > apart(seam.side_a[0], seam.side_b[length - 1]);
-      for (let i = 0; i < length; i++) pairs.push(seam.side_a[i], seam.side_b[flipped ? length - 1 - i : i]);
+      for (let i = 0; i < length; i++) addPair(seam.side_a[i], seam.side_b[flipped ? length - 1 - i : i]);
+    }
+    if (topology.weld && topology.weld.length === n) {
+      const firstOf = new Map<number, number>();
+      for (let v = 0; v < n; v++) {
+        const w = topology.weld[v];
+        const root = firstOf.get(w);
+        if (root === undefined) firstOf.set(w, v);
+        else addPair(root, v);
+      }
     }
     this.pairs = Uint32Array.from(pairs);
     const b = rimVertex.length, total = 2 * m + 2 * b;
@@ -110,6 +169,9 @@ export class ClothShell {
     this.out = new Float32Array(b * 3);
     this.fold = new Float32Array(n);
     this.press = new Float32Array(n * 2);
+    this.edgeReach = new Float32Array(n);
+    this.minDot = new Float32Array(n);
+    this.localHalf = new Float32Array(m);
     this.around = new Float32Array(n * 5);
     this.weight = new Float32Array(n);
     this.seamParent = new Int32Array(n);
@@ -214,6 +276,7 @@ export class ClothShell {
     }
     for (let i = 0; i < n; i++) {
       const o5 = i * 5, count = around[o5 + 3] || 1, reach = around[o5 + 4] / count || 1, a = i * 3;
+      this.edgeReach[i] = reach;
       const lift = (around[o5] / count - points[a]) * normals[a] + (around[o5 + 1] / count - points[a + 1]) * normals[a + 1] + (around[o5 + 2] / count - points[a + 2]) * normals[a + 2];
       fold[i] = 2 * lift / (reach * reach);      // a curvature in 1/m, so it does not depend on the mesh size
       const area = weight[i] || 1;
@@ -311,9 +374,55 @@ export class ClothShell {
       out[t * 3] += x; out[t * 3 + 1] += y; out[t * 3 + 2] += z;
     }
     const position = this.position.array as Float32Array, normal = this.normal.array as Float32Array;
-    for (let i = 0; i < m * 3; i++) {
-      position[i] = points[i] + normals[i] * half; normal[i] = normals[i];
-      position[m * 3 + i] = points[i] - normals[i] * half; normal[m * 3 + i] = -normals[i];
+    const { minDot, localHalf, fold, edgeReach } = this;
+    if (half > 0) {
+      // Attenuate local shell extrusion where a tight fold bends adjacent faces past ~75° or curvature is high,
+      // so the extruded reverse face can never invert or poke through the front face at sharp creases/gathers.
+      minDot.fill(1);
+      for (let t = 0; t < coarse.length; t += 3) {
+        const ia = coarse[t], ib = coarse[t + 1], ic = coarse[t + 2], a = ia * 3, c = ib * 3, d = ic * 3;
+        const ux = points[c] - points[a], uy = points[c + 1] - points[a + 1], uz = points[c + 2] - points[a + 2];
+        const vx = points[d] - points[a], vy = points[d + 1] - points[a + 1], vz = points[d + 2] - points[a + 2];
+        const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+        const fl = Math.hypot(fx, fy, fz);
+        if (fl <= 1e-12) continue;
+        const inv = 1 / fl;
+        const nfx = fx * inv, nfy = fy * inv, nfz = fz * inv;
+        const da = nfx * normals[a] + nfy * normals[a + 1] + nfz * normals[a + 2];
+        const db = nfx * normals[c] + nfy * normals[c + 1] + nfz * normals[c + 2];
+        const dc = nfx * normals[d] + nfy * normals[d + 1] + nfz * normals[d + 2];
+        if (da < minDot[ia]) minDot[ia] = da;
+        if (db < minDot[ib]) minDot[ib] = db;
+        if (dc < minDot[ic]) minDot[ic] = dc;
+      }
+      if (hasSeam) {
+        for (let i = 0; i < n; i++) {
+          const r = seamParent[i];
+          if (r !== i && minDot[i] < minDot[r]) minDot[r] = minDot[i];
+        }
+        for (let i = 0; i < n; i++) {
+          const r = seamParent[i];
+          if (r !== i) minDot[i] = minDot[r];
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const foldAtten = Math.max(0, Math.min(1, (minDot[i] - 0.15) / 0.45));
+        const curvAtten = 1 / (1 + Math.abs(fold[i]) * half * 3.5);
+        localHalf[i] = Math.min(half * foldAtten * curvAtten, 0.12 * (edgeReach[i] || 0.01));
+      }
+      for (let v = n, p = 0; v < m; v++, p += 2) {
+        localHalf[v] = 0.5 * (localHalf[parents[p]] + localHalf[parents[p + 1]]);
+      }
+    } else {
+      localHalf.fill(0);
+    }
+    for (let v = 0; v < m; v++) {
+      const h = localHalf[v], o = v * 3;
+      for (let j = 0; j < 3; j++) {
+        const nv = normals[o + j];
+        position[o + j] = points[o + j] + nv * h; normal[o + j] = nv;
+        position[m * 3 + o + j] = points[o + j] - nv * h; normal[m * 3 + o + j] = -nv;
+      }
     }
     for (let s = 0; s < b; s++) {
       const v = this.rimVertex[s] * 3, r = s * 3, f = (2 * m + s) * 3, k = (2 * m + b + s) * 3;

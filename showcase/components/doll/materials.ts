@@ -53,7 +53,7 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "silk", name: "Silk",
     says: "A standard plain silk, 58 g/m²: light and about thirty times more flexible than the lined wool, so it falls close to the form in fine folds.",
     fabric: { name: "silk (JIS L 0803 standard)", areal_g_m2: 58.25, bending_Nm: 4.11e-6, tensile_N_m: kesTensile(3.17) },
-    look: { colour: "#2e6f8e", lining: "#245a74", sheen: "#bfe6f6", weave: "plain", yarnPitchMm: 0.6, thickness: 0.0008, nap: 0.15, wrinkleMm: 8 }, edge: "hem",
+    look: { colour: "#2e6f8e", lining: "#245a74", sheen: "#bfe6f6", weave: "plain", yarnPitchMm: 0.6, thickness: 0.0008, nap: 0.55, wrinkleMm: 8, finish: "silk", roughness: 0.48, specular: 0.42, normalDepth: 0.25, wrinkleScale: 0.34 }, edge: "hem",
     sources: [
       { what: "areal density", value: "58.25 g/m²", from: "Nakajima & Miura, JARQ 47(2):175-183, 2013, Table 6, JIS L 0803 standard silk", evidence: "measured" },
       { what: "bending", value: "4.11 µN·m (B 0.0419 gf·cm²/cm)", from: "same specimen, KES-FB2", evidence: "measured" },
@@ -64,7 +64,7 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "shirting", name: "Cotton shirting",
     says: "A light cotton shirting, 120 g/m²: crisp but thin, with soft creases at the elbows.",
     fabric: { name: "cotton shirting (Luible #2)", areal_g_m2: 120, bending_Nm: 4.42e-6, tensile_N_m: kesTensile((5.87 + 5.61) / 2) },
-    look: { colour: "#a9bfd8", lining: "#94aac4", sheen: "#e1ebf6", weave: "plain", yarnPitchMm: 0.8, thickness: 0.001, nap: 0.3, wrinkleMm: 10 }, edge: "hem",
+    look: { colour: "#a9bfd8", lining: "#94aac4", sheen: "#e1ebf6", weave: "plain", yarnPitchMm: 0.8, thickness: 0.001, nap: 0.3, wrinkleMm: 10, roughness: 0.94, normalDepth: 0.55, wrinkleScale: 0.4 }, edge: "hem",
     sources: [
       { what: "areal density", value: "120 g/m²", from: `${LUIBLE}, Annex B, fabric #2 (shirting, combined twill)`, evidence: "measured" },
       { what: "bending", value: "4.42 µN·m (B 0.057/0.033 gf·cm²/cm warp/weft)", from: "same specimen, Annex C (KES-FB2)", evidence: "measured" },
@@ -75,7 +75,7 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "satin", name: "Polyester satin",
     says: "A polyester satin, 125 g/m²: about four times stiffer in bending than the shirting at nearly the same weight, so it stands away from the form in rounder folds.",
     fabric: { name: "polyester satin (Luible #24)", areal_g_m2: 125, bending_Nm: 1.71e-5, tensile_N_m: kesTensile((1.39 + 1.05) / 2) },
-    look: { colour: "#5d2b55", lining: "#47203f", sheen: "#d6a6cc", weave: "plain", yarnPitchMm: 0.45, thickness: 0.0009, nap: 0.1, wrinkleMm: 16 }, edge: "hem",
+    look: { colour: "#5d2b55", lining: "#47203f", sheen: "#e4b8dc", weave: "plain", yarnPitchMm: 0.45, thickness: 0.0009, nap: 0.65, wrinkleMm: 16, finish: "silk", roughness: 0.36, specular: 0.52, normalDepth: 0.2, wrinkleScale: 0.3 }, edge: "hem",
     sources: [
       { what: "areal density", value: "125 g/m²", from: `${LUIBLE}, Annex B, fabric #24 (polyester satin)`, evidence: "measured" },
       { what: "bending", value: "17.1 µN·m (B 0.134/0.215 gf·cm²/cm)", from: "same specimen, Annex C", evidence: "measured" },
@@ -86,7 +86,7 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "linen", name: "Linen",
     says: "A plain linen, 250 g/m²: twice the shirting's weight and five times its bending stiffness; it hangs in broad, firm folds.",
     fabric: { name: "linen (Luible #4)", areal_g_m2: 250, bending_Nm: 2.26e-5, tensile_N_m: kesTensile((4.38 + 9.63) / 2) },
-    look: { colour: "#7d8c5f", lining: "#6a774f", sheen: "#d6dfbd", weave: "plain", yarnPitchMm: 1.6, thickness: 0.0015, nap: 0.35, wrinkleMm: 22 }, edge: "hem",
+    look: { colour: "#7d8c5f", lining: "#6a774f", sheen: "#d6dfbd", weave: "plain", yarnPitchMm: 1.6, thickness: 0.0015, nap: 0.35, wrinkleMm: 22, roughness: 0.97, normalDepth: 0.78, wrinkleScale: 0.36 }, edge: "hem",
     sources: [
       { what: "areal density", value: "250 g/m²", from: `${LUIBLE}, Annex B, fabric #4 (100 % linen, plain)`, evidence: "measured" },
       { what: "bending", value: "22.6 µN·m (B 0.279/0.181 gf·cm²/cm)", from: "same specimen, Annex C", evidence: "measured" },
@@ -119,7 +119,7 @@ export const MATERIALS: DrapeMaterial[] = [
     id: "leather", name: "Leather",
     says: "A garment leather 1.68 mm thick, 815 g/m²: more than twice the wool's weight and bending stiffness; the jacket stands stiff and creases in a few heavy folds.",
     fabric: { name: "leather (Luible #32)", areal_g_m2: 815, bending_Nm: 3.0e-4, tensile_N_m: 10000 },
-    look: { colour: "#5b3524", lining: "#3f2418", sheen: "#9a6a4c", weave: "plain", yarnPitchMm: 0.25, thickness: 0.0017, nap: 0.05, wrinkleMm: 34 }, edge: "hem",
+    look: { colour: "#5b3524", lining: "#3f2418", sheen: "#a87656", weave: "plain", yarnPitchMm: 0.25, thickness: 0.0017, nap: 0.08, wrinkleMm: 34, finish: "leather", roughness: 0.52, specular: 0.48, normalDepth: 0.45, wrinkleScale: 0.14 }, edge: "hem",
     sources: [
       { what: "areal density", value: "815 g/m²", from: `${LUIBLE}, Annex B, fabric #32 (leather, 1.68 mm)`, evidence: "measured" },
       { what: "bending", value: "300 µN·m (B 3.964/2.154 gf·cm²/cm)", from: "same specimen, Annex C", evidence: "measured" },

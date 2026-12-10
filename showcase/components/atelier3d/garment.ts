@@ -89,6 +89,23 @@ export function dressCloth(topology: GarmentTopology, flat: ArrayLike<number>, f
   for (const seam of topology.seams) for (const side of [seam.side_a, seam.side_b]) {
     for (let i = 1; i < side.length; i++) { sewn.add(key(side[i - 1], side[i])); seamEdges.push(side[i - 1], side[i]); }
   }
+  if (topology.weld && topology.weld.length === n) {
+    const w = topology.weld;
+    const weldUse = new Map<string, number>();
+    const openEdges: [number, number][] = [];
+    for (const [e, uses] of count) if (uses === 1) {
+      const a = Math.floor(e / n), b = e % n;
+      openEdges.push([a, b]);
+      const wa = w[a], wb = w[b];
+      const wk = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`;
+      weldUse.set(wk, (weldUse.get(wk) ?? 0) + 1);
+    }
+    for (const [a, b] of openEdges) {
+      const wa = w[a], wb = w[b];
+      const wk = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`;
+      if ((weldUse.get(wk) ?? 0) >= 2 && !sewn.has(key(a, b))) { sewn.add(key(a, b)); seamEdges.push(a, b); }
+    }
+  }
   for (const [e, uses] of count) if (uses === 1 && !sewn.has(e)) cutEdges.push(Math.floor(e / n), e % n);
   shell.attribute("seamDistance", distanceTo(seamEdges, flat, topology), 1);
   shell.attribute("cutDistance", distanceTo(cutEdges, flat, topology), 1);

@@ -96,6 +96,57 @@ export function sprigPrint() {
   return map;
 }
 
+/** Seamless pebbled grain maps for garment leather (organic cellular grain, not woven yarns). */
+export function leatherMaps(anisotropy = 8) {
+  const N = 256;
+  const cells = 18;
+  // Deterministic periodic Voronoi pebble sites in [0, cells)^2.
+  const pts: [number, number][] = [];
+  let s = 1337;
+  const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648);
+  for (let cy = 0; cy < cells; cy++) for (let cx = 0; cx < cells; cx++) {
+    pts.push([cx + 0.18 + 0.64 * rnd(), cy + 0.18 + 0.64 * rnd()]);
+  }
+  const heights = new Float32Array(N * N);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const gx = (x + 0.5) * cells / N, gy = (y + 0.5) * cells / N;
+    const ix = Math.floor(gx), iy = Math.floor(gy);
+    let d1 = 1e9, d2 = 1e9;
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      const cx = ((ix + ox) % cells + cells) % cells, cy = ((iy + oy) % cells + cells) % cells;
+      const [px, py] = pts[cy * cells + cx];
+      const dx = (ix + ox - cx + px) - gx, dy = (iy + oy - cy + py) - gy;
+      const d = Math.hypot(dx, dy);
+      if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+    }
+    const crease = Math.min(1, (d2 - d1) * 2.8);
+    const dome = Math.sqrt(Math.max(0, 1 - Math.min(1, d1 * 1.15) ** 2));
+    heights[y * N + x] = 0.25 + 0.55 * crease + 0.20 * dome;
+  }
+  const colour = new Uint8Array(N * N * 4), normal = new Uint8Array(N * N * 4);
+  const at = (x: number, y: number) => heights[((y + N) % N) * N + (x + N) % N];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const k = 4 * (y * N + x), h = heights[y * N + x];
+    const value = Math.max(0, Math.min(255, Math.round(255 * (0.88 + 0.12 * h))));
+    colour.set([value, value, value, 255], k);
+    const dx = (at(x + 1, y) - at(x - 1, y)) * 1.6, dy = (at(x, y + 1) - at(x, y - 1)) * 1.6;
+    const inv = 1 / Math.hypot(dx, dy, 1);
+    normal.set([Math.round(127.5 * (1 - dx * inv)), Math.round(127.5 * (1 - dy * inv)), Math.round(127.5 * (1 + inv)), 255], k);
+  }
+  function texture(data: Uint8Array, colorSpace: THREE.ColorSpace) {
+    const map = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+    map.colorSpace = colorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.generateMipmaps = true;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.anisotropy = anisotropy;
+    map.needsUpdate = true;
+    return map;
+  }
+  return { colour: texture(colour, THREE.SRGBColorSpace), normal: texture(normal, THREE.NoColorSpace) };
+}
+
 export interface Fabric {
   /** Face colour of the cloth. */
   colour: string;
@@ -112,6 +163,16 @@ export interface Fabric {
   nap?: number;
   /** Wavelength in millimetres of the fine wrinkles drawn where the cloth is compressed. A stiffer cloth wrinkles wider. */
   wrinkleMm?: number;
+  /** Surface optical finish: matte woven yarn (default), lustrous silk/satin, or pebbled semi-gloss leather. */
+  finish?: "woven" | "silk" | "leather";
+  /** Override surface roughness (0..1); defaults by finish (woven 0.96, silk 0.45, leather 0.52). */
+  roughness?: number;
+  /** Override specular intensity (0..1); defaults by finish. */
+  specular?: number;
+  /** Override micro-texture normal map depth; defaults by finish. */
+  normalDepth?: number;
+  /** Override procedural micro-wrinkle gain (0..1); keeps leather smooth and woven folds crisp. */
+  wrinkleScale?: number;
   /**
    * A print on the face, in place of the plain colour. It is laid out in flat-pattern coordinates, so it runs with
    * each piece's grain, breaks at the seams as a cut print does, and follows the cloth as it drapes.
@@ -137,22 +198,30 @@ export interface ClothShaderHook {
 }
 
 export function clothMaterial(fabric: Fabric, reverse = false, inject?: ClothShaderHook) {
-  const maps = weaveMaps(fabric.weave);
-  const repeat = weaveRepeat(fabric.yarnPitchMm);
+  const finish = fabric.finish ?? "woven";
+  const isLeather = finish === "leather" && !reverse;
+  const isSilk = finish === "silk";
+  const maps = isLeather ? leatherMaps() : weaveMaps(fabric.weave);
+  const repeat = isLeather ? 14 : weaveRepeat(fabric.yarnPitchMm);
   maps.colour.repeat.set(repeat, repeat);
   maps.normal.repeat.set(repeat, repeat);
-  // Cloth is matte: almost no mirror-like highlight, and a soft return of light from the fibres at grazing
-  // angles. A tight highlight is what makes a smooth simulated surface read as plastic.
+  const normalDepth = fabric.normalDepth ?? (isLeather ? 0.45 : isSilk ? 0.28 : 0.65);
+  const roughness = reverse ? (isLeather ? 0.95 : 0.96) : fabric.roughness ?? (isLeather ? 0.52 : isSilk ? 0.46 : 0.96);
+  const specularIntensity = reverse ? 0.12 : fabric.specular ?? (isLeather ? 0.48 : isSilk ? 0.44 : 0.14);
+  const sheen = reverse ? 0.2 : fabric.nap ?? (isLeather ? 0.08 : isSilk ? 0.55 : 0.6);
+  const sheenRoughness = isSilk ? 0.38 : isLeather ? 0.6 : 0.85;
   const print = fabric.print && !reverse ? sprigPrint() : null;
   const material = new THREE.MeshPhysicalMaterial({
     color: reverse ? fabric.lining : print ? "#ffffff" : fabric.colour,
-    map: maps.colour, normalMap: maps.normal, normalScale: new THREE.Vector2(0.7, 0.7),
-    roughness: 1, metalness: 0, specularIntensity: 0.16,
-    sheen: reverse ? 0.2 : fabric.nap ?? 0.6, sheenRoughness: 0.85, sheenColor: fabric.sheen,
-    side: THREE.FrontSide, envMapIntensity: 0.9,
+    map: maps.colour, normalMap: maps.normal, normalScale: new THREE.Vector2(normalDepth, normalDepth),
+    roughness, metalness: 0, specularIntensity,
+    clearcoat: isLeather ? 0.12 : 0, clearcoatRoughness: 0.48,
+    sheen, sheenRoughness, sheenColor: fabric.sheen,
+    side: THREE.FrontSide, envMapIntensity: isLeather || isSilk ? 1.05 : 0.9,
   });
   // The scene may change these while it runs (the gain is zero while pieces are still being assembled).
-  const uniforms = { wrinkleLength: { value: (fabric.wrinkleMm ?? 11) / 1000 }, wrinkleGain: { value: 0.62 } };
+  const defaultWrinkle = fabric.wrinkleScale ?? (isLeather ? 0.16 : isSilk ? 0.36 : 0.42);
+  const uniforms = { wrinkleLength: { value: (fabric.wrinkleMm ?? 11) / 1000 }, wrinkleGain: { value: defaultWrinkle } };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms, inject?.uniforms, { yarnsPerMetre: { value: 1000 / fabric.yarnPitchMm } },
       print ? { clothPrint: { value: print } } : null);
@@ -183,11 +252,11 @@ vec2 clothWrinkle(vec2 at, vec2 across){
   diffuseColor.rgb *= texture2D(clothPrint, clothMetres * ${(1 / PRINT_TILE_M).toFixed(4)}).rgb;` : ""}
   // Uneven dye take-up and nap at a few centimetres, not a flat fill.
   float mottle = clothNoise(clothMetres * 38.) * .62 + clothNoise(clothMetres * 131.) * .38;
-  diffuseColor.rgb *= .93 + .14 * mottle;
+  diffuseColor.rgb *= .93 + .14 * mottle;${isLeather ? "" : `
   // Yarn-to-yarn unevenness: faint streaks along warp and weft, faded out before they alias.
   vec2 yarn = clothMetres * yarnsPerMetre;
   float streaks = clothNoise(vec2(yarn.x, clothMetres.y * 9.)) + clothNoise(vec2(clothMetres.x * 9., yarn.y)) - 1.;
-  diffuseColor.rgb *= 1. + .11 * streaks * (1. - smoothstep(.35, 1.1, max(fwidth(yarn.x), fwidth(yarn.y))));
+  diffuseColor.rgb *= 1. + .11 * streaks * (1. - smoothstep(.35, 1.1, max(fwidth(yarn.x), fwidth(yarn.y))));`}
   // The bottom of a fold sees less of the room than a ridge does. Curvature is in 1/m: a body's own roundness
   // (a radius of 10 cm or more) is left alone, and a fold 2 to 3 cm in radius is fully shaded.
   float bend = ${reverse ? "-" : ""}clothFold;
@@ -208,6 +277,6 @@ vec2 clothWrinkle(vec2 at, vec2 across){
   ${inject?.colour ?? ""}`).replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
   normal = clothBump(-vViewPosition, normal, wrinkleHeight);`);
   };
-  material.customProgramCacheKey = () => "atelier-cloth-3-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
+  material.customProgramCacheKey = () => "atelier-cloth-4-" + finish + "-" + (reverse ? "reverse-" : "face-") + (print ? "print-" : "") + (inject?.key ?? "plain");
   return { material, uniforms, dispose() { material.dispose(); maps.colour.dispose(); maps.normal.dispose(); print?.dispose(); } };
 }
