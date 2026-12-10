@@ -23,15 +23,17 @@ export const OUTFITS: Outfit[] = [
   {
     id: "zouave",
     title: "The New York Zouave",
-    detail: "Braided jacket · vest · gathered trousers · fez · sash",
-    lead: "The red-and-blue Zouave of the 5th New York: an open jacket in double braid with a trefoil on each front, a vest beneath, full trousers, a sash and a tall fez; the younger child's in royal blue.",
+    detail: "Braided jacket · vest · shirt · gathered trousers · sash · fez · belt and cartridge box",
+    lead: "The red-and-blue Zouave of the 5th New York: an open jacket in double braid with a trefoil on each front, a vest and a white shirt beneath, full red trousers, a wound sash, a tall fez, and a leather belt with its brass plate and cartridge box; the younger child's in royal blue.",
     ages: BOTH,
     garments: [
       { id: "zouave_bolero", name: "Jacket", how: "Open and collarless, edged all round in a double braid, a braided trefoil high on each front. At age 5 the trefoil's braid runs down to a false pocket filled with red cloth and a braid band rings each cuff; at age 2, in royal blue, it curls out to the side seam and the cuff band comes to a point." },
       { id: "vest", name: "Vest", how: "Sleeveless and close. At age 5 it buttons down the front with five buttons over a 16 mm overlap; at age 2, in royal blue, it meets edge to edge with braided edges and neck." },
       { id: "zouave_trousers", name: "Trousers", how: "Full legs gathered into calf cuffs and bloused over them, with an elastic waist casing.", lower: true },
-      { id: "fez", name: "Fez", how: "A tall tapered crown and a round tip." },
+      { id: "shirt", name: "Shirt", how: "White cotton with a button front and a narrow stand collar, edged at age 5 in a gathered frill (plain at age 2, under the closed vest); full sleeves gathered into buttoned wrist bands." },
       { id: "sash", name: "Sash", how: "A long sash wound round the waist over the trousers: red at age 5, royal blue at age 2." },
+      { id: "fez", name: "Fez", how: "A tall tapered red felt crown and a round tip; at age 5 a red tassel hangs over the right side." },
+      { id: "gear", name: "Belt and cartridge box", how: "A brown leather waist belt worn over the sash, closed by an oval brass plate. At age 5 a large cartridge box rides on the belt at the right front under a brown cross strap from the right shoulder; at age 2 a small tan box hangs at the left hip from a tan cross strap." },
     ],
   },
   {

@@ -24,7 +24,8 @@ const PUBLIC = path.join(SITE, "public/exhibits/outfits");
 const both = (a, b) => ({ "toddler-2y": a, "child-5y": b });
 const OUTFITS = {
   zouave: { ws: both("p3-zouave-2y", "p3-zouave-5y"),
-    garments: { zouave_bolero: "jacket", vest: "vest", zouave_trousers: "trousers", fez: "fez", sash: "sash" } },
+    garments: { zouave_bolero: "jacket", vest: "vest", zouave_trousers: "trousers", shirt: "shirt", sash: "sash", fez: "fez",
+      gear: "gear" } },
   "zouave-turban": { ws: { "toddler-2y": "p1-zouave-2y" },
     garments: { jacket: "jacket", trousers: "trousers", cap: "cap", sash: "sash", gaiters: "gaiters" } },
   "hussar-dolman": { ws: both("p2-hussar-2y", "p2-hussar-5y"),
