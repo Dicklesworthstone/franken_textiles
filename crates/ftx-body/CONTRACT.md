@@ -225,8 +225,15 @@ vertex counts; `tests/drape_poses.rs::the_hand_colliders_keep_source_vertices_an
 checks all three against the admitted model (it is ignored where the model is absent; its `Full`
 assertions were replayed on the model on 2026-11-21: 11026 vertices, four caps against the wrist
 collider's six, no kept vertex moved, no self-intersecting pair in 143780 and 144062 tested).
-`HandCollider::drape_pose_line` is the one sentence reports carry about the pose and what the collider
-leaves out of contact. The pinned detailed face has intersections even with correct upstream coordinates. This
+`HandCollider::drape_pose_line` (and `drape_pose_line_with_limbs`) is the one sentence reports carry
+about the pose and what the collider leaves out of contact. `clothing_skin_with_limbs` additionally takes
+a `FootCollider`: `Convex` (canonical CLI/WASM default for `ftx-nts7`) trims each ankle on a flat plane
+`0.5 mm` proximal to the most proximal displayed foot vertex and encloses 100% of every trimmed foot
+vertex inside a closed, outward 3D convex polyhedron separated `+0.35 mm` distally from the shin cap,
+eliminating the displayed-foot blind spot for ankle-level trousers without toe-web self-intersections;
+`Ankle` retains the legacy ankle-capped collider bit-identically. `displayed_triangle_limb_region` names
+the exact displayed foot or hand crossed by a replay-contact triangle index. The pinned detailed face has
+intersections even with correct upstream coordinates. This
 clothing proxy preserves retained source vertices exactly and identifies synthetic cap centres;
 consumers still require the strict full-surface intersection audit. `SkinMesh::audit_self_intersections`
 evaluates exact `ftx_core::intersection::indexed_triangle_pair` crossings/contacts over a deterministic

@@ -29,14 +29,14 @@ pub mod tape;
 
 pub use data::{AnnyData, default_model_path};
 pub use drape::{
-    DEFAULT_POSE_AUDIT_PAIR_BUDGET, ElbowPose, HandCollider, HandPose, JointRotation,
+    DEFAULT_POSE_AUDIT_PAIR_BUDGET, ElbowPose, FootCollider, HandCollider, HandPose, JointRotation,
     LBS_VOLUME_CHANGE_ADVISORY_FRACTION, LegJointPose, Legs, Pose, PoseGeometryReport, SPINE_BONES,
     SkinIntersectionAudit, SkinMesh, SkinReport, TORSO_LIMITS_DEG, ThumbPose, TorsoPose,
     body_pose_geometry_json, body_pose_geometry_json_with_skinning, clothing_skin,
-    clothing_skin_with_hands, joint_rotations, joint_rotations_with_thumbs, nappy_local_changes,
-    pose_deltas, pose_deltas_with_thumbs, pose_deltas_with_torso,
-    pose_rotation_vectors_with_thumbs, posed_skin, posed_skin_with_skinning, skin_mesh,
-    torso_rotations, trimmed_skin,
+    clothing_skin_with_hands, clothing_skin_with_limbs, displayed_triangle_limb_region,
+    joint_rotations, joint_rotations_with_thumbs, nappy_local_changes, pose_deltas,
+    pose_deltas_with_thumbs, pose_deltas_with_torso, pose_rotation_vectors_with_thumbs, posed_skin,
+    posed_skin_with_skinning, skin_mesh, torso_rotations, trimmed_skin,
 };
 pub use fit::{
     FREE, MAX_NAPPY_SIZE, N_PHENOTYPE, N_TAPE, NappyOccupancy, TAPE_FIELDS, TapeFit, TapeResidual,

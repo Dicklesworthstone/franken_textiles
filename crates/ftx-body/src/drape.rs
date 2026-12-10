@@ -2071,6 +2071,43 @@ impl HandCollider {
         }
     }
 
+    /// Like [`Self::drape_pose_line_with_arms`], naming the foot collider as well when feet are
+    /// enclosed in convex hulls (`FootCollider::Convex`, `ftx-nts7`). With `FootCollider::Ankle`
+    /// this returns the exact same wording as [`Self::drape_pose_line_with_arms`].
+    #[must_use]
+    pub fn drape_pose_line_with_limbs(
+        self,
+        arm_deg: f64,
+        arms: Option<ArmPose>,
+        feet: FootCollider,
+    ) -> String {
+        if feet.is_ankle() {
+            return self.drape_pose_line_with_arms(arm_deg, arms);
+        }
+        let angles = match arms {
+            None => format!("arms at {arm_deg}° and straight"),
+            Some(arms) => format!(
+                "left arm at {}° and right arm at {}°, both straight",
+                arms.left_abduction_deg, arms.right_abduction_deg
+            ),
+        };
+        match self {
+            Self::Wrist => format!(
+                "drape: {angles}, hands left out of contact, foot collider convex (enclosed convex foot hulls)"
+            ),
+            Self::Palm | Self::Knuckle => format!(
+                "drape: {angles}, hand collider {} (outer fingers left out of contact), foot collider convex (enclosed convex foot hulls)",
+                self.as_str()
+            ),
+            Self::Full => format!(
+                "drape: {angles}, hand collider full, foot collider convex (enclosed convex foot hulls)"
+            ),
+            Self::Convex => format!(
+                "drape: {angles}, hand collider convex (enclosed convex hand hulls), foot collider convex (enclosed convex foot hulls)"
+            ),
+        }
+    }
+
     /// The bones whose regions are cut away from each hand, right then left. None for the whole hand.
     const fn roots(self) -> &'static [&'static str] {
         match self {
@@ -2104,6 +2141,56 @@ impl HandCollider {
     }
 }
 
+/// How much of each foot enters the drape's body collider (`ftx-nts7`).
+///
+/// The displayed body always has feet. `FootCollider::Ankle` keeps the reference collider (feet cut
+/// at `foot.R/L` and capped, so ankle cuffs have no foot surface in solver contact). `FootCollider::Convex`
+/// encloses each foot in a watertight, strictly outward 3D convex hull distal to a planar ankle cut,
+/// mirroring [`HandCollider::Convex`]: zero toe-web self-intersections, 100% coverage of every displayed
+/// foot triangle, and no anatomical or fit claim beyond the model's shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FootCollider {
+    /// Capped at the ankles (the reference collider; feet left out of solver contact).
+    Ankle,
+    /// Watertight 3D convex hull enclosing each foot strictly distal to the trimmed ankle cap.
+    #[default]
+    Convex,
+}
+
+impl FootCollider {
+    /// Returns `true` for the reference collider, capped at the ankles.
+    #[must_use]
+    pub const fn is_ankle(self) -> bool {
+        matches!(self, Self::Ankle)
+    }
+
+    /// Returns `true` for the enclosed convex foot-hull collider.
+    #[must_use]
+    pub const fn is_convex(self) -> bool {
+        matches!(self, Self::Convex)
+    }
+
+    /// Stable CLI/report identifier (`"ankle"` or `"convex"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ankle => "ankle",
+            Self::Convex => "convex",
+        }
+    }
+
+    /// Parses `"ankle"` or `"convex"`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "ankle" => Some(Self::Ankle),
+            "convex" => Some(Self::Convex),
+            _ => None,
+        }
+    }
+}
+
 /// [`clothing_skin`] with a choice of hand collider. [`HandCollider::Wrist`] is exactly `clothing_skin`.
 ///
 /// The feet and the paired levator05 regions are capped as before. All retained source vertices stay
@@ -2120,8 +2207,26 @@ pub fn clothing_skin_with_hands(
     vertices: &[Vec3],
     hands: HandCollider,
 ) -> Result<SkinMesh, Refusal> {
-    if hands == HandCollider::Convex {
-        return convex_hand_clothing_skin(model, vertices);
+    clothing_skin_with_limbs(model, vertices, hands, FootCollider::Ankle)
+}
+
+/// [`clothing_skin`] with explicit choices for both hand and foot colliders.
+///
+/// Passing [`FootCollider::Ankle`] is bit-identical to [`clothing_skin_with_hands`]. Passing
+/// [`FootCollider::Convex`] encloses each foot (`foot.R/L` and toes) in a closed, outward-wound 3D
+/// convex polyhedron strictly separated distal to a planar ankle cap (`+0.35 mm`), using the same
+/// exact-predicate hull construction as [`HandCollider::Convex`].
+///
+/// # Errors
+/// As [`trimmed_skin`], or if a convex limb boundary loop / hull is degenerate.
+pub fn clothing_skin_with_limbs(
+    model: &AnnyModel,
+    vertices: &[Vec3],
+    hands: HandCollider,
+    feet: FootCollider,
+) -> Result<SkinMesh, Refusal> {
+    if hands == HandCollider::Convex || feet == FootCollider::Convex {
+        return convex_limb_clothing_skin(model, vertices, hands, feet);
     }
     let mut roots = hands.roots().to_vec();
     roots.extend(["foot.R", "foot.L"]);
@@ -2133,12 +2238,86 @@ pub fn clothing_skin_with_hands(
     trimmed_skin(model, vertices, &roots)
 }
 
-/// Build the [`HandCollider::Convex`] collider: trims feet/levator05 as usual, trims each wrist
-/// strictly on a flat plane `0.5 mm` proximal to the most proximal displayed hand vertex so zero
-/// hand or wrist triangles protrude behind the cut plane, caps the trimmed forearm opening, and
-/// appends a closed, strictly outward 3D convex polyhedron enclosing 100% of every trimmed wrist
-/// and hand vertex strictly distal to the forearm cap (`+0.35 mm` separation).
-fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<SkinMesh, Refusal> {
+/// Classify whether triangle `triangle_index` of the displayed skin belongs to a foot or hand bone
+/// subtree (`"right foot"`, `"left foot"`, `"right hand"`, `"left hand"`), so a displayed-body
+/// crossing refusal can name the actual limb and its repair without guessing.
+#[must_use]
+pub fn displayed_triangle_limb_region(
+    model: &AnnyModel,
+    display: &SkinMesh,
+    triangle_index: usize,
+) -> Option<&'static str> {
+    let tri = *display.triangles.get(triangle_index)?;
+    let data = model.data();
+    let bone_count = data.header.counts.bones;
+    let parents = &data.header.labels.bone_parents;
+    let k = data.header.counts.influences;
+    if k == 0
+        || parents.len() != bone_count
+        || data.vertex_bone_weights.len() != data.header.counts.vertices.checked_mul(k)?
+        || data.vertex_bone_indices.len() != data.vertex_bone_weights.len()
+    {
+        return None;
+    }
+    let dom_bone = |sv: usize| -> Option<usize> {
+        if sv >= data.header.counts.vertices {
+            return None;
+        }
+        let row = &data.vertex_bone_weights[sv * k..(sv + 1) * k];
+        let best = (0..k).fold(0, |b, j| if row[j] > row[b] { j } else { b });
+        Some(data.vertex_bone_indices[sv * k + best] as usize)
+    };
+    let mut tri_bones = [None; 3];
+    for (slot, v) in tri_bones.iter_mut().zip(tri) {
+        let &sv = display.source_vertex.get(v)?;
+        *slot = dom_bone(sv);
+    }
+    let in_subtree = |root_label: &str| -> bool {
+        let Some(root) = model.bone_index(root_label) else {
+            return false;
+        };
+        tri_bones.iter().flatten().any(|&b| {
+            let mut cur = b;
+            for _ in 0..=bone_count {
+                if cur == root {
+                    return true;
+                }
+                let Some(&p) = parents.get(cur) else {
+                    return false;
+                };
+                match usize::try_from(p) {
+                    Ok(parent) if parent < cur => cur = parent,
+                    _ => return false,
+                }
+            }
+            false
+        })
+    };
+    for (root, name) in [
+        ("foot.R", "right foot"),
+        ("foot.L", "left foot"),
+        ("wrist.R", "right hand"),
+        ("wrist.L", "left hand"),
+    ] {
+        if in_subtree(root) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Build a collider with convex 3D polyhedron enclosures on hands (`HandCollider::Convex`) and/or
+/// feet (`FootCollider::Convex`): trims every requested distal limb strictly on a flat plane
+/// `0.5 mm` proximal to the most proximal displayed limb vertex so zero distal triangles protrude
+/// behind the cut plane, caps the trimmed limb opening, and appends a closed, strictly outward 3D
+/// convex polyhedron enclosing 100% of every trimmed limb vertex strictly distal to the cap
+/// (`+0.35 mm` separation).
+fn convex_limb_clothing_skin(
+    model: &AnnyModel,
+    vertices: &[Vec3],
+    hands: HandCollider,
+    feet: FootCollider,
+) -> Result<SkinMesh, Refusal> {
     let data = model.data();
     let bone_count = data.header.counts.bones;
     let parents = &data.header.labels.bone_parents;
@@ -2176,7 +2355,13 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
         Ok(mask)
     };
 
-    let mut base_roots = vec!["foot.R", "foot.L"];
+    let mut base_roots: Vec<&str> = Vec::new();
+    if hands != HandCollider::Convex {
+        base_roots.extend(hands.roots().iter().copied());
+    }
+    if feet != FootCollider::Convex {
+        base_roots.extend(["foot.R", "foot.L"]);
+    }
     base_roots.extend(
         ["levator05.R", "levator05.L"]
             .into_iter()
@@ -2188,45 +2373,55 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
         .collect();
 
     let full = skin_mesh(vertices, &data.faces)?;
-    let mut side_hulls: Vec<(Vec<Vec3>, Vec<[usize; 3]>)> = Vec::with_capacity(2);
-    let mut trim_roots: Vec<String> = Vec::with_capacity(2 + base_roots.len());
+    let mut limb_specs: Vec<(&str, &str, &str)> = Vec::with_capacity(4);
+    if hands == HandCollider::Convex {
+        limb_specs.extend([
+            ("wrist.R", "lowerarm02.R", "convex_hand.R"),
+            ("wrist.L", "lowerarm02.L", "convex_hand.L"),
+        ]);
+    }
+    if feet == FootCollider::Convex {
+        limb_specs.extend([
+            ("foot.R", "lowerleg02.R", "convex_foot.R"),
+            ("foot.L", "lowerleg02.L", "convex_foot.L"),
+        ]);
+    }
+    let mut side_hulls: Vec<(Vec<Vec3>, Vec<[usize; 3]>)> = Vec::with_capacity(limb_specs.len());
+    let mut trim_roots: Vec<String> = Vec::with_capacity(limb_specs.len() + base_roots.len());
 
-    for (wrist_label, forearm_label, convex_label) in [
-        ("wrist.R", "lowerarm02.R", "convex_hand.R"),
-        ("wrist.L", "lowerarm02.L", "convex_hand.L"),
-    ] {
-        let wrist_bone = bone(model, wrist_label)?;
-        let in_hand_bone = subtree_mask(&[wrist_label])?;
-        let hand_flag: Vec<bool> = full
+    for (distal_label, parent_label, convex_label) in limb_specs {
+        let distal_bone = bone(model, distal_label)?;
+        let in_distal_bone = subtree_mask(&[distal_label])?;
+        let distal_flag: Vec<bool> = full
             .source_vertex
             .iter()
-            .map(|&sv| in_hand_bone[dom_bone(sv)])
+            .map(|&sv| in_distal_bone[dom_bone(sv)])
             .collect();
-        let raw_hand_verts: Vec<Vec3> = full
+        let raw_distal_verts: Vec<Vec3> = full
             .vertices
             .iter()
-            .zip(&hand_flag)
+            .zip(&distal_flag)
             .filter_map(|(&v, &h)| h.then_some(v))
             .collect();
-        // Minimal synthetic rigs can declare `wrist.R`/`wrist.L` bones with zero hand vertices
-        // attached; matching `trimmed_skin`, skip enclosing a hand that has no mesh vertices.
-        if raw_hand_verts.is_empty() {
+        // Minimal synthetic rigs can declare limb bones with zero vertices attached;
+        // matching `trimmed_skin`, skip enclosing a limb that has no mesh vertices.
+        if raw_distal_verts.is_empty() {
             continue;
         }
-        let forearm_bone = match model.bone_index(forearm_label) {
+        let parent_bone = match model.bone_index(parent_label) {
             Some(idx) => idx,
-            None => match usize::try_from(parents[wrist_bone]) {
+            None => match usize::try_from(parents[distal_bone]) {
                 Ok(parent) if parent < bone_count => parent,
-                _ => bone(model, forearm_label)?,
+                _ => bone(model, parent_label)?,
             },
         };
 
-        // Extract the exact complete boundary loop of the `!hand_flag` forearm triangles so
-        // Newell's normal matches the full circumference of the wrist section.
+        // Extract the exact complete boundary loop of the `!distal_flag` proximal triangles so
+        // Newell's normal matches the full circumference of the wrist/ankle section.
         let mut kept_dir: std::collections::BTreeSet<(usize, usize)> =
             std::collections::BTreeSet::new();
         for &[a, b, c] in &full.triangles {
-            if !hand_flag[a] && !hand_flag[b] && !hand_flag[c] {
+            if !distal_flag[a] && !distal_flag[b] && !distal_flag[c] {
                 kept_dir.insert((a, b));
                 kept_dir.insert((b, c));
                 kept_dir.insert((c, a));
@@ -2249,46 +2444,46 @@ fn convex_hand_clothing_skin(model: &AnnyModel, vertices: &[Vec3]) -> Result<Ski
                 }
             }
         }
-        if ring_verts.len() < 3 || raw_hand_verts.len() < 4 {
+        if ring_verts.len() < 3 || raw_distal_verts.len() < 4 {
             return Err(Refusal::new(
                 RefusalCode::DegenerateGeometry,
-                format!("cannot extract complete wrist ring for {wrist_label}"),
+                format!("cannot extract complete boundary ring for {distal_label}"),
             ));
         }
         let ring_center =
             ring_verts.iter().copied().fold(Vec3::ZERO, |a, b| a + b) / ring_verts.len() as f64;
-        let hand_center = raw_hand_verts
+        let distal_center = raw_distal_verts
             .iter()
             .copied()
             .fold(Vec3::ZERO, |a, b| a + b)
-            / raw_hand_verts.len() as f64;
+            / raw_distal_verts.len() as f64;
         let ring_idx: Vec<usize> = (0..ring_verts.len()).collect();
         let n_distal =
-            crate::hand_hull::ring_normal(&ring_verts, &ring_idx, hand_center - ring_center)?;
+            crate::hand_hull::ring_normal(&ring_verts, &ring_idx, distal_center - ring_center)?;
 
-        // Planar trim at s_trim = (most proximal displayed hand vertex) - 0.5 mm so EVERY
-        // kept forearm vertex near the wrist has s <= s_trim while EVERY displayed hand vertex
-        // has s >= s_trim + 0.5 mm. Every trimmed forearm lip vertex is included inside the
-        // convex hull so zero displayed triangles are ever uncovered.
-        let s_hand_min = raw_hand_verts
+        // Planar trim at s_trim = (most proximal displayed limb vertex) - 0.5 mm so EVERY
+        // kept proximal vertex near the joint has s <= s_trim while EVERY displayed distal vertex
+        // has s >= s_trim + 0.5 mm. Every trimmed lip vertex is included inside the convex hull
+        // so zero displayed triangles are ever uncovered.
+        let s_distal_min = raw_distal_verts
             .iter()
             .map(|&v| (v - ring_center).dot(n_distal))
             .fold(f64::INFINITY, f64::min);
-        let s_trim = s_hand_min - 0.0005;
+        let s_trim = s_distal_min - 0.0005;
 
         let mut side_dropped = vec![false; full.vertices.len()];
-        let mut enclosed_verts: Vec<Vec3> = Vec::with_capacity(raw_hand_verts.len() + 64);
+        let mut enclosed_verts: Vec<Vec3> = Vec::with_capacity(raw_distal_verts.len() + 64);
         for (i, &sv) in full.source_vertex.iter().enumerate() {
             let db = dom_bone(sv);
             let s = (full.vertices[i] - ring_center).dot(n_distal);
-            if in_hand_bone[db] || (db == forearm_bone && s > s_trim) {
+            if in_distal_bone[db] || (db == parent_bone && s > s_trim) {
                 side_dropped[i] = true;
                 dropped[sv] = true;
                 enclosed_verts.push(full.vertices[i]);
             }
         }
-        // Gather the trimmed forearm boundary ring vertices (all at s <= s_trim) so the convex
-        // hull proximal face matches the forearm circumference cleanly.
+        // Gather the trimmed proximal boundary ring vertices (all at s <= s_trim) so the convex
+        // hull proximal face matches the limb circumference cleanly.
         let mut trimmed_ring_verts: Vec<Vec3> = Vec::new();
         let mut seen_ring = std::collections::BTreeSet::new();
         for &[a, b, c] in &full.triangles {
@@ -3853,6 +4048,174 @@ mod tests {
                 assert_eq!(*root, format!("finger{}-{joint}.{side}", index % 5 + 1));
             }
         }
+        // FootCollider labels and limb pose lines match HandCollider conventions and preserve
+        // Ankle wording bit-for-bit.
+        assert_eq!(FootCollider::default(), FootCollider::Convex);
+        assert_eq!(FootCollider::parse("ankle"), Some(FootCollider::Ankle));
+        assert_eq!(FootCollider::parse("convex"), Some(FootCollider::Convex));
+        assert_eq!(FootCollider::parse("shoe"), None);
+        assert!(FootCollider::Ankle.is_ankle());
+        assert!(FootCollider::Convex.is_convex());
+        assert_eq!(
+            HandCollider::Convex.drape_pose_line_with_limbs(35.0, None, FootCollider::Ankle),
+            HandCollider::Convex.drape_pose_line(35.0)
+        );
+        assert_eq!(
+            HandCollider::Convex.drape_pose_line_with_limbs(35.0, None, FootCollider::Convex),
+            "drape: arms at 35° and straight, hand collider convex (enclosed convex hand hulls), foot collider convex (enclosed convex foot hulls)"
+        );
+    }
+
+    #[test]
+    fn convex_foot_collider_encloses_displayed_foot_without_self_intersections() {
+        // Synthetic leg+foot cylinder (right shin + protruding forefoot below ankle) plus left
+        // foot bone with zero vertices (matching minimal rig handling) and wrist bones.
+        let mut verts = Vec::new();
+        let mut weights = Vec::new();
+        let mut indices = Vec::new();
+        let mut faces = Vec::new();
+        let ring_n = 8usize;
+        // Bone indices: 0=root, 1=lowerleg02.R, 2=foot.R, 3=toe1-1.R, 4=foot.L, 5=wrist.R, 6=wrist.L
+        let rings: &[(f64, f64, f64, f64, u32)] = &[
+            (0.20, 0.0, 0.04, 0.04, 0),     // upper shin (root)
+            (0.10, 0.0, 0.035, 0.035, 1),   // lower shin (lowerleg02.R)
+            (0.06, 0.0, 0.030, 0.030, 1),   // ankle rim (lowerleg02.R)
+            (0.04, -0.02, 0.032, 0.045, 2), // instep (foot.R)
+            (0.01, -0.04, 0.034, 0.065, 3), // forefoot/toes (toe1-1.R)
+        ];
+        for &(z, cy, rx, ry, b) in rings {
+            for k in 0..ring_n {
+                let a = 2.0 * std::f64::consts::PI * k as f64 / ring_n as f64;
+                let (s, c) = a.sin_cos();
+                verts.push(Vec3::new(rx * c, cy + ry * s, z));
+                weights.push(1.0);
+                indices.push(b);
+            }
+        }
+        let top_c = verts.len();
+        verts.push(Vec3::new(0.0, 0.0, 0.21));
+        weights.push(1.0);
+        indices.push(0);
+        let bot_c = verts.len();
+        verts.push(Vec3::new(0.0, -0.04, 0.0));
+        weights.push(1.0);
+        indices.push(3);
+        for r in 0..rings.len() - 1 {
+            let lo = r * ring_n;
+            let hi = (r + 1) * ring_n;
+            for k in 0..ring_n {
+                let kn = (k + 1) % ring_n;
+                // Ring order is CCW in XY viewed from +Z; z decreases downward, so outward normal
+                // requires (lo+k, hi+k, hi+kn) and (lo+k, hi+kn, lo+kn).
+                faces.push([lo + k, hi + k, hi + kn].map(|i| i as u32));
+                faces.push([lo + k, hi + kn, lo + kn].map(|i| i as u32));
+            }
+        }
+        // Top cap (normal +Z) and bottom cap (normal -Z).
+        for k in 0..ring_n {
+            let kn = (k + 1) % ring_n;
+            faces.push([top_c, k, kn].map(|i| i as u32));
+            let bot = (rings.len() - 1) * ring_n;
+            faces.push([bot_c, bot + kn, bot + k].map(|i| i as u32));
+        }
+        let bone_names = [
+            "root",
+            "lowerleg02.R",
+            "foot.R",
+            "toe1-1.R",
+            "foot.L",
+            "wrist.R",
+            "wrist.L",
+        ];
+        let bone_parents = [-1, 0, 1, 2, 0, 0, 0];
+        let heads = vec![
+            Vec3::new(0.0, 0.0, 0.20),
+            Vec3::new(0.0, 0.0, 0.10),
+            Vec3::new(0.0, 0.0, 0.05),
+            Vec3::new(0.0, -0.04, 0.01),
+            Vec3::new(0.1, 0.0, 0.05),
+            Vec3::new(-0.2, 0.0, 0.2),
+            Vec3::new(0.2, 0.0, 0.2),
+        ];
+        let tails = vec![
+            Vec3::new(0.0, 0.0, 0.10),
+            Vec3::new(0.0, 0.0, 0.05),
+            Vec3::new(0.0, -0.04, 0.01),
+            Vec3::new(0.0, -0.08, 0.01),
+            Vec3::new(0.1, -0.04, 0.01),
+            Vec3::new(-0.2, 0.0, 0.15),
+            Vec3::new(0.2, 0.0, 0.15),
+        ];
+        let header = serde_json::from_value(serde_json::json!({
+            "schema": "ftxbody/1", "model": "synthetic-foot", "anny_version": "test",
+            "configuration": "convex foot test", "licence": "synthetic", "package_sha256": {},
+            "counts": {
+                "vertices": verts.len(), "faces": faces.len(), "bones": bone_names.len(),
+                "blendshapes": 0, "phenotype_blendshapes": 0, "local_changes": 0, "influences": 1
+            },
+            "phenotype": {
+                "features": [], "components": [], "anchors": {}, "exposed": [], "fixed_value": 0.5
+            },
+            "y_axis": [0.0, 1.0, 0.0],
+            "degenerate_rotation": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            "labels": {
+                "blendshapes": [], "bones": bone_names, "bone_parents": bone_parents, "local_changes": []
+            },
+            "waist_loop_final": [], "arrays": {}
+        }))
+        .unwrap();
+        let data = crate::data::AnnyData {
+            header,
+            template_vertices: verts.clone(),
+            faces,
+            blendshape_row_ptr: vec![0],
+            blendshape_vertex: Vec::new(),
+            blendshape_delta: Vec::new(),
+            phenotype_mask: Vec::new(),
+            template_bone_heads: heads,
+            template_bone_tails: tails,
+            bone_heads_blendshapes: Vec::new(),
+            bone_tails_blendshapes: Vec::new(),
+            bone_rolls: vec![ftx_core::Mat3::IDENTITY; 7],
+            vertex_bone_indices: indices,
+            vertex_bone_weights: weights,
+            base_mesh_vertex_indices: (0..verts.len() as u32).collect(),
+        };
+        let model = AnnyModel::from_data(data).unwrap();
+        let display = skin_mesh(&verts, &model.data().faces).unwrap();
+        // Verify limb region classification identifies foot.R/toe1-1.R triangles accurately.
+        let foot_tris = (0..display.triangles.len())
+            .filter(|&ti| {
+                displayed_triangle_limb_region(&model, &display, ti) == Some("right foot")
+            })
+            .count();
+        assert!(
+            foot_tris > 0,
+            "expected foot triangles to be classified as right foot"
+        );
+        let shin_tri = (0..display.triangles.len())
+            .find(|&ti| displayed_triangle_limb_region(&model, &display, ti).is_none())
+            .expect("shin triangle");
+        assert_eq!(
+            displayed_triangle_limb_region(&model, &display, shin_tri),
+            None
+        );
+
+        let ankle =
+            clothing_skin_with_limbs(&model, &verts, HandCollider::Wrist, FootCollider::Ankle)
+                .unwrap();
+        let convex =
+            clothing_skin_with_limbs(&model, &verts, HandCollider::Wrist, FootCollider::Convex)
+                .unwrap();
+        assert!(convex.trim_roots.iter().any(|r| r == "convex_foot.R"));
+        assert!(convex.report.volume > ankle.report.volume);
+        let audit = convex
+            .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+            .unwrap();
+        assert_eq!(
+            audit.intersecting_pairs, 0,
+            "convex foot hull must have zero self-intersections: {audit:?}"
+        );
     }
 
     #[test]

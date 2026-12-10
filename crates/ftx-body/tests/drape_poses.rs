@@ -496,6 +496,23 @@ fn tucked_hand_pose_and_convex_hand_collider_pass_all_cohorts_lbs_and_dqs() {
                 tucked_convex_audit.intersecting_pairs, open_wrist_audit.intersecting_pairs,
                 "{label} {mode} tucked convex collider must add 0 hand intersections over wrist baseline: {tucked_convex_audit:?}"
             );
+            // Also verify enclosed convex foot hulls add zero self-intersections across every cohort.
+            let limbs_convex = ftx_body::clothing_skin_with_limbs(
+                &m,
+                &open_posed.vertices,
+                HandCollider::Convex,
+                ftx_body::FootCollider::Convex,
+            )
+            .unwrap();
+            let limbs_audit = limbs_convex
+                .audit_self_intersections(DEFAULT_POSE_AUDIT_PAIR_BUDGET)
+                .unwrap();
+            assert_eq!(
+                limbs_audit.intersecting_pairs, open_wrist_audit.intersecting_pairs,
+                "{label} {mode} convex hands+feet collider must add 0 limb intersections: {limbs_audit:?}"
+            );
+            assert!(limbs_convex.trim_roots.iter().any(|r| r == "convex_foot.R"));
+            assert!(limbs_convex.trim_roots.iter().any(|r| r == "convex_foot.L"));
             if years >= 1.0 {
                 assert_eq!(
                     tucked_convex_audit.intersecting_pairs, 0,
