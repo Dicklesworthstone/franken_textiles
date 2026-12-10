@@ -95,23 +95,23 @@ export const OUTFITS: Outfit[] = [
   {
     id: "generals-tunic",
     title: "The Prussian general",
-    detail: "Double-breasted tunic · striped trousers",
-    lead: "A Prussian general's dark blue tunic: two rows of buttons, a red collar and flapped cuffs embroidered in gold oak leaves, braided shoulder boards, and trousers with the general's double red stripes.",
+    detail: "Double-breasted tunic · aiguillette · striped trousers",
+    lead: "A Prussian general's dark blue tunic: two rows of buttons, a scarlet collar and flapped cuffs embroidered in gold oak leaves, braided gold shoulder boards, a gold aiguillette from the right shoulder, the orders on the left breast, a silver lace belt, and trousers with the general's double red stripes.",
     ages: BOTH,
     garments: [
-      { id: "tunic", name: "Tunic", how: "Double-breasted, the left front over the right, two rows of six buttons closing in toward the waist with the piped front edge following them and rounding into the hem; a red stand collar with oak sprays, red cuffs with a gold-embroidered flap, braided shoulder boards and a silver lace belt.", long: true },
-      { id: "trousers", name: "Trousers", how: "Straight legs with two narrow red stripes down each side seam.", lower: true },
+      { id: "tunic", name: "Tunic", how: "Double-breasted, the left front over the right, two rows of six buttons closing in toward the waist with the red-piped front edge following them and rounding into the hem; a scarlet stand collar with gold oak sprays; scarlet cuffs with a sprayed flap of two lobes; braided gold shoulder boards; a silver lace belt; a full-size layout for the gold aiguillette, and the places of the breast star, the cross and the ribbon bar on the left breast.", long: true },
+      { id: "trousers", name: "Trousers", how: "Straight dark blue legs with two scarlet cloth stripes down each side seam, the trouser cloth showing between them.", lower: true },
     ],
   },
   {
     id: "dress-tunic",
     title: "The Russian general",
-    detail: "Parade tunic · striped trousers",
-    lead: "A Russian general's parade tunic, green at age 5 and crimson at age 2: two rows of buttons, a collar and cuffs in gold lattice lace, fringed epaulettes and a gold lace belt.",
+    detail: "Parade tunic · epaulettes · aiguillette · striped trousers",
+    lead: "A Russian general's parade tunic, green with scarlet facings at age 5 and crimson with dark green facings at age 2: two rows of buttons, a collar and cuffs in gold lattice lace, fringed gold epaulettes, a gold aiguillette and a gold lace belt, over black trousers with a scarlet stripe.",
     ages: BOTH,
     garments: [
-      { id: "tunic", name: "Parade tunic", how: "Double-breasted, the left front over the right, two parallel rows of six buttons; a stand collar and cuffs covered in gold lattice lace with a leaf spray at the collar's front, epaulettes with a padded field and a gold crescent, a gold lace belt.", long: true },
-      { id: "trousers", name: "Trousers", how: "Straight legs with a red stripe down each side seam.", lower: true },
+      { id: "tunic", name: "Parade tunic", how: "Double-breasted, the left front over the right, two parallel rows of six buttons and a piped front edge (red at age 5, dark green at age 2); a stand collar and cuffs of the facing cloth covered in gold lattice lace with a leaf spray at the collar's front; epaulettes of a gold lace strap, a padded field of the facing cloth and a gold crescent over bought bullion fringe; a gold lace belt; a full-size layout for the aiguillette and the place of the medal on the left breast.", long: true },
+      { id: "trousers", name: "Trousers", how: "Straight black legs with a scarlet cloth stripe down each side seam.", lower: true },
     ],
   },
   {
