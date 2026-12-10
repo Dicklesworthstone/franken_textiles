@@ -22,11 +22,19 @@ export const OUTFIT_DATA = outfitData as unknown as Record<string, Partial<Recor
 
 export function outfitById(id: string): Outfit | undefined { return OUTFITS.find(o => o.id === id); }
 
-/** The staged round of a garment in one size, if it is made in that size. */
-const entryOf = (o: Outfit, g: Garment, w: Wearer): Entry | undefined =>
-  garmentAges(o, g).includes(w) ? OUTFIT_DATA[o.id]?.[w]?.[g.id] : undefined;
+/** The staged round of a garment in one size, or undefined when it is not made in that size. A size that outfits.ts
+ *  lists but the staging run did not produce fails the build, rather than quietly vanishing from the page. */
+function entryOf(o: Outfit, g: Garment, w: Wearer): Entry | undefined {
+  if (!garmentAges(o, g).includes(w)) return undefined;
+  const e = OUTFIT_DATA[o.id]?.[w]?.[g.id];
+  if (!e) throw new Error(`outfit-data.json has no ${o.id} ${g.id} for ${w}: run scripts/stage-outfit-patterns.mjs`);
+  return e;
+}
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+/** What the flat round checked: seams and fit points, or, for a piece with neither (a sash), that it is cut to size. */
+const checked = (seams: number, points: number) =>
+  seams + points === 0 ? "a flat piece, cut to size" : `${count(seams, "seam")} and ${count(points, "measurement")} checked`;
 
 /** "ages 2 and 5", "age 2", "age 5": the sizes an outfit is made in. */
 export function outfitAges(o: Outfit): string {
@@ -72,9 +80,10 @@ export default function OutfitPiece({ id }: { id: string }) {
         {outfit.garments.map(g => <article key={g.id} className="ow-garment">
           <header><h3>{g.name}</h3><p>{g.how}</p></header>
           <div className="ow-garment-sizes">
-            {WEARERS.map(w => {
+            {WEARERS.filter(w => outfit.ages.includes(w.id)).map(w => {
               const e = entryOf(outfit, g, w.id);
-              if (!e) return null;
+              // a garment made in one size only keeps that size's column (an empty cell holds the other)
+              if (!e) return <div key={w.id} className="ow-flat" aria-hidden="true" />;
               const ok = e.flat.status === "CONVERGED";
               return <figure key={w.id} className="ow-flat">
                 <a href={e.files.svg} className="ow-sheet" aria-label={`Open the ${g.name.toLowerCase()} pattern, ${w.label.toLowerCase()}, full size`}>
@@ -83,7 +92,7 @@ export default function OutfitPiece({ id }: { id: string }) {
                 <figcaption>
                   <b>{w.label} <span>{w.basis}</span></b>
                   <span className="ow-status" data-ok={ok || undefined}>
-                    {ok ? `${count(e.flat.seams, "seam")} and ${count(e.flat.points, "measurement")} checked` : e.flat.status.toLowerCase().replaceAll("_", " ")}</span>
+                    {ok ? checked(e.flat.seams, e.flat.points) : e.flat.status.toLowerCase().replaceAll("_", " ")}</span>
                   <span className="ow-files">
                     <a href={e.files.a4} download>A4 PDF <span aria-hidden="true">↓</span></a>
                     <a href={e.files.letter} download>Letter PDF <span aria-hidden="true">↓</span></a>
@@ -101,8 +110,9 @@ export default function OutfitPiece({ id }: { id: string }) {
       <section className="ow-chapter ow-make" aria-labelledby="ow-make">
         <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-make">Make it for your child</h2>
           <p>Every size here is drafted from public children’s size charts. With your child’s own tape measurements,
-            FrankenTextiles drafts the blocks to fit them, rebuilds the costume’s pieces on them, checks every seam and
-            every ease again, and prints new sheets. Each garment’s fit targets sit under its pattern.</p>
+            FrankenTextiles drafts the bolero, trouser and fez blocks these costumes are cut from to fit them, and checks
+            every seam and every ease again; carry the costume’s collars, cuffs, braid and panels over from these sheets.
+            Each garment’s fit targets sit under its pattern.</p>
           <a className="ow-cta" href="/get-started/">Get started <span aria-hidden="true">→</span></a></div>
       </section>
     </div>

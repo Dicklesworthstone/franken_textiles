@@ -11,12 +11,12 @@
         "tr_back.L"
       ],
       "kind": "girth",
-      "label": "Seat ease (fitted, not gathered)",
+      "label": "Seat ease (fitted; enough to pull on over the elastic casing)",
       "landmark": "hip",
       "target_mm": [
-        20.0,
-        40.0,
-        70.0
+        30.0,
+        50.0,
+        90.0
       ]
     },
     {

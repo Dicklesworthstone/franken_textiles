@@ -1,13 +1,13 @@
 {
-  "garment": "visor_cap",
+  "garment": "jaeger_shako",
   "points": [
     {
       "body": "head",
       "id": "head_band",
       "kind": "path",
-      "label": "Crown's lower edge over the head girth",
+      "label": "Head band over the head girth",
       "refs": [
-        "crown_side/base_0+base_1+base_2"
+        "band/bottom"
       ],
       "target_mm": [
         8.0,

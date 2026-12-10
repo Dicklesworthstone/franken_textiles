@@ -10,8 +10,9 @@ export const WEARERS: { id: Wearer; label: string; basis: string; statureM: numb
   { id: "child-5y", label: "Age 5", basis: "110 cm tall", statureM: 1.1 },
 ];
 
-/** `lower`: worn from the waist down (trousers). `long`: an upper garment that hangs below the hip. Either is shown on
- *  the whole form in the 3D stage; a short jacket on a jacket mount. `ages`: the sizes it is made in (default: the
+/** `lower`: worn from the waist down (trousers). `long`: an upper garment whose hem reaches the hip or below (the
+ *  jacket mount cuts the form at half the stature and would show through it). Either is shown on the whole form in the
+ *  3D stage; a short jacket on a jacket mount. `ages`: the sizes it is made in (default: the
  *  outfit's). */
 export type Garment = { id: string; name: string; how: string; lower?: true; long?: true; ages?: Wearer[] };
 export type Outfit = { id: string; title: string; detail: string; lead: string; ages: Wearer[]; garments: Garment[] };
@@ -23,11 +24,11 @@ export const OUTFITS: Outfit[] = [
     id: "zouave",
     title: "The New York Zouave",
     detail: "Braided jacket · vest · gathered trousers · fez · sash",
-    lead: "The red-and-blue Zouave of the 5th New York: an open jacket in double braid with a trefoil and a red false pocket on each front, a buttoned vest beneath, full trousers and a tall fez.",
+    lead: "The red-and-blue Zouave of the 5th New York: an open jacket in double braid with a trefoil on each front, a vest beneath, full trousers, a sash and a tall fez; the younger child's in royal blue.",
     ages: BOTH,
     garments: [
-      { id: "zouave_bolero", name: "Jacket", how: "Open and collarless, edged all round in a double braid; on each front a trefoil high on the chest whose braid runs down to a braided false pocket filled with red cloth; a braid band above each cuff." },
-      { id: "vest", name: "Vest", how: "Sleeveless and close, buttoned down the front with five buttons over a 16 mm overlap." },
+      { id: "zouave_bolero", name: "Jacket", how: "Open and collarless, edged all round in a double braid, a braided trefoil high on each front. At age 5 the trefoil's braid runs down to a false pocket filled with red cloth and a braid band rings each cuff; at age 2, in royal blue, it curls out to the side seam and the cuff band comes to a point." },
+      { id: "vest", name: "Vest", how: "Sleeveless and close. At age 5 it buttons down the front with five buttons over a 16 mm overlap; at age 2, in royal blue, it meets edge to edge with braided edges and neck." },
       { id: "zouave_trousers", name: "Trousers", how: "Full legs gathered into calf cuffs and bloused over them, with an elastic waist casing.", lower: true },
       { id: "fez", name: "Fez", how: "A tall tapered crown and a round tip." },
       { id: "sash", name: "Sash", how: "A long sash wound round the waist over the trousers: red at age 5, royal blue at age 2." },
@@ -40,7 +41,7 @@ export const OUTFITS: Outfit[] = [
     lead: "A Zouave jacket buttoned over its own braid and dipping to a point, worn with full trousers, a fez wound in a turban, a sash and white gaiters.",
     ages: ["toddler-2y"],
     garments: [
-      { id: "jacket", name: "Jacket", how: "A 25 mm stand collar, the fronts lapped 16 mm and closed with six buttons, the front dipping to a point; red braid along every edge, an inner line turning to the side seam, and a braided cuff band." },
+      { id: "jacket", name: "Jacket", how: "A 25 mm stand collar, the fronts lapped 16 mm and closed with six buttons, the front dipping to a point; red braid along every edge, an inner line turning to the side seam, and a braided cuff band.", long: true },
       { id: "trousers", name: "Trousers", how: "Very full legs gathered into calf cuffs and bloused deep over them, with an elastic waist casing.", lower: true },
       { id: "cap", name: "Turban fez", how: "A low fez with a turban band wound round it and a badge at the front." },
       { id: "sash", name: "Sash", how: "A long sash wound round the waist over the trousers." },
@@ -55,7 +56,7 @@ export const OUTFITS: Outfit[] = [
     ages: BOTH,
     garments: [
       { id: "dolman", name: "Dolman", how: "Closed edge to edge at the centre front under 14 rows of frogging (13 at age 2), each with three ball buttons and loop ends tracing a V; a braided stand collar and pointed chevron cuffs with a knot." },
-      { id: "pelisse", name: "Pelisse", how: "Roomier and longer than the dolman, with frogging and toggles, a fur collar, fur down both fronts and fur cuffs; a fur hem at age 2." },
+      { id: "pelisse", name: "Pelisse", how: "Roomier and longer than the dolman, with frogging and toggles, a fur collar, fur down both fronts and fur cuffs; a fur hem at age 2.", long: true },
       { id: "breeches", name: "Breeches", how: "Close through the seat and leg to a knee band, with a braided Hungarian knot on each thigh.", lower: true },
       { id: "shako", name: "Shako", how: "A crown that widens to the top, a round top and a crescent peak." },
     ],
@@ -67,20 +68,20 @@ export const OUTFITS: Outfit[] = [
     lead: "A hussar's pelisse worn as a coat, rows of frogging between fur-trimmed fronts, over trousers braided down the side.",
     ages: BOTH,
     garments: [
-      { id: "pelisse", name: "Pelisse", how: "Thirteen rows of frogging with toggles at age 5 (sixteen at age 2), a fur collar, fur down both fronts and fur cuffs; a fur hem at age 2." },
-      { id: "trousers", name: "Trousers", how: "Straight legs with a braid stripe down each side; Hungarian knots on the thighs at age 5.", lower: true },
+      { id: "pelisse", name: "Pelisse", how: "Thirteen rows of frogging with toggles at age 5 (sixteen at age 2), a fur collar, fur down both fronts and fur cuffs; a fur hem at age 2.", long: true },
+      { id: "trousers", name: "Trousers", how: "Straight legs with two braid stripes down each side; Hungarian knots on the thighs at age 5.", lower: true },
     ],
   },
   {
     id: "prussian-tunic",
     title: "The Prussian Jäger",
-    detail: "Waffenrock · piped trousers · visor cap",
-    lead: "The dark green Prussian Waffenrock piped in red: eight buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped trousers and a visor cap.",
+    detail: "Waffenrock · piped trousers · shako",
+    lead: "The dark green Prussian Waffenrock piped in red: eight buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped trousers and the Jäger shako.",
     ages: BOTH,
     garments: [
       { id: "tunic", name: "Waffenrock", how: "Single-breasted, the left front over the right, eight buttons (seven at age 2) and red piping down the front edge; a red stand collar (green piped red at age 2), Brandenburg cuff flaps with three buttons, pointed shoulder straps; the hem below the hip.", long: true },
       { id: "trousers", name: "Trousers", how: "Straight legs with red piping in the side seam.", lower: true },
-      { id: "cap", name: "Visor cap", how: "A crown widening to the top, a black band piped red with the badge, and a leather peak.", ages: ["child-5y"] },
+      { id: "cap", name: "Jäger shako", how: "A straight green body on a black band, a crown piped in red and a leather peak, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
     ],
   },
   {
@@ -112,7 +113,7 @@ export const OUTFITS: Outfit[] = [
     lead: "A sixteenth-century Landsknecht in red, yellow and blue: a slashed doublet with puffed sleeves and a short skirt, paned Pluderhose and a slashed flat bonnet.",
     ages: ["child-5y"],
     garments: [
-      { id: "doublet", name: "Doublet", how: "Each front a slashed panel (red on the right, yellow on the left) with a gold cord on its seam to a blue side front, five buttons at the centre front; puffed sleeves of six panes over a lining, cut at the elbow from a fitted forearm; a flared skirt sewn to the waist." },
+      { id: "doublet", name: "Doublet", how: "Each front a slashed panel (red on the right, yellow on the left) with a gold cord on its seam to a blue side front, five buttons at the centre front; puffed sleeves of six panes over a lining, cut at the elbow from a fitted forearm; a flared skirt sewn to the waist.", long: true },
       { id: "pluderhose", name: "Pluderhose", how: "Eight panes a leg over a full yellow puff that billows between them, gathered into the waist and a knee band, with a garter tied at the outer knee.", lower: true },
       { id: "hat", name: "Tellerbarett", how: "A flat round bonnet of eight slashed segments in black and yellow, a ring beneath and a black head band." },
     ],
@@ -124,7 +125,7 @@ export const OUTFITS: Outfit[] = [
     lead: "A Renaissance gown in green, blue and pink: a slashed front panel under a square neck, puffed and paned sleeves, a banded skirt and a big bow, with a slashed beret.",
     ages: ["toddler-2y"],
     garments: [
-      { id: "dress", name: "Dress", how: "A green front panel slashed in a chevron and framed in pink bands, blue side fronts, a white chemise filling the square neck; puffed sleeves of green panes over pink with slashed forearms and wrist frills; a skirt gathered to the bodice with green and pink bands near the hem, and a pink sash; it opens at the back." },
+      { id: "dress", name: "Dress", how: "A green front panel slashed in a chevron and framed in pink bands, blue side fronts, a white chemise filling the square neck; puffed sleeves of green panes over pink with slashed forearms and wrist frills; a skirt gathered to the bodice with green and pink bands near the hem, and a pink sash; it opens at the back.", long: true },
       { id: "beret", name: "Beret", how: "A blue crown gathered into a green band piped in pink, slashed all round with pink puffs." },
     ],
   },
@@ -132,7 +133,7 @@ export const OUTFITS: Outfit[] = [
     id: "viking",
     title: "The Viking",
     detail: "Tabbed tunic · under-tunic · bracer",
-    lead: "A Viking's knee-length tunic with cap sleeves, a laced neck and a hem cut into tabs, over a long under-tunic.",
+    lead: "A Viking's tunic to below the knee with cap sleeves, a laced neck and a hem cut into tabs, over a long under-tunic.",
     ages: BOTH,
     garments: [
       { id: "tunic", name: "Tunic", how: "Loose and closed at the front, cap sleeves, a laced slit at the neck, the hem cut into tabs with the centre tab longest.", long: true },

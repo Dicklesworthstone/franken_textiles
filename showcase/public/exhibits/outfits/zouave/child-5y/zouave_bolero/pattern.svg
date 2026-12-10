@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="455.069mm" height="754.997mm" viewBox="0 0 455.069 754.997" fp:schema="fabric-pattern/1" data-style="ZOUAVE_JACKET_5NY_P3" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
-<title>ZOUAVE_JACKET_5NY_P3 master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="455.069mm" height="754.997mm" viewBox="0 0 455.069 754.997" fp:schema="fabric-pattern/1" data-style="ZOUAVE_JACKET_5NY" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
+<title>ZOUAVE_JACKET_5NY master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="455.069" height="754.997" fill="#fff"/>
 <g id="piece-back" data-piece="back" data-instance="back" data-name="BACK" data-qty="1" data-mirror="false" data-material="wool flannel, lined" data-on-fold="cb" data-fold-mode="half" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-back-cut" class="cut">
@@ -30,7 +30,7 @@
 </g>
 <g id="piece-back-labels" class="labels">
 <text x="106.059" y="639.361" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">BACK</text>
-<text x="106.059" y="645.338" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY_P3  size 1100 mm stature</text>
+<text x="106.059" y="645.338" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY  size 1100 mm stature</text>
 <text x="106.059" y="650.408" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 1 on fold</text>
 <text x="106.059" y="655.478" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
 <text x="106.059" y="660.548" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
@@ -73,12 +73,12 @@
 <g id="piece-front_R-drills" class="drills">
 </g>
 <g id="piece-front_R-labels" class="labels">
-<text x="356.169" y="98.684" font-size="5.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">FRONT</text>
-<text x="356.169" y="104.553" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY_P3  size 1100 mm stature</text>
-<text x="356.169" y="109.53" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="356.169" y="114.508" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="356.169" y="119.485" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="356.169" y="124.463" font-size="3.83" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Round 0</text>
+<text x="355.618" y="94.634" font-size="5.99" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">FRONT</text>
+<text x="355.618" y="100.605" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY  size 1100 mm stature</text>
+<text x="355.618" y="105.669" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="355.618" y="110.734" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="355.618" y="115.798" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="355.618" y="120.863" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
 <text x="341.818" y="260.475" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">red tombeau patch here</text>
 </g>
 <g id="piece-front_R-decor-soutache" class="decor-soutache">
@@ -118,7 +118,7 @@
 </g>
 <g id="piece-sleeve_R-labels" class="labels">
 <text x="134.061" y="76.139" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">SLEEVE</text>
-<text x="134.061" y="82.116" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY_P3  size 1100 mm stature</text>
+<text x="134.061" y="82.116" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY  size 1100 mm stature</text>
 <text x="134.061" y="87.186" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
 <text x="134.061" y="92.256" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
 <text x="134.061" y="97.326" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
@@ -131,17 +131,17 @@
 </g>
 <g id="piece-tombeau_R" data-piece="tombeau" data-instance="tombeau.R" data-name="TOMBEAU" data-qty="2" data-mirror="true" data-material="wool flannel, lined" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-tombeau_R-cut" class="cut">
-<path d="M278.44,485.768 L278.44,440.676 L215.44,440.676 L215.44,485.768 L246.94,498.121 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M278.44,495.768 L278.44,440.676 L215.44,440.676 L215.44,495.768 L246.94,508.121 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tombeau_R-sew" class="sew">
-<path d="M246.94,491.676 L272.44,481.676 L272.44,446.676 L221.44,446.676 L221.44,481.676 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M246.94,501.676 L272.44,491.676 L272.44,446.676 L221.44,446.676 L221.44,491.676 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-tombeau_R-notches" class="notches">
 </g>
 <g id="piece-tombeau_R-grain" class="grain">
-<path d="M246.94,479.676 L246.94,451.676" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M249.34,457.676 L246.94,451.676 L244.54,457.676" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M249.34,473.676 L246.94,479.676 L244.54,473.676" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M246.94,487.676 L246.94,453.676" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M249.34,459.676 L246.94,453.676 L244.54,459.676" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M249.34,481.676 L246.94,487.676 L244.54,481.676" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tombeau_R-fold" class="fold">
 </g>
@@ -152,13 +152,13 @@
 <g id="piece-tombeau_R-drills" class="drills">
 </g>
 <g id="piece-tombeau_R-labels" class="labels">
-<text x="262.081" y="450.995" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">TOMBEAU</text>
-<text x="262.081" y="452.988" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY_P3  size 1100 mm stature</text>
-<text x="262.081" y="454.678" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="262.081" y="456.368" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="262.081" y="458.058" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
-<text x="262.081" y="459.748" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="262.081" y="461.438" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool applique: turn the 6 mm allowance under, stitch inside the braided outline on each front.</text>
+<text x="231.901" y="445.909" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">TOMBEAU</text>
+<text x="231.901" y="447.902" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_JACKET_5NY  size 1100 mm stature</text>
+<text x="231.901" y="449.592" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="231.901" y="451.282" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="231.901" y="452.972" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="231.901" y="454.662" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="231.901" y="456.352" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool applique: turn the 6 mm allowance under, stitch inside the braided outline on each front.</text>
 </g>
 <g id="piece-tombeau_R-decor-soutache" class="decor-soutache">
 </g>

@@ -7,11 +7,10 @@
       "id": "chest",
       "instances": [
         "front.R",
+        "stomacher",
         "front.L",
         "back.R",
-        "back.L",
-        "stomacher",
-        "chemise"
+        "back.L"
       ],
       "kind": "girth",
       "label": "Chest ease (fronts edge to edge)",

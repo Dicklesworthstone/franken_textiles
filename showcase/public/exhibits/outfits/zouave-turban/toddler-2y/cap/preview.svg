@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="572mm" height="404.589mm" viewBox="0 0 572 404.589" fp:schema="fabric-pattern/1" data-style="ZOUAVE_CAP_P1" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#8c1f1c;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e}.fold *{stroke:#fffdf8}</style>
-<title>ZOUAVE_CAP_P1 master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="572mm" height="404.589mm" viewBox="0 0 572 404.589" fp:schema="fabric-pattern/1" data-style="ZOUAVE_TURBAN_FEZ" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#8c1f1c;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e}.fold *{stroke:#fffdf8}</style>
+<title>ZOUAVE_TURBAN_FEZ master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="572" height="404.589" fill="#fff"/>
 <g id="piece-crown" data-piece="crown" data-instance="crown" data-name="FEZ CROWN" data-qty="1" data-mirror="false" data-material="wool felt" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="7" data-grain-default="false">
 <g id="piece-crown-cut" class="cut">
@@ -31,7 +31,7 @@
 </g>
 <g id="piece-crown-labels" class="labels">
 <text x="349.742" y="239.832" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">FEZ CROWN</text>
-<text x="349.742" y="245.809" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_CAP_P1  size 870 mm stature</text>
+<text x="349.742" y="245.809" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_TURBAN_FEZ  size 870 mm stature</text>
 <text x="349.742" y="250.879" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 1</text>
 <text x="349.742" y="255.949" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool felt</text>
 <text x="349.742" y="261.019" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 7 mm</text>
@@ -70,13 +70,13 @@
 <circle cx="86.829" cy="86.829" r="1.5" fill="none" stroke="#000" stroke-width="0.25"/><path d="M83.829,86.829 L89.829,86.829 M86.829,83.829 L86.829,89.829" stroke="#000" stroke-width="0.15"/>
 </g>
 <g id="piece-tip-labels" class="labels">
-<text x="50.278" y="76.474" font-size="4.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.56" fill="#000" data-kind="label">FEZ TIP</text>
-<text x="50.278" y="81.161" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">ZOUAVE_CAP_P1  size 870 mm stature</text>
-<text x="50.278" y="85.136" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Cut 1</text>
-<text x="50.278" y="89.112" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Fabric: wool felt</text>
-<text x="50.278" y="93.087" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">SA included: 7 mm</text>
-<text x="50.278" y="97.062" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Round 0</text>
-<text x="50.278" y="101.038" font-size="3.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Tassel at the centre mark</text>
+<text x="50.278" y="77.812" font-size="4.13" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.5" fill="#000" data-kind="label">FEZ TIP</text>
+<text x="50.278" y="81.923" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">ZOUAVE_TURBAN_FEZ  size 870 mm stature</text>
+<text x="50.278" y="85.411" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Cut 1</text>
+<text x="50.278" y="88.899" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Fabric: wool felt</text>
+<text x="50.278" y="92.386" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SA included: 7 mm</text>
+<text x="50.278" y="95.874" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Round 0</text>
+<text x="50.278" y="99.361" font-size="2.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Tassel at the centre mark</text>
 </g>
 <g id="piece-tip-decor-soutache" class="decor-soutache">
 </g>
@@ -105,7 +105,7 @@
 </g>
 <g id="piece-turban-labels" class="labels">
 <text x="427.855" y="363.657" font-size="3.84" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">TURBAN BAND</text>
-<text x="427.855" y="367.482" font-size="2.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">ZOUAVE_CAP_P1  size 870 mm stature</text>
+<text x="427.855" y="367.482" font-size="2.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">ZOUAVE_TURBAN_FEZ  size 870 mm stature</text>
 <text x="427.855" y="370.727" font-size="2.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">Cut 1</text>
 <text x="427.855" y="373.972" font-size="2.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">Fabric: wool felt</text>
 <text x="427.855" y="377.217" font-size="2.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.3" fill="#000" data-kind="label">SA included: 7 mm</text>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="641.7mm" height="633.719mm" viewBox="0 0 641.7 633.719" fp:schema="fabric-pattern/1" data-style="HUSSAR_TROUSERS" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#2b2f36;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#d9b45a}.fold *{stroke:#fffdf8}</style>
-<title>HUSSAR_TROUSERS master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="641.7mm" height="633.719mm" viewBox="0 0 641.7 633.719" fp:schema="fabric-pattern/1" data-style="PRUSSIAN_TROUSERS" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#1f2229;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#d9b45a}.fold *{stroke:#fffdf8}</style>
+<title>PRUSSIAN_TROUSERS master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="641.7" height="633.719" fill="#fff"/>
 <g id="piece-tr_front_R" data-piece="tr_front" data-instance="tr_front.R" data-name="TROUSER FRONT" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-tr_front_R-cut" class="cut">
@@ -19,21 +19,21 @@
 <g id="piece-tr_front_R-fold" class="fold">
 </g>
 <g id="piece-tr_front_R-internal-draw" class="internal-draw">
-<path d="M272.64,20 L273.56,30.67 L274.49,41.34 L275.41,52 L276.34,62.67 L277.26,73.34 L278.18,84 L279.11,94.67 L280.03,105.34 L280.96,116.01 L281.88,126.67 L282.81,137.34 L283.73,148.01 L284.65,158.68 L285.58,169.34 L286.5,180.01 L287.43,190.68 L288.35,201.35 L289.27,212.01 L290.2,222.68 L291.12,233.35 L292.05,244.02 L292.97,254.69 L293.9,265.35 L294.82,276.02 L295.74,286.69 L296.67,297.35 L297.59,308.02 L298.52,318.69 L299.44,329.36 L300.36,340.02 L301.29,350.69 L302.21,361.36 L303.14,372.03 L304.06,382.69 L304.99,393.36 L305.91,404.03 L306.83,414.7 L307.76,425.37 L308.68,436.03 L309.61,446.7" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M272.64,20 L273.56,31.42 L274.49,42.84 L275.41,54.25 L276.34,65.67 L277.26,77.09 L278.18,88.5 L279.11,99.92 L280.03,111.34 L280.96,122.76 L281.88,134.17 L282.81,145.59 L283.73,157.01 L284.65,168.43 L285.58,179.84 L286.5,191.26 L287.43,202.68 L288.35,214.1 L289.27,225.52 L290.2,236.93 L291.12,248.35 L292.05,259.77 L292.97,271.19 L293.9,282.6 L294.82,294.02 L295.74,305.44 L296.67,316.85 L297.59,328.27 L298.52,339.69 L299.44,351.11 L300.36,362.52 L301.29,373.94 L302.21,385.36 L303.14,396.78 L304.06,408.19 L304.99,419.61 L305.91,431.03 L306.83,442.45 L307.76,453.86 L308.68,465.28 L309.61,476.7" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-tr_front_R-internal-cut" class="internal-cut">
 </g>
 <g id="piece-tr_front_R-drills" class="drills">
 </g>
 <g id="piece-tr_front_R-labels" class="labels">
-<text x="352.965" y="77.903" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
-<text x="352.965" y="83.881" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 870 mm stature</text>
-<text x="352.965" y="88.951" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="352.965" y="94.021" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="352.965" y="99.091" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
-<text x="352.965" y="104.161" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
-<text x="352.965" y="109.231" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Hem: turn up 30 mm.</text>
-<text x="328.452" y="234.004" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">red piping in the outseam</text>
+<text x="352.965" y="78.795" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
+<text x="352.965" y="84.773" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PRUSSIAN_TROUSERS  size 870 mm stature</text>
+<text x="352.965" y="89.843" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="352.965" y="94.913" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="352.965" y="99.983" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
+<text x="352.965" y="105.053" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="352.965" y="110.123" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Hem: turn up 30 mm.</text>
+<text x="328.452" y="249.004" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">red piping in the outseam</text>
 </g>
 <g id="piece-tr_front_R-decor-soutache" class="decor-soutache">
 </g>
@@ -62,7 +62,7 @@
 </g>
 <g id="piece-tr_back_R-labels" class="labels">
 <text x="142.693" y="134.736" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
-<text x="142.693" y="140.713" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 870 mm stature</text>
+<text x="142.693" y="140.713" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PRUSSIAN_TROUSERS  size 870 mm stature</text>
 <text x="142.693" y="145.783" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
 <text x="142.693" y="150.853" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
 <text x="142.693" y="155.923" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
@@ -97,7 +97,7 @@
 </g>
 <g id="piece-waistband-labels" class="labels">
 <text x="483.615" y="559.712" font-size="3.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">WAIST CASING</text>
-<text x="483.615" y="563.213" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 870 mm stature</text>
+<text x="483.615" y="563.213" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">PRUSSIAN_TROUSERS  size 870 mm stature</text>
 <text x="483.615" y="566.182" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Cut 1</text>
 <text x="483.615" y="569.152" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Fabric: wool flannel</text>
 <text x="483.615" y="572.121" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">SA included: 10 mm</text>

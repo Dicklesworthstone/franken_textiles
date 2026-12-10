@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="670.126mm" height="774.473mm" viewBox="0 0 670.126 774.473" fp:schema="fabric-pattern/1" data-style="HUSSAR_PELISSE" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="670.126mm" height="754.473mm" viewBox="0 0 670.126 754.473" fp:schema="fabric-pattern/1" data-style="HUSSAR_PELISSE" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
 <title>HUSSAR_PELISSE master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
-<rect x="0" y="0" width="670.126" height="774.473" fill="#fff"/>
+<rect x="0" y="0" width="670.126" height="754.473" fill="#fff"/>
 <g id="piece-back" data-piece="back" data-instance="back" data-name="BACK" data-qty="1" data-mirror="false" data-material="wool flannel, lined" data-on-fold="cb" data-fold-mode="half" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-back-cut" class="cut">
 <path d="M654.629,399.316 L660.126,179.445 L649.519,179.311 L649.167,179.298 L648.821,179.275 L648.481,179.245 L648.145,179.206 L647.813,179.159 L647.485,179.104 L647.161,179.04 L646.839,178.968 L646.519,178.889 L646.202,178.801 L645.886,178.704 L645.571,178.599 L645.257,178.486 L644.943,178.363 L644.629,178.232 L644.315,178.091 L644.001,177.941 L643.686,177.781 L643.37,177.611 L643.053,177.432 L642.735,177.241 L642.416,177.04 L642.096,176.829 L641.775,176.606 L641.452,176.372 L641.129,176.127 L640.804,175.87 L640.479,175.602 L640.152,175.321 L639.825,175.029 L639.497,174.725 L639.168,174.409 L638.839,174.08 L638.51,173.739 L638.18,173.386 L637.851,173.021 L637.521,172.644 L637.193,172.254 L636.864,171.852 L636.536,171.438 L636.209,171.011 L635.883,170.573 L635.558,170.122 L635.235,169.66 L634.912,169.185 L634.592,168.699 L634.272,168.201 L633.955,167.691 L633.64,167.17 L633.326,166.638 L633.015,166.094 L632.706,165.539 L632.4,164.973 L632.096,164.396 L631.795,163.808 L631.496,163.21 L631.2,162.601 L630.907,161.981 L630.618,161.352 L630.331,160.712 L630.047,160.062 L629.766,159.403 L629.489,158.734 L629.215,158.055 L628.945,157.367 L628.678,156.669 L628.415,155.963 L628.155,155.247 L627.899,154.523 L627.647,153.79 L627.398,153.048 L627.153,152.298 L626.913,151.54 L626.676,150.773 L626.443,149.999 L626.214,149.216 L625.989,148.426 L625.768,147.629 L625.551,146.824 L625.338,146.011 L625.13,145.192 L624.926,144.365 L624.726,143.532 L624.53,142.692 L624.338,141.845 L624.151,140.992 L623.968,140.133 L623.79,139.267 L623.616,138.396 L623.446,137.518 L623.281,136.635 L623.12,135.746 L622.964,134.851 L622.812,133.952 L622.664,133.047 L622.522,132.136 L622.383,131.221 L622.25,130.301 L622.12,129.377 L621.996,128.447 L621.876,127.514 L621.76,126.576 L621.649,125.634 L621.543,124.687 L621.442,123.737 L621.345,122.783 L621.253,121.826 L621.165,120.865 L621.082,119.9 L621.004,118.932 L620.93,117.961 L620.862,116.988 L620.798,116.011 L620.738,115.031 L620.684,114.049 L620.634,113.064 L620.589,112.077 L620.548,111.088 L620.513,110.097 L620.482,109.103 L620.456,108.108 L620.434,107.111 L620.418,106.112 L620.406,105.112 L620.399,104.111 L620.397,103.108 L620.4,102.105 L620.407,101.1 L620.42,100.094 L620.437,99.088 L620.459,98.081 L620.485,97.074 L620.517,96.066 L620.553,95.058 L620.594,94.05 L620.641,93.042 L620.691,92.035 L620.747,91.027 L620.808,90.02 L620.873,89.013 L620.943,88.008 L621.018,87.003 L621.098,85.998 L621.183,84.995 L621.272,83.993 L621.366,82.993 L621.466,81.994 L621.57,80.996 L621.678,80 L621.792,79.006 L621.91,78.014 L622.034,77.023 L622.162,76.035 L622.295,75.05 L622.433,74.067 L622.575,73.086 L622.722,72.108 L622.875,71.133 L623.031,70.161 L623.193,69.191 L623.36,68.226 L623.531,67.263 L623.707,66.304 L623.888,65.348 L624.073,64.397 L624.264,63.449 L624.459,62.505 L624.659,61.565 L624.863,60.629 L625.072,59.698 L625.286,58.771 L625.505,57.849 L625.728,56.931 L625.956,56.019 L626.188,55.111 L626.426,54.209 L626.668,53.312 L626.914,52.42 L629.89,41.912 L518.599,10 L515.531,19.968 L515.401,20.339 L515.267,20.673 L515.133,20.973 L514.997,21.242 L514.862,21.484 L514.726,21.702 L514.589,21.901 L514.451,22.083 L514.309,22.253 L514.162,22.413 L514.007,22.566 L513.842,22.715 L513.664,22.862 L513.47,23.008 L513.258,23.153 L513.026,23.299 L512.771,23.445 L512.491,23.59 L512.185,23.736 L511.851,23.88 L511.49,24.021 L511.1,24.16 L510.681,24.295 L510.233,24.425 L509.756,24.549 L509.25,24.667 L508.717,24.778 L508.156,24.882 L507.568,24.977 L506.954,25.065 L506.314,25.143 L505.65,25.213 L504.962,25.275 L504.252,25.327 L503.519,25.371 L502.764,25.406 L501.989,25.433 L501.194,25.451 L500.38,25.462 L499.547,25.465 L498.697,25.46 L497.83,25.449 L496.946,25.431 L496.046,25.407 L495.131,25.377 L494.202,25.342 L493.258,25.302 L492.301,25.258 L491.331,25.21 L490.348,25.159 L489.353,25.105 L488.347,25.049 L487.33,24.992 L486.302,24.933 L485.264,24.874 L484.216,24.814 L483.159,24.756 L482.093,24.698 L481.018,24.642 L479.936,24.589 L478.845,24.539 L477.746,24.492 L476.641,24.449 L475.529,24.411 L474.41,24.379 L473.285,24.352 L472.154,24.333 L471.017,24.32 L469.876,24.316 L469.876,399.316 Z" fill="none" stroke="#000" stroke-width="0.25"/>
@@ -203,23 +203,23 @@
 </g>
 <g id="piece-collar" data-piece="collar" data-instance="collar" data-name="COLLAR" data-qty="1" data-mirror="false" data-material="wool flannel, lined" data-on-fold="cb" data-fold-mode="half" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-collar-cut" class="cut">
-<path d="M233.396,498.726 L294.5,498.726 L295.513,498.725 L296.531,498.723 L297.548,498.719 L298.565,498.713 L299.582,498.706 L300.6,498.697 L301.617,498.686 L302.634,498.674 L303.651,498.661 L304.669,498.645 L305.686,498.628 L306.703,498.61 L307.72,498.59 L308.738,498.568 L309.755,498.545 L310.772,498.52 L311.789,498.493 L312.807,498.465 L313.824,498.435 L314.841,498.404 L315.858,498.371 L316.876,498.336 L317.893,498.3 L318.91,498.262 L319.927,498.223 L320.945,498.181 L321.962,498.139 L322.979,498.095 L323.996,498.049 L325.013,498.001 L326.031,497.952 L327.048,497.901 L328.065,497.849 L329.082,497.795 L330.1,497.739 L331.117,497.682 L332.134,497.623 L333.151,497.563 L334.168,497.501 L335.185,497.437 L336.203,497.372 L337.22,497.305 L338.237,497.237 L339.254,497.167 L340.271,497.095 L341.288,497.022 L342.306,496.947 L343.323,496.871 L344.34,496.793 L345.357,496.713 L346.374,496.632 L347.391,496.549 L348.408,496.464 L349.425,496.378 L350.442,496.29 L351.46,496.201 L352.477,496.11 L353.494,496.017 L354.511,495.923 L355.528,495.827 L356.545,495.73 L357.562,495.631 L358.579,495.53 L359.596,495.428 L360.613,495.324 L361.63,495.219 L362.647,495.112 L363.664,495.003 L364.681,494.893 L365.698,494.781 L366.715,494.667 L367.732,494.552 L368.749,494.435 L369.766,494.317 L370.783,494.197 L371.8,494.076 L372.817,493.952 L373.834,493.828 L374.85,493.701 L375.867,493.573 L376.884,493.444 L377.901,493.312 L378.918,493.18 L379.935,493.045 L380.952,492.909 L381.969,492.772 L392.893,491.276 L385.924,440.673 L233,446.734 L233.396,456.726 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M173.396,498.726 L234.5,498.726 L235.513,498.725 L236.531,498.723 L237.548,498.719 L238.565,498.713 L239.582,498.706 L240.6,498.697 L241.617,498.686 L242.634,498.674 L243.651,498.661 L244.669,498.645 L245.686,498.628 L246.703,498.61 L247.72,498.59 L248.738,498.568 L249.755,498.545 L250.772,498.52 L251.789,498.493 L252.807,498.465 L253.824,498.435 L254.841,498.404 L255.858,498.371 L256.876,498.336 L257.893,498.3 L258.91,498.262 L259.927,498.223 L260.945,498.181 L261.962,498.139 L262.979,498.095 L263.996,498.049 L265.013,498.001 L266.031,497.952 L267.048,497.901 L268.065,497.849 L269.082,497.795 L270.1,497.739 L271.117,497.682 L272.134,497.623 L273.151,497.563 L274.168,497.501 L275.185,497.437 L276.203,497.372 L277.22,497.305 L278.237,497.237 L279.254,497.167 L280.271,497.095 L281.288,497.022 L282.306,496.947 L283.323,496.871 L284.34,496.793 L285.357,496.713 L286.374,496.632 L287.391,496.549 L288.408,496.464 L289.425,496.378 L290.442,496.29 L291.46,496.201 L292.477,496.11 L293.494,496.017 L294.511,495.923 L295.528,495.827 L296.545,495.73 L297.562,495.631 L298.579,495.53 L299.596,495.428 L300.613,495.324 L301.63,495.219 L302.647,495.112 L303.664,495.003 L304.681,494.893 L305.698,494.781 L306.715,494.667 L307.732,494.552 L308.749,494.435 L309.766,494.317 L310.783,494.197 L311.8,494.076 L312.817,493.952 L313.834,493.828 L314.85,493.701 L315.867,493.573 L316.884,493.444 L317.901,493.312 L318.918,493.18 L319.935,493.045 L320.952,492.909 L321.969,492.772 L332.893,491.276 L325.924,440.673 L173,446.734 L173.396,456.726 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-collar-sew" class="sew">
-<path d="M233.396,488.726 L294.496,488.726 L295.497,488.725 L296.499,488.723 L297.5,488.719 L298.502,488.713 L299.503,488.706 L300.505,488.697 L301.506,488.687 L302.507,488.675 L303.509,488.662 L304.51,488.647 L305.512,488.63 L306.513,488.612 L307.515,488.592 L308.516,488.57 L309.518,488.547 L310.519,488.523 L311.52,488.497 L312.522,488.469 L313.523,488.44 L314.525,488.409 L315.526,488.376 L316.528,488.342 L317.529,488.306 L318.53,488.269 L319.532,488.23 L320.533,488.19 L321.535,488.148 L322.536,488.104 L323.538,488.059 L324.539,488.012 L325.541,487.964 L326.542,487.914 L327.543,487.863 L328.545,487.809 L329.546,487.755 L330.548,487.698 L331.549,487.641 L332.551,487.581 L333.552,487.52 L334.553,487.457 L335.555,487.393 L336.556,487.327 L337.558,487.26 L338.559,487.191 L339.561,487.121 L340.562,487.048 L341.564,486.975 L342.565,486.899 L343.566,486.823 L344.568,486.744 L345.569,486.664 L346.571,486.582 L347.572,486.499 L348.574,486.414 L349.575,486.328 L350.576,486.24 L351.578,486.15 L352.579,486.059 L353.581,485.966 L354.582,485.872 L355.584,485.776 L356.585,485.679 L357.586,485.58 L358.588,485.479 L359.589,485.377 L360.591,485.273 L361.592,485.167 L362.594,485.06 L363.595,484.952 L364.597,484.842 L365.598,484.73 L366.599,484.616 L367.601,484.501 L368.602,484.385 L369.604,484.267 L370.605,484.147 L371.607,484.026 L372.608,483.903 L373.609,483.779 L374.611,483.653 L375.612,483.525 L376.614,483.396 L377.615,483.265 L378.617,483.133 L379.618,482.999 L380.62,482.863 L381.621,482.726 L377.255,451.025 L233.396,456.726 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M173.396,488.726 L234.496,488.726 L235.497,488.725 L236.499,488.723 L237.5,488.719 L238.502,488.713 L239.503,488.706 L240.505,488.697 L241.506,488.687 L242.507,488.675 L243.509,488.662 L244.51,488.647 L245.512,488.63 L246.513,488.612 L247.515,488.592 L248.516,488.57 L249.518,488.547 L250.519,488.523 L251.52,488.497 L252.522,488.469 L253.523,488.44 L254.525,488.409 L255.526,488.376 L256.528,488.342 L257.529,488.306 L258.53,488.269 L259.532,488.23 L260.533,488.19 L261.535,488.148 L262.536,488.104 L263.538,488.059 L264.539,488.012 L265.541,487.964 L266.542,487.914 L267.543,487.863 L268.545,487.809 L269.546,487.755 L270.548,487.698 L271.549,487.641 L272.551,487.581 L273.552,487.52 L274.553,487.457 L275.555,487.393 L276.556,487.327 L277.558,487.26 L278.559,487.191 L279.561,487.121 L280.562,487.048 L281.564,486.975 L282.565,486.899 L283.566,486.823 L284.568,486.744 L285.569,486.664 L286.571,486.582 L287.572,486.499 L288.574,486.414 L289.575,486.328 L290.576,486.24 L291.578,486.15 L292.579,486.059 L293.581,485.966 L294.582,485.872 L295.584,485.776 L296.585,485.679 L297.586,485.58 L298.588,485.479 L299.589,485.377 L300.591,485.273 L301.592,485.167 L302.594,485.06 L303.595,484.952 L304.597,484.842 L305.598,484.73 L306.599,484.616 L307.601,484.501 L308.602,484.385 L309.604,484.267 L310.605,484.147 L311.607,484.026 L312.608,483.903 L313.609,483.779 L314.611,483.653 L315.612,483.525 L316.614,483.396 L317.615,483.265 L318.617,483.133 L319.618,482.999 L320.62,482.863 L321.621,482.726 L317.255,451.025 L173.396,456.726 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-collar-notches" class="notches">
-<path data-notch="n_collar_sn" data-type="V" d="M295.996,498.726 L294.496,493.726 L292.996,498.726" fill="none" stroke="#000" stroke-width="0.25"/>
+<path data-notch="n_collar_sn" data-type="V" d="M235.996,498.726 L234.496,493.726 L232.996,498.726" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-collar-grain" class="grain">
-<path d="M243.396,484.726 L243.396,460.726" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M245.796,466.726 L243.396,460.726 L240.996,466.726" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M245.796,478.726 L243.396,484.726 L240.996,478.726" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M183.396,484.726 L183.396,460.726" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M185.796,466.726 L183.396,460.726 L180.996,466.726" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M185.796,478.726 L183.396,484.726 L180.996,478.726" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-collar-fold" class="fold">
-<path d="M233.396,463.126 L245.396,463.126 L245.396,482.326 L233.396,482.326" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M236.396,464.626 L233.396,463.126 L236.396,461.626" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M236.396,483.826 L233.396,482.326 L236.396,480.826" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M173.396,463.126 L185.396,463.126 L185.396,482.326 L173.396,482.326" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M176.396,464.626 L173.396,463.126 L176.396,461.626" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M176.396,483.826 L173.396,482.326 L176.396,480.826" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-collar-internal-draw" class="internal-draw">
 </g>
@@ -228,31 +228,31 @@
 <g id="piece-collar-drills" class="drills">
 </g>
 <g id="piece-collar-labels" class="labels">
-<text x="296.507" y="461.996" font-size="4.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.5" fill="#000" data-kind="label">COLLAR</text>
-<text x="296.507" y="466.13" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
-<text x="296.507" y="469.638" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="296.507" y="473.145" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="296.507" y="476.652" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="296.507" y="480.159" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Round 0</text>
-<text x="296.507" y="483.666" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Stand collar faced with fur (cut the fur strip separately).</text>
-<text x="252.36" y="486.398" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
+<text x="236.507" y="461.996" font-size="4.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.5" fill="#000" data-kind="label">COLLAR</text>
+<text x="236.507" y="466.13" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
+<text x="236.507" y="469.638" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Cut 1 on fold</text>
+<text x="236.507" y="473.145" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="236.507" y="476.652" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="236.507" y="480.159" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Round 0</text>
+<text x="236.507" y="483.666" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Stand collar faced with fur (cut the fur strip separately).</text>
+<text x="192.36" y="486.398" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 </g>
 <g id="piece-collar-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-fur_front_R" data-piece="fur_front" data-instance="fur_front.R" data-name="FUR FRONT" data-qty="2" data-mirror="true" data-material="wool flannel, lined" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-fur_front_R-cut" class="cut">
-<path d="M58,764.473 L58,440.673 L10,440.673 L10,764.473 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M38,744.473 L38,440.673 L10,440.673 L10,744.473 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_front_R-sew" class="sew">
-<path d="M20,754.473 L48,754.473 L48,450.673 L20,450.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M10,744.473 L38,744.473 L38,440.673 L10,440.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-fur_front_R-notches" class="notches">
 </g>
 <g id="piece-fur_front_R-grain" class="grain">
-<path d="M34,724.093 L34,481.053" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M36.4,487.053 L34,481.053 L31.6,487.053" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M36.4,718.093 L34,724.093 L31.6,718.093" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M24,714.093 L24,471.053" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M26.4,477.053 L24,471.053 L21.6,477.053" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M26.4,708.093 L24,714.093 L21.6,708.093" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_front_R-fold" class="fold">
 </g>
@@ -263,30 +263,29 @@
 <g id="piece-fur_front_R-drills" class="drills">
 </g>
 <g id="piece-fur_front_R-labels" class="labels">
-<text x="34.593" y="451.38" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR FRONT</text>
-<text x="34.593" y="453.372" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
-<text x="34.593" y="455.062" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="34.593" y="456.752" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="34.593" y="458.442" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="34.593" y="460.132" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="34.593" y="461.822" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur along each front edge, from the collar to the hem. Cut fur from the leather side, nap running down; no seam allowance on the fur's free edges.</text>
+<text x="23.407" y="728.224" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR FRONT</text>
+<text x="23.407" y="730.216" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
+<text x="23.407" y="731.906" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="23.407" y="733.596" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="23.407" y="735.286" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="23.407" y="736.976" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur along each front edge, from the collar to the hem. Cut fur from the leather side, nap running down, to the exact size: no seam allowance, the edges are whipped on by hand.</text>
 </g>
 <g id="piece-fur_front_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-fur_cuff_R" data-piece="fur_cuff" data-instance="fur_cuff.R" data-name="FUR CUFF" data-qty="2" data-mirror="true" data-material="wool flannel, lined" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-fur_cuff_R-cut" class="cut">
-<path d="M218,638.973 L218,440.673 L148,440.673 L148,638.973 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M158,618.973 L158,440.673 L108,440.673 L108,618.973 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_cuff_R-sew" class="sew">
-<path d="M158,628.973 L208,628.973 L208,450.673 L158,450.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M108,618.973 L158,618.973 L158,440.673 L108,440.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-fur_cuff_R-notches" class="notches">
 </g>
 <g id="piece-fur_cuff_R-grain" class="grain">
-<path d="M183,611.143 L183,468.503" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M185.4,474.503 L183,468.503 L180.6,474.503" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M185.4,605.143 L183,611.143 L180.6,605.143" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M133,601.143 L133,458.503" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M135.4,464.503 L133,458.503 L130.6,464.503" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M135.4,595.143 L133,601.143 L130.6,595.143" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_cuff_R-fold" class="fold">
 </g>
@@ -297,30 +296,29 @@
 <g id="piece-fur_cuff_R-drills" class="drills">
 </g>
 <g id="piece-fur_cuff_R-labels" class="labels">
-<text x="182.652" y="452.656" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR CUFF</text>
-<text x="182.652" y="454.648" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
-<text x="182.652" y="456.338" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="182.652" y="458.028" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="182.652" y="459.718" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="182.652" y="461.408" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="182.652" y="463.098" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur band round each sleeve hem. Cut fur from the leather side, nap running down; no seam allowance on the fur's free edges.</text>
+<text x="133.348" y="444.198" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR CUFF</text>
+<text x="133.348" y="446.19" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
+<text x="133.348" y="447.88" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="133.348" y="449.57" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="133.348" y="451.26" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="133.348" y="452.95" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur band round each sleeve hem. Cut fur from the leather side, nap running down, to the exact size: no seam allowance, the edges are whipped on by hand.</text>
 </g>
 <g id="piece-fur_cuff_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-fur_collar" data-piece="fur_collar" data-instance="fur_collar" data-name="FUR COLLAR" data-qty="1" data-mirror="false" data-material="wool flannel, lined" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-fur_collar-cut" class="cut">
-<path d="M133,757.673 L133,440.673 L73,440.673 L73,757.673 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M93,737.673 L93,440.673 L53,440.673 L53,737.673 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_collar-sew" class="sew">
-<path d="M83,747.673 L123,747.673 L123,450.673 L83,450.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M53,737.673 L93,737.673 L93,440.673 L53,440.673 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-fur_collar-notches" class="notches">
 </g>
 <g id="piece-fur_collar-grain" class="grain">
-<path d="M103,717.973 L103,480.373" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M105.4,486.373 L103,480.373 L100.6,486.373" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M105.4,711.973 L103,717.973 L100.6,711.973" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M73,707.973 L73,470.373" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M75.4,476.373 L73,470.373 L70.6,476.373" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M75.4,701.973 L73,707.973 L70.6,701.973" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-fur_collar-fold" class="fold">
 </g>
@@ -331,13 +329,12 @@
 <g id="piece-fur_collar-drills" class="drills">
 </g>
 <g id="piece-fur_collar-labels" class="labels">
-<text x="102.42" y="457.061" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR COLLAR</text>
-<text x="102.42" y="459.053" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
-<text x="102.42" y="460.743" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
-<text x="102.42" y="462.433" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
-<text x="102.42" y="464.123" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="102.42" y="465.813" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="102.42" y="467.503" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur over the collar, ends at CF. Cut fur from the leather side, nap running down; no seam allowance on the fur's free edges.</text>
+<text x="73.29" y="717.932" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">FUR COLLAR</text>
+<text x="73.29" y="719.925" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_PELISSE  size 1100 mm stature</text>
+<text x="73.29" y="721.615" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="73.29" y="723.305" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel, lined</text>
+<text x="73.29" y="724.995" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="73.29" y="726.685" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fur over the collar, ends at CF. Cut fur from the leather side, nap running down, to the exact size: no seam allowance, the edges are whipped on by hand.</text>
 </g>
 <g id="piece-fur_collar-decor-soutache" class="decor-soutache">
 </g>

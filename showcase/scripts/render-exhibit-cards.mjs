@@ -7,6 +7,7 @@
 // public/media/.
 //   FTX_STUDIO_URL=http://127.0.0.1:3000 CHROMIUM_EXECUTABLE=... node scripts/render-exhibit-cards.mjs OUT_DIR
 //   node scripts/render-exhibit-cards.mjs OUT_DIR home      only home/NAME.webp, from files in public/
+//   ONLY=outfit-zouave,outfit-viking ...                      capture only these stages (e.g. after a re-staged drape)
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -40,6 +41,8 @@ const captures = [
   ["outfit-hussar-pelisse", "/wardrobe/outfits/hussar-pelisse/", ".mk-canvas canvas", .9, true],
   ["outfit-prussian-tunic", "/wardrobe/outfits/prussian-tunic/", ".mk-canvas canvas", .9, true],
   ["outfit-viking", "/wardrobe/outfits/viking/", ".mk-canvas canvas", .9, true],
+  ["outfit-landsknecht", "/wardrobe/outfits/landsknecht/", ".mk-canvas canvas", .9, true],
+  ["outfit-renaissance-dress", "/wardrobe/outfits/renaissance-dress/", ".mk-canvas canvas", .9, true],
 ];
 // Index entries that already have a film still or a review picture: name, source file and, where the
 // picture is not near 3:2, the 3:2 part of it to use (in source pixels).
@@ -129,7 +132,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXE
 try {
   const context = await browser.newContext({ userAgent: "OpenAI File Downloader, XaiImageApiFetch/1.0",
     viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
-  for (const [name, route, selector, share, isCard] of captures) {
+  const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null;
+  for (const [name, route, selector, share, isCard] of captures.filter(c => !only || only.has(c[0]))) {
     const page = await context.newPage();
     page.setDefaultTimeout(120000);
     await page.goto(new URL(route, origin).href, { waitUntil: "load" });

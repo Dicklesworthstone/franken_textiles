@@ -291,7 +291,7 @@ export default function Exhibition({section}: {section?: string}) {
         </div>
         <div className="outfit-rail" data-reveal>
           <p className="kicker">Children’s costumes</p>
-          <h3>Ten costumes, ready to sew for ages 2 and 5</h3>
+          <h3>Ten costumes, ready to sew in children’s sizes</h3>
           <div className="material-callouts outfit-callouts">{OUTFITS.map(o=><a key={o.id} className="thermal-callout" href={`/wardrobe/outfits/${o.id}/`}>
             <CalloutStill name={"outfit-"+o.id}/>
             <div><span className="mono">{o.detail}</span><h4>{o.title}</h4></div>

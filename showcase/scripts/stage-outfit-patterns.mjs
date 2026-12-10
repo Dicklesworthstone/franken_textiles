@@ -7,9 +7,10 @@
 // and size, one directory per garment holding its rounds)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import sharp from "sharp";
 
 const root = process.argv[2];
@@ -42,12 +43,13 @@ const json = p => JSON.parse(readFileSync(p, "utf8"));
 // (the 3D stage's colours are in components/wardrobe/OutfitDrape.tsx).
 // A colour, or one per size where the sizes differ.
 const CLOTH = {
-  zouave: { zouave_bolero: "#1b2440", vest: "#1b2440", zouave_trousers: "#8c1f1c", fez: "#8c1f1c",
+  zouave: { zouave_bolero: { "toddler-2y": "#2346a0", "child-5y": "#1b2440" }, vest: { "toddler-2y": "#2346a0", "child-5y": "#1b2440" },
+    zouave_trousers: "#8c1f1c", fez: "#8c1f1c",
     sash: { "toddler-2y": "#2346a0", "child-5y": "#a3201c" } },
-  "zouave-turban": { jacket: "#1f2f5c", trousers: "#8c1f1c", cap: "#8c1f1c", sash: "#a3201c", gaiters: "#e8e2d4" },
+  "zouave-turban": { jacket: "#1f2f5c", trousers: "#8c1f1c", cap: "#8c1f1c", sash: "#1f2a4a", gaiters: "#e8e2d4" },
   "hussar-dolman": { dolman: "#1d4c52", pelisse: "#1d4c52", breeches: "#e6e0d2", shako: "#1b1b1f" },
   "hussar-pelisse": { pelisse: "#1d3f66", trousers: "#1d3f66" },
-  "prussian-tunic": { tunic: "#2f4636", trousers: "#2b2f36", cap: "#2f4636" },
+  "prussian-tunic": { tunic: "#2f4636", trousers: "#1f2229", cap: "#2f4636" },
   "generals-tunic": { tunic: "#1f2a44", trousers: "#1f2a44" },
   "dress-tunic": { tunic: { "toddler-2y": "#7a1f2b", "child-5y": "#2f5a3a" }, trousers: "#1f2229" },
   landsknecht: { doublet: "#7b1f1f", pluderhose: "#b8892e", hat: "#1b1b1f" },
@@ -55,15 +57,38 @@ const CLOTH = {
   viking: { tunic: "#6b5a45", undertunic: "#4a3628", bracer: "#3a2a1e" },
 };
 const clothOf = (outfit, garment, wearer) => { const c = CLOTH[outfit]?.[garment]; return typeof c === "object" ? c[wearer] : c; };
-// Reference pictures stay private: nothing published may point at them. Staged text that mentions a
-// photo stops the run (reword it in the workspace, e.g. ~/fittings/outfits-v2/scrub.py, and round again); the drape
-// packer is handed a copy of the drape round's pattern with such phrases removed (text only, the geometry is
-// untouched), so a round's own files stay as they were recorded.
+// Reference pictures stay private: nothing published may point at them. A round whose sheet, fit targets or PDF text
+// mentions a photo stops the run before anything is copied (reword it in the workspace, e.g.
+// ~/fittings/outfits-v2/scrub.py, and round again). The drape packer is handed a copy of the drape round's pattern with
+// such phrases removed (text only, the geometry is untouched), so a round's own files stay as recorded; the packed files
+// are checked again.
 const PHOTO = /photo/i;
-const SCRUB = [[/\s*\([^()]*\bphotos?\b[^()]*\)/g, ""], [/,\s*photos? \d+(?:\/\d+)?\s*$/g, ""],
-  [/\s+(?:added\s+)?from (?:the )?photos?(?: \d+(?:'s [a-z]+)?)?(?=[.:;,]|$)/g, ""], [/\s+(?:read )?(?:off|in) (?:the )?photos?(?: \d+)?(?=[.:;,]|$)/g, ""]];
+const SCRUB = [[/\s*\([^()]*\bphotos?\b[^()]*\)/gi, ""], [/,\s*photos? \d+(?:\/\d+)?\s*$/gi, ""],
+  [/\s+(?:added\s+)?from (?:the )?photos?(?: \d+(?:'s [a-z]+)?)?(?=[.:;,]|$)/gi, ""], [/\s+(?:read )?(?:off|in) (?:the )?photos?(?: \d+)?(?=[.:;,]|$)/gi, ""]];
+const scrubText = s => SCRUB.reduce((t, [re, to]) => t.replace(re, to), s).replace(/\s+([.;:,])/g, "$1").replace(/[,;:]\./g, ".").trim();
 const scrub = x => Array.isArray(x) ? x.map(scrub) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, scrub(v)]))
-  : typeof x === "string" && PHOTO.test(x) ? SCRUB.reduce((s, [re, to]) => s.replace(re, to), x).replace(/\s+([.;:,])/g, "$1").trim() : x;
+  : typeof x === "string" && PHOTO.test(x) ? scrubText(x) : x;
+/** A PDF's text: its raw bytes plus every FlateDecode stream inflated (page text sits in compressed streams). */
+function pdfText(buf) {
+  let out = buf.toString("latin1"), i = 0;
+  while ((i = buf.indexOf("stream", i)) >= 0) {
+    let s = i + 6;
+    if (buf[s] === 0x0d) s++;
+    if (buf[s] === 0x0a) s++;
+    const e = buf.indexOf("endstream", s);
+    if (e < 0) break;
+    let end = e;
+    while (end > s && (buf[end - 1] === 0x0a || buf[end - 1] === 0x0d)) end--;
+    try { out += inflateSync(buf.subarray(s, end)).toString("latin1"); } catch { /* not a deflate stream */ }
+    i = e + 9;
+  }
+  return out;
+}
+const mentionsPhoto = file => PHOTO.test(file.endsWith(".pdf") ? pdfText(readFileSync(file)) : readFileSync(file, "utf8"));
+/** What the cloth solver drapes: the simulated pieces' outlines and cuts. Notes, marks, seam allowances and the
+ *  pieces it does not drape (trims, fur strips) can change without making a recorded drape stale. */
+const drapeKey = pattern => JSON.stringify(pattern.pieces.filter(p => p.sim !== false).map(p =>
+  ({ id: p.id, cut: p.cut, vertices: p.vertices, edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })) })));
 const TMP = mkdtempSync(path.join(tmpdir(), "ftx-stage-outfits-"));
 // A master pattern SVG drawn as cut cloth on paper: pieces filled, stitching and grain in a light thread, the small
 // print (labels, notches, drill holes) hidden. A light cloth keeps dark stitching.
@@ -76,7 +101,7 @@ function clothSheet(svg, colour = "#3d4a52", braid = "#d9b45a") {
     `.decor-soutache *{stroke:${braid}}.fold *{stroke:${thread}}</style>`);
 }
 // package() of the site's hussar drape packer: checks contact on every recorded frame (ftx viewer --check-contact),
-// thins the replay and writes drape.json / drape.gz / drape-summary.json / drape-pattern.json; never overwrites.
+// thins the replay and writes NAME.json / NAME.gz / NAME-summary.json / NAME-pattern.json; never overwrites.
 const PACK = `import runpy, sys, pathlib
 m = runpy.run_path(${JSON.stringify(path.join(SITE, "scripts/prepare-hussar-drape.py"))}, run_name="packing")
 m["package"](pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4])`;
@@ -96,14 +121,20 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       const flatRound = json(path.join(flat, "round.json"));
       const exports = readdirSync(path.join(flat, "exports"));
       const pick = suffix => exports.find(f => f.endsWith(suffix));
+      const sources = [["a4", "_A4.pdf", "pattern-A4.pdf"], ["letter", "_LETTER.pdf", "pattern-letter.pdf"],
+        ["svg", "_master_mm.svg", "pattern.svg"]].map(([key, suffix, name]) => {
+        const f = pick(suffix);
+        if (!f) throw new Error(`${flat}: no ${suffix} export`);
+        return [key, path.join(flat, "exports", f), name];
+      });
+      // the privacy check runs on the round's own files, before anything reaches public/
+      for (const src of [...sources.map(s => s[1]), path.join(flat, "fit_spec.json")])
+        if (mentionsPhoto(src)) throw new Error(`${src} mentions a photo; reword it in the workspace and round again`);
       const out = path.join(PUBLIC, outfit, wearer, garment);
       mkdirSync(out, { recursive: true });
       const files = {};
-      for (const [key, suffix, name] of [["a4", "_A4.pdf", "pattern-A4.pdf"], ["letter", "_LETTER.pdf", "pattern-letter.pdf"],
-        ["svg", "_master_mm.svg", "pattern.svg"]]) {
-        const f = pick(suffix);
-        if (!f) throw new Error(`${flat}: no ${suffix} export`);
-        copyFileSync(path.join(flat, "exports", f), path.join(out, name));
+      for (const [key, src, name] of sources) {
+        copyFileSync(src, path.join(out, name));
         chmodSync(path.join(out, name), 0o644); // ftx writes its exports 0600
         files[key] = `/exhibits/outfits/${outfit}/${wearer}/${garment}/${name}`;
       }
@@ -115,8 +146,6 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       copyFileSync(path.join(flat, "fit_spec.json"), path.join(out, "fit.json"));
       chmodSync(path.join(out, "fit.json"), 0o644);
       files.fit = `/exhibits/outfits/${outfit}/${wearer}/${garment}/fit.json`;
-      for (const f of ["pattern.svg", "fit.json"]) // the PDFs carry the same piece text as the SVG
-        if (PHOTO.test(readFileSync(path.join(out, f), "utf8"))) throw new Error(`${flat}: ${f} mentions a photo; reword it and round again`);
       // The page's picture of the sheet: the same master SVG with the pieces filled in the costume's cloth colour
       // and the small print hidden (the full-size files keep everything).
       writeFileSync(path.join(out, "preview.svg"), clothSheet(readFileSync(path.join(out, "pattern.svg"), "utf8"), clothOf(outfit, garment, wearer), BRAID[outfit]));
@@ -151,9 +180,10 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         if (gating.length === 0 && r.basis?.sim === "no gating flags") sim = path.join(draped, "sim");
       }
       // The stage shows the drape beside these downloads, so it must be of these very pieces: a drape of an earlier
-      // cut (a round before a re-draft) is left out. A closed-front run differs only by its closure seam.
+      // cut (a round before a re-draft) is left out. A closed-front run differs only by its closure seam; a later round
+      // that only rewords notes, moves marks or changes allowances keeps the drape (drapeKey).
       const pattern = sim && (closed ? path.join(closedRoot, "pattern.json") : path.join(draped, "pattern.json"));
-      if (sim && JSON.stringify(json(pattern).pieces) !== JSON.stringify(flatPattern.pieces)) {
+      if (sim && drapeKey(json(pattern)) !== drapeKey(flatPattern)) {
         gating = [`drape ${path.relative(root, sim)} is of other pieces than round ${path.basename(flat)}`];
         sim = null;
       }
@@ -167,10 +197,13 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         if (!existsSync(packed)) {
           const clean = path.join(TMP, `${outfit}-${wearer}-${garment}.pattern.json`);
           writeFileSync(clean, JSON.stringify(scrub(json(pattern)), null, 1) + "\n");
+          if (mentionsPhoto(clean)) throw new Error(`${pattern}: the scrub left a photo mention; reword it in the workspace`);
           const pack = spawnSync("python3", ["-c", PACK, sim, clean, out, name], { stdio: ["ignore", "inherit", "inherit"],
             env: { ...process.env, FTX_BIN: process.env.FTX_BIN ?? "ftx" } });
           if (pack.status !== 0) throw new Error(`${sim}: packing failed`);
         }
+        for (const f of [`${name}.json`, `${name}-pattern.json`, `${name}-summary.json`])
+          if (mentionsPhoto(path.join(out, f))) throw new Error(`${path.join(out, f)} mentions a photo`);
         const summary = json(packed);
         if (summary.sourcePc2Sha256 !== recorded) throw new Error(`${packed}: packed from another recording`);
         entry.drape = { closed, source: `/exhibits/outfits/${outfit}/${wearer}/${garment}/${name}`,
@@ -181,13 +214,18 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     }
   }
 }
-// The card picture of an outfit for the wardrobe section (/media/cards/outfit-ID.webp): its first garment's pattern
-// sheet on paper (age 5, or age 2 for an outfit made only at age 2), the pieces filled in the costume's cloth colour
-// (a look, not a fabric). scripts/render-exhibit-cards.mjs replaces it with the sewn 3D stage for the outfits it names.
+// The card picture of an outfit for the wardrobe section (/media/cards/outfit-ID.webp). A draped outfit's card is its
+// sewn 3D stage, captured by scripts/render-exhibit-cards.mjs (re-run it after a drape changes); it is left alone here
+// once it exists. Any other outfit gets its first garment's pattern sheet on paper (age 5, or age 2 when it is not
+// made at age 5), the pieces filled in the costume's cloth colour (a look, not a fabric).
 for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
   const card = path.join(SITE, "public/media/cards", `outfit-${outfit}.webp`);
-  const wearer = data[outfit]["child-5y"] ? "child-5y" : "toddler-2y";
-  const svg = readFileSync(path.join(PUBLIC, outfit, wearer, Object.keys(garments)[0], "preview.svg"));
+  const draped = Object.values(data[outfit]).some(sizes => Object.values(sizes).some(e => e.drape));
+  if (draped && existsSync(card)) continue;
+  const first = Object.keys(garments)[0];
+  const wearer = ["child-5y", "toddler-2y"].find(w => data[outfit][w]?.[first]);
+  if (!wearer) throw new Error(`${outfit}: no staged size of its first garment ${first}`);
+  const svg = readFileSync(path.join(PUBLIC, outfit, wearer, first, "preview.svg"));
   const sheet = await sharp(svg, { density: 72 }).flatten({ background: "#fffdf8" })
     .resize({ width: CARD.width - 80, height: CARD.height - 80, fit: "inside" }).png().toBuffer();
   await sharp({ create: { ...CARD, channels: 3, background: "#fffdf8" } })
@@ -196,3 +234,4 @@ for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
 }
 writeFileSync(path.join(SITE, "components/wardrobe/outfit-data.json"), JSON.stringify(data, null, 1) + "\n");
 console.log("wrote components/wardrobe/outfit-data.json");
+rmSync(TMP, { recursive: true, force: true }); // this run's own scrubbed pattern copies

@@ -60,36 +60,36 @@
 <g id="piece-front_R-internal-draw" class="internal-draw">
 <path d="M206.676,469.809 L206.676,469.139 L206.676,468.109 L206.676,466.709 L206.676,464.949 L206.676,462.839 L206.676,460.389 L206.676,457.589 L206.676,454.449 L206.676,450.979 L206.676,447.189 L206.676,443.069 L206.676,438.639 L206.676,433.889 L206.676,428.839 L206.676,423.489 L206.676,417.849 L206.676,411.909 L206.676,405.689 L206.676,399.199 L206.676,392.419 L206.676,385.379 L206.676,378.079 L206.676,370.509 L206.676,362.699 L206.676,354.629 L206.676,346.329 L206.676,337.779 L206.676,329.009 L206.676,320.009 L206.676,310.779 L206.676,301.339 L206.676,291.689 L206.676,281.839 L206.676,271.779 L206.676,261.529 L206.676,251.089 L206.676,240.459 L206.676,229.659 L206.676,218.679 L206.676,207.529 L206.676,196.219 L206.676,184.749 L206.676,173.129 L206.676,161.359 L206.676,149.449 L206.676,137.399 L206.676,125.219 L206.676,112.909 L206.676,100.479 L206.676,87.929" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,113.149 L196.676,109.399 L193.926,106.659 L190.176,105.649 L186.426,106.659 L183.676,109.399 L182.676,113.149 L183.676,116.899 L186.426,119.649 L190.176,120.649 L193.926,119.649 L196.676,116.899 L197.676,113.149 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,113.149 L205.176,113.149" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,113.149 L175.176,113.149" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,146.959 L196.676,143.209 L193.926,140.469 L190.176,139.459 L186.426,140.469 L183.676,143.209 L182.676,146.959 L183.676,150.709 L186.426,153.459 L190.176,154.459 L193.926,153.459 L196.676,150.709 L197.676,146.959 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,146.959 L205.176,146.959" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,146.959 L175.176,146.959" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,180.769 L196.676,177.019 L193.926,174.269 L190.176,173.269 L186.426,174.269 L183.676,177.019 L182.676,180.769 L183.676,184.519 L186.426,187.259 L190.176,188.269 L193.926,187.259 L196.676,184.519 L197.676,180.769 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,180.769 L205.176,180.769" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,180.769 L175.176,180.769" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,214.579 L196.676,210.829 L193.926,208.079 L190.176,207.079 L186.426,208.079 L183.676,210.829 L182.676,214.579 L183.676,218.329 L186.426,221.069 L190.176,222.079 L193.926,221.069 L196.676,218.329 L197.676,214.579 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,214.579 L205.176,214.579" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,214.579 L175.176,214.579" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,248.389 L196.676,244.639 L193.926,241.889 L190.176,240.889 L186.426,241.889 L183.676,244.639 L182.676,248.389 L183.676,252.139 L186.426,254.879 L190.176,255.889 L193.926,254.879 L196.676,252.139 L197.676,248.389 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,248.389 L205.176,248.389" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,248.389 L175.176,248.389" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,282.189 L196.676,278.439 L193.926,275.699 L190.176,274.689 L186.426,275.699 L183.676,278.439 L182.676,282.189 L183.676,285.939 L186.426,288.689 L190.176,289.689 L193.926,288.689 L196.676,285.939 L197.676,282.189 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,282.189 L205.176,282.189" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,282.189 L175.176,282.189" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,315.999 L196.676,312.249 L193.926,309.509 L190.176,308.499 L186.426,309.509 L183.676,312.249 L182.676,315.999 L183.676,319.749 L186.426,322.499 L190.176,323.499 L193.926,322.499 L196.676,319.749 L197.676,315.999 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,315.999 L205.176,315.999" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,315.999 L175.176,315.999" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M197.676,349.809 L196.676,346.059 L193.926,343.309 L190.176,342.309 L186.426,343.309 L183.676,346.059 L182.676,349.809 L183.676,353.559 L186.426,356.309 L190.176,357.309 L193.926,356.309 L196.676,353.559 L197.676,349.809 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M187.176,349.809 L205.176,349.809" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M193.176,349.809 L175.176,349.809" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-front_R-internal-cut" class="internal-cut">
 </g>
 <g id="piece-front_R-drills" class="drills">
 </g>
 <g id="piece-front_R-labels" class="labels">
-<text x="106.319" y="375.502" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">FRONT</text>
-<text x="106.319" y="381.479" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK  size 1100 mm stature</text>
-<text x="106.319" y="386.549" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="106.319" y="391.619" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: dark green wool, lined</text>
-<text x="106.319" y="396.689" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="106.319" y="401.759" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="103.7" y="378.121" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">FRONT</text>
+<text x="103.7" y="384.098" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PRUSSIAN_WAFFENROCK  size 1100 mm stature</text>
+<text x="103.7" y="389.168" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="103.7" y="394.238" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: dark green wool, lined</text>
+<text x="103.7" y="399.308" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="103.7" y="404.378" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
 <text x="236.393" y="329.022" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">red piping (the overlapping L front's edge)</text>
 <text x="190.753" y="113.804" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">8 buttons, R front</text>
-<text x="221.269" y="113.803" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">8 buttonholes, L front</text>
+<text x="209.269" y="113.803" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">8 buttonholes, L front</text>
 </g>
 <g id="piece-front_R-decor-soutache" class="decor-soutache">
 </g>

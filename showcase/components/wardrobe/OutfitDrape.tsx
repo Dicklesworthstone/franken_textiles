@@ -22,7 +22,8 @@ const wool = (colour: string, sheen: string): DrapeLook["fabric"] =>
   ({ colour, lining: "#c9bfa8", sheen, weave: "plain", yarnPitchMm: 0.9, thickness: 0.002, nap: 0.7, wrinkleMm: 14 });
 // Keyed by garment, or `garment@wearer` where the sizes differ (the Russian general: green at age 5, crimson at age 2).
 const LOOKS: Record<string, Record<string, DrapeLook>> = {
-  zouave: { zouave_bolero: { fabric: wool("#1b2440", "#4d5d86"), cord: "#c8322e" }, zouave_trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
+  zouave: { zouave_bolero: { fabric: wool("#1b2440", "#4d5d86"), cord: "#c8322e" },
+    "zouave_bolero@toddler-2y": { fabric: wool("#2346a0", "#5a76c4"), cord: "#c8322e" }, zouave_trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
   "zouave-turban": { jacket: { fabric: wool("#1f2f5c", "#4f5f8c"), cord: "#c8322e", button: "#c9a24a" }, trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
   "hussar-dolman": { dolman: { fabric: wool("#1d4c52", "#4f8288"), cord: "#d8dcd8", button: "#c9cdc9" },
     pelisse: { fabric: wool("#1d4c52", "#4f8288"), cord: "#d8dcd8", button: "#c9cdc9" }, breeches: { fabric: wool("#e6e0d2", "#fffaf0") } },

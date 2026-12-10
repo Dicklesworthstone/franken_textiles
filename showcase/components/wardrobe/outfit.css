@@ -41,4 +41,4 @@
 .ow-cta{grid-column:2;justify-self:start;margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:600 15px var(--sans);color:var(--ink);text-decoration:underline;text-decoration-color:#b9b2a1;text-underline-offset:5px}
 .ow-cta:hover{color:var(--rust);text-decoration-color:currentColor}
 
-@media (max-width:720px){.ow-garment-sizes{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:720px){.ow-garment-sizes{grid-template-columns:minmax(0,1fr)}.ow-garment-sizes>div:empty{display:none}}

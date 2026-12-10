@@ -286,9 +286,9 @@
 <g id="piece-epaulette_crescent_R-notches" class="notches">
 </g>
 <g id="piece-epaulette_crescent_R-grain" class="grain">
-<path d="M136.311,555.927 L136.311,523.827" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M138.711,529.827 L136.311,523.827 L133.911,529.827" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M138.711,549.927 L136.311,555.927 L133.911,549.927" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M136.311,561.407 L136.311,553.847" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M138.711,559.847 L136.311,553.847 L133.911,559.847" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M138.711,555.407 L136.311,561.407 L133.911,555.407" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-epaulette_crescent_R-fold" class="fold">
 </g>

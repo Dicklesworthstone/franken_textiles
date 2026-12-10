@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="710mm" height="786.572mm" viewBox="0 0 710 786.572" fp:schema="fabric-pattern/1" data-style="HUSSAR_TROUSERS" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
-<title>HUSSAR_TROUSERS master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="710mm" height="786.572mm" viewBox="0 0 710 786.572" fp:schema="fabric-pattern/1" data-style="GENERALS_TROUSERS" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
+<title>GENERALS_TROUSERS master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="710" height="786.572" fill="#fff"/>
 <g id="piece-tr_front_R" data-piece="tr_front" data-instance="tr_front.R" data-name="TROUSER FRONT" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-tr_front_R-cut" class="cut">
@@ -19,7 +19,7 @@
 <g id="piece-tr_front_R-fold" class="fold">
 </g>
 <g id="piece-tr_front_R-internal-draw" class="internal-draw">
-<path d="M311.96,23.33 L312.38,29.01 L313.09,38.67 L313.8,48.34 L314.51,58.01 L315.22,67.67 L315.93,77.34 L316.64,87.01 L317.35,96.67 L318.06,106.34 L318.77,116.01 L319.48,125.67 L320.19,135.34 L320.9,145.01 L321.62,154.67 L322.33,164.34 L323.04,174.01 L323.75,183.67 L324.46,193.34 L325.17,203.01 L325.88,212.67 L326.59,222.34 L327.3,232.01 L328.01,241.67 L328.72,251.34 L329.43,261.01 L330.14,270.67 L330.85,280.34 L331.57,290.01 L332.28,299.67 L332.99,309.34 L333.7,319.01 L334.41,328.67 L335.12,338.34 L335.83,348.01 L336.54,357.67 L337.25,367.34 L337.96,377.01 L338.67,386.67 L339.38,396.34 L340.09,406.01 L340.8,415.67 L341.52,425.34 L342.23,435.01 L342.94,444.67 L343.65,454.34 L344.36,464.01 L345.07,473.67 L345.78,483.34 L346.49,493.01 L347.2,502.67 L347.91,512.34 L348.62,522.01 L349.33,531.67 L350.04,541.34 L350.75,551.01 L351.47,560.67 L352.18,570.34 L352.89,580.01 L353.6,589.67 L354.02,595.35" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M311.95,23.36 L312.38,29.54 L313.09,39.71 L313.8,49.87 L314.51,60.04 L315.22,70.21 L315.93,80.37 L316.64,90.54 L317.35,100.71 L318.06,110.87 L318.78,121.04 L319.49,131.21 L320.2,141.37 L320.91,151.54 L321.62,161.71 L322.33,171.87 L323.04,182.04 L323.75,192.21 L324.46,202.37 L325.17,212.54 L325.88,222.71 L326.59,232.87 L327.3,243.04 L328.01,253.21 L328.73,263.37 L329.44,273.54 L330.15,283.71 L330.86,293.87 L331.57,304.04 L332.28,314.21 L332.99,324.37 L333.7,334.54 L334.41,344.71 L335.12,354.87 L335.83,365.04 L336.54,375.21 L337.25,385.37 L337.96,395.54 L338.68,405.71 L339.39,415.87 L340.1,426.04 L340.81,436.21 L341.52,446.37 L342.23,456.54 L342.94,466.71 L343.65,476.87 L344.36,487.04 L345.07,497.21 L345.78,507.37 L346.49,517.54 L347.2,527.71 L347.91,537.87 L348.62,548.04 L349.34,558.21 L350.05,568.37 L350.76,578.54 L351.47,588.71 L352.18,598.87 L352.89,609.04 L353.6,619.21 L354.03,625.38" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-tr_front_R-internal-cut" class="internal-cut">
 </g>
@@ -27,13 +27,13 @@
 </g>
 <g id="piece-tr_front_R-labels" class="labels">
 <text x="395.98" y="82.944" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
-<text x="395.98" y="88.921" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 1100 mm stature</text>
+<text x="395.98" y="88.921" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">GENERALS_TROUSERS  size 1100 mm stature</text>
 <text x="395.98" y="93.991" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
 <text x="395.98" y="99.061" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
 <text x="395.98" y="104.131" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
 <text x="395.98" y="109.201" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
 <text x="395.98" y="114.271" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Hem: turn up 30 mm.</text>
-<text x="381.365" y="309.994" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stripes: 1 x 18 mm, half on each panel</text>
+<text x="381.375" y="325.027" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stripes: 1 x 18 mm, half on each panel</text>
 </g>
 <g id="piece-tr_front_R-decor-soutache" class="decor-soutache">
 </g>
@@ -55,21 +55,21 @@
 <g id="piece-tr_back_R-fold" class="fold">
 </g>
 <g id="piece-tr_back_R-internal-draw" class="internal-draw">
-<path d="M205.048,615.792 L205.558,610.122 L206.438,600.462 L207.308,590.802 L208.188,581.142 L209.058,571.482 L209.938,561.822 L210.808,552.162 L211.688,542.512 L212.568,532.852 L213.438,523.192 L214.318,513.532 L215.188,503.872 L216.068,494.212 L216.938,484.552 L217.818,474.892 L218.688,465.232 L219.568,455.572 L220.438,445.922 L221.318,436.262 L222.188,426.602 L223.068,416.942 L223.938,407.282 L224.818,397.622 L225.698,387.962 L226.568,378.302 L227.448,368.642 L228.318,358.982 L229.198,349.332 L230.068,339.672 L230.948,330.012 L231.818,320.352 L232.698,310.692 L233.568,301.032 L234.448,291.372 L235.318,281.712 L236.198,272.052 L237.068,262.392 L237.948,252.742 L238.818,243.082 L239.698,233.422 L240.578,223.762 L241.448,214.102 L242.328,204.442 L243.198,194.782 L244.078,185.122 L244.948,175.462 L245.828,165.802 L246.698,156.152 L247.578,146.492 L248.448,136.832 L249.328,127.172 L250.198,117.512 L251.078,107.852 L251.948,98.192 L252.828,88.532 L253.708,78.872 L254.578,69.212 L255.458,59.562 L256.328,49.902 L256.848,44.222" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M205.028,645.832 L205.558,639.662 L206.428,629.502 L207.308,619.342 L208.188,609.182 L209.058,599.022 L209.938,588.862 L210.808,578.702 L211.688,568.552 L212.558,558.392 L213.438,548.232 L214.308,538.072 L215.188,527.912 L216.058,517.752 L216.938,507.592 L217.808,497.432 L218.688,487.272 L219.558,477.112 L220.438,466.962 L221.308,456.802 L222.188,446.642 L223.068,436.482 L223.938,426.322 L224.818,416.162 L225.688,406.002 L226.568,395.842 L227.438,385.682 L228.318,375.522 L229.188,365.372 L230.068,355.212 L230.938,345.052 L231.818,334.892 L232.688,324.732 L233.568,314.572 L234.438,304.412 L235.318,294.252 L236.198,284.092 L237.068,273.932 L237.948,263.782 L238.818,253.622 L239.698,243.462 L240.568,233.302 L241.448,223.142 L242.318,212.982 L243.198,202.822 L244.068,192.662 L244.948,182.502 L245.818,172.342 L246.698,162.192 L247.568,152.032 L248.448,141.872 L249.328,131.712 L250.198,121.552 L251.078,111.392 L251.948,101.232 L252.828,91.072 L253.698,80.912 L254.578,70.752 L255.448,60.602 L256.328,50.442 L256.858,44.262" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-tr_back_R-internal-cut" class="internal-cut">
 </g>
 <g id="piece-tr_back_R-drills" class="drills">
 </g>
 <g id="piece-tr_back_R-labels" class="labels">
-<text x="157.248" y="155.928" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
-<text x="157.248" y="161.905" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 1100 mm stature</text>
-<text x="157.248" y="166.975" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="157.248" y="172.045" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="157.248" y="177.115" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
-<text x="157.248" y="182.185" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
-<text x="157.248" y="187.255" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Hem: turn up 30 mm.</text>
-<text x="284.194" y="330.663" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stripes: 1 x 18 mm, half on each panel</text>
+<text x="157.863" y="155.313" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
+<text x="157.863" y="161.29" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">GENERALS_TROUSERS  size 1100 mm stature</text>
+<text x="157.863" y="166.36" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="157.863" y="171.43" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="157.863" y="176.5" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10/30 mm</text>
+<text x="157.863" y="181.57" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="157.863" y="186.64" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Hem: turn up 30 mm.</text>
+<text x="284.204" y="345.703" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stripes: 1 x 18 mm, half on each panel</text>
 </g>
 <g id="piece-tr_back_R-decor-soutache" class="decor-soutache">
 </g>
@@ -99,7 +99,7 @@
 </g>
 <g id="piece-waistband-labels" class="labels">
 <text x="615.083" y="712.327" font-size="3.55" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">WAIST CASING</text>
-<text x="615.083" y="715.859" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 1100 mm stature</text>
+<text x="615.083" y="715.859" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">GENERALS_TROUSERS  size 1100 mm stature</text>
 <text x="615.083" y="718.855" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Cut 1</text>
 <text x="615.083" y="721.85" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Fabric: wool flannel</text>
 <text x="615.083" y="724.846" font-size="2.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">SA included: 10 mm</text>
@@ -112,17 +112,17 @@
 </g>
 <g id="piece-stripe_R" data-piece="stripe" data-instance="stripe.R" data-name="STRIPE" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-stripe_R-cut" class="cut">
-<path d="M578.364,611.6 L578.364,10 L540.364,10 L540.364,611.6 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M578.364,641.5 L578.364,10 L540.364,10 L540.364,641.5 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-stripe_R-sew" class="sew">
-<path d="M550.364,601.6 L568.364,601.6 L568.364,20 L550.364,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M550.364,631.5 L568.364,631.5 L568.364,20 L550.364,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-stripe_R-notches" class="notches">
 </g>
 <g id="piece-stripe_R-grain" class="grain">
-<path d="M559.364,543.44 L559.364,78.16" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M561.764,84.16 L559.364,78.16 L556.964,84.16" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M561.764,537.44 L559.364,543.44 L556.964,537.44" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M559.364,570.35 L559.364,81.15" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M561.764,87.15 L559.364,81.15 L556.964,87.15" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M561.764,564.35 L559.364,570.35 L556.964,564.35" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-stripe_R-fold" class="fold">
 </g>
@@ -133,13 +133,13 @@
 <g id="piece-stripe_R-drills" class="drills">
 </g>
 <g id="piece-stripe_R-labels" class="labels">
-<text x="558.796" y="561.184" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">STRIPE</text>
-<text x="558.796" y="563.176" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_TROUSERS  size 1100 mm stature</text>
-<text x="558.796" y="564.866" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="558.796" y="566.556" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="558.796" y="568.246" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="558.796" y="569.936" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
-<text x="558.796" y="571.626" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool, edges turned 5 mm; 1 per leg centred on the outseam.</text>
+<text x="558.767" y="589.244" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">STRIPE</text>
+<text x="558.767" y="591.237" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">GENERALS_TROUSERS  size 1100 mm stature</text>
+<text x="558.767" y="592.927" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="558.767" y="594.617" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="558.767" y="596.307" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="558.767" y="597.997" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="558.767" y="599.687" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool, edges turned 5 mm; 1 per leg centred on the outseam.</text>
 </g>
 <g id="piece-stripe_R-decor-soutache" class="decor-soutache">
 </g>

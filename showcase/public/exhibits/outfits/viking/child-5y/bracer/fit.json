@@ -5,14 +5,14 @@
       "body": "wrist",
       "id": "wrist_end",
       "kind": "path",
-      "label": "Wrist end over the wrist (laced, gap allowed)",
+      "label": "Wrist end vs the wrist girth (laced with a ~15 mm gap)",
       "refs": [
         "bracer.R/e0"
       ],
       "target_mm": [
-        15.0,
-        25.0,
-        40.0
+        -10.0,
+        -3.0,
+        5.0
       ]
     }
   ],

@@ -7,10 +7,10 @@
       "id": "chest",
       "instances": [
         "front.R",
-        "front.L",
-        "back",
         "front_side.R",
-        "front_side.L"
+        "front.L",
+        "front_side.L",
+        "back"
       ],
       "kind": "girth",
       "label": "Chest ease (fronts edge to edge)",

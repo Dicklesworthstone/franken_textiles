@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="190mm" height="1338mm" viewBox="0 0 190 1338" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SASH_P1" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#a3201c;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e}.fold *{stroke:#fffdf8}</style>
-<title>ZOUAVE_SASH_P1 master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="190mm" height="1338mm" viewBox="0 0 190 1338" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SASH" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#1f2a4a;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e}.fold *{stroke:#fffdf8}</style>
+<title>ZOUAVE_SASH master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="190" height="1338" fill="#fff"/>
 <g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-sash-cut" class="cut">
@@ -26,7 +26,7 @@
 </g>
 <g id="piece-sash-labels" class="labels">
 <text x="93.732" y="1225.318" font-size="2.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">SASH</text>
-<text x="93.732" y="1228.063" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">ZOUAVE_SASH_P1  size 870 mm stature</text>
+<text x="93.732" y="1228.063" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">ZOUAVE_SASH  size 870 mm stature</text>
 <text x="93.732" y="1230.39" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Cut 1</text>
 <text x="93.732" y="1232.718" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Fabric: wool flannel</text>
 <text x="93.732" y="1235.046" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">SA included: 10 mm</text>

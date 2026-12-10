@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="275.432mm" height="162mm" viewBox="0 0 275.432 162" fp:schema="fabric-pattern/1" data-style="ZOUAVE_GAITERS_P1" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
-<title>ZOUAVE_GAITERS_P1 master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="275.432mm" height="162mm" viewBox="0 0 275.432 162" fp:schema="fabric-pattern/1" data-style="ZOUAVE_GAITERS" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
+<title>ZOUAVE_GAITERS master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="275.432" height="162" fill="#fff"/>
 <g id="piece-gaiter_R" data-piece="gaiter" data-instance="gaiter.R" data-name="GAITER" data-qty="2" data-mirror="true" data-material="white linen canvas" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-gaiter_R-cut" class="cut">
@@ -19,11 +19,16 @@
 <g id="piece-gaiter_R-fold" class="fold">
 </g>
 <g id="piece-gaiter_R-internal-draw" class="internal-draw">
-<path d="M251.666,38 L251.126,36 L249.666,34.54 L247.666,34 L245.666,34.54 L244.206,36 L243.666,38 L244.206,40 L245.666,41.46 L247.666,42 L249.666,41.46 L251.126,40 L251.666,38 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M251.666,56.5 L251.126,54.5 L249.666,53.04 L247.666,52.5 L245.666,53.04 L244.206,54.5 L243.666,56.5 L244.206,58.5 L245.666,59.96 L247.666,60.5 L249.666,59.96 L251.126,58.5 L251.666,56.5 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M251.666,75 L251.126,73 L249.666,71.54 L247.666,71 L245.666,71.54 L244.206,73 L243.666,75 L244.206,77 L245.666,78.46 L247.666,79 L249.666,78.46 L251.126,77 L251.666,75 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M251.666,93.5 L251.126,91.5 L249.666,90.04 L247.666,89.5 L245.666,90.04 L244.206,91.5 L243.666,93.5 L244.206,95.5 L245.666,96.96 L247.666,97.5 L249.666,96.96 L251.126,95.5 L251.666,93.5 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
-<path d="M251.666,112 L251.126,110 L249.666,108.54 L247.666,108 L245.666,108.54 L244.206,110 L243.666,112 L244.206,114 L245.666,115.46 L247.666,116 L249.666,115.46 L251.126,114 L251.666,112 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M34.716,38 L34.186,36 L32.716,34.54 L30.716,34 L28.716,34.54 L27.256,36 L26.716,38 L27.256,40 L28.716,41.46 L30.716,42 L32.716,41.46 L34.186,40 L34.716,38 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M247.716,38 L237.716,38" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M34.126,56.5 L33.586,54.5 L32.126,53.04 L30.126,52.5 L28.126,53.04 L26.666,54.5 L26.126,56.5 L26.666,58.5 L28.126,59.96 L30.126,60.5 L32.126,59.96 L33.586,58.5 L34.126,56.5 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M248.306,56.5 L238.306,56.5" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M33.536,75 L32.996,73 L31.536,71.54 L29.536,71 L27.536,71.54 L26.066,73 L25.536,75 L26.066,77 L27.536,78.46 L29.536,79 L31.536,78.46 L32.996,77 L33.536,75 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M248.896,75 L238.896,75" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M32.936,93.5 L32.406,91.5 L30.936,90.04 L28.936,89.5 L26.936,90.04 L25.476,91.5 L24.936,93.5 L25.476,95.5 L26.936,96.96 L28.936,97.5 L30.936,96.96 L32.406,95.5 L32.936,93.5 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M249.496,93.5 L239.496,93.5" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M32.346,112 L31.806,110 L30.346,108.54 L28.346,108 L26.346,108.54 L24.876,110 L24.346,112 L24.876,114 L26.346,115.46 L28.346,116 L30.346,115.46 L31.806,114 L32.346,112 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M250.086,112 L240.086,112" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M105.216,126 L155.216,126" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-gaiter_R-internal-cut" class="internal-cut">
@@ -31,13 +36,14 @@
 <g id="piece-gaiter_R-drills" class="drills">
 </g>
 <g id="piece-gaiter_R-labels" class="labels">
-<text x="76.697" y="112.538" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">GAITER</text>
-<text x="76.697" y="114.53" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_GAITERS_P1  size 870 mm stature</text>
-<text x="76.697" y="116.22" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="76.697" y="117.91" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white linen canvas</text>
-<text x="76.697" y="119.6" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="76.697" y="121.29" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White linen canvas, lined. Calf 199, foot pass 200 mm (+20 ease): buttons on the outside edge, a 15 mm underlap; a strap under the instep (elastic or leather, about 90 mm) at the marks.</text>
-<text x="247.973" y="38.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">5 buttons (outside)</text>
+<text x="196.9" y="24.45" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">GAITER</text>
+<text x="196.9" y="26.443" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_GAITERS  size 870 mm stature</text>
+<text x="196.9" y="28.133" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="196.9" y="29.823" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: white linen canvas</text>
+<text x="196.9" y="31.513" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="196.9" y="33.203" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">White linen canvas, lined. Calf 199, foot pass 200 mm (+20 ease): buttons on the outside edge, a 15 mm underlap; a strap under the instep (elastic or leather, about 90 mm) at the marks.</text>
+<text x="31.025" y="38.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">5 buttons (underlap)</text>
+<text x="266.391" y="38.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">5 buttonholes (outer flap)</text>
 <text x="171.724" y="126.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">strap under the instep</text>
 </g>
 <g id="piece-gaiter_R-decor-soutache" class="decor-soutache">
