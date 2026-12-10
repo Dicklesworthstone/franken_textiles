@@ -16,6 +16,7 @@ const useOutlineForDrapeBtn = document.getElementById("useOutlineForDrapeBtn");
 const useOutlineForDyeBtn = document.getElementById("useOutlineForDyeBtn");
 const useOutlineForInspectBtn = document.getElementById("useOutlineForInspectBtn");
 const runPulloverBtn = document.getElementById("runPullover");
+const cancelPulloverBtn = document.getElementById("cancelPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
 const clearExportPatternHandoffBtn = document.getElementById("clearExportPatternHandoff");
@@ -28,6 +29,7 @@ const runDrapeBtn = document.getElementById("runDrape");
 const cancelDrapeBtn = document.getElementById("cancelDrape");
 const useDrapedForDyeBtn = document.getElementById("useDrapedForDyeBtn");
 const runDyeBtn = document.getElementById("runDye");
+const cancelDyeBtn = document.getElementById("cancelDye");
 const clearDyePatternHandoffBtn = document.getElementById("clearDyePatternHandoff");
 const useOptimizedDyeBtn = document.getElementById("useOptimizedDyeBtn");
 const runDyeExportBtn = document.getElementById("runDyeExport");
@@ -49,9 +51,11 @@ let nedoWeightsRequest = 0;
 let nedoWeightsSummary = null;
 const MAX_NEDO_WEIGHTS_BYTES = 16 * 1024 * 1024;
 const pendingOutlineRequests = new Set();
+const pendingPulloverRequests = new Set();
 const pendingExportRequests = new Set();
 const pendingSurfaceRequests = new Set();
 const pendingDrapeRequests = new Set();
+const pendingDyeRequests = new Set();
 const pendingDyeExportRequests = new Set();
 const pendingShellRequests = new Set();
 const pendingInspectRequests = new Set();
@@ -161,6 +165,7 @@ function encodeBytesBase64(bytes) {
 }
 
 function clearPulloverResult() {
+  cancelPulloverBtn.disabled = pendingPulloverRequests.size === 0;
   clearDownloads(document.getElementById("pulloverDownloads"));
   document.getElementById("pulloverOut").hidden = true;
   document.getElementById("pulloverSummary").textContent = "";
@@ -421,6 +426,7 @@ function selectDyeMode() {
 }
 
 function clearDyeResult() {
+  cancelDyeBtn.disabled = pendingDyeRequests.size === 0;
   latestOptimizedDye = null;
   useOptimizedDyeBtn.disabled = true;
   clearDownloads(document.getElementById("dyeDownloads"));
@@ -2065,9 +2071,11 @@ function failEngine(message) {
   latestRequestByKind.nedoWeights = ++reqId;
   clearNedoWeightsState("No NeDO weights loaded", { resetInput: true });
   pendingOutlineRequests.clear();
+  pendingPulloverRequests.clear();
   pendingExportRequests.clear();
   pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
+  pendingDyeRequests.clear();
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
   pendingInspectRequests.clear();
@@ -2141,6 +2149,10 @@ function startWorker() {
       pendingOutlineRequests.delete(msg.request);
       cancelOutlineBtn.disabled = pendingOutlineRequests.size === 0;
     }
+    if (msg.kind === "pullover" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingPulloverRequests.delete(msg.request);
+      cancelPulloverBtn.disabled = pendingPulloverRequests.size === 0;
+    }
     if (msg.kind === "export" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingExportRequests.delete(msg.request);
       cancelExportBtn.disabled = pendingExportRequests.size === 0;
@@ -2152,6 +2164,10 @@ function startWorker() {
     if (msg.kind === "drape" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingDrapeRequests.delete(msg.request);
       syncCancelDrapeBtn();
+    }
+    if (msg.kind === "dye" && ["refusal", "error", "result"].includes(msg.type)) {
+      pendingDyeRequests.delete(msg.request);
+      cancelDyeBtn.disabled = pendingDyeRequests.size === 0;
     }
     if (msg.kind === "dye_export" && ["refusal", "error", "result"].includes(msg.type)) {
       pendingDyeExportRequests.delete(msg.request);
@@ -3031,6 +3047,7 @@ runPulloverBtn.addEventListener("click", async () => {
   clearError();
   invalidatePullover();
   const request = latestRequestByKind.pullover;
+  let dispatched = false;
   try {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
     const machine = document.getElementById("pulloverMachine").value;
@@ -3080,6 +3097,9 @@ runPulloverBtn.addEventListener("click", async () => {
     if (materialSha256 && !/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
       throw new Error("Source Material SHA-256 must contain exactly 64 hexadecimal characters.");
     }
+    pendingPulloverRequests.add(request);
+    cancelPulloverBtn.disabled = false;
+    statusEl.textContent = "Reading pullover qualification and drape receipts…";
     const [qualificationJson, drapeReceiptsJson] = await Promise.all([
       qualFile ? qualFile.text() : Promise.resolve(undefined),
       drapeReceiptsFile ? drapeReceiptsFile.text() : Promise.resolve(undefined),
@@ -3155,11 +3175,15 @@ runPulloverBtn.addEventListener("click", async () => {
     }
     statusEl.textContent = "Drafting, seam-checking, and packaging four-piece pullover ZIP…";
     worker.postMessage({ type: "pullover", request, payload });
+    dispatched = true;
   } catch (err) {
     if (request !== latestRequestByKind.pullover) return;
     clearPulloverResult();
     statusEl.textContent = "Pullover refused.";
     showError(String(err?.message || err));
+  } finally {
+    if (!dispatched) pendingPulloverRequests.delete(request);
+    cancelPulloverBtn.disabled = pendingPulloverRequests.size === 0;
   }
 });
 
@@ -3473,9 +3497,12 @@ clearShellHandoffBtn.addEventListener("click", () => {
 
 function cancelCurrentWork() {
   pendingOutlineRequests.clear();
+  pendingPulloverRequests.clear();
   pendingExportRequests.clear();
   pendingSurfaceRequests.clear();
   pendingDrapeRequests.clear();
+  pendingDyeRequests.clear();
+  cancelDyeBtn.disabled = true;
   pendingDyeExportRequests.clear();
   pendingShellRequests.clear();
   pendingInspectRequests.clear();
@@ -3503,8 +3530,10 @@ function cancelCurrentWork() {
 }
 
 cancelOutlineBtn.addEventListener("click", cancelCurrentWork);
+cancelPulloverBtn.addEventListener("click", cancelCurrentWork);
 cancelExportBtn.addEventListener("click", cancelCurrentWork);
 cancelDrapeBtn.addEventListener("click", cancelCurrentWork);
+cancelDyeBtn.addEventListener("click", cancelCurrentWork);
 cancelDyeExportBtn.addEventListener("click", cancelCurrentWork);
 cancelShellBtn.addEventListener("click", cancelCurrentWork);
 cancelInspectBtn.addEventListener("click", cancelCurrentWork);
@@ -3996,6 +4025,9 @@ runDyeBtn.addEventListener("click", () => {
   const expectDrapeReceipt = Boolean(drapeReceiptFile || snapshotPattern?.receipt_json);
   const expectTargetImage = Boolean(imageFile);
   const expectRegime3Intake = regime === "regime3_inline_dancer";
+  pendingDyeRequests.add(request);
+  cancelDyeBtn.disabled = false;
+  let dispatched = false;
   if (!imageFile && !machineFile && !knitoutFile && !patternFile && !drapeReceiptFile && !snapshotPattern) {
     targetByRequest.set(request, {
       pixels,
@@ -4010,7 +4042,20 @@ runDyeBtn.addEventListener("click", () => {
       expectRegime3Intake,
     });
     statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
-    worker.postMessage({ type: "dye", request, payload: basePayload });
+    try {
+      worker.postMessage({ type: "dye", request, payload: basePayload });
+      dispatched = true;
+    } catch (err) {
+      clearDyeResult();
+      statusEl.textContent = "Dye optimization refused.";
+      showError(String(err?.message || err));
+    } finally {
+      if (!dispatched) {
+        pendingDyeRequests.delete(request);
+        targetByRequest.delete(request);
+      }
+      cancelDyeBtn.disabled = pendingDyeRequests.size === 0;
+    }
     return;
   }
   return (async () => {
@@ -4062,11 +4107,18 @@ runDyeBtn.addEventListener("click", () => {
       });
       statusEl.textContent = "Running Kubelka–Munk + Sobol-CVaR Bertsekas L-BFGS optimizer…";
       worker.postMessage({ type: "dye", request, payload });
+      dispatched = true;
     } catch (err) {
       if (request !== latestRequestByKind.dye) return;
       clearDyeResult();
       statusEl.textContent = "Dye optimization refused.";
       showError(String(err?.message || err));
+    } finally {
+      if (!dispatched) {
+        pendingDyeRequests.delete(request);
+        targetByRequest.delete(request);
+      }
+      cancelDyeBtn.disabled = pendingDyeRequests.size === 0;
     }
   })();
 });

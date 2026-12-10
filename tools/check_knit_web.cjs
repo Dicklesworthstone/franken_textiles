@@ -580,6 +580,7 @@ elMap.dyeWales.value = "4";
 elMap.runDye.handlers.click();
 elMap.runDye.handlers.click();
 assert.equal(posted.length, 2);
+assert.equal(elMap.cancelDye.disabled, false, "queued dye optimizations must remain cancellable");
 const rawRustDyeProgram = '{\n  "name": "test",\n  "exact_float": 1.0000\n}\n';
 const rawRustDyeReceipt = '{\n  "schema": "ftx-dye-uncertainty/1",\n  "exact_float": 0.5000\n}\n';
 const [req1, req2] = posted;
@@ -632,6 +633,7 @@ assert(dyeProgramLink && dyeReceiptLink, "dye result must render dye_program.jso
 assert.equal(await blobByUrl.get(dyeProgramLink.href).text(), rawRustDyeProgram, "dye_program.json must preserve exact Rust string");
 assert.equal(await blobByUrl.get(dyeReceiptLink.href).text(), rawRustDyeReceipt, "dye_uncertainty_receipt.json must preserve exact Rust string");
 assert.equal(activeUrls.size, 2);
+assert.equal(elMap.cancelDye.disabled, false, "a newer result must not hide an older outstanding optimization");
 
 // Stale refusal for req1 must NOT overwrite req2's clean status or raise error banner.
 workerInstance.onmessage({
@@ -639,6 +641,7 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.error.hidden, true, "stale refusal must be ignored");
 assert.equal(elMap.knitStatus.textContent, "Completed dye.");
+assert.equal(elMap.cancelDye.disabled, true, "a stale terminal reply must retire its own pending optimization");
 
 // Refusal on unsupported claim withdraws prior downloads; switching transport model sends lifted porous_yarn_pde.
 elMap.runDye.handlers.click();
@@ -4170,6 +4173,135 @@ elMap.outlineFile.value = "";
 elMap.outlinePreset.value = "scoop_neck_front";
 elMap.outlinePreset.handlers.change();
 assert.equal(activeUrls.size, 0);
+
+// Pullover packaging and dye optimization remain cancellable through file reads and queued WASM work.
+elMap.cancelDye.handlers.click();
+workerInstance.onmessage({ data: { type: "ready" } });
+elMap.clearDyePatternHandoff.handlers.click();
+for (const id of ["dyeImageFile", "dyeMachineFile", "dyeKnitoutFile", "dyePatternFile", "dyeDrapeReceiptFile", "pulloverQualification", "pulloverDrapeReceipts"]) elMap[id].files = [];
+for (const [id, value] of Object.entries({
+  dyeMode: "circular", dyeRegime: "auto", dyeTransportModel: "gaussian_capillary", dyeCourses: "4", dyeWales: "4",
+  dyeKnitMachine: "", dyeYarnRun: "", pulloverMaterialSha256: "",
+})) elMap[id].value = value;
+for (const [kind, suffix, sourceId, sourceText, editId] of [
+  ["dye", "Dye", "dyeMachineFile", rawCustomDyeMachine, "dyeWick"],
+  ["pullover", "Pullover", "pulloverQualification", rawPulloverQual, "pulloverChest"],
+]) {
+  const run = elMap[`run${suffix}`];
+  const cancel = elMap[`cancel${suffix}`];
+  const source = elMap[sourceId];
+  assert.equal(cancel.disabled, true);
+  await run.handlers.click();
+  const first = posted.at(-1);
+  assert.equal(first.type, kind);
+  await run.handlers.click();
+  const second = posted.at(-1);
+  workerInstance.onmessage({ data: { type: "refusal", kind, request: second.request, message: "Current request refused." } });
+  assert.equal(cancel.disabled, false, `${kind}: an older queued request still needs cancellation`);
+  elMap[editId].handlers.input();
+  assert.equal(cancel.disabled, false, `${kind}: editing inputs must not hide queued work`);
+  workerInstance.onmessage({ data: { type: "result", kind, request: first.request, result: {} } });
+  assert.equal(cancel.disabled, true, `${kind}: stale result retires its own work before stale filtering`);
+  assert.equal(elMap.error.hidden, true);
+
+  await run.handlers.click();
+  const cancelled = posted.at(-1);
+  const busyWorker = workerInstance;
+  cancel.handlers.click();
+  assert.equal(busyWorker.terminated, true, `${kind}: cancel must stop synchronous WASM by terminating its worker`);
+  assert.notEqual(workerInstance, busyWorker);
+  assert.equal(cancel.disabled, true);
+  assert.equal(run.disabled, true);
+  busyWorker.onmessage({ data: { type: "error", kind, request: cancelled.request, message: "Late terminated worker error." } });
+  assert.equal(elMap.error.hidden, true);
+  workerInstance.onmessage({ data: { type: "ready" } });
+  assert.equal(run.disabled, false);
+
+  for (const cancelRead of [false, true]) {
+    for (const rejectRead of [false, true]) {
+      let finishRead;
+      source.files = [{ size: 512, text: () => new Promise((resolve, reject) => {
+        finishRead = () => rejectRead ? reject(Error("Retired source read failed.")) : resolve(sourceText);
+      }) }];
+      source.handlers.change();
+      const reading = run.handlers.click();
+      assert.equal(cancel.disabled, false, `${kind}: source preparation must enable cancel`);
+      const readingWorker = workerInstance;
+      source.files = [];
+      source.handlers.change();
+      assert.equal(cancel.disabled, false, `${kind}: retired reads remain outstanding until settled`);
+      if (cancelRead) {
+        cancel.handlers.click();
+        assert.equal(readingWorker.terminated, true);
+        assert.notEqual(workerInstance, readingWorker);
+        assert.equal(cancel.disabled, true);
+        workerInstance.onmessage({ data: { type: "ready" } });
+      }
+      await run.handlers.click();
+      const replacement = posted.at(-1);
+      assert.equal(replacement.type, kind);
+      const beforeLateRead = posted.length;
+      finishRead();
+      await reading;
+      assert.equal(posted.length, beforeLateRead, `${kind}: retired reads must never enter the current worker`);
+      assert.equal(elMap.error.hidden, true, `${kind}: retired read failure must not replace current status`);
+      assert.equal(cancel.disabled, false, `${kind}: retired read cleanup must retain newer pending work`);
+      workerInstance.onmessage({ data: { type: "error", kind, request: replacement.request, message: "Current job failed." } });
+      assert.equal(cancel.disabled, true, `${kind}: both read and worker request have retired`);
+    }
+  }
+
+  source.files = [{ size: 512, text: () => Promise.reject(Error("Selected source cannot be read.")) }];
+  const beforeUnreadable = posted.length;
+  await run.handlers.click();
+  assert.equal(posted.length, beforeUnreadable);
+  assert.equal(cancel.disabled, true, `${kind}: active read rejection must clear pending work`);
+  assert.match(elMap.error.textContent, /Selected source cannot be read/);
+  for (const files of [[], [localFile(sourceText)]]) {
+    source.files = files;
+    const originalPost = workerInstance.postMessage;
+    workerInstance.postMessage = () => { throw Error("Worker dispatch failed."); };
+    const beforeDispatchFailure = posted.length;
+    await run.handlers.click();
+    workerInstance.postMessage = originalPost;
+    assert.equal(posted.length, beforeDispatchFailure);
+    assert.equal(cancel.disabled, true, `${kind}: synchronous post failure must not leak pending work`);
+    assert.match(elMap.error.textContent, /Worker dispatch failed/);
+  }
+  source.files = [];
+}
+
+// Cancelling unrelated pullover work preserves a completed dye download.
+await elMap.runDye.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "dye", request: posted.at(-1).request, result: {
+  stage1_transport_model: "gaussian_capillary_surrogate", grid: [4, 4],
+  delta_e00_p50: 1, delta_e00_p95: 2, gamut_floor_delta_e00: 0.4,
+  coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+  predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+  program_json: rawRustDyeProgram, uncertainty_receipt_json: rawRustDyeReceipt,
+  uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+  hardware_execution_authorized: false, physical_dyeing_validated: false,
+} } });
+assert.equal(elMap.cancelDye.disabled, true);
+const completedDyeUrls = elMap.dyeDownloads.children.map((link) => link.href);
+assert.equal(completedDyeUrls.length, 2);
+await elMap.runPullover.handlers.click();
+elMap.cancelPullover.handlers.click();
+assert.deepEqual(elMap.dyeDownloads.children.map((link) => link.href), completedDyeUrls);
+for (const url of completedDyeUrls) assert(activeUrls.has(url));
+workerInstance.onmessage({ data: { type: "ready" } });
+await elMap.runPullover.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: posted.at(-1).request, result: pulloverResult } });
+assert.equal(elMap.cancelPullover.disabled, true);
+assert.equal(elMap.pulloverOut.hidden, false, "replacement engine must produce a new pullover download");
+await elMap.runPullover.handlers.click();
+await elMap.runDye.handlers.click();
+workerInstance.onerror({ message: "Cancelled-work test engine failure." });
+assert.equal(elMap.cancelPullover.disabled, true);
+assert.equal(elMap.cancelDye.disabled, true);
+assert.equal(elMap.runPullover.disabled, true);
+assert.equal(elMap.runDye.disabled, true);
+assert.equal(activeUrls.size, 0, "engine failure must clear completed artifacts and outstanding cancellation state");
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker
