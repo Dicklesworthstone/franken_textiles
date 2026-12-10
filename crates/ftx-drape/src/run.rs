@@ -56,14 +56,16 @@ const ANKLE_START_CLEAR_MM: f64 = 15.0;
 /// inside the displayed foot (`ftx-nts7`). Patterns without an ankle-anchored leg piece keep
 /// zero lift and forward every query unchanged; body landmarks used by drape metrics are never
 /// altered.
-struct AnkleClearedFrames<'a> {
+pub struct AnkleClearedFrames<'a> {
     inner: &'a dyn PartFrames,
     lift_r: f64,
     lift_l: f64,
 }
 
 impl<'a> AnkleClearedFrames<'a> {
-    fn for_mesh(pattern: &Pattern, mesh: &GarmentMesh, inner: &'a dyn PartFrames) -> Self {
+    /// Computes the per-leg ankle lift needed so any ankle-anchored leg piece starts at least
+    /// `ANKLE_START_CLEAR_MM` (capped at half the ankle-to-calf span) above the ankle joint.
+    pub fn for_mesh(pattern: &Pattern, mesh: &GarmentMesh, inner: &'a dyn PartFrames) -> Self {
         let mut lift_r = 0.0_f64;
         let mut lift_l = 0.0_f64;
         for (k, id) in mesh.instances.iter().enumerate() {
@@ -132,7 +134,8 @@ impl<'a> AnkleClearedFrames<'a> {
         }
     }
 
-    fn max_lift(&self) -> f64 {
+    /// Maximum ankle lift (mm) applied across the right and left legs.
+    pub fn max_lift(&self) -> f64 {
         self.lift_r.max(self.lift_l)
     }
 }
@@ -2043,6 +2046,7 @@ fn add_start_repair(
     backtracked_from: Option<usize>,
     accepted_relax_iters: usize,
     leg_separation: Option<(usize, f64)>,
+    lap_separation: Option<(usize, f64)>,
 ) {
     let backtrack_receipt = backtracked_from.map(|original| {
         json!({
@@ -2058,15 +2062,19 @@ fn add_start_repair(
             "maximum_displacement_mm": max_mm,
         })
     });
-    match (backtrack_receipt, leg_receipt) {
-        (None, None) => {}
-        (Some(receipt), None) => {
+    let lap_receipt = lap_separation.map(|(moved, max_mm)| {
+        json!({
+            "basis": "lapped_torso_layer_separation",
+            "moved_welded_vertices": moved,
+            "maximum_displacement_mm": max_mm,
+        })
+    });
+    match (backtrack_receipt, leg_receipt, lap_receipt) {
+        (None, None, None) => {}
+        (Some(receipt), None, None) | (None, Some(receipt), None) | (None, None, Some(receipt)) => {
             report.insert("start_repair".into(), receipt);
         }
-        (None, Some(receipt)) => {
-            report.insert("start_repair".into(), receipt);
-        }
-        (Some(backtrack), Some(leg)) => {
+        (Some(backtrack), Some(leg), None) => {
             let (Some(original), Some((moved, max_mm))) = (backtracked_from, leg_separation) else {
                 unreachable!()
             };
@@ -2081,6 +2089,39 @@ fn add_start_repair(
                     "steps": [backtrack, leg],
                 }),
             );
+        }
+        (Some(backtrack), None, Some(lap)) => {
+            let (Some(original), Some((moved, max_mm))) = (backtracked_from, lap_separation) else {
+                unreachable!()
+            };
+            report.insert(
+                "start_repair".into(),
+                json!({
+                    "basis": "earlier_contact_clear_relaxation_and_lapped_torso_layer_separation",
+                    "rejected_relax_iters": original,
+                    "accepted_relax_iters": accepted_relax_iters,
+                    "moved_welded_vertices": moved,
+                    "maximum_displacement_mm": max_mm,
+                    "steps": [backtrack, lap],
+                }),
+            );
+        }
+        (backtrack, leg, lap) => {
+            let steps: Vec<Value> = [backtrack, leg, lap].into_iter().flatten().collect();
+            let (moved, max_mm) = [leg_separation, lap_separation]
+                .into_iter()
+                .flatten()
+                .fold((0usize, 0.0_f64), |(m, d), (m2, d2)| (m + m2, d.max(d2)));
+            let mut obj = serde_json::Map::new();
+            obj.insert("basis".into(), json!("combined_start_repair"));
+            if let Some(original) = backtracked_from {
+                obj.insert("rejected_relax_iters".into(), json!(original));
+                obj.insert("accepted_relax_iters".into(), json!(accepted_relax_iters));
+            }
+            obj.insert("moved_welded_vertices".into(), json!(moved));
+            obj.insert("maximum_displacement_mm".into(), json!(max_mm));
+            obj.insert("steps".into(), json!(steps));
+            report.insert("start_repair".into(), Value::Object(obj));
         }
     }
     if backtracked_from.is_some() {
@@ -2099,6 +2140,15 @@ fn add_start_repair(
             .expect("metrics flags exist")
             .push(json!(
                 "opposing leg panels separated in the starting placement"
+            ));
+    }
+    if lap_separation.is_some() {
+        report
+            .get_mut("flags")
+            .and_then(Value::as_array_mut)
+            .expect("metrics flags exist")
+            .push(json!(
+                "lapped torso panels separated into ordered layers in the starting placement"
             ));
     }
 }
@@ -2199,6 +2249,7 @@ fn add_run_fields(
         scene.start_backtracked_from,
         scene.start.relax_iterations,
         scene.start_leg_separation,
+        scene.start_lap_separation,
     );
     o.insert(
         "frames".into(),
@@ -3002,7 +3053,7 @@ mod self_contact_tests {
     #[test]
     fn start_repair_preserves_single_schemas_and_retains_both_when_combined() {
         let mut none = json!({"flags": []});
-        add_start_repair(none.as_object_mut().unwrap(), None, 200, None);
+        add_start_repair(none.as_object_mut().unwrap(), None, 200, None, None);
         assert!(none.get("start_repair").is_none());
         assert_eq!(none["flags"], json!([]));
 
@@ -3011,6 +3062,7 @@ mod self_contact_tests {
             backtrack_only.as_object_mut().unwrap(),
             Some(600),
             400,
+            None,
             None,
         );
         assert_eq!(
@@ -3032,6 +3084,7 @@ mod self_contact_tests {
             None,
             200,
             Some((14, 3.25)),
+            None,
         );
         assert_eq!(
             leg_only["start_repair"],
@@ -3046,12 +3099,34 @@ mod self_contact_tests {
             json!(["opposing leg panels separated in the starting placement"])
         );
 
+        let mut lap_only = json!({"flags": []});
+        add_start_repair(
+            lap_only.as_object_mut().unwrap(),
+            None,
+            200,
+            None,
+            Some((22, 11.5)),
+        );
+        assert_eq!(
+            lap_only["start_repair"],
+            json!({
+                "basis": "lapped_torso_layer_separation",
+                "moved_welded_vertices": 22,
+                "maximum_displacement_mm": 11.5,
+            })
+        );
+        assert_eq!(
+            lap_only["flags"],
+            json!(["lapped torso panels separated into ordered layers in the starting placement"])
+        );
+
         let mut combined = json!({"flags": []});
         add_start_repair(
             combined.as_object_mut().unwrap(),
             Some(600),
             400,
             Some((14, 3.25)),
+            None,
         );
         assert_eq!(
             combined["start_repair"]["basis"],

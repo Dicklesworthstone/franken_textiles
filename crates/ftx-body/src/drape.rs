@@ -2500,6 +2500,15 @@ fn convex_limb_clothing_skin(
             .iter()
             .map(|&v| (v - ring_center).dot(n_distal))
             .fold(f64::NEG_INFINITY, f64::max);
+        if trimmed_ring_verts.len() < 3 || !s_kept_max.is_finite() {
+            return Err(Refusal::new(
+                RefusalCode::DegenerateGeometry,
+                format!(
+                    "convex limb collider {convex_label}: trimmed boundary has only {} vertices",
+                    trimmed_ring_verts.len()
+                ),
+            ));
+        }
         let gap_m = 0.00035;
         let s_cut = s_kept_max + gap_m;
         let hull = crate::hand_hull::build_convex_hand_component_on_plane(

@@ -213,7 +213,7 @@ impl SparseCsr {
             for k in 0..i {
                 diag -= l[i * n + k] * l[i * n + k] * d[k];
             }
-            if !diag.is_finite() || diag.abs() < 1e-18 {
+            if !diag.is_finite() || diag <= 1e-18 {
                 return Err(Refusal::new(
                     RefusalCode::DegenerateGeometry,
                     format!("singular or indefinite pivot at row {i} (d={diag})"),
@@ -354,6 +354,22 @@ mod tests {
                 .map(|(u, v)| (u - v).abs())
                 .fold(0.0, f64::max);
             assert!(max_err < 1e-8, "n={n} max_err={max_err}");
+        }
+    }
+
+    #[test]
+    fn solve_spd_rejects_indefinite_matrices_on_both_dense_and_pcg_paths() {
+        for n in [2usize, 260usize] {
+            let mut coo = SparseCoo::new(n, n);
+            for i in 0..n {
+                coo.push(i, i, if i == n - 1 { -1.0 } else { 2.0 });
+            }
+            let b = vec![1.0; n];
+            let err = coo
+                .assemble()
+                .solve_spd(&b, 1e-11, 200)
+                .expect_err("indefinite diagonal must be rejected by solve_spd");
+            assert_eq!(err.code, RefusalCode::DegenerateGeometry, "n={n}");
         }
     }
 }

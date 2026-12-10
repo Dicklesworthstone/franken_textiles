@@ -237,11 +237,16 @@ pub(crate) fn convex_hull_3d(points: &[Vec3]) -> Result<(Vec<Vec3>, Vec<[usize; 
         out_tris.push(tri);
     }
 
-    // Verify manifoldness and positive volume.
+    // Verify manifoldness and positive volume using a component-local origin so large world
+    // translations cannot reverse `vol6` via catastrophic cancellation.
     let mut dir_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let origin = out_verts[0];
     let mut vol6 = 0.0;
     for &[i, j, k] in &out_tris {
-        vol6 += out_verts[i].dot(out_verts[j].cross(out_verts[k]));
+        let a = out_verts[i] - origin;
+        let b = out_verts[j] - origin;
+        let c = out_verts[k] - origin;
+        vol6 += a.dot(b.cross(c));
         for (u, v) in [(i, j), (j, k), (k, i)] {
             *dir_edges.entry((u, v)).or_default() += 1;
         }
@@ -532,6 +537,14 @@ mod tests {
             .map(|&[i, j, k]| verts[i].dot(verts[j].cross(verts[k])))
             .sum();
         assert!((vol6 / 6.0 - 1.0).abs() < 1e-12);
+        // Translating a small polyhedron far from the origin must still pass local-origin volume verification.
+        let far_pts: Vec<Vec3> = pts
+            .iter()
+            .map(|&p| p * 0.01 + Vec3::new(1e5, -2e5, 3e5))
+            .collect();
+        let (far_verts, far_tris) = convex_hull_3d(&far_pts).unwrap();
+        assert_eq!(far_verts.len(), 8);
+        assert_eq!(far_tris.len(), 12);
         // Every input point must lie inside or on every face.
         for p in &pts {
             let pa = [p.x, p.y, p.z];

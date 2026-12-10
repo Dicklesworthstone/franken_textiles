@@ -3220,6 +3220,7 @@ pub(crate) mod tests {
                 untangled: vec![],
                 start_backtracked_from: None,
                 start_leg_separation: None,
+                start_lap_separation: None,
                 target_thickness: material.options.contact.thickness,
                 solver: s,
                 elastic_rings: vec![],

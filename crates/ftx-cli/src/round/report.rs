@@ -945,9 +945,16 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
                         .filter(|v| v.is_finite())
                         .map(|mm| format!(", max {} mm", fnum(mm, 2)))
                         .unwrap_or_default();
-                    parts.push(format!(
-                        "opposing leg separation ({moved} vertices{max_note})"
-                    ));
+                    let label = if repair
+                        .get("basis")
+                        .and_then(Value::as_str)
+                        .is_some_and(|b| b.contains("lapped_torso"))
+                    {
+                        "lapped torso layer separation"
+                    } else {
+                        "opposing leg separation"
+                    };
+                    parts.push(format!("{label} ({moved} vertices{max_note})"));
                 }
                 if !parts.is_empty() {
                     let _ = write!(out, " Start repair: {}.", xml_escape(&parts.join("; ")));

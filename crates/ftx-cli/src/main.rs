@@ -2394,6 +2394,7 @@ fn cmd_drape_bound(
                 display: (&full.vertices, &full.triangles),
                 skinning,
                 hands,
+                feet,
                 arm_pose: pose.arm_pose,
                 pose: Some(&pose),
                 thumbs,
@@ -2827,9 +2828,16 @@ fn append_drape_constitutive_summary(
                     .filter(|v| v.is_finite())
                     .map(|mm| format!(", max {} mm", ftx_export::text::fnum(mm, 2)))
                     .unwrap_or_default();
-                parts.push(format!(
-                    "opposing leg separation ({moved} vertices{max_note})"
-                ));
+                let label = if repair
+                    .get("basis")
+                    .and_then(Value::as_str)
+                    .is_some_and(|b| b.contains("lapped_torso"))
+                {
+                    "lapped torso layer separation"
+                } else {
+                    "opposing leg separation"
+                };
+                parts.push(format!("{label} ({moved} vertices{max_note})"));
             }
             if !parts.is_empty() {
                 text.push_str(&format!("start repair: {}\n", parts.join("; ")));

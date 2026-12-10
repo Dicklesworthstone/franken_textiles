@@ -2573,6 +2573,12 @@ pub(super) fn cmd_drape_knit(
         "fit_claimed": false,
     });
     attach_knit_drape_solver_options(&mut report, opts);
+    if !hands.is_wrist() {
+        report["hand_collider"] = json!(hands.as_str());
+    }
+    if !feet.is_ankle() {
+        report["foot_collider"] = json!(feet.as_str());
+    }
     if let Some(nedo) = drape_res.numerical_nedo_json(opts.newton_strategy) {
         report["numerical"] = json!({ "nedo": nedo });
     }
@@ -2617,6 +2623,12 @@ pub(super) fn cmd_drape_knit(
         "fit_claimed": false,
     });
     attach_knit_drape_solver_options(&mut result, opts);
+    if !hands.is_wrist() {
+        result["hand_collider"] = json!(hands.as_str());
+    }
+    if !feet.is_ankle() {
+        result["foot_collider"] = json!(feet.as_str());
+    }
     if let Some(nedo) = drape_res.numerical_nedo_json(opts.newton_strategy) {
         result["numerical"] = json!({ "nedo": nedo });
     }

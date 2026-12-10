@@ -217,12 +217,73 @@ impl NearestTree {
     }
 
     /// Moves every point closer than `clearance` (signed) back out to `q + n·clearance`, in order.
+    /// When that direct offset lands inside an opposing surface (such as across the sub-millimetre
+    /// slit between a trimmed wrist/ankle cap and a convex hand/foot hull), escapes laterally out of
+    /// the slit or along the groove bisector instead of teleporting the vertex into the body.
     pub fn push_out(&self, points: &mut [Vec3], clearance: f64) {
         for p in points.iter_mut() {
             let n = self.nearest(*p);
-            if (*p - n.point).dot(n.normal) < clearance {
-                *p = n.point + n.normal * clearance;
+            if (*p - n.point).dot(n.normal) >= clearance {
+                continue;
             }
+            let cand = n.point + n.normal * clearance;
+            let cand_sd = self.signed_distance(cand);
+            if cand_sd >= 0.0 {
+                *p = cand;
+                continue;
+            }
+            let n2 = self.nearest(cand);
+            let dir = if n.normal.dot(n2.normal) < -0.5 {
+                let slit_n = (n.normal - n2.normal).normalized();
+                let rel = *p - n.point;
+                let lat = rel - slit_n * rel.dot(slit_n);
+                if lat.norm() > 1e-9 {
+                    lat.normalized()
+                } else {
+                    let [a, b, c] = self.triangles[n.triangle].map(|v| self.vertices[v]);
+                    let radial = (a + b + c) * (1.0 / 3.0) - n.point;
+                    let r_lat = radial - slit_n * radial.dot(slit_n);
+                    if r_lat.norm() > 1e-9 {
+                        r_lat.normalized()
+                    } else {
+                        let ref_ax = if slit_n.x.abs() < 0.9 {
+                            Vec3::new(1.0, 0.0, 0.0)
+                        } else {
+                            Vec3::new(0.0, 1.0, 0.0)
+                        };
+                        slit_n.cross(ref_ax).normalized()
+                    }
+                }
+            } else {
+                let sum = n.normal + n2.normal;
+                if sum.norm() > 1e-9 {
+                    sum.normalized()
+                } else {
+                    n.normal
+                }
+            };
+            let mut best = cand;
+            let mut best_sd = cand_sd;
+            for sign in [1.0_f64, -1.0_f64] {
+                let step_dir = dir * sign;
+                let mut hit_clearance = false;
+                for step in 1..=8 {
+                    let trial = *p + step_dir * (clearance * 0.5 * f64::from(step));
+                    let sd = self.signed_distance(trial);
+                    if sd > best_sd {
+                        best = trial;
+                        best_sd = sd;
+                    }
+                    if sd >= clearance {
+                        hit_clearance = true;
+                        break;
+                    }
+                }
+                if hit_clearance {
+                    break;
+                }
+            }
+            *p = best;
         }
     }
 }
@@ -278,5 +339,58 @@ mod tests {
         }
         assert!(tree.signed_distance(Vec3::new(0.15, 0.1, 0.6)) > 0.0);
         assert!(tree.signed_distance(Vec3::new(0.15, 0.1, 0.25)) < 0.0);
+    }
+
+    #[test]
+    fn push_out_escapes_opposing_cap_slit_radially_without_entering_body() {
+        // Two closed boxes separated by a 0.35 mm slit along z (modelling a trimmed wrist cap
+        // opposite a convex hand hull proximal cap). A point just outside the rim of the slit
+        // previously got teleported 4.45 mm straight inside the opposing box.
+        let mut verts = Vec::new();
+        let mut tris = Vec::new();
+        let add_box = |verts: &mut Vec<Vec3>, tris: &mut Vec<[usize; 3]>, z0: f64, z1: f64| {
+            let base = verts.len();
+            let r = 0.025;
+            for &(x, y, z) in &[
+                (-r, -r, z0),
+                (r, -r, z0),
+                (r, r, z0),
+                (-r, r, z0),
+                (-r, -r, z1),
+                (r, -r, z1),
+                (r, r, z1),
+                (-r, r, z1),
+            ] {
+                verts.push(Vec3::new(x, y, z));
+            }
+            for q in [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ] {
+                tris.push([base + q[0], base + q[1], base + q[2]]);
+                tris.push([base + q[0], base + q[2], base + q[3]]);
+            }
+        };
+        add_box(&mut verts, &mut tris, -0.05, 0.0);
+        add_box(&mut verts, &mut tris, 0.00035, 0.05);
+        let tree = NearestTree::new(verts, tris).unwrap();
+
+        // Point sitting 0.1 mm past the wrist cap rim, right in front of the 0.35 mm slit.
+        let mut pts = vec![
+            Vec3::new(0.024, 0.0, 0.00015),
+            Vec3::new(0.026, 0.0, 0.00015),
+        ];
+        tree.push_out(&mut pts, 0.0048);
+        for p in &pts {
+            let sd = tree.signed_distance(*p);
+            assert!(
+                sd >= 0.0047,
+                "vertex {p:?} must escape outside both boxes with >= 4.7 mm clearance, got sd={sd}"
+            );
+        }
     }
 }

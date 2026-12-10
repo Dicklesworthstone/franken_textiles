@@ -1498,6 +1498,9 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     if !hands.is_wrist() {
         rec["hand_collider"] = json!(hands.as_str());
     }
+    if !feet.is_ankle() {
+        rec["foot_collider"] = json!(feet.as_str());
+    }
     if !pose.hand_pose.is_open() {
         rec["hand_pose"] = json!(pose.hand_pose.as_str());
     }

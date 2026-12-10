@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::{
-    BodyFrames, HandCollider, SkinningMode, ThumbPose, clothing_skin_with_limbs, skin_mesh,
+    BodyFrames, FootCollider, HandCollider, SkinningMode, ThumbPose, clothing_skin_with_limbs,
+    skin_mesh,
 };
 use ftx_core::intersection::{indexed_triangle_pair, validate_mesh};
 use ftx_core::{Refusal, RefusalCode, Vec3};
@@ -1039,13 +1040,15 @@ pub(super) struct Staging<'a> {
     /// Elastic stiffness EA (N), which sets a casing's cut length.
     pub elastic_ea: f64,
     pub frames: &'a dyn PartFrames,
-    /// The collision body's vertices (m) and triangles: feet left out, and hands as `hands` says.
+    /// The collision body's vertices (m) and triangles: hands and feet as `hands`/`feet` say.
     pub collision: (&'a [Vec3], &'a [[usize; 3]]),
     /// The whole displayed body surface, drawn behind the cloth.
     pub display: (&'a [Vec3], &'a [[usize; 3]]),
     pub skinning: SkinningMode,
     /// Which hand collider `collision` was built with; reported when it is not the reference's.
     pub hands: HandCollider,
+    /// Which foot collider `collision` was built with; reported when it is not the reference's.
+    pub feet: FootCollider,
     pub arm_pose: Option<ftx_body::drape::ArmPose>,
     pub pose: Option<&'a ftx_body::Pose>,
     pub thumbs: Option<ThumbPose>,
@@ -1081,6 +1084,7 @@ fn stages(
         display: full,
         skinning,
         hands,
+        feet,
         arm_pose,
         pose,
         thumbs,
@@ -1111,7 +1115,10 @@ fn stages(
         )
         .repair("Give each simulated piece a placement record (spec 04 §3.1)."));
     }
-    let places = placements(pattern, &mesh, frames)?;
+    // Apply the same ankle clearance wrapper as `ftx_drape::run::drape` so `ftx place` and
+    // refused-start stills match the exact wrap the solver is handed.
+    let cleared_frames = ftx_drape::run::AnkleClearedFrames::for_mesh(pattern, &mesh, frames);
+    let places = placements(pattern, &mesh, &cleared_frames)?;
     let wrapped = wrapped_positions(&mesh, &places);
     if let Some(v) = wrapped.iter().position(|p| !p.is_finite()) {
         return Err(Refusal::new(
@@ -1233,6 +1240,9 @@ fn stages(
     }
     if !hands.is_wrist() {
         report["hand_collider"] = json!(hands.as_str());
+    }
+    if !feet.is_ankle() {
+        report["foot_collider"] = json!(feet.as_str());
     }
     if let Some(thumbs) = thumbs {
         report["body"]["thumb_pose"] = json!(thumbs);
@@ -1362,6 +1372,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             display: (&full.vertices, &full.triangles),
             skinning,
             hands,
+            feet,
             arm_pose: pose.arm_pose,
             pose: Some(&pose),
             thumbs,
@@ -1409,13 +1420,18 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     } else {
         format!("; hand collider {}", hands.as_str())
     };
+    let feet_note = if feet.is_ankle() {
+        String::new()
+    } else {
+        format!("; foot collider {}", feet.as_str())
+    };
     let shading_note = if shading == Shading::Standard {
         String::new()
     } else {
         format!("; shading {}", shading.name())
     };
     let mut text = format!(
-        "{} vertices at {spacing} mm; start strain p95 {:.3} after {} iterations (target {RELAX_TARGET_P95}); inside body: wrap {}, start {}{arms_note}{legs_note}{hip_abd_note}{skinning_note}{hands_note}{shading_note}\n",
+        "{} vertices at {spacing} mm; start strain p95 {:.3} after {} iterations (target {RELAX_TARGET_P95}); inside body: wrap {}, start {}{arms_note}{legs_note}{hip_abd_note}{skinning_note}{hands_note}{feet_note}{shading_note}\n",
         report["vertices"],
         report["start"]["plain_edge_strain_p95"]
             .as_f64()
@@ -2312,6 +2328,7 @@ mod tests {
             display: (&vertices, &triangles),
             skinning: ftx_body::SkinningMode::LinearBlend,
             hands: ftx_body::HandCollider::Palm,
+            feet: ftx_body::FootCollider::Convex,
             arm_pose: None,
             pose: None,
             thumbs: None,
@@ -2376,8 +2393,9 @@ mod tests {
         );
         assert_eq!(placement["body_surface"]["admitted"], true);
         assert!(placement.get("skinning").is_none());
-        // A collider that is not the reference's is named; this staging said its palms were kept.
+        // A collider that is not the reference's is named; this staging said its palms and convex feet were kept.
         assert_eq!(placement["hand_collider"], "palm");
+        assert_eq!(placement["foot_collider"], "convex");
         for name in [
             "wrap/garment.obj",
             "wrap/still_front.png",
@@ -2697,7 +2715,7 @@ mod tests {
     #[test]
     fn place_stages_render_legible_and_standard_stills_deterministically() {
         use super::Staging;
-        use ftx_body::{HandCollider, SkinningMode};
+        use ftx_body::{FootCollider, HandCollider, SkinningMode};
         use ftx_drape::{MeshOptions, render::Shading, scene::PartFrames, start::PartFrame};
         use ftx_pattern::Pattern;
         use serde_json::{Value, json};
@@ -2757,6 +2775,7 @@ mod tests {
             display: (&body_verts, &body_tris),
             skinning: SkinningMode::LinearBlend,
             hands: HandCollider::Wrist,
+            feet: FootCollider::Ankle,
             arm_pose: None,
             pose: None,
             thumbs: None,
@@ -2878,5 +2897,116 @@ mod tests {
         assert_eq!(posed_rep["body"]["legs"], json!("seated"));
         assert_eq!(posed_rep["body"]["leg_fraction"], json!(0.5));
         assert_eq!(posed_rep["body"]["hip_abduction_deg"], json!(6.0));
+        assert!(posed_rep.get("foot_collider").is_none());
+    }
+
+    #[test]
+    fn stages_lifts_ankle_anchored_cuff_to_match_drape_start() {
+        use super::{Shading, Staging};
+        use ftx_body::{FootCollider, HandCollider, SkinningMode};
+        use ftx_drape::scene::PartFrames;
+        use ftx_drape::{MeshOptions, PartFrame};
+        use ftx_pattern::Pattern;
+        use serde_json::json;
+
+        struct LegForm;
+        impl PartFrames for LegForm {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                match part {
+                    "leg_R" | "leg_L" => Some(PartFrame {
+                        origin: Vec3::new(0.0, 0.0, 0.0),
+                        up: Vec3::new(0.0, 0.0, 1.0),
+                        front: Vec3::new(0.0, -1.0, 0.0),
+                        lat: Vec3::new(1.0, 0.0, 0.0),
+                    }),
+                    _ => None,
+                }
+            }
+            fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+                match (part, name) {
+                    ("leg_R" | "leg_L", "ankle") => Some(60.0),
+                    ("leg_R" | "leg_L", "calf") => Some(200.0),
+                    _ => None,
+                }
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                45.0
+            }
+        }
+
+        let cuff = Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "pieces": [{
+                "id": "cuff",
+                "cut": {"qty": 1},
+                "vertices": {"a": [0, 0], "b": [60, 0], "c": [60, 30], "d": [0, 30]},
+                "edges": [
+                    {"id": "hem", "from": "a", "to": "b"},
+                    {"id": "right", "from": "b", "to": "c"},
+                    {"id": "top", "from": "c", "to": "d"},
+                    {"id": "left", "from": "d", "to": "a"}
+                ],
+                "grain": [[30, 5], [30, 25]],
+                "placement": {
+                    "part": "leg",
+                    "radius_mm": 60.0,
+                    "theta_deg": 0.0,
+                    "x0": 30.0,
+                    "y0": 15.0,
+                    "y0_landmark": "ankle"
+                }
+            }],
+            "seams": []
+        }));
+        let body_verts = vec![
+            Vec3::new(-0.02, 0.0, 0.0),
+            Vec3::new(0.02, 0.0, 0.0),
+            Vec3::new(0.0, 0.02, 0.3),
+        ];
+        let body_tris = vec![[0, 1, 2]];
+        let form = LegForm;
+        let staging = Staging {
+            pattern: &cuff,
+            label: "cuff.json",
+            spacing: 20.0,
+            mesh: MeshOptions::default(),
+            start_self_repulsion: None,
+            elastic_ea: 0.0,
+            frames: &form,
+            collision: (&body_verts, &body_tris),
+            display: (&body_verts, &body_tris),
+            skinning: SkinningMode::LinearBlend,
+            hands: HandCollider::Convex,
+            feet: FootCollider::Convex,
+            arm_pose: None,
+            pose: None,
+            thumbs: None,
+            thumb_audit: None,
+            fabric_override: None,
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let out =
+            std::env::temp_dir().join(format!("ftx-place-ankle-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&out).unwrap();
+        let (rep, _) = super::stages(&staging, (32, 24), Shading::Standard, &out).unwrap();
+        assert_eq!(rep["foot_collider"], "convex");
+        // Unlifted h0 would be 60 - 15 = 45 mm (15 mm below ankle); AnkleClearedFrames lifts
+        // the bottom to ankle + 15 = 75 mm so `ftx place` matches `ftx drape`.
+        let h0 = rep["instances"][0]["world_frame"]["h0_mm"]
+            .as_f64()
+            .unwrap();
+        assert!(
+            (h0 - 75.0).abs() < 1e-6,
+            "expected ankle-cleared h0_mm = 75.0, got {h0}"
+        );
+        // Body report keeps the unlifted anatomical ankle landmark (60 mm).
+        assert_eq!(
+            rep["body"]["leg_R"]["landmarks"]["ankle"]["h_mm"],
+            json!(60.0)
+        );
     }
 }

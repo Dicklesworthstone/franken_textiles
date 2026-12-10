@@ -255,8 +255,10 @@ pub fn placements(
     frames: &dyn PartFrames,
 ) -> Result<Vec<WrapPlacement>, Refusal> {
     let mut out = Vec::new();
-    // The piece of each torso instance, for the lapped-pair rule after the loop.
+    // Metadata per instance for post-wrap overlap guards (`layer_lapped_pairs` etc.).
     let mut torso_piece = Vec::new();
+    let mut part_names: Vec<&str> = Vec::new();
+    let mut part_keys: Vec<String> = Vec::new();
     for (k, id) in mesh.instances.iter().enumerate() {
         let inst = pattern
             .instance(id)
@@ -352,6 +354,8 @@ pub fn placements(
             ));
         }
         torso_piece.push((part == "torso").then_some(inst.piece_index));
+        part_names.push(part);
+        part_keys.push(key);
         out.push(WrapPlacement {
             frame: adjusted_frame(frame, landmark_h, pl, id)?,
             h0,
@@ -365,6 +369,9 @@ pub fn placements(
         });
     }
     layer_lapped_pairs(mesh, &torso_piece, &mut out);
+    uncoil_overwrapped_limbs(mesh, &part_names, &mut out);
+    unlap_overwide_leg_pairs(mesh, &part_names, &mut out);
+    clear_bloused_leg_cuffs(mesh, &part_names, &part_keys, frames, &mut out);
     Ok(out)
 }
 
@@ -410,6 +417,225 @@ fn layer_lapped_pairs(
             .sum();
         if shared * p.radius > 1.0 && (out[j].radius - p.radius).abs() < 1e-9 {
             out[j].radius += LAP_GAP_MM;
+        }
+    }
+}
+
+/// Maximum angular wrap span (350°) permitted for a single limb piece before widening its cylinder.
+/// Normal sleeves and cuffs span ~310–342° (oracle max 341.5°); spread puffed sleeves (> 360°)
+/// would otherwise wrap onto themselves around the limb and tangle at the armhole (`ftx-etbo`).
+const MAX_LIMB_WRAP_RAD: f64 = 350.0 * std::f64::consts::PI / 180.0;
+
+fn drafted_x_bounds(mesh: &GarmentMesh, inst_idx: usize, mirrored: bool) -> (f64, f64) {
+    let (lo, hi) = mesh.inst_range[inst_idx];
+    mesh.verts2d[lo..hi]
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
+            let x = if mirrored { -q.x } else { q.x };
+            (a.min(x), b.max(x))
+        })
+}
+
+fn y_bounds(mesh: &GarmentMesh, inst_idx: usize) -> (f64, f64) {
+    let (lo, hi) = mesh.inst_range[inst_idx];
+    mesh.verts2d[lo..hi]
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
+            (a.min(q.y), b.max(q.y))
+        })
+}
+
+/// Widens any arm or leg piece whose wrap span exceeds [`MAX_LIMB_WRAP_RAD`] so it cannot coil
+/// past 360° onto itself. For widened arm pieces, also shifts `h0` distally by the exact lateral
+/// clearance ratio `|lat.x| / |up.x|` so the wider sleeve cap does not plunge into the torso.
+fn uncoil_overwrapped_limbs(mesh: &GarmentMesh, part_names: &[&str], out: &mut [WrapPlacement]) {
+    for (k, &part) in part_names.iter().enumerate() {
+        if !matches!(part, "arm" | "leg") {
+            continue;
+        }
+        let (xmin, xmax) = drafted_x_bounds(mesh, k, out[k].mirrored);
+        let width = xmax - xmin;
+        if !width.is_finite() || width <= out[k].radius * MAX_LIMB_WRAP_RAD {
+            continue;
+        }
+        let r_new = width / MAX_LIMB_WRAP_RAD;
+        let dr = r_new - out[k].radius;
+        out[k].radius = r_new;
+        if part == "arm" {
+            let f = out[k].frame;
+            let ratio = if f.up.x.abs() > 1e-6 {
+                (f.lat.x.abs() / f.up.x.abs()).clamp(0.5, 2.0)
+            } else {
+                1.0
+            };
+            out[k].h0 -= ratio * dr;
+        }
+    }
+}
+
+/// Outseam overlap threshold (30°) above which a same-leg front/back trouser pair widens its wrap
+/// cylinder while keeping CF/CB on the midline (`ftx-wecx`). Standard fullness wraps with <= 22°
+/// outseam overlap and stays unchanged.
+const MAX_LEG_OUTSEAM_OVERLAP_RAD: f64 = 30.0 * std::f64::consts::PI / 180.0;
+const TARGET_LEG_OUTSEAM_OVERLAP_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
+
+fn unlap_overwide_leg_pairs(mesh: &GarmentMesh, part_names: &[&str], out: &mut [WrapPlacement]) {
+    use std::f64::consts::{PI, TAU};
+    for a in 0..out.len() {
+        if part_names[a] != "leg" {
+            continue;
+        }
+        for b in (a + 1)..out.len() {
+            if part_names[b] != "leg"
+                || out[a].mirrored != out[b].mirrored
+                || out[a].own_side_left != out[b].own_side_left
+                || (out[a].radius - out[b].radius).abs() > 1e-6
+            {
+                continue;
+            }
+            let (ya_min, ya_max) = y_bounds(mesh, a);
+            let (yb_min, yb_max) = y_bounds(mesh, b);
+            let h_ov = (out[a].h0 + ya_max).min(out[b].h0 + yb_max)
+                - (out[a].h0 + ya_min).max(out[b].h0 + yb_min);
+            if h_ov < 100.0 {
+                continue;
+            }
+            let (fi, bi) = if (0.0..90.0).contains(&out[a].theta_deg)
+                && (90.0..180.0).contains(&out[b].theta_deg)
+            {
+                (a, b)
+            } else if (0.0..90.0).contains(&out[b].theta_deg)
+                && (90.0..180.0).contains(&out[a].theta_deg)
+            {
+                (b, a)
+            } else {
+                continue;
+            };
+            if (out[fi].theta_deg + out[bi].theta_deg - 180.0).abs() > 5.0
+                || out[fi].frame.origin.x * out[fi].frame.lat.x >= 0.0
+            {
+                continue;
+            }
+            let (xmin_f, _) = drafted_x_bounds(mesh, fi, out[fi].mirrored);
+            let (_, xmax_b) = drafted_x_bounds(mesh, bi, out[bi].mirrored);
+            let r_old = out[fi].radius;
+            let t_f_out = out[fi].theta_deg.to_radians() + (xmin_f - out[fi].x0) / r_old;
+            let t_b_out = out[bi].theta_deg.to_radians() + (xmax_b - out[bi].x0) / r_old;
+            let overlap = t_b_out - (t_f_out + TAU);
+            if !overlap.is_finite() || overlap <= MAX_LEG_OUTSEAM_OVERLAP_RAD {
+                continue;
+            }
+            let arc_out = (out[fi].x0 - xmin_f).max(0.0) + (xmax_b - out[bi].x0).max(0.0);
+            let ox = out[fi].frame.origin.x.abs();
+            let mut r_new = r_old;
+            for _ in 0..8 {
+                let mid = det::asin((ox / r_new).min(1.0));
+                let avail = PI + 2.0 * mid + TARGET_LEG_OUTSEAM_OVERLAP_RAD;
+                r_new = (arc_out / avail).max(r_old);
+            }
+            let mid_deg = det::asin((ox / r_new).min(1.0)).to_degrees();
+            out[fi].radius = r_new;
+            out[bi].radius = r_new;
+            out[fi].theta_deg = mid_deg;
+            out[bi].theta_deg = 180.0 - mid_deg;
+        }
+    }
+}
+
+/// Minimum ankle clearance (mm) retained when lowering a deeply bloused leg cuff (`ftx-wecx`).
+const CUFF_ANKLE_CLEAR_MM: f64 = 15.0;
+
+/// When a gathered leg panel's hem starts more than `1.5 × cuff_height` below the top of the short
+/// leg cuff it sews to (deep blousing such as `blouse_drop = 60 mm` into a 30 mm calf cuff),
+/// `presew`'s seam midpoint pulls `cuff/top` down past `cuff/bottom` while `cuff_end` pins the
+/// cuff's original height, inverting the cuff onto itself (`ftx-wecx`). Lower the cuff's start
+/// height only by the excess above `0.5 × cuff_height` (so the gathered leg hem starts cleanly
+/// above `cuff/bottom`), never below `ankle + 15 mm`. Standard blousing (`40 mm` into a `30 mm`
+/// cuff: `1.33×`) stays untouched.
+fn clear_bloused_leg_cuffs(
+    mesh: &GarmentMesh,
+    part_names: &[&str],
+    part_keys: &[String],
+    frames: &dyn PartFrames,
+    out: &mut [WrapPlacement],
+) {
+    let mut shift = vec![0.0_f64; out.len()];
+    let mean_y = |verts: &[usize]| -> Option<f64> {
+        if verts.is_empty() {
+            return None;
+        }
+        let sum: f64 = verts.iter().map(|&v| mesh.verts2d[v].y).sum();
+        Some(sum / verts.len() as f64)
+    };
+    for seam in &mesh.seams {
+        let (Some(&va), Some(&vb)) = (seam.side_a.first(), seam.side_b.first()) else {
+            continue;
+        };
+        let (ia, ib) = (mesh.owner[va], mesh.owner[vb]);
+        if ia == ib
+            || part_names[ia] != "leg"
+            || part_names[ib] != "leg"
+            || out[ia].mirrored != out[ib].mirrored
+            || out[ia].own_side_left != out[ib].own_side_left
+        {
+            continue;
+        }
+        let (ya_min, ya_max) = y_bounds(mesh, ia);
+        let (yb_min, yb_max) = y_bounds(mesh, ib);
+        let (ha, hb) = (ya_max - ya_min, yb_max - yb_min);
+        let (leg_i, cuff_i, leg_side, cuff_side, leg_ymin, leg_h, cuff_ymin, cuff_ymax, cuff_h) =
+            if hb > 0.0 && hb < 120.0 && ha > 2.0 * hb {
+                (
+                    ia,
+                    ib,
+                    &seam.side_a,
+                    &seam.side_b,
+                    ya_min,
+                    ha,
+                    yb_min,
+                    yb_max,
+                    hb,
+                )
+            } else if ha > 0.0 && ha < 120.0 && hb > 2.0 * ha {
+                (
+                    ib,
+                    ia,
+                    &seam.side_b,
+                    &seam.side_a,
+                    yb_min,
+                    hb,
+                    ya_min,
+                    ya_max,
+                    ha,
+                )
+            } else {
+                continue;
+            };
+        let (Some(leg_y), Some(cuff_y)) = (mean_y(leg_side), mean_y(cuff_side)) else {
+            continue;
+        };
+        if leg_y > leg_ymin + 0.15 * leg_h || cuff_y < cuff_ymax - 0.15 * cuff_h {
+            continue;
+        }
+        let h_cuff_top = out[cuff_i].h0 + cuff_y;
+        let h_leg_hem = out[leg_i].h0 + leg_y;
+        let drop = h_cuff_top - h_leg_hem;
+        if !drop.is_finite() || drop <= 1.5 * cuff_h {
+            continue;
+        }
+        let want = drop - 0.5 * cuff_h;
+        let clamped = if let Some(ankle_h) = frames.landmark_h(&part_keys[cuff_i], "ankle") {
+            let max_shift =
+                ((out[cuff_i].h0 + cuff_ymin) - (ankle_h + CUFF_ANKLE_CLEAR_MM)).max(0.0);
+            want.min(max_shift)
+        } else {
+            want
+        };
+        shift[cuff_i] = shift[cuff_i].max(clamped);
+    }
+    for (k, &s) in shift.iter().enumerate() {
+        if s > 0.0 {
+            out[k].h0 -= s;
         }
     }
 }
@@ -473,6 +699,8 @@ pub struct Scene {
     pub start_backtracked_from: Option<usize>,
     /// Own-side leg start repair, as moved welded vertices and maximum displacement in mm.
     pub start_leg_separation: Option<(usize, f64)>,
+    /// Lapped mirrored torso layer start repair, as moved welded vertices and max displacement in mm.
+    pub start_lap_separation: Option<(usize, f64)>,
     /// The cloth offset the contact ramps up to (m).
     pub target_thickness: f64,
     /// The solver (positions are the welded vertices).
@@ -936,12 +1164,12 @@ pub fn build_scene_with_options(
     )
 }
 
-fn separate_leg_positions(
+fn separate_leg_position_candidates(
     input: &[Vec3],
     owners: &[[bool; 3]],
     clearance_m: f64,
     spacing_m: f64,
-) -> Option<(Vec<Vec3>, usize, f64)> {
+) -> Vec<(Vec<Vec3>, usize, f64)> {
     let try_pass = |mid_x: &dyn Fn(Vec3) -> f64| -> Option<(Vec<Vec3>, usize, f64)> {
         let mut positions = input.to_vec();
         let (mut moved, mut max_move) = (0, 0.0_f64);
@@ -967,48 +1195,66 @@ fn separate_leg_positions(
         }
         crossed.then_some((positions, moved, max_move))
     };
+    let mut out = Vec::new();
     if let Some(result) = try_pass(&|_| 0.0) {
-        return Some(result);
+        out.push(result);
     }
     // When a shared left/right seam (such as center-front/center-back near a gathered waistband)
-    // sits past x = 0, single-leg vertices beside it are still on their own side of the seam.
-    // Measure above the crotch fork against the nearest shared seam vertex in (y, z), while
-    // keeping x = 0 below the fork where the two leg tubes are separate.
+    // sits past x = 0, single-leg vertices beside it are still on their own side of the seam, or
+    // may have crossed the shifted seam while remaining on the nominal side of x = 0. Measure
+    // above the crotch fork against the nearest shared seam vertex in (y, z), while keeping x = 0
+    // below the fork where the two leg tubes are separate.
     let seam_pts: Vec<Vec3> = input
         .iter()
         .zip(owners)
         .filter_map(|(&p, o)| (o[0] && o[1]).then_some(p))
         .collect();
-    if seam_pts.is_empty() {
-        return None;
-    }
-    let seam_min_z = seam_pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
-    try_pass(&|p| {
-        if p.z <= seam_min_z {
-            return 0.0;
-        }
-        let mut best_d2 = f64::INFINITY;
-        let mut best_x = 0.0;
-        for &q in &seam_pts {
-            let dy = p.y - q.y;
-            let dz = p.z - q.z;
-            let d2 = dy * dy + dz * dz;
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best_x = q.x;
+    if !seam_pts.is_empty() {
+        let seam_min_z = seam_pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        if let Some(seam_res) = try_pass(&|p| {
+            if p.z <= seam_min_z {
+                return 0.0;
             }
+            let mut best_d2 = f64::INFINITY;
+            let mut best_x = 0.0;
+            for &q in &seam_pts {
+                let dy = p.y - q.y;
+                let dz = p.z - q.z;
+                let d2 = dy * dy + dz * dz;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_x = q.x;
+                }
+            }
+            best_x
+        }) && out.first().is_none_or(|first| first.0 != seam_res.0)
+        {
+            out.push(seam_res);
         }
-        best_x
-    })
+    }
+    out
 }
 
-/// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg.
-fn separated_leg_start(
+#[cfg(test)]
+fn separate_leg_positions(
+    input: &[Vec3],
+    owners: &[[bool; 3]],
+    clearance_m: f64,
+    spacing_m: f64,
+) -> Option<(Vec<Vec3>, usize, f64)> {
+    separate_leg_position_candidates(input, owners, clearance_m, spacing_m)
+        .into_iter()
+        .next()
+}
+
+/// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg,
+/// returning first the `x = 0` candidate and (when distinct) the shared-seam-midline candidate.
+fn separated_leg_starts(
     scene: &Scene,
     clearance_m: f64,
     spacing_m: f64,
     plain: &[(usize, usize)],
-) -> Option<(StartState, usize, f64)> {
+) -> Vec<(StartState, usize, f64)> {
     let mut owners = vec![[false; 3]; scene.solver.x.len()];
     let mut legs = [false; 2];
     for (&owner, &weld) in scene.mesh.owner.iter().zip(&scene.weld) {
@@ -1023,10 +1269,341 @@ fn separated_leg_start(
         owners[weld][side] = true;
     }
     if legs != [true, true] {
+        return Vec::new();
+    }
+    separate_leg_position_candidates(&scene.solver.x, &owners, clearance_m, spacing_m)
+        .into_iter()
+        .filter_map(|(positions, moved, max_move)| {
+            let mut start = scene.start.clone();
+            start.relaxed = scene.weld.iter().map(|&w| positions[w]).collect();
+            let strain: Vec<_> =
+                crate::start::edge_strain(&start.relaxed, &scene.mesh.verts2d, plain)
+                    .into_iter()
+                    .map(f64::abs)
+                    .collect();
+            *start.block_p95.last_mut()? = if strain.is_empty() {
+                0.0
+            } else {
+                ftx_core::np::percentile(&strain, 95.0)
+            };
+            Some((start, moved, max_move / MM))
+        })
+        .collect()
+}
+
+/// Exact distance from 2D point `p` to triangle `[a, b, c]`, returning `(dist, barycentric_weights)`.
+fn point_triangle_2d_closest(p: Vec2, tri: [Vec2; 3]) -> (f64, [f64; 3]) {
+    let [a, b, c] = tri;
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return ((p - a).norm(), [1.0, 0.0, 0.0]);
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return ((p - b).norm(), [0.0, 1.0, 0.0]);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = a + ab * v;
+        return ((p - q).norm(), [1.0 - v, v, 0.0]);
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return ((p - c).norm(), [0.0, 0.0, 1.0]);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = a + ac * w;
+        return ((p - q).norm(), [1.0 - w, 0.0, w]);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let q = b + (c - b) * w;
+        return ((p - q).norm(), [0.0, 1.0 - w, w]);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    let u = 1.0 - v - w;
+    (0.0, [u, v, w])
+}
+
+/// Separate lapped mirrored torso pairs (e.g., double-breasted fronts where a collar pulls the
+/// outer `.L` neckline inward behind the inner `.R`'s unsewn free lap) so the outer panel stays
+/// strictly radially outside the inner panel across their overlap without entering the body
+/// (`ftx-etbo`). Operates on welded positions; every output still goes through full exact contact
+/// and membrane-domain admission.
+#[allow(clippy::too_many_arguments)]
+fn separate_lapped_torso_positions(
+    input: &[Vec3],
+    weld: &[usize],
+    mesh: &GarmentMesh,
+    frame: &PartFrame,
+    inner_inst: usize,
+    outer_inst: usize,
+    gap_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+) -> Option<(Vec<Vec3>, usize, f64)> {
+    use std::f64::consts::TAU;
+    let n_weld = input.len();
+    let origin = frame.origin * MM;
+    let cyl = |q: Vec3| -> (f64, f64, f64, Vec3) {
+        let rel = q - origin;
+        let h = rel.dot(frame.up);
+        let f = rel.dot(frame.front);
+        let l = rel.dot(frame.lat);
+        let r = f.hypot(l);
+        let theta = det::atan2(l, f);
+        let er = if r > 1e-9 {
+            (frame.front * f + frame.lat * l) * (1.0 / r)
+        } else {
+            frame.front
+        };
+        (theta, h, r, er)
+    };
+    let wrap_diff = |a: f64, b: f64| -> f64 {
+        let mut d = (a - b).rem_euclid(TAU);
+        if d > std::f64::consts::PI {
+            d -= TAU;
+        }
+        d
+    };
+
+    // Track per-welded-vertex ownership (inner, outer, any-other-instance).
+    let mut owners = vec![[false; 3]; n_weld];
+    for (v, &w) in weld.iter().enumerate() {
+        let inst = mesh.owner[v];
+        if inst == inner_inst {
+            owners[w][0] = true;
+        } else if inst == outer_inst {
+            owners[w][1] = true;
+        } else {
+            owners[w][2] = true;
+        }
+    }
+    let collect_tris = |target: usize| -> Vec<[usize; 3]> {
+        let mut out = Vec::new();
+        for f in &mesh.faces {
+            if mesh.owner[f[0]] != target {
+                continue;
+            }
+            let t = f.map(|v| weld[v]);
+            if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
+                out.push(t);
+            }
+        }
+        out
+    };
+    let inner_tris = collect_tris(inner_inst);
+    let outer_tris = collect_tris(outer_inst);
+    if inner_tris.is_empty() || outer_tris.is_empty() {
         return None;
     }
-    let (positions, moved, max_move) =
-        separate_leg_positions(&scene.solver.x, &owners, clearance_m, spacing_m)?;
+
+    let mut pos = input.to_vec();
+    let pad = 1.6 * spacing_m;
+    let body_floor = crate::start::RELAX_CLEARANCE;
+
+    let project_tri = |t: [usize; 3],
+                       cyl_pts: &[(f64, f64, f64)],
+                       th0: f64,
+                       h0: f64,
+                       r0: f64|
+     -> Option<[Vec2; 3]> {
+        let d0 = wrap_diff(cyl_pts[t[0]].0, th0);
+        // Reject triangles on the far side of the torso so a back triangle straddling θ = ±π
+        // never unwraps across 0 and falsely matches a front vertex.
+        if d0.abs() > 2.2 {
+            return None;
+        }
+        let d1 = d0 + wrap_diff(cyl_pts[t[1]].0, cyl_pts[t[0]].0);
+        let d2 = d0 + wrap_diff(cyl_pts[t[2]].0, cyl_pts[t[0]].0);
+        Some([
+            Vec2::new(d0 * r0, cyl_pts[t[0]].1 - h0),
+            Vec2::new(d1 * r0, cyl_pts[t[1]].1 - h0),
+            Vec2::new(d2 * r0, cyl_pts[t[2]].1 - h0),
+        ])
+    };
+
+    // Pass 1: Tuck unsewn overhanging `inner` vertices inward behind `outer` whenever `inner`
+    // sticks out ahead of `outer`, stopping at `RELAX_CLEARANCE` outside the collision body.
+    let outer_cyl: Vec<(f64, f64, f64)> = pos
+        .iter()
+        .map(|&p| {
+            let (th, h, r, _) = cyl(p);
+            (th, h, r)
+        })
+        .collect();
+    for (w, owner) in owners.iter().enumerate() {
+        if *owner != [true, false, false] {
+            continue;
+        }
+        let (th_v, h_v, r_v, er_v) = cyl(pos[w]);
+        if r_v < 1e-4 {
+            continue;
+        }
+        let mut r_outer_min = f64::INFINITY;
+        for &t in &outer_tris {
+            let Some(tri_uv) = project_tri(t, &outer_cyl, th_v, h_v, r_v) else {
+                continue;
+            };
+            let (d, weights) = point_triangle_2d_closest(Vec2::ZERO, tri_uv);
+            if d <= pad {
+                let r_o = outer_cyl[t[0]].2 * weights[0]
+                    + outer_cyl[t[1]].2 * weights[1]
+                    + outer_cyl[t[2]].2 * weights[2];
+                r_outer_min = r_outer_min.min(r_o);
+            }
+        }
+        if r_outer_min.is_finite() && r_v > r_outer_min - gap_m {
+            let r_goal = (r_outer_min - gap_m).max(1e-3);
+            let at_r = |r: f64| origin + frame.up * h_v + er_v * r;
+            let cand = at_r(r_goal);
+            let r_final = if tree.signed_distance(cand) >= body_floor {
+                r_goal
+            } else {
+                let (mut lo, mut hi) = (r_goal, r_v);
+                for _ in 0..8 {
+                    let mid = 0.5 * (lo + hi);
+                    if tree.signed_distance(at_r(mid)) >= body_floor {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                hi
+            };
+            if r_final < r_v {
+                pos[w] = at_r(r_final);
+            }
+        }
+    }
+
+    // Pass 2: Lift `outer` vertices radially outside updated `inner` across `inner`'s footprint,
+    // holding full clearance out to `1.0 * spacing` and tapering the lift smoothly to `2.2 * spacing`
+    // so silhouette triangles clear without a radial cliff.
+    let inner_cyl: Vec<(f64, f64, f64)> = pos
+        .iter()
+        .map(|&p| {
+            let (th, h, r, _) = cyl(p);
+            (th, h, r)
+        })
+        .collect();
+    let inner_flat = spacing_m;
+    let outer_pad = 2.2 * spacing_m;
+    for (w, owner) in owners.iter().enumerate() {
+        if !owner[1] || owner[0] {
+            continue;
+        }
+        let (th_u, h_u, r_u, er_u) = cyl(pos[w]);
+        if r_u < 1e-4 {
+            continue;
+        }
+        let mut r_need = r_u;
+        for &t in &inner_tris {
+            let Some(tri_uv) = project_tri(t, &inner_cyl, th_u, h_u, r_u) else {
+                continue;
+            };
+            let (d, weights) = point_triangle_2d_closest(Vec2::ZERO, tri_uv);
+            if d < outer_pad {
+                let r_i = inner_cyl[t[0]].2 * weights[0]
+                    + inner_cyl[t[1]].2 * weights[1]
+                    + inner_cyl[t[2]].2 * weights[2];
+                let lift = (r_i + gap_m - r_u).max(0.0);
+                let ramp = if d <= inner_flat {
+                    1.0
+                } else {
+                    1.0 - (d - inner_flat) / (outer_pad - inner_flat)
+                };
+                r_need = r_need.max(r_u + ramp * lift);
+            }
+        }
+        if r_need > r_u {
+            pos[w] = origin + frame.up * h_u + er_u * r_need;
+        }
+    }
+
+    let mut moved = 0usize;
+    let mut max_move = 0.0_f64;
+    for (a, b) in input.iter().zip(&pos) {
+        let d = (*b - *a).norm();
+        if d > 1e-9 {
+            moved += 1;
+            max_move = max_move.max(d);
+        }
+    }
+    (moved > 0).then_some((pos, moved, max_move))
+}
+
+fn separated_lapped_torso_start(
+    scene: &Scene,
+    pattern: &Pattern,
+    clearance_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+    plain: &[(usize, usize)],
+) -> Option<(StartState, usize, f64)> {
+    // Identify lapped mirrored torso pairs (the same pairs `layer_lapped_pairs` offset at wrap).
+    let mut pairs = Vec::new();
+    for (k, id) in scene.mesh.instances.iter().enumerate() {
+        let Some(inst) = pattern.instance(id) else {
+            continue;
+        };
+        let piece = &pattern.raw()["pieces"][inst.piece_index];
+        if piece["placement"]["part"].as_str() != Some("torso") || scene.placements[k].mirrored {
+            continue;
+        }
+        let Some(j) = (0..scene.mesh.instances.len()).find(|&j| {
+            scene.placements[j].mirrored
+                && pattern
+                    .instance(&scene.mesh.instances[j])
+                    .is_some_and(|other| other.piece_index == inst.piece_index)
+        }) else {
+            continue;
+        };
+        if scene.placements[j].radius > scene.placements[k].radius + 1e-6 {
+            pairs.push((k, j));
+        }
+    }
+    if pairs.is_empty() {
+        return None;
+    }
+    let gap_m = (clearance_m * 2.0).max(LAP_GAP_MM * MM);
+    let mut positions = scene.solver.x.clone();
+    let mut total_moved = 0usize;
+    let mut max_move = 0.0_f64;
+    for (inner_inst, outer_inst) in pairs {
+        if let Some((next_pos, moved, mm_max)) = separate_lapped_torso_positions(
+            &positions,
+            &scene.weld,
+            &scene.mesh,
+            &scene.placements[inner_inst].frame,
+            inner_inst,
+            outer_inst,
+            gap_m,
+            spacing_m,
+            tree,
+        ) {
+            positions = next_pos;
+            total_moved += moved;
+            max_move = max_move.max(mm_max);
+        }
+    }
+    if total_moved == 0 {
+        return None;
+    }
     let mut start = scene.start.clone();
     start.relaxed = scene.weld.iter().map(|&w| positions[w]).collect();
     let strain: Vec<_> = crate::start::edge_strain(&start.relaxed, &scene.mesh.verts2d, plain)
@@ -1038,7 +1615,7 @@ fn separated_leg_start(
     } else {
         ftx_core::np::percentile(&strain, 95.0)
     };
-    Some((start, moved, max_move / MM))
+    Some((start, total_moved, max_move / MM))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1139,25 +1716,57 @@ pub(crate) fn build_scene_resolved_with_options(
                 if let Some((_, mut candidate)) = replacement {
                     candidate.start_backtracked_from = Some(rejected);
                     scene = candidate;
-                } else if let Some((start, moved, max_mm)) = separated_leg_start(
-                    &scene,
-                    params.thickness + params.dhat,
-                    material.options.spacing * MM,
-                    &plain,
-                ) {
-                    match rebuild(&start) {
-                        Ok(mut candidate) => {
-                            candidate.start_backtracked_from = scene.start_backtracked_from;
-                            candidate.start_leg_separation = Some((moved, max_mm));
-                            scene = candidate;
+                } else {
+                    let mut next_scene = None;
+                    for (start, moved, max_mm) in separated_leg_starts(
+                        &scene,
+                        params.thickness + params.dhat,
+                        material.options.spacing * MM,
+                        &plain,
+                    ) {
+                        match rebuild(&start) {
+                            Ok(mut candidate) => {
+                                candidate.start_backtracked_from = scene.start_backtracked_from;
+                                candidate.start_leg_separation = Some((moved, max_mm));
+                                next_scene = Some(candidate);
+                                break;
+                            }
+                            Err(refusal)
+                                if matches!(
+                                    refusal.code,
+                                    RefusalCode::IntersectingStart
+                                        | RefusalCode::IntersectingTrajectory
+                                ) => {}
+                            Err(refusal) => return Err(refusal),
                         }
-                        Err(refusal)
-                            if matches!(
-                                refusal.code,
-                                RefusalCode::IntersectingStart
-                                    | RefusalCode::IntersectingTrajectory
-                            ) => {}
-                        Err(refusal) => return Err(refusal),
+                    }
+                    if next_scene.is_none()
+                        && let Some((start, moved, max_mm)) = separated_lapped_torso_start(
+                            &scene,
+                            pattern,
+                            params.thickness + params.dhat,
+                            material.options.spacing * MM,
+                            &tree,
+                            &plain,
+                        )
+                    {
+                        match rebuild(&start) {
+                            Ok(mut candidate) => {
+                                candidate.start_backtracked_from = scene.start_backtracked_from;
+                                candidate.start_lap_separation = Some((moved, max_mm));
+                                next_scene = Some(candidate);
+                            }
+                            Err(refusal)
+                                if matches!(
+                                    refusal.code,
+                                    RefusalCode::IntersectingStart
+                                        | RefusalCode::IntersectingTrajectory
+                                ) => {}
+                            Err(refusal) => return Err(refusal),
+                        }
+                    }
+                    if let Some(candidate) = next_scene {
+                        scene = candidate;
                     }
                 }
             }
@@ -1777,6 +2386,7 @@ fn build_scene_inner(
         untangled,
         start_backtracked_from,
         start_leg_separation: None,
+        start_lap_separation: None,
         target_thickness: contact.thickness,
         solver,
         elastic_rings,
@@ -2506,6 +3116,7 @@ mod grain_tests {
             untangled: vec![],
             start_backtracked_from: None,
             start_leg_separation: None,
+            start_lap_separation: None,
             target_thickness: 0.,
             solver,
             elastic_rings: vec![],
@@ -5247,5 +5858,377 @@ mod grain_tests {
         assert!((out[4].x - 0.0015).abs() < 1e-12);
         assert_eq!(moved, 2);
         assert!((max_move - 0.0035).abs() < 1e-12);
+    }
+
+    #[test]
+    fn separate_leg_position_candidates_offers_seam_midline_fallback_even_when_zero_plane_fits() {
+        // Shared CF seam shifted to x = -4 mm; left-leg vertex crosses both x = 0 and the seam,
+        // while right-leg vertex at x = -2 mm looks fine against x = 0 but sits on the wrong side
+        // of the shifted seam. Both candidates must be offered (x = 0 first, seam-centered second).
+        let input = vec![
+            Vec3::new(-0.004, -0.18, 0.04),  // 0: shared CF seam
+            Vec3::new(0.000, -0.10, -0.08),  // 1: shared crotch fork
+            Vec3::new(-0.002, -0.18, 0.038), // 2: right-leg vertex on wrong side of shifted seam
+            Vec3::new(-0.005, -0.18, 0.038), // 3: left-leg vertex crossing both x = 0 and seam
+        ];
+        let owners = vec![
+            [true, true, false],
+            [true, true, false],
+            [true, false, false],
+            [false, true, false],
+        ];
+        let cands = separate_leg_position_candidates(&input, &owners, 0.002, 0.012);
+        assert_eq!(
+            cands.len(),
+            2,
+            "must yield both x=0 and seam-centered passes"
+        );
+        // Candidate 0 separates around x = 0 (leaving vertex 2 at -0.002).
+        assert!((cands[0].0[2].x - (-0.002)).abs() < 1e-12);
+        assert!((cands[0].0[3].x - 0.001).abs() < 1e-12);
+        // Candidate 1 separates around seam x = -0.004 (moving vertex 2 to -0.005 and 3 to -0.003).
+        assert!((cands[1].0[2].x - (-0.005)).abs() < 1e-12);
+        assert!((cands[1].0[3].x - (-0.003)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn deep_bloused_leg_cuff_starts_lowered_and_default_blouse_drop_stays_unchanged() {
+        struct ZouaveFrames;
+        impl PartFrames for ZouaveFrames {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                match part {
+                    "leg_R" => Some(PartFrame {
+                        origin: Vec3::new(-53.5, -75.6, -26.3),
+                        up: Vec3::new(0.0, 0.0, 1.0),
+                        front: Vec3::new(0.0, -1.0, 0.0),
+                        lat: Vec3::new(1.0, 0.0, 0.0),
+                    }),
+                    _ => None,
+                }
+            }
+            fn landmark_h(&self, _: &str, name: &str) -> Option<f64> {
+                match name {
+                    "waist" => Some(101.6),
+                    "calf" => Some(-243.2),
+                    "ankle" => Some(-355.5),
+                    _ => None,
+                }
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                55.0
+            }
+        }
+        let make_pat = |blouse_drop: f64| {
+            // Calf cuff top is at h = -243.2 + 15 = -228.2 (waist is 101.6 -> y_cuff_top = -329.8).
+            let y_hem = -329.8 - blouse_drop;
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [
+                    {
+                        "id": "tr_front",
+                        "cut": {"qty": 2},
+                        "vertices": {"a": [0, y_hem], "b": [120, y_hem], "c": [120, 0], "d": [0, 0]},
+                        "edges": [
+                            {"id": "hem", "from": "a", "to": "b"},
+                            {"id": "in", "from": "b", "to": "c"},
+                            {"id": "waist", "from": "c", "to": "d"},
+                            {"id": "out", "from": "d", "to": "a"}
+                        ],
+                        "grain": [[60, y_hem + 20.0], [60, -20.0]],
+                        "placement": {"part": "leg", "radius_mm": 98.6, "theta_deg": 30.3, "x0": 100.0, "y0_landmark": "waist"}
+                    },
+                    {
+                        "id": "cuff",
+                        "cut": {"qty": 2},
+                        "sim_scale": [1.0, 0.5],
+                        "vertices": {"a": [0, 0], "b": [200, 0], "c": [200, 60], "d": [0, 60]},
+                        "edges": [
+                            {"id": "bottom", "from": "a", "to": "b"},
+                            {"id": "end_r", "from": "b", "to": "c"},
+                            {"id": "top", "from": "c", "to": "d"},
+                            {"id": "end_l", "from": "d", "to": "a"}
+                        ],
+                        "grain": [[20, 15], [180, 15]],
+                        "placement": {"part": "leg", "radius_mm": 37.6, "theta_deg": -90.0, "x0": 0.0, "y0": 30.0, "y0_landmark": "calf"}
+                    }
+                ],
+                "seams": [
+                    {"id": "cuff_f_R", "a": "tr_front.R/hem", "b": "cuff.R/top", "kind": "gather"},
+                    {"id": "cuff_f_L", "a": "tr_front.L/hem", "b": "cuff.L/top", "kind": "gather"}
+                ]
+            }))
+        };
+        // Default 40 mm blouse drop into 30 mm cuff (1.33x <= 1.5x): unchanged.
+        let p40 = make_pat(40.0);
+        let m40 = build_garment(&p40, 20.0).unwrap();
+        let pl40 = placements(&p40, &m40, &ZouaveFrames).unwrap();
+        let c40 = pl40[m40.instances.iter().position(|id| id == "cuff.R").unwrap()];
+        assert!(
+            (c40.h0 - (-258.2)).abs() < 1e-9,
+            "default cuff h0 changed: {}",
+            c40.h0
+        );
+
+        // Deep 60 mm blouse drop into 30 mm cuff (2.0x > 1.5x): lowered by 60 - 15 = 45 mm,
+        // staying well above ankle + 15 mm (-340.5).
+        let p60 = make_pat(60.0);
+        let m60 = build_garment(&p60, 20.0).unwrap();
+        let pl60 = placements(&p60, &m60, &ZouaveFrames).unwrap();
+        let c60 = pl60[m60.instances.iter().position(|id| id == "cuff.R").unwrap()];
+        assert!(
+            (c60.h0 - (-258.2 - 45.0)).abs() < 1e-6,
+            "expected deep-bloused cuff h0 = -303.2, got {}",
+            c60.h0
+        );
+        assert!(c60.h0 >= -355.5 + CUFF_ANKLE_CLEAR_MM);
+    }
+
+    #[test]
+    fn overwide_leg_pair_widens_radius_and_recomputes_medial_angle_only_past_threshold() {
+        struct LegFrames;
+        impl PartFrames for LegFrames {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                (part == "leg_R").then_some(PartFrame {
+                    origin: Vec3::new(-53.5, -75.6, -26.3),
+                    up: Vec3::new(0.0, 0.0, 1.0),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(1.0, 0.0, 0.0),
+                })
+            }
+            fn landmark_h(&self, _: &str, _: &str) -> Option<f64> {
+                Some(101.6)
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                75.0
+            }
+        }
+        let make_pair = |wf: f64, wb: f64| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [
+                    {
+                        "id": "tr_front",
+                        "cut": {"qty": 2},
+                        "vertices": {"a": [0, -300], "b": [wf, -300], "c": [wf, 0], "d": [0, 0]},
+                        "edges": [
+                            {"id": "hem", "from": "a", "to": "b"},
+                            {"id": "in", "from": "b", "to": "c"},
+                            {"id": "waist", "from": "c", "to": "d"},
+                            {"id": "out", "from": "d", "to": "a"}
+                        ],
+                        "grain": [[20, -250], [20, -50]],
+                        "placement": {"part": "leg", "radius_mm": 98.6, "theta_deg": 30.3, "x0": wf, "y0_landmark": "waist"}
+                    },
+                    {
+                        "id": "tr_back",
+                        "cut": {"qty": 2},
+                        "vertices": {"a": [0, -300], "b": [wb, -300], "c": [wb, 0], "d": [0, 0]},
+                        "edges": [
+                            {"id": "hem", "from": "a", "to": "b"},
+                            {"id": "out", "from": "b", "to": "c"},
+                            {"id": "waist", "from": "c", "to": "d"},
+                            {"id": "in", "from": "d", "to": "a"}
+                        ],
+                        "grain": [[20, -250], [20, -50]],
+                        "placement": {"part": "leg", "radius_mm": 98.6, "theta_deg": 149.7, "x0": 0.0, "y0_landmark": "waist"}
+                    }
+                ],
+                "seams": []
+            }))
+        };
+        // Standard fullness (213 + 233 = 446 mm -> 19 deg overlap <= 30 deg): untouched.
+        let std_pat = make_pair(213.0, 233.0);
+        let std_mesh = build_garment(&std_pat, 30.0).unwrap();
+        let std_pl = placements(&std_pat, &std_mesh, &LegFrames).unwrap();
+        assert!((std_pl[0].radius - 98.6).abs() < 1e-9);
+
+        // High fullness (253 + 273 = 526 mm -> 65 deg overlap > 30 deg): widens both .R and .L
+        // identically and updates theta_deg to match asin(53.5 / r_new).
+        let full_pat = make_pair(253.0, 273.0);
+        let full_mesh = build_garment(&full_pat, 30.0).unwrap();
+        let full_pl = placements(&full_pat, &full_mesh, &LegFrames).unwrap();
+        let f_r = full_pl[full_mesh
+            .instances
+            .iter()
+            .position(|i| i == "tr_front.R")
+            .unwrap()];
+        let f_l = full_pl[full_mesh
+            .instances
+            .iter()
+            .position(|i| i == "tr_front.L")
+            .unwrap()];
+        let b_r = full_pl[full_mesh
+            .instances
+            .iter()
+            .position(|i| i == "tr_back.R")
+            .unwrap()];
+        assert!(
+            f_r.radius > 120.0 && f_r.radius < 135.0,
+            "got r={}",
+            f_r.radius
+        );
+        assert!((f_r.radius - f_l.radius).abs() < 1e-9);
+        assert!((f_r.radius - b_r.radius).abs() < 1e-9);
+        let expected_mid = det::asin(53.5 / f_r.radius).to_degrees();
+        assert!((f_r.theta_deg - expected_mid).abs() < 1e-6);
+        assert!((b_r.theta_deg - (180.0 - expected_mid)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn overwrapped_puffed_sleeve_uncoils_to_350_deg_and_clears_torso() {
+        struct ArmFrames;
+        impl PartFrames for ArmFrames {
+            fn frame(&self, part: &str) -> Option<PartFrame> {
+                (part == "arm_R").then_some(PartFrame {
+                    origin: Vec3::new(-104.0, -46.0, 230.0),
+                    up: Vec3::new(0.573, 0.0, 0.819).normalized(),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(0.819, 0.0, -0.573).normalized(),
+                })
+            }
+            fn landmark_h(&self, _: &str, _: &str) -> Option<f64> {
+                Some(20.9)
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                30.0
+            }
+        }
+        let make_sleeve = |half_w: f64| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [{
+                    "id": "sleeve",
+                    "cut": {"qty": 2},
+                    "vertices": {"a": [-half_w, -200], "b": [half_w, -200], "c": [half_w, 0], "d": [-half_w, 0]},
+                    "edges": [
+                        {"id": "hem", "from": "a", "to": "b"},
+                        {"id": "uf", "from": "b", "to": "c"},
+                        {"id": "cap", "from": "c", "to": "d"},
+                        {"id": "ub", "from": "d", "to": "a"}
+                    ],
+                    "grain": [[0, -180], [0, -20]],
+                    "placement": {"part": "arm", "radius_mm": 36.8, "theta_deg": -90.0, "x0": 0.0, "y0_landmark": "shoulder_tip"}
+                }],
+                "seams": []
+            }))
+        };
+        // Normal 218 mm sleeve at r = 36.8 mm (339 deg <= 350 deg): unchanged.
+        let normal = make_sleeve(109.0);
+        let nm = build_garment(&normal, 30.0).unwrap();
+        let npl = placements(&normal, &nm, &ArmFrames).unwrap();
+        assert!((npl[0].radius - 36.8).abs() < 1e-9);
+        assert!((npl[0].h0 - 20.9).abs() < 1e-9);
+
+        // Spread 320 mm puffed sleeve at r = 36.8 mm (498 deg > 350 deg): widened to 350 deg
+        // and shifted distally along the arm so the wider cap clears the torso.
+        let puffed = make_sleeve(160.0);
+        let pm = build_garment(&puffed, 30.0).unwrap();
+        let ppl = placements(&puffed, &pm, &ArmFrames).unwrap();
+        let expected_r = 320.0 / MAX_LIMB_WRAP_RAD;
+        assert!((ppl[0].radius - expected_r).abs() < 1e-6);
+        assert!((ppl[1].radius - expected_r).abs() < 1e-6);
+        assert!(
+            ppl[0].h0 < 20.9 - 15.0,
+            "expected distal shift, got h0={}",
+            ppl[0].h0
+        );
+    }
+
+    #[test]
+    fn separate_lapped_torso_positions_tucks_inner_lap_and_lifts_outer_front_clear_of_body() {
+        // Synthetic double-breasted front crossing: inner panel (front.R, inst 0) has a free lap
+        // sticking out at r = 0.145 m in front of outer panel (front.L, inst 1) which was pulled
+        // inward to r = 0.115 m near the neckline, while a cylinder torso body sits at r = 0.105 m.
+        let frame = PartFrame {
+            origin: Vec3::ZERO,
+            up: Vec3::new(0.0, 0.0, 1.0),
+            front: Vec3::new(0.0, -1.0, 0.0),
+            lat: Vec3::new(1.0, 0.0, 0.0),
+        };
+        // Body box behind y = -0.105 m.
+        let mut bverts = Vec::new();
+        let mut btris = Vec::new();
+        let corners = [
+            (-0.10, -0.105, -0.10),
+            (0.10, -0.105, -0.10),
+            (0.10, 0.105, -0.10),
+            (-0.10, 0.105, -0.10),
+            (-0.10, -0.105, 0.40),
+            (0.10, -0.105, 0.40),
+            (0.10, 0.105, 0.40),
+            (-0.10, 0.105, 0.40),
+        ];
+        for (x, y, z) in corners {
+            bverts.push(Vec3::new(x, y, z));
+        }
+        for q in [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ] {
+            btris.push([q[0], q[1], q[2]]);
+            btris.push([q[0], q[2], q[3]]);
+        }
+        let tree = NearestTree::new(bverts, btris).unwrap();
+        // Two overlapping front quads: inst 0 (inner front.R) at y = -0.145, inst 1 (outer front.L)
+        // at y = -0.115, PLUS an antipodal back triangle on inst 0 at y = +0.30 straddling θ = ±π
+        // to prove back-of-torso triangles never wrap across θ = 0 and falsely blow out the front.
+        let input = vec![
+            Vec3::new(-0.04, -0.145, 0.10),
+            Vec3::new(0.04, -0.145, 0.10),
+            Vec3::new(0.04, -0.145, 0.30),
+            Vec3::new(-0.04, -0.145, 0.30),
+            Vec3::new(-0.02, 0.30, 0.10),
+            Vec3::new(0.02, 0.30, 0.10),
+            Vec3::new(0.00, 0.30, 0.30),
+            Vec3::new(-0.04, -0.115, 0.10),
+            Vec3::new(0.04, -0.115, 0.10),
+            Vec3::new(0.04, -0.115, 0.30),
+            Vec3::new(-0.04, -0.115, 0.30),
+        ];
+        let mesh = GarmentMesh {
+            instances: vec!["front.R".into(), "front.L".into()],
+            verts2d: vec![Vec2::ZERO; 11],
+            faces: vec![[0, 1, 2], [0, 2, 3], [4, 5, 6], [7, 8, 9], [7, 9, 10]],
+            owner: vec![0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+            inst_range: vec![(0, 7), (7, 11)],
+            corner: BTreeMap::new(),
+            index: BTreeMap::new(),
+            pairs: vec![],
+            seams: vec![],
+            creases: vec![],
+        };
+        let weld: Vec<usize> = (0..11).collect();
+        let (out, moved, _) = separate_lapped_torso_positions(
+            &input, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree,
+        )
+        .expect("must separate inverted lapped pair");
+        assert!(moved > 0);
+        // Every inner vertex stays >= RELAX_CLEARANCE outside body, every outer vertex is
+        // strictly further forward (-y) than the inner layer by >= 5.5 mm, and the antipodal back
+        // triangle at y = +0.30 never blows the front vertices out to r = 0.306.
+        for i in 0..4 {
+            assert!(
+                tree.signed_distance(out[i]) >= crate::start::RELAX_CLEARANCE - 1e-4,
+                "inner vertex {i} too close to body: sd={}",
+                tree.signed_distance(out[i])
+            );
+            let r_in = out[i].x.hypot(out[i].y);
+            let r_out = out[i + 7].x.hypot(out[i + 7].y);
+            assert!(
+                r_out - r_in >= 0.0055,
+                "outer must sit >= 5.5 mm outside inner: r_out={r_out}, r_in={r_in}"
+            );
+            assert!(
+                r_out < 0.20,
+                "antipodal back triangle must not blow out front outer radius: r_out={r_out}"
+            );
+        }
     }
 }
