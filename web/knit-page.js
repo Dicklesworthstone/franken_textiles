@@ -2024,6 +2024,8 @@ function renderInspect(res) {
 
 function failEngine(message) {
   engineReady = false;
+  latestRequestByKind.nedoWeights = ++reqId;
+  clearNedoWeightsState("No NeDO weights loaded", { resetInput: true });
   pendingOutlineRequests.clear();
   pendingExportRequests.clear();
   pendingSurfaceRequests.clear();
@@ -2082,6 +2084,8 @@ function clearNedoWeightsState(message = "No NeDO weights loaded", { resetInput 
 }
 
 function startWorker() {
+  // File reads outlive workers; a retired source must not enter the replacement engine.
+  latestRequestByKind.nedoWeights = ++reqId;
   clearNedoWeightsState("No NeDO weights loaded", { resetInput: true });
   const activeWorker = new Worker("knit-worker.js", { type: "module" });
   worker = activeWorker;

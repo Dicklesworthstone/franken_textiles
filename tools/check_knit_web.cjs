@@ -2361,6 +2361,73 @@ workerInstance.onmessage({
 assert.equal(elMap.drapeOut.hidden, false);
 assert.match(elMap.drapeSummary.textContent, /solver=nedo\(fixed_iterations, k=10\)/);
 assert.match(elMap.drapeSummary.textContent, /Fixed-iteration NeDO steps certify penetration-free DAT\/ACCD/);
+
+// A replacement weights file can still be reading when the current solve is cancelled.
+// Neither its bytes nor its failure may cross into the newly started worker.
+for (const outcome of ["resolve", "reject"]) {
+  elMap.drapeNewtonStrategy.value = "projected_newton";
+  elMap.drapeNewtonStrategy.handlers.change();
+  await elMap.runDrape.handlers.click();
+  const oldWorker = workerInstance;
+  elMap.drapeNewtonStrategy.value = "nedo_fixed";
+  elMap.drapeNewtonStrategy.handlers.change();
+  let finishWeightsRead;
+  elMap.drapeNedoWeightsFile.value = "pending.ftxnedo";
+  elMap.drapeNedoWeightsFile.files = [{
+    size: 12,
+    arrayBuffer: () => new Promise((resolve, reject) => {
+      finishWeightsRead = () => outcome === "resolve"
+        ? resolve(new Uint8Array(12).buffer)
+        : reject(new Error("Cancelled weights file could not be read"));
+    }),
+  }];
+  const readingWeights = elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+  const beforeCancelledWeightsRead = posted.length;
+  assert.equal(elMap.cancelDrape.disabled, false, "the running solve remains cancellable during a weights read");
+  elMap.cancelDrape.handlers.click();
+  assert.equal(oldWorker.terminated, true);
+  assert.equal(elMap.drapeNedoWeightsFile.value, "");
+  workerInstance.onmessage({ data: { type: "ready" } });
+  finishWeightsRead();
+  await readingWeights;
+  assert.equal(posted.length, beforeCancelledWeightsRead, "a cancelled weights read must not mutate the replacement worker");
+  assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded");
+  assert.equal(elMap.error.hidden, true, "a cancelled read failure must not overwrite the restarted engine status");
+  await elMap.runDrape.handlers.click();
+  assert.equal(posted.length, beforeCancelledWeightsRead, "restarted NeDO needs a newly selected, validated weights file");
+  assert.match(elMap.error.textContent, /Load a validated local \.ftxnedo/);
+}
+
+// Engine failure also retires pending reads and in-flight validation replies.
+let rejectFailedWeightsRead;
+elMap.drapeNedoWeightsFile.value = "unread.ftxnedo";
+elMap.drapeNedoWeightsFile.files = [{
+  size: 12,
+  arrayBuffer: () => new Promise((_, reject) => { rejectFailedWeightsRead = reject; }),
+}];
+const readingFailedWeights = elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+const beforeFailedWeightsRead = posted.length;
+workerInstance.onerror({ message: "weights engine outage" });
+rejectFailedWeightsRead(new Error("Obsolete weights read failed"));
+await readingFailedWeights;
+assert.equal(posted.length, beforeFailedWeightsRead, "a read from a failed engine must not send a clear command afterward");
+assert.equal(elMap.error.textContent, "weights engine outage");
+assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded");
+assert.equal(elMap.drapeNedoWeightsFile.value, "");
+workerInstance.onmessage({ data: { type: "ready" } });
+elMap.drapeNedoWeightsFile.value = "validating.ftxnedo";
+elMap.drapeNedoWeightsFile.files = [{ size: 12, arrayBuffer: async () => new Uint8Array(12).buffer }];
+await elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+const failedValidationRequest = posted.at(-1).request;
+workerInstance.onmessageerror();
+workerInstance.onmessage({ data: {
+  type: "nedoWeights", kind: "nedoWeights", request: failedValidationRequest,
+  summary: { header: { width: 128, depth: 3 }, param_count: 112643, payload_sha256: "e".repeat(64) },
+} });
+assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded", "a late validation cannot restore weights after engine failure");
+assert.match(elMap.error.textContent, /unreadable message/);
+assert.equal(elMap.runDrape.disabled, true);
+workerInstance.onmessage({ data: { type: "ready" } });
 elMap.drapeNedoIterations.value = "8";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNewtonStrategy.handlers.change();
