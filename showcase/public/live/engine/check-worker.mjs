@@ -5,11 +5,18 @@
 // the posed form and the cloth to the live positions, refuses a state that crosses the form, and otherwise settles it
 // with projected Newton, the body still.
 //
-//   page -> worker  { type: "certify", id, header: "<garment header URL>", collision: Float32Array, cloth: Float32Array,
+//   page -> worker  { type: "warmup", header: "<garment header URL>" }
+//                   { type: "refine", id, header, collision: Float32Array, cloth: Float32Array, settings? }
+//                   { type: "certify", id, header: "<garment header URL>", collision: Float32Array, cloth: Float32Array,
 //                     settings? }
-//   worker -> page  { type: "progress", id, line } | { type: "certified", id, report, seconds } | { type: "error", id, message }
+//   worker -> page  { type: "warmed", header }
+//                 | { type: "progress", id, line }
+//                 | { type: "certified", id, report, seconds }
+//                 | { type: "refined", id, report, seconds }
+//                 | { type: "refine_error", id, message }
+//                 | { type: "error", id, message }
 // Every reply carries its request's id: a page that has moved on to another pose ignores the replies of an older one.
-// certify works on a copy, so one resumed session serves every check of that garment.
+// certify works on a copy, so one resumed session serves every check and background refinement of that garment.
 
 const PKG = "/live/engine/wasm/";
 let wasm = null;
@@ -45,6 +52,25 @@ async function sha256(data) {
   return Array.from(new Uint8Array(d), b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Match live-engine.mjs `upgradeLegacyClothModel`: legacy baked sessions (`bolero`, `dolman`, `trousers`) omitted
+// `compression_model` / `bending_model`, defaulting to unsoftened axis-aligned rubber compression and quadratic bending.
+// Upgrade them to principal compression softening + Discrete Shells dihedral bending while keeping `self_contact_mm`
+// identical to the checkpoint so resume never fails on a pre-existing checkpoint clearance.
+function upgradedSessionSettings(header, base) {
+  const s = { ...(base ?? {}) };
+  const allUnsoftened = Array.isArray(header.materials)
+    && header.materials.every(m => (m.compression?.[0] ?? 1) >= 0.99 && (m.compression?.[1] ?? 1) >= 0.99);
+  if (!s.compression_model && (header.compression_model ?? "axis_aligned") === "axis_aligned" && allUnsoftened) {
+    const b = header.bending ?? 1e-5;
+    s.compression_model = "principal";
+    s.compression = b >= 2e-4 ? 0.16 : b >= 7e-5 ? 0.06 : b < 2e-5 ? 0.04 : 0.05;
+  }
+  if (!s.bending_model && (header.bending_model ?? "quadratic") !== "discrete_shells") {
+    s.bending_model = "discrete_shells";
+  }
+  return s;
+}
+
 function session(headerUrl, progress) {
   if (!sessions.has(headerUrl)) {
     sessions.set(headerUrl, (async () => {
@@ -63,7 +89,8 @@ function session(headerUrl, progress) {
       if (state.byteLength !== 8 * s.state_count || (s.state_sha256 && await sha256(state) !== s.state_sha256)) {
         throw new Error("the recorded session state does not match its header");
       }
-      return w.WebDrapeSession.resume(formHeader, formBin, pattern, JSON.stringify(s.settings), s.left, s.right,
+      const settings = upgradedSessionSettings(header, s.settings);
+      return w.WebDrapeSession.resume(formHeader, formBin, pattern, JSON.stringify(settings), s.left, s.right,
         new Float64Array(state.buffer, state.byteOffset, s.state_count));
     })().catch(error => { sessions.delete(headerUrl); throw error; }));
   }
@@ -71,16 +98,27 @@ function session(headerUrl, progress) {
 }
 
 onmessage = async ({ data: message }) => {
-  if (message?.type !== "certify") return;
+  if (!message) return;
+  if (message.type === "warmup") {
+    try {
+      await session(message.header, () => {});
+      postMessage({ type: "warmed", header: message.header });
+    } catch {
+      // Warmup is opportunistic; an explicit refine or check will surface any error.
+    }
+    return;
+  }
+  if (message.type !== "certify" && message.type !== "refine") return;
   const id = message.id;
-  const progress = line => postMessage({ type: "progress", id, line });
+  const isRefine = message.type === "refine";
+  const progress = isRefine ? () => {} : line => postMessage({ type: "progress", id, line });
   try {
     const s = await session(message.header, progress);
     progress("the production solver is settling the pose");
     const t0 = performance.now();
     const report = JSON.parse(s.certify(message.collision, message.cloth, JSON.stringify(message.settings ?? {})));
-    postMessage({ type: "certified", id, report, seconds: (performance.now() - t0) / 1000 });
+    postMessage({ type: isRefine ? "refined" : "certified", id, report, seconds: (performance.now() - t0) / 1000 });
   } catch (error) {
-    postMessage({ type: "error", id, message: String(error?.message ?? error) });
+    postMessage({ type: isRefine ? "refine_error" : "error", id, message: String(error?.message ?? error) });
   }
 };

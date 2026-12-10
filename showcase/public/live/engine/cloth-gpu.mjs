@@ -539,9 +539,10 @@ fn hinge(h: u32, j: u32) -> Blk {
     let sc = max(abs(c0), abs(y));
     let theta = k.y * atan2(y / sc, c0 / sc);
     var dStep = 0.0;
+    var rEff = 0.0;
     if (rBend > 0.0) {
       let prev = vbdDihedralPrev(v, k.y);
-      if (prev.y != 0.0) { dStep = vbdWrapPi(theta - prev.x); }
+      if (prev.y != 0.0) { dStep = vbdWrapPi(theta - prev.x); rEff = rBend; }
     }
     let gt2 = n0 * (l / a0); let gt3 = n1 * (l / a1);
     let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
@@ -550,7 +551,7 @@ fn hinge(h: u32, j: u32) -> Blk {
     else if (j == 1u) { dth = -t0 * gt2 - t1 * gt3; }
     else if (j == 2u) { dth = gt2; }
     dth = k.y * dth;
-    return Blk(k.x * ((theta - k.z) + rBend * dStep) * dth, ((1.0 + rBend) * k.x) * outer(dth, dth));
+    return Blk(k.x * ((theta - k.z) + rEff * dStep) * dth, ((1.0 + rEff) * k.x) * outer(dth, dth));
   }
   let x0 = x[v.x].xyz;
   let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
@@ -1461,6 +1462,9 @@ export class ClothSim {
     device.queue.writeBuffer(this.xPrev, 0, x4);
     device.queue.writeBuffer(this.xt, 0, xt4);
     device.queue.writeBuffer(this.v, 0, v4);
+    // Clear stale body/self contact planes (including temporal side-coherence normals) from before refinement.
+    const contactBytes = this.selfLists ? this.selfLists.offset + this.selfLists.size : (n + this.E) * 48;
+    device.queue.writeBuffer(this.contactBuf, 0, new Uint8Array(contactBytes));
     if (this.net) this.net.resetHistory();
   }
 

@@ -14,6 +14,119 @@ import { parseFtxnedo } from "./nedo-weights.mjs";
 import { parseRig, forwardKinematics, packTransforms } from "./rig.mjs";
 import { Poser } from "./ik.mjs";
 
+/** Measure bulk cloth properties (areal density kg/m², mean bending rigidity N·m, warp stiffness N/m) from a model. */
+export function fabricMetrics(model) {
+  let area = 0, mass = 0;
+  for (let t = 0; t < model.triArea.length; t++) area += model.triArea[t];
+  for (let i = 0; i < model.mass.length; i++) mass += model.mass[i];
+  const areal = area > 0 ? mass / area : 0.25;
+  let bending = model.bending ?? 1e-5;
+  if (model.hingeBending && model.hingeBending.length > 0) {
+    let sum = 0;
+    for (let h = 0; h < model.hingeBending.length; h++) sum += model.hingeBending[h];
+    bending = sum / model.hingeBending.length;
+  }
+  const q00 = model.materials?.[0]?.q?.[0]?.[0] ?? 10000;
+  const isLeather = areal >= 0.65 && bending >= 2e-4;
+  const isHeavy = areal >= 0.30 && bending >= 7e-5;
+  return { areal, bending, q00, stiffRatio: q00 / Math.max(areal, 0.02), isLeather, isHeavy };
+}
+
+/**
+ * Reconstruct exact Discrete Shells hinge data (`hingeDihedralWeight`, `hingeOrient`, `hingeRest`) from the flat
+ * pattern chart (`mesh_triangles` + `mesh_pattern_mm` + `weld`), matching `crates/ftx-drape/src/elements.rs`.
+ * Returns null if the export lacks pattern arrays or any hinge cannot be matched cleanly.
+ */
+export function reconstructDiscreteShells(header, blob, model) {
+  const H = model.hinges ? model.hinges.length / 4 : 0;
+  if (H === 0) return null;
+  const bytes = blob.byteOffset % 4 === 0 ? blob : blob.slice();
+  const mt = header.arrays?.mesh_triangles, fp = header.arrays?.mesh_pattern_mm;
+  if (!mt || !fp) return null;
+  const meshTris = new Uint32Array(bytes.buffer, bytes.byteOffset + mt.offset, mt.count);
+  const flatMm = new Float32Array(bytes.buffer, bytes.byteOffset + fp.offset, fp.count);
+  const weld = model.weld;
+  const nVerts = Math.max(1, model.n);
+  // Map unordered welded edge (lo * nVerts + hi) -> incident flat-pattern triangles { s0, s1, opp, len, area, cross }
+  const edgeMap = new Map();
+  for (let t = 0; t < meshTris.length; t += 3) {
+    const m = [meshTris[t], meshTris[t + 1], meshTris[t + 2]];
+    const s = weld ? [weld[m[0]], weld[m[1]], weld[m[2]]] : m;
+    for (let e = 0; e < 3; e++) {
+      const a = m[e], b = m[(e + 1) % 3], c = m[(e + 2) % 3];
+      const sa = s[e], sb = s[(e + 1) % 3], sc = s[(e + 2) % 3];
+      const ax = flatMm[2 * a] * 1e-3, ay = flatMm[2 * a + 1] * 1e-3;
+      const bx = flatMm[2 * b] * 1e-3, by = flatMm[2 * b + 1] * 1e-3;
+      const cx = flatMm[2 * c] * 1e-3, cy = flatMm[2 * c + 1] * 1e-3;
+      const ex = bx - ax, ey = by - ay;
+      const cross = ex * (cy - ay) - ey * (cx - ax);
+      const area = 0.5 * Math.abs(cross);
+      const len = Math.hypot(ex, ey);
+      const lo = Math.min(sa, sb), hi = Math.max(sa, sb);
+      const key = lo * nVerts + hi;
+      let list = edgeMap.get(key);
+      if (!list) { list = []; edgeMap.set(key, list); }
+      list.push({ s0: sa, s1: sb, opp: sc, len, area, cross });
+    }
+  }
+  const hingeDihedralWeight = new Float32Array(H);
+  const hingeOrient = new Float32Array(H);
+  const hingeRest = new Float32Array(H);
+  for (let h = 0; h < H; h++) {
+    const v0 = model.hinges[4 * h], v1 = model.hinges[4 * h + 1];
+    const v2 = model.hinges[4 * h + 2], v3 = model.hinges[4 * h + 3];
+    const key = Math.min(v0, v1) * nVerts + Math.max(v0, v1);
+    const list = edgeMap.get(key);
+    if (!list) return null;
+    const t0 = list.find(e => e.opp === v2);
+    const t1 = list.find(e => e.opp === v3 && e !== t0);
+    if (!t0 || !t1 || !(t0.len > 0 && t1.len > 0 && t0.area > 0 && t1.area > 0)) return null;
+    const common = t0.len === t1.len ? t0.len : (t0.area + t1.area) / (t0.area / t0.len + t1.area / t1.len);
+    const wd = model.hingeWeight[h] * common * common;
+    if (!Number.isFinite(wd) || !(wd > 0)) return null;
+    hingeDihedralWeight[h] = wd;
+    // Signed cross of (p(v1) - p(v0)) × (p(v2) - p(v0)); flip sign if mesh half-edge ran v1 -> v0.
+    const cross0 = t0.s0 === v0 && t0.s1 === v1 ? t0.cross : -t0.cross;
+    hingeOrient[h] = cross0 >= 0 ? 1 : -1;
+    hingeRest[h] = 0;
+  }
+  return { hingeDihedralWeight, hingeOrient, hingeRest };
+}
+
+/**
+ * Upgrade legacy baked garments (`axis_aligned` with `compression=[1,1]` and `quadratic` bending) to the production
+ * `principal` compression-softening + `discrete_shells` dihedral bending model so fabric drapes fold and buckle like
+ * real woven cloth / leather instead of stiff rubber sheets. Garments already baked with `principal` +
+ * `discrete_shells` (e.g. `sundress`) pass through untouched.
+ */
+export function upgradeLegacyClothModel(header, blob, model) {
+  const stats = fabricMetrics(model);
+  const allUnsoftened = model.materials.every(m => (m.compression?.[0] ?? 1) >= 0.99 && (m.compression?.[1] ?? 1) >= 0.99);
+  const needsComp = model.compressionModel === "axis_aligned" && allUnsoftened;
+  const needsBend = model.bendingModel !== "discrete_shells";
+  if (!needsComp && !needsBend) return model;
+  const next = { ...model };
+  if (needsComp) {
+    const comp = stats.isLeather ? 0.16 : stats.isHeavy ? 0.06 : stats.areal < 0.16 ? 0.04 : 0.05;
+    next.compressionModel = "principal";
+    next.materials = model.materials.map(m => ({
+      ...m,
+      compression: [comp, comp],
+      transition: Math.max(m.transition ?? 0.01, 0.005),
+    }));
+  }
+  if (needsBend) {
+    const ds = reconstructDiscreteShells(header, blob, model);
+    if (ds) {
+      next.bendingModel = "discrete_shells";
+      next.hingeDihedralWeight = ds.hingeDihedralWeight;
+      next.hingeOrient = ds.hingeOrient;
+      next.hingeRest = ds.hingeRest;
+    }
+  }
+  return next;
+}
+
 /** Typed views of an `ftx-live-garment/1` export (header JSON + little-endian blob). */
 export function garmentModel(header, blob) {
   const bytes = blob.byteOffset % 4 === 0 ? blob : blob.slice();
@@ -54,11 +167,21 @@ export async function webGpuAdapter() {
   }
 }
 
-// Velocity damping rate (1/s), either solver: air drag and the fabric's internal friction. The production solver's
-// implicit steps of 1/20 s dissipate a swinging cloth within a few steps; at 1/300 s the live steps hardly do, and the
-// undamped cloth kept flapping after the form stopped (the bolero's front panel still moved 95 mm in the second after
-// an arm raise, production 6 mm). 10/s settles like production (docs/live-cloth-plan.md, "Checked against production").
-const DAMPING = 10;
+// Default damping bounds: aerodynamic drag scales inversely with √(areal density) so gossamer silk loses flutter
+// swiftly while heavy wool and leather keep natural drape weight, while internal Rayleigh damping (strictly invariant
+// to rigid body motion, cloth-gpu.mjs) dissipates high-frequency stretch/bend oscillation without molasses drag.
+function defaultFabricDamping(stats) {
+  const damping = Math.min(8.0, Math.max(2.6, 3.6 * Math.sqrt(0.20 / Math.max(stats.areal, 0.03))));
+  const rayleighMem = stats.stiffRatio > 1e5 ? 0.0008 : 0.0018;
+  const rayleighBend = stats.isLeather ? 0.008 : stats.isHeavy ? 0.004 : stats.bending < 1e-5 ? 0.0008 : 0.002;
+  return { damping, rayleighMem, rayleighBend };
+}
+
+function defaultSweeps(model, stats) {
+  if (model.n <= 1500 && stats.stiffRatio > 1e5) return 24;
+  if (model.n <= 1500) return 18;
+  return 16;
+}
 
 export class LiveEngine {
   /**
@@ -89,7 +212,11 @@ export class LiveEngine {
     device.lost.then(info => { this.lost = info; });
     this.rig = parseRig(o.body.header, o.body.bin);
     this.poser = new Poser(this.rig, { maxSpeed: o.maxSpeed ?? 1 });
-    this.model = garmentModel(o.garment.header, o.garment.bin);
+    const rawModel = garmentModel(o.garment.header, o.garment.bin);
+    this.model = o.legacyConstitutive === true ? rawModel : upgradeLegacyClothModel(o.garment.header, o.garment.bin, rawModel);
+    const stats = fabricMetrics(this.model);
+    const defaults = defaultFabricDamping(stats);
+    const sweeps = defaultSweeps(this.model, stats);
     const contact = o.garment.header.contact ?? {};
     this.dt = o.dt ?? 1 / 300;
     this.substeps = o.substeps ?? 5;
@@ -102,8 +229,13 @@ export class LiveEngine {
       ? null
       : { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact };
     this.sim = new ClothSim(device, this.model, {
-      solver: this.solver, dt: this.dt, iterations: o.iterations, polish: o.polish, measure: o.measure, maxStep: o.maxStep, coarse: o.coarse,
-      damping: o.damping ?? DAMPING,
+      solver: this.solver, dt: this.dt,
+      iterations: o.iterations ?? (this.solver === "vbd" ? sweeps : undefined),
+      polish: o.polish ?? (this.solver === "nedo" ? sweeps : undefined),
+      measure: o.measure, maxStep: o.maxStep, coarse: o.coarse,
+      damping: o.damping ?? defaults.damping,
+      rayleighMem: o.rayleighMem ?? defaults.rayleighMem,
+      rayleighBend: o.rayleighBend ?? defaults.rayleighBend,
       gravity: o.garment.header.gravity ?? [0, 0, -9.81],
       contact: { radius: o.contactRadius ?? Math.max(2e-3, contact.body_offset_m ?? 0), stiffness: o.contactStiffness ?? 20000,  // stiffness experiment (docs/live-cloth-plan.md): 1000 N/m let a rising arm push 3 mm in, 5000 kept +0.07 mm, 20000 +1.39 mm
         friction: contact.friction ?? 0.4, eps: frictionEpsV * this.dt },
@@ -222,6 +354,15 @@ export class LiveEngine {
       slot.busy = false;
     }, () => { slot.busy = false; });
     return true;
+  }
+
+  /** Sync production-refined positions (m, 3·n) back into GPU buffers so future drags start from the exact state. */
+  syncPositions(x3) {
+    if (this.destroyed || this.lost) return;
+    const copy = Float32Array.from(x3);
+    this.sim.setPositions(copy);
+    const synced = this.frame++;
+    this.latest = { positions: copy, frame: synced, time: this.clothTime };
   }
 
   /** Telemetry: contact clearance, speed, NeDO state (reads back; call a few times a second at most). */
