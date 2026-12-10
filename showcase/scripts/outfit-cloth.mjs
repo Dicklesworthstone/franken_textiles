@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 export const CLOTH_COLOURS = {
   // blues
   "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2346a0", "blue wool": "#2a4aa0",
-  "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78",
+  "light blue wool": "#3f6fc0", "mid blue wool": "#2a3c78", "black velvet": "#141214",
   // reds
   "madder red wool": "#8c1f1c", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#7a1f2b",
   "red felt": "#9c1f1c", "rust felt": "#8a3b22",
