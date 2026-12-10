@@ -583,6 +583,29 @@ impl MachineProfile {
         self.timing
     }
 
+    /// Derives a deterministic, machine-profile-native uncalibrated default gauge directly from
+    /// `self.needle_pitch_mm` for exploratory drafting when the caller supplies neither explicit
+    /// `--wales`/`--courses` nor a washed [`super::KnitSwatchQualification`].
+    ///
+    /// Always sets `relaxed_after_wash: false` and `yarn_tex: None`: this is a needle-pitch
+    /// geometric prior (0.60 wales/pitch, 0.80 courses/pitch, rounded to 0.5 per 100 mm), NEVER a
+    /// measured yarn gauge or production qualification.
+    #[must_use]
+    pub fn default_uncalibrated_gauge(&self) -> super::ir::GaugeSpec {
+        let pitch = self.needle_pitch_mm.max(0.5);
+        let round_half = |raw: f64| ((raw * 2.0).round().max(2.0)) / 2.0;
+        let wales_per_100mm = round_half(60.0 / pitch);
+        let courses_per_100mm = round_half(80.0 / pitch);
+        super::ir::GaugeSpec {
+            wales_per_100mm,
+            courses_per_100mm,
+            needle_pitch_mm: self.needle_pitch_mm,
+            yarn_tex: None,
+            thickness_mm: Some(2.0),
+            relaxed_after_wash: false,
+        }
+    }
+
     /// Validates internal invariants of this machine profile.
     ///
     /// # Errors
@@ -755,5 +778,47 @@ mod tests {
                 "expected invalid machine ID '{invalid}' to refuse"
             );
         }
+    }
+
+    #[test]
+    fn default_uncalibrated_gauge_scales_monotonically_with_machine_pitch_and_never_claims_washed() {
+        let profiles = [
+            MachineProfile::generic_vbed_12e(),
+            MachineProfile::shima_seiki_12e_handoff(),
+            MachineProfile::stoll_12e_handoff(),
+            MachineProfile::kniterate_7e(),
+            MachineProfile::hand_knit(4.0),
+            MachineProfile::brother_kh930_ayab(),
+            MachineProfile::brother_kh270_ayab(),
+        ];
+        let mut prev_pitch = 0.0_f64;
+        let mut prev_wales = f64::INFINITY;
+        for prof in &profiles {
+            let g = prof.default_uncalibrated_gauge();
+            g.validate().unwrap();
+            assert!(!g.relaxed_after_wash);
+            assert!(g.yarn_tex.is_none());
+            assert!((g.needle_pitch_mm - prof.needle_pitch_mm).abs() <= 1e-12);
+            if prof.needle_pitch_mm > prev_pitch + 1e-9 {
+                assert!(
+                    g.wales_per_100mm < prev_wales,
+                    "coarser machine '{}' ({:.3} mm) must have fewer wales/100mm than finer machine ({} >= {})",
+                    prof.id,
+                    prof.needle_pitch_mm,
+                    g.wales_per_100mm,
+                    prev_wales
+                );
+            }
+            prev_pitch = prof.needle_pitch_mm;
+            prev_wales = g.wales_per_100mm;
+        }
+        // Kniterate 7E default must be native 7E gauge (16.5 w/100mm, 22.0 c/100mm), never 12E 24/32.
+        let k7 = MachineProfile::kniterate_7e().default_uncalibrated_gauge();
+        assert!((k7.wales_per_100mm - 16.5).abs() <= 1e-12);
+        assert!((k7.courses_per_100mm - 22.0).abs() <= 1e-12);
+        // 12E industrial default must be finer (28.5 w/100mm, 38.0 c/100mm).
+        let g12 = MachineProfile::generic_vbed_12e().default_uncalibrated_gauge();
+        assert!((g12.wales_per_100mm - 28.5).abs() <= 1e-12);
+        assert!((g12.courses_per_100mm - 38.0).abs() <= 1e-12);
     }
 }
