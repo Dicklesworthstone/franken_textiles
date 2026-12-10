@@ -2208,8 +2208,9 @@ export function buildMaterialStudyRequest(state, scenario) {
     "sewing", "sewingSelection", "purchasing", "cutAndSewPurchasing", "constraints", "requiredConsumers", "allowMixedProtocols", "design"],
     ["candidates", "pieceIds", "objectives", "basis"], "Guided study");
   const pieces = uniqueNames(state.pieceIds, "Pattern source pieces", 4096);
-  if (!Array.isArray(state.candidates) || !state.candidates.length || state.candidates.length > MAX_GUIDED_STUDY_CANDIDATES) {
-    throw Error("Add 1–7 material choices; the unchanged baseline is included separately.");
+  if (!Array.isArray(state.candidates) || (!state.candidates.length && !own(state, "design")) ||
+    state.candidates.length > MAX_GUIDED_STUDY_CANDIDATES) {
+    throw Error("Add 1–7 material choices, or enable linked alterations to search with the original materials; the unchanged baseline is included separately.");
   }
   // A complete saved configuration carries its own assignments; only individual selections use
   // the shared target. An unused target must not block configuration-only comparisons.

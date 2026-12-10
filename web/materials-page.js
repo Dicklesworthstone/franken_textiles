@@ -660,7 +660,7 @@ function controls() {
   $("stageInterface").disabled ||= !source || !interfaceReady || !calibratedPair;
   $("replaceCalibratedInterface").disabled = !!pending || !calibratedPair;
   for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
-  const studyReady = guided ? studyCandidates.length > 0 && (!$("guidedDesign").checked || has("fit")) : has("studyRequest");
+  const studyReady = guided ? $("guidedDesign").checked ? has("fit") : studyCandidates.length > 0 : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
     (!studyUsesBody() || (has("body") && studyBodyReady()));
@@ -6830,7 +6830,7 @@ function showStudyCandidates() {
   }
   $("studyCandidateCount").textContent = studyCandidates.length ?
     `${studyCandidates.length} saved alternative${studyCandidates.length === 1 ? "" : "s"} plus the original baseline; limit seven. Single materials use the shared target; configurations retain their own assignments.` :
-    "No comparison alternatives added. Inspect a material in section 1, or save a configuration from section 2.";
+    "No alternative materials added. Linked alterations can use the original pattern's materials. To compare materials, inspect one in section 1 or save a configuration from section 2.";
   refreshGuidedDesignMaterials();
 }
 function guidedDesignMaterialSource(key) {

@@ -10183,6 +10183,45 @@ async function guidedDesignSetup(pattern) {
   p.e.body.files=[new Blob([new Uint8Array([1,3,5])])];p.e.body.handlers.change();return {p,fit,body};
 }
 
+test('baseline-only linked designs run and save without a replacement fabric while retaining body and fit gates',async()=>{
+  const {p,fit,body}=await guidedDesignSetup(workbenchSavedPattern);p.e.clearStudyCandidates.onclick();
+  assert.equal(p.e.study.disabled,false);assert.equal(p.e.saveStudy.disabled,false);
+  assert.match(p.e.studyCandidateCount.textContent,/original.*material/i);
+  await p.e.study.onclick();const sent=p.current().messages.at(-1);
+  assert.equal(sent.type,'study',p.e.error.textContent);assert.equal(sent.onBody,true);
+  assert.equal(sent.measurements,body);assert.ok(sent.studyRequest.includes(fit));
+  assert.deepEqual(JSON.parse(sent.studyRequest).variants,[{key:'baseline',changes:{schema:'ftx-material-bindings/1'}}]);
+  p.emit({...studyReport(),schema:'ftx-design-study-report/1'});
+  const {bundle:saved}=await savedStudyDownload(p);
+  assert.equal(saved.request.type,'study');assert.equal(saved.request.onBody,true);
+  assert.equal(saved.request.studyRequest,sent.studyRequest);assert.equal(saved.request.measurements,body);
+  p.e.guidedDesign.checked=false;p.e.guidedDesign.handlers.change();
+  assert.equal(p.e.study.disabled,true);assert.equal(p.e.saveStudy.disabled,true);
+  p.e.guidedDesign.checked=true;p.e.guidedDesign.handlers.change();
+  assert.equal(p.e.study.disabled,false);
+  p.e.fit.files=[];p.e.fit.handlers.change();assert.equal(p.e.study.disabled,true);
+  p.select('fit',fit);p.e.fit.handlers.change();assert.equal(p.e.study.disabled,false);
+  p.e.body.files=[];p.e.body.handlers.change();assert.equal(p.e.study.disabled,true);
+});
+
+test('baseline-only adaptive and scenario discovery preserve explicit source nomination and dispatch',async()=>{
+  const {p}=await adaptiveDesignSetup(false);p.e.clearStudyCandidates.onclick();
+  guidedDesignField(p,'guidedDesignObjective','consumer_comparison','change');
+  guidedDesignField(p,'guidedDesignMaterial','baseline','change');
+  await p.e.study.onclick();const sent=p.current().messages.at(-1);
+  assert.equal(sent.type,'study',p.e.error.textContent);
+  const request=JSON.parse(sent.studyRequest);
+  assert.equal(request.variants.length,1);assert.equal(request.design_adaptive.material_key,'baseline');
+  const setup=await guidedScenarioSetup();configureGuidedDesign(setup.p);setup.p.e.clearStudyCandidates.onclick();
+  assert.equal(setup.p.e.scenario.disabled,false);assert.equal(setup.p.e.saveScenario.disabled,false);
+  await setup.p.e.scenario.onclick();const scenario=setup.p.current().messages.at(-1);
+  assert.equal(scenario.type,'scenario',setup.p.e.error.textContent);
+  assert.deepEqual(JSON.parse(scenario.studyRequest).variants,[{key:'baseline',changes:{schema:'ftx-material-bindings/1'}}]);
+  assert.ok(JSON.parse(scenario.studyRequest).design_grid);
+  setup.p.e.guidedDesign.checked=false;setup.p.e.guidedDesign.handlers.change();
+  assert.equal(setup.p.e.scenario.disabled,true);assert.equal(setup.p.e.saveScenario.disabled,true);
+});
+
 test('guided linked designs dispatch to the selected-body authority and adopt the exact bound candidate without repeating alterations',async()=>{
   const {p,fit,body}=await guidedDesignSetup();
   p.e.studyTarget.value='pieces';p.e.studyTarget.handlers.change();
