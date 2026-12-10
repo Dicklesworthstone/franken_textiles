@@ -238,6 +238,11 @@ The wrap preserves arclength along x at radius R and along y exactly. The tested
   `min(x, −1.0 mm)` before mirroring. Whatever wraps past the midline, such as the crotch extension, is laid on the
   sagittal plane, where the crotch seam lies. Without this the right and left panels start crossed. This rule applies
   to the start wrap and to the roll at k ≥ 1, not to partial rolls.
+- **Lapped mirror pairs (native extension, `ftx-yf9f`).** A cut-2 torso piece covers the wrap angles [t1, t2] (θ at its
+  smallest and largest x) and its mirror covers [−t2, −t1]. When the two share more than 1 mm of arc at R (a front
+  drafted past centre front for a button overlap), the mirrored `.L` instance, the front that laps over on boys' and
+  men's clothes, wraps at R + 6 mm (`LAP_GAP_MM`). The reference wraps both at R, where their start surfaces coincide
+  over the overlap and cloth contact refuses the start. Pairs that meet edge to edge or leave a gap keep one R.
 
 **Native extension: physical limb panels.** A quantity-one panel with explicit
 `placement.side: "R" | "L"` uses the selected physical limb frame directly, including its
@@ -1684,7 +1689,10 @@ Old entries without `status` fall back to the validation status.
   `row width = max(max w + gap, Σ/rows)`; start a new row when x + w + gap > 1.05·row width. The first row is on top.
 - **Colours:** seams in family colours at width 4; failing seams (validation FAIL or ERROR) in red (220, 30, 30) at
   width 6. Instance ids are drawn at the outline mean. Light background white; `--dark` uses (24, 26, 34).
-- The family palette and index rule match §9.4, but here the families are taken over **all** pattern seams (§16).
+- The family palette and index rule match §9.4, except slot 7 (reference red `(0.90, 0.20, 0.20)`) is replaced by
+  violet `(0.55, 0.20, 0.75)` in 2D previews (`preview.png` and `diagnostic_svg`, `ftx-8pm8`) so passing seams on
+  garments with 8+ seam families never mimic failing-seam red `(220, 30, 30)` under the red-means-failing legend;
+  families are taken over **all** pattern seams (§16). 3D views (§9.4) retain the pinned reference palette.
 - **Labels (the skill after the pin: `report.py preview --labels`, `fab preview P --out PNG --labels`).** On each
   unmirrored instance, every edge's `from` vertex that does not end in `.L` gets a dot (radius 3 px) and its id, set
   in from the vertex towards the area centroid by `min(8, 0.04 · larger bbox side)` mm, in (170, 30, 30). Every

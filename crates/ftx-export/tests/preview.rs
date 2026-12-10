@@ -222,3 +222,18 @@ fn diagnostic_svg_renders_internal_and_seam_creases_on_physical_instances() {
         assert_eq!(svg, diagnostic_svg(&pattern, &report, dark).unwrap());
     }
 }
+
+#[test]
+fn passing_seam_palette_never_uses_red() {
+    let (doc, fit, m) = fixture("zouave_trousers-920");
+    let pattern = Pattern::new(doc);
+    let report = validate(&pattern, &fit, &m);
+    assert_eq!(report.status(), "CONVERGED");
+    for dark in [false, true] {
+        let svg = diagnostic_svg(&pattern, &report, dark).unwrap();
+        assert!(!svg.contains("data-failing=\"true\""));
+        assert!(!svg.contains("rgb(90%,20%,20%)"));
+        assert!(!svg.contains("stroke=\"#dc1e1e\""));
+        assert!(svg.contains("stroke=\"rgb(55%,20%,75%)\""));
+    }
+}

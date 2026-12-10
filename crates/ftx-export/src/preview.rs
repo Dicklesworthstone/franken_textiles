@@ -17,7 +17,8 @@ const GAP: f64 = 25.0;
 const SCALE: f64 = 1.6;
 const HEADER: f64 = 76.0;
 const MAX_POINTS: usize = 1_000_000;
-// Spec 04 §9.4's seam families, sorted across every seam, including non-simulated pieces.
+// Spec 04 §9.4's seam families, sorted across every seam, including non-simulated pieces,
+// with slot 7 (red) replaced by violet so red stays reserved for failing seams (`ftx-8pm8`).
 const PALETTE: [&str; 10] = [
     "rgb(95%,75%,10%)",
     "rgb(10%,80%,90%)",
@@ -26,7 +27,7 @@ const PALETTE: [&str; 10] = [
     "rgb(100%,50%,10%)",
     "rgb(60%,50%,100%)",
     "rgb(0%,50%,45%)",
-    "rgb(90%,20%,20%)",
+    "rgb(55%,20%,75%)",
     "rgb(50%,30%,10%)",
     "rgb(15%,30%,90%)",
 ];

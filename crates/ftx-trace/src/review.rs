@@ -605,7 +605,9 @@ pub fn overlay(doc: &PatternDoc, image: Option<&Bgr>) -> Result<Vec<u8>, Refusal
     canvas.png()
 }
 
-/// Spec 04 §9.4's seam family colours (RGB fractions), the order the 3D views use, so 2D and 3D match.
+/// Seam family colours (RGB fractions) for 2D previews: Spec 04 §9.4's order with slot 7
+/// (red `[0.9, 0.2, 0.2]`) replaced by violet so red stays reserved for failing seams under the
+/// preview legend (`ftx-8pm8`; see `FEATURE_PARITY.md` parity exceptions).
 const SEAM_RGB: [[f64; 3]; 10] = [
     [0.95, 0.75, 0.1],
     [0.1, 0.8, 0.9],
@@ -614,7 +616,7 @@ const SEAM_RGB: [[f64; 3]; 10] = [
     [1.0, 0.5, 0.1],
     [0.6, 0.5, 1.0],
     [0.0, 0.5, 0.45],
-    [0.9, 0.2, 0.2],
+    [0.55, 0.20, 0.75],
     [0.5, 0.3, 0.1],
     [0.15, 0.3, 0.9],
 ];
@@ -1644,6 +1646,84 @@ mod tests {
         assert!(
             crimson_right_half > 80,
             "narrow-piece vertex label was clipped off the left margin: {crimson_right_half} px"
+        );
+    }
+
+    #[test]
+    fn passing_trousers_preview_reserves_red_for_failing_seams() {
+        use ftx_pattern::{Measurements, alter, validate};
+        let doc: Value = serde_json::from_slice(
+            &std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/oracle/draft/programs.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let case = doc["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "zouave_trousers-920")
+            .unwrap();
+        let (raw, fit) = (&case["output"]["pattern"], &case["output"]["fit_spec"]);
+        let m = Measurements(case["input"]["measurements"].clone());
+        let pattern = Pattern::new(raw.clone());
+        // Trousers have >= 8 seam families, hitting palette slot 7 (formerly red).
+        let families: BTreeSet<String> = pattern
+            .seams()
+            .iter()
+            .filter_map(|s| s.id())
+            .map(|id| id.rsplit_once('_').map_or(id, |(stem, _)| stem).to_string())
+            .collect();
+        assert!(
+            families.len() >= 8,
+            "expected >= 8 seam families, got {}",
+            families.len()
+        );
+        let report = serde_json::to_value(validate(&pattern, fit, &m)).unwrap();
+        assert_eq!(report["status"], "CONVERGED");
+        let png = flat_preview(&pattern, Some(&report), false).unwrap();
+        let img = load_png(&png).unwrap();
+        let red_like = img
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|&&[b, g, r]| r >= 180 && g <= 90 && b <= 90)
+            .count();
+        assert_eq!(
+            red_like, 0,
+            "passing preview drew {red_like} red-like pixels under 'red: failing seam'"
+        );
+        // Slot 7 is now violet RGB (140, 51, 191) -> BGR [191, 51, 140].
+        let violet = img
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|p| **p == [191, 51, 140])
+            .count();
+        assert!(
+            violet > 100,
+            "expected slot 7 seam in violet, got {violet} px"
+        );
+        // Failing seams still draw in pure failing red BGR [30, 30, 220].
+        let damaged = alter::move_vertex(raw, "tr_front", "hem_in", 0.0, -25.0).unwrap();
+        let damaged_pat = Pattern::new(damaged);
+        let damaged_rep = serde_json::to_value(validate(&damaged_pat, fit, &m)).unwrap();
+        let damaged_png = flat_preview(&damaged_pat, Some(&damaged_rep), false).unwrap();
+        let damaged_img = load_png(&damaged_png).unwrap();
+        let fail_red = damaged_img
+            .data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter(|p| **p == [30, 30, 220])
+            .count();
+        assert!(
+            fail_red > 100,
+            "failing seam should still draw red, got {fail_red} px"
         );
     }
 }
