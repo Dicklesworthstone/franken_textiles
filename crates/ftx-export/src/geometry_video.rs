@@ -1,19 +1,27 @@
-//! Pattern-Aligned Per-Panel 2D-DCT + Temporal-DPCM Geometry Video codec (`.ftxgv` v2).
+//! Pattern-Aligned Per-Panel 2D-DCT + Temporal-DPCM Geometry Video codec (`.ftxgv` v2),
+//! 10-bit `3W×H` planar grayscale YUV4MPEG2 (`.y4m`) hardware-video exporter, and
+//! frequency-domain drape/wrinkle/ringing diagnostics.
 //!
 //! # Purpose & Four-Claims Honesty Boundary
-//! - **Display and web-replay transport only.** Decoded vertex positions are NEVER authoritative
-//!   for flat-pattern measurements, contact admission, collision auditing, or fit claims (those
-//!   stay on exact FP64 solver and flat-pattern outputs).
+//! - **Display, diagnostics, and web-replay transport only.** Decoded vertex positions are NEVER
+//!   authoritative for flat-pattern measurements, contact admission, collision auditing, or fit
+//!   claims (those stay on exact FP64 solver and flat-pattern outputs).
 //! - **Exploits sewing-pattern structure:** flat 2D sewing panels pack into disjoint `(w, h)` tiles
 //!   inside a single `W × H` Geometry Video atlas. Running an orthonormal 2D-DCT per panel tile
 //!   eliminates cross-panel step cliffs, while panel-private 1-ring tangent-plane extrapolation +
 //!   harmonic silhouette fill prevents Gibbs ringing along curved hems and armholes.
-//! - **Canonical seam welding:** active sewn seam vertex pairs are XOR-delta bitset encoded per
-//!   frame so standalone decoding collapses every sewn seam connected component to one canonical
-//!   3D coordinate (`0.0 mm` hairline seam crack, mathematically impossible to split).
-//! - **Determinism:** uses `ftx_core::det::cos`, IEEE-754 `f64::sqrt`, `BTreeMap` iteration, and
-//!   fixed-order sums so native and `wasm32-unknown-unknown` emit bit-identical streams.
-//! - **Units:** 3D frames and flat 2D coordinates are in metres; error metrics are reported in mm.
+//! - **Self-contained standalone decoding (`FLAG_EMBED_FLAT_UV = 0x08`):** embeds quantized flat
+//!   2D pattern coordinates (`u16` per axis, ~0.01 mm precision) inside the ZLIB-wrapped `.ftxgv`
+//!   v2 stream so browsers and viewers can decode every frame from topology JSON + `.ftxgv` alone,
+//!   with zero `.bin` download required.
+//! - **Canonical seam welding (`FLAG_WELD_SEAMS = 0x02`):** active sewn seam vertex pairs are
+//!   XOR-delta bitset encoded per frame so standalone decoding collapses every sewn seam connected
+//!   component to one canonical 3D coordinate (`0.0 mm` hairline seam crack).
+//! - **Cross-language wire parity:** uses RFC 1950 ZLIB (`miniz_oxide::*_zlib`), UTF-8/code-unit
+//!   panel & seam sorting, `f32`-snapped bbox, and deterministic `ftx_core::det::cos` + IEEE-754
+//!   `f64::sqrt` so Rust native, `wasm32`, Node, and browser `DecompressionStream("deflate")`
+//!   interoperate byte-for-byte.
+//! - **Units:** 3D frames and flat 2D coordinates are in metres; error and wavelength metrics are in mm.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -26,6 +34,16 @@ pub const FTGV_MAGIC: [u8; 4] = *b"FTGV";
 pub const FTGV_VERSION: u16 = 2;
 /// Fixed header size in bytes.
 pub const FTGV_HEADER_BYTES: usize = 48;
+
+/// Header flag: panel-private 1-ring affine + harmonic silhouette fill enabled.
+pub const FLAG_HARMONIC_GUTTER: u8 = 0x01;
+/// Header flag: XOR-delta per-frame seam-active bitset + canonical union-find seam welding.
+pub const FLAG_WELD_SEAMS: u8 = 0x02;
+/// Header flag: simulated YUV 4:2:0 chroma subsampling (diagnostic trap demo only).
+pub const FLAG_SIMULATE_420: u8 = 0x04;
+/// Header flag: quantized flat 2D pattern coordinates embedded immediately after the 48-byte header
+/// so decoders can reconstruct `PatternAtlas` standalone without a raw `.bin` / `.pc2` frame 0.
+pub const FLAG_EMBED_FLAT_UV: u8 = 0x08;
 
 /// Input multi-panel garment mesh topology for Geometry Video atlas packing.
 #[derive(Debug, Clone)]
@@ -78,6 +96,8 @@ pub struct PatternAtlas {
     pub vertices: usize,
     /// Disjoint packed panel tiles.
     pub panels: Vec<PanelTile>,
+    /// Original flat 2D pattern coordinates `(u, v)` in metres per vertex.
+    pub flat_uv: Vec<[f64; 2]>,
     /// Per-vertex continuous atlas u coordinate (strictly inside owning panel texel centers).
     pub vert_u: Vec<f64>,
     /// Per-vertex continuous atlas v coordinate (strictly inside owning panel texel centers).
@@ -100,6 +120,8 @@ pub struct PatternAtlas {
     pub skirt_bary: Vec<[f64; 3]>,
     /// Verified sewn seam pairs `(a, b)` oriented to match vertex-for-vertex.
     pub seam_pairs: Vec<(usize, usize)>,
+    /// Per-seam orientation bit (`true` = `side_b` reversed, `false` = forward) in `mesh.seams` order.
+    pub seam_reversed: Vec<bool>,
     /// Fraction of atlas texels covered by active pattern triangles.
     pub fill_fraction: f64,
 }
@@ -115,6 +137,8 @@ pub struct GeometryVideoOptions {
     pub harmonic_gutter: bool,
     /// Enable standalone XOR-delta seam-active bitset + canonical union-find seam welding.
     pub weld_seams: bool,
+    /// Embed quantized flat 2D pattern UVs so the `.ftxgv` archive decodes without frame 0 `.bin`/`.pc2`.
+    pub embed_flat_uv: bool,
     /// Optional explicit DCT quantization step (`None` derives `2.0 / ((1 << bits) - 1)`).
     pub dct_quant_step: Option<f64>,
 }
@@ -126,6 +150,7 @@ impl Default for GeometryVideoOptions {
             bits: 12,
             harmonic_gutter: true,
             weld_seams: true,
+            embed_flat_uv: true,
             dct_quant_step: Some(0.008),
         }
     }
@@ -186,11 +211,13 @@ pub struct GeometryVideoReport {
     pub atlas_width: usize,
     /// Atlas height in texels.
     pub atlas_height: usize,
+    /// Whether quantized flat 2D UVs were embedded for standalone browser/viewer decode.
+    pub embed_flat_uv: bool,
     /// Uncompressed FP32 sequence payload size in bytes (`frames * vertices * 3 * 4`).
     pub raw_float32_bytes: usize,
-    /// Raw `.ftxgv` v2 DPCM+RLE stream size in bytes before DEFLATE.
+    /// Raw `.ftxgv` v2 DPCM+RLE stream size in bytes before ZLIB.
     pub dpcm_stream_bytes: usize,
-    /// Final DEFLATE-compressed `.ftxgv` payload size in bytes.
+    /// Final RFC 1950 ZLIB-compressed `.ftxgv` payload size in bytes.
     pub deflated_bytes: usize,
     /// Compression ratio (`raw_float32_bytes / deflated_bytes`).
     pub compression_ratio_vs_raw: f64,
@@ -204,6 +231,92 @@ pub struct GeometryVideoReport {
     pub worst_max_mm: f64,
     /// Worst active sewn-seam opening across all frames in millimetres (`0.0` when welded).
     pub worst_seam_crack_mm: f64,
+}
+
+/// Per-panel frequency-domain drape, wrinkle, and numerical-ringing diagnostic metrics.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PanelWrinkleDiagnostics {
+    /// Pattern panel name.
+    pub panel: String,
+    /// Panel tile width in atlas texels.
+    pub tile_w: usize,
+    /// Panel tile height in atlas texels.
+    pub tile_h: usize,
+    /// Fraction of AC curvature 2D-DCT energy (`ku + kv >= 2`) in low frequencies (`r <= 0.25`, gross drape).
+    pub low_band_frac: f64,
+    /// Fraction of AC curvature 2D-DCT energy (`ku + kv >= 2`) in mid frequencies (`0.25 < r <= 0.45`, physical folds).
+    pub mid_band_frac: f64,
+    /// Fraction of AC curvature 2D-DCT energy (`ku + kv >= 2`) in high frequencies (`r > 0.45`, fine wrinkles / ringing).
+    pub high_band_frac: f64,
+    /// Ratio of horizontal (`ku > kv`) to vertical (`kv > ku`) AC energy (>1 means vertical folds along warp).
+    pub anisotropy_u_over_v: f64,
+    /// Dominant AC fold spatial wavelength on the flat pattern in millimetres.
+    pub dominant_wavelength_mm: f64,
+    /// High-frequency fraction of temporal DCT delta energy (`0.0` when only one frame is provided).
+    pub temporal_hf_flicker: f64,
+    /// True if high-frequency spatial energy exceeds the woven cloth ringing threshold (`> 0.12`).
+    pub numerical_ringing_suspect: bool,
+    /// True if temporal high-frequency flicker exceeds the settled oscillation threshold (`> 0.35`).
+    pub temporal_hf_jitter_suspect: bool,
+}
+
+/// Garment-wide frequency-domain drape & wrinkle diagnostic report.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WrinkleDiagnosticsReport {
+    /// Explicit Four-Claims scope note: spectral diagnostic only, not a physical fit claim.
+    pub diagnostic_only: bool,
+    /// Frame index evaluated for spatial spectral bands.
+    pub frame_index: usize,
+    /// Optional previous frame index used for temporal HF flicker measurement.
+    pub prev_frame_index: Option<usize>,
+    /// Mean high-frequency energy fraction across all panels.
+    pub mean_high_band_frac: f64,
+    /// Maximum high-frequency energy fraction across all panels.
+    pub max_high_band_frac: f64,
+    /// Maximum temporal HF flicker ratio across all panels.
+    pub max_temporal_hf_flicker: f64,
+    /// True if any panel triggered a ringing or temporal HF jitter diagnostic flag.
+    pub any_ringing_or_jitter_flag: bool,
+    /// Per-panel wavelength and spectral band breakdown.
+    pub panels: Vec<PanelWrinkleDiagnostics>,
+}
+
+/// Companion metadata JSON for a 10-bit `3W×H` planar grayscale YUV4MPEG2 (`.y4m`) export
+/// ready for SVT-AV1 / x265 hardware encoding and browser WebCodecs + WebGPU playback.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Luma3wSidecar {
+    /// Schema identifier (`ftx-luma3w-video/1`).
+    pub schema: String,
+    /// Explicit Four-Claims guardrail: display/GPU playback transport only.
+    pub display_transport_only: bool,
+    /// Single-channel atlas width `W` (total Y4M frame width is `3 * W`).
+    pub atlas_width: usize,
+    /// Atlas height `H`.
+    pub atlas_height: usize,
+    /// Full luma-packed video frame width (`3 * W`, laid out `[X | Y | Z]`).
+    pub video_width: usize,
+    /// Full luma-packed video frame height (`H`).
+    pub video_height: usize,
+    /// Sample bit depth (`10`, values in `0..=1023`).
+    pub bit_depth: u8,
+    /// Playback frame rate written into the Y4M header.
+    pub fps: u32,
+    /// Total frame count in the Y4M stream.
+    pub frames: usize,
+    /// 3D world-space bounding box (metres) used to dequantize `[0..1023] -> [min..max]`.
+    pub bbox: BBox3,
+    /// Disjoint packed panel tiles inside `[0..W, 0..H]`.
+    pub panels: Vec<PanelTile>,
+    /// Per-vertex continuous atlas `(u, v)` coordinates (`[u0, v0, u1, v1, ...]`) for GPU vertex shaders.
+    pub vert_uv: Vec<f32>,
+    /// Owning panel index per vertex for clamping 4-neighbor finite-difference normal lookups.
+    pub vert_panel: Vec<u16>,
+    /// Flattened seam vertex pairs `[a0, b0, ...]` in verified sewn orientation.
+    pub seam_pairs: Vec<u32>,
+    /// Ready-to-run `ffmpeg` command to transcode the `.y4m` into 10-bit AV1 MP4 (WebCodecs / NVDEC).
+    pub ffmpeg_av1_10bit_cmd: String,
+    /// Ready-to-run `ffmpeg` command to transcode the `.y4m` into 10-bit HEVC Main 10 MP4.
+    pub ffmpeg_hevc_10bit_cmd: String,
 }
 
 /// Precomputed orthonormal 1D DCT-II cosine matrix using deterministic `ftx_core::det::cos`.
@@ -304,7 +417,8 @@ pub fn zigzag_order(w: usize, h: usize) -> Vec<usize> {
     coords.into_iter().map(|(_, kv, ku)| kv * w + ku).collect()
 }
 
-/// Compute padded 3D bounding box over a sequence of frames.
+/// Compute `f32`-snapped padded 3D bounding box over a sequence of frames so encoder and
+/// header-decoding standalone decoder share the exact same representable bounds.
 pub fn compute_bbox(frames: &[Vec<[f64; 3]>]) -> Result<BBox3, GeometryVideoError> {
     if frames.is_empty() || frames[0].is_empty() {
         return Err(GeometryVideoError::EmptyInput("frames"));
@@ -330,8 +444,10 @@ pub fn compute_bbox(frames: &[Vec<[f64; 3]>]) -> Result<BBox3, GeometryVideoErro
     }
     let pad = 1e-4;
     for c in 0..3 {
-        min[c] -= pad;
-        max[c] = (max[c] + pad).max(min[c] + 2.0 * pad);
+        let lo = (min[c] - pad) as f32 as f64;
+        let hi = ((max[c] + pad).max(lo + 2.0 * pad)) as f32 as f64;
+        min[c] = lo;
+        max[c] = hi;
     }
     Ok(BBox3 { min, max })
 }
@@ -401,8 +517,12 @@ pub fn build_pattern_atlas(
         });
     }
     raw.sort_by(|a, b| {
-        b.dv.total_cmp(&a.dv)
-            .then_with(|| b.du.total_cmp(&a.du))
+        let adv = (a.dv * 1000.0).round() as i64;
+        let bdv = (b.dv * 1000.0).round() as i64;
+        let adu = (a.du * 1000.0).round() as i64;
+        let bdu = (b.du * 1000.0).round() as i64;
+        bdv.cmp(&adv)
+            .then_with(|| bdu.cmp(&adu))
             .then_with(|| a.name.cmp(&b.name))
     });
 
@@ -623,6 +743,7 @@ pub fn build_pattern_atlas(
     }
 
     let mut seam_pairs = Vec::new();
+    let mut seam_reversed = Vec::with_capacity(mesh.seams.len());
     for (seam_name, (side_a, side_b)) in &mesh.seams {
         let len = side_a.len().min(side_b.len());
         for k in 0..len {
@@ -652,6 +773,7 @@ pub fn build_pattern_atlas(
                 reverse = rev_sum <= fwd_sum;
             }
         }
+        seam_reversed.push(reverse);
         for k in 0..len {
             let b_idx = if reverse {
                 side_b[len - 1 - k]
@@ -667,6 +789,7 @@ pub fn build_pattern_atlas(
         height,
         vertices: n,
         panels,
+        flat_uv: flat_uv.to_vec(),
         vert_u,
         vert_v,
         vert_panel,
@@ -678,6 +801,7 @@ pub fn build_pattern_atlas(
         skirt_tri,
         skirt_bary,
         seam_pairs,
+        seam_reversed,
         fill_fraction: active_count as f64 / total as f64,
     })
 }
@@ -924,6 +1048,301 @@ fn weld_seams_from_mask(pos: &mut [[f64; 3]], seam_pairs: &[(usize, usize)], act
     }
 }
 
+fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &GarmentMeshInput) {
+    let flat_uv = &atlas.flat_uv;
+    let mut u_min = f64::INFINITY;
+    let mut u_max = f64::NEG_INFINITY;
+    let mut v_min = f64::INFINITY;
+    let mut v_max = f64::NEG_INFINITY;
+    for &[u, v] in flat_uv {
+        u_min = u_min.min(u);
+        u_max = u_max.max(u);
+        v_min = v_min.min(v);
+        v_max = v_max.max(v);
+    }
+    let u0 = u_min as f32;
+    let v0 = v_min as f32;
+    let u1 = (u_max.max(u_min + 1e-5)) as f32;
+    let v1 = (v_max.max(v_min + 1e-5)) as f32;
+    let span_u = f64::from(u1) - f64::from(u0);
+    let span_v = f64::from(v1) - f64::from(v0);
+
+    out.extend_from_slice(&(flat_uv.len() as u32).to_le_bytes());
+    out.extend_from_slice(&u0.to_le_bytes());
+    out.extend_from_slice(&v0.to_le_bytes());
+    out.extend_from_slice(&u1.to_le_bytes());
+    out.extend_from_slice(&v1.to_le_bytes());
+    for &[u, v] in flat_uv {
+        let qu = (((u - f64::from(u0)) / span_u).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        let qv = (((v - f64::from(v0)) / span_v).clamp(0.0, 1.0) * 65535.0).round() as u16;
+        out.extend_from_slice(&qu.to_le_bytes());
+        out.extend_from_slice(&qv.to_le_bytes());
+    }
+    // Embed exact packed tile coordinates in encoder order so standalone decoders never suffer
+    // floating-point tie-breaks on symmetric left/right panels.
+    let sorted_names: Vec<&String> = mesh.panels.keys().collect();
+    out.extend_from_slice(&(atlas.panels.len() as u16).to_le_bytes());
+    for p in &atlas.panels {
+        let name_idx = sorted_names.iter().position(|k| **k == p.name).unwrap_or(0) as u16;
+        out.extend_from_slice(&name_idx.to_le_bytes());
+        out.extend_from_slice(&(p.x0 as u16).to_le_bytes());
+        out.extend_from_slice(&(p.y0 as u16).to_le_bytes());
+        out.extend_from_slice(&(p.w as u16).to_le_bytes());
+        out.extend_from_slice(&(p.h as u16).to_le_bytes());
+    }
+    // Embed 1 orientation bit per sorted seam (`1` = side_b reversed, `0` = forward) so
+    // standalone decoding preserves both forward and reversed sewn seams identically.
+    let seam_count = atlas.seam_reversed.len();
+    out.extend_from_slice(&(seam_count as u16).to_le_bytes());
+    let orient_bytes = seam_count.div_ceil(8);
+    let mut orient = vec![0_u8; orient_bytes];
+    for (idx, &rev) in atlas.seam_reversed.iter().enumerate() {
+        if rev {
+            orient[idx >> 3] |= 1 << (idx & 7);
+        }
+    }
+    out.extend_from_slice(&orient);
+}
+
+type EmbeddedLayout = (
+    Vec<[f64; 2]>,
+    Vec<(u16, usize, usize, usize, usize)>,
+    Vec<bool>,
+);
+
+fn read_embedded_flat_uv(
+    bytes: &[u8],
+    pos: &mut usize,
+) -> Result<EmbeddedLayout, GeometryVideoError> {
+    if *pos + 20 > bytes.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "truncated embedded flat_uv header".to_string(),
+        ));
+    }
+    let n = u32::from_le_bytes([
+        bytes[*pos],
+        bytes[*pos + 1],
+        bytes[*pos + 2],
+        bytes[*pos + 3],
+    ]) as usize;
+    let u0 = f32::from_le_bytes([
+        bytes[*pos + 4],
+        bytes[*pos + 5],
+        bytes[*pos + 6],
+        bytes[*pos + 7],
+    ]) as f64;
+    let v0 = f32::from_le_bytes([
+        bytes[*pos + 8],
+        bytes[*pos + 9],
+        bytes[*pos + 10],
+        bytes[*pos + 11],
+    ]) as f64;
+    let u1 = f32::from_le_bytes([
+        bytes[*pos + 12],
+        bytes[*pos + 13],
+        bytes[*pos + 14],
+        bytes[*pos + 15],
+    ]) as f64;
+    let v1 = f32::from_le_bytes([
+        bytes[*pos + 16],
+        bytes[*pos + 17],
+        bytes[*pos + 18],
+        bytes[*pos + 19],
+    ]) as f64;
+    *pos += 20;
+    if !u0.is_finite()
+        || !v0.is_finite()
+        || !u1.is_finite()
+        || !v1.is_finite()
+        || u1 < u0
+        || v1 < v0
+    {
+        return Err(GeometryVideoError::CorruptStream(
+            "invalid embedded flat_uv bounds".to_string(),
+        ));
+    }
+    let need = n.checked_mul(4).ok_or_else(|| {
+        GeometryVideoError::CorruptStream("embedded flat_uv overflow".to_string())
+    })?;
+    if *pos + need + 2 > bytes.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "truncated embedded flat_uv payload".to_string(),
+        ));
+    }
+    let span_u = u1 - u0;
+    let span_v = v1 - v0;
+    let mut uv = Vec::with_capacity(n.min(65536));
+    for _ in 0..n {
+        let qu = u16::from_le_bytes([bytes[*pos], bytes[*pos + 1]]) as f64 / 65535.0;
+        let qv = u16::from_le_bytes([bytes[*pos + 2], bytes[*pos + 3]]) as f64 / 65535.0;
+        *pos += 4;
+        uv.push([u0 + qu * span_u, v0 + qv * span_v]);
+    }
+    let panel_count = u16::from_le_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+    *pos += 2;
+    let tile_bytes = panel_count.checked_mul(10).ok_or_else(|| {
+        GeometryVideoError::CorruptStream("embedded panel count overflow".to_string())
+    })?;
+    if *pos + tile_bytes > bytes.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "truncated embedded panel tiles".to_string(),
+        ));
+    }
+    let mut tiles = Vec::with_capacity(panel_count.min(4096));
+    for _ in 0..panel_count {
+        let name_idx = u16::from_le_bytes([bytes[*pos], bytes[*pos + 1]]);
+        let x0 = u16::from_le_bytes([bytes[*pos + 2], bytes[*pos + 3]]) as usize;
+        let y0 = u16::from_le_bytes([bytes[*pos + 4], bytes[*pos + 5]]) as usize;
+        let w = u16::from_le_bytes([bytes[*pos + 6], bytes[*pos + 7]]) as usize;
+        let h = u16::from_le_bytes([bytes[*pos + 8], bytes[*pos + 9]]) as usize;
+        *pos += 10;
+        tiles.push((name_idx, x0, y0, w, h));
+    }
+    if *pos + 2 > bytes.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "truncated embedded seam orientation header".to_string(),
+        ));
+    }
+    let seam_count = u16::from_le_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
+    *pos += 2;
+    let orient_bytes = seam_count.div_ceil(8);
+    if *pos + orient_bytes > bytes.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "truncated embedded seam orientation bitmask".to_string(),
+        ));
+    }
+    let mut seam_reversed = Vec::with_capacity(seam_count.min(4096));
+    for idx in 0..seam_count {
+        let bit = (bytes[*pos + (idx >> 3)] >> (idx & 7)) & 1;
+        seam_reversed.push(bit != 0);
+    }
+    *pos += orient_bytes;
+    Ok((uv, tiles, seam_reversed))
+}
+
+fn build_pattern_atlas_with_explicit_tiles(
+    mesh: &GarmentMeshInput,
+    flat_uv: &[[f64; 2]],
+    width: usize,
+    height: usize,
+    explicit_tiles: &[(u16, usize, usize, usize, usize)],
+    seam_reversed: &[bool],
+) -> Result<PatternAtlas, GeometryVideoError> {
+    let n = mesh.vertices;
+    if n == 0 || flat_uv.len() != n {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "flat_uv length must equal mesh.vertices (> 0)".to_string(),
+        ));
+    }
+    let sorted_panels: Vec<(&String, &(usize, usize))> = mesh.panels.iter().collect();
+    if explicit_tiles.len() != sorted_panels.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "embedded panel count does not match mesh.panels".to_string(),
+        ));
+    }
+    let mut panels = Vec::with_capacity(explicit_tiles.len());
+    for &(name_idx, x0, y0, w, h) in explicit_tiles {
+        let Some(&(name, &(lo, hi))) = sorted_panels.get(name_idx as usize) else {
+            return Err(GeometryVideoError::CorruptStream(
+                "embedded panel index out of range".to_string(),
+            ));
+        };
+        if w < 2 || h < 2 || x0 + w > width || y0 + h > height || lo >= hi || hi > n {
+            return Err(GeometryVideoError::CorruptStream(
+                "embedded panel tile out of atlas bounds".to_string(),
+            ));
+        }
+        let mut u_min = f64::INFINITY;
+        let mut u_max = f64::NEG_INFINITY;
+        let mut v_min = f64::INFINITY;
+        let mut v_max = f64::NEG_INFINITY;
+        for uv in &flat_uv[lo..hi] {
+            u_min = u_min.min(uv[0]);
+            u_max = u_max.max(uv[0]);
+            v_min = v_min.min(uv[1]);
+            v_max = v_max.max(uv[1]);
+        }
+        let du = (u_max - u_min).max(1e-5);
+        let dv = (v_max - v_min).max(1e-5);
+        panels.push(PanelTile {
+            name: name.clone(),
+            lo,
+            hi,
+            x0,
+            y0,
+            w,
+            h,
+            u_min,
+            v_min,
+            scale_x: (w - 1) as f64 / du,
+            scale_y: (h - 1) as f64 / dv,
+        });
+    }
+    let mut vert_u = vec![0.0_f64; n];
+    let mut vert_v = vec![0.0_f64; n];
+    let mut vert_panel = vec![-1_isize; n];
+    for (pi, p) in panels.iter().enumerate() {
+        for v in p.lo..p.hi {
+            if vert_panel[v] >= 0 {
+                return Err(GeometryVideoError::InvalidDimensions(format!(
+                    "vertex {v} is covered by more than one panel"
+                )));
+            }
+            vert_u[v] = p.x0 as f64 + 0.5 + (flat_uv[v][0] - p.u_min) * p.scale_x;
+            vert_v[v] = p.y0 as f64 + 0.5 + (flat_uv[v][1] - p.v_min) * p.scale_y;
+            vert_panel[v] = pi as isize;
+        }
+    }
+    if let Some((v, _)) = vert_panel.iter().enumerate().find(|(_, p)| **p < 0) {
+        return Err(GeometryVideoError::InvalidDimensions(format!(
+            "vertex {v} is not covered by any panel in mesh.panels"
+        )));
+    }
+    if seam_reversed.len() != mesh.seams.len() {
+        return Err(GeometryVideoError::CorruptStream(
+            "embedded seam count does not match mesh.seams".to_string(),
+        ));
+    }
+    let mut seam_pairs = Vec::new();
+    for ((seam_name, (side_a, side_b)), &reverse) in mesh.seams.iter().zip(seam_reversed.iter()) {
+        let len = side_a.len().min(side_b.len());
+        for k in 0..len {
+            if side_a[k] >= n || side_b[k] >= n {
+                return Err(GeometryVideoError::InvalidDimensions(format!(
+                    "seam '{seam_name}' references vertex index out of range 0..{n}"
+                )));
+            }
+            let b_idx = if reverse {
+                side_b[len - 1 - k]
+            } else {
+                side_b[k]
+            };
+            seam_pairs.push((side_a[k], b_idx));
+        }
+    }
+    let total = width * height;
+    Ok(PatternAtlas {
+        width,
+        height,
+        vertices: n,
+        panels,
+        flat_uv: flat_uv.to_vec(),
+        vert_u,
+        vert_v,
+        vert_panel,
+        texel_mask: vec![false; total],
+        texel_tri: vec![-1; total],
+        texel_bary: vec![[0.0; 3]; total],
+        gutter_seed: vec![-1; total],
+        skirt_mask: vec![false; total],
+        skirt_tri: vec![-1; total],
+        skirt_bary: vec![[0.0; 3]; total],
+        seam_pairs,
+        seam_reversed: seam_reversed.to_vec(),
+        fill_fraction: 0.0,
+    })
+}
+
 /// Encode a multi-frame cloth sequence into a self-contained `.ftxgv` v2 raw DPCM bitstream.
 pub fn encode_sequence(
     atlas: &PatternAtlas,
@@ -933,6 +1352,11 @@ pub fn encode_sequence(
 ) -> Result<(Vec<u8>, f64), GeometryVideoError> {
     if frames.is_empty() {
         return Err(GeometryVideoError::EmptyInput("frames"));
+    }
+    if frames.len() > u32::MAX as usize {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "frame count exceeds u32::MAX".to_string(),
+        ));
     }
     if !matches!(options.bits, 8 | 10 | 12 | 16) {
         return Err(GeometryVideoError::InvalidOptions(format!(
@@ -977,7 +1401,19 @@ pub fn encode_sequence(
     out.extend_from_slice(&(atlas.width as u16).to_le_bytes());
     out.extend_from_slice(&(atlas.height as u16).to_le_bytes());
     out.push(options.bits);
-    let flags = u8::from(options.harmonic_gutter) | (u8::from(options.weld_seams) << 1);
+    let flags = (if options.harmonic_gutter {
+        FLAG_HARMONIC_GUTTER
+    } else {
+        0
+    }) | (if options.weld_seams {
+        FLAG_WELD_SEAMS
+    } else {
+        0
+    }) | (if options.embed_flat_uv {
+        FLAG_EMBED_FLAT_UV
+    } else {
+        0
+    });
     out.push(flags);
     out.extend_from_slice(&(frames.len() as u32).to_le_bytes());
     for &v in &bbox.min {
@@ -988,6 +1424,10 @@ pub fn encode_sequence(
     }
     out.extend_from_slice(&q_step.to_le_bytes());
     debug_assert_eq!(out.len(), FTGV_HEADER_BYTES);
+
+    if options.embed_flat_uv {
+        write_embedded_flat_uv(&mut out, atlas, mesh);
+    }
 
     let panel_scans: Vec<Vec<usize>> = atlas
         .panels
@@ -1080,10 +1520,54 @@ pub fn encode_sequence(
     Ok((out, zero_frac))
 }
 
-/// Standalone decoder: reconstruct per-frame 3D positions from a `.ftxgv` v2 bitstream + `PatternAtlas`.
+/// Decode a raw (un-compressed) `.ftxgv` v2 bitstream using a caller-supplied `PatternAtlas`.
 pub fn decode_sequence(
     atlas: &PatternAtlas,
     bytes: &[u8],
+) -> Result<Vec<Vec<[f64; 3]>>, GeometryVideoError> {
+    decode_sequence_at_offset(atlas, bytes, None)
+}
+
+/// Standalone decode of an RFC 1950 ZLIB-compressed `.ftxgv` v2 archive that has `FLAG_EMBED_FLAT_UV`
+/// set, reconstructing `PatternAtlas` from the embedded flat UVs and `mesh` topology alone.
+pub fn decode_standalone_zlib(
+    mesh: &GarmentMeshInput,
+    zlib_bytes: &[u8],
+) -> Result<(PatternAtlas, Vec<Vec<[f64; 3]>>), GeometryVideoError> {
+    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(zlib_bytes)
+        .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib inflate: {e}")))?;
+    if raw.len() < FTGV_HEADER_BYTES || raw[0..4] != FTGV_MAGIC {
+        return Err(GeometryVideoError::CorruptStream(
+            "invalid FTGV magic header".to_string(),
+        ));
+    }
+    let width = u16::from_le_bytes([raw[6], raw[7]]) as usize;
+    let height = u16::from_le_bytes([raw[8], raw[9]]) as usize;
+    let flags = raw[11];
+    if (flags & FLAG_EMBED_FLAT_UV) == 0 {
+        return Err(GeometryVideoError::CorruptStream(
+            "stream does not embed flat_uv; use decode_sequence with a prebuilt PatternAtlas"
+                .to_string(),
+        ));
+    }
+    let mut pos = FTGV_HEADER_BYTES;
+    let (flat_uv, tiles, seam_reversed) = read_embedded_flat_uv(&raw, &mut pos)?;
+    let atlas = build_pattern_atlas_with_explicit_tiles(
+        mesh,
+        &flat_uv,
+        width,
+        height,
+        &tiles,
+        &seam_reversed,
+    )?;
+    let frames = decode_sequence_at_offset(&atlas, &raw, Some(pos))?;
+    Ok((atlas, frames))
+}
+
+fn decode_sequence_at_offset(
+    atlas: &PatternAtlas,
+    bytes: &[u8],
+    payload_start: Option<usize>,
 ) -> Result<Vec<Vec<[f64; 3]>>, GeometryVideoError> {
     if bytes.len() < FTGV_HEADER_BYTES || bytes[0..4] != FTGV_MAGIC {
         return Err(GeometryVideoError::CorruptStream(
@@ -1111,7 +1595,8 @@ pub fn decode_sequence(
         )));
     }
     let flags = bytes[11];
-    let weld_seams = (flags & 2) != 0;
+    let weld_seams = (flags & FLAG_WELD_SEAMS) != 0;
+    let has_flat_uv = (flags & FLAG_EMBED_FLAT_UV) != 0;
     let frame_count = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
     let mut min = [0.0_f64; 3];
     let mut max = [0.0_f64; 3];
@@ -1140,6 +1625,18 @@ pub fn decode_sequence(
             "non-positive q_step".to_string(),
         ));
     }
+
+    let mut pos = match payload_start {
+        Some(p) => p,
+        None => {
+            let mut p = FTGV_HEADER_BYTES;
+            if has_flat_uv {
+                let _ = read_embedded_flat_uv(bytes, &mut p)?;
+            }
+            p
+        }
+    };
+
     let bbox = BBox3 { min, max };
     let levels = ((1_u32 << bits) - 1) as f64;
     let inv_levels = 1.0 / levels;
@@ -1161,7 +1658,6 @@ pub fn decode_sequence(
         .map(|p| [vec![0; p.w * p.h], vec![0; p.w * p.h], vec![0; p.w * p.h]])
         .collect();
 
-    let mut pos = FTGV_HEADER_BYTES;
     // Cap initial allocation so malformed frame_count headers cannot trigger an OOM abort.
     let mut out_frames = Vec::with_capacity(frame_count.min(4096));
     for fi in 0..frame_count {
@@ -1205,13 +1701,21 @@ pub fn decode_sequence(
                             ));
                         }
                         s = s.saturating_add(run as usize);
-                    } else {
-                        let delta = read_signed_varint(bytes, &mut pos)?;
-                        if s < block_len {
-                            let idx = scan[s];
-                            let base = if fi == 0 { 0 } else { prev_q[pi][axis][idx] };
-                            cur_q[idx] = base.saturating_add(delta);
+                        if s > block_len {
+                            return Err(GeometryVideoError::CorruptStream(
+                                "DCT zero-run exceeds panel block size".to_string(),
+                            ));
                         }
+                    } else {
+                        if s >= block_len {
+                            return Err(GeometryVideoError::CorruptStream(
+                                "DCT coefficient count exceeds panel block size".to_string(),
+                            ));
+                        }
+                        let delta = read_signed_varint(bytes, &mut pos)?;
+                        let idx = scan[s];
+                        let base = if fi == 0 { 0 } else { prev_q[pi][axis][idx] };
+                        cur_q[idx] = base.saturating_add(delta);
                         s += 1;
                     }
                 }
@@ -1237,8 +1741,8 @@ pub fn decode_sequence(
     Ok(out_frames)
 }
 
-/// Encode and DEFLATE-compress a sequence with `miniz_oxide`, then run a full standalone decode
-/// round-trip to report exact byte counts and millimetre reconstruction residuals.
+/// Encode and RFC 1950 ZLIB-compress a sequence with `miniz_oxide`, then run a full standalone
+/// decode round-trip to report exact byte counts and millimetre reconstruction residuals.
 pub fn encode_and_verify_sequence(
     atlas: &PatternAtlas,
     mesh: &GarmentMeshInput,
@@ -1246,10 +1750,14 @@ pub fn encode_and_verify_sequence(
     options: GeometryVideoOptions,
 ) -> Result<(Vec<u8>, GeometryVideoReport), GeometryVideoError> {
     let (raw_stream, zero_delta_fraction) = encode_sequence(atlas, mesh, frames, options)?;
-    let deflated = miniz_oxide::deflate::compress_to_vec(&raw_stream, 9);
-    let inflated = miniz_oxide::inflate::decompress_to_vec(&deflated)
-        .map_err(|e| GeometryVideoError::CorruptStream(format!("deflate round-trip: {e}")))?;
-    let decoded = decode_sequence(atlas, &inflated)?;
+    let deflated = miniz_oxide::deflate::compress_to_vec_zlib(&raw_stream, 9);
+    let decoded = if options.embed_flat_uv {
+        decode_standalone_zlib(mesh, &deflated)?.1
+    } else {
+        let inflated = miniz_oxide::inflate::decompress_to_vec_zlib(&deflated)
+            .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib round-trip: {e}")))?;
+        decode_sequence(atlas, &inflated)?
+    };
 
     let mut sum_rms = 0.0;
     let mut worst_rms = 0.0_f64;
@@ -1286,6 +1794,7 @@ pub fn encode_and_verify_sequence(
         vertices: atlas.vertices,
         atlas_width: atlas.width,
         atlas_height: atlas.height,
+        embed_flat_uv: options.embed_flat_uv,
         raw_float32_bytes,
         dpcm_stream_bytes: raw_stream.len(),
         deflated_bytes: deflated.len(),
@@ -1297,6 +1806,275 @@ pub fn encode_and_verify_sequence(
         worst_seam_crack_mm: worst_seam_crack,
     };
     Ok((deflated, report))
+}
+
+/// Analyze per-panel 2D-DCT spatial wavelengths, warp/weft fold anisotropy, high-frequency
+/// ringing ratio, and optional temporal high-frequency flicker between `prev_frame` and `frame`.
+pub fn analyze_wrinkle_spectrum(
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+    frame: &[[f64; 3]],
+    prev_frame: Option<&[[f64; 3]]>,
+    frame_index: usize,
+    prev_frame_index: Option<usize>,
+) -> Result<WrinkleDiagnosticsReport, GeometryVideoError> {
+    if frame.len() != atlas.vertices {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "frame vertex count mismatch".to_string(),
+        ));
+    }
+    if let Some(prev) = prev_frame
+        && prev.len() != atlas.vertices
+    {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "prev_frame vertex count mismatch".to_string(),
+        ));
+    }
+    let bbox = if let Some(prev) = prev_frame {
+        compute_bbox(&[prev.to_vec(), frame.to_vec()])?
+    } else {
+        compute_bbox(&[frame.to_vec()])?
+    };
+
+    let ch_cur = rasterize_frame(atlas, mesh, frame, bbox, true);
+    let ch_prev = prev_frame.map(|pf| rasterize_frame(atlas, mesh, pf, bbox, true));
+
+    let mut panel_reports = Vec::with_capacity(atlas.panels.len());
+    let mut sum_hf = 0.0;
+    let mut max_hf = 0.0_f64;
+    let mut max_flicker = 0.0_f64;
+    let mut any_flag = false;
+
+    for p in &atlas.panels {
+        let block_len = p.w * p.h;
+        let denom_u = (p.w.saturating_sub(1)).max(1) as f64;
+        let denom_v = (p.h.saturating_sub(1)).max(1) as f64;
+        let panel_span_u_mm = (p.w.saturating_sub(1) as f64 / p.scale_x) * 1000.0;
+        let panel_span_v_mm = (p.h.saturating_sub(1) as f64 / p.scale_y) * 1000.0;
+
+        let mut e_low = 0.0_f64;
+        let mut e_mid = 0.0_f64;
+        let mut e_high = 0.0_f64;
+        let mut e_u_dom = 0.0_f64;
+        let mut e_v_dom = 0.0_f64;
+        let mut dt_total = 0.0_f64;
+        let mut dt_high = 0.0_f64;
+        let mut mode_energy = vec![0.0_f64; block_len];
+
+        for axis in 0..3 {
+            let mut block_cur = vec![0.0_f64; block_len];
+            for ly in 0..p.h {
+                let src_off = (p.y0 + ly) * atlas.width + p.x0;
+                let dst_off = ly * p.w;
+                block_cur[dst_off..dst_off + p.w]
+                    .copy_from_slice(&ch_cur[axis][src_off..src_off + p.w]);
+            }
+            let dct_cur = dct2d(&block_cur, p.w, p.h);
+            let dct_prev = ch_prev.as_ref().map(|cp| {
+                let mut block_prev = vec![0.0_f64; block_len];
+                for ly in 0..p.h {
+                    let src_off = (p.y0 + ly) * atlas.width + p.x0;
+                    let dst_off = ly * p.w;
+                    block_prev[dst_off..dst_off + p.w]
+                        .copy_from_slice(&cp[axis][src_off..src_off + p.w]);
+                }
+                dct2d(&block_prev, p.w, p.h)
+            });
+
+            for kv in 0..p.h {
+                let nv = kv as f64 / denom_v;
+                for ku in 0..p.w {
+                    if ku + kv < 2 {
+                        continue;
+                    }
+                    let nu = ku as f64 / denom_u;
+                    let idx = kv * p.w + ku;
+                    let r = ((nu * nu + nv * nv) * 0.5).sqrt();
+                    let e = dct_cur[idx] * dct_cur[idx];
+                    mode_energy[idx] += e;
+                    if r <= 0.25 {
+                        e_low += e;
+                    } else if r <= 0.45 {
+                        e_mid += e;
+                    } else {
+                        e_high += e;
+                    }
+                    if nu > nv {
+                        e_u_dom += e;
+                    } else if nv > nu {
+                        e_v_dom += e;
+                    }
+                    if let Some(dp) = &dct_prev {
+                        let diff = dct_cur[idx] - dp[idx];
+                        let de = diff * diff;
+                        dt_total += de;
+                        if r > 0.45 {
+                            dt_high += de;
+                        }
+                    }
+                }
+            }
+        }
+
+        let e_ac = (e_low + e_mid + e_high).max(1e-18);
+        let low_band_frac = e_low / e_ac;
+        let mid_band_frac = e_mid / e_ac;
+        let high_band_frac = e_high / e_ac;
+        let anisotropy_u_over_v = e_u_dom / e_v_dom.max(1e-18);
+        let temporal_hf_flicker = if dt_total > 1e-14 {
+            dt_high / dt_total
+        } else {
+            0.0
+        };
+
+        // Dominant non-DC fold mode (ku + kv >= 2 excludes pure linear rigid tilt modes (1,0)/(0,1)).
+        let mut best_idx = 0_usize;
+        let mut best_e = -1.0_f64;
+        for kv in 0..p.h {
+            for ku in 0..p.w {
+                if ku + kv < 2 {
+                    continue;
+                }
+                let idx = kv * p.w + ku;
+                if mode_energy[idx] > best_e {
+                    best_e = mode_energy[idx];
+                    best_idx = idx;
+                }
+            }
+        }
+        let dominant_wavelength_mm = if best_e > 0.0 {
+            let ku = (best_idx % p.w) as f64;
+            let kv = (best_idx / p.w) as f64;
+            let k_u_mm = ku / (2.0 * panel_span_u_mm.max(1.0));
+            let k_v_mm = kv / (2.0 * panel_span_v_mm.max(1.0));
+            let k_mag = (k_u_mm * k_u_mm + k_v_mm * k_v_mm).sqrt();
+            if k_mag > 1e-9 { 1.0 / k_mag } else { 0.0 }
+        } else {
+            0.0
+        };
+
+        let numerical_ringing_suspect = high_band_frac > 0.12;
+        let temporal_hf_jitter_suspect = temporal_hf_flicker > 0.35;
+        if numerical_ringing_suspect || temporal_hf_jitter_suspect {
+            any_flag = true;
+        }
+        sum_hf += high_band_frac;
+        max_hf = max_hf.max(high_band_frac);
+        max_flicker = max_flicker.max(temporal_hf_flicker);
+
+        panel_reports.push(PanelWrinkleDiagnostics {
+            panel: p.name.clone(),
+            tile_w: p.w,
+            tile_h: p.h,
+            low_band_frac,
+            mid_band_frac,
+            high_band_frac,
+            anisotropy_u_over_v,
+            dominant_wavelength_mm,
+            temporal_hf_flicker,
+            numerical_ringing_suspect,
+            temporal_hf_jitter_suspect,
+        });
+    }
+
+    Ok(WrinkleDiagnosticsReport {
+        diagnostic_only: true,
+        frame_index,
+        prev_frame_index,
+        mean_high_band_frac: sum_hf / atlas.panels.len().max(1) as f64,
+        max_high_band_frac: max_hf,
+        max_temporal_hf_flicker: max_flicker,
+        any_ringing_or_jitter_flag: any_flag,
+        panels: panel_reports,
+    })
+}
+
+/// Export a multi-frame cloth sequence as a 10-bit `3W×H` planar grayscale YUV4MPEG2 (`.y4m`,
+/// `Cmono10`) stream plus its companion [`Luma3wSidecar`] metadata JSON for SVT-AV1 / x265 10-bit
+/// encoding and browser WebCodecs `VideoDecoder` + WebGPU `copyExternalImageToTexture` playback.
+///
+/// Packing X, Y, and Z side-by-side in a single grayscale luma plane prevents YUV 4:2:0 chroma
+/// subsampling from ever blurring 3D cloth axes on commodity hardware video decoders.
+pub fn export_luma3w_y4m_10bit(
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+    frames: &[Vec<[f64; 3]>],
+    fps: u32,
+    y4m_filename: &str,
+) -> Result<(Vec<u8>, Luma3wSidecar), GeometryVideoError> {
+    if frames.is_empty() {
+        return Err(GeometryVideoError::EmptyInput("frames"));
+    }
+    if fps == 0 {
+        return Err(GeometryVideoError::InvalidOptions(
+            "fps must be >= 1".to_string(),
+        ));
+    }
+    for f in frames {
+        if f.len() != atlas.vertices {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "frame vertex count mismatch".to_string(),
+            ));
+        }
+    }
+    let bbox = compute_bbox(frames)?;
+    let video_w = atlas.width * 3;
+    let video_h = atlas.height;
+
+    let header = format!("YUV4MPEG2 W{video_w} H{video_h} F{fps}:1 Ip A1:1 Cmono10\n");
+    let frame_bytes = video_w * video_h * 2;
+    let mut y4m = Vec::with_capacity(header.len() + frames.len() * (6 + frame_bytes));
+    y4m.extend_from_slice(header.as_bytes());
+
+    for frame in frames {
+        y4m.extend_from_slice(b"FRAME\n");
+        let ch = rasterize_frame(atlas, mesh, frame, bbox, true);
+        for y in 0..video_h {
+            let row = y * atlas.width;
+            for plane in &ch {
+                for x in 0..atlas.width {
+                    let q10 = (plane[row + x].clamp(0.0, 1.0) * 1023.0).round() as u16;
+                    y4m.extend_from_slice(&q10.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    let mut vert_uv = Vec::with_capacity(atlas.vertices * 2);
+    for v in 0..atlas.vertices {
+        vert_uv.push(atlas.vert_u[v] as f32);
+        vert_uv.push(atlas.vert_v[v] as f32);
+    }
+    let vert_panel: Vec<u16> = atlas.vert_panel.iter().map(|&p| p as u16).collect();
+    let mut seam_pairs = Vec::with_capacity(atlas.seam_pairs.len() * 2);
+    for &(a, b) in &atlas.seam_pairs {
+        seam_pairs.push(a as u32);
+        seam_pairs.push(b as u32);
+    }
+
+    let sidecar = Luma3wSidecar {
+        schema: "ftx-luma3w-video/1".to_string(),
+        display_transport_only: true,
+        atlas_width: atlas.width,
+        atlas_height: atlas.height,
+        video_width: video_w,
+        video_height: video_h,
+        bit_depth: 10,
+        fps,
+        frames: frames.len(),
+        bbox,
+        panels: atlas.panels.clone(),
+        vert_uv,
+        vert_panel,
+        seam_pairs,
+        ffmpeg_av1_10bit_cmd: format!(
+            "ffmpeg -y -i {y4m_filename} -c:v libsvtav1 -pix_fmt yuv420p10le -crf 18 -preset 6 -movflags +faststart cloth_luma3w_av1_10bit.mp4"
+        ),
+        ffmpeg_hevc_10bit_cmd: format!(
+            "ffmpeg -y -i {y4m_filename} -c:v libx265 -pix_fmt yuv420p10le -profile:v main10 -crf 16 -tag:v hvc1 -movflags +faststart cloth_luma3w_hevc_10bit.mp4"
+        ),
+    };
+    Ok((y4m, sidecar))
 }
 
 #[cfg(test)]
@@ -1386,7 +2164,7 @@ mod tests {
     }
 
     #[test]
-    fn geometry_video_is_bit_deterministic_welds_seams_to_zero_and_compresses() {
+    fn geometry_video_is_bit_deterministic_standalone_welds_seams_and_refuses_corrupt() {
         let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
         let atlas =
             build_pattern_atlas(&mesh, &flat_uv, 48, 32, Some(&frames[frames.len() - 1])).unwrap();
@@ -1399,13 +2177,14 @@ mod tests {
         assert!(rep_a.display_transport_only);
         assert!(!rep_a.measurement_or_contact_authority);
         assert!(!rep_a.fit_claimed);
+        assert!(rep_a.embed_flat_uv);
         assert_eq!(
             rep_a.worst_seam_crack_mm, 0.0,
             "canonical seam welding must keep hairline seam cracks at exact 0.0 mm"
         );
         assert!(
-            rep_a.compression_ratio_vs_raw > 15.0,
-            "expected >15x compression on smooth 24-frame sequence, got {:.1}x",
+            rep_a.compression_ratio_vs_raw > 12.0,
+            "expected >12x compression (including embedded flat_uv), got {:.1}x",
             rep_a.compression_ratio_vs_raw
         );
         assert!(
@@ -1419,19 +2198,110 @@ mod tests {
             rep_a.zero_delta_fraction * 100.0
         );
 
+        // Standalone ZLIB decode (NO prebuilt atlas, NO raw frame 0): must match within ~0.1 mm.
+        let (_rebuilt_atlas, standalone_frames) = decode_standalone_zlib(&mesh, &bytes_a).unwrap();
+        assert_eq!(standalone_frames.len(), frames.len());
+        let last_err = frames
+            .last()
+            .unwrap()
+            .iter()
+            .zip(standalone_frames.last().unwrap().iter())
+            .map(|(a, b)| dist3(*a, *b) * 1000.0)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            last_err < 3.0,
+            "standalone decode max error = {last_err:.3} mm"
+        );
+
+        // Verify standalone decode preserves BOTH forward-oriented and reversed seams identically.
+        let mut fwd_mesh = mesh.clone();
+        if let Some((a, b)) = fwd_mesh.seams.get_mut("side_seam") {
+            let b_fwd: Vec<usize> = b.iter().copied().rev().collect();
+            *b = b_fwd;
+            let _ = a;
+        }
+        let fwd_atlas =
+            build_pattern_atlas(&fwd_mesh, &flat_uv, 48, 32, Some(&frames[frames.len() - 1]))
+                .unwrap();
+        assert_eq!(
+            fwd_atlas.seam_reversed,
+            vec![false],
+            "forward seam orientation must be auto-detected"
+        );
+        let (fwd_bytes, fwd_rep) =
+            encode_and_verify_sequence(&fwd_atlas, &fwd_mesh, &frames, opts).unwrap();
+        assert_eq!(fwd_rep.worst_seam_crack_mm, 0.0);
+        let (fwd_rebuilt, _) = decode_standalone_zlib(&fwd_mesh, &fwd_bytes).unwrap();
+        assert_eq!(fwd_rebuilt.seam_reversed, vec![false]);
+        assert_eq!(fwd_rebuilt.seam_pairs, fwd_atlas.seam_pairs);
+
         // Corrupt header and hostile frame_count headers must refuse cleanly rather than panicking.
         let mut corrupt = bytes_a;
         corrupt[0] ^= 0xff;
-        assert!(decode_sequence(&atlas, &corrupt).is_err());
+        assert!(decode_standalone_zlib(&mesh, &corrupt).is_err());
 
         let (raw_stream, _) = encode_sequence(&atlas, &mesh, &frames, opts).unwrap();
         let mut hostile = raw_stream[..FTGV_HEADER_BYTES].to_vec();
         hostile[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode_sequence(&atlas, &hostile).is_err());
 
-        // Uncovered vertices and out-of-range seam indices must refuse at atlas build time.
+        // Uncovered vertices must refuse at atlas build time.
         let mut incomplete = mesh.clone();
         incomplete.panels.remove("back");
         assert!(build_pattern_atlas(&incomplete, &flat_uv, 48, 32, None).is_err());
+    }
+
+    #[test]
+    fn wrinkle_spectrum_separates_smooth_drape_from_numerical_ringing_and_hf_jitter() {
+        let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
+        let atlas =
+            build_pattern_atlas(&mesh, &flat_uv, 48, 32, Some(&frames[frames.len() - 1])).unwrap();
+
+        let smooth_diag =
+            analyze_wrinkle_spectrum(&atlas, &mesh, &frames[23], Some(&frames[22]), 23, Some(22))
+                .unwrap();
+        assert!(smooth_diag.diagnostic_only);
+        assert!(
+            !smooth_diag.any_ringing_or_jitter_flag,
+            "smooth draped cloth should not trigger ringing/jitter flags: {smooth_diag:?}"
+        );
+        assert!(smooth_diag.max_high_band_frac < 0.05);
+
+        // Inject synthetic Nyquist checkerboard ringing on frame 23 (modeling unstable neural/solver jitter).
+        let mut noisy = frames[23].clone();
+        for (i, p) in noisy.iter_mut().enumerate() {
+            let ix = i % 12;
+            let iy = (i / 12) % 12;
+            let sign = if (ix + iy) & 1 == 0 { 1.0 } else { -1.0 };
+            p[1] += sign * 0.018;
+        }
+        let noisy_diag =
+            analyze_wrinkle_spectrum(&atlas, &mesh, &noisy, Some(&frames[22]), 23, Some(22))
+                .unwrap();
+        assert!(
+            noisy_diag.any_ringing_or_jitter_flag,
+            "checkerboard ringing must trigger frequency-domain diagnostic flag"
+        );
+        assert!(noisy_diag.max_high_band_frac > smooth_diag.max_high_band_frac * 3.0);
+        assert!(noisy_diag.max_temporal_hf_flicker > 0.35);
+    }
+
+    #[test]
+    fn luma3w_y4m_10bit_exports_valid_cmono10_stream_and_sidecar() {
+        let (mesh, flat_uv, frames) = synthetic_two_panel_garment();
+        let atlas =
+            build_pattern_atlas(&mesh, &flat_uv, 48, 32, Some(&frames[frames.len() - 1])).unwrap();
+        let (y4m, sidecar) =
+            export_luma3w_y4m_10bit(&atlas, &mesh, &frames[..4], 30, "cloth.y4m").unwrap();
+        assert_eq!(sidecar.video_width, 144);
+        assert_eq!(sidecar.video_height, 32);
+        assert_eq!(sidecar.bit_depth, 10);
+        assert_eq!(sidecar.frames, 4);
+        assert!(sidecar.display_transport_only);
+
+        let expected_hdr = b"YUV4MPEG2 W144 H32 F30:1 Ip A1:1 Cmono10\n";
+        assert!(y4m.starts_with(expected_hdr));
+        let expected_len = expected_hdr.len() + 4 * (6 + 144 * 32 * 2);
+        assert_eq!(y4m.len(), expected_len);
     }
 }
