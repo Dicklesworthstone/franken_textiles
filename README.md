@@ -389,7 +389,7 @@ The installer takes the newest release and the archive for the OS and CPU archit
 - Windows x64 and arm64.
 
 It checks the archive against the release's `SHA256SUMS`, and its minisign signature when `minisign` is
-installed (`--require-signature` makes that mandatory). It runs a test draft on this machine before
+installed (`--require-signature` makes that mandatory; the public key is [`minisign.pub`](minisign.pub)). It runs a test draft on this machine before
 installing into `~/.local/bin`.
 
 Releases are built and signed with dsr, using `--profile dist --features parallel`: fat LTO, and the
