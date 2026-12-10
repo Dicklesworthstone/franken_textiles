@@ -46,8 +46,14 @@ function views(stature: number, jacket: boolean): Record<string, DrapeView> {
   return { Front: { target, span, yaw: -0.35, fitWidth: true }, Back: { target, span, yaw: Math.PI - 0.35, fitWidth: true } };
 }
 const PIECES: Record<string, string> = { back: "Back", front: "Front", sleeve: "Sleeve", tr_front: "Front leg", tr_back: "Back leg",
-  waistband: "Waistband", cuff: "Cuff" };
-const pieceName = (panel: string) => PIECES[panel.replace(/\.[RLC]$/, "")] ?? panel.replace(/_/g, " ");
+  waistband: "Waistband", cuff: "Cuff", collar: "Collar", front_side: "Side front", sleeve_lower: "Forearm",
+  stomacher: "Front panel", chemise: "Chemise insert" };
+// Any other piece: its id in words, without the instance side (".R", ".L").
+const pieceName = (panel: string) => {
+  const base = panel.replace(/\.[RLC]$/, "");
+  const words = base.replace(/_/g, " ");
+  return PIECES[base] ?? words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 export default function OutfitDrape({ outfit, drapes }: { outfit: Outfit; drapes: OutfitDrapeEntry[] }) {
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));
