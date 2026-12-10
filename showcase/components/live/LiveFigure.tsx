@@ -41,6 +41,7 @@ interface Engine {
   canStep(): boolean;
   step(): boolean;
   settle(frames?: number): Promise<Float32Array>;
+  syncPositions(x3: Float32Array): void;
   diagnostics(): Promise<Diagnostics>;
   destroy(): void;
 }
@@ -70,6 +71,9 @@ export type LiveStatus = {
     steps?: number; newton?: number; seconds?: number; differenceMm?: number; offending?: number; message?: string;
     /** certify's repair moved this many vertices (by up to maxMm) before settling */
     repaired?: { vertices: number; maxMm: number } };
+  /** Automatic background refinement of a stationary live GPU pose using the production IPC solver (ftx-wasm). */
+  refine?: { phase: "running" | "done" | "skipped"; settled?: boolean; steps?: number; newton?: number;
+    seconds?: number; differenceMm?: number; reason?: string };
   /** Which cloth is on show: the live one, or the production solver's checked state of the frozen pose. */
   showing?: "live" | "checked";
 };
@@ -119,15 +123,23 @@ function neckBasis([a, b, c]: [THREE.Vector3, THREE.Vector3, THREE.Vector3]) {
   return new THREE.Matrix4().makeBasis(e1, e2, e3);
 }
 
-export default function LiveFigure({ onStatus, command, clothId, garmentId = "bolero" }: {
+export default function LiveFigure({ onStatus, command, clothId, garmentId = "bolero", solverMode, autoRefine = true }: {
   onStatus: (s: LiveStatus) => void;
   command: React.MutableRefObject<((c: LiveCommand) => void) | null>;
   clothId: string;
   garmentId?: string;
+  solverMode?: "vbd" | "nedo";
+  autoRefine?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const report = useRef(onStatus);
+  const autoRefineRef = useRef(autoRefine);
+  const onAutoRefineChange = useRef<((enabled: boolean) => void) | null>(null);
   useEffect(() => { report.current = onStatus; }, [onStatus]);
+  useEffect(() => {
+    autoRefineRef.current = autoRefine;
+    onAutoRefineChange.current?.(autoRefine);
+  }, [autoRefine]);
 
   useEffect(() => {
     const surface = host.current;
@@ -238,8 +250,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
         bytes(BASE + cloth.data).then(async r => new Uint8Array(await r.arrayBuffer())),
       ]);
       if (!alive) return;
-      // ?solver=nedo runs the neural optimizer instead of block descent, for comparison on this machine
-      const nedo = new URLSearchParams(location.search).get("solver") === "nedo";
+      // Explicit solverMode prop takes precedence; otherwise ?solver=nedo runs the neural optimizer
+      const nedo = solverMode ? solverMode === "nedo" : new URLSearchParams(location.search).get("solver") === "nedo";
       const weights = nedo ? await (await bytes("/live/nedo-2026-12-05.ftxnedo")).arrayBuffer() : undefined;
       if (!alive) return;
       engine = await LiveEngine.create(adapter, { solver: nedo ? "nedo" : "vbd", weights,
@@ -249,6 +261,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const settled = await engine.settle();
       if (!alive) return;  // the effect's cleanup destroyed it
       build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header, settled);
+      idleSince = performance.now();
+      refineDirty = true;
+      if (sessionUrl && autoRefineRef.current) {
+        ensureWorker().postMessage({ type: "warmup", header: sessionUrl });
+      }
       Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
       publish();
       // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
@@ -293,6 +310,60 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
     let checks = 0;
     let checker: Worker | null = null;
     let clothColour = "#2f5d3a";
+    // Background production-physics refinement state: after a pose settles on the GPU, refine with ftx-wasm IPC
+    // without blocking interaction, smoothly cross-fade into the refined cloth, and sync it back into the GPU engine.
+    let refineEpoch = 0;
+    let refinePending = false;
+    let refineDirty = true;
+    let idleRefined = false;
+    let idleSince = performance.now();
+    let refineStartCloth: Float32Array | null = null;
+    let refineTransforms: Affine[] | null = null;
+    let blend: { from: Float32Array; to: Float32Array; start: number; durationMs: number; transforms: Affine[] } | null = null;
+    let blendScratch = new Float32Array(0);
+    let hasPosed = false;
+
+    function currentBlendedCloth(now: number): Float32Array | null {
+      if (!blend) return null;
+      const u = Math.min(1, Math.max(0, (now - blend.start) / blend.durationMs));
+      const t = 1 - (1 - u) * (1 - u) * (1 - u);
+      if (blendScratch.length !== blend.to.length) blendScratch = new Float32Array(blend.to.length);
+      for (let i = 0; i < blend.to.length; i++) {
+        blendScratch[i] = blend.from[i] + (blend.to[i] - blend.from[i]) * t;
+      }
+      return blendScratch;
+    }
+
+    function invalidateRefine(markDirty = true) {
+      if (blend && engine) {
+        const mid = currentBlendedCloth(performance.now());
+        if (mid) engine.syncPositions(mid);
+      }
+      refineEpoch++;
+      refinePending = false;
+      refineStartCloth = null;
+      refineTransforms = null;
+      if (markDirty) refineDirty = true;
+      idleRefined = false;
+      blend = null;
+      idleSince = performance.now();
+      if (status.refine) {
+        status.refine = undefined;
+        publish();
+      }
+    }
+
+    onAutoRefineChange.current = (enabled: boolean) => {
+      if (!alive) return;
+      if (!enabled) {
+        invalidateRefine(false);
+      } else {
+        refineDirty = true;
+        idleRefined = false;
+        idleSince = performance.now();
+        if (sessionUrl) ensureWorker().postMessage({ type: "warmup", header: sessionUrl });
+      }
+    };
 
     function writeClothPoints(x: Float32Array) {
       if (!garment) return;
@@ -435,14 +506,15 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       clothColour = material.look.colour;
       garment = dressCloth({
         vertices: m, triangles: meshTris,
+        weld: meshOf ?? undefined,
         seams: garmentHeader.display.seams.map(s => ({ side_a: s.side_a, side_b: s.side_b })),
         panels: Object.fromEntries(garmentHeader.display.pieces.map(p => [p.id, [p.first, p.end] as [number, number]])),
       }, Float32Array.from(flat, v => v / 1000), material.look, {
         sewn: toThree(meshXyz),
         edge: material.edge ?? "braid",
-        // Extrude real fabric thickness (face + reverse + rounded edge rim) clamped inside contact/inset clearance
-        // (body plaster is inset 2.5 mm + 2.0 mm contact offset = 4.5 mm gap; cloth-cloth penalty radius is 3.0 mm).
-        thickness: Math.min(material.look.thickness, 0.0018),
+        // Physical cloth thickness (face + reverse + cut-edge hem/braid rim, excluding sewn seams via weld)
+        // scaled safely below body contact + plaster inset (4.5 mm) and self-contact barrier (3.0 mm).
+        thickness: Math.min(material.look.thickness * 0.55, 0.0011),
       });
       garment.tintAmount.value = 0;
       writeClothPoints(settled);
@@ -485,6 +557,8 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       canvas.setPointerCapture(event.pointerId);
       orbit.enabled = false;
       goal = null;
+      hasPosed = true;
+      invalidateRefine(true);
       plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), g.point);
       engine.poser.grab(g.bone, toFtx(g.point));
       drag = { target: toFtx(g.point) };
@@ -506,6 +580,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       drag = null;
       engine?.poser.release();
       orbit.enabled = true;
+      idleSince = performance.now();
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       status.grabbing = undefined;
       publish();
@@ -517,7 +592,12 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     command.current = (c: LiveCommand) => {
       if (!engine) return;
-      if (c.kind === "preset" || c.kind === "reset") { resume(); goal = engine.poser.preset(c.kind === "reset" ? "rest" : c.name); }
+      if (c.kind === "preset" || c.kind === "reset") {
+        resume();
+        hasPosed = true;
+        invalidateRefine(true);
+        goal = engine.poser.preset(c.kind === "reset" ? "rest" : c.name);
+      }
       if (c.kind === "check") check();
       if (c.kind === "resume") resume();
       if (c.kind === "show" && frozen) { status.showing = c.which; publish(); }
@@ -549,53 +629,94 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       garment.tintAmount.value = 0.9;
     }
 
+    function ensureWorker() {
+      if (checker) return checker;
+      checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
+      checker.onmessage = (event: MessageEvent) => {
+        const reply = event.data;
+        if (!alive || !reply) return;
+        if (reply.type === "warmed") return;
+        if (reply.type === "refined" || reply.type === "refine_error") {
+          if (frozen || drag || goal || reply.id !== refineEpoch || !autoRefineRef.current || !engine) return;
+          refinePending = false;
+          refineDirty = false;
+          if (reply.type === "refine_error") {
+            status.refine = { phase: "skipped", reason: reply.message };
+            publish();
+            return;
+          }
+          const r = reply.report;
+          if (r.refusal) {
+            status.refine = { phase: "skipped", reason: refusalWords(r), seconds: reply.seconds };
+            publish();
+            return;
+          }
+          const refined = Float32Array.from(r.cloth);
+          const baseline = refineStartCloth ?? engine.latest.positions;
+          let worst = 0;
+          for (let i = 0; i < refined.length; i += 3) {
+            worst = Math.max(worst, Math.hypot(refined[i] - baseline[i], refined[i + 1] - baseline[i + 1], refined[i + 2] - baseline[i + 2]));
+          }
+          const xforms = refineTransforms ?? history.get(engine.latest.frame) ?? engine.transforms();
+          blend = { from: engine.latest.positions.slice(), to: refined, start: performance.now(), durationMs: 320, transforms: xforms };
+          status.refine = { phase: "done", settled: r.settled, steps: r.steps, newton: r.newton_iterations,
+            seconds: reply.seconds, differenceMm: worst * 1000 };
+          publish();
+          return;
+        }
+        if (!frozen || reply.id !== frozen.id) return;
+        if (reply.type === "progress") status.check = { phase: "running", line: reply.line };
+        else if (reply.type === "error") status.check = { phase: "error", message: reply.message };
+        else if (reply.type === "certified") {
+          const r = reply.report;
+          if (r.refusal) {
+            status.check = { phase: "refused", message: refusalWords(r), offending: r.offending_vertices?.length ?? 0, seconds: reply.seconds };
+            showOffending(r.offending_vertices ?? []);
+          } else {
+            const checked = Float32Array.from(r.cloth);
+            let worst = 0;
+            for (let i = 0; i < checked.length; i += 3) {
+              worst = Math.max(worst, Math.hypot(checked[i] - frozen.live[i], checked[i + 1] - frozen.live[i + 1], checked[i + 2] - frozen.live[i + 2]));
+            }
+            frozen.checked = checked;
+            status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
+              seconds: reply.seconds, differenceMm: worst * 1000,
+              repaired: r.repaired?.vertices ? { vertices: r.repaired.vertices, maxMm: 1000 * r.repaired.max_displacement_m } : undefined };
+            status.showing = "checked";
+          }
+        }
+        publish();
+      };
+      // a worker that could not load (or died) never replies: say so instead of "starting" for ever
+      checker.onerror = () => {
+        checker?.terminate();
+        checker = null;
+        if (refinePending) {
+          refinePending = false;
+          refineDirty = false;
+          status.refine = { phase: "skipped", reason: "The production solver could not start in this browser." };
+          publish();
+        }
+        if (!frozen) return;
+        status.check = { phase: "error", message: "The production solver could not start in this browser." };
+        publish();
+      };
+      return checker;
+    }
+
     // Freeze the pose on show and hand it to the production solver (public/live/engine/check-worker.mjs).
     function check() {
       if (!engine || !rigModule || !sessionUrl) return;
-      const transforms = history.get(engine.latest.frame) ?? engine.transforms();
-      frozen = { id: ++checks, live: engine.latest.positions.slice(), transforms, checked: null };
+      const liveNow = blend ? blend.to.slice() : engine.latest.positions.slice();
+      const transforms = blend ? blend.transforms : (history.get(engine.latest.frame) ?? engine.transforms());
+      invalidateRefine(false);
+      frozen = { id: ++checks, live: liveNow, transforms, checked: null };
       const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
       status.check = { phase: "running", line: "starting the production solver" };
       status.showing = "live";
       publish();
-      if (!checker) {
-        checker = new Worker("/live/engine/check-worker.mjs", { type: "module" });
-        checker.onmessage = (event: MessageEvent) => {
-          const reply = event.data;
-          if (!frozen || reply.id !== frozen.id) return;
-          if (reply.type === "progress") status.check = { phase: "running", line: reply.line };
-          else if (reply.type === "error") status.check = { phase: "error", message: reply.message };
-          else if (reply.type === "certified") {
-            const r = reply.report;
-            if (r.refusal) {
-              status.check = { phase: "refused", message: refusalWords(r), offending: r.offending_vertices?.length ?? 0, seconds: reply.seconds };
-              showOffending(r.offending_vertices ?? []);
-            } else {
-              const checked = Float32Array.from(r.cloth);
-              let worst = 0;
-              for (let i = 0; i < checked.length; i += 3) {
-                worst = Math.max(worst, Math.hypot(checked[i] - frozen.live[i], checked[i + 1] - frozen.live[i + 1], checked[i + 2] - frozen.live[i + 2]));
-              }
-              frozen.checked = checked;
-              status.check = { phase: "done", settled: r.settled, residualN: r.residual_n, steps: r.steps, newton: r.newton_iterations,
-                seconds: reply.seconds, differenceMm: worst * 1000,
-                repaired: r.repaired?.vertices ? { vertices: r.repaired.vertices, maxMm: 1000 * r.repaired.max_displacement_m } : undefined };
-              status.showing = "checked";
-            }
-          }
-          publish();
-        };
-        // a worker that could not load (or died) never replies: say so instead of "starting" for ever
-        checker.onerror = () => {
-          checker?.terminate();
-          checker = null;
-          if (!frozen) return;
-          status.check = { phase: "error", message: "The production solver could not start in this browser." };
-          publish();
-        };
-      }
       // repair: the production solver may lift cloth that sits within its 1.5 mm clearance by up to 1 cm (and says so)
-      checker.postMessage({ type: "certify", id: frozen.id, header: sessionUrl, collision, cloth: frozen.live,
+      ensureWorker().postMessage({ type: "certify", id: frozen.id, header: sessionUrl, collision, cloth: frozen.live,
         settings: { repair: { max_displacement_m: 0.01 } } });
     }
     function resume() {
@@ -604,6 +725,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       if (garment) garment.tintAmount.value = 0;
       status.check = undefined;
       status.showing = undefined;
+      idleSince = performance.now();
       publish();
     }
 
@@ -621,18 +743,48 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       raf = requestAnimationFrame(tick);
       // The form moves in cloth time: one submitted frame is `substeps` steps of `dt`, whatever the wall clock does,
       // so a slow GPU slows the posing down with it instead of letting the form outrun the cloth.
-      if (!frozen && engine.canStep()) {
+      // Once background production IPC refinement settles a stationary pose, pause redundant idle GPU steps until
+      // the user drags or selects another pose (zero resting drift or energy pumping).
+      const stepping = !frozen && !idleRefined && !blend;
+      if (stepping && engine.canStep()) {
         const clothDt = engine.substeps * engine.dt;
-        if (drag) engine.poser.solve(drag.target, clothDt);
-        else if (goal && engine.poser.approach(goal, clothDt)) goal = null;
+        if (drag) {
+          engine.poser.solve(drag.target, clothDt);
+          idleSince = now;
+        } else if (goal) {
+          if (engine.poser.approach(goal, clothDt)) { goal = null; idleSince = now; }
+        }
         history.set(engine.frame, engine.transforms());
         engine.step();
+      }
+      // After the pose sits still for a short beat, ask the production IPC worker to refine the live approximation.
+      const settleWaitMs = hasPosed ? 750 : 1400;
+      if (stepping && !drag && !goal && autoRefineRef.current && sessionUrl && rigModule
+          && refineDirty && !refinePending && now - idleSince >= settleWaitMs) {
+        const transforms = history.get(engine.latest.frame) ?? engine.transforms();
+        const collision = rigModule.skin(engine.rig.surfaces.collision, transforms);
+        const liveCloth = engine.latest.positions.slice();
+        refineStartCloth = liveCloth;
+        refineTransforms = transforms;
+        refinePending = true;
+        status.refine = { phase: "running" };
+        publish();
+        ensureWorker().postMessage({
+          type: "refine",
+          id: refineEpoch,
+          header: sessionUrl,
+          collision,
+          cloth: liveCloth,
+          settings: { max_steps: 24, settle_speed_m_s: 0.004, quiet_steps: 2, repair: { max_displacement_m: 0.015 } },
+        });
       }
       const frame = engine.frame - 1;
       // Draw the form in the pose the cloth on show was solved with (the readback lags a frame or two).
       const shown = engine.latest.frame;
-      const transforms = frozen ? frozen.transforms : history.get(shown) ?? history.get(frame) ?? engine.transforms();
-      if (!frozen) for (const k of history.keys()) if (k < shown) history.delete(k);
+      const transforms = frozen ? frozen.transforms
+        : blend ? blend.transforms
+        : history.get(shown) ?? history.get(frame) ?? engine.transforms();
+      if (!frozen && !blend) for (const k of history.keys()) if (k < shown) history.delete(k);
       if (bodyGeometry && rigModule) {
         displayRows = rigModule.skin(engine.rig.surfaces.display, transforms);
         const pos = bodyGeometry.getAttribute("position") as THREE.BufferAttribute;
@@ -648,9 +800,26 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
           capRig.cap.quaternion.setFromRotationMatrix(turn);
         }
       }
-      if (garment && (frozen || shown >= 0)) {
-        const x = frozen ? (status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live) : engine.latest.positions;
-        writeClothPoints(x);
+      if (garment) {
+        if (frozen) {
+          const x = status.showing === "checked" && frozen.checked ? frozen.checked : frozen.live;
+          writeClothPoints(x);
+        } else if (blend) {
+          const elapsed = now - blend.start;
+          if (elapsed >= blend.durationMs) {
+            const settledRefined = blend.to;
+            engine.syncPositions(settledRefined);
+            history.set(engine.latest.frame, blend.transforms);
+            writeClothPoints(settledRefined);
+            blend = null;
+            idleRefined = true;
+          } else {
+            const mid = currentBlendedCloth(now);
+            if (mid) writeClothPoints(mid);
+          }
+        } else if (shown >= 0) {
+          writeClothPoints(engine.latest.positions);
+        }
       }
       orbit.update();
       renderer.render(scene, camera);
@@ -658,11 +827,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       if (now - statsFrom > 1000) {
         const cloth = engine.latest.time;
         status.fps = Math.round((framesSince * 1000) / (now - statsFrom));
-        status.speed = (cloth - clothFrom) / ((now - statsFrom) / 1000);
+        status.speed = idleRefined ? undefined : (cloth - clothFrom) / ((now - statsFrom) / 1000);
         clothFrom = cloth;
         statsFrom = now;
         framesSince = 0;
-        if (!diagBusy) {
+        if (!diagBusy && !idleRefined) {
           diagBusy = true;
           engine.diagnostics().then(d => {
             diagBusy = false;
@@ -678,6 +847,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
 
     return () => {
       alive = false;
+      onAutoRefineChange.current = null;
       cancelAnimationFrame(raf);
       command.current = null;
       checker?.terminate();
@@ -696,7 +866,7 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       renderer.dispose();
       canvas.remove();
     };
-  }, [clothId, garmentId, command]);
+  }, [clothId, garmentId, solverMode, command]);
 
   return <div ref={host} className="live-stage" />;
 }

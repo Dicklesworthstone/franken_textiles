@@ -43,7 +43,11 @@ export default function LivePose() {
       {start && !live && !gone && <p className="lb-live-state micro" role="status">Starting the live figure on your graphics card&hellip;</p>}
       {offer && !start && <button type="button" className="lb-live-start" onClick={() => { setOffer(false); setStart(true); }}>
         Pose it live on this device</button>}
-      {live && <p className="lb-live-state micro" role="status">Live &middot; drag the form</p>}
+      {live && <p className="lb-live-state micro" role="status">{status.refine?.phase === "running"
+        ? "Live · refining with production IPC…"
+        : status.refine?.phase === "done"
+        ? "Live · refined (production IPC) · drag the form"
+        : "Live · drag the form"}</p>}
     </div>
     {live && <div className="lb-live-poses" role="group" aria-label="Poses">
       {[["rest", "Stand"], ["arms up", "Arms up"], ["wave", "Wave"], ["bend and turn", "Bend and turn"]].map(([name, label]) =>

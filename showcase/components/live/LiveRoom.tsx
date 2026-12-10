@@ -37,6 +37,13 @@ function stateLine(s: LiveStatus, garment: string) {
     case "checking": return "Looking for a graphics card";
     case "loading": return `Loading the form and the ${garment}`;
     case "live": {
+      if (s.refine?.phase === "running") {
+        return [`Live on ${s.adapter ?? "your GPU"}`, "refining with production IPC…"].join(" · ");
+      }
+      if (s.refine?.phase === "done") {
+        const diff = s.refine.differenceMm !== undefined ? `Δ ${s.refine.differenceMm.toFixed(1)} mm` : "";
+        return [`Live on ${s.adapter ?? "your GPU"}`, "refined (production IPC)", diff].filter(Boolean).join(" · ");
+      }
       const speed = s.speed === undefined ? "" : s.speed >= 0.95 ? "real time" : `${s.speed.toFixed(2)}× real time`;
       return [`Live on ${s.adapter ?? "your GPU"}`, speed, s.fps ? `${s.fps} fps` : ""].filter(Boolean).join(" · ");
     }
@@ -49,7 +56,8 @@ export default function LiveRoom() {
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<LiveStatus>({ phase: "checking" });
   const [garment, setGarment] = useState<GarmentId>("bolero");
-  const [nedo, setNedo] = useState(false);
+  const [solver, setSolver] = useState<"vbd" | "nedo">("vbd");
+  const [autoRefine, setAutoRefine] = useState(true);
   const [cloths, setCloths] = useState<LiveCloth[]>([]);
   const [cloth, setCloth] = useState("default");
   const [pose, setPose] = useState("rest");
@@ -64,9 +72,20 @@ export default function LiveRoom() {
       setGarment(initial.id);
       setCloth(initial.defaultCloth);
     }
-    setNedo(params.get("solver") === "nedo");
+    setSolver(params.get("solver") === "nedo" ? "nedo" : "vbd");
+    if (params.get("refine") === "0") setAutoRefine(false);
     setReady(true);
   }, []);
+  const selectSolver = (next: "vbd" | "nedo") => {
+    if (next === solver) return;
+    setStatus({ phase: "checking" });
+    setSolver(next);
+    setPose("rest");
+    const url = new URL(location.href);
+    if (next === "nedo") url.searchParams.set("solver", "nedo");
+    else url.searchParams.delete("solver");
+    history.replaceState(null, "", url.pathname + url.search);
+  };
   useEffect(() => {
     if (!ready) return;
     let alive = true;
@@ -82,8 +101,7 @@ export default function LiveRoom() {
   const live = status.phase === "live";
   const g = GARMENTS.find(x => x.id === garment)!;
   const garmentWord = g.name.split(",")[0].toLowerCase().replace("zouave ", "");
-  const nedoHref = garment === "bolero" ? "/live/?solver=nedo" : `/live/?garment=${garment}&solver=nedo`;
-  const vbdHref = garment === "bolero" ? "/live/" : `/live/?garment=${garment}`;
+  const nedo = solver === "nedo";
 
   return <>
     <SiteHeader />
@@ -100,8 +118,8 @@ export default function LiveRoom() {
         </header>
 
         <div className="live-bench">
-          <figure className="live-figure" data-phase={status.phase}>
-            {ready ? <LiveFigure key={garment} onStatus={onStatus} command={command} clothId={cloth} garmentId={garment} /> : <div className="live-stage" />}
+          <figure className="live-figure" data-phase={status.phase} data-refine={status.refine?.phase ?? ""}>
+            {ready ? <LiveFigure key={garment} onStatus={onStatus} command={command} clothId={cloth} garmentId={garment} solverMode={solver} autoRefine={autoRefine} /> : <div className="live-stage" />}
             <figcaption className="live-state">
               <span className="live-dot" aria-hidden="true" /><span role="status" aria-live="polite">{stateLine(status, garmentWord)}</span>
             </figcaption>
@@ -139,6 +157,18 @@ export default function LiveRoom() {
               <p className="live-note">Each cloth is a measured specimen, sewn on by the production solver.</p>
             </>}
 
+            <h2 className="live-h2">Solver</h2>
+            <div className="live-chips" role="group" aria-label="Solver">
+              <button type="button" aria-pressed={!nedo} onClick={() => selectSolver("vbd")}>VBD</button>
+              <button type="button" aria-pressed={nedo} onClick={() => selectSolver("nedo")}>NeDO + VBD</button>
+            </div>
+            <div className="live-chips" role="group" aria-label="Physics refinement">
+              <button type="button" aria-pressed={autoRefine} onClick={() => setAutoRefine(true)}>Refine (IPC)</button>
+              <button type="button" aria-pressed={!autoRefine} onClick={() => setAutoRefine(false)}>GPU only</button>
+            </div>
+            <p className="live-note">While moving, your GPU runs {nedo ? "the guarded NeDO learned optimizer polished by block descent" : "vertex block descent"} on principal compression softening and Discrete Shells bending.
+              {autoRefine ? " When a pose comes to rest, the production IPC solver refines it in the background and syncs the equilibrium back." : " Background production IPC refinement is paused."}</p>
+
             <h2 className="live-h2">Check</h2>
             <p className="live-note">Freeze the pose and let the production solver, the one that drafts and drapes every
               garment on this site, settle it to its own tolerance in your browser.</p>
@@ -167,17 +197,22 @@ export default function LiveRoom() {
             <p className="live-note">{g.print.note}</p>
 
             <dl className="live-readout">
-              <div><dt>Solver</dt><dd>{nedo ? "NeDO (2026-12-05) + block descent, WebGPU" : "Vertex block descent, WebGPU"}</dd></div>
+              <div><dt>Solver</dt><dd>{nedo ? "NeDO + VBD, WebGPU" : "VBD, WebGPU"}{autoRefine ? " → IPC" : ""}</dd></div>
+              <div><dt>Refinement</dt><dd>{!autoRefine ? "Off (GPU only)"
+                : status.refine?.phase === "running" ? "Refining (IPC)…"
+                : status.refine?.phase === "done" ? `IPC · Δ ${status.refine.differenceMm?.toFixed(1) ?? "0.0"} mm (${status.refine.seconds?.toFixed(1) ?? "0"} s)`
+                : status.refine?.phase === "skipped" ? "Skipped (not admitted)"
+                : "Ready on pause"}</dd></div>
               <div><dt>Cloth vertices</dt><dd>{status.vertices?.toLocaleString("en") ?? "–"}</dd></div>
               <div><dt>Time step</dt><dd>1/300 s × 5 per frame</dd></div>
               <div><dt>Clearance</dt><dd>{status.clearanceMm === undefined ? "–" : `${status.clearanceMm.toFixed(1)} mm`}</dd></div>
             </dl>
-            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy, colour by
-              colour, in WebGPU compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024.
-              The neural optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs on
-              request, guarded as the production solver guards it: every step keeps NeDO&rsquo;s lowest-energy iterate,
-              never one that raised the energy, and block descent finishes it:{" "}
-              {nedo ? <>currently active (<a href={vbdHref}>switch back to vertex block descent</a>).</> : <><a href={nedoHref}>{nedoHref}</a>.</>}</p>
+            <p className="live-credit">Each cloth vertex takes a Newton step on the production cloth energy (principal
+              compression softening + Discrete Shells bending + Rayleigh internal damping), colour by colour, in WebGPU
+              compute shaders: Chen, Liu, Yang &amp; Yuksel, <i>Vertex Block Descent</i>, SIGGRAPH 2024. The neural
+              optimizer NeDO (Zhou et al., 2026, Apache-2.0, <a href="/live/NOTICE.txt">notice</a>) runs guarded by the
+              same monotone energy check and polished by block descent; stationary poses refine automatically with the
+              production IPC solver in WebAssembly.</p>
           </aside>
         </div>
       </div>

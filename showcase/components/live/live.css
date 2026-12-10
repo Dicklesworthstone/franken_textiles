@@ -15,6 +15,8 @@
   background:#fffdf8e8;border:1px solid #ddd6c8;font:500 12.5px/1.2 var(--sans);color:var(--ink);pointer-events:none}
 .live-dot{width:8px;height:8px;border-radius:50%;background:#7c9a6a}
 .live-figure[data-phase=checking] .live-dot,.live-figure[data-phase=loading] .live-dot{background:var(--rust);animation:live-pulse 1.1s ease-in-out infinite}
+.live-figure[data-phase=live][data-refine=running] .live-dot{background:#c58a2b;animation:live-pulse 1.1s ease-in-out infinite}
+.live-figure[data-phase=live][data-refine=done] .live-dot{background:#2f6a45}
 .live-figure[data-phase=failed] .live-dot,.live-figure[data-phase=unsupported] .live-dot{background:#9b2c2c}
 @keyframes live-pulse{50%{opacity:.3}}
 .live-fallback{position:absolute;inset:auto 14px 50px 14px;padding:14px 16px;border-radius:8px;background:#fffdf8;border:1px solid #d9b3a6;max-width:640px}
