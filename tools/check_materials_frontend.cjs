@@ -22915,13 +22915,14 @@ const checkedPrimary=' {"schema":"fabric-measurements/1","records":[],"primary":
 const checkedEffective=' {"schema":"fabric-measurements/1","records":[],"measurement_imports":["original photo evidence"],"probe":-0.0,"source_sequence":18446744073709551615}\r\n';
 const checkedBodyFit=' {"schema":"ftx-body-fit/1","source_sequence":18446744073709551615,"probe":-0.0}\r\n';
 const checkedSettings={self_contact_mm:2,two_start:true,arm_abduction_deg:50,legs:'seated',leg_fraction:0.25,max_settle_steps:8};
+const checkedNedo={kind:'nedo',iterations:12,polish:'fixed_iterations',truncation:'dat',inertial_predictor:true,monotone_guard:true};
 const checkedAction=p=>descendants(p.e.outputs).find(n=>n.tag==='button'&&n.textContent==='Continue checked garment in Pattern Workbench');
 function checkedPacket(token,body=false) {
   return {type:'ftx-material-pattern',token,pattern:new Blob([checkedPattern]),source_sha256:'ac'.repeat(32),
     evaluatedInputs:{fit:new Blob([checkedFit]),measurements:new Blob([checkedEffective]),
       ...(body?{model:new Blob([new Uint8Array([1,3,5])]),bodyFit:new Blob([checkedBodyFit]),drapeSettings:{...checkedSettings}}:{})}};
 }
-async function checkedMaterialPage(op='exports',authored=false,accepted=false,subdivision=false) {
+async function checkedMaterialPage(op='exports',authored=false,accepted=false,subdivision=false,nedoWeights=null) {
   const p=await pageModule();await p.load();
   await p.e.bind.onclick();p.emit({pattern:{pieces:[{id:'front'}]},pattern_json:checkedPattern,pieces:[],pattern_sha256:'ac'.repeat(32)});
   p.select('measurements',checkedPrimary);p.e.measurements.handlers.change();p.select('fit',checkedFit);p.e.fit.handlers.change();
@@ -22932,6 +22933,10 @@ async function checkedMaterialPage(op='exports',authored=false,accepted=false,su
     p.e.bodyArmDeg.value='50';p.e.selfContact.checked=true;p.e.twoStart.checked=true;
     p.e.drapeLegs.value='seated';p.e.drapeLegFraction.value='0.25';p.e.maxSettleSteps.value='8';
     p.e.splitTimeSteps.checked=subdivision;
+    if(nedoWeights){
+      p.e.drapeNewtonStrategy.value='nedo_fixed';p.e.drapeNewtonStrategy.handlers.change();p.e.drapeNedoIterations.value='12';
+      p.e.drapeNedoWeightsFile.files=[new Blob([nedoWeights])];p.e.drapeNedoWeightsFile.handlers.change();
+    }
     p.e.bodyFitConsent.checked=accepted;p.e.bodyFitConsent.handlers.change();
   }
   await p.e[op].onclick();const request=p.current().messages.at(-1);
@@ -22981,6 +22986,7 @@ test('checked garment sender freezes evaluated sources and model before transfer
     const data=popup.messages[0].data,context=data.evaluatedInputs;
     assert.equal(await data.pattern.text(),checkedPattern);assert.equal(await context.fit.text(),checkedFit);
     assert.equal(await context.measurements.text(),checkedEffective);assert.notEqual(await context.measurements.text(),checkedPrimary);
+    assert.equal(context.nedoWeights,undefined,'Ordinary checks do not transfer unused weights');
     if(op==='fold'){
       assert.deepEqual([...new Uint8Array(await context.model.arrayBuffer())],[1,3,5]);
       assert.equal(await context.bodyFit.text(),checkedBodyFit);assert.deepEqual(plain(context.drapeSettings),checkedSettings);
@@ -23145,6 +23151,123 @@ test('checked garment receiver keeps export-only evidence and ordinary drape mod
     await p.e.go.handlers.click();assert.ok(p.messages.findLast(m=>m.type==='run').req.includes(checkedEffective));p.result();
     if(body){assert.equal(p.e.foldGo.disabled,false);await p.e.foldGo.handlers.click();assert.equal(p.last('fold').bodyFit,null);assert.equal(p.last('fold').armDeg,50);}
     else assert.equal(p.e.foldGo.disabled,true,'Exports carry no model that was not evaluated');
+  }
+});
+
+test('checked NeDO handoffs preserve evaluated weights through both workbenches and require fresh native validation',async()=>{
+  const bytes=new Uint8Array([70,84,88,78,69,68,79,49]),info={header:{width:96,depth:1},param_count:12,payload_sha256:'a'.repeat(64)};
+  const {p,request,publish}=await checkedMaterialPage('fold',false,false,false,bytes);
+  assert.deepEqual(plain(request.newtonStrategy),checkedNedo);publish();
+  new Uint8Array(request.nedoWeights).fill(9);checkedAction(p).onclick();
+  const popup=p.popups[0],token=new URL(popup.url).searchParams.get('materialImport');
+  await p.windowEvents.message({origin:'https://unit.invalid',source:popup.target,data:{type:'ftx-material-pattern-ready',token}});
+  const packet=popup.messages[0].data;
+  assert.deepEqual([...new Uint8Array(await packet.evaluatedInputs.nedoWeights.arrayBuffer())],[...bytes]);
+  const q=draftingPage({materialToken:token});
+  q.emit({type:'nedoWeightsReady',request:0,info}); // A previously ready receiver cannot supply this handoff's weights.
+  await q.windowEvents.message({origin:'https://unit.invalid',source:q.opener,data:packet});
+  const validation=q.last('nedoWeights');assert.ok(validation.request>0);assert.ok(q.last('clearNedoWeights'));
+  assert.deepEqual([...new Uint8Array(validation.bytes)],[...bytes]);assert.equal(q.e.drapeNewtonStrategy.value,'nedo_fixed');
+  q.emit({type:'bodyReady',request:q.last('body').request});await q.e.go.handlers.click();
+  q.result(undefined,{roundSources:{pattern:checkedPattern,measurements:checkedEffective,fit:checkedFit}});
+  q.emit({type:'nedoWeightsReady',request:0,info});await q.e.foldGo.handlers.click();await q.e.chooseMaterials.handlers.click();
+  assert.equal(q.last('fold'),undefined);assert.equal(q.popups.length,0,'Neither drape nor onward transfer may borrow previously validated weights');
+  q.emit({type:'nedoWeightsReady',request:validation.request,info});await q.e.foldGo.handlers.click();
+  assert.equal(q.last('fold').nedoWeights,validation.request);assert.deepEqual(plain(q.last('fold').newtonStrategy),checkedNedo);
+  const report={gating:[],numerical:{nedo:{polish:'fixed_iterations',truncation:'dat',nedo_iterations_total:12,fixed_budget_steps:1,
+    weights_sha256:info.payload_sha256,no_claim:'Fixed-budget NeDO is not a Newton equilibrium certificate.'}}};
+  q.emit({type:'folded',request:q.last('fold').request,report,reportText:JSON.stringify(report),viewer:'<html/>'});
+  assert.match(q.e.foldSummary.innerHTML,/not a Newton equilibrium certificate/);
+  new Uint8Array(validation.bytes).fill(7);
+  const download=q.e.materialImportFiles.children.find(a=>a.download==='nedo-weights.ftxnedo');
+  assert.deepEqual([...new Uint8Array(await q.live.get(download.href).arrayBuffer())],[...bytes]);
+  await q.e.chooseMaterials.handlers.click();const back=q.popups[0],roundToken=new URL(back.url).searchParams.get('roundImport');
+  await q.windowEvents.message({origin:'https://unit.invalid',source:back,data:{type:'ftx-round-sources-ready',token:roundToken}});
+  const returned=back.messages[0].data;assert.deepEqual(plain(returned.drapeSettings.newton_strategy),checkedNedo);
+  const r=await pageModule({roundToken});r.e.drapeNedoWeightsFile.files=[new Blob([new Uint8Array([99])])];
+  await r.windowEvents.message({origin:'https://unit.invalid',source:r.opener,data:returned});await r.bind();await r.e.fold.onclick();
+  assert.deepEqual([...new Uint8Array(r.current().messages.at(-1).nedoWeights)],[...bytes],'The transferred snapshot replaces an unrelated file selection');
+  r.emit({});r.e.drapeNedoWeightsFile.files=[new Blob([new Uint8Array([3,4])])];r.e.drapeNedoWeightsFile.handlers.change();
+  assert.equal(r.e.receivedBodyFiles.children.some(a=>a.download==='nedo-weights.ftxnedo'),false);
+  await r.e.fold.onclick();assert.deepEqual([...new Uint8Array(r.current().messages.at(-1).nedoWeights)],[3,4]);
+});
+
+test('NeDO handoffs refuse missing or malformed sources and native refusal cannot fall back to earlier weights',async()=>{
+  const token='8'.repeat(32),files={pattern:new Blob([checkedPattern]),measurements:new Blob([checkedEffective]),fit:new Blob([checkedFit])};
+  class Oversized extends Blob {get size(){return 16*1024*1024+1;}}
+  class Misreported extends Blob {arrayBuffer(){return Promise.resolve(new ArrayBuffer(0));}}
+  for(const weights of [undefined,new Blob([]),new Oversized(['x']),new Misreported(['x'])]){
+    const p=draftingPage({materialToken:token}),packet=checkedPacket(token,true);
+    packet.evaluatedInputs.drapeSettings.newton_strategy=checkedNedo;packet.evaluatedInputs.nedoWeights=weights;
+    p.emit({type:'nedoWeightsReady',request:0});
+    await p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:packet});
+    assert.equal(p.last('nedoWeights'),undefined);assert.equal(p.last('body'),undefined);assert.match(p.e.traceImportText.textContent,/refused/i);
+    const q=await pageModule({roundToken:token});q.e.drapeNedoWeightsFile.files=[new Blob(['unrelated'])];
+    await q.windowEvents.message({origin:'https://unit.invalid',source:q.opener,data:{type:'ftx-round-sources',token,files,
+      drapeSettings:{...checkedSettings,newton_strategy:checkedNedo},nedoWeights:weights}});
+    assert.equal(q.e.bind.disabled,true);assert.match(q.e.roundImportText.textContent,/refused/i);
+  }
+  const p=draftingPage({materialToken:token}),packet=checkedPacket(token,true);
+  packet.evaluatedInputs.bodyFit=null;packet.evaluatedInputs.drapeSettings.newton_strategy=checkedNedo;
+  packet.evaluatedInputs.nedoWeights=new Blob(['invalid native weight encoding']);
+  await p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:packet});
+  p.emit({type:'error',op:'nedoWeights',request:p.last('nedoWeights').request,message:'NeDO header checksum mismatch'});
+  assert.match(p.e.errorText.textContent,/checksum mismatch/);
+  assert.equal(p.e.materialImportFiles.children.some(a=>a.download==='nedo-weights.ftxnedo'),false);
+  p.emit({type:'bodyReady',request:p.last('body').request});await p.e.go.handlers.click();p.result(undefined,{roundSources:{pattern:'{}',measurements:'{}',fit:'{}'}});
+  await p.e.foldGo.handlers.click();await p.e.chooseMaterials.handlers.click();assert.equal(p.last('fold'),undefined);assert.equal(p.popups.length,0);
+  for(const direction of ['material','round']){
+    const q=direction==='material'?draftingPage({materialToken:token}):await pageModule({roundToken:token});
+    const data=direction==='material'?checkedPacket(token,true):{type:'ftx-round-sources',token,files,drapeSettings:checkedSettings};
+    (direction==='material'?data.evaluatedInputs:data).nedoWeights=new Blob(['unused']);
+    await q.windowEvents.message({origin:'https://unit.invalid',source:q.opener,data});
+    assert.match((direction==='material'?q.e.traceImportText:q.e.roundImportText).textContent,/unused weights/);
+  }
+});
+
+test('NeDO handoffs cancel late byte reads, validation replies and unsent snapshots after source edits',async()=>{
+  const token='9'.repeat(32);
+  for(const direction of ['material','round'])for(const change of ['clear','strategy','weights']){
+    const p=direction==='material'?draftingPage({materialToken:token}):await pageModule({roundToken:token});
+    const pending=deferred(),started=deferred();class WaitingWeights extends Blob {arrayBuffer(){started.resolve();return pending.promise;}}
+    const packet=direction==='material'?checkedPacket(token,true):{type:'ftx-round-sources',token,
+      files:{pattern:new Blob([checkedPattern]),measurements:new Blob([checkedEffective]),fit:new Blob([checkedFit])},
+      drapeSettings:{...checkedSettings,newton_strategy:checkedNedo}};
+    const context=direction==='material'?packet.evaluatedInputs:packet;
+    context.drapeSettings.newton_strategy=checkedNedo;context.nedoWeights=new WaitingWeights(['weights']);
+    const reading=p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:packet});await started.promise;
+    if(change==='clear'){if(direction==='material')await p.e.clearTraceImport.handlers.click();else p.e.clearRoundImport.onclick();}
+    if(change==='strategy'){p.e.drapeNewtonStrategy.value='projected';await p.e.drapeNewtonStrategy.handlers.change();}
+    if(change==='weights'){
+      const el=p.e[direction==='material'?'nedoWeightsFile':'drapeNedoWeightsFile'];el.files=[new Blob(['manual'])];await el.handlers.change();
+    }
+    pending.resolve(utf8Buffer('weights'));await reading;
+    if(direction==='material'){
+      assert.equal(p.last('body'),undefined);assert.equal(p.e.materialImportFiles.children.length,0);
+      assert.equal(p.messages.filter(m=>m.type==='nedoWeights').length,change==='weights'?1:0);
+    }else{assert.equal(p.e.bind.disabled,true);assert.equal(p.e.receivedBodyFiles.children.length,0);}
+  }
+  const p=draftingPage({materialToken:token}),packet=checkedPacket(token,true);
+  packet.evaluatedInputs.drapeSettings.newton_strategy=checkedNedo;packet.evaluatedInputs.nedoWeights=new Blob(['weights']);
+  await p.windowEvents.message({origin:'https://unit.invalid',source:p.opener,data:packet});const request=p.last('nedoWeights').request;
+  await p.e.clearTraceImport.handlers.click();p.emit({type:'nedoWeightsReady',request});
+  assert.equal(p.e.materialImportFiles.children.length,0);assert.equal(p.e.nedoWeightsStatus.textContent,'');
+  for(const direction of ['material','round'])for(const change of ['weights','iterations']){
+    let p,popup,token;
+    if(direction==='material'){
+      const setup=await checkedMaterialPage('fold',false,false,false,new Uint8Array([1]));p=setup.p;setup.publish();checkedAction(p).onclick();
+      popup=p.popups[0];token=new URL(popup.url).searchParams.get('materialImport');
+    }else{
+      p=draftingPage();await p.e.go.handlers.click();p.result(undefined,{roundSources:{pattern:'{}',measurements:'{}',fit:'{}'}});
+      p.e.drapeNewtonStrategy.value='nedo';p.e.nedoWeightsFile.files=[new Blob(['weights'])];await p.e.nedoWeightsFile.handlers.change();
+      p.emit({type:'nedoWeightsReady',request:p.last('nedoWeights').request});await p.e.chooseMaterials.handlers.click();
+      popup=p.popups[0];token=new URL(popup.url).searchParams.get('roundImport');
+    }
+    if(change==='iterations'){p.e.drapeNedoIterations.value='13';await p.e.drapeNedoIterations.handlers.input();}
+    else await p.e[direction==='material'?'drapeNedoWeightsFile':'nedoWeightsFile'].handlers.change();
+    await p.windowEvents.message({origin:'https://unit.invalid',source:direction==='material'?popup.target:popup,
+      data:{type:direction==='material'?'ftx-material-pattern-ready':'ftx-round-sources-ready',token}});
+    assert.match(popup.messages[0].data.type,/-cancelled$/);assert.equal(popup.messages[0].data.nedoWeights,undefined);
   }
 });
 
@@ -24866,7 +24989,7 @@ test('NeDO local weight validation, fold_up_with_nedo dispatch, and honest no_cl
   const beforeNoW = idx.messages.length;
   idx.e.foldGo.handlers.click();
   assert.equal(idx.messages.length, beforeNoW, 'fold with NeDO must refuse before loading weights');
-  assert.match(idx.e.errorText.textContent, /NeDO weights/);
+  assert.equal(idx.e.foldGo.disabled, true, 'NeDO fold stays disabled until local weights are validated');
 
   idx.e.nedoWeightsFile.files = [new Blob([fakeBytes])];
   await idx.e.nedoWeightsFile.handlers.change();
