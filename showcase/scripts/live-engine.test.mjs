@@ -204,14 +204,14 @@ test(`the ${GARMENT} follows a scripted pose for ${SECONDS} s with no body cross
     const wall = (performance.now() - t0) / 1000;
     engine.destroy();
     return { log, inside, minSignedMm: minSigned * 1000, frames, wall, vertices: engine.model.n, selfCrossings, overflow,
-      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations,
+      self: !!engine.sim.self, holdDriftMm, solver: engine.sim.solver, iterations: engine.sim.iterations, polish: engine.sim.polish,
       x: dump ? Array.from(x) : null };
   }, { seconds: SECONDS, clothId: CLOTH, options: OPTIONS, garment: GARMENT, dump: !!process.env.LIVE_DUMP });
   assert.ok(!result.error, result.error);
   // LIVE_DUMP=path keeps the final cloth (solver vertices, f32 xyz) for a closer look at a failure
   if (process.env.LIVE_DUMP) writeFileSync(process.env.LIVE_DUMP, Buffer.from(Float32Array.from(result.x).buffer));
   const worst = Math.min(...result.log.map(r => r.clearanceMm));
-  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations: worst clearance during the run ${worst} mm; ` +
+  console.log(`cloth ${CLOTH}, k ${OPTIONS.contactStiffness ?? "default"} N/m, ${result.solver} with ${result.iterations} iterations${result.polish ? ` + ${result.polish} polish sweeps` : ""}: worst clearance during the run ${worst} mm; ` +
     `held still after settling: ${result.holdDriftMm.toFixed(2)} mm RMS drift; worst p95 stretch ${Math.max(...result.log.map(r => r.stretchPct.p95))}%`);
   console.log(`${result.frames} frames, ${result.vertices} cloth vertices, ${result.wall.toFixed(1)} s wall on SwiftShader; ` +
     `CPU audit: min signed distance ${result.minSignedMm.toFixed(2)} mm, ${result.inside} vertices more than 0.5 mm inside the form; ` +

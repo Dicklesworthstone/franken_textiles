@@ -178,7 +178,8 @@ Safari-safe fallback build.
   and a perturbed one, for every garment and its models (axis-aligned or principal softening, quadratic or Discrete
   Shells, tension-only elastic segments).
 - Cloth-cloth contact (`scripts/live-self.test.mjs`): a vertical sheet piling onto the floor; without contact it
-  must cross itself (or the scene tests nothing), with contact an exact edge-through-triangle audit finds none.
+  must cross itself (or the scene tests nothing); with the page's contact, solved by block descent and by guarded
+  NeDO, an exact edge-through-triangle audit finds none.
   `scripts/live-engine.test.mjs` audits the same on the garment after the scripted poses.
 - Physics: a sheet over a sphere settles, never goes non-finite, and ends outside the sphere, solved by block
   descent and by NeDO; a cloth on a moving body keeps zero vertices inside the body over a scripted pose sequence;
