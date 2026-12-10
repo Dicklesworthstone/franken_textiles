@@ -272,11 +272,39 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
     use ftx_drape::animation::viewer_html;
     use std::path::PathBuf;
 
-    known_options(args, "viewer", &["out", "pattern", "check-contact", "view"])?;
+    known_options(
+        args,
+        "viewer",
+        &[
+            "out",
+            "pattern",
+            "check-contact",
+            "view",
+            "export-gv",
+            "export-y4m",
+            "diagnose-wrinkles",
+            "gv-bits",
+            "gv-cutoff",
+            "gv-qstep",
+            "gv-size",
+            "gv-fps",
+        ],
+    )?;
     if args.positional.len() != 2 {
         return Err(bad_input("ftx viewer needs exactly one SIMDIR"));
     }
     let check_only = args.options.contains_key("check-contact");
+    let export_gv = args.options.get("export-gv").map(PathBuf::from);
+    let export_y4m = args.options.get("export-y4m").map(PathBuf::from);
+    let diagnose_wrinkles = args.options.contains_key("diagnose-wrinkles");
+    let gv_mode_count = usize::from(export_gv.is_some())
+        + usize::from(export_y4m.is_some())
+        + usize::from(diagnose_wrinkles);
+    if gv_mode_count > 1 || (check_only && gv_mode_count > 0) {
+        return Err(bad_input(
+            "choose at most one of --check-contact, --export-gv, --export-y4m, or --diagnose-wrinkles",
+        ));
+    }
     let view = args.options.get("view").map(String::as_str);
     if view.is_some() && !check_only {
         return Err(bad_input("--view requires --check-contact"));
@@ -286,6 +314,30 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "--check-contact takes the simulation directory and an optional --view",
         ));
     }
+    if gv_mode_count > 0
+        && (args.options.contains_key("out") || args.options.contains_key("pattern"))
+    {
+        return Err(bad_input(
+            "--export-gv, --export-y4m, and --diagnose-wrinkles do not accept --out or --pattern",
+        ));
+    }
+    if export_gv.is_none()
+        && (args.options.contains_key("gv-bits")
+            || args.options.contains_key("gv-cutoff")
+            || args.options.contains_key("gv-qstep"))
+    {
+        return Err(bad_input(
+            "--gv-bits, --gv-cutoff, and --gv-qstep require --export-gv",
+        ));
+    }
+    if export_y4m.is_none() && args.options.contains_key("gv-fps") {
+        return Err(bad_input("--gv-fps requires --export-y4m"));
+    }
+    if gv_mode_count == 0 && args.options.contains_key("gv-size") {
+        return Err(bad_input(
+            "--gv-size requires --export-gv, --export-y4m, or --diagnose-wrinkles",
+        ));
+    }
     let strain = view.map(crate::render::strain_view).transpose()?;
     let dir = Path::new(&args.positional[1]);
     crate::round::regular(dir, true)?;
@@ -293,7 +345,13 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
         .options
         .get("out")
         .map_or_else(|| dir.join("fold_viewer.html"), PathBuf::from);
-    if !check_only {
+    if let Some(ref gv_path) = export_gv {
+        crate::check_regular_output_path(gv_path)?;
+    } else if let Some(ref y4m_path) = export_y4m {
+        crate::check_regular_output_path(y4m_path)?;
+        let sidecar_path = PathBuf::from(format!("{}.json", y4m_path.display()));
+        crate::check_regular_output_path(&sidecar_path)?;
+    } else if !check_only && !diagnose_wrinkles {
         crate::check_regular_output_path(&out)?;
     }
     let resolved_dir = dir
@@ -304,13 +362,23 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let raw_pc2 = bytes(&sim_entry(dir, "fold.pc2")?, MAX_CACHE_BYTES)?;
     let cache = PointCache::read(&raw_pc2)?;
     check_map(&map, &cache)?;
-    let body = mesh(&sim_entry(dir, "body.obj")?)?;
     let garment = mesh(&sim_entry(dir, "garment.obj")?)?;
     if garment.vertices.len() != cache.points() {
         return Err(bad_input(
             "garment.obj vertex count does not match fold.pc2",
         ));
     }
+    if gv_mode_count > 0 {
+        return run_viewer_geometry_video(
+            args,
+            &map,
+            &garment,
+            &cache,
+            export_gv.as_deref(),
+            export_y4m.as_deref(),
+        );
+    }
+    let body = mesh(&sim_entry(dir, "body.obj")?)?;
     let n = cache.frames();
     let fold_n = map["frames"]["fold"].as_u64().unwrap_or(30) as usize;
     let zip_n = map["frames"]["zip"].as_u64().unwrap_or(18) as usize;
@@ -655,6 +723,246 @@ pub(super) fn cmd_viewer(args: &Args) -> Result<(Value, i32, String), Refusal> {
     ))
 }
 
+fn parse_gv_size(raw: Option<&String>) -> Result<(usize, usize), Refusal> {
+    let Some(s) = raw else {
+        return Ok((64, 64));
+    };
+    let (ws, hs) = s
+        .split_once('x')
+        .ok_or_else(|| bad_input("--gv-size must be formatted as WxH (e.g. 64x64)"))?;
+    let w: usize = ws
+        .parse()
+        .map_err(|_| bad_input("--gv-size width must be a positive integer"))?;
+    let h: usize = hs
+        .parse()
+        .map_err(|_| bad_input("--gv-size height must be a positive integer"))?;
+    if !(8..=1024).contains(&w) || !(8..=1024).contains(&h) {
+        return Err(bad_input("--gv-size dimensions must be within 8..=1024"));
+    }
+    Ok((w, h))
+}
+
+struct GvSimInputs {
+    mesh: ftx_export::geometry_video::GarmentMeshInput,
+    flat_uv: Vec<[f64; 2]>,
+    frames: Vec<Vec<[f64; 3]>>,
+}
+
+fn build_gv_inputs_from_sim(
+    map: &Value,
+    garment: &ColouredMesh,
+    cache: &PointCache<'_>,
+) -> Result<GvSimInputs, Refusal> {
+    use std::collections::BTreeMap;
+
+    let n = cache.points();
+    let frame_count = cache.frames();
+    if frame_count == 0 {
+        return Err(bad_input("fold.pc2 contains zero frames"));
+    }
+    let mut panels = BTreeMap::new();
+    let inst = map
+        .get("inst_range")
+        .and_then(Value::as_object)
+        .ok_or_else(|| bad_input("mesh_map.json is missing inst_range panel ranges"))?;
+    for (name, range) in inst {
+        let arr = range
+            .as_array()
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| bad_input(format!("invalid inst_range entry for '{name}'")))?;
+        let lo = arr[0]
+            .as_u64()
+            .and_then(|u| usize::try_from(u).ok())
+            .ok_or_else(|| bad_input(format!("invalid panel lo index for '{name}'")))?;
+        let hi = arr[1]
+            .as_u64()
+            .and_then(|u| usize::try_from(u).ok())
+            .ok_or_else(|| bad_input(format!("invalid panel hi index for '{name}'")))?;
+        panels.insert(name.clone(), (lo, hi));
+    }
+    let mut seams = BTreeMap::new();
+    if let Some(seam_obj) = map.get("seams").and_then(Value::as_object) {
+        for (name, entry) in seam_obj {
+            let parse_side = |key: &str| -> Result<Vec<usize>, Refusal> {
+                entry
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| bad_input(format!("seam '{name}' missing '{key}'")))?
+                    .iter()
+                    .map(|v| {
+                        v.as_u64()
+                            .and_then(|u| usize::try_from(u).ok())
+                            .ok_or_else(|| bad_input(format!("invalid seam index in '{name}'")))
+                    })
+                    .collect()
+            };
+            seams.insert(name.clone(), (parse_side("side_a")?, parse_side("side_b")?));
+        }
+    }
+
+    let mut frames: Vec<Vec<[f64; 3]>> = Vec::with_capacity(frame_count);
+    for fi in 0..frame_count {
+        let pts = cache.frame(fi)?;
+        frames.push(pts.into_iter().map(|p| [p.x, p.y, p.z]).collect());
+    }
+    // Frame 0 of fold.pc2 is the flat pattern cutting board (y = -0.55 m, (x, z) = pattern (u, v)).
+    let flat_uv: Vec<[f64; 2]> = frames[0].iter().map(|p| [p[0], p[2]]).collect();
+    let mesh = ftx_export::geometry_video::GarmentMeshInput {
+        vertices: n,
+        triangles: garment.triangles.clone(),
+        panels,
+        seams,
+    };
+    Ok(GvSimInputs {
+        mesh,
+        flat_uv,
+        frames,
+    })
+}
+
+fn run_viewer_geometry_video(
+    args: &Args,
+    map: &Value,
+    garment: &ColouredMesh,
+    cache: &PointCache<'_>,
+    export_gv: Option<&Path>,
+    export_y4m: Option<&Path>,
+) -> Result<(Value, i32, String), Refusal> {
+    use ftx_export::geometry_video::{
+        GeometryVideoOptions, analyze_wrinkle_spectrum, build_pattern_atlas,
+        encode_and_verify_sequence, export_luma3w_y4m_10bit,
+    };
+    use std::path::PathBuf;
+
+    let (atlas_w, atlas_h) = parse_gv_size(args.options.get("gv-size"))?;
+    let GvSimInputs {
+        mesh: mesh_in,
+        flat_uv,
+        frames,
+    } = build_gv_inputs_from_sim(map, garment, cache)?;
+    let last_frame = frames.last().map(Vec::as_slice);
+    let atlas = build_pattern_atlas(&mesh_in, &flat_uv, atlas_w, atlas_h, last_frame)
+        .map_err(|e| bad_input(e.to_string()))?;
+
+    let last_idx = frames.len() - 1;
+    let prev_idx = last_idx.checked_sub(1);
+    let wrinkles = analyze_wrinkle_spectrum(
+        &atlas,
+        &mesh_in,
+        &frames[last_idx],
+        prev_idx.map(|i| frames[i].as_slice()),
+        last_idx,
+        prev_idx,
+    )
+    .map_err(|e| bad_input(e.to_string()))?;
+
+    if let Some(gv_path) = export_gv {
+        let bits: u8 = match args.options.get("gv-bits") {
+            Some(s) => s
+                .parse()
+                .map_err(|_| bad_input("--gv-bits must be 8, 10, 12, or 16"))?,
+            None => 12,
+        };
+        let freq_cutoff: f64 = match args.options.get("gv-cutoff") {
+            Some(s) => s
+                .parse()
+                .map_err(|_| bad_input("--gv-cutoff must be a float in [0.02, 1.0]"))?,
+            None => 0.65,
+        };
+        let dct_quant_step: Option<f64> = match args.options.get("gv-qstep") {
+            Some(s) => Some(
+                s.parse()
+                    .map_err(|_| bad_input("--gv-qstep must be a positive float"))?,
+            ),
+            None => Some(0.008),
+        };
+        let opts = GeometryVideoOptions {
+            freq_cutoff,
+            bits,
+            harmonic_gutter: true,
+            weld_seams: true,
+            embed_flat_uv: true,
+            dct_quant_step,
+        };
+        let (deflated, gv_report) = encode_and_verify_sequence(&atlas, &mesh_in, &frames, opts)
+            .map_err(|e| bad_input(e.to_string()))?;
+        crate::write_regular_atomic(gv_path, &deflated)?;
+        let text = format!(
+            "wrote {} ({} B, {:.1}x vs raw FP32, mean RMS {:.2} mm, max seam crack {:.4} mm; display transport only)",
+            gv_path.display(),
+            gv_report.deflated_bytes,
+            gv_report.compression_ratio_vs_raw,
+            gv_report.mean_rms_mm,
+            gv_report.worst_seam_crack_mm
+        );
+        return Ok((
+            json!({
+                "geometry_video": gv_path,
+                "report": gv_report,
+                "wrinkles": wrinkles,
+            }),
+            0,
+            text,
+        ));
+    }
+
+    if let Some(y4m_path) = export_y4m {
+        let fps: u32 = match args.options.get("gv-fps") {
+            Some(s) => s
+                .parse::<u32>()
+                .ok()
+                .filter(|&v| v >= 1)
+                .ok_or_else(|| bad_input("--gv-fps must be a positive integer (>= 1)"))?,
+            None => 30,
+        };
+        let fname = y4m_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("cloth_luma3w.y4m");
+        let (y4m_bytes, sidecar) = export_luma3w_y4m_10bit(&atlas, &mesh_in, &frames, fps, fname)
+            .map_err(|e| bad_input(e.to_string()))?;
+        let sidecar_path = PathBuf::from(format!("{}.json", y4m_path.display()));
+        let sidecar_bytes =
+            serde_json::to_vec_pretty(&sidecar).map_err(|e| bad_input(e.to_string()))?;
+        crate::write_regular_atomic(y4m_path, &y4m_bytes)?;
+        crate::write_regular_atomic(&sidecar_path, &sidecar_bytes)?;
+        let text = format!(
+            "wrote {} ({} B, {}x{} Cmono10 @ {} fps) and {}",
+            y4m_path.display(),
+            y4m_bytes.len(),
+            sidecar.video_width,
+            sidecar.video_height,
+            sidecar.fps,
+            sidecar_path.display()
+        );
+        return Ok((
+            json!({
+                "y4m": y4m_path,
+                "sidecar": sidecar_path,
+                "video_width": sidecar.video_width,
+                "video_height": sidecar.video_height,
+                "bit_depth": sidecar.bit_depth,
+                "frames": sidecar.frames,
+                "display_transport_only": true,
+                "ffmpeg_av1_10bit_cmd": sidecar.ffmpeg_av1_10bit_cmd,
+                "ffmpeg_hevc_10bit_cmd": sidecar.ffmpeg_hevc_10bit_cmd,
+            }),
+            0,
+            text,
+        ));
+    }
+
+    let text = format!(
+        "wrinkle spectrum (frame {}, {} panels): max HF={:.1}%, max temporal flicker={:.1}%, flag={}",
+        wrinkles.frame_index,
+        wrinkles.panels.len(),
+        wrinkles.max_high_band_frac * 100.0,
+        wrinkles.max_temporal_hf_flicker * 100.0,
+        wrinkles.any_ringing_or_jitter_flag
+    );
+    Ok((json!({"wrinkles": wrinkles}), 0, text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -991,6 +1299,185 @@ mod tests {
                 .to_string_lossy()
                 .ends_with(".tmp")
         }));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn viewer_exports_ftxgv_archive_y4m_10bit_and_wrinkle_diagnostics() {
+        use ftx_core::Vec3;
+        use ftx_export::geometry_video::{GarmentMeshInput, decode_standalone_zlib};
+        use std::collections::BTreeMap;
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("ftx-viewer-gv-{}-{stamp}", std::process::id()));
+        let sim = root.join("sim");
+        std::fs::create_dir_all(&sim).unwrap();
+
+        // Build a synthetic 2-panel 6x6 garment simulation in SIMDIR with flat board frame 0.
+        let nx = 6_usize;
+        let ny = 6_usize;
+        let per = nx * ny;
+        let mut flat = Vec::with_capacity(per * 2);
+        let mut faces = Vec::new();
+        for p in 0..2 {
+            let base = p * per;
+            for j in 0..ny {
+                for i in 0..nx {
+                    let x = (p as f64) * 0.25 + (i as f64 / (nx - 1) as f64) * 0.25;
+                    let z = 0.15 + (j as f64 / (ny - 1) as f64) * 0.25;
+                    flat.push(Vec3::new(x, -0.55, z));
+                }
+            }
+            for j in 0..(ny - 1) {
+                for i in 0..(nx - 1) {
+                    let a = base + j * nx + i;
+                    let b = a + 1;
+                    let c = a + nx;
+                    let d = c + 1;
+                    faces.push([a, b, d]);
+                    faces.push([a, d, c]);
+                }
+            }
+        }
+        let mut frames = Vec::new();
+        for f in 0..8 {
+            let t = f as f64 / 7.0;
+            frames.push(
+                flat.iter()
+                    .map(|p| Vec3::new(p.x, -0.55 * (1.0 - t) + 0.02 * (p.x * 5.0 + t).cos(), p.z))
+                    .collect::<Vec<_>>(),
+            );
+        }
+
+        let side_a: Vec<usize> = (0..ny).map(|j| j * nx + (nx - 1)).collect();
+        let side_b: Vec<usize> = (0..ny).rev().map(|j| per + j * nx).collect();
+        let map = json!({
+            "units": "m",
+            "vertices": per * 2,
+            "inst_range": { "front": [0, per], "back": [per, per * 2] },
+            "seams": { "side": { "side_a": side_a, "side_b": side_b } }
+        });
+        std::fs::write(
+            sim.join("sim_report.json"),
+            serde_json::to_vec(&json!({"style": "test", "self_contact": {"enabled": false}}))
+                .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(sim.join("mesh_map.json"), serde_json::to_vec(&map).unwrap()).unwrap();
+        std::fs::write(sim.join("fold.pc2"), ftx_drape::animation::pc2(&frames)).unwrap();
+        let last = frames.last().unwrap();
+        std::fs::write(
+            sim.join("garment.obj"),
+            crate::obj(last, &faces, None).as_bytes(),
+        )
+        .unwrap();
+        let body_tri = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.1, 0.0, 0.0),
+            Vec3::new(0.0, 0.1, 0.0),
+        ];
+        std::fs::write(
+            sim.join("body.obj"),
+            crate::obj(&body_tri, &[[0, 1, 2]], None).as_bytes(),
+        )
+        .unwrap();
+
+        // 1. Export standalone .ftxgv archive and verify standalone decode without frame 0.
+        let gv_out = root.join("replay.ftxgv");
+        let argv_gv = vec![
+            "viewer".to_string(),
+            sim.display().to_string(),
+            "--export-gv".to_string(),
+            gv_out.display().to_string(),
+            "--gv-size".to_string(),
+            "32x24".to_string(),
+        ];
+        let (gv_val, code, _) = cmd_viewer(&crate::parse(&argv_gv).unwrap()).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(gv_val["report"]["display_transport_only"], true);
+        assert_eq!(gv_val["report"]["worst_seam_crack_mm"], 0.0);
+        let gv_bytes = std::fs::read(&gv_out).unwrap();
+        let mut panels_map = BTreeMap::new();
+        panels_map.insert("front".to_string(), (0, per));
+        panels_map.insert("back".to_string(), (per, per * 2));
+        let mut seams_map = BTreeMap::new();
+        seams_map.insert("side".to_string(), (side_a, side_b));
+        let mesh_in = GarmentMeshInput {
+            vertices: per * 2,
+            triangles: faces,
+            panels: panels_map,
+            seams: seams_map,
+        };
+        let (_atlas, dec_frames) = decode_standalone_zlib(&mesh_in, &gv_bytes).unwrap();
+        assert_eq!(dec_frames.len(), 8);
+
+        // 2. Export 10-bit 3W×H YUV4MPEG2 (.y4m) + JSON sidecar.
+        let y4m_out = root.join("cloth.y4m");
+        let argv_y4m = vec![
+            "viewer".to_string(),
+            sim.display().to_string(),
+            "--export-y4m".to_string(),
+            y4m_out.display().to_string(),
+            "--gv-size".to_string(),
+            "32x24".to_string(),
+            "--gv-fps".to_string(),
+            "24".to_string(),
+        ];
+        let (y4m_val, code2, _) = cmd_viewer(&crate::parse(&argv_y4m).unwrap()).unwrap();
+        assert_eq!(code2, 0);
+        assert_eq!(y4m_val["video_width"], 96);
+        assert_eq!(y4m_val["video_height"], 24);
+        assert!(
+            std::fs::read(&y4m_out)
+                .unwrap()
+                .starts_with(b"YUV4MPEG2 W96 H24 F24:1 Ip A1:1 Cmono10\n")
+        );
+        assert!(root.join("cloth.y4m.json").exists());
+
+        // 3. Run standalone frequency-domain wrinkle diagnostics.
+        let argv_diag = vec![
+            "viewer".to_string(),
+            sim.display().to_string(),
+            "--diagnose-wrinkles".to_string(),
+            "--gv-size".to_string(),
+            "32x24".to_string(),
+        ];
+        let (diag_val, code3, _) = cmd_viewer(&crate::parse(&argv_diag).unwrap()).unwrap();
+        assert_eq!(code3, 0);
+        assert_eq!(diag_val["wrinkles"]["diagnostic_only"], true);
+        assert_eq!(diag_val["wrinkles"]["panels"].as_array().unwrap().len(), 2);
+
+        // 4. Refuse mismatched or invalid GV flag combinations rather than silently ignoring/clamping.
+        let bad_fps_mode: Vec<String> = [
+            "viewer",
+            sim.to_str().unwrap(),
+            "--export-gv",
+            gv_out.to_str().unwrap(),
+            "--gv-fps",
+            "30",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert!(cmd_viewer(&crate::parse(&bad_fps_mode).unwrap()).is_err());
+
+        let bad_fps_zero: Vec<String> = [
+            "viewer",
+            sim.to_str().unwrap(),
+            "--export-y4m",
+            y4m_out.to_str().unwrap(),
+            "--gv-fps",
+            "0",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert!(cmd_viewer(&crate::parse(&bad_fps_zero).unwrap()).is_err());
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

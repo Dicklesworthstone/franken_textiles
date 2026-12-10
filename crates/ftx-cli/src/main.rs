@@ -125,6 +125,9 @@ const USAGE: &str = "usage:
             (an `ftx drape --out` directory, finished or refused; the pattern defaults to the absolute path its report names, else ../pattern.json, as `ftx round` — and legacy `fab round` — keeps it)
   ftx viewer SIMDIR [--out HTML] [--pattern P] [--json]
   ftx viewer SIMDIR --check-contact [--view VIEW] [--json]
+  ftx viewer SIMDIR --export-gv FILE.ftxgv [--gv-bits 8|10|12|16] [--gv-cutoff F] [--gv-qstep F] [--gv-size WxH] [--json]
+  ftx viewer SIMDIR --export-y4m FILE.y4m [--gv-size WxH] [--gv-fps FPS] [--json]
+  ftx viewer SIMDIR --diagnose-wrinkles [--gv-size WxH] [--json]
   ftx report WS [--json]
   ftx sim-points SIMDIR --pattern P --measurements M [--json]
   ftx outfit --measurements M --sim DIR [--sim DIR ...] --out NEW_DIR [--hat P] [--seams] [--res 960x960] [--shading standard|legible] [--json]
@@ -367,7 +370,8 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 continue;
             }
             if name == "allow-estimates"
-                || (name == "check-contact" && command == Some("viewer"))
+                || (matches!(name, "check-contact" | "diagnose-wrinkles")
+                    && command == Some("viewer"))
                 || name == "static-equilibrium"
                 || name == "time-subdivision"
                 || name == "air-drag"
@@ -5340,12 +5344,27 @@ mod tests {
             .lines()
             .filter(|line| line.contains("ftx viewer"))
             .collect();
-        assert_eq!(viewer_lines.len(), 2, "{viewer_usage}");
+        assert_eq!(viewer_lines.len(), 5, "{viewer_usage}");
         assert!(!viewer_lines[0].contains("--view"), "{}", viewer_lines[0]);
         assert!(
             viewer_lines[1].contains("--view VIEW"),
             "{}",
             viewer_lines[1]
+        );
+        assert!(
+            viewer_lines[2].contains("--export-gv"),
+            "{}",
+            viewer_lines[2]
+        );
+        assert!(
+            viewer_lines[3].contains("--export-y4m"),
+            "{}",
+            viewer_lines[3]
+        );
+        assert!(
+            viewer_lines[4].contains("--diagnose-wrinkles"),
+            "{}",
+            viewer_lines[4]
         );
 
         let report_path = dir.join("nested/validation.json");
