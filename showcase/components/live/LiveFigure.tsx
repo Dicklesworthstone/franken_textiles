@@ -261,11 +261,6 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       const settled = await engine.settle();
       if (!alive) return;  // the effect's cleanup destroyed it
       build(formHeader, garmentHeader, garmentBin, cloth.id, cloth.header, settled);
-      idleSince = performance.now();
-      refineDirty = true;
-      if (sessionUrl && autoRefineRef.current) {
-        ensureWorker().postMessage({ type: "warmup", header: sessionUrl });
-      }
       Object.assign(status, { phase: "live", solver: nedo ? "nedo" : "vbd", vertices: engine.model.n });
       publish();
       // End-to-end tests (?debug): where a bone's head is on the canvas, in CSS pixels.
@@ -385,6 +380,11 @@ export default function LiveFigure({ onStatus, command, clothId, garmentId = "bo
       garmentBin: Uint8Array, clothIdNow: string, headerFile: string, settled: Float32Array) {
       if (!engine) return;
       sessionUrl = (garmentHeader as unknown as { source?: { session?: object } }).source?.session ? BASE + headerFile : "";
+      idleSince = performance.now();
+      refineDirty = true;
+      if (sessionUrl && autoRefineRef.current) {
+        ensureWorker().postMessage({ type: "warmup", header: sessionUrl });
+      }
       const display = engine.rig.surfaces.display;
       // each display vertex's dominant bone: what a pointer on it grabs
       dominant = new Uint32Array(display.vertices);
