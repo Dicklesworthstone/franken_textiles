@@ -255,6 +255,8 @@ pub fn placements(
     frames: &dyn PartFrames,
 ) -> Result<Vec<WrapPlacement>, Refusal> {
     let mut out = Vec::new();
+    // The piece of each torso instance, for the lapped-pair rule after the loop.
+    let mut torso_piece = Vec::new();
     for (k, id) in mesh.instances.iter().enumerate() {
         let inst = pattern
             .instance(id)
@@ -349,6 +351,7 @@ pub fn placements(
                 "Supply a positive radius_mm or choose clearance_mm that gives a positive radius.",
             ));
         }
+        torso_piece.push((part == "torso").then_some(inst.piece_index));
         out.push(WrapPlacement {
             frame: adjusted_frame(frame, landmark_h, pl, id)?,
             h0,
@@ -361,7 +364,54 @@ pub fn placements(
             own_side_left: physical == Some(Side::L) && part == "leg",
         });
     }
+    layer_lapped_pairs(mesh, &torso_piece, &mut out);
     Ok(out)
+}
+
+/// Radial gap (mm) between the two start layers of a mirrored torso pair that laps over itself.
+pub const LAP_GAP_MM: f64 = 6.0;
+
+/// A cut-2 torso piece drafted past centre front (a button overlap: `front_gap_mm` < 0 on the bolero block)
+/// wraps its two mirror instances over the same angles at the same radius, so their start surfaces coincide
+/// and cloth contact refuses the start (`intersecting_start`, both fronts). The mirrored (`.L`) instance, the
+/// front that laps over on boys' and men's clothes, starts [`LAP_GAP_MM`] further out. Pairs that meet edge to
+/// edge (the arc they share is under 1 mm) or leave a gap keep the reference's single radius (spec 04 §3.4).
+fn layer_lapped_pairs(
+    mesh: &GarmentMesh,
+    torso_piece: &[Option<usize>],
+    out: &mut [WrapPlacement],
+) {
+    use std::f64::consts::TAU;
+    for (k, piece) in torso_piece.iter().enumerate() {
+        let Some(piece) = *piece else { continue };
+        if out[k].mirrored {
+            continue;
+        }
+        let Some(j) = (0..out.len()).find(|&j| torso_piece[j] == Some(piece) && out[j].mirrored)
+        else {
+            continue;
+        };
+        let p = out[k];
+        // The wrap angle is monotonic in piece x: the instance covers [t1, t2]; its mirror covers [-t2, -t1].
+        let (lo, hi) = mesh.inst_range[k];
+        let (xmin, xmax) = mesh.verts2d[lo..hi]
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| {
+                (a.min(q.x), b.max(q.x))
+            });
+        let theta0 = p.theta_deg.to_radians();
+        let (t1, t2) = (
+            theta0 + (xmin - p.x0) / p.radius,
+            theta0 + (xmax - p.x0) / p.radius,
+        );
+        let shared: f64 = [-TAU, 0.0, TAU]
+            .iter()
+            .map(|s| (t2.min(-t1 + s) - t1.max(-t2 + s)).max(0.0))
+            .sum();
+        if shared * p.radius > 1.0 && (out[j].radius - p.radius).abs() < 1e-9 {
+            out[j].radius += LAP_GAP_MM;
+        }
+    }
 }
 
 /// Wrapped start positions (m) of every mesh vertex.
@@ -3993,6 +4043,74 @@ mod grain_tests {
         assert_eq!(pl.len(), 2);
         assert!((pl[0].radius - 100.0).abs() < 1e-12);
         assert!((pl[1].radius - 38.95).abs() < 1e-12);
+    }
+
+    /// A cut-2 torso piece whose front edge (x = `edge`) is anchored at the front (theta 0) at x0 = 100.
+    fn front_pair(edge: f64) -> Pattern {
+        Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "pieces": [{
+                "id": "front",
+                "cut": {"qty": 2},
+                "vertices": {"a": [0, 0], "b": [edge, 0], "c": [edge, 60], "d": [0, 60]},
+                "edges": [
+                    {"id": "hem", "from": "a", "to": "b"},
+                    {"id": "front_edge", "from": "b", "to": "c"},
+                    {"id": "neck", "from": "c", "to": "d"},
+                    {"id": "side", "from": "d", "to": "a"}
+                ],
+                "placement": {"part": "torso", "theta_deg": 0, "x0": 100, "clearance_mm": 20}
+            }],
+            "seams": []
+        }))
+    }
+
+    #[test]
+    fn a_front_lapped_past_centre_front_starts_its_mirror_one_layer_out() {
+        // 20 mm past centre front: the two fronts would cover the same 40 mm of the wrap at one radius.
+        let pattern = front_pair(120.0);
+        let mesh = build_garment(&pattern, 20.0).unwrap();
+        let pl = placements(&pattern, &mesh, &DummyFrames).unwrap();
+        let (r, l) = (
+            pl.iter().find(|p| !p.mirrored).unwrap(),
+            pl.iter().find(|p| p.mirrored).unwrap(),
+        );
+        assert!(
+            (l.radius - r.radius - LAP_GAP_MM).abs() < 1e-12,
+            "{} vs {}",
+            l.radius,
+            r.radius
+        );
+        // No start point of one front lies within the gap of the other's surface over the shared arc.
+        let x = wrapped_positions(&mesh, &pl);
+        let (rk, lk) = (
+            pl.iter().position(|p| !p.mirrored).unwrap(),
+            pl.iter().position(|p| p.mirrored).unwrap(),
+        );
+        let (rl, rh) = mesh.inst_range[rk];
+        let (ll, lh) = mesh.inst_range[lk];
+        let nearest = (ll..lh)
+            .flat_map(|i| (rl..rh).map(move |j| (i, j)))
+            .map(|(i, j)| (x[i] - x[j]).norm())
+            .fold(f64::INFINITY, f64::min);
+        assert!(nearest > 0.5 * LAP_GAP_MM * 1e-3, "nearest {nearest} m");
+    }
+
+    #[test]
+    fn fronts_that_meet_or_part_at_centre_front_keep_one_radius() {
+        for edge in [100.0, 90.0] {
+            let pattern = front_pair(edge);
+            let mesh = build_garment(&pattern, 20.0).unwrap();
+            let pl = placements(&pattern, &mesh, &DummyFrames).unwrap();
+            assert_eq!(pl.len(), 2);
+            assert!(
+                (pl[0].radius - pl[1].radius).abs() < 1e-12,
+                "edge {edge}: {} vs {}",
+                pl[0].radius,
+                pl[1].radius
+            );
+        }
     }
 
     #[test]
