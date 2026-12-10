@@ -3710,7 +3710,7 @@ mod knit_material_report_tests {
         let first_physical = run.fold.fold + run.fold.zip - 1;
         for (idx, frame) in run.fold.frames.iter().enumerate().skip(first_physical) {
             replay
-                .check(idx, frame, &run.scene.mesh.faces, None, None)
+                .check(frame, &run.scene.mesh.faces, idx)
                 .unwrap_or_else(|e| panic!("physical frame {idx} crossed displayed foot: {e}"));
         }
     }
