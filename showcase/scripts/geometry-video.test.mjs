@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { deflateSync, inflateSync } from "node:zlib";
+import { deflateSync, gunzipSync, inflateSync } from "node:zlib";
 import { test } from "node:test";
 import ts from "typescript";
 import { runInNewContext } from "node:vm";
@@ -200,4 +200,51 @@ test("published standalone .ftxgv v2 corpus files inflate via RFC 1950 ZLIB and 
     const { maxCrackMm } = codec.applySeamWeldAndMeasure(lastDec, lastRef, atlas.seamPairs, meta.vertices, false);
     assert.equal(maxCrackMm, 0, `${name}.ftxgv seam crack must be 0.0000 mm`);
   }
+
+  // Verify CoupledScene compact payload (ensemble-body.bin.gz + ensemble-{upper,lower}.ftxgv)
+  // matches ensemble.gz body byte-for-byte and shrinks download >95%.
+  const fullGz = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble.gz"));
+  const bodyGz = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble-body.bin.gz"));
+  const upperGv = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble-upper.ftxgv"));
+  const lowerGv = await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble-lower.ftxgv"));
+  assert.ok(bodyGz.byteLength + upperGv.byteLength + lowerGv.byteLength < fullGz.byteLength * 0.05);
+
+  const fullUnpacked = gunzipSync(fullGz);
+  const bodyUnpacked = gunzipSync(bodyGz);
+  const head = new DataView(bodyUnpacked.buffer, bodyUnpacked.byteOffset, bodyUnpacked.byteLength);
+  const bn = head.getUint32(0, true), bi = head.getUint32(4, true);
+  assert.equal(bodyUnpacked.byteLength, 8 + bn * 12 + bi * 4);
+  assert.equal(Buffer.compare(bodyUnpacked, fullUnpacked.subarray(0, bodyUnpacked.byteLength)), 0);
+
+  const boleroMeta = JSON.parse(await readFile(join(showcaseRoot, "public/exhibits/bolero.json"), "utf8"));
+  const trousersMeta = JSON.parse(await readFile(join(showcaseRoot, "public/exhibits/trousers.json"), "utf8"));
+  const jointMeta = JSON.parse(await readFile(join(showcaseRoot, "public/exhibits/poses/ensemble.json"), "utf8"));
+  const uDec = codec.decodeStandaloneStream(boleroMeta, inflateSync(upperGv));
+  const lDec = codec.decodeStandaloneStream(trousersMeta, inflateSync(lowerGv));
+  assert.equal(uDec.frames.length, jointMeta.frames);
+  assert.equal(lDec.frames.length, jointMeta.frames);
+});
+
+test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN propagation", async () => {
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+  const gpu = await loadTsModule("components/geometry-video/webgpuPlayer.ts");
+  const { meta } = await loadExhibit("bolero");
+
+  const makeHeader = (ver, w, h, flags) => {
+    const buf = new Uint8Array(48);
+    const v = new DataView(buf.buffer);
+    buf.set([0x46, 0x54, 0x47, 0x56], 0);
+    v.setUint16(4, ver, true);
+    v.setUint16(6, w, true);
+    v.setUint16(8, h, true);
+    buf[10] = 12;
+    buf[11] = flags;
+    return buf;
+  };
+  assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(2, 65535, 65535, codec.FLAG_EMBED_FLAT_UV)), /out of supported range/);
+  assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(99, 64, 64, codec.FLAG_EMBED_FLAT_UV)), /Unsupported FTGV version/);
+  assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(2, 64, 64, codec.FLAG_EMBED_FLAT_UV | 0x80)), /Unsupported FTGV header flags/);
+  assert.equal(gpu.f32ToF16(Number.NaN), 0);
+  assert.equal(gpu.f32ToF16(-0.5), 0);
+  assert.equal(gpu.f32ToF16(1.0), 0x3c00);
 });

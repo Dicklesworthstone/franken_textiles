@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { deflateSync, gunzipSync, inflateSync } from "node:zlib";
+import { deflateSync, gunzipSync, gzipSync, inflateSync } from "node:zlib";
 import ts from "typescript";
 import { runInNewContext } from "node:vm";
 
@@ -159,6 +159,7 @@ async function main() {
     }
     const uRes = packAndVerify(codec, boleroMeta, codec.extractFlatUvFromFrame0(upperFrames[0], boleroMeta.vertices), upperFrames, optsHigh, 64, 64);
     const lRes = packAndVerify(codec, trousersMeta, codec.extractFlatUvFromFrame0(lowerFrames[0], trousersMeta.vertices), lowerFrames, optsHigh, 64, 64);
+    await writeFile(join(pubDir, "exhibits/poses/ensemble-body.bin.gz"), gzipSync(packed.subarray(0, clothOff), { level: 9 }));
     await writeFile(join(pubDir, "exhibits/poses/ensemble-upper.ftxgv"), uRes.zlibBytes);
     await writeFile(join(pubDir, "exhibits/poses/ensemble-lower.ftxgv"), lRes.zlibBytes);
     const combinedGv = uRes.zlibBytes.byteLength + lRes.zlibBytes.byteLength;

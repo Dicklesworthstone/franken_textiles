@@ -22,6 +22,7 @@ for (const [folder, files, allowDecoded] of [
   ["atelier", /(?:\.gz|\.ftxgv|-mesh\.json)$/, true],
   ["exhibits", /^(?:bolero|trousers)\.(?:json|bin|ftxgv)$/, false],
   ["exhibits/poses", /\.ftxgv$/, false],
+  ["exhibits/poses", /^ensemble-body\.bin\.gz$/, true],
   ["exhibits/trouser-study", /(?:\.gz|-topology\.json)$/, false],
   ["exhibits/sundress", /^dress\.(?:json|gz)$/, false],
   ["exhibits/sundress-compare", /^(?:compare\.json|slender\.(?:json|gz))$/, false],

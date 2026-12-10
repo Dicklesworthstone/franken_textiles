@@ -1,6 +1,7 @@
 "use client";
 
-import { replayAsset } from "./replayAsset";
+import { publishedGeometry, replayAsset } from "./replayAsset";
+import { decodeFtxgvResponse } from "./geometry-video/streamLoader";
 import {useEffect,useRef} from "react";
 import * as T from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
@@ -41,11 +42,62 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
     const studio=lightStudio(renderer,scene,"warm");
     const body=new T.BufferGeometry(),form=formMaterial(undefined,{inset:.0025});
     const disposables:{dispose():void}[]=[];
-    Promise.all([replayAsset("/exhibits/poses/ensemble.gz",joint.geometryIntegrity,signal).then(r=>new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()),
-      ...(["bolero","trousers"] as const).map(name=>replayAsset("/exhibits/"+name+".json",joint.layoutIntegrity[name],signal).then(r=>r.json()))]).then(([data,upper,lower])=>{
+    async function loadEnsembleData(upper: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }, lower: { vertices: number; triangles: number[]; panels: Record<string, [number, number]>; seams: Record<string, { side_a: number[]; side_b: number[] }> }) {
+      const n = upper.vertices + lower.vertices;
+      // Prefer compact static body + two standalone .ftxgv cloth streams (~307 KB vs 7.5 MB ensemble.gz, -96%),
+      // falling back seamlessly to exact FP32 ensemble.gz when unavailable.
+      if (typeof DecompressionStream !== "undefined") {
+        try {
+          const [bodyResp, upperResp, lowerResp] = await Promise.all([
+            publishedGeometry("/exhibits/poses/ensemble-body.bin.gz", signal),
+            publishedGeometry("/exhibits/poses/ensemble-upper.ftxgv", signal),
+            publishedGeometry("/exhibits/poses/ensemble-lower.ftxgv", signal),
+          ]);
+          const bodyRaw = new Uint8Array(await bodyResp.arrayBuffer());
+          const bodyBuf = (bodyRaw[0] === 31 && bodyRaw[1] === 139)
+            ? await new Response(new Blob([bodyRaw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()
+            : bodyRaw.buffer.slice(bodyRaw.byteOffset, bodyRaw.byteOffset + bodyRaw.byteLength);
+          const [{ frames: uFrames }, { frames: lFrames }] = await Promise.all([
+            decodeFtxgvResponse(upper, upperResp),
+            decodeFtxgvResponse(lower, lowerResp),
+          ]);
+          if (uFrames.length === joint.frames && lFrames.length === joint.frames) {
+            const head = new DataView(bodyBuf);
+            const bn = head.getUint32(0, true), bi = head.getUint32(4, true);
+            if (bodyBuf.byteLength !== 8 + bn * 12 + bi * 4) throw Error("Corrupt ensemble body slice");
+            const bodyXYZ = new Float32Array(bodyBuf, 8, bn * 3);
+            const bodyIndex = new Uint32Array(bodyBuf, 8 + bn * 12, bi);
+            const packed = new Float32Array(n * 3 * joint.frames);
+            const uStride = upper.vertices * 3, lStride = lower.vertices * 3;
+            for (let f = 0; f < joint.frames; f++) {
+              if (uFrames[f].length !== uStride || lFrames[f].length !== lStride) {
+                throw Error("Mismatched outfit stream stride");
+              }
+              packed.set(uFrames[f], f * n * 3);
+              packed.set(lFrames[f], f * n * 3 + uStride);
+            }
+            return { bodyXYZ, bodyIndex, packed };
+          }
+        } catch (err) {
+          if (signal.aborted) throw err;
+        }
+      }
+      const data = await replayAsset("/exhibits/poses/ensemble.gz", joint.geometryIntegrity, signal)
+        .then(r => new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+      const head = new DataView(data), bn = head.getUint32(0, true), bi = head.getUint32(4, true);
+      return {
+        bodyXYZ: new Float32Array(data, 8, bn * 3),
+        bodyIndex: new Uint32Array(data, 8 + bn * 12, bi),
+        packed: new Float32Array(data, 8 + bn * 12 + bi * 4),
+      };
+    }
+    Promise.all((["bolero","trousers"] as const).map(name=>replayAsset("/exhibits/"+name+".json",joint.layoutIntegrity[name],signal).then(r=>r.json())))
+      .then(async ([upper,lower])=>{
+        const loaded = await loadEnsembleData(upper, lower);
+        return [loaded, upper, lower] as const;
+      }).then(([{ bodyXYZ, bodyIndex, packed },upper,lower])=>{
       if(signal.aborted)return;
-      const head=new DataView(data),bn=head.getUint32(0,true),bi=head.getUint32(4,true),n=upper.vertices+lower.vertices;
-      const bodyXYZ=new Float32Array(data,8,bn*3),bodyIndex=new Uint32Array(data,8+bn*12,bi);
+      const n=upper.vertices+lower.vertices;
       body.setAttribute("position",new T.Float32BufferAttribute(bodyXYZ,3));body.setIndex(new T.BufferAttribute(bodyIndex,1));body.rotateX(-Math.PI/2);body.computeVertexNormals();
       const figure=new T.Mesh(body,form);figure.castShadow=figure.receiveShadow=true;scene.add(figure);
       body.computeBoundingBox();body.computeBoundingSphere();
@@ -55,7 +107,6 @@ export default function CoupledScene({frame,onReady,onError}:{frame:number;onRea
       follow(new T.Vector3(0,middle.y,middle.z));resize();
       const floor=shadowFloor(body.boundingBox!.min.y-.0005);scene.add(floor.mesh);disposables.push(floor);
       // The first native sample supplies flat pattern coordinates. Bolero vertices come first.
-      const packed=new Float32Array(data,8+bn*12+bi*4);
       if(packed.length!==n*3*joint.frames)throw Error("Mismatched native outfit cache");
       const last=(joint.frames-1)*n*3;
       // Right-handed Z-up, front -Y → right-handed Y-up, front +Z.
