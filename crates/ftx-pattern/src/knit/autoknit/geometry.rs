@@ -16,6 +16,12 @@ const MAX_TRIANGLES: usize = 40_000;
 const MAX_INTERSECTION_CANDIDATES: usize = 2_000_000;
 const MAX_CONTOUR_FACE_VISITS: usize = 50_000_000;
 const COTANGENT_ROUNDOFF: f64 = 1e-10;
+/// Harmonic-time persistence threshold for filtering mesh-discretization H0 split-merge
+/// micro-bubbles (`t_merge - t_split <= tau`) without collapsing genuine anatomical splits.
+pub(super) const H0_HARMONIC_PERSISTENCE_TAU: f64 = 5e-3;
+/// Physical coarea span cap (10 mm) guarding H0 bubble contraction so real anatomical splits
+/// can never be collapsed silently even if their harmonic-time span is small.
+pub(super) const H0_MAX_COLLAPSE_SPAN_M: f64 = 0.010;
 
 fn edge(a: usize, b: usize) -> Edge {
     if a < b { (a, b) } else { (b, a) }
@@ -39,6 +45,7 @@ pub(super) struct AnnularField {
 pub(super) struct ReebBranch {
     pub start_ring: Option<String>,
     pub end_ring: Option<String>,
+    pub t_start: f64,
     pub t_end: f64,
     pub height_m: f64,
     pub start_centroid_x: f64,
@@ -60,6 +67,14 @@ pub(super) struct ReebMergeSaddle {
     pub out_branch: usize,
 }
 
+/// A Reeb-graph split saddle tracked during the sweep for bounded H0 persistence filtering.
+#[derive(Clone, Debug)]
+struct ReebSplitSaddle {
+    harmonic_time: f64,
+    in_branch: usize,
+    out_branches: Vec<usize>,
+}
+
 /// Genus-zero multi-branch harmonic Reeb merge tree (e.g., two sleeves + torso joining into a yoke,
 /// or a 1-start -> N-end split shell such as a sleeveless torso knitted top-down from its upper
 /// openings into the hem).
@@ -74,6 +89,8 @@ pub(super) struct ReebMergeTree {
     /// shell such as `KnitShellRegion::Torso`), oriented top-down by harmonic duality (`1 - t`) so
     /// the upper openings merge into the single lower opening.
     pub reversed_top_down: bool,
+    /// Number of low-persistence H0 split-merge micro-bubbles collapsed during harmonic sweeping.
+    pub h0_filtered_saddles: usize,
 }
 
 /// Solved intrinsic harmonic field: either a single annular tube or a genus-zero Reeb merge tree.
@@ -515,6 +532,7 @@ impl ReebMergeTree {
         let mut visits = 0usize;
         let mut branches: Vec<ReebBranch> = Vec::new();
         let mut saddles: Vec<ReebMergeSaddle> = Vec::new();
+        let mut splits: Vec<ReebSplitSaddle> = Vec::new();
         let mut prev_active: Vec<(usize, SlabFootprint)> = Vec::new();
         let mut first_slab = true;
         let mut last_t1 = 0.0;
@@ -629,6 +647,7 @@ impl ReebMergeTree {
                     branches.push(ReebBranch {
                         start_ring: Some(ring.name.clone()),
                         end_ring: None,
+                        t_start: t0,
                         t_end: t1,
                         height_m,
                         start_centroid_x: ring_centroid_x(&ring.vertices),
@@ -721,6 +740,7 @@ impl ReebMergeTree {
                         branches.push(ReebBranch {
                             start_ring: None,
                             end_ring: None,
+                            t_start: t0,
                             t_end: t1,
                             height_m,
                             start_centroid_x: cycle_centroid_x(cyc),
@@ -740,10 +760,42 @@ impl ReebMergeTree {
                         ));
                     }
                     (1, k) if k >= 2 => {
-                        return Err(bad(format!(
-                            "AutoKnit Reeb graph detected a split saddle at harmonic level {t0:.4} (1 -> {k} branches); closed-tube bottom-up synthesis requires a merge tree"
-                        ))
-                        .repair("use a genus-zero merge-tree shell (limb starts merging into one trunk/neck) or the branched panel drafter"));
+                        let in_branch = prev_active[comp_prev[0]].0;
+                        let mut ordered_cur = comp_cur;
+                        ordered_cur.sort_by(|&a, &b| {
+                            cycle_centroid_x(&cycles[a])
+                                .total_cmp(&cycle_centroid_x(&cycles[b]))
+                                .then(a.cmp(&b))
+                        });
+                        let mut out_branches = Vec::with_capacity(k);
+                        for ci in ordered_cur {
+                            let cyc = &cycles[ci];
+                            let band = make_band(cyc, 0.0)?;
+                            let out_id = branches.len();
+                            let height_m = band.height_m;
+                            branches.push(ReebBranch {
+                                start_ring: None,
+                                end_ring: None,
+                                t_start: t0,
+                                t_end: t1,
+                                height_m,
+                                start_centroid_x: cycle_centroid_x(cyc),
+                                bands: vec![band],
+                            });
+                            out_branches.push(out_id);
+                            next_active.push((
+                                out_id,
+                                SlabFootprint {
+                                    top_verts: cyc.top_verts.clone(),
+                                    top_edges: cyc.top_edges.clone(),
+                                },
+                            ));
+                        }
+                        splits.push(ReebSplitSaddle {
+                            harmonic_time: t0,
+                            in_branch,
+                            out_branches,
+                        });
                     }
                     (k1, k2) => {
                         return Err(bad(format!(
@@ -766,8 +818,17 @@ impl ReebMergeTree {
                 "AutoKnit Reeb merge tree did not converge to one terminal opening at t=1",
             ));
         }
-        let root_branch = prev_active[0].0;
+        let mut root_branch = prev_active[0].0;
         let end_ring = terminal_ring;
+        branches[root_branch].end_ring = Some(end_ring.name.clone());
+        let h0_filtered_saddles = filter_h0_persistence_bubbles(
+            &mut branches,
+            &mut saddles,
+            &mut splits,
+            &mut root_branch,
+            H0_HARMONIC_PERSISTENCE_TAU,
+            H0_MAX_COLLAPSE_SPAN_M,
+        )?;
         let last_band = branches[root_branch]
             .bands
             .last()
@@ -778,7 +839,6 @@ impl ReebMergeTree {
                 end_ring.name
             )));
         }
-        branches[root_branch].end_ring = Some(end_ring.name.clone());
         // Strict tree invariant: starting leaves minus total merged children + 1 == 1 root.
         let total_merged_in: usize = saddles.iter().map(|s| s.in_branches.len()).sum();
         if source_rings.len() + saddles.len() != total_merged_in + 1 {
@@ -793,8 +853,159 @@ impl ReebMergeTree {
             saddles,
             root_branch,
             reversed_top_down,
+            h0_filtered_saddles,
         })
     }
+}
+
+/// Deterministic H0 harmonic-persistence bubble contraction: collapses low-persistence interior
+/// `1 -> k -> 1` discretization micro-splits (`delta_t <= tau` and `max_span <= max_span_m`)
+/// while conserving exact slab surface area `dA/dt` and contour perimeter sums. Any persistent
+/// split saddle above `tau` or touching a declared boundary is refused fail-closed.
+fn filter_h0_persistence_bubbles(
+    branches: &mut [ReebBranch],
+    saddles: &mut Vec<ReebMergeSaddle>,
+    splits: &mut Vec<ReebSplitSaddle>,
+    root_branch: &mut usize,
+    tau: f64,
+    max_span_m: f64,
+) -> Result<usize, Refusal> {
+    let mut collapsed = 0usize;
+    loop {
+        let mut candidate: Option<(usize, usize)> = None;
+        for (si, sp) in splits.iter().enumerate() {
+            let child_set: BTreeSet<usize> = sp.out_branches.iter().copied().collect();
+            if child_set.len() < 2 {
+                continue;
+            }
+            if child_set.iter().any(|&c| {
+                branches[c].start_ring.is_some()
+                    || branches[c].end_ring.is_some()
+                    || splits.iter().any(|other| other.in_branch == c)
+            }) {
+                continue;
+            }
+            let max_child_span = child_set
+                .iter()
+                .map(|&c| branches[c].height_m)
+                .fold(0.0_f64, f64::max);
+            if max_child_span > max_span_m {
+                continue;
+            }
+            if let Some((mi, _)) = saddles.iter().enumerate().find(|(_, mg)| {
+                let merge_set: BTreeSet<usize> = mg.in_branches.iter().copied().collect();
+                merge_set == child_set && (mg.harmonic_time - sp.harmonic_time) <= tau
+            }) {
+                candidate = Some((si, mi));
+                break;
+            }
+        }
+        let Some((si, mi)) = candidate else {
+            break;
+        };
+        let sp = splits.remove(si);
+        let mg = saddles.remove(mi);
+        let p_id = sp.in_branch;
+        let q_id = mg.out_branch;
+
+        // Combine parallel child bands across matching harmonic slabs (exact area & perimeter sum).
+        let first_child = sp.out_branches[0];
+        let n_slabs = branches[first_child].bands.len();
+        if n_slabs == 0
+            || sp.out_branches.iter().any(|&c| {
+                branches[c].bands.len() != n_slabs
+                    || branches[c]
+                        .bands
+                        .iter()
+                        .zip(&branches[first_child].bands)
+                        .any(|(a, b)| a.t0 != b.t0 || a.t1 != b.t1)
+            })
+        {
+            return Err(bad(format!(
+                "AutoKnit H0 persistence bubble at harmonic level {:.4} has non-matching slab intervals",
+                sp.harmonic_time
+            )));
+        }
+        let mut cur_height = branches[p_id].height_m;
+        let mut combined_bands = Vec::with_capacity(n_slabs);
+        for slab in 0..n_slabs {
+            let t0 = branches[first_child].bands[slab].t0;
+            let t1 = branches[first_child].bands[slab].t1;
+            let (mut p0, mut p1, mut d0, mut d1) = (0.0, 0.0, 0.0, 0.0);
+            for &c in &sp.out_branches {
+                let b = &branches[c].bands[slab];
+                p0 += b.p0;
+                p1 += b.p1;
+                d0 += b.d0;
+                d1 += b.d1;
+            }
+            let mut band = CoareaBand {
+                t0,
+                t1,
+                p0,
+                p1,
+                d0,
+                d1,
+                start_m: cur_height,
+                height_m: 0.0,
+            };
+            band.height_m = band.distance(1.0);
+            if !band.height_m.is_finite() || band.height_m <= 0.0 {
+                return Err(bad(
+                    "AutoKnit H0 persistence bubble contraction produced invalid normal span",
+                ));
+            }
+            cur_height += band.height_m;
+            combined_bands.push(band);
+        }
+        let mut tail_bands = std::mem::take(&mut branches[q_id].bands);
+        for band in &mut tail_bands {
+            band.start_m = cur_height;
+            cur_height += band.height_m;
+        }
+        let q_end_ring = branches[q_id].end_ring.take();
+        let q_t_end = branches[q_id].t_end;
+        branches[p_id].bands.extend(combined_bands);
+        branches[p_id].bands.extend(tail_bands);
+        branches[p_id].height_m = cur_height;
+        branches[p_id].t_end = q_t_end;
+        branches[p_id].end_ring = q_end_ring;
+
+        // Rewire any downstream reference from q_id -> p_id.
+        if *root_branch == q_id {
+            *root_branch = p_id;
+        }
+        for s in saddles.iter_mut() {
+            for b in &mut s.in_branches {
+                if *b == q_id {
+                    *b = p_id;
+                }
+            }
+            if s.out_branch == q_id {
+                s.out_branch = p_id;
+            }
+        }
+        for sp2 in splits.iter_mut() {
+            if sp2.in_branch == q_id {
+                sp2.in_branch = p_id;
+            }
+            for b in &mut sp2.out_branches {
+                if *b == q_id {
+                    *b = p_id;
+                }
+            }
+        }
+        collapsed += 1;
+    }
+    if let Some(sp) = splits.first() {
+        return Err(bad(format!(
+            "AutoKnit Reeb graph detected a split saddle at harmonic level {:.4} (1 -> {} branches); closed-tube bottom-up synthesis requires a merge tree",
+            sp.harmonic_time,
+            sp.out_branches.len()
+        ))
+        .repair("use a genus-zero merge-tree shell (limb starts merging into one trunk/neck) or the branched panel drafter"));
+    }
+    Ok(collapsed)
 }
 
 fn require_one_cycle(links: &BTreeMap<Edge, Vec<Edge>>) -> Result<(), Refusal> {
@@ -1282,5 +1493,174 @@ mod tests {
             })
             .sum();
         assert!((area - 0.2).abs() < 1e-12);
+    }
+
+    fn make_const_band(t0: f64, t1: f64, p: f64, d: f64, start_m: f64) -> CoareaBand {
+        let mut band = CoareaBand {
+            t0,
+            t1,
+            p0: p,
+            p1: p,
+            d0: d,
+            d1: d,
+            start_m,
+            height_m: 0.0,
+        };
+        band.height_m = band.distance(1.0);
+        band
+    }
+
+    #[test]
+    fn h0_persistence_filter_collapses_micro_bubble_with_exact_area_and_refuses_persistent_split() {
+        // Build a 1 -> 2 -> 1 micro-bubble on [0.500, 0.502] (delta_t = 0.002 <= tau = 0.005).
+        let b0 = make_const_band(0.0, 0.500, 0.40, 0.08, 0.0);
+        let c1 = make_const_band(0.500, 0.502, 0.22, 0.044, 0.0);
+        let c2 = make_const_band(0.500, 0.502, 0.18, 0.036, 0.0);
+        let b_end = make_const_band(0.502, 1.0, 0.40, 0.08, 0.0);
+
+        let area_of = |bands: &[CoareaBand]| -> f64 {
+            bands
+                .iter()
+                .map(|b| 0.5 * (b.d0 + b.d1) * (b.t1 - b.t0))
+                .sum()
+        };
+        let expected_area = area_of(&[
+            make_const_band(0.0, 0.500, 0.40, 0.08, 0.0),
+            make_const_band(0.500, 0.502, 0.22, 0.044, 0.0),
+            make_const_band(0.500, 0.502, 0.18, 0.036, 0.0),
+            make_const_band(0.502, 1.0, 0.40, 0.08, 0.0),
+        ]);
+
+        let mut branches = vec![
+            ReebBranch {
+                start_ring: Some("hem".to_string()),
+                end_ring: None,
+                t_start: 0.0,
+                t_end: 0.500,
+                height_m: b0.height_m,
+                start_centroid_x: 0.0,
+                bands: vec![b0],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: None,
+                t_start: 0.500,
+                t_end: 0.502,
+                height_m: c1.height_m,
+                start_centroid_x: -0.05,
+                bands: vec![c1],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: None,
+                t_start: 0.500,
+                t_end: 0.502,
+                height_m: c2.height_m,
+                start_centroid_x: 0.05,
+                bands: vec![c2],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: Some("neck".to_string()),
+                t_start: 0.502,
+                t_end: 1.0,
+                height_m: b_end.height_m,
+                start_centroid_x: 0.0,
+                bands: vec![b_end],
+            },
+        ];
+        let mut saddles = vec![ReebMergeSaddle {
+            harmonic_time: 0.502,
+            in_branches: vec![1, 2],
+            out_branch: 3,
+        }];
+        let mut splits = vec![ReebSplitSaddle {
+            harmonic_time: 0.500,
+            in_branch: 0,
+            out_branches: vec![1, 2],
+        }];
+        let mut root = 3usize;
+        let collapsed = filter_h0_persistence_bubbles(
+            &mut branches,
+            &mut saddles,
+            &mut splits,
+            &mut root,
+            H0_HARMONIC_PERSISTENCE_TAU,
+            H0_MAX_COLLAPSE_SPAN_M,
+        )
+        .unwrap();
+        assert_eq!(collapsed, 1);
+        assert_eq!(root, 0);
+        assert!(saddles.is_empty());
+        assert!(splits.is_empty());
+        assert_eq!(branches[0].end_ring.as_deref(), Some("neck"));
+        let actual_area = area_of(&branches[0].bands);
+        assert!(
+            (actual_area - expected_area).abs() < 1e-15,
+            "H0 bubble contraction must conserve intrinsic area exactly: {actual_area} vs {expected_area}"
+        );
+        assert!((branches[0].height_m - 0.20).abs() < 1e-12);
+
+        // Negative control: persistent split (delta_t = 0.020 > tau = 0.005) must refuse fail-closed.
+        let mut p_branches = vec![
+            ReebBranch {
+                start_ring: Some("hem".to_string()),
+                end_ring: None,
+                t_start: 0.0,
+                t_end: 0.50,
+                height_m: 0.10,
+                start_centroid_x: 0.0,
+                bands: vec![make_const_band(0.0, 0.50, 0.40, 0.08, 0.0)],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: None,
+                t_start: 0.50,
+                t_end: 0.52,
+                height_m: 0.004,
+                start_centroid_x: -0.05,
+                bands: vec![make_const_band(0.50, 0.52, 0.22, 0.044, 0.0)],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: None,
+                t_start: 0.50,
+                t_end: 0.52,
+                height_m: 0.004,
+                start_centroid_x: 0.05,
+                bands: vec![make_const_band(0.50, 0.52, 0.18, 0.036, 0.0)],
+            },
+            ReebBranch {
+                start_ring: None,
+                end_ring: Some("neck".to_string()),
+                t_start: 0.52,
+                t_end: 1.0,
+                height_m: 0.096,
+                start_centroid_x: 0.0,
+                bands: vec![make_const_band(0.52, 1.0, 0.40, 0.08, 0.0)],
+            },
+        ];
+        let mut p_saddles = vec![ReebMergeSaddle {
+            harmonic_time: 0.52,
+            in_branches: vec![1, 2],
+            out_branch: 3,
+        }];
+        let mut p_splits = vec![ReebSplitSaddle {
+            harmonic_time: 0.50,
+            in_branch: 0,
+            out_branches: vec![1, 2],
+        }];
+        let mut p_root = 3usize;
+        let err = filter_h0_persistence_bubbles(
+            &mut p_branches,
+            &mut p_saddles,
+            &mut p_splits,
+            &mut p_root,
+            H0_HARMONIC_PERSISTENCE_TAU,
+            H0_MAX_COLLAPSE_SPAN_M,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, RefusalCode::DegenerateGeometry);
+        assert!(err.message.contains("split saddle"));
     }
 }
