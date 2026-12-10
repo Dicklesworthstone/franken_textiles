@@ -127,11 +127,24 @@ fn edge_segs(inst: &Instance, eid: &str, ids: &mut Ids) -> Result<Vec<Seg>, Refu
     match kind {
         ftx_core::curve::CurveKind::Line => segs.push((1, vec![p0, p1])),
         ftx_core::curve::CurveKind::Quad | ftx_core::curve::CurveKind::Cubic => {
+            let need = if kind == ftx_core::curve::CurveKind::Quad {
+                1
+            } else {
+                2
+            };
             let c = e
                 .curve
                 .as_ref()
                 .map(ftx_core::Curve::controls)
                 .unwrap_or_default();
+            if c.len() != need {
+                return Err(bad(format!(
+                    "{}: edge {eid}: {} curve needs {need} control points (got {})",
+                    inst.id,
+                    kind.as_str(),
+                    c.len()
+                )));
+            }
             let mut ctrl = vec![p0];
             ctrl.extend(c.iter().map(|&th| rel_to_abs(p0, p1, th)));
             ctrl.push(p1);
@@ -709,5 +722,52 @@ mod tests {
         let ctx = Ctx::new(&pat, ExportOptions::default()).unwrap();
         let err = export_garmentcode(&ctx).unwrap_err();
         assert_eq!(err.code, RefusalCode::NonFinite);
+    }
+
+    #[test]
+    fn export_garmentcode_refuses_mismatched_bezier_control_counts() {
+        for (kind, controls) in [
+            ("quad", serde_json::json!([])),
+            (
+                "quad",
+                serde_json::json!([[0.25, 0.1], [0.5, 0.2], [0.75, 0.1]]),
+            ),
+            ("cubic", serde_json::json!([[0.5, 0.2]])),
+            (
+                "cubic",
+                serde_json::json!([[0.2, 0.1], [0.4, 0.2], [0.6, 0.2], [0.8, 0.1]]),
+            ),
+        ] {
+            let doc = serde_json::json!({
+                "schema": "fabric-pattern/1",
+                "style": "BADBEZ",
+                "units": "mm",
+                "meta": {"size_label": "2T", "sa_mm": 0},
+                "pieces": [{
+                    "id": "p",
+                    "name": "P",
+                    "vertices": {"v0": [0, 0], "v1": [100, 0], "v2": [50, 100]},
+                    "edges": [
+                        {"id": "e0", "from": "v0", "to": "v1", "curve": {"type": kind, "c": controls}},
+                        {"id": "e1", "from": "v1", "to": "v2"},
+                        {"id": "e2", "from": "v2", "to": "v0"}
+                    ],
+                    "cut": {"qty": 1}
+                }]
+            });
+            let pat = Pattern::new(doc);
+            let ctx = Ctx::new(&pat, ExportOptions::default()).unwrap();
+            let err = export_garmentcode(&ctx).unwrap_err();
+            assert_eq!(
+                err.code,
+                RefusalCode::InvalidDocument,
+                "{kind} with {controls} should refuse as InvalidDocument, got {err:?}"
+            );
+            assert!(
+                err.message.contains("control points"),
+                "unexpected message: {}",
+                err.message
+            );
+        }
     }
 }
