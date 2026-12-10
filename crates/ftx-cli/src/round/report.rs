@@ -932,34 +932,32 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             }
             if let Some(repair) = sim["start_repair"].as_object() {
                 let mut parts = Vec::new();
-                let push_step =
-                    |parts: &mut Vec<String>, obj: &serde_json::Map<String, Value>| {
-                        if let (Some(rej), Some(acc)) = (
-                            obj.get("rejected_relax_iters").and_then(Value::as_u64),
-                            obj.get("accepted_relax_iters").and_then(Value::as_u64),
-                        ) {
-                            parts.push(format!("earlier checkpoint ({rej} → {acc} iters)"));
-                        }
-                        if let Some(moved) = obj.get("moved_welded_vertices").and_then(Value::as_u64)
+                let push_step = |parts: &mut Vec<String>, obj: &serde_json::Map<String, Value>| {
+                    if let (Some(rej), Some(acc)) = (
+                        obj.get("rejected_relax_iters").and_then(Value::as_u64),
+                        obj.get("accepted_relax_iters").and_then(Value::as_u64),
+                    ) {
+                        parts.push(format!("earlier checkpoint ({rej} → {acc} iters)"));
+                    }
+                    if let Some(moved) = obj.get("moved_welded_vertices").and_then(Value::as_u64) {
+                        let max_note = obj
+                            .get("maximum_displacement_mm")
+                            .and_then(Value::as_f64)
+                            .filter(|v| v.is_finite())
+                            .map(|mm| format!(", max {} mm", fnum(mm, 2)))
+                            .unwrap_or_default();
+                        let label = if obj
+                            .get("basis")
+                            .and_then(Value::as_str)
+                            .is_some_and(|b| b.contains("lapped_torso"))
                         {
-                            let max_note = obj
-                                .get("maximum_displacement_mm")
-                                .and_then(Value::as_f64)
-                                .filter(|v| v.is_finite())
-                                .map(|mm| format!(", max {} mm", fnum(mm, 2)))
-                                .unwrap_or_default();
-                            let label = if obj
-                                .get("basis")
-                                .and_then(Value::as_str)
-                                .is_some_and(|b| b.contains("lapped_torso"))
-                            {
-                                "lapped torso layer separation"
-                            } else {
-                                "opposing leg separation"
-                            };
-                            parts.push(format!("{label} ({moved} vertices{max_note})"));
-                        }
-                    };
+                            "lapped torso layer separation"
+                        } else {
+                            "opposing leg separation"
+                        };
+                        parts.push(format!("{label} ({moved} vertices{max_note})"));
+                    }
+                };
                 if repair
                     .get("basis")
                     .and_then(Value::as_str)
