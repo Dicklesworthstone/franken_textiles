@@ -722,6 +722,12 @@ pub(super) fn replay_production_order(
             .iter()
             .map(String::as_str)
             .ne(operations.iter().map(|op| op.id))
+        || handling.transitions.len() != operations.len() + 1
+        || handling
+            .transitions
+            .iter()
+            .any(|row| row.len() != operations.len())
+        || handling.final_milliseconds.len() != operations.len()
         || resources.is_some_and(|limits| {
             limits
                 .ids
@@ -781,7 +787,9 @@ pub(super) fn replay_production_order(
             "joint operation replay leaves unfinished work or held fixtures",
         ));
     }
-    handling_milliseconds += handling.final_milliseconds[last];
+    if !operations.is_empty() {
+        handling_milliseconds += handling.final_milliseconds[last];
+    }
     changes.total_changes = changes.needle_changes + changes.thread_changes;
     report.selected_order = selected.to_vec();
     report.selected_changes = changes;
@@ -1096,4 +1104,104 @@ pub(super) fn optimize_operations_with_resources(
             "Retain the incumbent on equal total changes; start with the lexicographic topological schedule, then explore by immediate total changes and operation ID."
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn sample_production_policy() -> Policy {
+        serde_json::from_value(json!({
+            "objective": "minimize_production_time",
+            "max_search_nodes": 100,
+            "initial_setup": {"needle": "n1", "thread": "t1"},
+            "setup_times": {
+                "machine": "m1",
+                "source": {"reference": "test:ordering-replay", "accessed_on": "2026-12-10"},
+                "method": "Synthetic unit test setup times",
+                "evidence": "estimate",
+                "allow_estimates": true,
+                "transitions": []
+            }
+        }))
+        .unwrap()
+    }
+
+    fn empty_production_report() -> Report {
+        Report {
+            objective: Objective::MinimizeProductionTime,
+            baseline_order: Vec::new(),
+            baseline_replaced: false,
+            selected_order: Vec::new(),
+            baseline_changes: Changes::default(),
+            selected_changes: Changes::default(),
+            search_nodes: 0,
+            search_complete: true,
+            optimality_proven: true,
+            budget_exhausted: false,
+            lower_bound_total_changes: 0,
+            timing: Some(TimingReport {
+                baseline_setup_milliseconds: 0,
+                selected_setup_milliseconds: 0,
+                lower_bound_setup_milliseconds: 0,
+                feed_and_setup_seconds: 0.0,
+            }),
+            handling_timing: Some(HandlingTimingReport {
+                baseline_handling_milliseconds: 0,
+                selected_handling_milliseconds: 0,
+                baseline_modeled_production_seconds: 0.0,
+                selected_modeled_production_seconds: 0.0,
+                lower_bound_setup_and_handling_milliseconds: 0,
+            }),
+            calendar_timing: None,
+            tie_break: "",
+        }
+    }
+
+    #[test]
+    fn replay_production_order_handles_empty_graph_and_refuses_mismatched_handling_matrix() {
+        let policy = sample_production_policy();
+        let valid_empty = HandlingCosts {
+            ids: Vec::new(),
+            transitions: vec![Vec::new()],
+            final_milliseconds: Vec::new(),
+        };
+        let mut report = empty_production_report();
+        replay_production_order(&policy, &[], None, &valid_empty, &[], 0.0, &mut report)
+            .expect("empty replay with valid 1x0 handling matrix must not panic");
+        assert_eq!(
+            report
+                .handling_timing
+                .as_ref()
+                .unwrap()
+                .selected_handling_milliseconds,
+            0
+        );
+
+        let bad_handling = HandlingCosts {
+            ids: vec!["0/a".into()],
+            transitions: vec![Vec::new()],
+            final_milliseconds: Vec::new(),
+        };
+        let op = Operation {
+            id: "0/a",
+            after: &[],
+            needle: "n1",
+            thread: "t1",
+            interchangeable_copy: Some(0),
+        };
+        let mut bad_report = empty_production_report();
+        let err = replay_production_order(
+            &policy,
+            &[op],
+            None,
+            &bad_handling,
+            &["0/a".to_string()],
+            1.0,
+            &mut bad_report,
+        )
+        .expect_err("malformed handling matrix must return refusal instead of panicking");
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+    }
 }
