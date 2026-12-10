@@ -37,7 +37,7 @@ export const TRIM = {
   "hussar-pelisse": { soutache: GOLD, embroidery: GOLD },
   "prussian-tunic": { soutache: RED, embroidery: GOLD },
   "generals-tunic": { soutache: RED, embroidery: GOLD },
-  "dress-tunic": { soutache: RED, embroidery: GOLD },
+  "dress-tunic": { "child-5y": { soutache: RED, embroidery: GOLD }, "toddler-2y": { soutache: "#2f4636", embroidery: GOLD } },
   landsknecht: { soutache: GOLD, embroidery: GOLD },
   "renaissance-dress": { soutache: "#e58fb0", embroidery: GOLD },
   viking: { soutache: "#3a2a1e", embroidery: "#3a2a1e" },
