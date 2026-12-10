@@ -23,8 +23,12 @@ pub struct KnitShapeRequest {
     pub shell_json: String,
     /// Explicit wearer, yarn, carrier and numerical work choices.
     pub config: AutoKnitConfig,
-    /// Relaxed gauge; never inferred from the mesh or the machine needle pitch.
-    pub gauge: GaugeSpec,
+    /// Optional explicit gauge. When omitted, uses the supplied washed swatch qualification if
+    /// present, otherwise derives the machine-profile-native uncalibrated geometric default
+    /// (`relaxed_after_wash: false`), which still refuses production machine compilation without
+    /// a washed swatch.
+    #[serde(default)]
+    pub gauge: Option<GaugeSpec>,
     /// Optional measured swatch evidence, unchanged across the JavaScript boundary.
     pub qualification_json: Option<String>,
     /// Independently selected source material identity.
@@ -72,11 +76,25 @@ pub fn knit_shape_json(request_json: &str) -> Result<String, Refusal> {
         ));
     }
     let profile = crate::knit::resolve_knit_machine(&req.machine)?;
+    let gauge = match req.gauge {
+        Some(g) => g,
+        None => match &qualification {
+            Some(q) => GaugeSpec {
+                wales_per_100mm: q.wales_per_100mm,
+                courses_per_100mm: q.courses_per_100mm,
+                needle_pitch_mm: profile.needle_pitch_mm,
+                yarn_tex: None,
+                thickness_mm: Some(q.thickness_mm),
+                relaxed_after_wash: q.was_washed_and_blocked,
+            },
+            None => profile.default_uncalibrated_gauge(),
+        },
+    };
     let bundle = export_shaped_knit(
         ShapedKnitSource {
             shell_json: &req.shell_json,
             config: &req.config,
-            gauge: &req.gauge,
+            gauge: &gauge,
         },
         &profile,
         qualification.as_ref(),
@@ -172,7 +190,7 @@ mod tests {
             ShapedKnitSource {
                 shell_json: &req.shell_json,
                 config: &req.config,
-                gauge: &req.gauge,
+                gauge: req.gauge.as_ref().expect("test explicit gauge"),
             },
             &crate::knit::resolve_knit_machine(&req.machine).unwrap(),
             None,
@@ -232,6 +250,33 @@ mod tests {
         request["config"]["cam_setting"] = json!(7.0);
         assert_eq!(
             knit_shape_json(&request.to_string()).unwrap_err().code,
+            RefusalCode::UnqualifiedProcess
+        );
+        // Omitting gauge derives the profile-native uncalibrated default (`relaxed_after_wash: false`)
+        // which works cleanly on hand-knit and still refuses unqualified production machines.
+        let mut omitted_hand = json!({
+            "machine":"hand-knit", "shell_json":shell,
+            "config":{
+                "name":"synthetic-default-gauge", "wearer_age_class":"adult",
+                "yarn_id":"synthetic-yarn", "carrier_id":"1", "cam_setting":13.0,
+                "max_idt_flips":1024, "has_hood_or_neck_drawstring":false
+            },
+            "created":"2026-11-27T12:00"
+        });
+        let omitted_res: serde_json::Value =
+            serde_json::from_str(&knit_shape_json(&omitted_hand.to_string()).unwrap()).unwrap();
+        let omitted_doc: ftx_pattern::knit::KnitDoc =
+            serde_json::from_str(omitted_res["pattern_json"].as_str().unwrap()).unwrap();
+        let expected_hand_gauge =
+            crate::knit::resolve_knit_machine("hand-knit").unwrap().default_uncalibrated_gauge();
+        assert_eq!(omitted_doc.gauge.wales_per_100mm, expected_hand_gauge.wales_per_100mm);
+        assert_eq!(omitted_doc.gauge.courses_per_100mm, expected_hand_gauge.courses_per_100mm);
+        assert!(!omitted_doc.gauge.relaxed_after_wash);
+
+        omitted_hand["machine"] = json!("kniterate-7e");
+        omitted_hand["config"]["cam_setting"] = json!(7.0);
+        assert_eq!(
+            knit_shape_json(&omitted_hand.to_string()).unwrap_err().code,
             RefusalCode::UnqualifiedProcess
         );
     }

@@ -100,14 +100,14 @@ let latestOptimizedDye = null;
 let handedOffDye = null;
 
 const PANEL_MACHINE_DEFAULTS = {
-  "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 200.0 },
-  "brother-kh930-ayab": { needle_pitch_mm: 4.5, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 7.0, yarn_tex: 150.0 },
-  "brother-kh270-ayab": { needle_pitch_mm: 9.0, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 6.0, yarn_tex: 400.0 },
-  "generic-vbed-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
-  "generic-slider-12e": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
-  "hand-knit": { needle_pitch_mm: 4.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 180.0 },
-  "shima-seiki-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
-  "stoll-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 11.0, yarn_tex: 80.0 },
+  "kniterate-7e": { needle_pitch_mm: 25.4 / 7.0, wales_per_100mm: 16.5, courses_per_100mm: 22.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 200.0 },
+  "brother-kh930-ayab": { needle_pitch_mm: 4.5, wales_per_100mm: 13.5, courses_per_100mm: 18.0, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 7.0, yarn_tex: 150.0 },
+  "brother-kh270-ayab": { needle_pitch_mm: 9.0, wales_per_100mm: 6.5, courses_per_100mm: 9.0, carrier_id: "A", secondary_carrier_id: "B", cam_setting: 6.0, yarn_tex: 400.0 },
+  "generic-vbed-12e": { needle_pitch_mm: 25.4 / 12.0, wales_per_100mm: 28.5, courses_per_100mm: 38.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "generic-slider-12e": { needle_pitch_mm: 25.4 / 12.0, wales_per_100mm: 28.5, courses_per_100mm: 38.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "hand-knit": { needle_pitch_mm: 4.0, wales_per_100mm: 15.0, courses_per_100mm: 20.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 7.0, yarn_tex: 180.0 },
+  "shima-seiki-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, wales_per_100mm: 28.5, courses_per_100mm: 38.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 45.0, yarn_tex: 80.0 },
+  "stoll-12e-handoff": { needle_pitch_mm: 25.4 / 12.0, wales_per_100mm: 28.5, courses_per_100mm: 38.0, carrier_id: "1", secondary_carrier_id: "2", cam_setting: 11.0, yarn_tex: 80.0 },
 };
 
 function showError(msg) {
@@ -2396,8 +2396,8 @@ runPanelBtn.addEventListener("click", async () => {
       source = { swatch: { qualification_json: qualificationJson, material_sha256: digest } };
     } else {
       source = { gauge: {
-        wales_per_100mm: 22.0,
-        courses_per_100mm: 30.0,
+        wales_per_100mm: defaults.wales_per_100mm,
+        courses_per_100mm: defaults.courses_per_100mm,
         needle_pitch_mm: defaults.needle_pitch_mm,
         yarn_tex: defaults.yarn_tex,
         relaxed_after_wash: false,
@@ -3057,10 +3057,10 @@ runPulloverBtn.addEventListener("click", async () => {
     }
     const qualWales = Number.isFinite(parsedQual?.wales_per_100mm) && parsedQual.wales_per_100mm > 0
       ? parsedQual.wales_per_100mm
-      : 20.0;
+      : defaults.wales_per_100mm;
     const qualCourses = Number.isFinite(parsedQual?.courses_per_100mm) && parsedQual.courses_per_100mm > 0
       ? parsedQual.courses_per_100mm
-      : 25.0;
+      : defaults.courses_per_100mm;
     const qualThickness = Number.isFinite(parsedQual?.thickness_mm) && parsedQual.thickness_mm > 0
       ? parsedQual.thickness_mm
       : 2.0;

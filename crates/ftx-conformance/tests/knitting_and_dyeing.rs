@@ -436,6 +436,7 @@ fn autoknit_pathway2_drafts_harmonic_frustum_shell() {
         cam_setting: 7.0,
         max_idt_flips: 128,
         has_hood_or_neck_drawstring: false,
+        allow_excess_girth_residual: false,
     };
     let res = draft_autoknit_from_shell(&shell, &default_gauge(), &profile, &cfg).unwrap();
     assert!(res.min_cotangent_weight > -1e-6);

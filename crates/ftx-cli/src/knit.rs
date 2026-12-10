@@ -571,15 +571,18 @@ fn cmd_knit_draft(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let wearer_age_class = parse_age_class(age_str)?;
     let qual = read_knit_qualification(args)?;
     let expected_material_sha256 = expected_knit_material(args)?;
+    let default_gauge = profile.default_uncalibrated_gauge();
     let wales_per_100mm = opt_f64(
         args,
         "wales",
-        qual.as_ref().map_or(24.0, |q| q.wales_per_100mm),
+        qual.as_ref()
+            .map_or(default_gauge.wales_per_100mm, |q| q.wales_per_100mm),
     )?;
     let courses_per_100mm = opt_f64(
         args,
         "courses",
-        qual.as_ref().map_or(32.0, |q| q.courses_per_100mm),
+        qual.as_ref()
+            .map_or(default_gauge.courses_per_100mm, |q| q.courses_per_100mm),
     )?;
     let yarn_tex = args
         .options
@@ -1039,6 +1042,7 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "cam",
             "has-drawstring",
             "max-idt-flips",
+            "allow-excess-girth-residual",
             "name",
             "created",
             "out",
@@ -1073,15 +1077,18 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let receipt: Option<DrapeUncertaintyReceipt> =
         read_optional_knit_json(args, "drape-receipt", "knit drape receipt")?;
 
+    let default_gauge = profile.default_uncalibrated_gauge();
     let wales_per_100mm = opt_f64(
         args,
         "wales",
-        qual.as_ref().map_or(24.0, |q| q.wales_per_100mm),
+        qual.as_ref()
+            .map_or(default_gauge.wales_per_100mm, |q| q.wales_per_100mm),
     )?;
     let courses_per_100mm = opt_f64(
         args,
         "courses",
-        qual.as_ref().map_or(32.0, |q| q.courses_per_100mm),
+        qual.as_ref()
+            .map_or(default_gauge.courses_per_100mm, |q| q.courses_per_100mm),
     )?;
     let yarn_tex = args
         .options
@@ -1236,6 +1243,7 @@ fn cmd_knit_shape(args: &Args) -> Result<(Value, i32, String), Refusal> {
         cam_setting: cam,
         max_idt_flips,
         has_hood_or_neck_drawstring,
+        allow_excess_girth_residual: args.options.contains_key("allow-excess-girth-residual"),
     };
     let mut rep = draft_autoknit_from_shell(&shell, &gauge, &profile, &cfg)?;
     if let Some(material_sha256) = expected_material_sha256 {

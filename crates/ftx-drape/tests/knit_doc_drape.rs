@@ -536,6 +536,7 @@ fn real_annular_autoknit_preserves_outward_normals_and_top_supports_in_both_dire
         cam_setting: 7.0,
         max_idt_flips: 1000,
         has_hood_or_neck_drawstring: false,
+        allow_excess_girth_residual: false,
     };
     let (vertices, triangles) = cylinder(0.005, 0.055);
     let frames = TestFrames(Some(50.0));
@@ -657,6 +658,7 @@ fn source_sleeves_follow_each_actual_posed_wrist_without_resizing_or_axis_guessi
         cam_setting: 7.0,
         max_idt_flips: 1_000,
         has_hood_or_neck_drawstring: false,
+        allow_excess_girth_residual: false,
     };
     let mut options = preparation(flat_material(false));
     options.drape_opts.sew_steps = 3;
@@ -1477,6 +1479,7 @@ fn half_gauge_ribbed_raglan_and_tapered_frustum_sleeves_drape_and_audit_cleanly(
         cam_setting: 7.0,
         max_idt_flips: 1_000,
         has_hood_or_neck_drawstring: false,
+        allow_excess_girth_residual: false,
     };
     let (body_v, body_t) = cylinder(0.008, 0.12);
     let body_frames = TestFrames(Some(80.0));

@@ -110,6 +110,7 @@ fn source_sleeves_reach_native_and_portable_drapes_on_their_selected_arms() {
                 cam_setting: 13.0,
                 max_idt_flips: 1024,
                 has_hood_or_neck_drawstring: false,
+                allow_excess_girth_residual: false,
             },
         )
         .unwrap();

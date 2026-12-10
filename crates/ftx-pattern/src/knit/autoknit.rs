@@ -40,6 +40,11 @@ pub struct AutoKnitConfig {
     pub max_idt_flips: usize,
     /// True if garment has a hood/neck drawstring (refused on child garments downstream).
     pub has_hood_or_neck_drawstring: bool,
+    /// Explicit diagnostic override allowing girth residuals above the fail-closed sanity gate
+    /// `max(25.0 mm, 0.08 * mean_girth_mm)`. Always defaults to `false` so badly distorted knit
+    /// graphs refuse fail-closed unless explicitly requested for diagnostic inspection.
+    #[serde(default)]
+    pub allow_excess_girth_residual: bool,
 }
 
 /// One actual course and its intrinsic source-contour quantization residual.
@@ -88,6 +93,349 @@ pub struct AutoKnitReport {
 /// Upper bound on generated AutoKnit courses to prevent unbounded memory allocation on malformed shells.
 const MAX_AUTOKNIT_COURSES: u32 = 5_000;
 const MAX_AUTOKNIT_STITCHES: usize = 100_000;
+/// Minimum absolute girth-residual sanity gate floor, in mm.
+const GIRTH_RESIDUAL_GATE_FLOOR_MM: f64 = 25.0;
+/// Relative girth-residual sanity gate fraction of mean shell girth (`8%`).
+const GIRTH_RESIDUAL_GATE_REL: f64 = 0.08;
+/// Viterbi DP band half-width around unconstrained rounded stitch counts (in logical wales).
+const VITERBI_HALF_BAND: i32 = 18;
+/// Total-variation tie-break weight (`mm^2 / wale`) preventing unnecessary 1-wale chatter.
+const VITERBI_TV_WEIGHT: f64 = 0.5;
+/// Quartic soft-minimax weight (`1 / mm^2`) suppressing peak residual outliers inside additive DP.
+const VITERBI_QUARTIC_WEIGHT: f64 = 0.0025;
+
+/// Deterministic step cost combining L2 girth error and a smooth quartic soft-minimax penalty
+/// (zero `mul_add`, bit-identical across native and `wasm32`).
+fn viterbi_girth_cost(width_logical: i32, target_girth_mm: f64, wale_pitch_mm: f64) -> f64 {
+    let e = 2.0 * f64::from(width_logical) * wale_pitch_mm - target_girth_mm;
+    let e2 = e * e;
+    e2 + VITERBI_QUARTIC_WEIGHT * (e2 * e2)
+}
+
+/// Computes the exact maximum logical half-gauge width contraction per round that keeps every
+/// loop within `<= 2` loops/hook, `<= ±max_racking_quarter_pitches`, and the machine's live
+/// racking-strain envelope (`SF >= 2.0`), routed in 2 hops through empty opposite-bed hooks.
+fn max_half_gauge_shrink_logical(profile: &MachineProfile) -> i32 {
+    if profile.max_loops_per_hook < 2 {
+        return 0;
+    }
+    let max_pitch_cap = (profile.max_racking_quarter_pitches / 4).max(0);
+    let unstretched = profile.bed_gap_mm + 2.2 * profile.needle_pitch_mm;
+    let max_strain = profile.racking_yarn_breaking_elongation * 0.5 - 1e-9;
+    let mut max_hop_pitches = 0i32;
+    for p in 0..=max_pitch_cap {
+        let dx = f64::from(p) * profile.needle_pitch_mm;
+        let span = ftx_core::det::sqrt(profile.bed_gap_mm * profile.bed_gap_mm + dx * dx);
+        let strain = ((span - unstretched) / unstretched).max(0.0);
+        if strain <= max_strain {
+            max_hop_pitches = p;
+        } else {
+            break;
+        }
+    }
+    // A same-bed half-gauge shift of `shift` logical wales (2*shift physical pitches) hops via
+    // an empty same-parity opposite hook in two hops of 2*floor(shift/2) and 2*ceil(shift/2)
+    // physical pitches; both stay <= max_hop_pitches iff shift <= 2*(max_hop_pitches/2).
+    let max_shift_logical = 2 * (max_hop_pitches / 2);
+    2 * max_shift_logical
+}
+
+/// Fail-closed girth-residual sanity gate refusing severely distorted knit schedules
+/// (`max_abs_girth_residual_mm > max(25.0 mm, 0.08 * mean_girth_mm)`) unless explicitly overridden.
+fn enforce_girth_residual_gate(
+    courses: &[AutoKnitCourse],
+    allow_override: bool,
+) -> Result<(), Refusal> {
+    if allow_override || courses.is_empty() {
+        return Ok(());
+    }
+    let mean_girth_mm =
+        courses.iter().map(|c| c.shell_girth_mm).sum::<f64>() / courses.len() as f64;
+    let tol_mm = GIRTH_RESIDUAL_GATE_FLOOR_MM.max(GIRTH_RESIDUAL_GATE_REL * mean_girth_mm);
+    let mut worst = &courses[0];
+    for c in courses.iter().skip(1) {
+        if c.girth_residual_mm.abs() > worst.girth_residual_mm.abs() {
+            worst = c;
+        }
+    }
+    let peak_abs = worst.girth_residual_mm.abs();
+    if peak_abs > tol_mm {
+        let scheduled_mm = worst.shell_girth_mm + worst.girth_residual_mm;
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            format!(
+                "AutoKnit peak girth residual {:+.2} mm at course {} (target {:.1} mm vs scheduled {:.1} mm) exceeds fail-closed sanity gate {:.2} mm (max({:.1} mm, 8% of {:.1} mm mean girth))",
+                worst.girth_residual_mm,
+                worst.course,
+                worst.shell_girth_mm,
+                scheduled_mm,
+                tol_mm,
+                GIRTH_RESIDUAL_GATE_FLOOR_MM,
+                mean_girth_mm,
+            ),
+        )
+        .repair("use a machine profile or finer course gauge suited to the shell taper")
+        .repair("inspect the shell near branch saddles for steep contour cusps")
+        .repair("pass allow_excess_girth_residual=true (--allow-excess-girth-residual) only for diagnostic inspection"));
+    }
+    Ok(())
+}
+
+/// Exact deterministic rate-limited Viterbi DP for an annular tube (`T >= 3` courses), enforcing
+/// machine decrease/racking/3:1 limits and the exact terminal bind-off constraint `w[T-1] == w[T-2]`.
+pub(crate) fn solve_annular_viterbi_widths(
+    target_girths_mm: &[f64],
+    wale_pitch_mm: f64,
+    max_per_bed: i32,
+    max_decrease_per_round: i32,
+) -> Result<Vec<i32>, Refusal> {
+    let t_len = target_girths_mm.len();
+    if t_len < 2 {
+        return Err(Refusal::new(
+            RefusalCode::OutOfRange,
+            "AutoKnit annular Viterbi scheduler requires at least 2 courses",
+        ));
+    }
+    let mut bands: Vec<(i32, i32)> = Vec::with_capacity(t_len);
+    for &g in target_girths_mm {
+        let raw = (g / (2.0 * wale_pitch_mm)).round();
+        if !raw.is_finite() || raw > f64::from(max_per_bed) || raw < 4.0 {
+            return Err(Refusal::new(
+                RefusalCode::OutOfRange,
+                format!("AutoKnit annular target girth {g:.1} mm is outside feasible bed width"),
+            ));
+        }
+        let r = raw as i32;
+        bands.push((
+            (r - VITERBI_HALF_BAND).max(4),
+            (r + VITERBI_HALF_BAND).min(max_per_bed),
+        ));
+    }
+    // Ensure terminal and penultimate bands share the union of their windows so bind-off
+    // `w[T-1] == w[T-2]` always finds the exact optimal compromise width.
+    let u_lo = bands[t_len - 2].0.min(bands[t_len - 1].0);
+    let u_hi = bands[t_len - 2].1.max(bands[t_len - 1].1);
+    bands[t_len - 2] = (u_lo, u_hi);
+    bands[t_len - 1] = (u_lo, u_hi);
+
+    let mut dp: Vec<Vec<f64>> = Vec::with_capacity(t_len);
+    let mut back: Vec<Vec<usize>> = Vec::with_capacity(t_len);
+
+    let (lo0, hi0) = bands[0];
+    let len0 = (hi0 - lo0 + 1) as usize;
+    let mut row0 = Vec::with_capacity(len0);
+    for w in lo0..=hi0 {
+        row0.push(viterbi_girth_cost(w, target_girths_mm[0], wale_pitch_mm));
+    }
+    dp.push(row0);
+    back.push(vec![0; len0]);
+
+    for k in 1..t_len {
+        let (p_lo, p_hi) = bands[k - 1];
+        let (c_lo, c_hi) = bands[k];
+        let c_len = (c_hi - c_lo + 1) as usize;
+        let mut row = vec![f64::INFINITY; c_len];
+        let mut ptr = vec![0usize; c_len];
+        let is_bind_off = k == t_len - 1;
+        for (ci, w) in (c_lo..=c_hi).enumerate() {
+            let emit = viterbi_girth_cost(w, target_girths_mm[k], wale_pitch_mm);
+            let mut best = f64::INFINITY;
+            let mut best_pi = 0usize;
+            if is_bind_off {
+                if w >= p_lo && w <= p_hi {
+                    let pi = (w - p_lo) as usize;
+                    let prev_cost = dp[k - 1][pi];
+                    if prev_cost.is_finite() {
+                        best = prev_cost + emit;
+                        best_pi = pi;
+                    }
+                }
+            } else {
+                let min_prev = ((w + 2) / 3).max(p_lo);
+                let max_prev = (w.saturating_add(max_decrease_per_round))
+                    .min(w.saturating_mul(3))
+                    .min(p_hi);
+                if min_prev <= max_prev {
+                    for w_prev in min_prev..=max_prev {
+                        let pi = (w_prev - p_lo) as usize;
+                        let prev_cost = dp[k - 1][pi];
+                        if !prev_cost.is_finite() {
+                            continue;
+                        }
+                        let tv = VITERBI_TV_WEIGHT * f64::from((w - w_prev).abs());
+                        let cand = prev_cost + emit + tv;
+                        if cand < best {
+                            best = cand;
+                            best_pi = pi;
+                        }
+                    }
+                }
+            }
+            row[ci] = best;
+            ptr[ci] = best_pi;
+        }
+        dp.push(row);
+        back.push(ptr);
+    }
+
+    let last_row = dp.last().expect("nonempty dp");
+    let mut best_idx = None;
+    let mut best_val = f64::INFINITY;
+    for (i, &val) in last_row.iter().enumerate() {
+        if val < best_val {
+            best_val = val;
+            best_idx = Some(i);
+        }
+    }
+    let Some(mut idx) = best_idx else {
+        return Err(Refusal::new(
+            RefusalCode::MachineStateInfeasible,
+            "AutoKnit annular Viterbi scheduler found no feasible rate-limited stitch trajectory",
+        )
+        .repair("smooth the shell taper or increase course resolution before drafting"));
+    };
+    let mut result = vec![0i32; t_len];
+    for k in (0..t_len).rev() {
+        result[k] = bands[k].0 + idx as i32;
+        if k > 0 {
+            idx = back[k][idx];
+        }
+    }
+    Ok(result)
+}
+
+/// Monotonic distributed half-gauge contraction from `[left_old..left_old+w_old)` onto
+/// `[left_new..left_new+w_new)` with `w_new < w_old <= 2 * w_new`. Guarantees `<= 2` loops per
+/// hook, bounded shift `<= max(left_new - left_old, right_old - right_new)`, and stationary
+/// loops placed at `stack_pos = 0` so `prepare_course` resolves acyclically.
+fn map_monotonic_contraction(
+    prev_map: &BTreeMap<(Bed, i32), u32>,
+    bed: Bed,
+    left_old: i32,
+    width_old: i32,
+    left_new: i32,
+    width_new: i32,
+    out: &mut BTreeMap<(Bed, i32), Vec<u32>>,
+) {
+    let mut buckets: BTreeMap<i32, Vec<(i32, u32)>> = BTreeMap::new();
+    for w in left_new..(left_new + width_new) {
+        buckets.insert(w, Vec::new());
+    }
+    for i in 0..width_old {
+        let old_w = left_old + i;
+        let new_w = left_new + ((i64::from(i) * i64::from(width_new)) / i64::from(width_old)) as i32;
+        let id = prev_map[&(bed, old_w)];
+        buckets.get_mut(&new_w).expect("target bin").push((old_w, id));
+    }
+    for (new_w, mut entries) in buckets {
+        entries.sort_by_key(|&(old_w, _)| (old_w != new_w, old_w));
+        out.insert((bed, new_w), entries.into_iter().map(|(_, id)| id).collect());
+    }
+}
+
+/// Monotonic saddle-join contraction merging `k >= 2` contiguous child tubes into `width_new`
+/// logical wales (`W_old - width_new >= k - 1`), guaranteeing every inter-branch seam forms a real
+/// 2-parent decrease, every extra decrease is evenly distributed across non-seam singletons, every
+/// hook receives `<= 2` loops, and stationary loops stay at `stack_pos = 0`.
+fn map_saddle_join_contraction(
+    child_specs: &[(i32, i32, BTreeMap<(Bed, i32), u32>)],
+    left_new: i32,
+    width_new: i32,
+) -> BTreeMap<(Bed, i32), Vec<u32>> {
+    let w_old: i32 = child_specs.iter().map(|&(_, w, _)| w).sum();
+    let slot_0 = child_specs[0].0;
+    let mut seam_starts: std::collections::BTreeSet<i32> = std::collections::BTreeSet::new();
+    let mut acc = 0i32;
+    for (ci, &(_, w, _)) in child_specs.iter().enumerate() {
+        acc += w;
+        if ci + 1 < child_specs.len() {
+            seam_starts.insert(acc - 1);
+        }
+    }
+    // Group 0..w_old into atomic units: seam pairs `(s-1, s)` and remaining singletons.
+    let mut units: Vec<Vec<i32>> = Vec::with_capacity(w_old as usize);
+    let mut idx = 0i32;
+    while idx < w_old {
+        if seam_starts.contains(&idx) {
+            units.push(vec![idx, idx + 1]);
+            idx += 2;
+        } else {
+            units.push(vec![idx]);
+            idx += 1;
+        }
+    }
+    let seam_count = seam_starts.len() as i32;
+    let d_total = w_old - width_new;
+    let d_extra = (d_total - seam_count).max(0) as usize;
+    // Collect strictly disjoint `(Single, Single)` candidate unit pairs across singleton runs.
+    let mut candidate_pairs: Vec<usize> = Vec::new();
+    let mut u = 0usize;
+    while u + 1 < units.len() {
+        if units[u].len() == 1 && units[u + 1].len() == 1 {
+            candidate_pairs.push(u);
+            u += 2;
+        } else {
+            u += 1;
+        }
+    }
+    let mut chosen_pair_starts: std::collections::BTreeSet<usize> =
+        std::collections::BTreeSet::new();
+    if d_extra > 0 && !candidate_pairs.is_empty() {
+        let cap = candidate_pairs.len();
+        let take = d_extra.min(cap);
+        for j in 0..take {
+            let pos = ((2 * j + 1) * cap) / (2 * take);
+            chosen_pair_starts.insert(candidate_pairs[pos]);
+        }
+    }
+    // Assemble final `width_new` bins in monotonic left-to-right order.
+    let mut bins: Vec<Vec<i32>> = Vec::with_capacity(width_new as usize);
+    let mut u = 0usize;
+    while u < units.len() {
+        if chosen_pair_starts.contains(&u) {
+            let mut merged = units[u].clone();
+            merged.extend_from_slice(&units[u + 1]);
+            bins.push(merged);
+            u += 2;
+        } else {
+            bins.push(units[u].clone());
+            u += 1;
+        }
+    }
+    debug_assert_eq!(bins.len(), width_new as usize);
+
+    let mut joined: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
+    for bed in [Bed::Front, Bed::Back] {
+        // Flatten live child loops in contiguous logical order `slot_0..slot_0 + w_old`.
+        let mut flat: Vec<(i32, u32)> = Vec::with_capacity(w_old as usize);
+        for (c_left, c_w, c_map) in child_specs {
+            for offset in 0..*c_w {
+                let w = *c_left + offset;
+                flat.push((w, c_map[&(bed, w)]));
+            }
+        }
+        debug_assert_eq!(flat.len(), w_old as usize);
+        debug_assert_eq!(flat[0].0, slot_0);
+        for (b_idx, items) in bins.iter().enumerate() {
+            let new_w = left_new + b_idx as i32;
+            let mut entries: Vec<(i32, u32)> = items.iter().map(|&i| flat[i as usize]).collect();
+            entries.sort_by_key(|&(old_w, _)| (old_w != new_w, old_w));
+            joined.insert((bed, new_w), entries.into_iter().map(|(_, id)| id).collect());
+        }
+    }
+    joined
+}
+
+/// Computes available non-seam disjoint `(Single, Single)` decrease capacity for a saddle join.
+fn saddle_extra_decrease_capacity(child_widths: &[i32]) -> i32 {
+    let k = child_widths.len();
+    let mut cap = 0i32;
+    for (ci, &w) in child_widths.iter().enumerate() {
+        let reserved_seam_edges = i32::from(ci > 0) + i32::from(ci + 1 < k);
+        cap += (w - reserved_seam_edges).max(0) / 2;
+    }
+    cap
+}
 
 /// Drafts an annular tube with exact parent ownership, front/back passes and bind-off.
 /// Full qualification and VM admission remain the ordinary compiler/exporter's job.
@@ -185,7 +533,10 @@ pub fn draft_autoknit_from_shell(
     let course_count = raw_courses as u32;
     let height_residual_mm = f64::from(course_count) * course_height_mm - shell_height_mm;
 
-    let mut courses = Vec::with_capacity(course_count as usize + 1);
+    let mut raw_samples = Vec::with_capacity(course_count as usize + 1);
+    let mut target_girths_mm = Vec::with_capacity(course_count as usize + 1);
+    let mut raw_per_bed = Vec::with_capacity(course_count as usize + 1);
+    let max_per_bed = (profile.needle_count.min((i32::MAX / 2) as u32)) as i32;
     for course in 0..=course_count {
         let fraction = f64::from(course) / f64::from(course_count);
         let (harmonic_time, perimeter_m) = field.contour(fraction);
@@ -210,25 +561,48 @@ pub fn draft_autoknit_from_shell(
                 ),
             ));
         }
+        raw_samples.push((course, harmonic_time, fraction * shell_height_mm, shell_girth_mm));
+        target_girths_mm.push(shell_girth_mm);
+        raw_per_bed.push(per_bed as u32);
+    }
+    // Preserve explicit 3:1 single-course shell-taper refusal before DP scheduling.
+    for (idx, window) in raw_per_bed.windows(2).enumerate() {
+        let prev = 2 * window[0];
+        let next = 2 * window[1];
+        let course = (idx + 1) as u32;
+        if next > prev.saturating_mul(3) || prev > next.saturating_mul(3) {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "AutoKnit course {course} shaping step ({prev} -> {next} stitches) exceeds the 3:1 single-course expansion/contraction limit"
+                ),
+            )
+            .repair("smooth the shell taper or increase course resolution before drafting"));
+        }
+    }
+    let max_annular_decrease = 2
+        * i32::from(profile.max_loops_per_hook.saturating_sub(1))
+            .min((profile.max_racking_quarter_pitches / 4).max(0));
+    let planned_per_bed = solve_annular_viterbi_widths(
+        &target_girths_mm,
+        wale_pitch_mm,
+        max_per_bed,
+        max_annular_decrease,
+    )?;
+    let mut courses = Vec::with_capacity(raw_samples.len());
+    for (&(course, harmonic_time, distance_from_start_mm, shell_girth_mm), &per_bed) in
+        raw_samples.iter().zip(&planned_per_bed)
+    {
+        let stitch_count = 2 * per_bed as u32;
         courses.push(AutoKnitCourse {
             course,
             harmonic_time,
-            distance_from_start_mm: fraction * shell_height_mm,
+            distance_from_start_mm,
             shell_girth_mm,
-            stitch_count: 2 * per_bed as u32,
-            girth_residual_mm: 2.0 * per_bed * wale_pitch_mm - shell_girth_mm,
+            stitch_count,
+            girth_residual_mm: f64::from(stitch_count) * wale_pitch_mm - shell_girth_mm,
         });
     }
-    // Bind-off consumes one old loop then the same-course chain predecessor.
-    // Finish all shaping in the preceding course. Its actual residual is retained,
-    // including any one-course anticipation of the terminal contour width.
-    let terminal_count = courses[course_count as usize].stitch_count;
-    let penultimate = &mut courses[course_count as usize - 1];
-    penultimate.stitch_count = terminal_count;
-    penultimate.girth_residual_mm =
-        f64::from(terminal_count) * wale_pitch_mm - penultimate.shell_girth_mm;
-    // The bind-off copies the terminal width onto the preceding course, so the
-    // 3:1 guard is applied to the stitch counts that are actually emitted.
     for window in courses.windows(2) {
         let prev = window[0].stitch_count;
         let stitch_count = window[1].stitch_count;
@@ -243,6 +617,7 @@ pub fn draft_autoknit_from_shell(
             .repair("smooth the shell taper or increase course resolution before drafting"));
         }
     }
+    enforce_girth_residual_gate(&courses, cfg.allow_excess_girth_residual)?;
     let mut stitch_budget = 0usize;
     for course in &courses {
         stitch_budget = stitch_budget
@@ -715,7 +1090,8 @@ fn draft_autoknit_merge_tree(
             // Top-down split shells (such as sleeveless torso openings {left_armhole, neck,
             // right_armhole} joining across narrow shoulder bridges) can have short (~3-6 mm)
             // collar/shoulder leaf spans; allow any positive >= 1.0 mm leaf opening with at least
-            // 2 rounds (cast-on + plain anchor round) while retaining exact height_residual_mm.
+            // 2 rounds (cast-on + plain anchor round) and round up so fine gauges get a connected
+            // increase round when the shoulder flare spans > 2 courses.
             if h_mm < 1.0 {
                 return Err(Refusal::new(
                     RefusalCode::OutOfRange,
@@ -724,7 +1100,7 @@ fn draft_autoknit_merge_tree(
                     ),
                 ));
             }
-            raw.max(2.0) as u32
+            (h_mm / course_height_mm).ceil().max(2.0) as u32
         } else {
             let min_c = 4.0;
             if raw < 2.0 {
@@ -820,11 +1196,11 @@ fn draft_autoknit_merge_tree(
     }
     let final_end_course = finish_course[&tree.root_branch];
 
-    // Compute per-branch logical wale width schedules (HalfGaugeRounds uses 2*width physical
-    // needles per tube: Front on 2*w, Back on 2*w+1) and contiguous bed intervals.
+    let max_per_bed = (profile.needle_count / 2) as i32;
+    let max_shrink = max_half_gauge_shrink_logical(profile);
     let target_logical_width = |girth_mm: f64| -> Result<i32, Refusal> {
         let per_bed = (girth_mm / (2.0 * wale_pitch_mm)).round();
-        if !per_bed.is_finite() || per_bed > f64::from(profile.needle_count / 2) {
+        if !per_bed.is_finite() || per_bed > f64::from(max_per_bed) {
             return Err(Refusal::new(
                 RefusalCode::MachineStateInfeasible,
                 format!(
@@ -844,97 +1220,421 @@ fn draft_autoknit_merge_tree(
         Ok(per_bed as i32)
     };
 
-    // Plan each branch's logical width per local course index (respecting <= 2 logical wales/round
-    // change for half-gauge connected increases & racking, and matching join-saddle width cleanly).
-    let mut branch_widths: BTreeMap<usize, Vec<i32>> = BTreeMap::new();
+    // Sample each branch's intrinsic contours with uniform inter-course straddling across Morse
+    // saddles: leaf cast-on starts at exact frac = 0.0 and stops one step before the saddle cusp;
+    // root join starts one step past the saddle cusp and finishes at exact terminal frac = 1.0;
+    // internal branches straddle both saddles cleanly at (k + 0.5) / n_rounds.
     let mut branch_girths_mm: BTreeMap<usize, Vec<(f64, f64)>> = BTreeMap::new();
-    let mut branch_left_at_finish: BTreeMap<usize, i32> = BTreeMap::new();
-    let mut branch_right_at_finish: BTreeMap<usize, i32> = BTreeMap::new();
-
-    // First pass: leaf widths (anchor round 0 and 1 equal so connected increases have an established
-    // plain edge, and rate-limit per-round growth/shrink to <= 2 logical wales = 1 per edge).
+    let mut branch_raw_w: BTreeMap<usize, Vec<i32>> = BTreeMap::new();
     for &bid in &topo_bottom_up {
         let s = start_course[&bid];
         let f = finish_course[&bid];
         let n_rounds = (f - s + 1) as usize;
         let b = &tree.branches[bid];
+        let is_leaf = !active_saddles.contains_key(&bid);
+        let is_root = bid == tree.root_branch;
         let mut samples = Vec::with_capacity(n_rounds);
         let mut raw_w = Vec::with_capacity(n_rounds);
         for k in 0..n_rounds {
-            let frac = if n_rounds <= 1 {
-                1.0
+            let frac = if is_leaf {
+                k as f64 / n_rounds as f64
+            } else if is_root {
+                (k + 1) as f64 / n_rounds as f64
             } else {
-                k as f64 / (n_rounds - 1) as f64
+                (k as f64 + 0.5) / n_rounds as f64
             };
             let (ht, perim_m) = b.contour(frac);
             let girth_mm = perim_m * 1000.0;
             samples.push((ht, girth_mm));
             raw_w.push(target_logical_width(girth_mm)?);
         }
-        let mut planned = raw_w.clone();
-        if let Some(children) = active_saddles.get(&bid) {
-            // Merge output starts at the exact joined width: sum(child final widths) - (k - 1),
-            // then narrows monotonically at <= 2 logical wales/round toward the terminal opening.
-            let joined_w: i32 = children
-                .iter()
-                .map(|c| *branch_widths[c].last().expect("child widths"))
-                .sum::<i32>()
-                - (children.len() as i32 - 1);
-            planned[0] = joined_w.max(4);
-            for k in 1..n_rounds {
-                let prev = planned[k - 1];
-                let tgt = raw_w[k];
-                let lo = (prev - 2).max(4);
-                planned[k] = tgt.clamp(lo, prev);
+        branch_girths_mm.insert(bid, samples);
+        branch_raw_w.insert(bid, raw_w);
+    }
+
+    // Joint bottom-up exact rate-limited Viterbi DP across the entire merge tree.
+    // For each branch `bid`, `exit_tables[bid]` maps each feasible exit width `w_exit` to
+    // `(min_subtree_cost, widths_of_bid, chosen_child_exit_widths_if_saddle)`.
+    type ExitEntry = (f64, Vec<i32>, Option<Vec<i32>>);
+    let mut exit_tables: BTreeMap<usize, BTreeMap<i32, ExitEntry>> = BTreeMap::new();
+
+    // Helper running banded exact Viterbi DP for a branch whose widths stay `<= w_cap` (or
+    // unbounded up to `max_per_bed` for root), starting from `init_states` at k = 0.
+    let run_branch_dp = |girths: &[(f64, f64)],
+                         raw_w: &[i32],
+                         init_states: &[(i32, bool, f64, usize)],
+                         w_ceiling: i32,
+                         allow_increase_after_k1: bool,
+                         require_bind_off_equal: bool,
+                         fixed_exit: Option<i32>|
+     -> Vec<(i32, f64, Vec<i32>, usize)> {
+        let t_len = girths.len();
+        let mut bands: Vec<(i32, i32)> = Vec::with_capacity(t_len);
+        for (k, &rw) in raw_w.iter().enumerate() {
+            let mut lo = (rw - VITERBI_HALF_BAND).max(4).min(w_ceiling);
+            let mut hi = (rw + VITERBI_HALF_BAND).min(w_ceiling).max(4);
+            if k == 0 {
+                for &(w0, _, _, _) in init_states {
+                    lo = lo.min(w0);
+                    hi = hi.max(w0);
+                }
             }
-            if bid == tree.root_branch && n_rounds >= 2 {
-                // Terminal bind-off must match penultimate course width cleanly.
-                let term = planned[n_rounds - 2];
-                planned[n_rounds - 1] = term;
+            if k == t_len - 1
+                && let Some(we) = fixed_exit
+            {
+                lo = we;
+                hi = we;
             }
-        } else {
-            // Leaf tube: keep width <= final arrival width so sibling tubes pack contiguously on
-            // the needle bed without inter-tube collisions, keep rounds 0..=1 identical so
-            // connected increases always start on an established plain round, and hold at least
-            // one plain round after any decrease before increasing again so every half-gauge split
-            // originates from a plain single-parent Knit/Purl edge stitch.
-            let max_reachable = raw_w[0].max(4) + 2 * (n_rounds.saturating_sub(2) as i32);
-            let final_w = (*raw_w.last().expect("leaf raw widths"))
-                .min(max_reachable)
-                .max(4);
-            planned[0] = raw_w[0].min(final_w).max(4);
-            if n_rounds >= 2 {
-                planned[1] = planned[0];
+            bands.push((lo, hi));
+        }
+        if require_bind_off_equal && t_len >= 2 {
+            let u_lo = bands[t_len - 2].0.min(bands[t_len - 1].0);
+            let u_hi = bands[t_len - 2].1.max(bands[t_len - 1].1);
+            bands[t_len - 2] = (u_lo, u_hi);
+            bands[t_len - 1] = (u_lo, u_hi);
+        }
+
+        // State at course k: index `ci = (w - lo) as usize`, flag `dec ∈ {0 (false), 1 (true)}`.
+        let mut dp: Vec<Vec<[f64; 2]>> = Vec::with_capacity(t_len);
+        let mut back: Vec<Vec<[(usize, usize); 2]>> = Vec::with_capacity(t_len);
+        let mut init_tag: Vec<[usize; 2]> =
+            vec![[0; 2]; (bands[0].1 - bands[0].0 + 1) as usize];
+
+        let (lo0, hi0) = bands[0];
+        let mut row0 = vec![[f64::INFINITY; 2]; (hi0 - lo0 + 1) as usize];
+        for &(w0, dec0, cost0, tag0) in init_states {
+            if w0 < lo0 || w0 > hi0 || w0 > w_ceiling {
+                continue;
             }
-            for k in 2..n_rounds {
-                let prev = planned[k - 1];
-                let prev_decreased = planned[k - 1] < planned[k - 2];
-                let rem = (n_rounds - 1 - k) as i32;
-                let min_needed = (final_w - 2 * rem).max(4);
-                let hi = if prev_decreased {
-                    prev
-                } else {
-                    (prev + 2).min(final_w)
-                };
-                // Only decrease if there is room for one mandatory plain round after the decrease
-                // before climbing back to `final_w` at +2 wales/round.
-                let min_after_dec = if rem > 0 {
-                    (final_w - 2 * (rem - 1)).max(4)
-                } else {
-                    final_w
-                };
-                let lo = if raw_w[k] < prev {
-                    (prev - 2).max(min_after_dec).min(prev)
-                } else {
-                    prev
-                };
-                let lo = lo.max(min_needed).min(hi);
-                planned[k] = raw_w[k].clamp(lo, hi);
+            let ci = (w0 - lo0) as usize;
+            let d = usize::from(dec0);
+            if cost0 < row0[ci][d] {
+                row0[ci][d] = cost0;
+                init_tag[ci][d] = tag0;
             }
         }
-        branch_widths.insert(bid, planned);
-        branch_girths_mm.insert(bid, samples);
+        dp.push(row0);
+        back.push(vec![[(0, 0); 2]; (hi0 - lo0 + 1) as usize]);
+
+        for k in 1..t_len {
+            let (p_lo, p_hi) = bands[k - 1];
+            let (c_lo, c_hi) = bands[k];
+            let c_len = (c_hi - c_lo + 1) as usize;
+            let mut row = vec![[f64::INFINITY; 2]; c_len];
+            let mut ptr = vec![[(0usize, 0usize); 2]; c_len];
+            let is_bind_off = require_bind_off_equal && k == t_len - 1;
+            let can_grow_here = allow_increase_after_k1 && k >= 2 && !is_bind_off;
+
+            for (ci, w) in (c_lo..=c_hi).enumerate() {
+                let emit = viterbi_girth_cost(w, girths[k].1, wale_pitch_mm);
+                if is_bind_off {
+                    if w >= p_lo && w <= p_hi {
+                        let pi = (w - p_lo) as usize;
+                        for pd in 0..2 {
+                            let pc = dp[k - 1][pi][pd];
+                            if pc.is_finite() {
+                                let cand = pc + emit;
+                                if cand < row[ci][0] {
+                                    row[ci][0] = cand;
+                                    ptr[ci][0] = (pi, pd);
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                // 1) Hold (`w_prev == w`) -> cur_dec = false (0)
+                if w >= p_lo && w <= p_hi {
+                    let pi = (w - p_lo) as usize;
+                    for pd in 0..2 {
+                        let pc = dp[k - 1][pi][pd];
+                        if pc.is_finite() {
+                            let cand = pc + emit;
+                            if cand < row[ci][0] {
+                                row[ci][0] = cand;
+                                ptr[ci][0] = (pi, pd);
+                            }
+                        }
+                    }
+                }
+                // 2) Increase (`w - 2 <= w_prev < w`, requires `pd == 0`) -> cur_dec = false (0)
+                if can_grow_here {
+                    let p_start = (w - 2).max(p_lo);
+                    let p_end = (w - 1).min(p_hi);
+                    if p_start <= p_end {
+                        for w_prev in p_start..=p_end {
+                            let pi = (w_prev - p_lo) as usize;
+                            let pc = dp[k - 1][pi][0];
+                            if pc.is_finite() {
+                                let tv = VITERBI_TV_WEIGHT * f64::from(w - w_prev);
+                                let cand = pc + emit + tv;
+                                if cand < row[ci][0] {
+                                    row[ci][0] = cand;
+                                    ptr[ci][0] = (pi, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                // 3) Decrease (`w < w_prev <= min(w + max_shrink, 2*w)`) -> cur_dec = true (1)
+                if max_shrink > 0 {
+                    let p_start = (w + 1).max(p_lo);
+                    let p_end = (w.saturating_add(max_shrink))
+                        .min(w.saturating_mul(2))
+                        .min(p_hi);
+                    if p_start <= p_end {
+                        for w_prev in p_start..=p_end {
+                            let pi = (w_prev - p_lo) as usize;
+                            for pd in 0..2 {
+                                let pc = dp[k - 1][pi][pd];
+                                if pc.is_finite() {
+                                    let tv = VITERBI_TV_WEIGHT * f64::from(w_prev - w);
+                                    let cand = pc + emit + tv;
+                                    if cand < row[ci][1] {
+                                        row[ci][1] = cand;
+                                        ptr[ci][1] = (pi, pd);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            dp.push(row);
+            back.push(ptr);
+        }
+
+        let last_row = dp.last().expect("nonempty dp");
+        let (last_lo, last_hi) = bands[t_len - 1];
+        let mut outcomes = Vec::new();
+        for (ci, w_exit) in (last_lo..=last_hi).enumerate() {
+            let (best_cost, best_d) = if last_row[ci][0] <= last_row[ci][1] {
+                (last_row[ci][0], 0usize)
+            } else {
+                (last_row[ci][1], 1usize)
+            };
+            if !best_cost.is_finite() {
+                continue;
+            }
+            let mut traj = vec![0i32; t_len];
+            let mut cur_ci = ci;
+            let mut cur_d = best_d;
+            for k in (0..t_len).rev() {
+                traj[k] = bands[k].0 + cur_ci as i32;
+                if k > 0 {
+                    let (p_ci, p_d) = back[k][cur_ci][cur_d];
+                    cur_ci = p_ci;
+                    cur_d = p_d;
+                }
+            }
+            let tag = init_tag[cur_ci][cur_d];
+            outcomes.push((w_exit, best_cost, traj, tag));
+        }
+        outcomes
+    };
+
+    for &bid in &topo_bottom_up {
+        let girths = &branch_girths_mm[&bid];
+        let raw_w = &branch_raw_w[&bid];
+        let mut table: BTreeMap<i32, ExitEntry> = BTreeMap::new();
+
+        if let Some(children) = active_saddles.get(&bid) {
+            let m = children.len();
+            // Exact 1D convolution of child exit-width tables enforcing total width <= max_per_bed.
+            let mut conv: BTreeMap<i32, (f64, Vec<i32>)> = BTreeMap::new();
+            conv.insert(0, (0.0, Vec::new()));
+            for &cid in children {
+                let c_table = &exit_tables[&cid];
+                let mut next_conv: BTreeMap<i32, (f64, Vec<i32>)> = BTreeMap::new();
+                for (&acc_w, (acc_cost, acc_vec)) in &conv {
+                    for (&cw, (c_cost, _, _)) in c_table {
+                        let sum_w = acc_w + cw;
+                        if sum_w > max_per_bed {
+                            continue;
+                        }
+                        let sum_cost = acc_cost + c_cost;
+                        let replace = next_conv
+                            .get(&sum_w)
+                            .is_none_or(|(prev_c, _)| sum_cost < *prev_c);
+                        if replace {
+                            let mut v = acc_vec.clone();
+                            v.push(cw);
+                            next_conv.insert(sum_w, (sum_cost, v));
+                        }
+                    }
+                }
+                conv = next_conv;
+            }
+            if conv.is_empty() {
+                let min_raw_sum: i64 = children
+                    .iter()
+                    .map(|cid| i64::from(*branch_raw_w[cid].last().unwrap_or(&4)))
+                    .sum();
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "AutoKnit Reeb merge tree needs ~{} half-gauge needles at saddle, exceeding '{}' capacity {}",
+                        2 * min_raw_sum,
+                        profile.id,
+                        profile.needle_count
+                    ),
+                )
+                .repair("use a wider needle bed or a coarser gauge"));
+            }
+
+            // Build feasible initial states `(w0, dec=true, total_cost, conv_idx)` at saddle join k=0.
+            let conv_list: Vec<(i32, f64, Vec<i32>)> =
+                conv.into_iter().map(|(w, (c, v))| (w, c, v)).collect();
+            let seam_min_drop = (m as i32) - 1;
+            let mut init_states: Vec<(i32, bool, f64, usize)> = Vec::new();
+            for (tag, &(w_sum, sum_cost, ref c_widths)) in conv_list.iter().enumerate() {
+                let extra_cap = saddle_extra_decrease_capacity(c_widths);
+                let max_d = max_shrink
+                    .min(seam_min_drop + extra_cap)
+                    .min(w_sum / 2);
+                if max_d < seam_min_drop {
+                    continue;
+                }
+                let w0_lo = (w_sum - max_d).max(4);
+                let w0_hi = (w_sum - seam_min_drop).min(max_per_bed);
+                if w0_lo > w0_hi {
+                    continue;
+                }
+                for w0 in w0_lo..=w0_hi {
+                    let cost0 = sum_cost
+                        + viterbi_girth_cost(w0, girths[0].1, wale_pitch_mm)
+                        + VITERBI_TV_WEIGHT * f64::from(w_sum - w0);
+                    init_states.push((w0, true, cost0, tag));
+                }
+            }
+            if init_states.is_empty() {
+                return Err(Refusal::new(
+                    RefusalCode::MachineStateInfeasible,
+                    format!(
+                        "AutoKnit merge saddle on '{}' has no feasible underarm contraction width",
+                        profile.id
+                    ),
+                ));
+            }
+            let is_root = bid == tree.root_branch;
+            if is_root {
+                let outcomes = run_branch_dp(
+                    girths,
+                    raw_w,
+                    &init_states,
+                    max_per_bed,
+                    true,
+                    true,
+                    None,
+                );
+                for (w_exit, cost, traj, tag) in outcomes {
+                    let chosen_children = conv_list[tag].2.clone();
+                    let replace = table.get(&w_exit).is_none_or(|(pc, _, _)| cost < *pc);
+                    if replace {
+                        table.insert(w_exit, (cost, traj, Some(chosen_children)));
+                    }
+                }
+            } else {
+                let raw_last = *raw_w.last().expect("nonempty branch");
+                let exit_lo = (raw_last - 12).max(4);
+                let exit_hi = (raw_last + 12).min(max_per_bed);
+                for w_exit in exit_lo..=exit_hi {
+                    let outcomes = run_branch_dp(
+                        girths,
+                        raw_w,
+                        &init_states,
+                        w_exit,
+                        false,
+                        false,
+                        Some(w_exit),
+                    );
+                    for (_, cost, traj, tag) in outcomes {
+                        let chosen_children = conv_list[tag].2.clone();
+                        let replace = table.get(&w_exit).is_none_or(|(pc, _, _)| cost < *pc);
+                        if replace {
+                            table.insert(w_exit, (cost, traj, Some(chosen_children)));
+                        }
+                    }
+                }
+            }
+        } else {
+            // Leaf branch: test candidate arrival widths `w_exit`, keeping all leaf courses `<= w_exit`
+            // so sibling tubes pack contiguously with zero bed collisions.
+            let raw_last = *raw_w.last().expect("nonempty leaf");
+            let exit_lo = (raw_last - 14).max(4);
+            let exit_hi = (raw_last + 14).min(max_per_bed);
+            let raw0 = raw_w[0];
+            for w_exit in exit_lo..=exit_hi {
+                let init_lo = (raw0 - VITERBI_HALF_BAND).max(4).min(w_exit);
+                let init_hi = (raw0 + VITERBI_HALF_BAND).min(w_exit).max(4);
+                let mut init_states = Vec::with_capacity((init_hi - init_lo + 1) as usize);
+                for w0 in init_lo..=init_hi {
+                    let c0 = viterbi_girth_cost(w0, girths[0].1, wale_pitch_mm);
+                    init_states.push((w0, false, c0, 0));
+                }
+                let outcomes = run_branch_dp(
+                    girths,
+                    raw_w,
+                    &init_states,
+                    w_exit,
+                    true,
+                    false,
+                    Some(w_exit),
+                );
+                for (_, cost, traj, _) in outcomes {
+                    let replace = table.get(&w_exit).is_none_or(|(pc, _, _)| cost < *pc);
+                    if replace {
+                        table.insert(w_exit, (cost, traj, None));
+                    }
+                }
+            }
+        }
+        if table.is_empty() {
+            return Err(Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                format!(
+                    "AutoKnit Viterbi DP found no feasible rate-limited stitch schedule for branch {bid} on '{}'",
+                    profile.id
+                ),
+            )
+            .repair("use a finer course gauge or a wider needle bed"));
+        }
+        exit_tables.insert(bid, table);
     }
+
+    // Backtrack globally optimal branch widths from `root_branch` down to every leaf.
+    let (&best_root_exit, _) = exit_tables[&tree.root_branch]
+        .iter()
+        .min_by(|a, b| a.1.0.total_cmp(&b.1.0).then(a.0.cmp(b.0)))
+        .ok_or_else(|| {
+            Refusal::new(
+                RefusalCode::MachineStateInfeasible,
+                "AutoKnit Viterbi DP found no feasible terminal width",
+            )
+        })?;
+    let mut branch_widths: BTreeMap<usize, Vec<i32>> = BTreeMap::new();
+    fn backtrack_widths(
+        bid: usize,
+        w_exit: i32,
+        active_saddles: &BTreeMap<usize, Vec<usize>>,
+        exit_tables: &BTreeMap<usize, BTreeMap<i32, ExitEntry>>,
+        out: &mut BTreeMap<usize, Vec<i32>>,
+    ) {
+        let (_, traj, chosen_children) = &exit_tables[&bid][&w_exit];
+        out.insert(bid, traj.clone());
+        if let (Some(children), Some(child_exits)) = (active_saddles.get(&bid), chosen_children) {
+            for (&cid, &cw) in children.iter().zip(child_exits) {
+                backtrack_widths(cid, cw, active_saddles, exit_tables, out);
+            }
+        }
+    }
+    backtrack_widths(
+        tree.root_branch,
+        best_root_exit,
+        &active_saddles,
+        &exit_tables,
+        &mut branch_widths,
+    );
 
     // Allocate contiguous logical needle intervals left-to-right across leaves.
     let mut cursor_wale = 0i32;
@@ -956,8 +1656,8 @@ fn draft_autoknit_merge_tree(
         .repair("use a wider needle bed or a coarser gauge"));
     }
 
-    // Track logical interval [left, right] of every branch at every course and synthesize stitches
-    // via HalfGaugeRounds.
+    // Track logical interval `(cur_left, cur_width)` and allowed bed bounds `(bound_lo, bound_hi)`
+    // of every active branch so widening/narrowing never collides with sibling tubes or bed edges.
     let est_loop_mm = 2.6 * wale_pitch_mm;
     let mut builder = HalfGaugeRounds {
         yarn_id: &cfg.yarn_id,
@@ -970,10 +1670,11 @@ fn draft_autoknit_merge_tree(
     let mut live_loops: BTreeMap<usize, BTreeMap<(Bed, i32), u32>> = BTreeMap::new();
     let mut courses_report: Vec<AutoKnitCourse> = Vec::with_capacity(final_end_course as usize + 1);
     let mut saddle_courses: Vec<(usize, u32, f64, usize)> = Vec::new();
-
-    // Compute per-branch logical [left, width] for leaves from leaf_slot; internal branches inherit
-    // exact joined bounds at their saddle course.
-    let mut branch_center: BTreeMap<usize, (i32, i32)> = leaf_slot.clone();
+    let mut branch_span: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    let mut branch_bounds: BTreeMap<usize, (i32, i32)> = BTreeMap::new();
+    for (&lid, &(slot_left, slot_w)) in &leaf_slot {
+        branch_bounds.insert(lid, (slot_left, slot_left + slot_w - 1));
+    }
 
     for course in 0..=final_end_course {
         let mut course_girth_mm = 0.0;
@@ -995,37 +1696,30 @@ fn draft_autoknit_merge_tree(
 
             let parents: BTreeMap<(Bed, i32), Vec<u32>> =
                 if local == 0 && active_saddles.contains_key(&bid) {
-                    // Merge saddle join course: shift outer children inward by 1 logical wale to
-                    // form real 2-parent underarm decreases on both Front and Back beds!
+                    // Merge saddle join course: monotonic distributed contraction across all live
+                    // child loops guaranteeing real 2-parent seam decreases + <=2 loops/hook +
+                    // bounded racking + Knaster-Tarski acyclic transfer resolution.
                     let children = &active_saddles[&bid];
-                    let k = children.len();
-                    let mid = k / 2;
-                    let mut joined: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
-                    // Process middle child first so its loops stay at the base of decrease stacks.
-                    let mut order: Vec<usize> = Vec::with_capacity(k);
-                    order.push(mid);
-                    for i in 0..k {
-                        if i != mid {
-                            order.push(i);
-                        }
-                    }
-                    let mut min_w = i32::MAX;
-                    let mut max_w = i32::MIN;
-                    for ci in order {
-                        let child_id = children[ci];
-                        let shift = mid as i32 - ci as i32; // +1 left child, 0 center, -1 right child
+                    let mut child_specs: Vec<(i32, i32, BTreeMap<(Bed, i32), u32>)> =
+                        Vec::with_capacity(children.len());
+                    for &child_id in children {
+                        let (c_left, c_w) = branch_span[&child_id];
                         let child_live = live_loops
                             .remove(&child_id)
                             .expect("child live loops ready at merge saddle");
-                        for (&(bed, wale), &id) in &child_live {
-                            let target = wale + shift;
-                            min_w = min_w.min(target);
-                            max_w = max_w.max(target);
-                            joined.entry((bed, target)).or_default().push(id);
-                        }
+                        child_specs.push((c_left, c_w, child_live));
                     }
-                    let joined_w = max_w - min_w + 1;
-                    branch_center.insert(bid, (min_w, joined_w));
+                    let w_old: i32 = child_specs.iter().map(|&(_, w, _)| w).sum();
+                    let slot_0 = child_specs[0].0;
+                    let d = w_old - width;
+                    let left_new = slot_0 + d / 2;
+                    let joined = map_saddle_join_contraction(&child_specs, left_new, width);
+                    branch_span.insert(bid, (left_new, width));
+                    if bid == tree.root_branch {
+                        branch_bounds.insert(bid, (0, max_per_bed - 1));
+                    } else {
+                        branch_bounds.insert(bid, (slot_0, slot_0 + w_old - 1));
+                    }
                     saddle_courses.push((
                         bid,
                         course,
@@ -1033,39 +1727,81 @@ fn draft_autoknit_merge_tree(
                         children.len(),
                     ));
                     joined
-                } else {
-                    let (slot_left, slot_w) = branch_center[&bid];
-                    let left = slot_left + (slot_w - width) / 2;
-                    let right = left + width - 1;
-                    let prev_map = live_loops.get(&bid);
+                } else if local == 0 {
+                    // Leaf cast-on round: center `width` inside its allocated contiguous bed slot.
+                    let (bound_lo, bound_hi) = branch_bounds[&bid];
+                    let slot_w = bound_hi - bound_lo + 1;
+                    let left = bound_lo + (slot_w - width) / 2;
+                    branch_span.insert(bid, (left, width));
                     let mut map: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
                     for bed in [Bed::Front, Bed::Back] {
-                        for wale in left..=right {
-                            let own = prev_map
-                                .and_then(|m| m.get(&(bed, wale)).copied())
-                                .into_iter()
-                                .collect::<Vec<_>>();
-                            map.insert((bed, wale), own);
-                        }
-                        if let Some(prev_m) = prev_map {
-                            for (&(old_bed, old_w), &id) in prev_m {
-                                if old_bed == bed && old_w < left {
-                                    check_shaping_reach(2 * old_w, 2 * left, profile)?;
-                                    map.get_mut(&(bed, left)).expect("left edge").push(id);
-                                }
-                            }
-                            for (&(old_bed, old_w), &id) in prev_m.iter().rev() {
-                                if old_bed == bed && old_w > right {
-                                    check_shaping_reach(2 * old_w, 2 * right, profile)?;
-                                    map.get_mut(&(bed, right)).expect("right edge").push(id);
-                                }
-                            }
+                        for wale in left..(left + width) {
+                            map.insert((bed, wale), Vec::new());
                         }
                     }
-                    if course == f {
-                        branch_left_at_finish.insert(bid, left);
-                        branch_right_at_finish.insert(bid, right);
-                    }
+                    map
+                } else {
+                    let (prev_left, prev_w) = branch_span[&bid];
+                    let prev_right = prev_left + prev_w - 1;
+                    let (bound_lo, bound_hi) = branch_bounds[&bid];
+                    let prev_m = live_loops
+                        .get(&bid)
+                        .expect("previous course live loops present");
+                    let mut map: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
+                    let new_left = if width == prev_w {
+                        for bed in [Bed::Front, Bed::Back] {
+                            for wale in prev_left..=prev_right {
+                                map.insert((bed, wale), vec![prev_m[&(bed, wale)]]);
+                            }
+                        }
+                        prev_left
+                    } else if width < prev_w {
+                        let d = prev_w - width;
+                        let left_new = prev_left + d / 2;
+                        for bed in [Bed::Front, Bed::Back] {
+                            map_monotonic_contraction(
+                                prev_m,
+                                bed,
+                                prev_left,
+                                prev_w,
+                                left_new,
+                                width,
+                                &mut map,
+                            );
+                        }
+                        left_new
+                    } else {
+                        // Connected widening by +1 or +2 logical wales within `[bound_lo..=bound_hi]`.
+                        let g = width - prev_w;
+                        let left_space = prev_left - bound_lo;
+                        let right_space = bound_hi - prev_right;
+                        let left_new = if g == 1 {
+                            if left_space >= right_space {
+                                prev_left - 1
+                            } else {
+                                prev_left
+                            }
+                        } else if left_space >= 1 && right_space >= 1 {
+                            prev_left - 1
+                        } else if left_space >= g {
+                            prev_left - g
+                        } else {
+                            prev_left
+                        };
+                        let right_new = left_new + width - 1;
+                        for bed in [Bed::Front, Bed::Back] {
+                            for wale in left_new..=right_new {
+                                let own = prev_m
+                                    .get(&(bed, wale))
+                                    .copied()
+                                    .into_iter()
+                                    .collect::<Vec<_>>();
+                                map.insert((bed, wale), own);
+                            }
+                        }
+                        left_new
+                    };
+                    branch_span.insert(bid, (new_left, width));
                     map
                 };
 
@@ -1098,18 +1834,25 @@ fn draft_autoknit_merge_tree(
         });
     }
 
-    // Connect single-wale edge growths on leaf branches to their established neighbor loops.
+    enforce_girth_residual_gate(&courses_report, cfg.allow_excess_girth_residual)?;
+
+    // Connect single-wale edge growths on leaf branches (and root_branch on carrier 0!) to their
+    // established neighbor loops.
     let mut connected_splits = 0usize;
-    for &lid in &leaves {
+    for (idx, &lid) in leaves.iter().enumerate() {
         let s = start_course[&lid];
-        let f = finish_course[&lid];
-        if f > s + 1 {
+        let last_plain = if idx == 0 {
+            final_end_course.saturating_sub(1)
+        } else {
+            finish_course[&lid]
+        };
+        if last_plain > s + 1 {
             connected_splits += connect_half_gauge_increases(
                 &mut builder.stitches,
                 &branch_carrier[&lid],
                 s,
                 s + 1,
-                f,
+                last_plain,
             )?;
         }
     }
@@ -1208,6 +1951,14 @@ fn draft_autoknit_merge_tree(
     metadata.insert(
         "reeb_saddle_count".to_string(),
         saddle_courses.len().to_string(),
+    );
+    metadata.insert(
+        "reeb_h0_filtered_saddles".to_string(),
+        tree.h0_filtered_saddles.to_string(),
+    );
+    metadata.insert(
+        "width_scheduler".to_string(),
+        "viterbi_dp_rate_limited".to_string(),
     );
     metadata.insert(
         "reeb_saddle_summary".to_string(),
@@ -1369,6 +2120,7 @@ mod tests {
             cam_setting: 8.0,
             max_idt_flips: 200,
             has_hood_or_neck_drawstring: false,
+            allow_excess_girth_residual: false,
         };
         (gauge, cfg)
     }
@@ -1483,6 +2235,7 @@ mod tests {
             cam_setting: 8.0,
             max_idt_flips: 20,
             has_hood_or_neck_drawstring: false,
+            allow_excess_girth_residual: false,
         };
         let mut shell = EaseShellMesh {
             vertices_m: vec![
@@ -1857,6 +2610,7 @@ mod tests {
             cam_setting: 8.0,
             max_idt_flips: 100,
             has_hood_or_neck_drawstring: false,
+            allow_excess_girth_residual: false,
         };
         // Bottom girth is about 63 mm and the mid-height girth is about 330 mm.
         // Height 0.050 m at 4 courses/100 mm yields two formed courses, so the
@@ -2300,5 +3054,101 @@ mod tests {
             "unexpected error: {}",
             err.message
         );
+    }
+
+    #[test]
+    fn viterbi_dp_scheduler_matches_exact_brute_force_optimum_and_beats_greedy() {
+        // Steep step drop + bind-off coupling where greedy rounding produces a large peak residual
+        // while exact rate-limited Viterbi DP anticipates the drop and matches brute-force search.
+        let targets = [240.0, 240.0, 140.0, 140.0, 160.0];
+        let wale_pitch = 5.0; // 1 logical wale = 10 mm
+        let max_dec = 4;
+        let dp_w = solve_annular_viterbi_widths(&targets, wale_pitch, 40, max_dec).unwrap();
+        assert_eq!(dp_w[3], dp_w[4], "bind-off must match penultimate course");
+        for pair in dp_w.windows(2) {
+            assert!(pair[0] - pair[1] <= max_dec);
+            assert!(pair[1] <= 3 * pair[0] && pair[0] <= 3 * pair[1]);
+        }
+        let eval_cost = |w: &[i32]| -> f64 {
+            let mut cost = 0.0;
+            for (k, &wk) in w.iter().enumerate() {
+                cost += viterbi_girth_cost(wk, targets[k], wale_pitch);
+                if k > 0 && k < w.len() - 1 {
+                    cost += VITERBI_TV_WEIGHT * f64::from((wk - w[k - 1]).abs());
+                }
+            }
+            cost
+        };
+        let dp_cost = eval_cost(&dp_w);
+
+        // Exhaustive brute-force search over w_k in 10..=26 with exact transition rules.
+        let mut best_bf = f64::INFINITY;
+        let mut best_bf_w = vec![0; 5];
+        for w0 in 10..=26 {
+            for w1 in (w0 - max_dec).max(10)..=(w0 * 3).min(26) {
+                for w2 in (w1 - max_dec).max(10)..=(w1 * 3).min(26) {
+                    for w3 in (w2 - max_dec).max(10)..=(w2 * 3).min(26) {
+                        let cand = [w0, w1, w2, w3, w3];
+                        let c = eval_cost(&cand);
+                        if c < best_bf {
+                            best_bf = c;
+                            best_bf_w = cand.to_vec();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            (dp_cost - best_bf).abs() < 1e-9,
+            "Viterbi DP cost {dp_cost} != exact brute-force optimum {best_bf} (dp={dp_w:?}, bf={best_bf_w:?})"
+        );
+        // Greedy rounding (`24, 24 -> 20 -> 16 -> 16`) has 60 mm error at k=2; DP anticipates at k=1!
+        let dp_peak = dp_w
+            .iter()
+            .zip(targets.iter())
+            .map(|(&w, &g)| (2.0 * f64::from(w) * wale_pitch - g).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            dp_peak <= 30.0,
+            "DP must split the 100 mm step smoothly below greedy 60 mm (got {dp_peak} mm, w={dp_w:?})"
+        );
+    }
+
+    #[test]
+    fn fail_closed_girth_residual_sanity_gate_refuses_distorted_schedule_unless_overridden() {
+        let courses = vec![
+            AutoKnitCourse {
+                course: 0,
+                harmonic_time: 0.0,
+                distance_from_start_mm: 0.0,
+                shell_girth_mm: 500.0,
+                stitch_count: 100,
+                girth_residual_mm: 0.0,
+            },
+            AutoKnitCourse {
+                course: 1,
+                harmonic_time: 0.5,
+                distance_from_start_mm: 5.0,
+                shell_girth_mm: 500.0,
+                stitch_count: 120,
+                girth_residual_mm: 85.0, // 17% > 8% (40 mm)
+            },
+            AutoKnitCourse {
+                course: 2,
+                harmonic_time: 1.0,
+                distance_from_start_mm: 10.0,
+                shell_girth_mm: 500.0,
+                stitch_count: 100,
+                girth_residual_mm: 0.0,
+            },
+        ];
+        let err = enforce_girth_residual_gate(&courses, false).unwrap_err();
+        assert_eq!(err.code, RefusalCode::MachineStateInfeasible);
+        assert!(err.message.contains("course 1"));
+        assert!(err.message.contains("+85.00 mm"));
+        assert!(!err.repairs.is_empty());
+
+        // Explicit diagnostic override permits inspection without silently hiding the residual.
+        enforce_girth_residual_gate(&courses, true).unwrap();
     }
 }
