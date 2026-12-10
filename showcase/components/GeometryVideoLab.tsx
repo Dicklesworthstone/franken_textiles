@@ -229,7 +229,15 @@ function WebGpuLumaViewport({
         }}
         onPointerUp={e => {
           camRef.current.dragging = false;
-          e.currentTarget.releasePointerCapture(e.pointerId);
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        }}
+        onPointerCancel={e => {
+          camRef.current.dragging = false;
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
         }}
         onWheel={e => {
           if (!playerRef.current) return;
@@ -477,6 +485,7 @@ export default function GeometryVideoLab() {
 
   const [benchRunning, setBenchRunning] = useState(false);
   const [benchResult, setBenchResult] = useState<LiveBenchResult | null>(null);
+  const benchGenRef = useRef(0);
 
   const atlasCanvasRef = useRef<HTMLCanvasElement>(null);
   const specCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -495,7 +504,9 @@ export default function GeometryVideoLab() {
   useEffect(() => {
     const controller = new AbortController();
     setLoadError(null);
+    benchGenRef.current += 1;
     setBenchResult(null);
+    setBenchRunning(false);
     setPlaying(false);
     Promise.all([
       fetch(`/exhibits/${garment}.json`, { signal: controller.signal }).then(r => {
@@ -700,6 +711,7 @@ export default function GeometryVideoLab() {
 
   const runLiveSequenceBenchmark = async () => {
     if (!exhibit || benchRunning) return;
+    const gen = ++benchGenRef.current;
     setBenchRunning(true);
     try {
       const t0 = performance.now();
@@ -715,6 +727,7 @@ export default function GeometryVideoLab() {
       });
       const { frames: decodedFrames } = decodeStandaloneStream(exhibit.meta, encoded.bytes);
       const deflatedBytes = await deflateBrowser(encoded.bytes);
+      if (benchGenRef.current !== gen) return;
 
       let sumRms = 0, worstRms = 0, worstMax = 0, worstSeam = 0;
       for (let fi = 0; fi < exhibit.frames.length; fi++) {
@@ -746,7 +759,7 @@ export default function GeometryVideoLab() {
         elapsedMs: performance.now() - t0,
       });
     } finally {
-      setBenchRunning(false);
+      if (benchGenRef.current === gen) setBenchRunning(false);
     }
   };
 

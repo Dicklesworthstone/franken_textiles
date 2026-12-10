@@ -12,8 +12,14 @@ import {
   type PatternAtlas,
 } from "./codec";
 
+/** Maximum permitted uncompressed `.ftxgv` payload size (64 MiB) to refuse ZLIB bombs. */
+export const MAX_FTGV_RAW_BYTES = 64 * 1024 * 1024;
+
 /** Decompress RFC 1950 ZLIB bytes using native browser `DecompressionStream("deflate")`. */
-export async function inflateZlibBrowser(zlibBytes: ArrayBuffer | Uint8Array): Promise<Uint8Array> {
+export async function inflateZlibBrowser(
+  zlibBytes: ArrayBuffer | Uint8Array,
+  maxBytes = MAX_FTGV_RAW_BYTES,
+): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") {
     throw new Error("DecompressionStream('deflate') is unavailable in this browser");
   }
@@ -22,8 +28,12 @@ export async function inflateZlibBrowser(zlibBytes: ArrayBuffer | Uint8Array): P
   const writer = ds.writable.getWriter();
   // Drain reader concurrently with writer so large streams never deadlock on internal backpressure.
   const writeDone = (async () => {
-    await writer.write(new Uint8Array(src));
-    await writer.close();
+    try {
+      await writer.write(new Uint8Array(src));
+      await writer.close();
+    } catch {
+      // Reader cancellation (e.g. maxBytes exceeded) aborts writable; surface reader's error instead.
+    }
   })();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -31,8 +41,13 @@ export async function inflateZlibBrowser(zlibBytes: ArrayBuffer | Uint8Array): P
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    chunks.push(value);
     total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      await writeDone;
+      throw new Error(`Inflated .ftxgv stream exceeds limit (${maxBytes} bytes)`);
+    }
+    chunks.push(value);
   }
   await writeDone;
   const out = new Uint8Array(total);

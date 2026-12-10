@@ -17,6 +17,8 @@ export const FLAG_HARMONIC_GUTTER = 0x01;
 export const FLAG_WELD_SEAMS = 0x02;
 export const FLAG_SIMULATE_420 = 0x04;
 export const FLAG_EMBED_FLAT_UV = 0x08;
+const KNOWN_FLAGS_MASK = FLAG_HARMONIC_GUTTER | FLAG_WELD_SEAMS | FLAG_SIMULATE_420 | FLAG_EMBED_FLAT_UV;
+export const MAX_ATLAS_DIM = 2048;
 
 export interface SeamPairList {
   side_a: number[];
@@ -314,6 +316,9 @@ export function buildPatternAtlasFromUv(
   sewnFrame?: ArrayLike<number>,
 ): PatternAtlas {
   const n = mesh.vertices;
+  if (width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM) {
+    throw new Error(`Atlas dimensions ${width}×${height} out of supported range [8..${MAX_ATLAS_DIM}]`);
+  }
   const gap = 1;
   const minDim = 4;
 
@@ -1248,6 +1253,9 @@ function buildPatternAtlasWithExplicitTiles(
   seamReversed: Uint8Array,
 ): PatternAtlas {
   const n = mesh.vertices;
+  if (width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM) {
+    throw new Error(`Atlas dimensions ${width}×${height} out of supported range [8..${MAX_ATLAS_DIM}]`);
+  }
   if (n === 0 || flatUv.length !== n * 2) throw new Error("Embedded flat_uv length does not match mesh.vertices");
   const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
   if (tiles.length !== sortedNames.length) throw new Error("Embedded panel count does not match mesh.panels");
@@ -1458,6 +1466,9 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
     throw new Error(`Unsupported FTGV bit depth ${bits}`);
   }
   const flags = bytes[11];
+  if ((flags & ~KNOWN_FLAGS_MASK) !== 0) {
+    throw new Error(`Unsupported FTGV header flags 0x${flags.toString(16)}`);
+  }
   const weldSeams = (flags & FLAG_WELD_SEAMS) !== 0;
   const simulate420 = (flags & FLAG_SIMULATE_420) !== 0;
   const hasFlatUv = (flags & FLAG_EMBED_FLAT_UV) !== 0;
@@ -1563,9 +1574,17 @@ export function decodeStandaloneStream(
     throw new Error("Invalid FTGV Geometry Video stream header");
   }
   const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  const ver = view.getUint16(4, true);
+  if (ver !== 2) throw new Error(`Unsupported FTGV version ${ver}`);
   const width = view.getUint16(6, true);
   const height = view.getUint16(8, true);
+  if (width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM) {
+    throw new Error(`Atlas dimensions ${width}×${height} out of supported range [8..${MAX_ATLAS_DIM}]`);
+  }
   const flags = rawBytes[11];
+  if ((flags & ~KNOWN_FLAGS_MASK) !== 0) {
+    throw new Error(`Unsupported FTGV header flags 0x${flags.toString(16)}`);
+  }
   if ((flags & FLAG_EMBED_FLAT_UV) === 0) {
     throw new Error("Stream does not embed flat_uv; supply a PatternAtlas to decodeSequenceStream");
   }

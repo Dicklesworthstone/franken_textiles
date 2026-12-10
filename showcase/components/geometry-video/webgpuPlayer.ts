@@ -112,8 +112,8 @@ const _u32Scratch = new Uint32Array(_f32Scratch.buffer);
 
 /** Convert IEEE-754 float32 in `[0, 1]` to IEEE-754 binary16 (uint16) for `rgba16float` upload. */
 export function f32ToF16(val: number): number {
-  const clamped = Math.max(0, Math.min(1, val));
-  if (clamped === 0) return 0;
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  const clamped = Math.min(1, val);
   _f32Scratch[0] = clamped;
   const bits = _u32Scratch[0];
   const sign = (bits >>> 16) & 0x8000;
