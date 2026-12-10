@@ -27,7 +27,7 @@ const OUTFITS = {
     garments: { zouave_bolero: "jacket", vest: "vest", zouave_trousers: "trousers", shirt: "shirt", sash: "sash", fez: "fez",
       gear: "gear" } },
   "zouave-turban": { ws: { "toddler-2y": "p1-zouave-2y" },
-    garments: { jacket: "jacket", trousers: "trousers", cap: "cap", sash: "sash", gaiters: "gaiters" } },
+    garments: { jacket: "jacket", shirt: "shirt", trousers: "trousers", cap: "cap", sash: "sash", gear: "gear", gaiters: "gaiters" } },
   "hussar-dolman": { ws: both("p2-hussar-2y", "p2-hussar-5y"),
     garments: { dolman: "dolman", pelisse: "pelisse", breeches: "breeches", shako: "shako" } },
   "hussar-pelisse": { ws: both("p9-pelisse-2y", "p9-pelisse-5y"), garments: { pelisse: "pelisse", trousers: "trousers" } },
