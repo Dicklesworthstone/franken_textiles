@@ -35,6 +35,9 @@ export interface SolverDrapeProps {
   views: Record<string, DrapeView>; view: { preset: string };
   /** Show the form as a jacket mount, ending it this far above the floor (metres) with a plate and a pole. */
   mountAt?: number;
+  /** End the form at the narrowest section of its neck under a turned cap, as a tailor's form (the drape room's
+   *  rule, with its search window scaled to the form's height): for the child forms, whose own face reads badly. */
+  headless?: boolean;
   /** What the canvas is, for a screen reader. */
   label: string;
   /** A readable name for a packaged panel, such as "Front, right" for `dolman_front.R`. */
@@ -112,7 +115,7 @@ function patternSheet(pack: Package, flat: Float32Array, colours: Map<string, st
 }
 
 export default function SolverDrape(props: SolverDrapeProps) {
-  const { source, recording, mountAt, label, captureHook, className, children, pieceName } = props;
+  const { source, recording, mountAt, headless, label, captureHook, className, children, pieceName } = props;
   const root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null), apply = useRef<(() => void) | null>(null);
   const [info, setInfo] = useState<DrapeInfo | null>(null), [sheet, setSheet] = useState<Sheet | null>(null);
   const [frame, setFrame] = useState(-1), [playing, play] = useState(false), [failed, setFailed] = useState(false), [tinted, keepTint] = useState(false);
@@ -237,6 +240,27 @@ export default function SolverDrape(props: SolverDrapeProps) {
       stand.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
       const floor = shadowFloor(box.min.y - 0.0005, 0.26); floor.mesh.position.x = stand.x; floor.mesh.position.z = stand.z;
       const mount = new T.Group(); scene.add(mount); mount.add(floor.mesh); disposables.push(floor);
+      let faces: ArrayLike<number> = bodyIndex;
+      if (headless) {
+        // DrapeRoomScene's tailor's form: the narrowest section within 80 mm of the axis, searched 10-21 % of the
+        // form's height below its top (the drape room's 110-200 mm on its own form), ends the form under a cap.
+        const at3 = body.getAttribute("position"), top = box.max.y, tall = top - stand.y;
+        let neckY = top - 0.15 * tall, narrowest = Infinity;
+        for (let y = top - 0.21 * tall; y < top - 0.10 * tall; y += 0.002) {
+          let half = 0;
+          for (let i = 0; i < at3.count; i++) if (Math.abs(at3.getY(i) - y) < 0.002 && Math.abs(at3.getX(i) - stand.x) < 0.08) half = Math.max(half, Math.abs(at3.getX(i) - stand.x));
+          if (half > 0 && half < narrowest) { narrowest = half; neckY = y; }
+        }
+        const ring = new T.Box3(), point = new T.Vector3(), kept: number[] = [];
+        for (let i = 0; i < at3.count; i++) if (Math.abs(at3.getY(i) - neckY) < 0.006) ring.expandByPoint(point.set(at3.getX(i), at3.getY(i), at3.getZ(i)));
+        const above = (i: number) => at3.getY(i) > neckY + 0.006;
+        for (let t = 0; t < faces.length; t += 3) if (!(above(faces[t]) || above(faces[t + 1]) || above(faces[t + 2]))) kept.push(faces[t], faces[t + 1], faces[t + 2]);
+        body.setIndex(kept); faces = kept;
+        const walnut = new T.MeshStandardMaterial({ color: "#4a3a31", roughness: 0.5 });
+        const cap = new T.Mesh(new T.CylinderGeometry(1, 1.04, 0.017, 64), walnut), centre = ring.getCenter(new T.Vector3()), size = ring.getSize(new T.Vector3());
+        cap.scale.set(size.x / 2 * 1.05, 1, size.z / 2 * 1.05); cap.position.set(centre.x, neckY + 0.0045, centre.z);
+        cap.castShadow = cap.receiveShadow = true; mount.add(cap); disposables.push(cap.geometry, walnut);
+      }
       if (mountAt !== undefined) {
         // The solver draped the garment on the whole body. Below the line the pelvis and legs are left out
         // and a plate, a pole and a base are drawn, as on a museum jacket form.
@@ -246,7 +270,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         // The plate is as wide as the trunk anywhere it overlaps it.
         for (let i = 0; i < at3.count; i++) if (at3.getY(i) > hip - 0.02 && at3.getY(i) < hip + 0.06 && Math.abs(at3.getX(i) - stand.x) < TRUNK_HALF_WIDTH) section.expandByPoint(place2.set(at3.getX(i), at3.getZ(i)));
         // A triangle that reaches below the line goes entirely, so the ragged edge is above it and inside the plate.
-        for (let t = 0; t < bodyIndex.length; t += 3) if (!(below(bodyIndex[t]) || below(bodyIndex[t + 1]) || below(bodyIndex[t + 2]))) kept.push(bodyIndex[t], bodyIndex[t + 1], bodyIndex[t + 2]);
+        for (let t = 0; t < faces.length; t += 3) if (!(below(faces[t]) || below(faces[t + 1]) || below(faces[t + 2]))) kept.push(faces[t], faces[t + 1], faces[t + 2]);
         body.setIndex(kept);
         const wood = new T.MeshStandardMaterial({ color: "#4f4133", roughness: 0.58 }), iron = new T.MeshStandardMaterial({ color: "#2a2d2b", roughness: 0.46, metalness: 0.62 });
         const centre = section.getCenter(new T.Vector2()), size = section.getSize(new T.Vector2()).multiplyScalar(0.5);
@@ -403,7 +427,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
       for (const item of disposables) item.dispose();
       body.dispose(); form.dispose(); studio.dispose(); renderer.dispose(); renderer.forceContextLoss(); el.remove();
     };
-  }, [source, recording, mountAt, label, captureHook]);
+  }, [source, recording, mountAt, headless, label, captureHook]);
 
   const shown = info ? Math.max(0, frame < 0 ? info.frames - 1 : frame) : 0, stage = info ? stageOf(info, shown) : 3;
   const name = pieceName ?? ((panel: string) => panel.replace(/_/g, " "));
