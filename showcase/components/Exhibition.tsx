@@ -8,6 +8,7 @@ import TraceReveal from "../components/TraceReveal";
 import { experiments, type Rig } from "../components/materialExperiments";
 import InlineFilm, { PlaybackMark, filmFile } from "../components/InlineFilm";
 import GarmentPatterns from "./GarmentPatterns";
+import { OUTFITS } from "./wardrobe/outfits";
 import DrapeRoom from "./DrapeRoom";
 import ConstructionStudy,{constructionFilms} from "./construction/ConstructionStudy";
 import {ExhibitionCover} from "./site/ExhibitionCover";
@@ -287,6 +288,15 @@ export default function Exhibition({section}: {section?: string}) {
             </div>
             <span className="thermal-callout-cta">Compare the two <Arrow diagonal/></span>
           </a>
+        </div>
+        <div className="outfit-rail" data-reveal>
+          <p className="kicker">Children’s costumes</p>
+          <h3>Seven costumes, ready to sew for ages 2 and 5</h3>
+          <div className="material-callouts outfit-callouts">{OUTFITS.map(o=><a key={o.id} className="thermal-callout" href={`/wardrobe/outfits/${o.id}/`}>
+            <CalloutStill name={"outfit-"+o.id}/>
+            <div><span className="mono">{o.detail}</span><h3>{o.title}</h3></div>
+            <span className="thermal-callout-cta">Get the patterns <Arrow diagonal/></span>
+          </a>)}</div>
         </div>
       </div></section>}
       {(show("studio") || studio) && <LabBench initialStation={studio} heading={Heading}/>}

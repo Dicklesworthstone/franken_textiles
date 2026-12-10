@@ -1,0 +1,40 @@
+/* A children's costume outfit page (OutfitPiece): the site's paper and type, as the altering page. */
+.ow-page{background:var(--paper);color:var(--ink);padding-bottom:clamp(48px,6vw,96px)}
+.ow-heading{padding:clamp(12px,2vw,28px) 0 clamp(18px,2.4vw,30px);max-width:60rem}
+.ow-kicker{margin:0 0 12px;font:500 11px/1.4 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--rust)}
+.ow-heading h1{font:400 clamp(44px,5.4vw,84px)/.95 var(--serif);letter-spacing:-.035em;margin:0}
+.ow-lead{font-size:clamp(16px,1.25vw,19px);line-height:1.6;max-width:46rem;margin:18px 0 0;color:#3f4b50}
+.ow-detail{margin:12px 0 0;font:500 12px/1.4 var(--mono);color:#6b6457}
+
+.ow-chapter{margin-top:clamp(40px,5vw,76px)}
+.ow-chapter-head{display:grid;grid-template-columns:auto 1fr;column-gap:16px;max-width:60rem;margin-bottom:clamp(16px,2vw,26px)}
+.ow-chapter-head>span{grid-row:span 2;font:500 12px/1 var(--mono);color:var(--rust);padding-top:12px}
+.ow-chapter-head h2{font:400 clamp(30px,3vw,46px)/1.04 var(--serif);letter-spacing:-.02em;margin:0}
+.ow-chapter-head p{margin:10px 0 0;font-size:16px;line-height:1.6;color:#3f4b50;max-width:48rem}
+
+.ow-drape .mk-stage>.ow-drape-tag{grid-row:3;justify-self:start;margin:5px 12px 10px;font:500 12px var(--mono);color:var(--mk-ink)}
+.ow-drape-controls{display:flex;flex-wrap:wrap;gap:10px 22px;margin-top:14px}
+.ow-drape-controls [role=group]{display:inline-flex;border:1px solid #cfc6b4;border-radius:999px;overflow:hidden}
+.ow-drape-controls button{font:500 13px var(--sans);padding:8px 14px;min-height:36px;border:0;background:#fffdf8;color:var(--ink);cursor:pointer}
+.ow-drape-controls button+button{border-left:1px solid #cfc6b4}
+.ow-drape-controls button[aria-pressed=true]{background:var(--ink);color:#fffdf8}
+
+.ow-garment{margin-top:clamp(18px,2.4vw,30px);padding-top:clamp(14px,1.6vw,20px);border-top:1px solid #e3dccd}
+.ow-garment>header h3{margin:0;font:400 28px/1.1 var(--serif)}
+.ow-garment>header p{margin:6px 0 0;font-size:14px;line-height:1.55;color:#3f4b50;max-width:52rem}
+.ow-garment-sizes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(14px,2vw,24px);margin-top:14px}
+.ow-flat{margin:0;display:grid;gap:10px}
+.ow-sheet{display:block;background:#fffdf8;border:1px solid #e3dccd;border-radius:8px;padding:12px;transition:border-color .2s}
+.ow-sheet:hover{border-color:var(--ink)}
+.ow-sheet img{display:block;width:100%;height:360px;object-fit:contain}
+.ow-flat figcaption{display:grid;gap:4px;font-size:14px}
+.ow-status{font:500 12px var(--mono);color:#9b2c2c}
+.ow-status[data-ok]{color:#3f6b33}
+.ow-files{display:flex;flex-wrap:wrap;gap:6px 16px}
+.ow-files a{color:var(--ink);font-size:14px}
+.ow-files a:hover{color:var(--rust)}
+
+.ow-cta{grid-column:2;justify-self:start;margin-top:14px;display:inline-flex;align-items:center;gap:8px;font:600 15px var(--sans);color:var(--ink);text-decoration:underline;text-decoration-color:#b9b2a1;text-underline-offset:5px}
+.ow-cta:hover{color:var(--rust);text-decoration-color:currentColor}
+
+@media (max-width:720px){.ow-garment-sizes{grid-template-columns:minmax(0,1fr)}}

@@ -1,0 +1,535 @@
+{
+ "fabric": {
+  "areal_g_m2": 380,
+  "bending_Nm": 0.00012,
+  "id": "shell",
+  "kind": "woven",
+  "name": "wool flannel, lined",
+  "sim_note": "lined-jacket composite (UNCERTAIN)",
+  "tensile_N_m": 10000.0,
+  "width_mm": 1500
+ },
+ "meta": {
+  "origin": "DRAFT",
+  "program": "drafting.zouave_bolero",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "1100 mm stature",
+  "solved": {
+   "armhole_mm": 305.4,
+   "cap_height_mm": 108.8,
+   "cap_target_mm": 319.2,
+   "cap_top_offset_mm": 8.3,
+   "neck_scale": 1.1944
+  },
+  "style": {
+   "across_back_ease": 25.0,
+   "armhole_drop": 12.0,
+   "back_neck_rise": 12.0,
+   "back_shoulder_ease": 4.0,
+   "back_slope_deg": 16.0,
+   "bicep_ease": 50.0,
+   "cap_ease": 0.045,
+   "chest_ease": 90,
+   "cuff_ease": 25.0,
+   "front_belly_mm": 0.0,
+   "front_cutaway": 0,
+   "front_gap_mm": 0,
+   "front_neck_extra": 12.0,
+   "front_slope_deg": 20.0,
+   "hem_y": -60,
+   "motif": 0,
+   "neck_ease": 5.0,
+   "neckline_ease": 50.0,
+   "sleeve_band": 35.0,
+   "sleeve_extra": 15.0,
+   "soutache": false,
+   "soutache_inset": 12.0,
+   "soutache_width": 3.0
+  },
+  "title": "Zouave bolero (open front, set-in sleeve)"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1
+   },
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.05392,
+        0.2904
+       ],
+       [
+        0.6305,
+        0.18438
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.15825,
+        0.30432
+       ],
+       [
+        0.56781,
+        0.08772
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_back_arm",
+     "s": 0.45,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180.0,
+    "x0": 0.0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0.0,
+     -60.0
+    ],
+    "cbn": [
+     0.0,
+     265.0
+    ],
+    "side_hem": [
+     172.5,
+     -60.0
+    ],
+    "snp": [
+     59.124,
+     277.0
+    ],
+    "tip": [
+     151.405,
+     250.539
+    ],
+    "ua": [
+     177.5,
+     110.0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.02968,
+        0.0
+       ],
+       [
+        0.45,
+        0.0
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.22488,
+        0.27039
+       ],
+       [
+        0.67436,
+        0.1169
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.35621,
+        0.20915
+       ],
+       [
+        0.97247,
+        0.14971
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     127.5,
+     0
+    ],
+    [
+     127.5,
+     150
+    ]
+   ],
+   "id": "front",
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_front_arm",
+     "s": 0.55,
+     "type": "V"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": -0.0,
+    "x0": 167.5,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     167.5,
+     209.515
+    ],
+    "front_hem": [
+     167.5,
+     -60.0
+    ],
+    "side_hem": [
+     5.0,
+     -60.0
+    ],
+    "snp": [
+     111.376,
+     277.0
+    ],
+    "tip": [
+     24.925,
+     245.534
+    ],
+    "ua": [
+     0.0,
+     110.0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "curve": {
+      "c": [
+       [
+        0.32919,
+        0.02306
+       ],
+       [
+        0.67081,
+        0.02306
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "hem_b",
+     "id": "hem",
+     "to": "hem_f"
+    },
+    {
+     "from": "hem_f",
+     "id": "under_f",
+     "to": "ua_f"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.14877,
+        0.13952
+       ],
+       [
+        0.80588,
+        -0.2094
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua_f",
+     "id": "cap_f",
+     "to": "top"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.25845,
+        -0.23929
+       ],
+       [
+        0.85129,
+        0.11952
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "top",
+     "id": "cap_b",
+     "to": "ua_b"
+    },
+    {
+     "from": "ua_b",
+     "id": "under_b",
+     "to": "hem_b"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -128.76199078683428
+    ],
+    [
+     0,
+     -365.0
+    ]
+   ],
+   "id": "sleeve",
+   "material": "shell",
+   "name": "SLEEVE",
+   "notches": [
+    {
+     "edge": "cap_f",
+     "id": "n_cap_f",
+     "s": 0.45,
+     "type": "V"
+    },
+    {
+     "edge": "cap_b",
+     "id": "n_cap_b",
+     "s": 0.55,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "part": "arm",
+    "radius_mm": 36.80364346072088,
+    "theta_deg": -90.0,
+    "x0": 8.323,
+    "y0_landmark": "shoulder_tip"
+   },
+   "role": "sleeve",
+   "vertices": {
+    "hem_b": [
+     -89.1,
+     -395.0
+    ],
+    "hem_f": [
+     89.1,
+     -395.0
+    ],
+    "top": [
+     8.323,
+     0.0
+    ],
+    "ua_b": [
+     -109.15,
+     -108.762
+    ],
+    "ua_f": [
+     109.15,
+     -108.762
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "front.R/side",
+   "b": "back/side.R",
+   "id": "side_R",
+   "reverse": true
+  },
+  {
+   "a": "front.L/side",
+   "b": "back/side.L",
+   "id": "side_L",
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.R",
+   "b": "front.R/shoulder",
+   "id": "shoulder_R",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.L",
+   "b": "front.L/shoulder",
+   "id": "shoulder_L",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_f",
+   "b": "front.R/armhole",
+   "id": "armhole_f_R",
+   "kind": "ease",
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_f",
+   "b": "front.L/armhole",
+   "id": "armhole_f_L",
+   "kind": "ease",
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_b",
+   "b": "back/armhole.R",
+   "id": "armhole_b_R",
+   "kind": "ease",
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_b",
+   "b": "back/armhole.L",
+   "id": "armhole_b_L",
+   "kind": "ease",
+   "ratio_band": [
+    1.0,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/under_f",
+   "b": "sleeve.R/under_b",
+   "id": "underarm_R",
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/under_f",
+   "b": "sleeve.L/under_b",
+   "id": "underarm_L",
+   "reverse": true
+  },
+  {
+   "id": "front_closure",
+   "a": "front.R/front_edge",
+   "b": "front.L/front_edge",
+   "reverse": true
+  }
+ ],
+ "style": "ZOUAVE_BOLERO",
+ "units": "mm"
+}

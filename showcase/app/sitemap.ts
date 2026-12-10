@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { siteOrigin, workbenches } from "../components/site/links";
 import { sections } from "../share/catalog";
 import { experiments } from "../components/materialExperiments";
+import { OUTFITS } from "../components/wardrobe/outfits";
 
 export const dynamic = "force-static";
 
@@ -18,6 +19,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     page("/wardrobe/hussar/embroidery/", .7),
     page("/wardrobe/waistcoat/", .8),
     page("/wardrobe/waistcoat/inside-out/", .7),
+    ...OUTFITS.map(o => page(`/wardrobe/outfits/${o.id}/`, .7)),
     page("/studies/trousers/", .8),
     page("/live/", .9),
     page("/studies/pose/", .8),

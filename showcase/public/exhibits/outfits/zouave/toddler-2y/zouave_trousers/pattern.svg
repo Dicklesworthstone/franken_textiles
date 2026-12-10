@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="641.7mm" height="619.48mm" viewBox="0 0 641.7 619.48" fp:schema="fabric-pattern/1" data-style="ZOUAVE_TROUSER" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
+<title>ZOUAVE_TROUSER master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="641.7" height="619.48" fill="#fff"/>
+<g id="piece-tr_front_R" data-piece="tr_front" data-instance="tr_front.R" data-name="TROUSER FRONT" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-tr_front_R-cut" class="cut">
+<path d="M560.982,398.66 L594.446,184.65 L582.713,184.396 L582.624,184.39 L582.53,184.38 L582.43,184.365 L582.322,184.344 L582.204,184.316 L582.075,184.28 L581.935,184.235 L581.782,184.179 L581.615,184.112 L581.435,184.031 L581.242,183.937 L581.036,183.827 L580.817,183.701 L580.585,183.558 L580.341,183.398 L580.085,183.219 L579.819,183.021 L579.542,182.804 L579.256,182.568 L578.96,182.311 L578.657,182.035 L578.346,181.739 L578.029,181.423 L577.705,181.087 L577.376,180.731 L577.041,180.355 L576.702,179.96 L576.359,179.545 L576.013,179.111 L575.664,178.659 L575.312,178.187 L574.959,177.698 L574.603,177.19 L574.246,176.664 L573.888,176.121 L573.53,175.56 L573.171,174.983 L572.812,174.389 L572.453,173.779 L572.095,173.153 L571.738,172.511 L571.381,171.854 L571.026,171.182 L570.671,170.495 L570.319,169.794 L569.968,169.078 L569.619,168.349 L569.272,167.606 L568.927,166.85 L568.585,166.081 L568.245,165.3 L567.908,164.506 L567.573,163.7 L567.241,162.882 L566.913,162.053 L566.587,161.213 L566.265,160.362 L565.946,159.5 L565.63,158.628 L565.318,157.746 L565.01,156.855 L564.705,155.953 L564.404,155.043 L564.107,154.123 L563.814,153.195 L563.525,152.259 L563.24,151.314 L562.96,150.361 L562.683,149.401 L562.411,148.434 L562.144,147.459 L561.88,146.478 L561.622,145.49 L561.368,144.495 L561.119,143.495 L560.874,142.489 L560.635,141.477 L560.4,140.461 L560.17,139.439 L559.945,138.412 L559.726,137.381 L559.511,136.346 L559.302,135.306 L559.097,134.263 L558.899,133.217 L558.705,132.167 L558.517,131.115 L558.335,130.059 L558.157,129.001 L557.986,127.941 L557.82,126.879 L557.66,125.816 L557.506,124.751 L557.357,123.684 L557.214,122.617 L557.077,121.549 L556.946,120.481 L556.821,119.412 L556.702,118.344 L556.589,117.276 L556.482,116.208 L556.382,115.142 L556.287,114.076 L556.199,113.012 L556.117,111.95 L556.041,110.889 L555.972,109.83 L555.909,108.774 L555.853,107.721 L555.803,106.67 L555.76,105.623 L555.723,104.579 L555.693,103.539 L555.67,102.503 L555.653,101.47 L555.643,100.443 L555.639,99.403 L555.639,10 L321.856,10 L353.879,398.66 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tr_front_R-sew" class="sew">
+<path d="M363.089,388.66 L552.424,388.66 L582.8,194.4 L582.281,194.389 L581.764,194.355 L581.249,194.3 L580.735,194.222 L580.223,194.123 L579.713,194.003 L579.205,193.861 L578.699,193.699 L578.194,193.516 L577.692,193.312 L577.192,193.088 L576.694,192.844 L576.198,192.58 L575.704,192.297 L575.213,191.994 L574.724,191.672 L574.237,191.332 L573.753,190.972 L573.271,190.594 L572.791,190.198 L572.315,189.784 L571.84,189.352 L571.369,188.903 L570.9,188.436 L570.434,187.952 L569.97,187.452 L569.51,186.934 L569.052,186.401 L568.598,185.851 L568.146,185.285 L567.697,184.703 L567.251,184.106 L566.809,183.493 L566.37,182.866 L565.934,182.223 L565.501,181.566 L565.071,180.895 L564.645,180.209 L564.222,179.51 L563.803,178.796 L563.387,178.07 L562.975,177.33 L562.566,176.576 L562.161,175.811 L561.76,175.032 L561.362,174.241 L560.968,173.438 L560.578,172.623 L560.192,171.797 L559.81,170.959 L559.432,170.109 L559.058,169.249 L558.688,168.378 L558.322,167.496 L557.96,166.604 L557.602,165.702 L557.249,164.79 L556.9,163.869 L556.555,162.938 L556.215,161.997 L555.879,161.048 L555.548,160.09 L555.221,159.124 L554.899,158.149 L554.581,157.166 L554.268,156.175 L553.96,155.177 L553.657,154.171 L553.359,153.158 L553.065,152.138 L552.776,151.111 L552.493,150.078 L552.214,149.038 L551.94,147.993 L551.672,146.942 L551.408,145.885 L551.15,144.822 L550.897,143.755 L550.65,142.682 L550.407,141.605 L550.171,140.524 L549.939,139.438 L549.713,138.348 L549.493,137.254 L549.278,136.157 L549.069,135.057 L548.866,133.953 L548.668,132.846 L548.476,131.737 L548.29,130.625 L548.11,129.511 L547.936,128.395 L547.767,127.278 L547.605,126.158 L547.449,125.038 L547.299,123.916 L547.155,122.794 L547.017,121.671 L546.886,120.547 L546.76,119.423 L546.642,118.3 L546.529,117.176 L546.423,116.053 L546.324,114.931 L546.231,113.81 L546.144,112.689 L546.065,111.571 L545.992,110.453 L545.925,109.338 L545.866,108.225 L545.813,107.114 L545.767,106.005 L545.728,104.9 L545.696,103.797 L545.671,102.697 L545.654,101.601 L545.643,100.509 L545.639,99.42 L545.639,20 L332.714,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-tr_front_R-notches" class="notches">
+</g>
+<g id="piece-tr_front_R-grain" class="grain">
+<path d="M457.757,328.66 L457.757,214.4" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M460.157,220.4 L457.757,214.4 L455.357,220.4" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M460.157,322.66 L457.757,328.66 L455.357,322.66" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tr_front_R-fold" class="fold">
+</g>
+<g id="piece-tr_front_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-tr_front_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-tr_front_R-drills" class="drills">
+</g>
+<g id="piece-tr_front_R-labels" class="labels">
+<text x="436.876" y="104.398" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
+<text x="436.876" y="110.375" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 870 mm stature</text>
+<text x="436.876" y="115.445" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="436.876" y="120.515" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="436.876" y="125.585" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="436.876" y="130.655" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+</g>
+<g id="piece-tr_front_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-tr_back_R" data-piece="tr_back" data-instance="tr_back.R" data-name="TROUSER BACK" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-tr_back_R-cut" class="cut">
+<path d="M274.825,419.48 L306.856,31.768 L69.669,10 L53.262,118.743 L53.083,119.92 L52.902,121.092 L52.719,122.263 L52.532,123.434 L52.343,124.605 L52.151,125.775 L51.957,126.944 L51.759,128.113 L51.559,129.279 L51.357,130.445 L51.151,131.609 L50.943,132.771 L50.732,133.931 L50.518,135.089 L50.301,136.244 L50.082,137.397 L49.86,138.547 L49.635,139.694 L49.408,140.838 L49.178,141.979 L48.945,143.116 L48.71,144.249 L48.472,145.379 L48.231,146.504 L47.987,147.625 L47.741,148.741 L47.492,149.853 L47.24,150.96 L46.986,152.062 L46.729,153.158 L46.47,154.249 L46.208,155.335 L45.943,156.414 L45.676,157.488 L45.406,158.555 L45.133,159.615 L44.858,160.669 L44.581,161.716 L44.3,162.756 L44.018,163.789 L43.732,164.814 L43.445,165.831 L43.155,166.841 L42.862,167.842 L42.567,168.835 L42.269,169.819 L41.969,170.795 L41.667,171.762 L41.363,172.719 L41.056,173.667 L40.747,174.606 L40.435,175.534 L40.122,176.453 L39.806,177.361 L39.488,178.259 L39.168,179.146 L38.846,180.022 L38.522,180.887 L38.196,181.741 L37.868,182.583 L37.538,183.413 L37.206,184.23 L36.873,185.036 L36.538,185.829 L36.202,186.609 L35.864,187.376 L35.525,188.129 L35.184,188.869 L34.843,189.596 L34.5,190.308 L34.156,191.006 L33.812,191.689 L33.466,192.357 L33.121,193.01 L32.774,193.648 L32.428,194.27 L32.082,194.877 L31.736,195.467 L31.39,196.041 L31.045,196.598 L30.7,197.138 L30.357,197.661 L30.015,198.167 L29.675,198.655 L29.337,199.125 L29.001,199.577 L28.668,200.011 L28.338,200.427 L28.011,200.824 L27.688,201.202 L27.37,201.561 L27.056,201.901 L26.748,202.223 L26.445,202.525 L26.149,202.809 L25.86,203.074 L25.577,203.32 L25.303,203.548 L25.037,203.758 L24.78,203.95 L24.532,204.125 L24.294,204.283 L24.066,204.425 L23.847,204.552 L23.64,204.664 L23.442,204.763 L23.255,204.849 L23.077,204.923 L22.909,204.987 L22.75,205.041 L22.599,205.086 L22.454,205.123 L22.315,205.153 L22.181,205.177 L22.049,205.195 L21.919,205.208 L21.788,205.216 L10,205.447 L43.558,419.48 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tr_back_R-sew" class="sew">
+<path d="M52.113,409.48 L265.618,409.48 L296.075,40.82 L78.15,20.82 L63.15,120.24 L62.968,121.434 L62.784,122.629 L62.596,123.823 L62.406,125.018 L62.213,126.212 L62.018,127.405 L61.819,128.598 L61.618,129.791 L61.413,130.982 L61.206,132.172 L60.996,133.361 L60.783,134.548 L60.568,135.734 L60.349,136.917 L60.128,138.099 L59.903,139.278 L59.676,140.455 L59.446,141.63 L59.213,142.801 L58.978,143.97 L58.739,145.136 L58.498,146.298 L58.253,147.457 L58.006,148.612 L57.756,149.763 L57.503,150.91 L57.247,152.054 L56.988,153.192 L56.727,154.326 L56.462,155.456 L56.195,156.58 L55.924,157.699 L55.651,158.814 L55.375,159.922 L55.096,161.025 L54.814,162.122 L54.529,163.213 L54.241,164.298 L53.951,165.377 L53.657,166.449 L53.361,167.515 L53.062,168.573 L52.759,169.625 L52.454,170.669 L52.146,171.706 L51.835,172.735 L51.521,173.756 L51.204,174.769 L50.884,175.775 L50.562,176.772 L50.236,177.76 L49.908,178.74 L49.576,179.711 L49.242,180.672 L48.904,181.625 L48.564,182.568 L48.221,183.502 L47.875,184.426 L47.526,185.34 L47.173,186.244 L46.818,187.137 L46.461,188.02 L46.1,188.892 L45.736,189.754 L45.369,190.605 L44.999,191.444 L44.627,192.272 L44.251,193.088 L43.872,193.893 L43.491,194.686 L43.106,195.467 L42.719,196.235 L42.328,196.991 L41.935,197.734 L41.538,198.465 L41.139,199.182 L40.736,199.887 L40.331,200.578 L39.923,201.255 L39.511,201.919 L39.097,202.569 L38.68,203.205 L38.26,203.827 L37.836,204.434 L37.41,205.027 L36.981,205.604 L36.549,206.167 L36.113,206.715 L35.675,207.247 L35.234,207.764 L34.79,208.266 L34.343,208.751 L33.892,209.22 L33.439,209.674 L32.983,210.11 L32.524,210.531 L32.061,210.934 L31.596,211.321 L31.128,211.69 L30.656,212.042 L30.182,212.377 L29.705,212.694 L29.224,212.993 L28.741,213.274 L28.254,213.537 L27.765,213.782 L27.272,214.008 L26.777,214.216 L26.278,214.404 L25.777,214.573 L25.272,214.724 L24.765,214.854 L24.254,214.965 L23.74,215.057 L23.223,215.128 L22.703,215.179 L22.18,215.21 L21.655,215.22 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-tr_back_R-notches" class="notches">
+</g>
+<g id="piece-tr_back_R-grain" class="grain">
+<path d="M158.865,349.48 L158.865,235.22" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M161.265,241.22 L158.865,235.22 L156.465,241.22" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M161.265,343.48 L158.865,349.48 L156.465,343.48" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tr_back_R-fold" class="fold">
+</g>
+<g id="piece-tr_back_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-tr_back_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-tr_back_R-drills" class="drills">
+</g>
+<g id="piece-tr_back_R-labels" class="labels">
+<text x="185.433" y="121.041" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
+<text x="185.433" y="127.018" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 870 mm stature</text>
+<text x="185.433" y="132.088" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="185.433" y="137.158" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="185.433" y="142.228" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="185.433" y="147.298" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+</g>
+<g id="piece-tr_back_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-waistband" data-piece="waistband" data-instance="waistband" data-name="WAIST CASING" data-qty="1" data-mirror="false" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-waistband-cut" class="cut">
+<path d="M631.7,609.48 L631.7,529.48 L10,529.48 L10,609.48 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-waistband-sew" class="sew">
+<path d="M20,599.48 L172.486,599.48 L320.85,599.48 L469.214,599.48 L621.7,599.48 L621.7,539.48 L20,539.48 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-waistband-notches" class="notches">
+</g>
+<g id="piece-waistband-grain" class="grain">
+<path d="M60,579.48 L581.7,579.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M575.7,581.88 L581.7,579.48 L575.7,577.08" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M66,581.88 L60,579.48 L66,577.08" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-waistband-fold" class="fold">
+</g>
+<g id="piece-waistband-internal-draw" class="internal-draw">
+<path d="M20,569.48 L621.7,569.48" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-waistband-internal-cut" class="internal-cut">
+</g>
+<g id="piece-waistband-drills" class="drills">
+</g>
+<g id="piece-waistband-labels" class="labels">
+<text x="502.418" y="545.473" font-size="3.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">WAIST CASING</text>
+<text x="502.418" y="548.974" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 870 mm stature</text>
+<text x="502.418" y="551.943" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Cut 1</text>
+<text x="502.418" y="554.913" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="502.418" y="557.882" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="502.418" y="560.852" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Round 0</text>
+<text x="502.418" y="563.821" font-size="2.28" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Elastic 25 mm wide: cut 516 mm (includes 20 mm overlap)</text>
+<text x="638.12" y="570.134" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD (elastic casing)</text>
+</g>
+<g id="piece-waistband-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-cuff_R" data-piece="cuff" data-instance="cuff.R" data-name="LEG CUFF" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-cuff_R-cut" class="cut">
+<path d="M253.8,514.48 L253.8,434.48 L10,434.48 L10,514.48 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cuff_R-sew" class="sew">
+<path d="M20,504.48 L243.8,504.48 L243.8,444.48 L125.186,444.48 L20,444.48 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cuff_R-notches" class="notches">
+</g>
+<g id="piece-cuff_R-grain" class="grain">
+<path d="M40,489.48 L223.8,489.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M217.8,491.88 L223.8,489.48 L217.8,487.08" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M46,491.88 L40,489.48 L46,487.08" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cuff_R-fold" class="fold">
+</g>
+<g id="piece-cuff_R-internal-draw" class="internal-draw">
+<path d="M20,474.48 L243.8,474.48" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-cuff_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-cuff_R-drills" class="drills">
+</g>
+<g id="piece-cuff_R-labels" class="labels">
+<text x="55.624" y="450.792" font-size="4.08" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.49" fill="#000" data-kind="label">LEG CUFF</text>
+<text x="55.624" y="454.859" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 870 mm stature</text>
+<text x="55.624" y="458.308" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="55.624" y="461.758" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="55.624" y="465.208" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="55.624" y="468.657" font-size="2.65" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Round 0</text>
+<text x="249.8" y="475.134" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD</text>
+</g>
+<g id="piece-cuff_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

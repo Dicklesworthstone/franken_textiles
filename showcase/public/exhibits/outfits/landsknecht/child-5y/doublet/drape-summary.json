@@ -1,0 +1,278 @@
+{
+ "vertices": 2940,
+ "triangles": 5404,
+ "frames": 37,
+ "phases": {
+  "drape": 160,
+  "fold": 70,
+  "sew": 12,
+  "zip": 18
+ },
+ "cords": 0,
+ "buttons": 0,
+ "instances": [
+  "back",
+  "front.L",
+  "front.R",
+  "sleeve.L",
+  "sleeve.R"
+ ],
+ "sourcePc2Sha256": "92de0dbb06696d40c2c58d4f412496a79940bcbceae133dce5e73ead425d746c",
+ "layoutIntegrity": "sha256-o+vILAOC7vfrLadGx2APqGlgblzNNRisPV6alz5L7/g=",
+ "geometryIntegrity": "sha256-WekUj7sE9qsan2YvKn2eYwVYPBWFD2u9mYorQGIriZ0=",
+ "style": "ZOUAVE_BOLERO",
+ "spacingMm": null,
+ "solverArguments": [],
+ "armDeg": 35.0,
+ "settled": true,
+ "gating": [],
+ "flags": [],
+ "edgeStrainPercent": {
+  "max": 8.71,
+  "min": -3.99,
+  "p95": 1.29
+ },
+ "massKg": 0.1289810711830076,
+ "areaM2": 0.3394,
+ "sewingPairs": 186,
+ "selfContact": true,
+ "scope": {
+  "basis": "complete_pattern",
+  "excluded_instances": [],
+  "excluded_seams": [],
+  "simulated_instances": [
+   "back",
+   "front.R",
+   "front.L",
+   "sleeve.R",
+   "sleeve.L"
+  ],
+  "simulated_seams": [
+   {
+    "id": "side_R",
+    "index": 0
+   },
+   {
+    "id": "side_L",
+    "index": 1
+   },
+   {
+    "id": "shoulder_R",
+    "index": 2
+   },
+   {
+    "id": "shoulder_L",
+    "index": 3
+   },
+   {
+    "id": "armhole_f_R",
+    "index": 4
+   },
+   {
+    "id": "armhole_f_L",
+    "index": 5
+   },
+   {
+    "id": "armhole_b_R",
+    "index": 6
+   },
+   {
+    "id": "armhole_b_L",
+    "index": 7
+   },
+   {
+    "id": "underarm_R",
+    "index": 8
+   },
+   {
+    "id": "underarm_L",
+    "index": 9
+   },
+   {
+    "id": "front_closure",
+    "index": 10
+   }
+  ]
+ },
+ "fabric": {
+  "areal_kg_m2": 0.38,
+  "bending_Nm": 0.00012,
+  "tensile_N_m": 10000.0
+ },
+ "bodyFit": {
+  "across_back": {
+   "body_mm": 269.5,
+   "effective_sigma_mm": 14.6,
+   "normalized_residual": 0.803864873182647,
+   "residual_mm": 11.736427148466646,
+   "sigma_mm": 14.6,
+   "target_mm": 257.8
+  },
+  "ankle": {
+   "body_mm": 156.3,
+   "effective_sigma_mm": 9.1,
+   "normalized_residual": 0.008087781674129933,
+   "residual_mm": 0.0735988132345824,
+   "sigma_mm": 9.1,
+   "target_mm": 156.2
+  },
+  "arm_length": {
+   "body_mm": 378.0,
+   "effective_sigma_mm": 13.0,
+   "normalized_residual": -0.15139597445155373,
+   "residual_mm": -1.9681476678701983,
+   "sigma_mm": 13.0,
+   "target_mm": 380.0
+  },
+  "back_neck_to_waist": {
+   "body_mm": 276.7,
+   "effective_sigma_mm": 15.0,
+   "normalized_residual": 0.7787872453746445,
+   "residual_mm": 11.681808680619667,
+   "sigma_mm": 15.0,
+   "target_mm": 265.0
+  },
+  "calf": {
+   "body_mm": 227.3,
+   "effective_sigma_mm": 15.1,
+   "normalized_residual": 0.30339755772048227,
+   "residual_mm": 4.581303121579282,
+   "sigma_mm": 15.1,
+   "target_mm": 222.7
+  },
+  "chest": {
+   "body_mm": 582.5,
+   "effective_sigma_mm": 30.0,
+   "normalized_residual": -0.5833684552147625,
+   "residual_mm": -17.501053656442878,
+   "sigma_mm": 30.0,
+   "target_mm": 600.0
+  },
+  "crotch_height": {
+   "body_mm": 485.3,
+   "effective_sigma_mm": 30.0,
+   "normalized_residual": 0.20397783597837246,
+   "residual_mm": 6.119335079351174,
+   "sigma_mm": 30.0,
+   "target_mm": 479.2
+  },
+  "head": {
+   "body_mm": 496.4,
+   "effective_sigma_mm": 15.0,
+   "normalized_residual": -0.44248289328559925,
+   "residual_mm": -6.637243399283989,
+   "sigma_mm": 15.0,
+   "target_mm": 503.0
+  },
+  "hip": {
+   "body_mm": 631.8,
+   "effective_sigma_mm": 35.0,
+   "normalized_residual": -0.2342823657600255,
+   "residual_mm": -8.199882801600893,
+   "sigma_mm": 35.0,
+   "target_mm": 640.0
+  },
+  "knee": {
+   "body_mm": 229.6,
+   "effective_sigma_mm": 20.0,
+   "normalized_residual": 0.009573702331276478,
+   "residual_mm": 0.19147404662552958,
+   "sigma_mm": 20.0,
+   "target_mm": 229.4
+  },
+  "knee_height": {
+   "body_mm": 307.9,
+   "effective_sigma_mm": 20.0,
+   "normalized_residual": 0.5379974735530141,
+   "residual_mm": 10.759949471060281,
+   "sigma_mm": 20.0,
+   "target_mm": 297.1
+  },
+  "neck_base": {
+   "body_mm": 270.3,
+   "effective_sigma_mm": 15.3,
+   "normalized_residual": 0.21814447091386002,
+   "residual_mm": 3.3376104049820583,
+   "sigma_mm": 15.3,
+   "target_mm": 267.0
+  },
+  "outseam": {
+   "body_mm": 647.0,
+   "effective_sigma_mm": 30.0,
+   "normalized_residual": -0.4319079838686207,
+   "residual_mm": -12.957239516058621,
+   "sigma_mm": 30.0,
+   "target_mm": 660.0
+  },
+  "shoulder_length": {
+   "body_mm": 83.2,
+   "effective_sigma_mm": 6.0,
+   "normalized_residual": -1.463348288218879,
+   "residual_mm": -8.780089729313275,
+   "sigma_mm": 6.0,
+   "target_mm": 92.0
+  },
+  "stature": {
+   "body_mm": 1100.1,
+   "effective_sigma_mm": 2.0,
+   "normalized_residual": 0.04116596858284538,
+   "residual_mm": 0.08233193716569076,
+   "sigma_mm": null,
+   "target_mm": 1100.0
+  },
+  "thigh": {
+   "body_mm": 334.9,
+   "effective_sigma_mm": 29.2,
+   "normalized_residual": 0.25430722848894305,
+   "residual_mm": 7.425771071877136,
+   "sigma_mm": 29.2,
+   "target_mm": 327.5
+  },
+  "total_crotch_length": {
+   "body_mm": 421.1,
+   "effective_sigma_mm": 40.0,
+   "normalized_residual": -0.15626601917047508,
+   "residual_mm": -6.250640766819004,
+   "sigma_mm": 40.0,
+   "target_mm": 427.4
+  },
+  "upper_arm": {
+   "body_mm": 167.1,
+   "effective_sigma_mm": 14.0,
+   "normalized_residual": -0.08599133941543714,
+   "residual_mm": -1.20387875181612,
+   "sigma_mm": 14.0,
+   "target_mm": 168.3
+  },
+  "waist": {
+   "body_mm": 541.0,
+   "effective_sigma_mm": 35.0,
+   "normalized_residual": -0.5437987651394062,
+   "residual_mm": -19.032956779879214,
+   "sigma_mm": 35.0,
+   "target_mm": 560.0
+  },
+  "waist_height": {
+   "body_mm": 643.1,
+   "effective_sigma_mm": 30.0,
+   "normalized_residual": -0.2301431108118815,
+   "residual_mm": -6.904293324356445,
+   "sigma_mm": 30.0,
+   "target_mm": 650.0
+  },
+  "wrist": {
+   "body_mm": 115.6,
+   "effective_sigma_mm": 8.0,
+   "normalized_residual": -0.27320354416718473,
+   "residual_mm": -2.185628353337478,
+   "sigma_mm": 8.0,
+   "target_mm": 117.8
+  }
+ },
+ "wallSeconds": 94.0,
+ "bodyOffsetMm": {
+  "target": 1.5,
+  "achieved": 1.5
+ },
+ "finalResidualN": 0.30743512500053505
+}
