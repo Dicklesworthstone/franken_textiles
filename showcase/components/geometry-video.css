@@ -404,13 +404,16 @@
   .gv-stage-grid,
   .gv-controls,
   .gv-diag-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, 1fr), not 1fr (= minmax(auto, 1fr)): a slider row or a table must not widen the column past a phone */
+    grid-template-columns: minmax(0, 1fr);
   }
   .gv-traps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .gv-metrics,
   .gv-checks,
-  .gv-traps { grid-template-columns: 1fr; }
+  .gv-traps { grid-template-columns: minmax(0, 1fr); }
   .gv-slider-row { grid-template-columns: 120px minmax(0, 1fr) 64px; }
+  /* the wide diagnostics tables scroll inside their panel instead of widening the page */
+  .gv-bench-table { display: block; max-width: 100%; overflow-x: auto; }
 }
