@@ -81,13 +81,15 @@ export const OUTFITS: Outfit[] = [
   {
     id: "prussian-tunic",
     title: "The Prussian Jäger",
-    detail: "Waffenrock · piped trousers · shako",
-    lead: "The dark green Prussian Waffenrock piped in red: eight buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped trousers and the Jäger shako.",
+    detail: "Waffenrock · trousers · shako or Pickelhaube · belt",
+    lead: "The dark green Prussian Waffenrock piped in red: eight buttons, a stand collar, Brandenburg cuffs and shoulder straps, with piped dark blue trousers, a brown leather belt, the Jäger shako at age 5 and the spiked Pickelhaube at age 2.",
     ages: BOTH,
     garments: [
-      { id: "tunic", name: "Waffenrock", how: "Single-breasted, the left front over the right, eight buttons (seven at age 2) and red piping down the front edge; a red stand collar (green piped red at age 2), Brandenburg cuff flaps with three buttons, pointed shoulder straps; the hem below the hip.", long: true },
-      { id: "trousers", name: "Trousers", how: "Straight legs with red piping in the side seam.", lower: true },
-      { id: "cap", name: "Jäger shako", how: "A straight green body on a black band, a crown piped in red and a leather peak, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
+      { id: "tunic", name: "Waffenrock", how: "Single-breasted, the left front over the right, eight buttons (seven at age 2) and red piping down the front edge; a scarlet stand collar at age 5 (dark green piped red at age 2), Brandenburg cuffs piped red with a green flap of three buttons, pointed shoulder straps piped red; the hem below the hip.", long: true },
+      { id: "trousers", name: "Trousers", how: "Dark blue with red piping down the outside seam: at age 5 breeches full through the thigh, gathered into a knee band and bloused over the boots; at age 2 straight to the ankle.", lower: true },
+      { id: "cap", name: "Jäger shako", how: "A straight dark green body on a black band, the crown piped in red and a black leather peak, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
+      { id: "helmet", name: "Pickelhaube", how: "A costume helmet of black leather over buckram: a skull of six gores, a front peak bound in brass, a sloping neck guard, a leather head band and a chin strap with square brass slides; the spike, the eagle plate and the side rosettes placed for bought fittings.", ages: ["toddler-2y"] },
+      { id: "gear", name: "Belt", how: "Brown leather with a brass frame buckle; at age 5 a brown leather cartridge pouch rides on it at the left front." },
     ],
   },
   {
