@@ -1,0 +1,21 @@
+{
+  "garment": "viking_belt",
+  "points": [
+    {
+      "body": "waist",
+      "id": "belt_waist",
+      "kind": "path",
+      "label": "Belt over the waist (incl. 40 mm of clothing and 130 mm to fasten)",
+      "refs": [
+        "belt/bottom"
+      ],
+      "target_mm": [
+        130.0,
+        170.0,
+        210.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

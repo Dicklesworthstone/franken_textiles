@@ -117,13 +117,15 @@ export const OUTFITS: Outfit[] = [
   {
     id: "landsknecht",
     title: "The Landsknecht",
-    detail: "Slashed doublet · Pluderhose · Tellerbarett",
-    lead: "A sixteenth-century Landsknecht in red, yellow and blue: a slashed doublet with puffed sleeves and a short skirt, paned Pluderhose and a slashed flat bonnet.",
+    detail: "Slashed doublet · shirt · Pluderhose · striped stockings · Tellerbarett",
+    lead: "A sixteenth-century Landsknecht counterchanged in red, yellow and blue from side to side: a slashed doublet with puffed and paned sleeves over a frilled white shirt, paned Pluderhose with garters, blue-and-yellow striped stockings and a slashed, plumed flat bonnet.",
     ages: ["child-5y"],
     garments: [
-      { id: "doublet", name: "Doublet", how: "Each front a slashed panel (red on the right, yellow on the left) with a gold cord on its seam to a blue side front, five buttons at the centre front; puffed sleeves of six panes over a lining, cut at the elbow from a fitted forearm; a flared skirt sewn to the waist.", long: true },
-      { id: "pluderhose", name: "Pluderhose", how: "Eight panes a leg over a full yellow puff that billows between them, gathered into the waist and a knee band, with a garter tied at the outer knee.", lower: true },
-      { id: "hat", name: "Tellerbarett", how: "A flat round bonnet of eight slashed segments in black and yellow, a ring beneath and a black head band." },
+      { id: "doublet", name: "Doublet", how: "The right front red, the left yellow, each slashed six times over a gold or cream underlay, with a gold cord on its seam to a blue side front and five buttons at the centre front; puffed upper sleeves of six panes, yellow alternating with blue on the right arm and red on the left, over a yellow puff, cut at the elbow from a fitted forearm (red on the right, yellow on the left); a flared skirt, red on the right and blue on the left, edged in gold cord.", long: true },
+      { id: "shirt", name: "Shirt", how: "White cotton with a narrow stand collar edged in a gathered frill, full sleeves gathered into wrist bands with a frill falling over each hand." },
+      { id: "pluderhose", name: "Pluderhose", how: "Eight panes a leg, red on the right and blue on the left, over a full yellow puff that billows between them, gathered into the waist and a knee band of the panes' colour, with a garter tied at the outer knee in the other colour.", lower: true },
+      { id: "stockings", name: "Stockings", how: "Blue-and-yellow striped knit, close from above the knee to the ankle with a stirrup under the arch, the stripes running down the leg." },
+      { id: "hat", name: "Tellerbarett", how: "A flat round bonnet of eight segments, black and yellow (one red), each slashed over a contrasting puff, a black ring beneath and a black velvet head band carrying a yellow plume on the right and a red one on the left." },
     ],
   },
   {
@@ -140,13 +142,17 @@ export const OUTFITS: Outfit[] = [
   {
     id: "viking",
     title: "The Viking",
-    detail: "Tabbed tunic · under-tunic · bracer",
-    lead: "A Viking's tunic to below the knee with cap sleeves, a laced neck and a hem cut into tabs, over a long under-tunic.",
+    detail: "Tabbed tunic · under-tunic · horned helmet · fur cloak or wolf pelt · belt · bracer",
+    lead: "A Viking's tunic to below the knee, grey-brown suede at age 5 and tan leather at age 2, with cap sleeves, a laced neck and a hem cut into tabs, over a long dark under-tunic; a horned helmet, and at age 5 a fur cloak with an animal's head, a broad belt and a pewter bracer, at age 2 a wolf pelt over the shoulders.",
     ages: BOTH,
     garments: [
       { id: "tunic", name: "Tunic", how: "Loose and closed at the front, cap sleeves, a laced slit at the neck, the hem cut into tabs with the centre tab longest.", long: true },
-      { id: "undertunic", name: "Under-tunic", how: "Plain and sleeveless, to mid-calf at age 5 and to the ankle at age 2, with a tie at the neck.", long: true },
-      { id: "bracer", name: "Bracer", how: "A leather forearm cuff laced on the inside.", ages: ["child-5y"] },
+      { id: "undertunic", name: "Under-tunic", how: "Dark brown wool, plain and sleeveless, to mid-calf at age 5 and to the ankle at age 2, with a tie at the neck.", long: true },
+      { id: "helmet", name: "Horned helmet", how: "A costume helmet: a dome of four gores (brown at age 5, bronze at age 2) under a riveted brow band and a riveted crest from front to back, with two stuffed horns curving up from the sides." },
+      { id: "cloak", name: "Fur cloak", how: "Half a circle of brown faux fur from the neck to the calf, tied at the neck, with a stuffed animal's head over the left shoulder.", ages: ["child-5y"] },
+      { id: "pelt", name: "Wolf pelt", how: "A grey faux-fur pelt with leg flaps and a tail, lined in suede, laid over the shoulders with its stuffed head on the chest.", ages: ["toddler-2y"] },
+      { id: "gear", name: "Belt", how: "A broad dark brown leather belt with a frame buckle, worn at the waist over the tunic.", ages: ["child-5y"] },
+      { id: "bracer", name: "Bracer", how: "A pewter-finished leather forearm cuff, bound in brown leather and laced on the inside.", ages: ["child-5y"] },
     ],
   },
 ];

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="750mm" height="107mm" viewBox="0 0 750 107" fp:schema="fabric-pattern/1" data-style="VIKING_BELT" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="dark brown leather"]>.cut path{fill:#3e2a1c}g[data-material="dark brown leather"]>.sew path,g[data-material="dark brown leather"]>.grain *,g[data-material="dark brown leather"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
+<title>VIKING_BELT master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="750" height="107" fill="#fff"/>
+<g id="piece-belt" data-piece="belt" data-instance="belt" data-name="BELT" data-qty="1" data-mirror="false" data-material="dark brown leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-belt-cut" class="cut">
+<path d="M740,70 L740,10 L10,10 L10,70 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-sew" class="sew">
+<path d="M10,70 L740,70 L740,10 L10,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-belt-notches" class="notches">
+</g>
+<g id="piece-belt-grain" class="grain">
+<path d="M83,40 L667,40" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M661,42.4 L667,40 L661,37.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M89,42.4 L83,40 L89,37.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-fold" class="fold">
+</g>
+<g id="piece-belt-internal-draw" class="internal-draw">
+<path d="M14,67 L736,67" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M14,13 L736,13" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M55,70 L55,10" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M707.5,40 L707.17,38.75 L706.25,37.83 L705,37.5 L703.75,37.83 L702.83,38.75 L702.5,40 L702.83,41.25 L703.75,42.17 L705,42.5 L706.25,42.17 L707.17,41.25 L707.5,40 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M682.5,40 L682.17,38.75 L681.25,37.83 L680,37.5 L678.75,37.83 L677.83,38.75 L677.5,40 L677.83,41.25 L678.75,42.17 L680,42.5 L681.25,42.17 L682.17,41.25 L682.5,40 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M657.5,40 L657.17,38.75 L656.25,37.83 L655,37.5 L653.75,37.83 L652.83,38.75 L652.5,40 L652.83,41.25 L653.75,42.17 L655,42.5 L656.25,42.17 L657.17,41.25 L657.5,40 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M632.5,40 L632.17,38.75 L631.25,37.83 L630,37.5 L628.75,37.83 L627.83,38.75 L627.5,40 L627.83,41.25 L628.75,42.17 L630,42.5 L631.25,42.17 L632.17,41.25 L632.5,40 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-belt-internal-cut" class="internal-cut">
+<path d="M45,40 L65,40" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-drills" class="drills">
+</g>
+<g id="piece-belt-labels" class="labels">
+<text x="140.459" y="20.3" font-size="3.21" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">BELT</text>
+<text x="140.459" y="23.5" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">VIKING_BELT  size 1100 mm stature</text>
+<text x="140.459" y="26.216" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Cut 1</text>
+<text x="140.459" y="28.931" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Fabric: dark brown leather</text>
+<text x="140.459" y="31.646" font-size="2.09" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Dark brown leather, 60 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (560 mm) over 40 mm of clothing, 130 mm to fasten.</text>
+<text x="744.252" y="67.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="744.252" y="13.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="100.142" y="40.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the buckle's bar; slot 20 mm for the tongue; stitch</text>
+<text x="74.338" y="40.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">tongue slot</text>
+</g>
+<g id="piece-belt-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-keeper" data-piece="keeper" data-instance="keeper" data-name="KEEPER" data-qty="1" data-mirror="false" data-material="dark brown leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-keeper-cut" class="cut">
+<path d="M144,97 L144,85 L10,85 L10,97 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-sew" class="sew">
+<path d="M10,97 L144,97 L144,85 L10,85 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-keeper-notches" class="notches">
+</g>
+<g id="piece-keeper-grain" class="grain">
+<path d="M23.4,91 L130.6,91" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M124.6,93.4 L130.6,91 L124.6,88.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M29.4,93.4 L23.4,91 L29.4,88.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-fold" class="fold">
+</g>
+<g id="piece-keeper-internal-draw" class="internal-draw">
+</g>
+<g id="piece-keeper-internal-cut" class="internal-cut">
+</g>
+<g id="piece-keeper-drills" class="drills">
+</g>
+<g id="piece-keeper-labels" class="labels">
+<text x="139.289" y="85.439" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">KEEPER</text>
+<text x="139.289" y="87.431" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_BELT  size 1100 mm stature</text>
+<text x="139.289" y="89.121" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="139.289" y="90.811" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: dark brown leather</text>
+<text x="139.289" y="92.501" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+</g>
+<g id="piece-keeper-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

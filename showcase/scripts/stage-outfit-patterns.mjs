@@ -35,9 +35,11 @@ const OUTFITS = {
     helmet: "helmet", gear: "gear" } },
   "generals-tunic": { ws: both("p6-general-2y", "p6-general-5y"), garments: { tunic: "tunic", trousers: "trousers" } },
   "dress-tunic": { ws: both("p8-russian-2y", "p8-russian-5y"), garments: { tunic: "tunic", trousers: "trousers" } },
-  landsknecht: { ws: { "child-5y": "p5-landsknecht-5y" }, garments: { doublet: "doublet", pluderhose: "hose", hat: "hat" } },
+  landsknecht: { ws: { "child-5y": "p5-landsknecht-5y" }, garments: { doublet: "doublet", shirt: "shirt", pluderhose: "hose",
+    stockings: "stockings", hat: "hat" } },
   "renaissance-dress": { ws: { "toddler-2y": "p5-renaissance-2y" }, garments: { dress: "dress", beret: "beret" } },
-  viking: { ws: both("p7-viking-2y", "p7-viking-5y"), garments: { tunic: "tunic", undertunic: "undertunic", bracer: "bracer" } },
+  viking: { ws: both("p7-viking-2y", "p7-viking-5y"), garments: { tunic: "tunic", undertunic: "undertunic", helmet: "helmet",
+    cloak: "cloak", pelt: "pelt", gear: "gear", bracer: "bracer" } },
 };
 const WEARERS = ["toddler-2y", "child-5y"];
 const CARD = { width: 840, height: 560 };

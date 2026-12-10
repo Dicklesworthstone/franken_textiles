@@ -11,12 +11,12 @@
         "tr_back.L"
       ],
       "kind": "girth",
-      "label": "Seat ease (fitted; enough to pull on over the elastic casing)",
+      "label": "Seat fullness (design ease)",
       "landmark": "hip",
       "target_mm": [
-        30.0,
-        50.0,
-        90.0
+        200,
+        320,
+        480
       ]
     },
     {
@@ -73,18 +73,46 @@
     },
     {
       "body": "foot_pass",
-      "id": "hem_pass",
+      "id": "cuff_pass",
       "kind": "path",
-      "label": "Trouser hem passes the foot",
+      "label": "Cuff passes over the foot",
       "refs": [
-        "tr_front.R/hem",
-        "tr_back.R/hem"
+        "cuff.R/bottom"
       ],
       "target_mm": [
-        15.0,
-        35.0,
-        60.0
+        10,
+        25,
+        60
       ]
+    },
+    {
+      "body": "knee",
+      "id": "cuff_fit",
+      "kind": "path",
+      "label": "Cuff ease at the knee",
+      "refs": [
+        "cuff.R/bottom"
+      ],
+      "target_mm": [
+        10,
+        25,
+        45
+      ]
+    },
+    {
+      "body": "waist_height",
+      "body_offset_mm": -312.1,
+      "from": "waist_side",
+      "id": "leg_blouse",
+      "instance": "tr_front.R",
+      "kind": "vertical",
+      "label": "Leg length blousing over the knee cuff",
+      "target_mm": [
+        15,
+        40,
+        80
+      ],
+      "to": "hem_side"
     }
   ],
   "schema": "fabric-fit/1",

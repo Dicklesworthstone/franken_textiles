@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="190mm" height="1338mm" viewBox="0 0 190 1338" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SASH" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
 <title>ZOUAVE_SASH master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="190" height="1338" fill="#fff"/>
-<g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="mid blue wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-sash-cut" class="cut">
 <path d="M180,1328 L180,10 L10,10 L10,1328 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
@@ -25,12 +25,12 @@
 <g id="piece-sash-drills" class="drills">
 </g>
 <g id="piece-sash-labels" class="labels">
-<text x="93.732" y="1225.318" font-size="2.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">SASH</text>
-<text x="93.732" y="1228.063" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">ZOUAVE_SASH  size 870 mm stature</text>
-<text x="93.732" y="1230.39" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Cut 1</text>
-<text x="93.732" y="1232.718" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="93.732" y="1235.046" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="93.732" y="1237.373" font-size="1.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Navy wool. Hem both long edges; fold in thirds lengthwise to about 50 mm; wind twice round the waist (522 mm) over the trouser casing and tuck the end in at the left side.</text>
+<text x="96.268" y="1227.959" font-size="2.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SASH</text>
+<text x="96.268" y="1230.648" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">ZOUAVE_SASH  size 870 mm stature</text>
+<text x="96.268" y="1232.928" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Cut 1</text>
+<text x="96.268" y="1235.209" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Fabric: mid blue wool</text>
+<text x="96.268" y="1237.49" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="96.268" y="1239.771" font-size="1.75" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.21" fill="#000" data-kind="label">Mid-blue wool. Hem both long edges; fold in thirds lengthwise to about 50 mm; wind twice round the waist (522 mm) over the trouser casing and tuck the end in at the left side.</text>
 </g>
 <g id="piece-sash-decor-soutache" class="decor-soutache">
 </g>

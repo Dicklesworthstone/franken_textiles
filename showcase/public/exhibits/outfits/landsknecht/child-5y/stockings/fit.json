@@ -1,0 +1,35 @@
+{
+  "garment": "landsknecht_stockings",
+  "points": [
+    {
+      "body": "knee",
+      "id": "top_grip",
+      "kind": "path",
+      "label": "Top over the knee girth (a knit's negative ease; the elastic holds it)",
+      "refs": [
+        "stocking.R/e4"
+      ],
+      "target_mm": [
+        -25.0,
+        -10.0,
+        5.0
+      ]
+    },
+    {
+      "body": "ankle",
+      "id": "ankle_grip",
+      "kind": "path",
+      "label": "Ankle edge over the ankle girth (negative ease)",
+      "refs": [
+        "stocking.R/e0"
+      ],
+      "target_mm": [
+        -25.0,
+        -12.0,
+        0.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

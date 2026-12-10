@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="560mm" height="374mm" viewBox="0 0 560 374" fp:schema="fabric-pattern/1" data-style="VIKING_HELMET" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
+<title>VIKING_HELMET master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="560" height="374" fill="#fff"/>
+<g id="piece-dome_gore" data-piece="dome_gore" data-instance="dome_gore" data-name="DOME GORE" data-qty="1" data-mirror="false" data-material="brown leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="6" data-grain-default="false">
+<g id="piece-dome_gore-cut" class="cut">
+<path d="M208.205,146.425 L207.471,139.837 L205.212,127.129 L203.631,120.648 L199.749,108.079 L192.137,89.703 L182.625,71.86 L171.631,54.61 L159.592,37.872 L138.023,10 L116.455,37.872 L104.416,54.61 L93.422,71.86 L83.91,89.703 L76.298,108.079 L72.416,120.648 L70.835,127.129 L68.576,139.837 L67.842,146.425 L67,165.316 L209.047,165.316 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-dome_gore-sew" class="sew">
+<path d="M202.773,159.316 L202.219,146.891 L201.529,140.695 L199.337,128.366 L197.844,122.246 L194.098,110.117 L186.705,92.268 L177.44,74.888 L166.661,57.977 L154.782,41.461 L138.023,19.804 L121.264,41.461 L109.385,57.977 L98.606,74.888 L89.341,92.268 L81.948,110.117 L78.202,122.246 L76.709,128.366 L74.517,140.695 L73.827,146.891 L73.273,159.316 L138.023,159.316 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-dome_gore-notches" class="notches">
+</g>
+<g id="piece-dome_gore-grain" class="grain">
+<path d="M138.023,131.413 L138.023,47.706" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M140.423,53.706 L138.023,47.706 L135.623,53.706" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M140.423,125.413 L138.023,131.413 L135.623,125.413" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-dome_gore-fold" class="fold">
+</g>
+<g id="piece-dome_gore-internal-draw" class="internal-draw">
+</g>
+<g id="piece-dome_gore-internal-cut" class="internal-cut">
+</g>
+<g id="piece-dome_gore-drills" class="drills">
+</g>
+<g id="piece-dome_gore-labels" class="labels">
+<text x="133.119" y="141.762" font-size="3.23" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">DOME GORE</text>
+<text x="133.119" y="144.975" font-size="2.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">VIKING_HELMET  size 1100 mm stature</text>
+<text x="133.119" y="147.7" font-size="2.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Cut 1</text>
+<text x="133.119" y="150.425" font-size="2.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Fabric: brown leather</text>
+<text x="133.119" y="153.15" font-size="2.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="133.119" y="155.875" font-size="2.1" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.25" fill="#000" data-kind="label">Brown leather over buckram: cut FOUR, butted and stitched over tape inside.</text>
+</g>
+<g id="piece-dome_gore-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-brow_band" data-piece="brow_band" data-instance="brow_band" data-name="BROW BAND" data-qty="1" data-mirror="false" data-material="pewter vinyl" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="6" data-grain-default="false">
+<g id="piece-brow_band-cut" class="cut">
+<path d="M550,364 L550,316 L10,316 L10,364 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-brow_band-sew" class="sew">
+<path d="M16,358 L544,358 L544,322 L16,322 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-brow_band-notches" class="notches">
+</g>
+<g id="piece-brow_band-grain" class="grain">
+<path d="M68.8,340 L491.2,340" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M485.2,342.4 L491.2,340 L485.2,337.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M74.8,342.4 L68.8,340 L74.8,337.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-brow_band-fold" class="fold">
+</g>
+<g id="piece-brow_band-internal-draw" class="internal-draw">
+<path d="M42,340 L41.46,338 L40,336.54 L38,336 L36,336.54 L34.54,338 L34,340 L34.54,342 L36,343.46 L38,344 L40,343.46 L41.46,342 L42,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M86,340 L85.46,338 L84,336.54 L82,336 L80,336.54 L78.54,338 L78,340 L78.54,342 L80,343.46 L82,344 L84,343.46 L85.46,342 L86,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M130,340 L129.46,338 L128,336.54 L126,336 L124,336.54 L122.54,338 L122,340 L122.54,342 L124,343.46 L126,344 L128,343.46 L129.46,342 L130,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M174,340 L173.46,338 L172,336.54 L170,336 L168,336.54 L166.54,338 L166,340 L166.54,342 L168,343.46 L170,344 L172,343.46 L173.46,342 L174,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M218,340 L217.46,338 L216,336.54 L214,336 L212,336.54 L210.54,338 L210,340 L210.54,342 L212,343.46 L214,344 L216,343.46 L217.46,342 L218,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M262,340 L261.46,338 L260,336.54 L258,336 L256,336.54 L254.54,338 L254,340 L254.54,342 L256,343.46 L258,344 L260,343.46 L261.46,342 L262,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M306,340 L305.46,338 L304,336.54 L302,336 L300,336.54 L298.54,338 L298,340 L298.54,342 L300,343.46 L302,344 L304,343.46 L305.46,342 L306,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M350,340 L349.46,338 L348,336.54 L346,336 L344,336.54 L342.54,338 L342,340 L342.54,342 L344,343.46 L346,344 L348,343.46 L349.46,342 L350,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M394,340 L393.46,338 L392,336.54 L390,336 L388,336.54 L386.54,338 L386,340 L386.54,342 L388,343.46 L390,344 L392,343.46 L393.46,342 L394,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M438,340 L437.46,338 L436,336.54 L434,336 L432,336.54 L430.54,338 L430,340 L430.54,342 L432,343.46 L434,344 L436,343.46 L437.46,342 L438,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M482,340 L481.46,338 L480,336.54 L478,336 L476,336.54 L474.54,338 L474,340 L474.54,342 L476,343.46 L478,344 L480,343.46 L481.46,342 L482,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M526,340 L525.46,338 L524,336.54 L522,336 L520,336.54 L518.54,338 L518,340 L518.54,342 L520,343.46 L522,344 L524,343.46 L525.46,342 L526,340 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-brow_band-internal-cut" class="internal-cut">
+</g>
+<g id="piece-brow_band-drills" class="drills">
+</g>
+<g id="piece-brow_band-labels" class="labels">
+<text x="125.828" y="324.352" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BROW BAND</text>
+<text x="125.828" y="326.344" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_HELMET  size 1100 mm stature</text>
+<text x="125.828" y="328.034" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="125.828" y="329.724" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: pewter vinyl</text>
+<text x="125.828" y="331.414" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="125.828" y="333.104" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Pewter vinyl over buckram, round the dome's lower edge, lapped 10 mm at the back; dome-headed rivets (or brass studs) along its middle.</text>
+<text x="38.308" y="340.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">rivet (12)</text>
+</g>
+<g id="piece-brow_band-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-crest_band" data-piece="crest_band" data-instance="crest_band" data-name="CREST BAND" data-qty="1" data-mirror="false" data-material="pewter vinyl" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="6" data-grain-default="false">
+<g id="piece-crest_band-cut" class="cut">
+<path d="M52,301 L52,10 L10,10 L10,301 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-crest_band-sew" class="sew">
+<path d="M16,295 L46,295 L46,16 L16,16 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-crest_band-notches" class="notches">
+</g>
+<g id="piece-crest_band-grain" class="grain">
+<path d="M31,267.1 L31,43.9" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M33.4,49.9 L31,43.9 L28.6,49.9" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M33.4,261.1 L31,267.1 L28.6,261.1" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-crest_band-fold" class="fold">
+</g>
+<g id="piece-crest_band-internal-draw" class="internal-draw">
+<path d="M35,271.75 L34.46,269.75 L33,268.29 L31,267.75 L29,268.29 L27.54,269.75 L27,271.75 L27.54,273.75 L29,275.21 L31,275.75 L33,275.21 L34.46,273.75 L35,271.75 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M35,225.25 L34.46,223.25 L33,221.79 L31,221.25 L29,221.79 L27.54,223.25 L27,225.25 L27.54,227.25 L29,228.71 L31,229.25 L33,228.71 L34.46,227.25 L35,225.25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M35,178.75 L34.46,176.75 L33,175.29 L31,174.75 L29,175.29 L27.54,176.75 L27,178.75 L27.54,180.75 L29,182.21 L31,182.75 L33,182.21 L34.46,180.75 L35,178.75 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M35,132.25 L34.46,130.25 L33,128.79 L31,128.25 L29,128.79 L27.54,130.25 L27,132.25 L27.54,134.25 L29,135.71 L31,136.25 L33,135.71 L34.46,134.25 L35,132.25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M35,85.75 L34.46,83.75 L33,82.29 L31,81.75 L29,82.29 L27.54,83.75 L27,85.75 L27.54,87.75 L29,89.21 L31,89.75 L33,89.21 L34.46,87.75 L35,85.75 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M35,39.25 L34.46,37.25 L33,35.79 L31,35.25 L29,35.79 L27.54,37.25 L27,39.25 L27.54,41.25 L29,42.71 L31,43.25 L33,42.71 L34.46,41.25 L35,39.25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-crest_band-internal-cut" class="internal-cut">
+</g>
+<g id="piece-crest_band-drills" class="drills">
+</g>
+<g id="piece-crest_band-labels" class="labels">
+<text x="31.272" y="284.944" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CREST BAND</text>
+<text x="31.272" y="286.937" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_HELMET  size 1100 mm stature</text>
+<text x="31.272" y="288.627" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="31.272" y="290.317" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: pewter vinyl</text>
+<text x="31.272" y="292.007" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="31.272" y="293.697" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Pewter vinyl over buckram, from the brow band at the front over the top to the brow band at the back; rivets along it.</text>
+</g>
+<g id="piece-crest_band-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-horn_outer_R" data-piece="horn_outer" data-instance="horn_outer.R" data-name="HORN, OUTER HALF" data-qty="2" data-mirror="true" data-material="horn-coloured felt" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="6" data-grain-default="false">
+<g id="piece-horn_outer_R-cut" class="cut">
+<path d="M413.15,108.794 L413.074,103.845 L413.876,93.349 L415.986,82.792 L417.477,77.756 L421.589,67.396 L427.028,57.363 L430.119,52.695 L437.502,43.404 L446.066,34.795 L476.325,10 L449.518,12.286 L435.029,16.226 L421.202,22.387 L408.197,30.506 L396.218,40.428 L385.481,51.994 L376.193,65.033 L368.54,79.347 L362.688,94.721 L357.369,116.725 L415.126,127.263 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-horn_outer_R-sew" class="sew">
+<path d="M408.306,119.92 L407.155,109.16 L407.071,103.662 L407.921,92.53 L410.156,81.35 L411.801,75.794 L416.144,64.851 L421.88,54.271 L425.26,49.166 L433.013,39.41 L442.028,30.348 L457.557,17.623 L450.569,18.219 L437.049,21.895 L424.025,27.698 L411.715,35.383 L400.348,44.798 L390.143,55.792 L381.303,68.201 L374.012,81.839 L368.431,96.501 L364.693,111.963 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-horn_outer_R-notches" class="notches">
+</g>
+<g id="piece-horn_outer_R-grain" class="grain">
+<path d="M401.838,103.7 L401.838,58.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M404.238,64.6 L401.838,58.6 L399.438,64.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M404.238,97.7 L401.838,103.7 L399.438,97.7" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-horn_outer_R-fold" class="fold">
+</g>
+<g id="piece-horn_outer_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-horn_outer_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-horn_outer_R-drills" class="drills">
+</g>
+<g id="piece-horn_outer_R-labels" class="labels">
+<text x="381.954" y="104.542" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HORN, OUTER HALF</text>
+<text x="381.954" y="106.535" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_HELMET  size 1100 mm stature</text>
+<text x="381.954" y="108.225" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="381.954" y="109.915" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: horn-coloured felt</text>
+<text x="381.954" y="111.605" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="381.954" y="113.295" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">The horn's outer half (one per horn, mirrored): sew to the other half, stuff firm, shade the tip dark brown; the open base sewn to the brow band at the side, over the ear.</text>
+</g>
+<g id="piece-horn_outer_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-horn_inner_R" data-piece="horn_inner" data-instance="horn_inner.R" data-name="HORN, INNER HALF" data-qty="2" data-mirror="true" data-material="horn-coloured felt" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="6" data-grain-default="false">
+<g id="piece-horn_inner_R-cut" class="cut">
+<path d="M273.51,109.748 L273.581,104.639 L274.715,93.877 L277.183,83.133 L278.851,78.031 L283.332,67.607 L289.132,57.591 L292.39,52.961 L300.095,43.817 L308.927,35.45 L342.369,10 L312.808,13.758 L298.624,18.059 L285.124,24.471 L272.478,32.751 L260.882,42.746 L250.544,54.302 L241.709,67.164 L237.772,74.26 L231.453,88.736 L228.88,96.58 L224.047,117.931 L274.965,128.58 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-horn_inner_R-sew" class="sew">
+<path d="M268.367,121.07 L267.507,109.938 L267.586,104.282 L268.786,92.888 L271.396,81.526 L273.232,75.91 L277.961,64.909 L284.073,54.355 L287.634,49.295 L295.724,39.693 L305.036,30.872 L320.934,18.773 L314.066,19.646 L300.794,23.671 L288.068,29.715 L276.096,37.554 L265.095,47.037 L255.272,58.016 L246.817,70.325 L243.157,76.922 L237.066,90.876 L234.67,98.181 L231.246,113.307 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-horn_inner_R-notches" class="notches">
+</g>
+<g id="piece-horn_inner_R-grain" class="grain">
+<path d="M267.125,105.71 L267.125,60.39" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M269.525,66.39 L267.125,60.39 L264.725,66.39" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M269.525,99.71 L267.125,105.71 L264.725,99.71" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-horn_inner_R-fold" class="fold">
+</g>
+<g id="piece-horn_inner_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-horn_inner_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-horn_inner_R-drills" class="drills">
+</g>
+<g id="piece-horn_inner_R-labels" class="labels">
+<text x="247.718" y="106.492" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HORN, INNER HALF</text>
+<text x="247.718" y="108.484" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_HELMET  size 1100 mm stature</text>
+<text x="247.718" y="110.174" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="247.718" y="111.864" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: horn-coloured felt</text>
+<text x="247.718" y="113.554" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 6 mm</text>
+<text x="247.718" y="115.244" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">The horn's inner half (one per horn, mirrored): sew to the other half, stuff firm, shade the tip dark brown; the open base sewn to the brow band at the side, over the ear.</text>
+</g>
+<g id="piece-horn_inner_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

@@ -1,0 +1,8 @@
+{
+  "garment": "VIKING_PELT",
+  "generated": "validate.default_fit_spec (role-based)",
+  "points": [],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0,
+  "truing_tol_deg": 8.0
+}

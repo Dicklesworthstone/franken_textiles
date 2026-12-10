@@ -21,13 +21,17 @@ export const CLOTH_COLOURS = {
   "yellow wool": "#d9a62a", "pink wool": "#e07fa6", "white wool": "#ece6d6", "white linen": "#ece6d6",
   "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
   // leather, fur, metal-look
-  "brown leather": "#6b4226", "red leather": "#8e1d22", "tan leather": "#a8835a", "black leather": "#232121", "suede": "#7a6550",
+  "brown leather": "#6b4226", "red leather": "#8e1d22", "dark brown leather": "#3e2a1c", "tan leather": "#a8835a", "black leather": "#232121", "suede": "#7a6550",
   "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#3b2a20", "black fur": "#1d1a18",
   "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
   // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)
   "gold lace": "#d9b45a", "silver lace": "#d4d8d4", "gold brocade": "#a8823a", "red velvet": "#9a1f24",
   "dark brown wool": "#4a3628", "brown wool": "#6b5a45",
+  "yellow satin": "#e8c050", "white satin": "#f2ead8", "red satin": "#c8322e", "gold cord": "#d9b45a",
 };
+// A pair cut in two cloths, one per side ("red wool / yellow wool": the wearer's right, then left), is filled half and
+// half; a striped cloth (two colours and the stripe width in mm) in vertical stripes.
+export const STRIPES = { "blue and yellow striped knit": ["#2a4aa0", "#d9a62a", 18] };
 // The braid and embroidery lines (decor kinds soutache and embroidery) of each costume, per size where they differ.
 const GOLD = "#d9b45a", SILVER = "#d8dcd8", RED = "#c8322e";
 export const TRIM = {
@@ -52,16 +56,28 @@ const unescapeXml = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").repla
  *  notches, drill holes) hidden; the full-size files keep everything. Refuses a cloth missing from CLOTH_COLOURS. */
 export function clothSheet(svg, outfit, wearer) {
   const cloths = [...new Set([...svg.matchAll(/data-material="([^"]*)"/g)].map(m => unescapeXml(m[1])))];
-  const missing = cloths.filter(c => !(c in CLOTH_COLOURS));
+  const parts = c => c in STRIPES ? [] : c.split(" / ");
+  const missing = cloths.flatMap(parts).filter(c => !(c in CLOTH_COLOURS));
   if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.map(c => JSON.stringify(c)).join(", ")} (scripts/outfit-cloth.mjs)`);
   const { soutache = GOLD, embroidery = GOLD } = trimOf(outfit, wearer);
-  const rules = cloths.map(c => {
-    const fill = CLOTH_COLOURS[c], thread = lightness(fill) > 160 ? "#6b6457" : "#fffdf8", g = `g[data-material="${attr(c)}"]`;
+  const defs = [];
+  const rules = cloths.map((c, i) => {
+    let fill, base;
+    if (c in STRIPES) {
+      const [a, b, w] = STRIPES[c];
+      defs.push(`<pattern id="cloth-${i}" patternUnits="userSpaceOnUse" width="${2 * w}" height="${w}"><rect width="${w}" height="${w}" fill="${a}"/><rect x="${w}" width="${w}" height="${w}" fill="${b}"/></pattern>`);
+      fill = `url(#cloth-${i})`; base = a;
+    } else if (c.includes(" / ")) {
+      const [a, b] = c.split(" / ").map(x => CLOTH_COLOURS[x]);
+      defs.push(`<linearGradient id="cloth-${i}" x1="0" y1="0" x2="1" y2="1"><stop offset="0.5" stop-color="${a}"/><stop offset="0.5" stop-color="${b}"/></linearGradient>`);
+      fill = `url(#cloth-${i})`; base = a;
+    } else fill = base = CLOTH_COLOURS[c];
+    const thread = lightness(base) > 160 ? "#6b6457" : "#fffdf8", g = `g[data-material="${attr(c)}"]`;
     return `${g}>.cut path{fill:${fill}}${g}>.sew path,${g}>.grain *,${g}>.fold *{stroke:${thread}}`;
   }).join("");
-  return svg.replace(/(<svg[^>]*>)/, `$1<style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}` +
+  return svg.replace(/(<svg[^>]*>)/, `$1<defs>${defs.join("")}</defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}` +
     `.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}${rules}` +
-    `.decor-soutache *{stroke:${soutache}}.decor-embroidery *{stroke:${embroidery}}</style>`);
+    `.decor-soutache *{stroke:${soutache};stroke-opacity:.92}.decor-embroidery *{stroke:${embroidery};stroke-opacity:.92}</style>`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

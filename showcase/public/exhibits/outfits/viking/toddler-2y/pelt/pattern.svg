@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="627.9mm" height="664.243mm" viewBox="0 0 627.9 664.243" fp:schema="fabric-pattern/1" data-style="VIKING_PELT" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
+<title>VIKING_PELT master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="627.9" height="664.243" fill="#fff"/>
+<g id="piece-pelt" data-piece="pelt" data-instance="pelt" data-name="PELT" data-qty="1" data-mirror="false" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-pelt-cut" class="cut">
+<path d="M76.673,46.97 L29.518,56.258 L17.458,88.919 L64.756,121.526 L52.755,294.862 L15.444,330.792 L10,366.175 L63.051,394.911 L96.188,453.246 L131.017,478.4 L157.07,478.4 L191.899,453.246 L225.036,394.911 L278.087,366.175 L272.644,330.792 L235.332,294.862 L223.331,121.526 L270.629,88.919 L258.57,56.258 L211.414,46.97 L185.819,10 L102.268,10 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pelt-sew" class="sew">
+<path d="M106.46,18 L81.404,54.192 L35.468,63.24 L27.116,85.86 L73.052,117.528 L66.788,208.008 L60.524,298.488 L22.94,334.68 L18.764,361.824 L68.876,388.968 L102.284,447.78 L133.604,470.4 L154.484,470.4 L185.804,447.78 L219.212,388.968 L269.324,361.824 L265.148,334.68 L227.564,298.488 L221.3,208.008 L215.036,117.528 L260.972,85.86 L252.62,63.24 L206.684,54.192 L181.628,18 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pelt-notches" class="notches">
+</g>
+<g id="piece-pelt-grain" class="grain">
+<path d="M144.044,379.92 L144.044,108.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M146.444,114.48 L144.044,108.48 L141.644,114.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M146.444,373.92 L144.044,379.92 L141.644,373.92" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pelt-fold" class="fold">
+</g>
+<g id="piece-pelt-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pelt-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pelt-drills" class="drills">
+</g>
+<g id="piece-pelt-labels" class="labels">
+<text x="144.485" y="69.331" font-size="4.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.58" fill="#000" data-kind="label">PELT</text>
+<text x="144.485" y="74.166" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="144.485" y="78.267" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">Cut 1</text>
+<text x="144.485" y="82.369" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
+<text x="144.485" y="86.47" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="144.485" y="90.572" font-size="3.15" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.38" fill="#000" data-kind="label">Grey wolf fur, nap toward the tail; 452 mm from the neck to the tail. Lay it over the shoulders, the head on the chest; the leg flaps hang free.</text>
+</g>
+<g id="piece-pelt-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pelt_lining" data-piece="pelt_lining" data-instance="pelt_lining" data-name="PELT LINING" data-qty="1" data-mirror="false" data-material="suede" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-pelt_lining-cut" class="cut">
+<path d="M359.76,46.97 L312.605,56.258 L300.545,88.919 L347.843,121.526 L335.843,294.862 L298.531,330.792 L293.087,366.175 L346.138,394.911 L379.275,453.246 L414.104,478.4 L440.157,478.4 L474.986,453.246 L508.123,394.911 L561.174,366.175 L555.731,330.792 L518.419,294.862 L506.419,121.526 L553.716,88.919 L541.657,56.258 L494.501,46.97 L468.906,10 L385.355,10 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pelt_lining-sew" class="sew">
+<path d="M389.547,18 L364.491,54.192 L318.555,63.24 L310.203,85.86 L356.139,117.528 L349.875,208.008 L343.611,298.488 L306.027,334.68 L301.851,361.824 L351.963,388.968 L385.371,447.78 L416.691,470.4 L437.571,470.4 L468.891,447.78 L502.299,388.968 L552.411,361.824 L548.235,334.68 L510.651,298.488 L504.387,208.008 L498.123,117.528 L544.059,85.86 L535.707,63.24 L489.771,54.192 L464.715,18 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pelt_lining-notches" class="notches">
+</g>
+<g id="piece-pelt_lining-grain" class="grain">
+<path d="M427.131,379.92 L427.131,108.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M429.531,114.48 L427.131,108.48 L424.731,114.48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M429.531,373.92 L427.131,379.92 L424.731,373.92" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pelt_lining-fold" class="fold">
+</g>
+<g id="piece-pelt_lining-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pelt_lining-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pelt_lining-drills" class="drills">
+</g>
+<g id="piece-pelt_lining-labels" class="labels">
+<text x="427.572" y="59.431" font-size="5.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">PELT LINING</text>
+<text x="427.572" y="65.29" font-size="3.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="427.572" y="70.26" font-size="3.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Cut 1</text>
+<text x="427.572" y="75.23" font-size="3.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Fabric: suede</text>
+<text x="427.572" y="80.2" font-size="3.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="427.572" y="85.17" font-size="3.82" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Suede: the pelt's underside, sewn to it round the edge and turned.</text>
+</g>
+<g id="piece-pelt_lining-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-tail_R" data-piece="tail" data-instance="tail.R" data-name="TAIL" data-qty="2" data-mirror="true" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-tail_R-cut" class="cut">
+<path d="M608.892,229.58 L617.9,10 L576.174,10 L585.183,229.58 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tail_R-sew" class="sew">
+<path d="M592.861,221.58 L601.213,221.58 L609.565,18 L584.509,18 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-tail_R-notches" class="notches">
+</g>
+<g id="piece-tail_R-grain" class="grain">
+<path d="M597.037,180.864 L597.037,58.716" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M599.437,64.716 L597.037,58.716 L594.637,64.716" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M599.437,174.864 L597.037,180.864 L594.637,174.864" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-tail_R-fold" class="fold">
+</g>
+<g id="piece-tail_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-tail_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-tail_R-drills" class="drills">
+</g>
+<g id="piece-tail_R-labels" class="labels">
+<text x="597.435" y="19.38" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">TAIL</text>
+<text x="597.435" y="21.372" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="597.435" y="23.062" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="597.435" y="24.752" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
+<text x="597.435" y="26.442" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="597.435" y="28.132" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Two layers, sewn and stuffed lightly; set into the pelt's tail end.</text>
+</g>
+<g id="piece-tail_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_side_R" data-piece="head_side" data-instance="head_side.R" data-name="HEAD SIDE" data-qty="2" data-mirror="true" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_side_R-cut" class="cut">
+<path d="M102.098,572.931 L136.886,575.765 L214.812,575.765 L214.812,499.796 L178.264,493.4 L145.067,505.308 L123.867,531.372 L89.702,539.425 L68.873,553.172 L80.81,569.585 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_side_R-sew" class="sew">
+<path d="M85.329,562.197 L103.045,564.981 L137.212,567.765 L206.812,567.765 L206.812,506.517 L178.972,501.645 L149.867,512.085 L128.354,538.533 L92.922,546.885 L80.267,555.237 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_side_R-notches" class="notches">
+</g>
+<g id="piece-head_side_R-grain" class="grain">
+<path d="M106.417,554.545 L181.717,554.545" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M175.717,556.945 L181.717,554.545 L175.717,552.145" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M112.417,556.945 L106.417,554.545 L112.417,552.145" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_side_R-fold" class="fold">
+</g>
+<g id="piece-head_side_R-internal-draw" class="internal-draw">
+<path d="M147.967,524.615 L147.377,522.395 L145.757,520.775 L143.537,520.185 L141.327,520.775 L139.707,522.395 L139.107,524.615 L139.707,526.825 L141.327,528.445 L143.537,529.045 L145.757,528.445 L147.377,526.825 L147.967,524.615 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-head_side_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_side_R-drills" class="drills">
+</g>
+<g id="piece-head_side_R-labels" class="labels">
+<text x="168.749" y="538.331" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEAD SIDE</text>
+<text x="168.749" y="540.324" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="168.749" y="542.014" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="168.749" y="543.704" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
+<text x="168.749" y="545.394" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="168.749" y="547.084" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Two sides, mirrored: sew to the gusset from the nose to the back, close the jaw seam, stuff firm; glass eyes and a black felt nose at the marks.</text>
+<text x="143.881" y="525.266" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
+</g>
+<g id="piece-head_side_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_gusset" data-piece="head_gusset" data-instance="head_gusset" data-name="HEAD GUSSET" data-qty="1" data-mirror="false" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_gusset-cut" class="cut">
+<path d="M40.953,654.243 L52.454,567.182 L53.873,493.4 L10,493.4 L11.418,567.182 L22.92,654.243 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_gusset-sew" class="sew">
+<path d="M29.932,646.243 L33.94,646.243 L44.464,566.579 L45.717,501.4 L18.155,501.4 L19.408,566.579 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_gusset-notches" class="notches">
+</g>
+<g id="piece-head_gusset-grain" class="grain">
+<path d="M31.936,617.274 L31.936,530.369" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M34.336,536.369 L31.936,530.369 L29.536,536.369" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M34.336,611.274 L31.936,617.274 L29.536,611.274" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_gusset-fold" class="fold">
+</g>
+<g id="piece-head_gusset-internal-draw" class="internal-draw">
+</g>
+<g id="piece-head_gusset-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_gusset-drills" class="drills">
+</g>
+<g id="piece-head_gusset-labels" class="labels">
+<text x="32.219" y="502.42" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEAD GUSSET</text>
+<text x="32.219" y="504.413" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="32.219" y="506.103" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="32.219" y="507.793" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
+<text x="32.219" y="509.483" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="32.219" y="511.173" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">The top of the head, 145 mm from the nose to the back; the nose end at the narrow tip.</text>
+</g>
+<g id="piece-head_gusset-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_ear_R" data-piece="head_ear" data-instance="head_ear.R" data-name="EAR" data-qty="2" data-mirror="true" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_ear_R-cut" class="cut">
+<path d="M282.586,550.972 L256.199,493.4 L229.812,550.972 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_ear_R-sew" class="sew">
+<path d="M242.279,542.972 L270.119,542.972 L256.199,512.601 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_ear_R-notches" class="notches">
+</g>
+<g id="piece-head_ear_R-grain" class="grain">
+<path d="M256.199,536.897 L256.199,518.675" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M258.599,524.675 L256.199,518.675 L253.799,524.675" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M258.599,530.897 L256.199,536.897 L253.799,530.897" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_ear_R-fold" class="fold">
+</g>
+<g id="piece-head_ear_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-head_ear_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_ear_R-drills" class="drills">
+</g>
+<g id="piece-head_ear_R-labels" class="labels">
+<text x="248.131" y="536.81" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">EAR</text>
+<text x="248.131" y="538.802" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_PELT  size 870 mm stature</text>
+<text x="248.131" y="540.492" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="248.131" y="542.182" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
+<text x="248.131" y="543.872" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="248.131" y="545.562" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut two in fur and two in felt; sew in pairs, turn, set into the gusset's seams at the crown.</text>
+</g>
+<g id="piece-head_ear_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

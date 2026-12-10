@@ -1,0 +1,21 @@
+{
+  "garment": "zouave_belt",
+  "points": [
+    {
+      "body": "waist",
+      "id": "belt_waist",
+      "kind": "path",
+      "label": "Belt over the waist (incl. 35 mm of clothing and 120 mm to fasten)",
+      "refs": [
+        "belt/bottom"
+      ],
+      "target_mm": [
+        115.0,
+        155.0,
+        195.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

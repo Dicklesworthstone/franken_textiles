@@ -1,0 +1,259 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="816mm" height="334mm" viewBox="0 0 816 334" fp:schema="fabric-pattern/1" data-style="ZOUAVE_BELT" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="brown leather"]>.cut path{fill:#6b4226}g[data-material="brown leather"]>.sew path,g[data-material="brown leather"]>.grain *,g[data-material="brown leather"]>.fold *{stroke:#fffdf8}g[data-material="tan leather"]>.cut path{fill:#a8835a}g[data-material="tan leather"]>.sew path,g[data-material="tan leather"]>.grain *,g[data-material="tan leather"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
+<title>ZOUAVE_BELT master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="816" height="334" fill="#fff"/>
+<g id="piece-belt" data-piece="belt" data-instance="belt" data-name="BELT" data-qty="1" data-mirror="false" data-material="brown leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-belt-cut" class="cut">
+<path d="M687,215 L687,185 L10,185 L10,215 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-sew" class="sew">
+<path d="M10,215 L687,215 L687,185 L10,185 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-belt-notches" class="notches">
+</g>
+<g id="piece-belt-grain" class="grain">
+<path d="M77.7,200 L619.3,200" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M613.3,202.4 L619.3,200 L613.3,197.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M83.7,202.4 L77.7,200 L83.7,197.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-fold" class="fold">
+</g>
+<g id="piece-belt-internal-draw" class="internal-draw">
+<path d="M14,212 L683,212" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M14,188 L683,188" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M55,215 L55,185" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M655,200 L654.6,198.5 L653.5,197.4 L652,197 L650.5,197.4 L649.4,198.5 L649,200 L649.4,201.5 L650.5,202.6 L652,203 L653.5,202.6 L654.6,201.5 L655,200 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M630,200 L629.6,198.5 L628.5,197.4 L627,197 L625.5,197.4 L624.4,198.5 L624,200 L624.4,201.5 L625.5,202.6 L627,203 L628.5,202.6 L629.6,201.5 L630,200 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M605,200 L604.6,198.5 L603.5,197.4 L602,197 L600.5,197.4 L599.4,198.5 L599,200 L599.4,201.5 L600.5,202.6 L602,203 L603.5,202.6 L604.6,201.5 L605,200 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-belt-internal-cut" class="internal-cut">
+</g>
+<g id="piece-belt-drills" class="drills">
+</g>
+<g id="piece-belt-labels" class="labels">
+<text x="33.801" y="199.701" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BELT</text>
+<text x="33.801" y="201.693" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="33.801" y="203.383" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="33.801" y="205.073" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
+<text x="33.801" y="206.763" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Brown leather, 30 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (522 mm) over 35 mm of clothing, 120 mm to fasten.</text>
+<text x="691.252" y="212.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="691.252" y="188.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="90.969" y="200.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the oval plate's bar; stitch 10 mm in</text>
+<text x="652.231" y="200.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">holes for the oval plate's hook, 25 mm apart</text>
+</g>
+<g id="piece-belt-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-keeper" data-piece="keeper" data-instance="keeper" data-name="KEEPER" data-qty="1" data-mirror="false" data-material="brown leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-keeper-cut" class="cut">
+<path d="M84,324 L84,312 L10,312 L10,324 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-sew" class="sew">
+<path d="M10,324 L84,324 L84,312 L10,312 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-keeper-notches" class="notches">
+</g>
+<g id="piece-keeper-grain" class="grain">
+<path d="M17.4,318 L76.6,318" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M70.6,320.4 L76.6,318 L70.6,315.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M23.4,320.4 L17.4,318 L23.4,315.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-fold" class="fold">
+</g>
+<g id="piece-keeper-internal-draw" class="internal-draw">
+</g>
+<g id="piece-keeper-internal-cut" class="internal-cut">
+</g>
+<g id="piece-keeper-drills" class="drills">
+</g>
+<g id="piece-keeper-labels" class="labels">
+<text x="47" y="314.439" font-size="2.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">KEEPER</text>
+<text x="47" y="316.849" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="47" y="318.893" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Cut 1</text>
+<text x="47" y="320.937" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Fabric: brown leather</text>
+<text x="47" y="322.981" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+</g>
+<g id="piece-keeper-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-cartridge_box_back" data-piece="cartridge_box_back" data-instance="cartridge_box_back" data-name="CARTRIDGE BOX BACK + FLAP" data-qty="1" data-mirror="false" data-material="tan leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-cartridge_box_back-cut" class="cut">
+<path d="M90,24 L89.731,21.269 L88.934,18.642 L87.641,16.222 L85.899,14.101 L83.778,12.359 L81.358,11.066 L78.731,10.269 L76,10 L24,10 L21.269,10.269 L18.642,11.066 L16.222,12.359 L14.101,14.101 L12.359,16.222 L11.066,18.642 L10.269,21.269 L10,24 L10,170 L90,170 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_back-sew" class="sew">
+<path d="M90,170 L90,24 L89.731,21.269 L88.934,18.642 L87.641,16.222 L85.899,14.101 L83.778,12.359 L81.358,11.066 L78.731,10.269 L76,10 L24,10 L21.269,10.269 L18.642,11.066 L16.222,12.359 L14.101,14.101 L12.359,16.222 L11.066,18.642 L10.269,21.269 L10,24 L10,170 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cartridge_box_back-notches" class="notches">
+</g>
+<g id="piece-cartridge_box_back-grain" class="grain">
+<path d="M50,138 L50,42" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M52.4,48 L50,42 L47.6,48" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M52.4,132 L50,138 L47.6,132" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_back-fold" class="fold">
+</g>
+<g id="piece-cartridge_box_back-internal-draw" class="internal-draw">
+<path d="M10,100 L90,100" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M10,70 L90,70" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-cartridge_box_back-internal-cut" class="internal-cut">
+<path d="M44,52 L56,52" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_back-drills" class="drills">
+</g>
+<g id="piece-cartridge_box_back-labels" class="labels">
+<text x="49.688" y="151.69" font-size="2.89" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.35" fill="#000" data-kind="label">CARTRIDGE BOX BACK + FLAP</text>
+<text x="49.688" y="154.564" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="49.688" y="157.003" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">Cut 1</text>
+<text x="49.688" y="159.441" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">Fabric: tan leather</text>
+<text x="49.688" y="161.88" font-size="1.88" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.23" fill="#000" data-kind="label">Tan leather: the back (70), the top (30) and the flap (60) in one piece; fold at the lines.</text>
+<text x="101.756" y="100.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold: back / top</text>
+<text x="101.006" y="70.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold: top / flap</text>
+<text x="68.255" y="52.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">slot for the stud</text>
+</g>
+<g id="piece-cartridge_box_back-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-cartridge_box_front" data-piece="cartridge_box_front" data-instance="cartridge_box_front" data-name="CARTRIDGE BOX FRONT" data-qty="1" data-mirror="false" data-material="tan leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-cartridge_box_front-cut" class="cut">
+<path d="M185,80 L185,10 L105,10 L105,80 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_front-sew" class="sew">
+<path d="M105,80 L185,80 L185,10 L105,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cartridge_box_front-notches" class="notches">
+</g>
+<g id="piece-cartridge_box_front-grain" class="grain">
+<path d="M145,73 L145,17" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M147.4,23 L145,17 L142.6,23" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M147.4,67 L145,73 L142.6,67" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_front-fold" class="fold">
+</g>
+<g id="piece-cartridge_box_front-internal-draw" class="internal-draw">
+<path d="M150,28 L149.33,25.5 L147.5,23.67 L145,23 L142.5,23.67 L140.67,25.5 L140,28 L140.67,30.5 L142.5,32.33 L145,33 L147.5,32.33 L149.33,30.5 L150,28 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-cartridge_box_front-internal-cut" class="internal-cut">
+</g>
+<g id="piece-cartridge_box_front-drills" class="drills">
+</g>
+<g id="piece-cartridge_box_front-labels" class="labels">
+<text x="167.5" y="34.556" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE BOX FRONT</text>
+<text x="167.5" y="36.548" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="167.5" y="38.238" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="167.5" y="39.928" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: tan leather</text>
+<text x="167.5" y="41.618" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Tan leather; the brass stud's tab sits at the middle, 18 mm below the top.</text>
+<text x="145.385" y="28.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">brass stud</text>
+</g>
+<g id="piece-cartridge_box_front-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-cartridge_box_gusset" data-piece="cartridge_box_gusset" data-instance="cartridge_box_gusset" data-name="CARTRIDGE BOX GUSSET" data-qty="1" data-mirror="false" data-material="tan leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-cartridge_box_gusset-cut" class="cut">
+<path d="M230,260 L230,230 L10,230 L10,260 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_gusset-sew" class="sew">
+<path d="M10,260 L230,260 L230,230 L10,230 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cartridge_box_gusset-notches" class="notches">
+</g>
+<g id="piece-cartridge_box_gusset-grain" class="grain">
+<path d="M32,245 L208,245" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M202,247.4 L208,245 L202,242.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M38,247.4 L32,245 L38,242.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_gusset-fold" class="fold">
+</g>
+<g id="piece-cartridge_box_gusset-internal-draw" class="internal-draw">
+<path d="M80,260 L80,230" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M160,260 L160,230" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-cartridge_box_gusset-internal-cut" class="internal-cut">
+</g>
+<g id="piece-cartridge_box_gusset-drills" class="drills">
+</g>
+<g id="piece-cartridge_box_gusset-labels" class="labels">
+<text x="31.055" y="232.173" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE BOX GUSSET</text>
+<text x="31.055" y="234.166" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="31.055" y="235.856" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="31.055" y="237.546" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: tan leather</text>
+<text x="31.055" y="239.236" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Tan leather: the sides and the bottom in one strip, stitched edge to edge to the front and the back (welted).</text>
+<text x="86.251" y="245.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">corner</text>
+<text x="166.251" y="245.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">corner</text>
+</g>
+<g id="piece-cartridge_box_gusset-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-cartridge_box_tab_R" data-piece="cartridge_box_tab" data-instance="cartridge_box_tab.R" data-name="CARTRIDGE BOX D-RING TAB" data-qty="2" data-mirror="true" data-material="tan leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-cartridge_box_tab_R-cut" class="cut">
+<path d="M220,70 L220,10 L200,10 L200,70 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_tab_R-sew" class="sew">
+<path d="M200,70 L220,70 L220,10 L200,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cartridge_box_tab_R-notches" class="notches">
+</g>
+<g id="piece-cartridge_box_tab_R-grain" class="grain">
+<path d="M210,64 L210,16" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M212.4,22 L210,16 L207.6,22" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M212.4,58 L210,64 L207.6,58" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cartridge_box_tab_R-fold" class="fold">
+</g>
+<g id="piece-cartridge_box_tab_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-cartridge_box_tab_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-cartridge_box_tab_R-drills" class="drills">
+</g>
+<g id="piece-cartridge_box_tab_R-labels" class="labels">
+<text x="217.031" y="64.712" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CARTRIDGE BOX D-RING TAB</text>
+<text x="217.031" y="66.705" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="217.031" y="68.395" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="217.031" y="70.085" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: tan leather</text>
+<text x="217.031" y="71.775" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Two tabs folded round a 20 mm D-ring each, stitched to the top of the box's back.</text>
+</g>
+<g id="piece-cartridge_box_tab_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-strap" data-piece="strap" data-instance="strap" data-name="CROSS STRAP" data-qty="1" data-mirror="false" data-material="tan leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-strap-cut" class="cut">
+<path d="M806,297 L806,275 L10,275 L10,297 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-strap-sew" class="sew">
+<path d="M10,297 L806,297 L806,275 L10,275 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-strap-notches" class="notches">
+</g>
+<g id="piece-strap-grain" class="grain">
+<path d="M89.6,286 L726.4,286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M720.4,288.4 L726.4,286 L720.4,283.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M95.6,288.4 L89.6,286 L95.6,283.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-strap-fold" class="fold">
+</g>
+<g id="piece-strap-internal-draw" class="internal-draw">
+<path d="M14,294 L802,294" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M50,297 L50,275" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M778.5,286 L778.17,284.75 L777.25,283.83 L776,283.5 L774.75,283.83 L773.83,284.75 L773.5,286 L773.83,287.25 L774.75,288.17 L776,288.5 L777.25,288.17 L778.17,287.25 L778.5,286 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M753.5,286 L753.17,284.75 L752.25,283.83 L751,283.5 L749.75,283.83 L748.83,284.75 L748.5,286 L748.83,287.25 L749.75,288.17 L751,288.5 L752.25,288.17 L753.17,287.25 L753.5,286 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M728.5,286 L728.17,284.75 L727.25,283.83 L726,283.5 L724.75,283.83 L723.83,284.75 L723.5,286 L723.83,287.25 L724.75,288.17 L726,288.5 L727.25,288.17 L728.17,287.25 L728.5,286 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M703.5,286 L703.17,284.75 L702.25,283.83 L701,283.5 L699.75,283.83 L698.83,284.75 L698.5,286 L698.83,287.25 L699.75,288.17 L701,288.5 L702.25,288.17 L703.17,287.25 L703.5,286 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-strap-internal-cut" class="internal-cut">
+</g>
+<g id="piece-strap-drills" class="drills">
+</g>
+<g id="piece-strap-labels" class="labels">
+<text x="28.656" y="276.837" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">CROSS STRAP</text>
+<text x="28.656" y="278.83" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">ZOUAVE_BELT  size 870 mm stature</text>
+<text x="28.656" y="280.52" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="28.656" y="282.21" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: tan leather</text>
+<text x="28.656" y="283.9" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Tan leather, 22 mm: from the hip over the opposite shoulder and back (about 696 mm) plus 100 mm; trim at a fitting. A buckle at one end, holes 25 mm apart at the other.</text>
+<text x="810.252" y="294.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="69.546" y="286.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold round the buckle's bar</text>
+</g>
+<g id="piece-strap-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

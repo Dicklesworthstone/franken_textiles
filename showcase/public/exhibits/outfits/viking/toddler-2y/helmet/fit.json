@@ -1,0 +1,21 @@
+{
+  "garment": "viking_helmet",
+  "points": [
+    {
+      "body": "head",
+      "id": "head_band",
+      "kind": "path",
+      "label": "Brow band over the head girth (incl. a 10 mm lap)",
+      "refs": [
+        "brow_band/bottom"
+      ],
+      "target_mm": [
+        15.0,
+        25.0,
+        35.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

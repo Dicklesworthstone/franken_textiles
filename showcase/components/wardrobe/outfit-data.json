@@ -4,7 +4,7 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 183/183 checks",
@@ -35,7 +35,7 @@
    "vest": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 139/139 checks",
@@ -58,7 +58,7 @@
    "zouave_trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "001",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -78,10 +78,56 @@
     },
     "drape": null
    },
+   "shirt": {
+    "program": "zouave_bolero",
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 169/169 checks",
+      "flat": "CONVERGED",
+      "measurements": "READY_REFERENCE",
+      "sim": "not run"
+     },
+     "seams": 14,
+     "points": 7
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/toddler-2y/shirt/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/shirt/fit.json",
+     "preview": "/exhibits/outfits/zouave/toddler-2y/shirt/preview.svg"
+    },
+    "drape": null
+   },
+   "sash": {
+    "program": null,
+    "flat": {
+     "round": "003",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 84/84 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 0
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave/toddler-2y/sash/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/toddler-2y/sash/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/toddler-2y/sash/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/sash/fit.json",
+     "preview": "/exhibits/outfits/zouave/toddler-2y/sash/preview.svg"
+    },
+    "drape": null
+   },
    "fez": {
     "program": "fez",
     "flat": {
-     "round": "001",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 103/103 checks",
@@ -101,26 +147,26 @@
     },
     "drape": null
    },
-   "sash": {
+   "gear": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "000",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 84/84 checks",
+      "exports": "PASS: 201/201 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
      },
      "seams": 0,
-     "points": 0
+     "points": 1
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave/toddler-2y/sash/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave/toddler-2y/sash/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave/toddler-2y/sash/pattern.svg",
-     "fit": "/exhibits/outfits/zouave/toddler-2y/sash/fit.json",
-     "preview": "/exhibits/outfits/zouave/toddler-2y/sash/preview.svg"
+     "a4": "/exhibits/outfits/zouave/toddler-2y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/toddler-2y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/toddler-2y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/gear/fit.json",
+     "preview": "/exhibits/outfits/zouave/toddler-2y/gear/preview.svg"
     },
     "drape": null
    }
@@ -129,7 +175,7 @@
    "zouave_bolero": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 205/205 checks",
@@ -160,7 +206,7 @@
    "vest": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 106/106 checks",
@@ -183,7 +229,7 @@
    "zouave_trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "001",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -203,10 +249,56 @@
     },
     "drape": null
    },
+   "shirt": {
+    "program": "zouave_bolero",
+    "flat": {
+     "round": "002",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 188/188 checks",
+      "flat": "CONVERGED",
+      "measurements": "READY_REFERENCE",
+      "sim": "not run"
+     },
+     "seams": 14,
+     "points": 7
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave/child-5y/shirt/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/child-5y/shirt/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/child-5y/shirt/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/child-5y/shirt/fit.json",
+     "preview": "/exhibits/outfits/zouave/child-5y/shirt/preview.svg"
+    },
+    "drape": null
+   },
+   "sash": {
+    "program": null,
+    "flat": {
+     "round": "003",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 84/84 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 0
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave/child-5y/sash/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/child-5y/sash/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/child-5y/sash/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/child-5y/sash/fit.json",
+     "preview": "/exhibits/outfits/zouave/child-5y/sash/preview.svg"
+    },
+    "drape": null
+   },
    "fez": {
     "program": "fez",
     "flat": {
-     "round": "001",
+     "round": "002",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 103/103 checks",
@@ -226,26 +318,26 @@
     },
     "drape": null
    },
-   "sash": {
+   "gear": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 84/84 checks",
+      "exports": "PASS: 201/201 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
      },
      "seams": 0,
-     "points": 0
+     "points": 1
     },
     "files": {
-     "a4": "/exhibits/outfits/zouave/child-5y/sash/pattern-A4.pdf",
-     "letter": "/exhibits/outfits/zouave/child-5y/sash/pattern-letter.pdf",
-     "svg": "/exhibits/outfits/zouave/child-5y/sash/pattern.svg",
-     "fit": "/exhibits/outfits/zouave/child-5y/sash/fit.json",
-     "preview": "/exhibits/outfits/zouave/child-5y/sash/preview.svg"
+     "a4": "/exhibits/outfits/zouave/child-5y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave/child-5y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave/child-5y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/zouave/child-5y/gear/fit.json",
+     "preview": "/exhibits/outfits/zouave/child-5y/gear/preview.svg"
     },
     "drape": null
    }
@@ -256,7 +348,7 @@
    "jacket": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "008",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -284,10 +376,33 @@
      }
     }
    },
+   "shirt": {
+    "program": "zouave_bolero",
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 147/147 checks",
+      "flat": "CONVERGED",
+      "measurements": "READY_REFERENCE",
+      "sim": "not run"
+     },
+     "seams": 10,
+     "points": 7
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/pattern.svg",
+     "fit": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/fit.json",
+     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/shirt/preview.svg"
+    },
+    "drape": null
+   },
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "001",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -310,7 +425,7 @@
    "cap": {
     "program": "fez",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 122/122 checks",
@@ -333,7 +448,7 @@
    "sash": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 84/84 checks",
@@ -353,10 +468,33 @@
     },
     "drape": null
    },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 103/103 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/zouave-turban/toddler-2y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/zouave-turban/toddler-2y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/zouave-turban/toddler-2y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/zouave-turban/toddler-2y/gear/fit.json",
+     "preview": "/exhibits/outfits/zouave-turban/toddler-2y/gear/preview.svg"
+    },
+    "drape": null
+   },
    "gaiters": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 87/87 checks",
@@ -383,10 +521,10 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 213/213 checks",
+      "exports": "PASS: 235/235 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -414,7 +552,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -445,10 +583,10 @@
    "breeches": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 172/172 checks",
+      "exports": "PASS: 150/150 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -468,15 +606,15 @@
    "shako": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 122/122 checks",
+      "exports": "PASS: 152/152 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
      },
-     "seams": 1,
+     "seams": 3,
      "points": 1
     },
     "files": {
@@ -493,7 +631,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -524,7 +662,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -555,10 +693,10 @@
    "breeches": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 172/172 checks",
+      "exports": "PASS: 194/194 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -578,10 +716,10 @@
    "shako": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 122/122 checks",
+      "exports": "PASS: 133/133 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
@@ -597,6 +735,29 @@
      "preview": "/exhibits/outfits/hussar-dolman/child-5y/shako/preview.svg"
     },
     "drape": null
+   },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 247/247 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/hussar-dolman/child-5y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/hussar-dolman/child-5y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/hussar-dolman/child-5y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/hussar-dolman/child-5y/gear/fit.json",
+     "preview": "/exhibits/outfits/hussar-dolman/child-5y/gear/preview.svg"
+    },
+    "drape": null
    }
   }
  },
@@ -605,7 +766,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -636,7 +797,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -661,7 +822,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -692,7 +853,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -711,6 +872,29 @@
      "preview": "/exhibits/outfits/hussar-pelisse/child-5y/trousers/preview.svg"
     },
     "drape": null
+   },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 209/209 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/hussar-pelisse/child-5y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/hussar-pelisse/child-5y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/hussar-pelisse/child-5y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/hussar-pelisse/child-5y/gear/fit.json",
+     "preview": "/exhibits/outfits/hussar-pelisse/child-5y/gear/preview.svg"
+    },
+    "drape": null
    }
   }
  },
@@ -719,10 +903,10 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 191/191 checks",
+      "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -750,10 +934,10 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 128/128 checks",
+      "exports": "PASS: 150/150 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -769,16 +953,62 @@
      "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/preview.svg"
     },
     "drape": null
+   },
+   "helmet": {
+    "program": null,
+    "flat": {
+     "round": "002",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 163/163 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/prussian-tunic/toddler-2y/helmet/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/prussian-tunic/toddler-2y/helmet/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/prussian-tunic/toddler-2y/helmet/pattern.svg",
+     "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/helmet/fit.json",
+     "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/helmet/preview.svg"
+    },
+    "drape": null
+   },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 103/103 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/prussian-tunic/toddler-2y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/prussian-tunic/toddler-2y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/prussian-tunic/toddler-2y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/gear/fit.json",
+     "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/gear/preview.svg"
+    },
+    "drape": null
    }
   },
   "child-5y": {
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 191/191 checks",
+      "exports": "PASS: 290/290 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -798,16 +1028,16 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 128/128 checks",
+      "exports": "PASS: 172/172 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
      },
-     "seams": 11,
-     "points": 5
+     "seams": 17,
+     "points": 7
     },
     "files": {
      "a4": "/exhibits/outfits/prussian-tunic/child-5y/trousers/pattern-A4.pdf",
@@ -821,10 +1051,10 @@
    "cap": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 141/141 checks",
+      "exports": "PASS: 152/152 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
@@ -840,6 +1070,29 @@
      "preview": "/exhibits/outfits/prussian-tunic/child-5y/cap/preview.svg"
     },
     "drape": null
+   },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 182/182 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/prussian-tunic/child-5y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/prussian-tunic/child-5y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/prussian-tunic/child-5y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/prussian-tunic/child-5y/gear/fit.json",
+     "preview": "/exhibits/outfits/prussian-tunic/child-5y/gear/preview.svg"
+    },
+    "drape": null
    }
   }
  },
@@ -848,10 +1101,10 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 210/210 checks",
+      "exports": "PASS: 273/273 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -871,7 +1124,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -896,10 +1149,10 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 210/210 checks",
+      "exports": "PASS: 273/273 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -919,7 +1172,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -946,10 +1199,10 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 232/232 checks",
+      "exports": "PASS: 295/295 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -969,7 +1222,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -994,10 +1247,10 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 232/232 checks",
+      "exports": "PASS: 295/295 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -1017,7 +1270,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",
@@ -1044,7 +1297,7 @@
    "doublet": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 392/392 checks",
@@ -1072,10 +1325,33 @@
      }
     }
    },
+   "shirt": {
+    "program": "zouave_bolero",
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 210/210 checks",
+      "flat": "CONVERGED",
+      "measurements": "READY_REFERENCE",
+      "sim": "not run"
+     },
+     "seams": 14,
+     "points": 7
+    },
+    "files": {
+     "a4": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/landsknecht/child-5y/shirt/pattern.svg",
+     "fit": "/exhibits/outfits/landsknecht/child-5y/shirt/fit.json",
+     "preview": "/exhibits/outfits/landsknecht/child-5y/shirt/preview.svg"
+    },
+    "drape": null
+   },
    "pluderhose": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 348/348 checks",
@@ -1095,13 +1371,36 @@
     },
     "drape": null
    },
-   "hat": {
+   "stockings": {
     "program": null,
     "flat": {
      "round": "002",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 194/194 checks",
+      "exports": "PASS: 109/109 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 2,
+     "points": 2
+    },
+    "files": {
+     "a4": "/exhibits/outfits/landsknecht/child-5y/stockings/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/landsknecht/child-5y/stockings/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/landsknecht/child-5y/stockings/pattern.svg",
+     "fit": "/exhibits/outfits/landsknecht/child-5y/stockings/fit.json",
+     "preview": "/exhibits/outfits/landsknecht/child-5y/stockings/preview.svg"
+    },
+    "drape": null
+   },
+   "hat": {
+    "program": null,
+    "flat": {
+     "round": "003",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 232/232 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
@@ -1125,10 +1424,10 @@
    "dress": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 490/490 checks",
+      "exports": "PASS: 514/514 checks",
       "flat": "CONVERGED",
       "measurements": "READY_REFERENCE",
       "sim": "not run"
@@ -1156,10 +1455,10 @@
    "beret": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
-      "exports": "PASS: 103/103 checks",
+      "exports": "PASS: 133/133 checks",
       "flat": "CONVERGED",
       "measurements": "NOT_CHECKED",
       "sim": "not run"
@@ -1183,7 +1482,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 125/125 checks",
@@ -1214,7 +1513,7 @@
    "undertunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 103/103 checks",
@@ -1233,13 +1532,59 @@
      "preview": "/exhibits/outfits/viking/toddler-2y/undertunic/preview.svg"
     },
     "drape": null
+   },
+   "helmet": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 166/166 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/viking/toddler-2y/helmet/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/viking/toddler-2y/helmet/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/viking/toddler-2y/helmet/pattern.svg",
+     "fit": "/exhibits/outfits/viking/toddler-2y/helmet/fit.json",
+     "preview": "/exhibits/outfits/viking/toddler-2y/helmet/preview.svg"
+    },
+    "drape": null
+   },
+   "pelt": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 188/188 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 0
+    },
+    "files": {
+     "a4": "/exhibits/outfits/viking/toddler-2y/pelt/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/viking/toddler-2y/pelt/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/viking/toddler-2y/pelt/pattern.svg",
+     "fit": "/exhibits/outfits/viking/toddler-2y/pelt/fit.json",
+     "preview": "/exhibits/outfits/viking/toddler-2y/pelt/preview.svg"
+    },
+    "drape": null
    }
   },
   "child-5y": {
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 125/125 checks",
@@ -1262,7 +1607,7 @@
    "undertunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 103/103 checks",
@@ -1282,10 +1627,79 @@
     },
     "drape": null
    },
+   "helmet": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 166/166 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/viking/child-5y/helmet/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/viking/child-5y/helmet/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/viking/child-5y/helmet/pattern.svg",
+     "fit": "/exhibits/outfits/viking/child-5y/helmet/fit.json",
+     "preview": "/exhibits/outfits/viking/child-5y/helmet/preview.svg"
+    },
+    "drape": null
+   },
+   "cloak": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 150/150 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 1,
+     "points": 0
+    },
+    "files": {
+     "a4": "/exhibits/outfits/viking/child-5y/cloak/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/viking/child-5y/cloak/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/viking/child-5y/cloak/pattern.svg",
+     "fit": "/exhibits/outfits/viking/child-5y/cloak/fit.json",
+     "preview": "/exhibits/outfits/viking/child-5y/cloak/preview.svg"
+    },
+    "drape": null
+   },
+   "gear": {
+    "program": null,
+    "flat": {
+     "round": "000",
+     "status": "CONVERGED",
+     "basis": {
+      "exports": "PASS: 103/103 checks",
+      "flat": "CONVERGED",
+      "measurements": "NOT_CHECKED",
+      "sim": "not run"
+     },
+     "seams": 0,
+     "points": 1
+    },
+    "files": {
+     "a4": "/exhibits/outfits/viking/child-5y/gear/pattern-A4.pdf",
+     "letter": "/exhibits/outfits/viking/child-5y/gear/pattern-letter.pdf",
+     "svg": "/exhibits/outfits/viking/child-5y/gear/pattern.svg",
+     "fit": "/exhibits/outfits/viking/child-5y/gear/fit.json",
+     "preview": "/exhibits/outfits/viking/child-5y/gear/preview.svg"
+    },
+    "drape": null
+   },
    "bracer": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 87/87 checks",

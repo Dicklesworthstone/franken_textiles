@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="720mm" height="388.765mm" viewBox="0 0 720 388.765" fp:schema="fabric-pattern/1" data-style="HUSSAR_SABRETACHE" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="red leather"]>.cut path{fill:#8e1d22}g[data-material="red leather"]>.sew path,g[data-material="red leather"]>.grain *,g[data-material="red leather"]>.fold *{stroke:#fffdf8}g[data-material="red wool"]>.cut path{fill:#b0262a}g[data-material="red wool"]>.sew path,g[data-material="red wool"]>.grain *,g[data-material="red wool"]>.fold *{stroke:#fffdf8}g[data-material="black leather"]>.cut path{fill:#232121}g[data-material="black leather"]>.sew path,g[data-material="black leather"]>.grain *,g[data-material="black leather"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#d9b45a;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
+<title>HUSSAR_SABRETACHE master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="720" height="388.765" fill="#fff"/>
+<g id="piece-belt" data-piece="belt" data-instance="belt" data-name="BELT" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-belt-cut" class="cut">
+<path d="M710,258.765 L710,233.765 L10,233.765 L10,258.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-sew" class="sew">
+<path d="M10,258.765 L710,258.765 L710,233.765 L10,233.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-belt-notches" class="notches">
+</g>
+<g id="piece-belt-grain" class="grain">
+<path d="M80,246.265 L640,246.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M634,248.665 L640,246.265 L634,243.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M86,248.665 L80,246.265 L86,243.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-fold" class="fold">
+</g>
+<g id="piece-belt-internal-draw" class="internal-draw">
+<path d="M14,255.765 L706,255.765" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M14,236.765 L706,236.765" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M55,258.765 L55,233.765" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M677.5,246.265 L677.17,245.015 L676.25,244.095 L675,243.765 L673.75,244.095 L672.83,245.015 L672.5,246.265 L672.83,247.515 L673.75,248.435 L675,248.765 L676.25,248.435 L677.17,247.515 L677.5,246.265 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M652.5,246.265 L652.17,245.015 L651.25,244.095 L650,243.765 L648.75,244.095 L647.83,245.015 L647.5,246.265 L647.83,247.515 L648.75,248.435 L650,248.765 L651.25,248.435 L652.17,247.515 L652.5,246.265 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M627.5,246.265 L627.17,245.015 L626.25,244.095 L625,243.765 L623.75,244.095 L622.83,245.015 L622.5,246.265 L622.83,247.515 L623.75,248.435 L625,248.765 L626.25,248.435 L627.17,247.515 L627.5,246.265 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M602.5,246.265 L602.17,245.015 L601.25,244.095 L600,243.765 L598.75,244.095 L597.83,245.015 L597.5,246.265 L597.83,247.515 L598.75,248.435 L600,248.765 L601.25,248.435 L602.17,247.515 L602.5,246.265 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-belt-internal-cut" class="internal-cut">
+<path d="M45,246.265 L65,246.265" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-drills" class="drills">
+</g>
+<g id="piece-belt-labels" class="labels">
+<text x="29.141" y="240.586" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BELT</text>
+<text x="29.141" y="242.579" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="29.141" y="244.269" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="29.141" y="245.959" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="29.141" y="247.649" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 25 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (560 mm) over 10 mm of clothing, 130 mm to fasten.</text>
+<text x="714.252" y="256.419" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="714.252" y="237.419" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="100.142" y="246.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the buckle's bar; slot 20 mm for the tongue; stitch</text>
+<text x="74.338" y="246.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">tongue slot</text>
+</g>
+<g id="piece-belt-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-keeper" data-piece="keeper" data-instance="keeper" data-name="KEEPER" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-keeper-cut" class="cut">
+<path d="M519,375.765 L519,363.765 L455,363.765 L455,375.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-sew" class="sew">
+<path d="M455,375.765 L519,375.765 L519,363.765 L455,363.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-keeper-notches" class="notches">
+</g>
+<g id="piece-keeper-grain" class="grain">
+<path d="M461.4,369.765 L512.6,369.765" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M506.6,372.165 L512.6,369.765 L506.6,367.365" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M467.4,372.165 L461.4,369.765 L467.4,367.365" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-fold" class="fold">
+</g>
+<g id="piece-keeper-internal-draw" class="internal-draw">
+</g>
+<g id="piece-keeper-internal-cut" class="internal-cut">
+</g>
+<g id="piece-keeper-drills" class="drills">
+</g>
+<g id="piece-keeper-labels" class="labels">
+<text x="487" y="366.204" font-size="2.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">KEEPER</text>
+<text x="487" y="368.614" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="487" y="370.658" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Cut 1</text>
+<text x="487" y="372.702" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="487" y="374.746" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+</g>
+<g id="piece-keeper-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sabretache_face" data-piece="sabretache_face" data-instance="sabretache_face" data-name="SABRETACHE FACE" data-qty="1" data-mirror="false" data-material="red wool" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sabretache_face-cut" class="cut">
+<path d="M10,218.765 L33.174,196.104 L36.584,193.316 L39.268,191.721 L41.026,191.172 L41.975,191.172 L45.4,192.49 L50.276,196.219 L63.333,208.986 L76.39,196.219 L81.266,192.49 L84.691,191.172 L85.641,191.172 L87.399,191.721 L90.082,193.316 L93.494,196.105 L106.667,208.986 L119.724,196.219 L124.854,192.296 L126.921,191.347 L128.333,191.124 L129.746,191.347 L131.813,192.296 L136.943,196.219 L160,218.765 L160,10 L10,10 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sabretache_face-sew" class="sew">
+<path d="M20,20 L20,195 L26.5,188.644 L30.833,185.101 L35.167,182.526 L39.5,181.172 L43.833,181.172 L50.333,183.674 L56.833,188.644 L63.333,195 L69.833,188.644 L76.333,183.674 L82.833,181.172 L87.167,181.172 L91.5,182.526 L95.833,185.101 L100.167,188.644 L106.667,195 L113.167,188.644 L119.667,183.674 L124,181.685 L128.333,181 L132.667,181.685 L137,183.674 L143.5,188.644 L150,195 L150,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sabretache_face-notches" class="notches">
+</g>
+<g id="piece-sabretache_face-grain" class="grain">
+<path d="M85,160 L85,55" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M87.4,61 L85,55 L82.6,61" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M87.4,154 L85,160 L82.6,154" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sabretache_face-fold" class="fold">
+</g>
+<g id="piece-sabretache_face-internal-draw" class="internal-draw">
+<path d="M113.6,104 L113.05,98.42 L111.42,93.06 L108.78,88.11 L105.22,83.78 L100.89,80.22 L95.94,77.58 L90.58,75.95 L85,75.4 L79.42,75.95 L74.06,77.58 L69.11,80.22 L64.78,83.78 L61.22,88.11 L58.58,93.06 L56.95,98.42 L56.4,104 L56.95,109.58 L58.58,114.94 L61.22,119.89 L64.78,124.22 L69.11,127.78 L74.06,130.42 L79.42,132.05 L85,132.6 L90.58,132.05 L95.94,130.42 L100.89,127.78 L105.22,124.22 L108.78,119.89 L111.42,114.94 L113.05,109.58 L113.6,104 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M38,23 L54,23" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M77,23 L93,23" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M116,23 L132,23" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sabretache_face-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sabretache_face-drills" class="drills">
+</g>
+<g id="piece-sabretache_face-labels" class="labels">
+<text x="87.393" y="41.162" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SABRETACHE FACE</text>
+<text x="87.393" y="43.155" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="87.393" y="44.845" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="87.393" y="46.535" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red wool</text>
+<text x="87.393" y="48.225" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="87.393" y="49.915" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red wool over buckram, its 10 mm allowance turned over the back and glued; 130 x 175 mm finished. Gold lace round the edge, a crowned cypher in the middle; three D-rings along the top for the slings.</text>
+<text x="85.867" y="104.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">crowned cypher, gold embroidery</text>
+<text x="60.083" y="23.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">D-ring</text>
+</g>
+<g id="piece-sabretache_face-decor-soutache" class="decor-soutache">
+<path d="M29.8,29.8 L29.8,31.8 L29.8,33.81 L29.8,35.81 L29.8,37.82 L29.8,39.82 L29.8,41.82 L29.8,43.83 L29.8,45.83 L29.8,47.83 L29.8,49.84 L29.8,51.84 L29.8,53.85 L29.8,55.85 L29.8,57.85 L29.8,59.86 L29.8,61.86 L29.8,63.86 L29.8,65.87 L29.8,67.87 L29.8,69.88 L29.8,71.88 L29.8,73.88 L29.8,75.89 L29.8,77.89 L29.8,79.89 L29.8,81.9 L29.8,83.9 L29.8,85.91 L29.8,87.91 L29.8,89.91 L29.8,91.92 L29.8,93.92 L29.8,95.92 L29.8,97.93 L29.8,99.93 L29.8,101.94 L29.8,103.94 L29.8,105.94 L29.8,107.95 L29.8,109.95 L29.8,111.95 L29.8,113.96 L29.8,115.96 L29.8,117.97 L29.8,119.97 L29.8,121.97 L29.8,123.98 L29.8,125.98 L29.8,127.99 L29.8,129.99 L29.8,131.99 L29.8,134 L29.8,136 L29.8,138 L29.8,140.01 L29.8,142.01 L29.8,144.02 L29.8,146.02 L29.8,148.02 L29.8,150.03 L29.8,152.03 L29.8,154.03 L29.8,156.04 L29.8,158.04 L29.8,160.05 L29.8,162.05 L29.8,164.05 L29.8,166.06 L29.8,168.06 L30.66,169.28 L32.66,169.46 L34.65,169.64 L36.65,169.82 L38.61,169.58 L40.59,169.29 L42.59,169.27 L44.57,169.55 L46.49,170.08 L48.35,170.82 L50.12,171.76 L51.81,172.84 L53.43,174.02 L55,175.26 L56.52,176.57 L57.99,177.93 L59.44,179.31 L60.87,180.72 L62.28,182.14 L63.69,182.84 L65.1,181.41 L66.52,180 L67.96,178.6 L69.42,177.23 L70.92,175.9 L72.46,174.62 L74.04,173.4 L75.71,172.28 L77.44,171.29 L79.25,170.43 L81.14,169.77 L83.1,169.35 L85.1,169.21 L87.09,169.37 L89.04,169.82 L90.93,170.5 L92.73,171.38 L94.45,172.39 L96.11,173.51 L97.7,174.74 L99.23,176.03 L100.72,177.36 L102.18,178.73 L103.61,180.14 L105.03,181.55 L106.44,182.97 L107.85,182 L109.27,180.58 L110.69,179.18 L112.15,177.8 L113.63,176.45 L115.14,175.14 L116.72,173.9 L118.35,172.74 L120.05,171.67 L121.82,170.73 L123.68,170.01 L125.62,169.5 L127.61,169.26 L129.6,169.3 L131.57,169.63 L133.54,169.81 L135.54,169.62 L137.53,169.44 L139.53,169.26 L140.2,167.87 L140.2,165.86 L140.2,163.86 L140.2,161.86 L140.2,159.85 L140.2,157.85 L140.2,155.85 L140.2,153.84 L140.2,151.84 L140.2,149.83 L140.2,147.83 L140.2,145.83 L140.2,143.82 L140.2,141.82 L140.2,139.82 L140.2,137.81 L140.2,135.81 L140.2,133.8 L140.2,131.8 L140.2,129.8 L140.2,127.79 L140.2,125.79 L140.2,123.79 L140.2,121.78 L140.2,119.78 L140.2,117.77 L140.2,115.77 L140.2,113.77 L140.2,111.76 L140.2,109.76 L140.2,107.76 L140.2,105.75 L140.2,103.75 L140.2,101.74 L140.2,99.74 L140.2,97.74 L140.2,95.73 L140.2,93.73 L140.2,91.72 L140.2,89.72 L140.2,87.72 L140.2,85.71 L140.2,83.71 L140.2,81.71 L140.2,79.7 L140.2,77.7 L140.2,75.69 L140.2,73.69 L140.2,71.69 L140.2,69.68 L140.2,67.68 L140.2,65.68 L140.2,63.67 L140.2,61.67 L140.2,59.66 L140.2,57.66 L140.2,55.66 L140.2,53.65 L140.2,51.65 L140.2,49.65 L140.2,47.64 L140.2,45.64 L140.2,43.63 L140.2,41.63 L140.2,39.63 L140.2,37.62 L140.2,35.62 L140.2,33.62 L140.2,31.61 L140.01,29.8 L138,29.8 L136,29.8 L134,29.8 L131.99,29.8 L129.99,29.8 L127.99,29.8 L125.98,29.8 L123.98,29.8 L121.97,29.8 L119.97,29.8 L117.97,29.8 L115.96,29.8 L113.96,29.8 L111.95,29.8 L109.95,29.8 L107.95,29.8 L105.94,29.8 L103.94,29.8 L101.94,29.8 L99.93,29.8 L97.93,29.8 L95.92,29.8 L93.92,29.8 L91.92,29.8 L89.91,29.8 L87.91,29.8 L85.91,29.8 L83.9,29.8 L81.9,29.8 L79.89,29.8 L77.89,29.8 L75.89,29.8 L73.88,29.8 L71.88,29.8 L69.88,29.8 L67.87,29.8 L65.87,29.8 L63.86,29.8 L61.86,29.8 L59.86,29.8 L57.85,29.8 L55.85,29.8 L53.85,29.8 L51.84,29.8 L49.84,29.8 L47.83,29.8 L45.83,29.8 L43.83,29.8 L41.82,29.8 L39.82,29.8 L37.82,29.8 L35.81,29.8 L33.81,29.8 L31.8,29.8 L29.8,29.8" fill="none" stroke="#000" stroke-opacity="0.35" stroke-width="15.6" stroke-linecap="round" stroke-linejoin="round" data-width-mm="15.6"/>
+<path d="M29.8,29.8 L29.8,31.8 L29.8,33.81 L29.8,35.81 L29.8,37.82 L29.8,39.82 L29.8,41.82 L29.8,43.83 L29.8,45.83 L29.8,47.83 L29.8,49.84 L29.8,51.84 L29.8,53.85 L29.8,55.85 L29.8,57.85 L29.8,59.86 L29.8,61.86 L29.8,63.86 L29.8,65.87 L29.8,67.87 L29.8,69.88 L29.8,71.88 L29.8,73.88 L29.8,75.89 L29.8,77.89 L29.8,79.89 L29.8,81.9 L29.8,83.9 L29.8,85.91 L29.8,87.91 L29.8,89.91 L29.8,91.92 L29.8,93.92 L29.8,95.92 L29.8,97.93 L29.8,99.93 L29.8,101.94 L29.8,103.94 L29.8,105.94 L29.8,107.95 L29.8,109.95 L29.8,111.95 L29.8,113.96 L29.8,115.96 L29.8,117.97 L29.8,119.97 L29.8,121.97 L29.8,123.98 L29.8,125.98 L29.8,127.99 L29.8,129.99 L29.8,131.99 L29.8,134 L29.8,136 L29.8,138 L29.8,140.01 L29.8,142.01 L29.8,144.02 L29.8,146.02 L29.8,148.02 L29.8,150.03 L29.8,152.03 L29.8,154.03 L29.8,156.04 L29.8,158.04 L29.8,160.05 L29.8,162.05 L29.8,164.05 L29.8,166.06 L29.8,168.06 L30.66,169.28 L32.66,169.46 L34.65,169.64 L36.65,169.82 L38.61,169.58 L40.59,169.29 L42.59,169.27 L44.57,169.55 L46.49,170.08 L48.35,170.82 L50.12,171.76 L51.81,172.84 L53.43,174.02 L55,175.26 L56.52,176.57 L57.99,177.93 L59.44,179.31 L60.87,180.72 L62.28,182.14 L63.69,182.84 L65.1,181.41 L66.52,180 L67.96,178.6 L69.42,177.23 L70.92,175.9 L72.46,174.62 L74.04,173.4 L75.71,172.28 L77.44,171.29 L79.25,170.43 L81.14,169.77 L83.1,169.35 L85.1,169.21 L87.09,169.37 L89.04,169.82 L90.93,170.5 L92.73,171.38 L94.45,172.39 L96.11,173.51 L97.7,174.74 L99.23,176.03 L100.72,177.36 L102.18,178.73 L103.61,180.14 L105.03,181.55 L106.44,182.97 L107.85,182 L109.27,180.58 L110.69,179.18 L112.15,177.8 L113.63,176.45 L115.14,175.14 L116.72,173.9 L118.35,172.74 L120.05,171.67 L121.82,170.73 L123.68,170.01 L125.62,169.5 L127.61,169.26 L129.6,169.3 L131.57,169.63 L133.54,169.81 L135.54,169.62 L137.53,169.44 L139.53,169.26 L140.2,167.87 L140.2,165.86 L140.2,163.86 L140.2,161.86 L140.2,159.85 L140.2,157.85 L140.2,155.85 L140.2,153.84 L140.2,151.84 L140.2,149.83 L140.2,147.83 L140.2,145.83 L140.2,143.82 L140.2,141.82 L140.2,139.82 L140.2,137.81 L140.2,135.81 L140.2,133.8 L140.2,131.8 L140.2,129.8 L140.2,127.79 L140.2,125.79 L140.2,123.79 L140.2,121.78 L140.2,119.78 L140.2,117.77 L140.2,115.77 L140.2,113.77 L140.2,111.76 L140.2,109.76 L140.2,107.76 L140.2,105.75 L140.2,103.75 L140.2,101.74 L140.2,99.74 L140.2,97.74 L140.2,95.73 L140.2,93.73 L140.2,91.72 L140.2,89.72 L140.2,87.72 L140.2,85.71 L140.2,83.71 L140.2,81.71 L140.2,79.7 L140.2,77.7 L140.2,75.69 L140.2,73.69 L140.2,71.69 L140.2,69.68 L140.2,67.68 L140.2,65.68 L140.2,63.67 L140.2,61.67 L140.2,59.66 L140.2,57.66 L140.2,55.66 L140.2,53.65 L140.2,51.65 L140.2,49.65 L140.2,47.64 L140.2,45.64 L140.2,43.63 L140.2,41.63 L140.2,39.63 L140.2,37.62 L140.2,35.62 L140.2,33.62 L140.2,31.61 L140.01,29.8 L138,29.8 L136,29.8 L134,29.8 L131.99,29.8 L129.99,29.8 L127.99,29.8 L125.98,29.8 L123.98,29.8 L121.97,29.8 L119.97,29.8 L117.97,29.8 L115.96,29.8 L113.96,29.8 L111.95,29.8 L109.95,29.8 L107.95,29.8 L105.94,29.8 L103.94,29.8 L101.94,29.8 L99.93,29.8 L97.93,29.8 L95.92,29.8 L93.92,29.8 L91.92,29.8 L89.91,29.8 L87.91,29.8 L85.91,29.8 L83.9,29.8 L81.9,29.8 L79.89,29.8 L77.89,29.8 L75.89,29.8 L73.88,29.8 L71.88,29.8 L69.88,29.8 L67.87,29.8 L65.87,29.8 L63.86,29.8 L61.86,29.8 L59.86,29.8 L57.85,29.8 L55.85,29.8 L53.85,29.8 L51.84,29.8 L49.84,29.8 L47.83,29.8 L45.83,29.8 L43.83,29.8 L41.82,29.8 L39.82,29.8 L37.82,29.8 L35.81,29.8 L33.81,29.8 L31.8,29.8 L29.8,29.8" fill="none" stroke="#000" stroke-width="0.15"/>
+</g>
+</g>
+<g id="piece-sabretache_back" data-piece="sabretache_back" data-instance="sabretache_back" data-name="SABRETACHE BACK" data-qty="1" data-mirror="false" data-material="black leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sabretache_back-cut" class="cut">
+<path d="M175,185 L181.5,178.644 L185.833,175.101 L190.167,172.526 L194.5,171.172 L198.833,171.172 L205.333,173.674 L211.833,178.644 L218.333,185 L224.833,178.644 L231.333,173.674 L237.833,171.172 L242.167,171.172 L246.5,172.526 L250.833,175.101 L255.167,178.644 L261.667,185 L268.167,178.644 L274.667,173.674 L279,171.685 L283.333,171 L287.667,171.685 L292,173.674 L298.5,178.644 L305,185 L305,10 L175,10 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sabretache_back-sew" class="sew">
+<path d="M175,10 L175,185 L181.5,178.644 L185.833,175.101 L190.167,172.526 L194.5,171.172 L198.833,171.172 L205.333,173.674 L211.833,178.644 L218.333,185 L224.833,178.644 L231.333,173.674 L237.833,171.172 L242.167,171.172 L246.5,172.526 L250.833,175.101 L255.167,178.644 L261.667,185 L268.167,178.644 L274.667,173.674 L279,171.685 L283.333,171 L287.667,171.685 L292,173.674 L298.5,178.644 L305,185 L305,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sabretache_back-notches" class="notches">
+</g>
+<g id="piece-sabretache_back-grain" class="grain">
+<path d="M240,150 L240,45" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M242.4,51 L240,45 L237.6,51" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M242.4,144 L240,150 L237.6,144" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sabretache_back-fold" class="fold">
+</g>
+<g id="piece-sabretache_back-internal-draw" class="internal-draw">
+</g>
+<g id="piece-sabretache_back-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sabretache_back-drills" class="drills">
+</g>
+<g id="piece-sabretache_back-labels" class="labels">
+<text x="241.367" y="17.348" font-size="5.23" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.63" fill="#000" data-kind="label">SABRETACHE BACK</text>
+<text x="241.367" y="22.553" font-size="3.4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="241.367" y="26.968" font-size="3.4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">Cut 1</text>
+<text x="241.367" y="31.383" font-size="3.4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">Fabric: black leather</text>
+<text x="241.367" y="35.799" font-size="3.4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.41" fill="#000" data-kind="label">Black leather, cut to the finished size and stitched to the face's turned edges.</text>
+</g>
+<g id="piece-sabretache_back-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sling_1" data-piece="sling_1" data-instance="sling_1" data-name="SLING 1" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sling_1-cut" class="cut">
+<path d="M270,288.765 L270,273.765 L10,273.765 L10,288.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_1-sew" class="sew">
+<path d="M10,288.765 L270,288.765 L270,273.765 L10,273.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sling_1-notches" class="notches">
+</g>
+<g id="piece-sling_1-grain" class="grain">
+<path d="M36,281.265 L244,281.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M238,283.665 L244,281.265 L238,278.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M42,283.665 L36,281.265 L42,278.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_1-fold" class="fold">
+</g>
+<g id="piece-sling_1-internal-draw" class="internal-draw">
+<path d="M14,281.265 L266,281.265" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sling_1-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sling_1-drills" class="drills">
+</g>
+<g id="piece-sling_1-labels" class="labels">
+<text x="256.289" y="282.891" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 1</text>
+<text x="256.289" y="284.884" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="256.289" y="286.574" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="256.289" y="288.264" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="256.289" y="289.954" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="284.674" y="281.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
+</g>
+<g id="piece-sling_1-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sling_2" data-piece="sling_2" data-instance="sling_2" data-name="SLING 2" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sling_2-cut" class="cut">
+<path d="M665,288.765 L665,273.765 L285,273.765 L285,288.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_2-sew" class="sew">
+<path d="M285,288.765 L665,288.765 L665,273.765 L285,273.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sling_2-notches" class="notches">
+</g>
+<g id="piece-sling_2-grain" class="grain">
+<path d="M323,281.265 L627,281.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M621,283.665 L627,281.265 L621,278.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M329,283.665 L323,281.265 L329,278.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_2-fold" class="fold">
+</g>
+<g id="piece-sling_2-internal-draw" class="internal-draw">
+<path d="M289,281.265 L661,281.265" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sling_2-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sling_2-drills" class="drills">
+</g>
+<g id="piece-sling_2-labels" class="labels">
+<text x="639.766" y="282.774" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 2</text>
+<text x="639.766" y="284.766" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="639.766" y="286.456" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="639.766" y="288.146" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="639.766" y="289.836" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="679.674" y="281.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
+</g>
+<g id="piece-sling_2-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sling_3" data-piece="sling_3" data-instance="sling_3" data-name="SLING 3" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sling_3-cut" class="cut">
+<path d="M440,318.765 L440,303.765 L10,303.765 L10,318.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_3-sew" class="sew">
+<path d="M10,318.765 L440,318.765 L440,303.765 L10,303.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sling_3-notches" class="notches">
+</g>
+<g id="piece-sling_3-grain" class="grain">
+<path d="M53,311.265 L397,311.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M391,313.665 L397,311.265 L391,308.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M59,313.665 L53,311.265 L59,308.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_3-fold" class="fold">
+</g>
+<g id="piece-sling_3-internal-draw" class="internal-draw">
+<path d="M14,311.265 L436,311.265" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sling_3-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sling_3-drills" class="drills">
+</g>
+<g id="piece-sling_3-labels" class="labels">
+<text x="411.445" y="313.36" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 3</text>
+<text x="411.445" y="315.352" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="411.445" y="317.042" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="411.445" y="318.732" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="411.445" y="320.422" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="454.674" y="311.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
+</g>
+<g id="piece-sling_3-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sling_4" data-piece="sling_4" data-instance="sling_4" data-name="SLING 4" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sling_4-cut" class="cut">
+<path d="M440,348.765 L440,333.765 L10,333.765 L10,348.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_4-sew" class="sew">
+<path d="M10,348.765 L440,348.765 L440,333.765 L10,333.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sling_4-notches" class="notches">
+</g>
+<g id="piece-sling_4-grain" class="grain">
+<path d="M53,341.265 L397,341.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M391,343.665 L397,341.265 L391,338.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M59,343.665 L53,341.265 L59,338.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_4-fold" class="fold">
+</g>
+<g id="piece-sling_4-internal-draw" class="internal-draw">
+<path d="M14,341.265 L436,341.265" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sling_4-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sling_4-drills" class="drills">
+</g>
+<g id="piece-sling_4-labels" class="labels">
+<text x="411.445" y="343.36" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 4</text>
+<text x="411.445" y="345.352" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="411.445" y="347.042" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="411.445" y="348.732" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="411.445" y="350.422" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="454.674" y="341.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
+</g>
+<g id="piece-sling_4-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-sling_5" data-piece="sling_5" data-instance="sling_5" data-name="SLING 5" data-qty="1" data-mirror="false" data-material="red leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-sling_5-cut" class="cut">
+<path d="M440,378.765 L440,363.765 L10,363.765 L10,378.765 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_5-sew" class="sew">
+<path d="M10,378.765 L440,378.765 L440,363.765 L10,363.765 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sling_5-notches" class="notches">
+</g>
+<g id="piece-sling_5-grain" class="grain">
+<path d="M53,371.265 L397,371.265" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M391,373.665 L397,371.265 L391,368.865" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M59,373.665 L53,371.265 L59,368.865" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sling_5-fold" class="fold">
+</g>
+<g id="piece-sling_5-internal-draw" class="internal-draw">
+<path d="M14,371.265 L436,371.265" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-sling_5-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sling_5-drills" class="drills">
+</g>
+<g id="piece-sling_5-labels" class="labels">
+<text x="411.445" y="373.36" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">SLING 5</text>
+<text x="411.445" y="375.352" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">HUSSAR_SABRETACHE  size 1100 mm stature</text>
+<text x="411.445" y="377.042" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="411.445" y="378.732" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: red leather</text>
+<text x="411.445" y="380.422" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Red leather, 15 mm; a snap hook at the lower end, sewn round a D-ring on the belt at the upper; trim at a fitting.</text>
+<text x="454.674" y="371.919" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line (folded double)</text>
+</g>
+<g id="piece-sling_5-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

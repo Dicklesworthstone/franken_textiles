@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="158.14mm" height="120mm" viewBox="0 0 158.14 120" fp:schema="fabric-pattern/1" data-style="VIKING_BRACER" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
 <title>VIKING_BRACER master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="158.14" height="120" fill="#fff"/>
-<g id="piece-bracer_R" data-piece="bracer" data-instance="bracer.R" data-name="BRACER" data-qty="2" data-mirror="true" data-material="leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-bracer_R" data-piece="bracer" data-instance="bracer.R" data-name="BRACER" data-qty="2" data-mirror="true" data-material="pewter vinyl" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
 <g id="piece-bracer_R-cut" class="cut">
 <path d="M136.47,110 L148.14,10 L10,10 L21.67,110 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
@@ -35,11 +35,11 @@
 <g id="piece-bracer_R-drills" class="drills">
 </g>
 <g id="piece-bracer_R-labels" class="labels">
-<text x="106.32" y="14.437" font-size="2.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">BRACER</text>
-<text x="106.32" y="16.605" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">VIKING_BRACER  size 1100 mm stature</text>
-<text x="106.32" y="18.444" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="106.32" y="20.283" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: leather</text>
-<text x="106.32" y="22.122" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Dark leather, 2-3 mm; edges stitched; laced closed on the inside of the forearm.</text>
+<text x="75.293" y="14.184" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">BRACER</text>
+<text x="75.293" y="16.341" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">VIKING_BRACER  size 1100 mm stature</text>
+<text x="75.293" y="18.17" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="75.293" y="20" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Fabric: pewter vinyl</text>
+<text x="75.293" y="21.829" font-size="1.41" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">Pewter-finished leather (or vinyl over 2 mm leather), the edges bound in brown leather; laced closed on the inside of the forearm with a brown thong.</text>
 <text x="28.492" y="98.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">lacing holes</text>
 </g>
 <g id="piece-bracer_R-decor-soutache" class="decor-soutache">

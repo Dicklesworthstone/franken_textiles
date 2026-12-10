@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="692mm" height="77mm" viewBox="0 0 692 77" fp:schema="fabric-pattern/1" data-style="PRUSSIAN_BELT" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="brown leather"]>.cut path{fill:#6b4226}g[data-material="brown leather"]>.sew path,g[data-material="brown leather"]>.grain *,g[data-material="brown leather"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
+<title>PRUSSIAN_BELT master pattern, size 870 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="692" height="77" fill="#fff"/>
+<g id="piece-belt" data-piece="belt" data-instance="belt" data-name="BELT" data-qty="1" data-mirror="false" data-material="brown leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-belt-cut" class="cut">
+<path d="M682,40 L682,10 L10,10 L10,40 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-sew" class="sew">
+<path d="M10,40 L682,40 L682,10 L10,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-belt-notches" class="notches">
+</g>
+<g id="piece-belt-grain" class="grain">
+<path d="M77.2,25 L614.8,25" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M608.8,27.4 L614.8,25 L608.8,22.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M83.2,27.4 L77.2,25 L83.2,22.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-fold" class="fold">
+</g>
+<g id="piece-belt-internal-draw" class="internal-draw">
+<path d="M14,37 L678,37" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M14,13 L678,13" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M55,40 L55,10" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M649.5,25 L649.17,23.75 L648.25,22.83 L647,22.5 L645.75,22.83 L644.83,23.75 L644.5,25 L644.83,26.25 L645.75,27.17 L647,27.5 L648.25,27.17 L649.17,26.25 L649.5,25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M624.5,25 L624.17,23.75 L623.25,22.83 L622,22.5 L620.75,22.83 L619.83,23.75 L619.5,25 L619.83,26.25 L620.75,27.17 L622,27.5 L623.25,27.17 L624.17,26.25 L624.5,25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M599.5,25 L599.17,23.75 L598.25,22.83 L597,22.5 L595.75,22.83 L594.83,23.75 L594.5,25 L594.83,26.25 L595.75,27.17 L597,27.5 L598.25,27.17 L599.17,26.25 L599.5,25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M574.5,25 L574.17,23.75 L573.25,22.83 L572,22.5 L570.75,22.83 L569.83,23.75 L569.5,25 L569.83,26.25 L570.75,27.17 L572,27.5 L573.25,27.17 L574.17,26.25 L574.5,25 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-belt-internal-cut" class="internal-cut">
+<path d="M45,25 L65,25" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-belt-drills" class="drills">
+</g>
+<g id="piece-belt-labels" class="labels">
+<text x="666.25" y="16.806" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">BELT</text>
+<text x="666.25" y="18.798" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PRUSSIAN_BELT  size 870 mm stature</text>
+<text x="666.25" y="20.488" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="666.25" y="22.178" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown leather</text>
+<text x="666.25" y="23.868" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Brown leather, 30 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (522 mm) over 20 mm of clothing, 130 mm to fasten.</text>
+<text x="686.252" y="37.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="686.252" y="13.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">stitch line</text>
+<text x="100.142" y="25.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold here round the buckle's bar; slot 20 mm for the tongue; stitch</text>
+<text x="74.338" y="25.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">tongue slot</text>
+</g>
+<g id="piece-belt-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-keeper" data-piece="keeper" data-instance="keeper" data-name="KEEPER" data-qty="1" data-mirror="false" data-material="brown leather" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-keeper-cut" class="cut">
+<path d="M84,67 L84,55 L10,55 L10,67 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-sew" class="sew">
+<path d="M10,67 L84,67 L84,55 L10,55 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-keeper-notches" class="notches">
+</g>
+<g id="piece-keeper-grain" class="grain">
+<path d="M17.4,61 L76.6,61" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M70.6,63.4 L76.6,61 L70.6,58.6" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M23.4,63.4 L17.4,61 L23.4,58.6" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-keeper-fold" class="fold">
+</g>
+<g id="piece-keeper-internal-draw" class="internal-draw">
+</g>
+<g id="piece-keeper-internal-cut" class="internal-cut">
+</g>
+<g id="piece-keeper-drills" class="drills">
+</g>
+<g id="piece-keeper-labels" class="labels">
+<text x="47" y="57.439" font-size="2.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.29" fill="#000" data-kind="label">KEEPER</text>
+<text x="47" y="59.849" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">PRUSSIAN_BELT  size 870 mm stature</text>
+<text x="47" y="61.893" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Cut 1</text>
+<text x="47" y="63.937" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Fabric: brown leather</text>
+<text x="47" y="65.981" font-size="1.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.19" fill="#000" data-kind="label">Belt keeper: a loop round both layers of the belt, ends skived and stitched.</text>
+</g>
+<g id="piece-keeper-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

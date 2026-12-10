@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="222mm" height="1338mm" viewBox="0 0 222 1338" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SASH" data-size="870 mm stature" data-units="mm" data-fold-mode="half">
 <title>ZOUAVE_SASH master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="222" height="1338" fill="#fff"/>
-<g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="royal blue wool flannel" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="royal blue wool" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-sash-cut" class="cut">
 <path d="M212,1328 L212,10 L10,10 L10,1328 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
@@ -28,7 +28,7 @@
 <text x="110.683" y="1244.175" font-size="3.34" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">SASH</text>
 <text x="110.683" y="1247.502" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">ZOUAVE_SASH  size 870 mm stature</text>
 <text x="110.683" y="1250.323" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">Cut 1</text>
-<text x="110.683" y="1253.145" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">Fabric: royal blue wool flannel</text>
+<text x="110.683" y="1253.145" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">Fabric: royal blue wool</text>
 <text x="110.683" y="1255.967" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">SA included: 10 mm</text>
 <text x="110.683" y="1258.788" font-size="2.17" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.26" fill="#000" data-kind="label">royal blue wool. Hem the long edges; fold in thirds lengthwise to about 70 mm; wind twice round the waist (522 mm) over the trouser casing and tuck the end in at the left side.</text>
 </g>

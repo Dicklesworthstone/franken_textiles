@@ -7,7 +7,7 @@
       "kind": "path",
       "label": "Head band over the head girth",
       "refs": [
-        "shako_body/base_0+base_1"
+        "band/base_0+base_1"
       ],
       "target_mm": [
         8.0,

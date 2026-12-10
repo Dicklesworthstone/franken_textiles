@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="895.726mm" height="947.46mm" viewBox="0 0 895.726 947.46" fp:schema="fabric-pattern/1" data-style="VIKING_CLOAK" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="brown fur"]>.cut path{fill:#7a5a3c}g[data-material="brown fur"]>.sew path,g[data-material="brown fur"]>.grain *,g[data-material="brown fur"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
+<title>VIKING_CLOAK master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="895.726" height="947.46" fill="#fff"/>
+<g id="piece-cloak_R" data-piece="cloak" data-instance="cloak.R" data-name="CLOAK QUARTER" data-qty="2" data-mirror="true" data-material="brown fur" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-cloak_R-cut" class="cut">
+<path d="M817.39,817.39 L809.919,703.395 L789.586,601.18 L756.087,502.493 L709.992,409.022 L652.092,322.368 L583.376,244.014 L505.022,175.298 L418.368,117.398 L324.897,71.303 L226.21,37.804 L123.995,17.471 L10,10 L10,722.218 L31.032,723.597 L41.874,725.753 L52.343,729.306 L62.258,734.197 L71.45,740.338 L79.762,747.628 L87.052,755.94 L93.193,765.132 L98.083,775.047 L101.637,785.515 L103.793,796.358 L105.172,817.39 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cloak_R-sew" class="sew">
+<path d="M114.538,807.39 L806.713,807.39 L799.983,704.703 L779.906,603.774 L746.828,506.328 L701.313,414.033 L644.141,328.469 L576.29,251.1 L498.921,183.249 L413.357,126.077 L321.062,80.562 L223.616,47.484 L122.687,27.407 L20,20.677 L20,712.852 L32.34,713.661 L44.468,716.073 L56.178,720.048 L67.269,725.518 L77.551,732.388 L86.848,740.542 L95.002,749.839 L101.872,760.121 L107.342,771.212 L111.317,782.922 L113.729,795.05 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-cloak_R-notches" class="notches">
+</g>
+<g id="piece-cloak_R-grain" class="grain">
+<path d="M413.357,650.047 L413.357,178.019" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M415.757,184.019 L413.357,178.019 L410.957,184.019" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M415.757,644.047 L413.357,650.047 L410.957,644.047" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-cloak_R-fold" class="fold">
+</g>
+<g id="piece-cloak_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-cloak_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-cloak_R-drills" class="drills">
+</g>
+<g id="piece-cloak_R-labels" class="labels">
+<text x="213.989" y="406.124" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">CLOAK QUARTER</text>
+<text x="213.989" y="412.101" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
+<text x="213.989" y="417.171" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="213.989" y="422.241" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: brown fur</text>
+<text x="213.989" y="427.311" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="213.989" y="432.381" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Brown fur, nap running down: two quarters (mirrored) seamed at CB into half a circle, 692 mm from the neck to the calf; the edges left raw (fur does not fray). A leather tie at each front corner of the neck.</text>
+</g>
+<g id="piece-cloak_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_side_R" data-piece="head_side" data-instance="head_side.R" data-name="HEAD SIDE" data-qty="2" data-mirror="true" data-material="brown fur" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_side_R-cut" class="cut">
+<path d="M51.047,933.67 L97.569,937.46 L199.394,937.46 L199.394,840.459 L153.287,832.39 L110.095,847.883 L81.507,883.029 L35.174,893.95 L10,910.565 L23.675,929.368 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_side_R-sew" class="sew">
+<path d="M28.194,921.98 L51.994,925.72 L97.894,929.46 L191.394,929.46 L191.394,847.18 L153.994,840.635 L114.894,854.66 L85.994,890.19 L38.394,901.41 L21.394,912.63 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_side_R-notches" class="notches">
+</g>
+<g id="piece-head_side_R-grain" class="grain">
+<path d="M56.524,911.69 L157.674,911.69" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M151.674,914.09 L157.674,911.69 L151.674,909.29" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M62.524,914.09 L56.524,911.69 L62.524,909.29" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_side_R-fold" class="fold">
+</g>
+<g id="piece-head_side_R-internal-draw" class="internal-draw">
+<path d="M112.344,871.49 L111.544,868.51 L109.364,866.34 L106.394,865.54 L103.424,866.34 L101.244,868.51 L100.444,871.49 L101.244,874.46 L103.414,876.64 L106.394,877.44 L109.364,876.64 L111.544,874.46 L112.344,871.49 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-head_side_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_side_R-drills" class="drills">
+</g>
+<g id="piece-head_side_R-labels" class="labels">
+<text x="138.933" y="893.254" font-size="2.33" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">HEAD SIDE</text>
+<text x="138.933" y="895.574" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
+<text x="138.933" y="897.541" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="138.933" y="899.508" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Fabric: brown fur</text>
+<text x="138.933" y="901.475" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="138.933" y="903.442" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Two sides, mirrored: sew to the gusset from the nose to the back, close the jaw seam, stuff firm; glass eyes and a black felt nose at the marks.</text>
+<text x="106.851" y="872.143" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
+</g>
+<g id="piece-head_side_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_gusset" data-piece="head_gusset" data-instance="head_gusset" data-name="HEAD GUSSET" data-qty="1" data-mirror="false" data-material="brown fur" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_gusset-cut" class="cut">
+<path d="M868.764,220.58 L883.878,106.164 L885.726,10 L832.39,10 L834.238,106.164 L849.352,220.58 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_gusset-sew" class="sew">
+<path d="M856.365,212.58 L861.751,212.58 L875.888,105.561 L877.571,18 L840.545,18 L842.228,105.561 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_gusset-notches" class="notches">
+</g>
+<g id="piece-head_gusset-grain" class="grain">
+<path d="M859.058,173.664 L859.058,56.916" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M861.458,62.916 L859.058,56.916 L856.658,62.916" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M861.458,167.664 L859.058,173.664 L856.658,167.664" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_gusset-fold" class="fold">
+</g>
+<g id="piece-head_gusset-internal-draw" class="internal-draw">
+</g>
+<g id="piece-head_gusset-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_gusset-drills" class="drills">
+</g>
+<g id="piece-head_gusset-labels" class="labels">
+<text x="858.678" y="19.912" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">HEAD GUSSET</text>
+<text x="858.678" y="21.904" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
+<text x="858.678" y="23.594" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 1</text>
+<text x="858.678" y="25.284" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown fur</text>
+<text x="858.678" y="26.974" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="858.678" y="28.664" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">The top of the head, 195 mm from the nose to the back; the nose end at the narrow tip.</text>
+</g>
+<g id="piece-head_gusset-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-head_ear_R" data-piece="head_ear" data-instance="head_ear.R" data-name="EAR" data-qty="2" data-mirror="true" data-material="brown fur" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="8" data-grain-default="false">
+<g id="piece-head_ear_R-cut" class="cut">
+<path d="M276.728,900.39 L245.561,832.39 L214.394,900.39 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_ear_R-sew" class="sew">
+<path d="M226.861,892.39 L264.261,892.39 L245.561,851.59 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-head_ear_R-notches" class="notches">
+</g>
+<g id="piece-head_ear_R-grain" class="grain">
+<path d="M245.561,884.23 L245.561,859.75" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M247.961,865.75 L245.561,859.75 L243.161,865.75" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M247.961,878.23 L245.561,884.23 L243.161,878.23" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-head_ear_R-fold" class="fold">
+</g>
+<g id="piece-head_ear_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-head_ear_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-head_ear_R-drills" class="drills">
+</g>
+<g id="piece-head_ear_R-labels" class="labels">
+<text x="255.123" y="885.414" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">EAR</text>
+<text x="255.123" y="887.406" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">VIKING_CLOAK  size 1100 mm stature</text>
+<text x="255.123" y="889.096" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="255.123" y="890.786" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: brown fur</text>
+<text x="255.123" y="892.476" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
+<text x="255.123" y="894.166" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut two in fur and two in felt; sew in pairs, turn, set into the gusset's seams at the crown.</text>
+</g>
+<g id="piece-head_ear_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>
