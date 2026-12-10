@@ -44,6 +44,13 @@ pub const FLAG_SIMULATE_420: u8 = 0x04;
 /// Header flag: quantized flat 2D pattern coordinates embedded immediately after the 48-byte header
 /// so decoders can reconstruct `PatternAtlas` standalone without a raw `.bin` / `.pc2` frame 0.
 pub const FLAG_EMBED_FLAT_UV: u8 = 0x08;
+/// Mask of all defined `.ftxgv` v2 header flag bits.
+const KNOWN_FLAGS_MASK: u8 =
+    FLAG_HARMONIC_GUTTER | FLAG_WELD_SEAMS | FLAG_SIMULATE_420 | FLAG_EMBED_FLAT_UV;
+/// Maximum permitted uncompressed `.ftxgv` payload size (64 MiB) to refuse ZLIB decompression bombs.
+pub const MAX_FTGV_RAW_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum permitted atlas side length in texels (`2048×2048` = 4M texels) to prevent OOM headers.
+pub const MAX_ATLAS_DIM: usize = 2048;
 
 /// Input multi-panel garment mesh topology for Geometry Video atlas packing.
 #[derive(Debug, Clone)]
@@ -466,9 +473,9 @@ pub fn build_pattern_atlas(
             "flat_uv length must equal mesh.vertices (> 0)".to_string(),
         ));
     }
-    if width < 8 || height < 8 || width > u16::MAX as usize || height > u16::MAX as usize {
+    if width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM {
         return Err(GeometryVideoError::InvalidDimensions(format!(
-            "atlas dimensions {width}x{height} out of supported range [8..65535]"
+            "atlas dimensions {width}x{height} out of supported range [8..{MAX_ATLAS_DIM}]"
         )));
     }
     if mesh.panels.is_empty() {
@@ -814,11 +821,8 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn push_signed_varint(out: &mut Vec<u8>, val: i64) {
-    let mut u: u64 = if val >= 0 {
-        (val as u64) * 2
-    } else {
-        ((-val) as u64) * 2 - 1
-    };
+    // Standard ZigZag encoding: maps signed i64 -> u64 without overflowing at i64::MIN.
+    let mut u: u64 = ((val << 1) ^ (val >> 63)) as u64;
     while u >= 0x80 {
         out.push(((u & 0x7f) as u8) | 0x80);
         u >>= 7;
@@ -837,7 +841,7 @@ fn read_signed_varint(buf: &[u8], pos: &mut usize) -> Result<i64, GeometryVideoE
         }
         let b = buf[*pos];
         *pos += 1;
-        if shift >= 63 {
+        if shift > 63 || (shift == 63 && b > 1) {
             return Err(GeometryVideoError::CorruptStream(
                 "varint overflow".to_string(),
             ));
@@ -848,11 +852,7 @@ fn read_signed_varint(buf: &[u8], pos: &mut usize) -> Result<i64, GeometryVideoE
         }
         shift += 7;
     }
-    if u & 1 == 0 {
-        Ok((u >> 1) as i64)
-    } else {
-        Ok(-(((u + 1) >> 1) as i64))
-    }
+    Ok(((u >> 1) as i64) ^ -((u & 1) as i64))
 }
 
 fn rasterize_frame(
@@ -1228,6 +1228,11 @@ fn build_pattern_atlas_with_explicit_tiles(
     explicit_tiles: &[(u16, usize, usize, usize, usize)],
     seam_reversed: &[bool],
 ) -> Result<PatternAtlas, GeometryVideoError> {
+    if width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "atlas dimensions {width}x{height} out of supported range [8..{MAX_ATLAS_DIM}]"
+        )));
+    }
     let n = mesh.vertices;
     if n == 0 || flat_uv.len() != n {
         return Err(GeometryVideoError::InvalidDimensions(
@@ -1537,16 +1542,33 @@ pub fn decode_standalone_zlib(
     mesh: &GarmentMeshInput,
     zlib_bytes: &[u8],
 ) -> Result<StandaloneDecoded, GeometryVideoError> {
-    let raw = miniz_oxide::inflate::decompress_to_vec_zlib(zlib_bytes)
-        .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib inflate: {e}")))?;
+    let raw =
+        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(zlib_bytes, MAX_FTGV_RAW_BYTES)
+            .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib inflate: {e}")))?;
     if raw.len() < FTGV_HEADER_BYTES || raw[0..4] != FTGV_MAGIC {
         return Err(GeometryVideoError::CorruptStream(
             "invalid FTGV magic header".to_string(),
         ));
     }
+    let version = u16::from_le_bytes([raw[4], raw[5]]);
+    if version != FTGV_VERSION {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "unsupported FTGV version {version}"
+        )));
+    }
     let width = u16::from_le_bytes([raw[6], raw[7]]) as usize;
     let height = u16::from_le_bytes([raw[8], raw[9]]) as usize;
+    if width < 8 || height < 8 || width > MAX_ATLAS_DIM || height > MAX_ATLAS_DIM {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "atlas dimensions {width}x{height} out of supported range [8..{MAX_ATLAS_DIM}]"
+        )));
+    }
     let flags = raw[11];
+    if (flags & !KNOWN_FLAGS_MASK) != 0 {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "unsupported FTGV header flags 0x{flags:02x}"
+        )));
+    }
     if (flags & FLAG_EMBED_FLAT_UV) == 0 {
         return Err(GeometryVideoError::CorruptStream(
             "stream does not embed flat_uv; use decode_sequence with a prebuilt PatternAtlas"
@@ -1565,6 +1587,49 @@ pub fn decode_standalone_zlib(
     )?;
     let frames = decode_sequence_at_offset(&atlas, &raw, Some(pos))?;
     Ok((atlas, frames))
+}
+
+fn apply_yuv_420_blur(ch: &mut [Vec<f64>; 3], w: usize, h: usize) {
+    let total = w * h;
+    let mut y_plane = vec![0.0_f64; total];
+    let mut cb = vec![0.0_f64; total];
+    let mut cr = vec![0.0_f64; total];
+    for i in 0..total {
+        let (r, g, b) = (ch[0][i], ch[1][i], ch[2][i]);
+        y_plane[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        cb[i] = -0.114_572 * r - 0.385_428 * g + 0.5 * b;
+        cr[i] = 0.5 * r - 0.454_153 * g - 0.045_847 * b;
+    }
+    let mut y = 0;
+    while y < h {
+        let y1 = (y + 1).min(h - 1);
+        let mut x = 0;
+        while x < w {
+            let x1 = (x + 1).min(w - 1);
+            let i00 = y * w + x;
+            let i10 = y * w + x1;
+            let i01 = y1 * w + x;
+            let i11 = y1 * w + x1;
+            let m_cb = 0.25 * (cb[i00] + cb[i10] + cb[i01] + cb[i11]);
+            let m_cr = 0.25 * (cr[i00] + cr[i10] + cr[i01] + cr[i11]);
+            cb[i00] = m_cb;
+            cb[i10] = m_cb;
+            cb[i01] = m_cb;
+            cb[i11] = m_cb;
+            cr[i00] = m_cr;
+            cr[i10] = m_cr;
+            cr[i01] = m_cr;
+            cr[i11] = m_cr;
+            x += 2;
+        }
+        y += 2;
+    }
+    for i in 0..total {
+        let (l, b_c, r_c) = (y_plane[i], cb[i], cr[i]);
+        ch[0][i] = (l + 1.5748 * r_c).clamp(0.0, 1.0);
+        ch[1][i] = (l - 0.187_324 * b_c - 0.468_124 * r_c).clamp(0.0, 1.0);
+        ch[2][i] = (l + 1.8556 * b_c).clamp(0.0, 1.0);
+    }
 }
 
 fn decode_sequence_at_offset(
@@ -1598,7 +1663,13 @@ fn decode_sequence_at_offset(
         )));
     }
     let flags = bytes[11];
+    if (flags & !KNOWN_FLAGS_MASK) != 0 {
+        return Err(GeometryVideoError::CorruptStream(format!(
+            "unsupported FTGV header flags 0x{flags:02x}"
+        )));
+    }
     let weld_seams = (flags & FLAG_WELD_SEAMS) != 0;
+    let simulate_420 = (flags & FLAG_SIMULATE_420) != 0;
     let has_flat_uv = (flags & FLAG_EMBED_FLAT_UV) != 0;
     let frame_count = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
     let mut min = [0.0_f64; 3];
@@ -1735,6 +1806,9 @@ fn decode_sequence_at_offset(
                 }
             }
         }
+        if simulate_420 {
+            apply_yuv_420_blur(&mut ch, width, height);
+        }
         let mut verts = sample_atlas_to_vertices(atlas, &ch, bbox);
         if weld_seams && mask_bytes > 0 {
             weld_seams_from_mask(&mut verts, &atlas.seam_pairs, &seam_mask);
@@ -1757,8 +1831,9 @@ pub fn encode_and_verify_sequence(
     let decoded = if options.embed_flat_uv {
         decode_standalone_zlib(mesh, &deflated)?.1
     } else {
-        let inflated = miniz_oxide::inflate::decompress_to_vec_zlib(&deflated)
-            .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib round-trip: {e}")))?;
+        let inflated =
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&deflated, MAX_FTGV_RAW_BYTES)
+                .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib round-trip: {e}")))?;
         decode_sequence(atlas, &inflated)?
     };
 
@@ -2306,5 +2381,121 @@ mod tests {
         assert!(y4m.starts_with(expected_hdr));
         let expected_len = expected_hdr.len() + 4 * (6 + 144 * 32 * 2);
         assert_eq!(y4m.len(), expected_len);
+    }
+
+    #[test]
+    fn rust_decodes_typescript_ftxgv_wire_stream_to_sub_micron_parity_and_refuses_bombs() {
+        // Real 443-byte RFC 1950 ZLIB `.ftxgv` v2 stream emitted by `showcase/components/geometry-video/codec.ts`
+        // for a 2-panel 4x4 garment (32 vertices, 4 frames, 24x16 atlas, embedded flat UVs + seam welding).
+        const TS_HEX: &str = "78daa591316fd4401085df9b5deffa6c5fec1c490824420702844e50205a741448090574981a91df90de945448840ef103f035888250208a14548710484602d1a4a3a001212a84f16ceea040548c3cf678e7cd374ff6c6f5cd1b825514c8520be0f0ee9b6737f3fde7fafcf47e3adeb8fffde2cb8fdbe31f8fbebcbd76abba34c49f78359d8eefee6d8fb59e8c80b2ecaa4adfca72322a43a0d2d3ba9e8ceaba2ceb1a559768dbc9a86dcbb26d5169aaa29b6ab4a30c5576d38d2a945187289bba6e5b65e8bdeb346d0899f949d10791fdae98ef2d421a83ec3c9672ac7b9c24f0d33f91a7a638160f7be9592b102b19490e2870422748620c048560458077e9438f780bc571ace6187a9c31c0e7e86feee3c1577e9053970f1df5bd133e82789390102e08e168ad2071c402e7e875e234ffb100c08b288ed72ef40542890c34b30312d08b5571cfdce62ef335dfb76e91064248240211afe5ec2292d08a831914c40ae7047cb39b5b47cef5bdd834ec20a19fc48445426454c7b87260b5e774e6ea03eed344cc9d5b0e6a46887d309719e5cf74ffe7cf210efff58eecf0359325975bb72c42914860c5c3092c0d32225324e79b75ec17d1b27597";
+        let ts_bytes: Vec<u8> = (0..TS_HEX.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&TS_HEX[i..i + 2], 16).unwrap())
+            .collect();
+
+        let (nx, ny) = (4_usize, 4_usize);
+        let per = nx * ny;
+        let mut triangles = Vec::new();
+        for p in 0..2 {
+            let base = p * per;
+            for j in 0..(ny - 1) {
+                for i in 0..(nx - 1) {
+                    let a = base + j * nx + i;
+                    let b = a + 1;
+                    let c = a + nx;
+                    let d = c + 1;
+                    triangles.push([a, b, d]);
+                    triangles.push([a, d, c]);
+                }
+            }
+        }
+        let mut panels = BTreeMap::new();
+        panels.insert("front".to_string(), (0, per));
+        panels.insert("back".to_string(), (per, 2 * per));
+        let mut seams = BTreeMap::new();
+        seams.insert(
+            "side_seam".to_string(),
+            (vec![3, 7, 11, 15], vec![28, 24, 20, 16]),
+        );
+        let mesh = GarmentMeshInput {
+            vertices: per * 2,
+            triangles,
+            panels,
+            seams,
+        };
+
+        let (atlas, frames) = decode_standalone_zlib(&mesh, &ts_bytes).unwrap();
+        assert_eq!((atlas.width, atlas.height), (24, 16));
+        assert_eq!(frames.len(), 4);
+        assert_eq!(atlas.seam_reversed, vec![true]);
+
+        // Compare first 3 vertices of final frame directly against TypeScript `decodeStandaloneStream`.
+        let ts_expected: [[f64; 3]; 3] = [
+            [
+                0.000_095_457_886_345_684_53,
+                0.002_135_898_917_913_437,
+                0.000_017_313_805_074_081_756,
+            ],
+            [
+                0.066_520_668_566_226_96,
+                0.011_757_483_705_878_258,
+                0.000_017_313_805_074_081_756,
+            ],
+            [
+                0.133_558_511_734_008_8,
+                0.020_033_253_356_814_384,
+                0.000_017_313_805_074_081_756,
+            ],
+        ];
+        for (v, expected) in ts_expected.iter().enumerate() {
+            let diff_mm = dist3(frames[3][v], *expected) * 1000.0;
+            assert!(
+                diff_mm < 1e-3,
+                "Rust vs TS cross-language vertex {v} diff = {diff_mm:.6} mm (must be < 0.001 mm)"
+            );
+        }
+        // Welded seam vertices must coincide to exact 0.0 mm across the decoded TS stream.
+        for &(a, b) in &atlas.seam_pairs {
+            assert_eq!(dist3(frames[3][a], frames[3][b]), 0.0);
+        }
+
+        // Hostile 65535x65535 atlas dimensions must refuse immediately instead of OOM-allocating.
+        let mut hostile_dim = vec![0_u8; FTGV_HEADER_BYTES];
+        hostile_dim[0..4].copy_from_slice(&FTGV_MAGIC);
+        hostile_dim[4..6].copy_from_slice(&FTGV_VERSION.to_le_bytes());
+        hostile_dim[6..8].copy_from_slice(&u16::MAX.to_le_bytes());
+        hostile_dim[8..10].copy_from_slice(&u16::MAX.to_le_bytes());
+        hostile_dim[10] = 12;
+        hostile_dim[11] = FLAG_EMBED_FLAT_UV;
+        let hostile_zlib = miniz_oxide::deflate::compress_to_vec_zlib(&hostile_dim, 1);
+        assert!(decode_standalone_zlib(&mesh, &hostile_zlib).is_err());
+
+        // Unknown header flags and unsupported versions must refuse cleanly.
+        let mut bad_flag = hostile_dim.clone();
+        bad_flag[6..8].copy_from_slice(&24_u16.to_le_bytes());
+        bad_flag[8..10].copy_from_slice(&16_u16.to_le_bytes());
+        bad_flag[11] = FLAG_EMBED_FLAT_UV | 0x80;
+        let bad_flag_zlib = miniz_oxide::deflate::compress_to_vec_zlib(&bad_flag, 1);
+        assert!(decode_standalone_zlib(&mesh, &bad_flag_zlib).is_err());
+
+        let mut bad_ver = bad_flag;
+        bad_ver[4..6].copy_from_slice(&99_u16.to_le_bytes());
+        bad_ver[11] = FLAG_EMBED_FLAT_UV;
+        let bad_ver_zlib = miniz_oxide::deflate::compress_to_vec_zlib(&bad_ver, 1);
+        assert!(decode_standalone_zlib(&mesh, &bad_ver_zlib).is_err());
+
+        // ZLIB decompression bomb (> MAX_FTGV_RAW_BYTES) must refuse cleanly without OOM.
+        let bomb_raw = vec![0_u8; MAX_FTGV_RAW_BYTES + 1024];
+        let bomb_zlib = miniz_oxide::deflate::compress_to_vec_zlib(&bomb_raw, 1);
+        assert!(decode_standalone_zlib(&mesh, &bomb_zlib).is_err());
+
+        // ZigZag varint handles full i64 range including i64::MIN and i64::MAX without overflow.
+        for &val in &[0_i64, 1, -1, 63, -64, 100_000, -100_000, i64::MIN, i64::MAX] {
+            let mut buf = Vec::new();
+            push_signed_varint(&mut buf, val);
+            let mut pos = 0;
+            assert_eq!(read_signed_varint(&buf, &mut pos).unwrap(), val);
+            assert_eq!(pos, buf.len());
+        }
     }
 }
