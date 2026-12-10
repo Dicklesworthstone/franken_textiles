@@ -659,6 +659,44 @@ function parseIntRange(id, label, min, max) {
   return value;
 }
 
+const editedDraftGauges = new Set();
+
+function applyDraftGaugePrior(prefix) {
+  if (editedDraftGauges.has(prefix)) return;
+  const machine = document.getElementById(`${prefix}Machine`).value;
+  const defaults = PANEL_MACHINE_DEFAULTS[machine];
+  if (!defaults) return;
+  document.getElementById(`${prefix}GaugeWales`).value = String(defaults.wales_per_100mm);
+  document.getElementById(`${prefix}GaugeCourses`).value = String(defaults.courses_per_100mm);
+}
+
+function readDraftGauge(prefix, needlePitchMm) {
+  const gauge = { needle_pitch_mm: needlePitchMm };
+  for (const [suffix, key, label, optional] of [
+    ["Wales", "wales_per_100mm", "Gauge stitches per 100 mm", false],
+    ["Courses", "courses_per_100mm", "Gauge rows per 100 mm", false],
+    ["YarnTex", "yarn_tex", "Yarn linear density (tex)", true],
+    ["Thickness", "thickness_mm", "Relaxed fabric thickness (mm)", true],
+  ]) {
+    const raw = document.getElementById(`${prefix}Gauge${suffix}`).value.trim();
+    if (optional && !raw) continue;
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) ||
+        !Number.isFinite(Number(raw)) || Number(raw) <= 0) {
+      throw new Error(`${label} must be a positive finite decimal number.`);
+    }
+    gauge[key] = Number(raw);
+  }
+  gauge.relaxed_after_wash = Boolean(document.getElementById(`${prefix}GaugeRelaxed`).checked);
+  return gauge;
+}
+
+function syncDraftGaugeControls(prefix) {
+  const hasQualification = Boolean(document.getElementById(`${prefix}Qualification`).files[0]);
+  for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
+    document.getElementById(`${prefix}Gauge${suffix}`).disabled = hasQualification;
+  }
+}
+
 function renderSwatch(res, swatchContext) {
   const out = document.getElementById("swatchOut");
   const dl = document.getElementById("swatchDownloads");
@@ -2399,13 +2437,7 @@ runPanelBtn.addEventListener("click", async () => {
       if (request !== latestRequestByKind.panel || !engineReady) return;
       source = { swatch: { qualification_json: qualificationJson, material_sha256: digest } };
     } else {
-      source = { gauge: {
-        wales_per_100mm: defaults.wales_per_100mm,
-        courses_per_100mm: defaults.courses_per_100mm,
-        needle_pitch_mm: defaults.needle_pitch_mm,
-        yarn_tex: defaults.yarn_tex,
-        relaxed_after_wash: false,
-      } };
+      source = { gauge: readDraftGauge("panel", defaults.needle_pitch_mm) };
     }
     const defaultPanelSecondary =
       neckDepth > 0 && defaults.secondary_carrier_id === "2"
@@ -2435,7 +2467,7 @@ runPanelBtn.addEventListener("click", async () => {
         neck_depth_mm: neckDepth,
         rib_hem_courses: rib,
         cam_setting: defaults.cam_setting,
-        yarn_id: "merino-200tex",
+        yarn_id: "workbench-yarn",
         carrier_id: defaults.carrier_id,
         has_hood_or_neck_drawstring: false,
       },
@@ -2660,10 +2692,14 @@ for (const id of ["panelMachine", "panelAgeClass", "panelHem", "panelChest", "pa
   "panelRib", "panelRibKind", "panelNeckWidth", "panelNeckDepth", "panelShoulderPairs", "panelIncreases",
   "panelTexture", "panelZoneStart", "panelZoneEnd", "panelSecondaryCarrier", "panelSecondaryYarn", "panelStripePrimary",
   "panelStripeSecondary", "panelFairIsleMotif", "panelFairIsleTrapFloats",
+  "panelGaugeWales", "panelGaugeCourses", "panelGaugeYarnTex", "panelGaugeThickness", "panelGaugeRelaxed",
   "panelQualification", "panelMaterialSha256"]) {
   const control = document.getElementById(id);
   const changed = () => {
+    if (id.startsWith("panelGauge")) editedDraftGauges.add("panel");
+    if (id === "panelMachine") applyDraftGaugePrior("panel");
     if (id === "panelTexture") updateTextureUi(panelTextureEls());
+    if (id === "panelQualification") syncDraftGaugeControls("panel");
     invalidatePanel();
   };
   control.addEventListener("input", changed);
@@ -3032,6 +3068,7 @@ runPulloverBtn.addEventListener("click", async () => {
       defaultSecondaryCarrier: defaultPulloverSecondary,
     });
     const qualFile = document.getElementById("pulloverQualification").files[0];
+    const manualGauge = qualFile ? null : readDraftGauge("pullover", defaults.needle_pitch_mm);
     const drapeReceiptsFile = document.getElementById("pulloverDrapeReceipts").files[0];
     const pulloverFiles = [qualFile, drapeReceiptsFile].filter(Boolean);
     if (pulloverFiles.some((file) => !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) ||
@@ -3050,33 +3087,39 @@ runPulloverBtn.addEventListener("click", async () => {
     if (request !== latestRequestByKind.pullover || !engineReady) return;
     // Read-only inspection aligns drafted gauge/cam/lot to the supplied qualification while
     // forwarding the exact raw `qualificationJson` text untouched across the WASM boundary.
-    let parsedQual = null;
-    if (qualificationJson) {
+    let gauge = manualGauge;
+    let camSetting = defaults.cam_setting;
+    let yarnId = "workbench-yarn";
+    if (qualFile) {
+      let parsedQual;
       try {
-        const candidate = JSON.parse(qualificationJson);
-        if (candidate && typeof candidate === "object") parsedQual = candidate;
+        parsedQual = JSON.parse(qualificationJson);
       } catch {
-        parsedQual = null;
+        throw new Error("Swatch qualification must contain valid JSON.");
       }
+      if (!parsedQual || typeof parsedQual !== "object" || Array.isArray(parsedQual) ||
+          !Number.isFinite(parsedQual.wales_per_100mm) || parsedQual.wales_per_100mm <= 0 ||
+          !Number.isFinite(parsedQual.courses_per_100mm) || parsedQual.courses_per_100mm <= 0 ||
+          !Number.isFinite(parsedQual.cam_stitch_setting) ||
+          typeof parsedQual.yarn_lot_id !== "string" || !parsedQual.yarn_lot_id.trim()) {
+        throw new Error("Swatch qualification must supply positive stitch and row gauge, a finite cam setting, and a yarn lot ID.");
+      }
+      gauge = {
+        wales_per_100mm: parsedQual.wales_per_100mm,
+        courses_per_100mm: parsedQual.courses_per_100mm,
+        needle_pitch_mm: defaults.needle_pitch_mm,
+        relaxed_after_wash: parsedQual.was_washed_and_blocked === true,
+      };
+      for (const key of ["yarn_tex", "thickness_mm"]) {
+        if (parsedQual[key] === undefined || parsedQual[key] === null) continue;
+        if (!Number.isFinite(parsedQual[key]) || parsedQual[key] <= 0) {
+          throw new Error(`Swatch qualification ${key} must be positive and finite when supplied.`);
+        }
+        gauge[key] = parsedQual[key];
+      }
+      camSetting = parsedQual.cam_stitch_setting;
+      yarnId = parsedQual.yarn_lot_id;
     }
-    const qualWales = Number.isFinite(parsedQual?.wales_per_100mm) && parsedQual.wales_per_100mm > 0
-      ? parsedQual.wales_per_100mm
-      : defaults.wales_per_100mm;
-    const qualCourses = Number.isFinite(parsedQual?.courses_per_100mm) && parsedQual.courses_per_100mm > 0
-      ? parsedQual.courses_per_100mm
-      : defaults.courses_per_100mm;
-    const qualThickness = Number.isFinite(parsedQual?.thickness_mm) && parsedQual.thickness_mm > 0
-      ? parsedQual.thickness_mm
-      : 2.0;
-    const qualCam = Number.isFinite(parsedQual?.cam_stitch_setting)
-      ? parsedQual.cam_stitch_setting
-      : defaults.cam_setting;
-    const qualYarnId = typeof parsedQual?.yarn_lot_id === "string" && parsedQual.yarn_lot_id.trim()
-      ? parsedQual.yarn_lot_id.trim()
-      : "merino-200tex";
-    const relaxedAfterWash = qualFile
-      ? parsedQual?.was_washed_and_blocked === true
-      : machine === "hand-knit";
     const payload = {
       machine,
       spec: {
@@ -3095,20 +3138,13 @@ runPulloverBtn.addEventListener("click", async () => {
         cuff_rib_courses: cuffRib,
         ...(pulloverRibKind !== "rib_1x1" ? { rib_kind: pulloverRibKind } : {}),
         ...(bodyTexture ? { body_texture: bodyTexture } : {}),
-        cam_setting: qualCam,
-        yarn_id: qualYarnId,
+        cam_setting: camSetting,
+        yarn_id: yarnId,
         carrier_id: defaults.carrier_id,
         max_seam_length_mismatch_mm: seamTol,
         has_hood_or_neck_drawstring: false,
       },
-      gauge: {
-        wales_per_100mm: qualWales,
-        courses_per_100mm: qualCourses,
-        needle_pitch_mm: defaults.needle_pitch_mm,
-        yarn_tex: defaults.yarn_tex,
-        thickness_mm: qualThickness,
-        relaxed_after_wash: relaxedAfterWash,
-      },
+      gauge,
       ...(qualFile ? { qualification_json: qualificationJson } : {}),
       ...(drapeReceiptsFile ? { drape_receipts_json: drapeReceiptsJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
@@ -3150,6 +3186,11 @@ for (const id of [
   "pulloverFairIsleMotif",
   "pulloverFairIsleTrapFloats",
   "pulloverSeamTolerance",
+  "pulloverGaugeWales",
+  "pulloverGaugeCourses",
+  "pulloverGaugeYarnTex",
+  "pulloverGaugeThickness",
+  "pulloverGaugeRelaxed",
   "pulloverQualification",
   "pulloverDrapeReceipts",
   "pulloverMaterialSha256",
@@ -3157,7 +3198,10 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
+    if (id.startsWith("pulloverGauge")) editedDraftGauges.add("pullover");
+    if (id === "pulloverMachine") applyDraftGaugePrior("pullover");
     if (id === "pulloverTexture") updateTextureUi(pulloverTextureEls());
+    if (id === "pulloverQualification") syncDraftGaugeControls("pullover");
     invalidatePullover();
     clearError();
     statusEl.textContent = engineReady
@@ -4549,6 +4593,10 @@ selectDyeMode();
 selectDyeExportMode();
 selectShellMode();
 syncDrapeSolverControls();
+applyDraftGaugePrior("panel");
+applyDraftGaugePrior("pullover");
+syncDraftGaugeControls("panel");
+syncDraftGaugeControls("pullover");
 updateExportPatternHandoffUi();
 updateShellHandoffUi();
 updateDrapePatternHandoffUi();

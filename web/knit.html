@@ -184,6 +184,19 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Texture End Course (optional)
       <input id="panelZoneEnd" type="number" min="1" step="1" placeholder="Auto">
     </label>
+    <label>Gauge: stitches per 100 mm
+      <input id="panelGaugeWales" type="number" min="0" step="any" value="16.5">
+    </label>
+    <label>Gauge: rows per 100 mm
+      <input id="panelGaugeCourses" type="number" min="0" step="any" value="22">
+    </label>
+    <label>Yarn linear density (tex, optional)
+      <input id="panelGaugeYarnTex" type="number" min="0" step="any" placeholder="Unknown">
+    </label>
+    <label>Relaxed fabric thickness (mm, optional)
+      <input id="panelGaugeThickness" type="number" min="0" step="any" placeholder="Unknown">
+    </label>
+    <label><input id="panelGaugeRelaxed" type="checkbox"> Gauge measured after washing and relaxation</label>
     <label>Swatch qualification (optional)
       <input id="panelQualification" type="file" accept=".json,application/json">
     </label>
@@ -215,7 +228,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <label><input id="panelFairIsleTrapFloats" type="checkbox" checked> Auto-trap long floats (child/infant &le; 12 mm)</label>
     </span>
   </div>
-  <p>Choose a washed swatch qualification and its material digest to size the panel with that lot’s stitch count, row count, thickness, and cam setting. The draft records the swatch used for subsequent export. With both fields empty, preview gauge is 22 stitches and 30 rows per 100 mm.</p>
+  <p>Starting stitch and row counts are uncalibrated machine-profile priors; replace them with your measured gauge. Machine selections update the priors until you edit a gauge field, then preserve your entries. Leave unknown yarn density and thickness blank, and declare washing only when it was measured. Needle pitch follows the selected machine profile. A swatch qualification and its material digest replace these manual gauge controls with that lot’s stitch count, row count, thickness, and cam setting; the draft records the original qualification for subsequent export. Manual gauge entries do not qualify a production garment or establish wearer fit.</p>
   <div id="panelOut" hidden>
     <p id="panelSummary"></p>
     <div id="panelDownloads" class="downloads"></div>
@@ -445,6 +458,19 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <label>Max Seam Mismatch (mm)
       <input id="pulloverSeamTolerance" type="number" min="0" max="40" step="0.5" value="6">
     </label>
+    <label>Gauge: stitches per 100 mm
+      <input id="pulloverGaugeWales" type="number" min="0" step="any" value="15">
+    </label>
+    <label>Gauge: rows per 100 mm
+      <input id="pulloverGaugeCourses" type="number" min="0" step="any" value="20">
+    </label>
+    <label>Yarn linear density (tex, optional)
+      <input id="pulloverGaugeYarnTex" type="number" min="0" step="any" placeholder="Unknown">
+    </label>
+    <label>Relaxed fabric thickness (mm, optional)
+      <input id="pulloverGaugeThickness" type="number" min="0" step="any" placeholder="Unknown">
+    </label>
+    <label><input id="pulloverGaugeRelaxed" type="checkbox"> Gauge measured after washing and relaxation</label>
     <label>Measured Swatch Qualification JSON (optional)
       <input id="pulloverQualification" type="file" accept=".json,application/json">
     </label>
@@ -482,6 +508,7 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       <label><input id="pulloverFairIsleTrapFloats" type="checkbox" checked> Auto-trap long floats (child/infant &le; 12 mm)</label>
     </span>
   </div>
+  <p>Starting stitch and row counts are uncalibrated machine-profile priors; replace them with your measured gauge. Machine selections update the priors until you edit a gauge field, then preserve your entries. Unknown yarn density and thickness stay blank. Hand knitting does not imply that a swatch was washed: declare washing and relaxation explicitly. Needle pitch follows the selected machine profile. When a qualification file is selected, it supplies the gauge and disables the manual entries; the engine still verifies the original qualification and source material identity.</p>
   <div id="pulloverOut" hidden>
     <h3>Four-Piece Pullover Archive</h3>
     <p id="pulloverSummary"></p>
