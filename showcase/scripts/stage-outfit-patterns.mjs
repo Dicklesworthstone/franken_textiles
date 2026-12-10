@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
+import { clothSheet } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || !existsSync(root)) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT");
@@ -39,24 +40,6 @@ const OUTFITS = {
 const WEARERS = ["toddler-2y", "child-5y"];
 const CARD = { width: 840, height: 560 };
 const json = p => JSON.parse(readFileSync(p, "utf8"));
-// Each garment's cloth colour on the page's pattern pictures and the pattern cards: the costume's usual cloth, a look
-// (the 3D stage's colours are in components/wardrobe/OutfitDrape.tsx).
-// A colour, or one per size where the sizes differ.
-const CLOTH = {
-  zouave: { zouave_bolero: { "toddler-2y": "#2346a0", "child-5y": "#1b2440" }, vest: { "toddler-2y": "#2346a0", "child-5y": "#1b2440" },
-    zouave_trousers: "#8c1f1c", fez: "#8c1f1c",
-    sash: { "toddler-2y": "#2346a0", "child-5y": "#a3201c" } },
-  "zouave-turban": { jacket: "#1f2f5c", trousers: "#8c1f1c", cap: "#8c1f1c", sash: "#1f2a4a", gaiters: "#e8e2d4" },
-  "hussar-dolman": { dolman: "#1d4c52", pelisse: "#1d4c52", breeches: "#e6e0d2", shako: "#1b1b1f" },
-  "hussar-pelisse": { pelisse: "#1d3f66", trousers: "#1d3f66" },
-  "prussian-tunic": { tunic: "#2f4636", trousers: "#1f2229", cap: "#2f4636" },
-  "generals-tunic": { tunic: "#1f2a44", trousers: "#1f2a44" },
-  "dress-tunic": { tunic: { "toddler-2y": "#7a1f2b", "child-5y": "#2f5a3a" }, trousers: "#1f2229" },
-  landsknecht: { doublet: "#7b1f1f", pluderhose: "#b8892e", hat: "#1b1b1f" },
-  "renaissance-dress": { dress: "#2f6b4a", beret: "#2a4a9a" },
-  viking: { tunic: "#6b5a45", undertunic: "#4a3628", bracer: "#3a2a1e" },
-};
-const clothOf = (outfit, garment, wearer) => { const c = CLOTH[outfit]?.[garment]; return typeof c === "object" ? c[wearer] : c; };
 // Reference pictures stay private: nothing published may point at them. A round whose sheet, fit targets or PDF text
 // mentions a photo stops the run before anything is copied (reword it in the workspace, e.g.
 // ~/fittings/outfits-v2/scrub.py, and round again). The drape packer is handed a copy of the drape round's pattern with
@@ -85,21 +68,13 @@ function pdfText(buf) {
   return out;
 }
 const mentionsPhoto = file => PHOTO.test(file.endsWith(".pdf") ? pdfText(readFileSync(file)) : readFileSync(file, "utf8"));
-/** What the cloth solver drapes: the simulated pieces' outlines and cuts. Notes, marks, seam allowances and the
- *  pieces it does not drape (trims, fur strips) can change without making a recorded drape stale. */
+/** What the cloth solver drapes: the simulated pieces' outlines and cuts. Notes, marks, seam allowances, a piece's
+ *  cloth label (cut.material: the solver drapes the pattern's fabric) and the pieces it does not drape (trims, fur
+ *  strips) can change without making a recorded drape stale. */
 const drapeKey = pattern => JSON.stringify(pattern.pieces.filter(p => p.sim !== false).map(p =>
-  ({ id: p.id, cut: p.cut, vertices: p.vertices, edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })) })));
+  ({ id: p.id, cut: p.cut && { ...p.cut, material: undefined }, vertices: p.vertices,
+    edges: p.edges.map(({ id, from, to, curve }) => ({ id, from, to, curve })) })));
 const TMP = mkdtempSync(path.join(tmpdir(), "ftx-stage-outfits-"));
-// A master pattern SVG drawn as cut cloth on paper: pieces filled, stitching and grain in a light thread, the small
-// print (labels, notches, drill holes) hidden. A light cloth keeps dark stitching.
-const BRAID = { "hussar-dolman": "#d8dcd8", zouave: "#c8322e", "zouave-turban": "#c8322e", "renaissance-dress": "#e58fb0" };
-function clothSheet(svg, colour = "#3d4a52", braid = "#d9b45a") {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(colour.slice(i, i + 2), 16)), light = 0.299 * r + 0.587 * g + 0.114 * b > 160;
-  const thread = light ? "#6b6457" : "#fffdf8";
-  return svg.replace(/(<svg[^>]*>)/, `$1<style>svg>rect{fill:#fffdf8}.cut path{fill:${colour};stroke:#202c33;stroke-width:1.6}` +
-    `.sew path{stroke:${thread};stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:${thread}}` +
-    `.decor-soutache *{stroke:${braid}}.fold *{stroke:${thread}}</style>`);
-}
 // package() of the site's hussar drape packer: checks contact on every recorded frame (ftx viewer --check-contact),
 // thins the replay and writes NAME.json / NAME.gz / NAME-summary.json / NAME-pattern.json; never overwrites.
 const PACK = `import runpy, sys, pathlib
@@ -146,9 +121,9 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       copyFileSync(path.join(flat, "fit_spec.json"), path.join(out, "fit.json"));
       chmodSync(path.join(out, "fit.json"), 0o644);
       files.fit = `/exhibits/outfits/${outfit}/${wearer}/${garment}/fit.json`;
-      // The page's picture of the sheet: the same master SVG with the pieces filled in the costume's cloth colour
-      // and the small print hidden (the full-size files keep everything).
-      writeFileSync(path.join(out, "preview.svg"), clothSheet(readFileSync(path.join(out, "pattern.svg"), "utf8"), clothOf(outfit, garment, wearer), BRAID[outfit]));
+      // The page's picture of the sheet: the same master SVG with each piece filled in its own cloth's colour and
+      // the small print hidden (scripts/outfit-cloth.mjs; the full-size files keep everything).
+      writeFileSync(path.join(out, "preview.svg"), clothSheet(readFileSync(path.join(out, "pattern.svg"), "utf8"), outfit, wearer));
       files.preview = `/exhibits/outfits/${outfit}/${wearer}/${garment}/preview.svg`;
       const validation = json(path.join(flat, "validation.json"));
       // The round's own note stays in the workspace: it can speak of the wearer or of reference pictures.

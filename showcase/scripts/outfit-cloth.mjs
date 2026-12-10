@@ -1,0 +1,71 @@
+// The children's costume sheets drawn as cut cloth on paper, for the page (preview.svg) and the outfit cards: each
+// piece filled in the colour of its own cloth, read from the cloth its pattern names (cut.material, printed on the
+// sheet as "Fabric: ..."; a piece without one is the pattern's fabric), so a red collar on a blue coat, a black band on
+// a green shako or the fur on a pelisse show as they are. A look, not a measured fabric.
+// Used by scripts/stage-outfit-patterns.mjs; `node scripts/outfit-cloth.mjs SVG OUTFIT WEARER OUT.svg` draws one sheet.
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+// Every cloth named on a costume sheet. A sheet naming any other refuses to draw: add it here.
+export const CLOTH_COLOURS = {
+  // blues
+  "dark blue wool": "#1d2747", "dark blue wool, lined": "#1f2a44", "royal blue wool": "#2346a0", "blue wool": "#2a4aa0",
+  "light blue wool": "#3f6fc0",
+  // reds
+  "madder red wool": "#8c1f1c", "red wool": "#b0262a", "scarlet wool": "#c02a2a", "crimson wool": "#7a1f2b",
+  "red felt": "#9c1f1c", "rust felt": "#8a3b22",
+  // greens
+  "dark green wool": "#2f4636", "green wool": "#2f7a4f", "bottle green wool": "#24503a",
+  // others
+  "black wool": "#1b1b1f", "black felt": "#1b1b1f", "teal wool": "#1d5c63", "teal felt": "#1d5c63",
+  "yellow wool": "#d9a62a", "pink wool": "#e07fa6", "white wool": "#ece6d6", "white linen": "#ece6d6",
+  "white cotton": "#f3efe6", "natural linen": "#d9ceb4", "buckram": "#e6dcc4",
+  // leather, fur, metal-look
+  "brown leather": "#6b4226", "tan leather": "#a8835a", "black leather": "#232121", "suede": "#7a6550",
+  "dark brown suede": "#4a3628", "brown fur": "#7a5a3c", "dark brown fur": "#3b2a20", "black fur": "#1d1a18",
+  "grey wolf fur": "#9a8f80", "pewter vinyl": "#6e6c68", "bronze vinyl": "#8a6a3c", "horn-coloured felt": "#d8ccb0",
+  // lace and braid as cloth (a lace belt, a lace-covered collar, a sabretache face)
+  "gold lace": "#d9b45a", "silver lace": "#d4d8d4", "gold brocade": "#a8823a", "red velvet": "#9a1f24",
+  "dark brown wool": "#4a3628", "brown wool": "#6b5a45",
+};
+// The braid and embroidery lines (decor kinds soutache and embroidery) of each costume, per size where they differ.
+const GOLD = "#d9b45a", SILVER = "#d8dcd8", RED = "#c8322e";
+export const TRIM = {
+  zouave: { soutache: RED, embroidery: GOLD },
+  "zouave-turban": { soutache: RED, embroidery: GOLD },
+  "hussar-dolman": { "child-5y": { soutache: GOLD, embroidery: GOLD }, "toddler-2y": { soutache: SILVER, embroidery: SILVER } },
+  "hussar-pelisse": { "child-5y": { soutache: GOLD, embroidery: GOLD }, "toddler-2y": { soutache: GOLD, embroidery: RED } },
+  "prussian-tunic": { soutache: RED, embroidery: GOLD },
+  "generals-tunic": { soutache: RED, embroidery: GOLD },
+  "dress-tunic": { soutache: RED, embroidery: GOLD },
+  landsknecht: { soutache: GOLD, embroidery: GOLD },
+  "renaissance-dress": { soutache: "#e58fb0", embroidery: GOLD },
+  viking: { soutache: "#3a2a1e", embroidery: "#3a2a1e" },
+};
+const trimOf = (outfit, wearer) => { const t = TRIM[outfit] ?? {}; return t[wearer] ?? t; };
+const lightness = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return 0.299 * r + 0.587 * g + 0.114 * b; };
+const attr = s => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+const unescapeXml = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/** The master pattern SVG of a costume garment with each piece filled in its cloth's colour, stitching, grain and fold
+ *  in a thread that shows on it, braid and embroidery in the costume's trim colours and the small print (labels,
+ *  notches, drill holes) hidden; the full-size files keep everything. Refuses a cloth missing from CLOTH_COLOURS. */
+export function clothSheet(svg, outfit, wearer) {
+  const cloths = [...new Set([...svg.matchAll(/data-material="([^"]*)"/g)].map(m => unescapeXml(m[1])))];
+  const missing = cloths.filter(c => !(c in CLOTH_COLOURS));
+  if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.map(c => JSON.stringify(c)).join(", ")} (scripts/outfit-cloth.mjs)`);
+  const { soutache = GOLD, embroidery = GOLD } = trimOf(outfit, wearer);
+  const rules = cloths.map(c => {
+    const fill = CLOTH_COLOURS[c], thread = lightness(fill) > 160 ? "#6b6457" : "#fffdf8", g = `g[data-material="${attr(c)}"]`;
+    return `${g}>.cut path{fill:${fill}}${g}>.sew path,${g}>.grain *,${g}>.fold *{stroke:${thread}}`;
+  }).join("");
+  return svg.replace(/(<svg[^>]*>)/, `$1<style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}` +
+    `.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}${rules}` +
+    `.decor-soutache *{stroke:${soutache}}.decor-embroidery *{stroke:${embroidery}}</style>`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [svgPath, outfit, wearer, out] = process.argv.slice(2);
+  if (!out) throw new Error("usage: node scripts/outfit-cloth.mjs SVG OUTFIT WEARER OUT.svg");
+  writeFileSync(out, clothSheet(readFileSync(svgPath, "utf8"), outfit, wearer));
+}
