@@ -46,6 +46,122 @@ pub const NEDO_FIXED_BUDGET_NO_CLAIM: &str = "Fixed-iteration NeDO steps certify
 
 const SETTLE_SPEED_M_S: f64 = 1e-3;
 const SETTLE_QUIET_STEPS: usize = 3;
+/// Minimum clearance (mm) above the ankle joint centre (`head("foot.R/L")`) for the bottom of an
+/// ankle-anchored leg piece's wrap start (`ftx-nts7`), placing the cuff on the narrow lower shin
+/// just above the malleoli so it clears the displayed foot instep before gravity slides it down.
+const ANKLE_START_CLEAR_MM: f64 = 15.0;
+
+/// Thin [`PartFrames`] wrapper that lifts only the `leg_R`/`leg_L` `"ankle"` wrap anchor when a
+/// leg piece anchored at `"ankle"` would otherwise start with its lower edge below the malleoli
+/// inside the displayed foot (`ftx-nts7`). Patterns without an ankle-anchored leg piece keep
+/// zero lift and forward every query unchanged; body landmarks used by drape metrics are never
+/// altered.
+struct AnkleClearedFrames<'a> {
+    inner: &'a dyn PartFrames,
+    lift_r: f64,
+    lift_l: f64,
+}
+
+impl<'a> AnkleClearedFrames<'a> {
+    fn for_mesh(pattern: &Pattern, mesh: &GarmentMesh, inner: &'a dyn PartFrames) -> Self {
+        let mut lift_r = 0.0_f64;
+        let mut lift_l = 0.0_f64;
+        for (k, id) in mesh.instances.iter().enumerate() {
+            let Some(inst) = pattern.instance(id) else {
+                continue;
+            };
+            let Some(piece) = pattern.raw()["pieces"].get(inst.piece_index) else {
+                continue;
+            };
+            let pl = &piece["placement"];
+            if pl.get("part").and_then(Value::as_str) != Some("leg")
+                || pl.get("y0_landmark").and_then(Value::as_str) != Some("ankle")
+                || pl.get("frame_offset_mm").is_some()
+            {
+                continue;
+            }
+            let Ok(physical) = physical_side(piece) else {
+                continue;
+            };
+            let own_limb = inst.mirrored && physical.is_none() && inner.independent_limbs();
+            let is_left = own_limb || physical == Some(Side::L);
+            let key = if is_left { "leg_L" } else { "leg_R" };
+            let Some(ankle_h) = inner.landmark_h(key, "ankle") else {
+                continue;
+            };
+            let mut y0 = pl
+                .get("y0")
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
+            if let Some(sy) = piece
+                .get("sim_scale")
+                .and_then(Value::as_array)
+                .and_then(|a| a.get(1))
+                .and_then(Value::as_f64)
+                .filter(|v| v.is_finite() && *v > 0.0)
+            {
+                y0 *= sy;
+            }
+            let (lo, hi) = mesh.inst_range[k];
+            let y_min = mesh.verts2d[lo..hi]
+                .iter()
+                .map(|p| p.y)
+                .fold(f64::INFINITY, f64::min);
+            if !y_min.is_finite() {
+                continue;
+            }
+            let unlifted_bottom = ankle_h - y0 + y_min;
+            let clear_above = match inner.landmark_h(key, "calf") {
+                Some(calf_h) if calf_h.is_finite() && calf_h > ankle_h => {
+                    ANKLE_START_CLEAR_MM.min(0.5 * (calf_h - ankle_h))
+                }
+                _ => ANKLE_START_CLEAR_MM,
+            };
+            let need = ((ankle_h + clear_above) - unlifted_bottom).max(0.0);
+            if is_left {
+                lift_l = lift_l.max(need);
+            } else {
+                lift_r = lift_r.max(need);
+            }
+        }
+        Self {
+            inner,
+            lift_r,
+            lift_l,
+        }
+    }
+
+    fn max_lift(&self) -> f64 {
+        self.lift_r.max(self.lift_l)
+    }
+}
+
+impl PartFrames for AnkleClearedFrames<'_> {
+    fn frame(&self, part: &str) -> Option<crate::start::PartFrame> {
+        self.inner.frame(part)
+    }
+
+    fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+        let base = self.inner.landmark_h(part, name)?;
+        if name == "ankle" {
+            match part {
+                "leg_R" if self.lift_r > 0.0 => return Some(base + self.lift_r),
+                "leg_L" if self.lift_l > 0.0 => return Some(base + self.lift_l),
+                _ => {}
+            }
+        }
+        Some(base)
+    }
+
+    fn section_radius(&self, part: &str, h: f64) -> f64 {
+        self.inner.section_radius(part, h)
+    }
+
+    fn independent_limbs(&self) -> bool {
+        self.inner.independent_limbs()
+    }
+}
 
 /// An independent, frictionless static comparison from the final dynamic garment state.
 /// It never changes the recorded trajectory, its elapsed time, metrics or subsequent motion.
@@ -847,10 +963,17 @@ fn start_scene(
         construction: opts.construction,
         start_self_repulsion: opts.start_self_repulsion,
     };
+    let cleared_frames = AnkleClearedFrames::for_mesh(pattern, &mesh, body.frames);
+    if cleared_frames.max_lift() > 0.0 {
+        progress(&format!(
+            "start: lifted ankle-anchored leg piece placement +{:.1} mm above the ankle joint to clear the foot",
+            cleared_frames.max_lift()
+        ));
+    }
     let mut scene = crate::scene::build_scene_resolved_with_options(
         pattern,
         mesh,
-        body.frames,
+        &cleared_frames,
         body.collision,
         material,
         elastics,
@@ -3397,5 +3520,198 @@ mod knit_material_report_tests {
             contiguous_group_ranges(&[Some(0), Some(1), Some(0)], 2),
             None
         );
+    }
+
+    #[test]
+    fn ankle_cleared_frames_lifts_only_ankle_leg_pieces_above_malleoli() {
+        struct LegFrames;
+        impl PartFrames for LegFrames {
+            fn frame(&self, _: &str) -> Option<crate::start::PartFrame> {
+                Some(crate::start::PartFrame {
+                    origin: Vec3::new(-0.055, 0.0, 350.0),
+                    up: Vec3::new(0.0, 0.0, 1.0),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(1.0, 0.0, 0.0),
+                })
+            }
+            fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+                match (part, name) {
+                    ("torso", "ankle") => Some(45.0),
+                    ("leg_R" | "leg_L", "ankle") => Some(-305.0),
+                    ("leg_R" | "leg_L", "calf") => Some(-200.0),
+                    ("leg_R" | "leg_L", "waist") => Some(150.0),
+                    _ => None,
+                }
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                30.0
+            }
+        }
+        let cuff_doc = |landmark: &str| {
+            Pattern::new(json!({
+                "schema": "fabric-pattern/1",
+                "units": "mm",
+                "pieces": [{
+                    "id": "cuff",
+                    "cut": {"qty": 2},
+                    "sim_scale": [1.0, 0.5],
+                    "vertices": {"b0": [0, 0], "b1": [200, 0], "t1": [200, 60], "t0": [0, 60]},
+                    "edges": [
+                        {"id": "bottom", "from": "b0", "to": "b1"},
+                        {"id": "end_r", "from": "b1", "to": "t1"},
+                        {"id": "top", "from": "t1", "to": "t0"},
+                        {"id": "end_l", "from": "t0", "to": "b0"}
+                    ],
+                    "placement": {
+                        "part": "leg",
+                        "theta_deg": -90.0,
+                        "x0": 0.0,
+                        "y0_landmark": landmark,
+                        "y0": 30.0,
+                        "radius_mm": 34.0
+                    }
+                }],
+                "seams": []
+            }))
+        };
+        // Ankle cuff: simulated y0 = 15 mm, y_min = 0 -> bottom was ankle - 15 mm; lifted by 30 mm
+        // so bottom starts at ankle + 15 mm cleanly above the malleoli, while torso/calf stay fixed.
+        let ankle_pat = cuff_doc("ankle");
+        let ankle_mesh = build_garment(&ankle_pat, 15.0).unwrap();
+        let lifted = AnkleClearedFrames::for_mesh(&ankle_pat, &ankle_mesh, &LegFrames);
+        assert!((lifted.max_lift() - 30.0).abs() < 1e-12);
+        assert_eq!(lifted.landmark_h("leg_R", "ankle"), Some(-275.0));
+        assert_eq!(lifted.landmark_h("leg_R", "calf"), Some(-200.0));
+        assert_eq!(lifted.landmark_h("torso", "ankle"), Some(45.0));
+        let placed = crate::scene::placements(&ankle_pat, &ankle_mesh, &lifted).unwrap();
+        assert!((placed[0].h0 - (-305.0 + 15.0)).abs() < 1e-12);
+
+        // Calf cuff: zero lift, every landmark bit-identical.
+        let calf_pat = cuff_doc("calf");
+        let calf_mesh = build_garment(&calf_pat, 15.0).unwrap();
+        let unchanged = AnkleClearedFrames::for_mesh(&calf_pat, &calf_mesh, &LegFrames);
+        assert_eq!(unchanged.max_lift(), 0.0);
+        assert_eq!(unchanged.landmark_h("leg_R", "ankle"), Some(-305.0));
+    }
+
+    #[test]
+    fn ankle_cuff_drapes_clear_of_protruding_displayed_foot_on_every_physical_frame() {
+        struct ShinFootFrames;
+        impl PartFrames for ShinFootFrames {
+            fn frame(&self, _: &str) -> Option<crate::start::PartFrame> {
+                Some(crate::start::PartFrame {
+                    origin: Vec3::new(0.0, 0.0, 250.0),
+                    up: Vec3::new(0.0, 0.0, 1.0),
+                    front: Vec3::new(0.0, -1.0, 0.0),
+                    lat: Vec3::new(1.0, 0.0, 0.0),
+                })
+            }
+            fn landmark_h(&self, part: &str, name: &str) -> Option<f64> {
+                match (part, name) {
+                    ("leg_R" | "leg_L", "ankle") => Some(-205.0),
+                    ("leg_R" | "leg_L", "calf") => Some(-100.0),
+                    _ => None,
+                }
+            }
+            fn section_radius(&self, _: &str, _: f64) -> f64 {
+                28.0
+            }
+        }
+        // Closed watertight leg + protruding forward foot below ankle z = 0.045 m
+        // (forefoot reaches y = -0.090 m, far outside the 36 mm ankle-cuff wrap radius).
+        let rings: &[(f64, f64, f64, f64)] = &[
+            (0.000, 0.030, 0.055, -0.035),
+            (0.035, 0.030, 0.055, -0.035),
+            (0.045, 0.028, 0.028, 0.000),
+            (0.060, 0.028, 0.028, 0.000),
+            (0.250, 0.028, 0.028, 0.000),
+        ];
+        const N: usize = 16;
+        let mut verts = Vec::with_capacity(rings.len() * N + 2);
+        for &(z, rx, ry, cy) in rings {
+            for i in 0..N {
+                let (s, c) = det::sin_cos(i as f64 * std::f64::consts::TAU / N as f64);
+                verts.push(Vec3::new(rx * c, cy + ry * s, z));
+            }
+        }
+        let bot_c = verts.len();
+        verts.push(Vec3::new(0.0, -0.035, 0.000));
+        let top_c = verts.len();
+        verts.push(Vec3::new(0.0, 0.0, 0.250));
+        let mut tris = Vec::new();
+        for r in 0..rings.len() - 1 {
+            let a0 = r * N;
+            let b0 = (r + 1) * N;
+            for i in 0..N {
+                let j = (i + 1) % N;
+                tris.push([a0 + i, a0 + j, b0 + j]);
+                tris.push([a0 + i, b0 + j, b0 + i]);
+            }
+        }
+        let last = (rings.len() - 1) * N;
+        for i in 0..N {
+            let j = (i + 1) % N;
+            tris.push([bot_c, j, i]);
+            tris.push([top_c, last + i, last + j]);
+        }
+
+        let frames = ShinFootFrames;
+        let body = DrapeBody {
+            frames: &frames,
+            collision: (&verts, &tris),
+            display: (&verts, &tris),
+            arm_deg: 35.0,
+            arm_pose: None,
+        };
+        let pat = Pattern::new(json!({
+            "schema": "fabric-pattern/1",
+            "units": "mm",
+            "pieces": [{
+                "id": "cuff",
+                "cut": {"qty": 1},
+                "sim_scale": [1.0, 0.5],
+                "vertices": {"b0": [0, 0], "b1": [220, 0], "t1": [220, 60], "t0": [0, 60]},
+                "edges": [
+                    {"id": "bottom", "from": "b0", "to": "b1"},
+                    {"id": "end_r", "from": "b1", "to": "t1"},
+                    {"id": "top", "from": "t1", "to": "t0"},
+                    {"id": "end_l", "from": "t0", "to": "b0"}
+                ],
+                "notches": [],
+                "grain": [[20, 10], [200, 10]],
+                "placement": {
+                    "part": "leg",
+                    "theta_deg": -90.0,
+                    "x0": 0.0,
+                    "y0_landmark": "ankle",
+                    "y0": 30.0,
+                    "radius_mm": 36.0
+                }
+            }],
+            "seams": [{"id": "cuff_join", "a": "cuff/end_r", "b": "cuff/end_l"}]
+        }));
+
+        let run = drape(
+            &pat,
+            &json!({}),
+            &body,
+            &DrapeOptions {
+                sew_steps: 4,
+                drape_steps: 6,
+                spacing: 15.0,
+                ..DrapeOptions::default()
+            },
+            |_| {},
+        )
+        .expect("ankle-anchored cuff must start clear of protruding foot and drape cleanly");
+
+        let mut replay = crate::animation::ReplayContact::new(body.display.0, body.display.1)
+            .expect("leg+foot display mesh");
+        let first_physical = run.fold.fold + run.fold.zip - 1;
+        for (idx, frame) in run.fold.frames.iter().enumerate().skip(first_physical) {
+            replay
+                .check(idx, frame, &run.scene.mesh.faces, None, None)
+                .unwrap_or_else(|e| panic!("physical frame {idx} crossed displayed foot: {e}"));
+        }
     }
 }
