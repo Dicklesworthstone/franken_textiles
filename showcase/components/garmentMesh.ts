@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { publishedGeometry } from "./replayAsset";
+import { decodeFtxgvResponse } from "./geometry-video/streamLoader";
 import { dressCloth } from "./atelier3d/garment";
 import { fabrics } from "./atelier3d/weave";
 import {cuttingTable,sampleIndex} from "./construction/replay";
@@ -46,10 +47,19 @@ export function weaveTexture() {
 
 export async function loadGarment(garment: Garment, signal: AbortSignal) {
   const root = `/exhibits/${garment}`;
-  const [data, buffer]: [Exhibit, ArrayBuffer] = await Promise.all([
-    publishedGeometry(root + ".json", signal).then((r) => r.json()),
-    publishedGeometry(root + ".bin", signal).then((r) => r.arrayBuffer()),
-  ]);
+  const data: Exhibit = await publishedGeometry(root + ".json", signal).then((r) => r.json());
+  // Prefer compact standalone .ftxgv v2 Geometry Video (~17–23 KB, 98.5% smaller than raw FP32 .bin)
+  // when published with SRI and DecompressionStream is available, falling back seamlessly to .bin.
+  if (typeof DecompressionStream !== "undefined") {
+    try {
+      const gvResp = await publishedGeometry(root + ".ftxgv", signal);
+      const { packed } = await decodeFtxgvResponse(data, gvResp);
+      return createGarmentMesh(data, packed);
+    } catch (err) {
+      if (signal.aborted) throw err;
+    }
+  }
+  const buffer = await publishedGeometry(root + ".bin", signal).then((r) => r.arrayBuffer());
   return createGarmentMesh(data, new Float32Array(buffer));
 }
 

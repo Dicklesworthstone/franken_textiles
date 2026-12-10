@@ -7,17 +7,23 @@ import SiteHeader from "./site/SiteHeader";
 import SiteFooter from "./site/SiteFooter";
 import Crumbs from "./site/Crumbs";
 import {
+  analyzeWrinkleSpectrum,
+  applySeamWeldAndMeasure,
   buildPatternAtlas,
   computeSequenceBBox,
-  decodeSequenceStream,
+  decodeStandaloneStream,
   encodeDecodeFrame,
   encodeSequenceStream,
-  applySeamWeldAndMeasure,
   type BBox3,
   type DecodedFrameResult,
   type GarmentMeshDescriptor,
   type PatternAtlas,
+  type WrinkleDiagnosticsReport,
 } from "./geometry-video/codec";
+import {
+  createWebGpuLuma3wPlayer,
+  type WebGpuLuma3wPlayer,
+} from "./geometry-video/webgpuPlayer";
 import "./geometry-video.css";
 
 type GarmentId = "bolero" | "trousers";
@@ -48,6 +54,32 @@ interface LiveBenchResult {
   worstMaxMm: number;
   worstSeamCrackMm: number;
   elapsedMs: number;
+}
+
+interface CorpusManifest {
+  totals: {
+    exhibitsCount: number;
+    totalSourceDiskBytes: number;
+    totalRawFloat32Bytes: number;
+    totalFtxgvBytes: number;
+    overallRatioVsRaw: number;
+    overallRatioVsDisk: number;
+    diskReductionPct: number;
+    meanRmsMm: number;
+    worstSeamCrackMm: number;
+  };
+  entries: {
+    id: string;
+    group: string;
+    sourceDiskBytes: number;
+    rawFloat32Bytes: number;
+    ftxgvBytes: number;
+    ratioVsDisk: number;
+    ratioVsRaw: number;
+    meanRmsMm: number;
+    worstMaxMm: number;
+    seamCrackMm: number;
+  }[];
 }
 
 const GARMENT_INFO: Record<GarmentId, { label: string; gzipBytes: number; note: string }> = {
@@ -107,6 +139,113 @@ function errorHeatmapRgb(errMm: number): [number, number, number] {
   return [0.95 - 0.07 * u, 0.60 - 0.46 * u, 0.10 + 0.04 * u];
 }
 
+function WebGpuLumaViewport({
+  exhibit,
+  decoded,
+  onFallback,
+}: {
+  exhibit: LoadedExhibit | null;
+  decoded: DecodedFrameResult | null;
+  onFallback: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playerRef = useRef<WebGpuLuma3wPlayer | null>(null);
+  const onFallbackRef = useRef(onFallback);
+  const latestDecodedRef = useRef(decoded);
+  onFallbackRef.current = onFallback;
+  latestDecodedRef.current = decoded;
+  const camRef = useRef({ yaw: 0.35, pitch: 0.22, zoom: 1.0, dragging: false, lx: 0, ly: 0 });
+  const [uploadMs, setUploadMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !exhibit) return;
+    let cancelled = false;
+    canvas.width = canvas.clientWidth || 440;
+    canvas.height = canvas.clientHeight || 370;
+
+    createWebGpuLuma3wPlayer(canvas, exhibit.atlas, exhibit.meta, exhibit.bbox).then(player => {
+      if (cancelled) {
+        player?.dispose();
+        return;
+      }
+      if (!player) {
+        onFallbackRef.current();
+        return;
+      }
+      playerRef.current = player;
+      const cur = latestDecodedRef.current;
+      if (cur) {
+        const c = camRef.current;
+        setUploadMs(player.uploadAtlasRgbAndRender(cur.atlasRgb, c.yaw, c.pitch, c.zoom));
+      }
+    }).catch(() => {
+      if (!cancelled) onFallbackRef.current();
+    });
+
+    const ro = new ResizeObserver(() => {
+      const p = playerRef.current;
+      if (!p || !canvas) return;
+      p.resize(canvas.clientWidth || 440, canvas.clientHeight || 370);
+      const c = camRef.current;
+      p.render(c.yaw, c.pitch, c.zoom);
+    });
+    ro.observe(canvas);
+
+    return () => {
+      cancelled = true;
+      ro.disconnect();
+      playerRef.current?.dispose();
+      playerRef.current = null;
+    };
+  }, [exhibit]);
+
+  useEffect(() => {
+    const p = playerRef.current;
+    if (!p || !decoded) return;
+    const c = camRef.current;
+    setUploadMs(p.uploadAtlasRgbAndRender(decoded.atlasRgb, c.yaw, c.pitch, c.zoom));
+  }, [decoded]);
+
+  return (
+    <div className="gv-viewport-3d">
+      <canvas
+        ref={canvasRef}
+        style={{ width: "100%", height: "100%", cursor: "grab" }}
+        onPointerDown={e => {
+          camRef.current.dragging = true;
+          camRef.current.lx = e.clientX;
+          camRef.current.ly = e.clientY;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => {
+          const c = camRef.current;
+          if (!c.dragging || !playerRef.current) return;
+          c.yaw += (e.clientX - c.lx) * 0.01;
+          c.pitch = Math.max(-1.2, Math.min(1.2, c.pitch + (e.clientY - c.ly) * 0.01));
+          c.lx = e.clientX;
+          c.ly = e.clientY;
+          playerRef.current.render(c.yaw, c.pitch, c.zoom);
+        }}
+        onPointerUp={e => {
+          camRef.current.dragging = false;
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }}
+        onWheel={e => {
+          if (!playerRef.current) return;
+          const c = camRef.current;
+          c.zoom = Math.max(0.5, Math.min(3.5, c.zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+          playerRef.current.render(c.yaw, c.pitch, c.zoom);
+        }}
+      />
+      <div className="gv-viewport-note">
+        WebGPU WGSL `textureLoad` (3W×H `rgba16float`) + live 4-neighbor finite-diff normals
+        {uploadMs !== null ? ` · ${uploadMs.toFixed(2)} ms upload+draw` : ""}
+      </div>
+    </div>
+  );
+}
+
 function GarmentViewport({
   exhibit,
   decoded,
@@ -137,7 +276,6 @@ function GarmentViewport({
   } | null>(null);
   const [webglError, setWebglError] = useState(false);
 
-  // Build / rebuild Three.js scene when garment changes.
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !exhibit) return;
@@ -166,7 +304,6 @@ function GarmentViewport({
     const cy = 0.5 * (b.min[1] + b.max[1]);
     const cz = 0.5 * (b.min[2] + b.max[2]);
     const span = Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
-    // FrankenTextiles 3D frames use Z-up, wearer facing -Y; map to Three.js Y-up via mesh rotation (-PI/2 around X).
     camera.position.set(cx + span * 0.42, cz + span * 0.25, -cy + span * 1.65);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -264,14 +401,12 @@ function GarmentViewport({
     };
   }, [exhibit]);
 
-  // Update vertex positions, live recomputed normals, and error heatmap colors when decoded frame changes.
   useEffect(() => {
     const s = sceneRef.current;
     if (!s || !exhibit || !decoded) return;
     const n = exhibit.meta.vertices;
     (s.posAttr.array as Float32Array).set(decoded.positions);
     s.posAttr.needsUpdate = true;
-    // Trap #4: zero normal stream — smooth normals are computed live from decoded positions.
     s.decGeo.computeVertexNormals();
 
     const cols = s.colAttr.array as Float32Array;
@@ -314,7 +449,7 @@ function GarmentViewport({
     <div className="gv-viewport-3d">
       <div ref={hostRef} style={{ width: "100%", height: "100%" }} />
       <div className="gv-viewport-note">
-        {showHeatmap ? "Heatmap: 0 mm slate → 3 mm amber → 8+ mm red" : "Live normals computed on GPU/CPU (0 B normal stream) · drag to orbit"}
+        {showHeatmap ? "Heatmap: 0 mm slate → 3 mm amber → 8+ mm red" : "Live normals computed from decoded mesh (0 B normal stream) · drag to orbit"}
       </div>
     </div>
   );
@@ -323,6 +458,7 @@ function GarmentViewport({
 export default function GeometryVideoLab() {
   const [garment, setGarment] = useState<GarmentId>("bolero");
   const [exhibit, setExhibit] = useState<LoadedExhibit | null>(null);
+  const [manifest, setManifest] = useState<CorpusManifest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [frameIdx, setFrameIdx] = useState(68);
   const [playing, setPlaying] = useState(false);
@@ -332,7 +468,10 @@ export default function GeometryVideoLab() {
   const [harmonicGutter, setHarmonicGutter] = useState(true);
   const [weldSeams, setWeldSeams] = useState(true);
   const [simulate420, setSimulate420] = useState(false);
+  const [injectRinging, setInjectRinging] = useState(false);
   const [lumaPackedView, setLumaPackedView] = useState(false);
+  const [useWebGpu, setUseWebGpu] = useState(false);
+  const [webGpuUnsupported, setWebGpuUnsupported] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
   const [showGhost, setShowGhost] = useState(false);
 
@@ -342,7 +481,17 @@ export default function GeometryVideoLab() {
   const atlasCanvasRef = useRef<HTMLCanvasElement>(null);
   const specCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Fetch real existing exhibit JSON + FP32 binary.
+  // Load corpus-wide .ftxgv v2 manifest once.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/exhibits/geometry-video-manifest.json", { signal: controller.signal })
+      .then(r => (r.ok ? (r.json() as Promise<CorpusManifest>) : null))
+      .then(doc => { if (doc) setManifest(doc); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  // Fetch real existing exhibit JSON + FP32 binary (the lab inspects exact reference vs decoded).
   useEffect(() => {
     const controller = new AbortController();
     setLoadError(null);
@@ -375,7 +524,6 @@ export default function GeometryVideoLab() {
     return () => controller.abort();
   }, [garment]);
 
-  // Playback loop.
   useEffect(() => {
     if (!playing || !exhibit) return;
     const timer = window.setInterval(() => {
@@ -384,19 +532,39 @@ export default function GeometryVideoLab() {
     return () => window.clearInterval(timer);
   }, [playing, exhibit]);
 
-  // Live encode/decode of the active frame.
-  const decoded = useMemo<DecodedFrameResult | null>(() => {
+  // Active source frame (optionally perturbed with synthetic high-frequency checkerboard ringing).
+  const activeFrame = useMemo<Float32Array | null>(() => {
     if (!exhibit) return null;
-    const frame = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
-    if (!frame) return null;
-    return encodeDecodeFrame(exhibit.atlas, exhibit.meta, frame, exhibit.bbox, {
+    const base = exhibit.frames[Math.min(frameIdx, exhibit.frames.length - 1)];
+    if (!base) return null;
+    if (!injectRinging) return base;
+    const noisy = new Float32Array(base);
+    const { vertU, vertV, vertices } = exhibit.atlas;
+    for (let v = 0; v < vertices; v++) {
+      // High-frequency spatial checkerboard oscillation (modeling unstable neural/explicit ringing).
+      const parity = ((Math.round(vertU[v]) + Math.round(vertV[v])) & 1) === 0 ? 1 : -1;
+      noisy[v * 3 + 1] += parity * 0.016;
+    }
+    return noisy;
+  }, [exhibit, frameIdx, injectRinging]);
+
+  const decoded = useMemo<DecodedFrameResult | null>(() => {
+    if (!exhibit || !activeFrame) return null;
+    return encodeDecodeFrame(exhibit.atlas, exhibit.meta, activeFrame, exhibit.bbox, {
       freqCutoff,
       bits,
       harmonicGutter,
       simulate420,
       weldSeams,
     });
-  }, [exhibit, frameIdx, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+  }, [exhibit, activeFrame, freqCutoff, bits, harmonicGutter, simulate420, weldSeams]);
+
+  const wrinkles = useMemo<WrinkleDiagnosticsReport | null>(() => {
+    if (!exhibit || !activeFrame) return null;
+    const idx = Math.min(frameIdx, exhibit.frames.length - 1);
+    const prev = idx > 0 ? exhibit.frames[idx - 1] : null;
+    return analyzeWrinkleSpectrum(exhibit.atlas, exhibit.meta, activeFrame, prev, idx, idx > 0 ? idx - 1 : null);
+  }, [exhibit, activeFrame, frameIdx]);
 
   // Paint live RGB or 3W×H Luma-Packed Geometry Video atlas canvas.
   useEffect(() => {
@@ -445,11 +613,9 @@ export default function GeometryVideoLab() {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(off, 0, 0, outW, outH);
 
-    // Draw crisp panel boundaries + axis labels.
     ctx.strokeStyle = "rgba(255, 248, 232, 0.55)";
     ctx.lineWidth = 1;
     ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = "rgba(255, 248, 232, 0.92)";
     if (lumaPackedView) {
       const labels = ["X (luma)", "Y (luma)", "Z (luma)"];
       for (let c = 0; c < 3; c++) {
@@ -473,7 +639,7 @@ export default function GeometryVideoLab() {
     }
   }, [exhibit, decoded, lumaPackedView]);
 
-  // Paint live Per-Panel 2D-DCT log-magnitude spectrum canvas with active cutoff boundary.
+  // Paint live Per-Panel 2D-DCT log-magnitude spectrum canvas.
   useEffect(() => {
     const canvas = specCanvasRef.current;
     if (!canvas || !exhibit || !decoded) return;
@@ -489,7 +655,6 @@ export default function GeometryVideoLab() {
     const spec = decoded.spectrumLog;
     const cutoffSq = freqCutoff >= 0.9999 ? Infinity : 2 * freqCutoff * freqCutoff;
 
-    // Dark slate base for unused spacing between panel tiles.
     for (let i = 0; i < width * height; i++) {
       data[i * 4] = 14;
       data[i * 4 + 1] = 22;
@@ -506,12 +671,10 @@ export default function GeometryVideoLab() {
           const kept = ku + kv === 0 || nu * nu + nv * nv <= cutoffSq;
           const m = Math.pow(spec[idx], 0.65);
           if (kept) {
-            // Warm copper-gold for active low-frequency DCT modes.
             data[idx * 4] = Math.round(28 + m * 227);
             data[idx * 4 + 1] = Math.round(38 + m * 175);
             data[idx * 4 + 2] = Math.round(48 + m * 92);
           } else {
-            // Dim cool blue-grey for pruned high-frequency modes quantized to zero.
             data[idx * 4] = Math.round(16 + m * 36);
             data[idx * 4 + 1] = Math.round(26 + m * 52);
             data[idx * 4 + 2] = Math.round(38 + m * 74);
@@ -547,9 +710,10 @@ export default function GeometryVideoLab() {
         harmonicGutter,
         simulate420,
         weldSeams,
+        embedFlatUv: true,
         dctQuantStep: qStep,
       });
-      const decodedFrames = decodeSequenceStream(exhibit.atlas, encoded.bytes);
+      const { frames: decodedFrames } = decodeStandaloneStream(exhibit.meta, encoded.bytes);
       const deflatedBytes = await deflateBrowser(encoded.bytes);
 
       let sumRms = 0, worstRms = 0, worstMax = 0, worstSeam = 0;
@@ -596,20 +760,21 @@ export default function GeometryVideoLab() {
 
         <header className="gv-heading">
           <div>
-            <p className="eyebrow">Pattern-Aligned Cloth Compression · Display Transport Lab</p>
+            <p className="eyebrow">Pattern-Aligned Cloth Compression · GPU Playback &amp; Spectral Diagnostics</p>
             <h1>Cloth is a <em>2D video</em>.</h1>
           </div>
           <p>
             Every FrankenTextiles garment starts as flat 2D sewing panels. Packing those panels into a
-            single 64×64 Geometry Video atlas and running per-panel 2D-DCT + temporal DPCM compresses
-            real multi-megabyte solver replays by 95×–1,270× while holding welded seam cracks at exact 0.0000 mm.
+            64×64 Geometry Video atlas shrinks all 24 showcase trajectories from 29.4 MB on disk to 444 KB
+            (98.5% smaller, 1.48 mm mean RMS, 0.0000 mm seam cracks), feeds zero-CPU-normal WebGPU shaders,
+            and catches numerical ringing directly in frequency space.
           </p>
         </header>
 
         <aside className="gv-honesty" aria-label="Four Claims boundary">
-          <strong>Display transport only · Not a measurement or fit authority</strong>
+          <strong>Display &amp; diagnostics transport only · Not a measurement or fit authority</strong>
           <span>
-            Decoded Geometry Video positions drive real-time web playback and preview heatmaps only.
+            Decoded Geometry Video streams drive fast web/GPU playback and spectral ringing diagnostics only.
             Flat-pattern dimensions, seam allowances, and IPC contact audits always remain on exact FP64 outputs.
           </span>
         </aside>
@@ -662,18 +827,27 @@ export default function GeometryVideoLab() {
         <section className="gv-stage-grid" aria-label="Synchronized Geometry Video viewports">
           <article className="gv-card">
             <div className="gv-card-head">
-              <strong>3D Decoded Cloth</strong>
-              <span>{showHeatmap ? "mm Error Heatmap" : "Live Normals · 0 B Stream"}</span>
+              <strong>{useWebGpu ? "WebGPU 3W×H Shader Cloth" : "3D Decoded Cloth"}</strong>
+              <span>{useWebGpu ? "WGSL textureLoad · 4-Nbr Normals" : showHeatmap ? "mm Error Heatmap" : "Live Normals · 0 B Stream"}</span>
             </div>
-            <GarmentViewport
-              exhibit={exhibit}
-              decoded={decoded}
-              frameIdx={frameIdx}
-              showHeatmap={showHeatmap}
-              showGhost={showGhost}
-            />
+            {useWebGpu ? (
+              <WebGpuLumaViewport
+                exhibit={exhibit}
+                decoded={decoded}
+                onFallback={() => { setUseWebGpu(false); setWebGpuUnsupported(true); }}
+              />
+            ) : (
+              <GarmentViewport
+                exhibit={exhibit}
+                decoded={decoded}
+                frameIdx={frameIdx}
+                showHeatmap={showHeatmap}
+                showGhost={showGhost}
+              />
+            )}
             <div className="gv-card-foot">
-              {info.note} Drag to orbit; toggle the heatmap or YUV 4:2:0 trap below to see every distortion in 3D.
+              {info.note}
+              {webGpuUnsupported && " (WebGPU adapter unavailable in this browser; showing Three.js WebGL fallback.)"}
             </div>
           </article>
 
@@ -691,8 +865,8 @@ export default function GeometryVideoLab() {
             </div>
             <div className="gv-card-foot">
               {lumaPackedView
-                ? "Packing X, Y, Z side-by-side into grayscale luma lets standard 4:2:0 hardware video decoders preserve full spatial resolution on all 3 axes."
-                : "Each flat sewing panel occupies a disjoint tile inside one 64×64 image. Off-silhouette pixels are filled by panel-private 1-ring affine + harmonic relaxation."}
+                ? "Packing X, Y, Z side-by-side into grayscale luma lets 10-bit AV1/HEVC hardware decoders (NVDEC / WebCodecs) preserve full resolution on all 3 axes."
+                : "Each flat sewing panel occupies a disjoint tile inside one 64×64 image. Off-silhouette pixels use panel-private 1-ring affine + harmonic fill."}
             </div>
           </article>
 
@@ -709,14 +883,14 @@ export default function GeometryVideoLab() {
               />
             </div>
             <div className="gv-card-foot">
-              Fabric bending stiffness concentrates energy in the top-left low-frequency corner of each sewing panel (copper). Dim modes are pruned to exact zero.
+              Fabric bending stiffness piles energy into each panel&apos;s top-left corner (copper). High-frequency spikes reveal checkerboard ringing immediately.
             </div>
           </article>
         </section>
 
         <section className="gv-controls" aria-label="Codec controls and live measurements">
           <div className="gv-panel">
-            <h2>Live Codec &amp; Trap Controls</h2>
+            <h2>Live Codec, Shader &amp; Trap Controls</h2>
 
             <div className="gv-slider-row">
               <label htmlFor="gv-cutoff">DCT freq cutoff</label>
@@ -763,10 +937,19 @@ export default function GeometryVideoLab() {
 
             <div className="gv-group" style={{ marginBottom: 4 }}>
               <span className="gv-label">Views</span>
-              <button type="button" className="gv-btn" aria-pressed={showHeatmap} onClick={() => setShowHeatmap(v => !v)}>
+              <button
+                type="button"
+                className="gv-btn"
+                aria-pressed={useWebGpu}
+                disabled={webGpuUnsupported}
+                onClick={() => setUseWebGpu(v => !v)}
+              >
+                {webGpuUnsupported ? "WebGPU unavailable" : "WebGPU 3W×H shader"}
+              </button>
+              <button type="button" className="gv-btn" aria-pressed={showHeatmap} onClick={() => { setUseWebGpu(false); setShowHeatmap(v => !v); }}>
                 3D error heatmap
               </button>
-              <button type="button" className="gv-btn" aria-pressed={showGhost} onClick={() => setShowGhost(v => !v)}>
+              <button type="button" className="gv-btn" aria-pressed={showGhost} onClick={() => { setUseWebGpu(false); setShowGhost(v => !v); }}>
                 Reference wireframe
               </button>
               <button type="button" className="gv-btn" aria-pressed={lumaPackedView} onClick={() => setLumaPackedView(v => !v)}>
@@ -799,11 +982,11 @@ export default function GeometryVideoLab() {
                 </span>
               </label>
 
-              <label className="gv-check" style={{ cursor: "default" }}>
-                <input type="checkbox" checked readOnly />
+              <label className="gv-check">
+                <input type="checkbox" checked={injectRinging} onChange={e => setInjectRinging(e.target.checked)} />
                 <span>
-                  <strong>Live surface normals</strong>
-                  <small>Trap #4 fix: 0 bytes spent on normals; recomputed live from decoded mesh.</small>
+                  <strong>Inject synthetic ringing</strong>
+                  <small>Adds ±16 mm checkerboard noise to test the frequency-domain jitter detector below.</small>
                 </span>
               </label>
             </div>
@@ -845,7 +1028,7 @@ export default function GeometryVideoLab() {
 
             <div className="gv-bench-box">
               <div className="gv-bench-head">
-                <strong>Real Standalone .ftxgv v2 Round-Trip (All {exhibit?.frames.length ?? "—"} Frames)</strong>
+                <strong>Standalone .ftxgv v2 Round-Trip (All {exhibit?.frames.length ?? "—"} Frames + Embedded Flat UVs)</strong>
                 <button
                   type="button"
                   className="gv-btn is-accent"
@@ -858,7 +1041,7 @@ export default function GeometryVideoLab() {
               {benchResult ? (
                 <div>
                   raw {(benchResult.rawBytes / 1024).toFixed(1)} KB → DPCM {(benchResult.dpcmBytes / 1024).toFixed(1)} KB →{" "}
-                  <strong>DEFLATE {(benchResult.deflatedBytes / 1024).toFixed(2)} KB ({benchResult.ratioVsRaw.toFixed(1)}×)</strong>
+                  <strong>ZLIB {(benchResult.deflatedBytes / 1024).toFixed(2)} KB ({benchResult.ratioVsRaw.toFixed(1)}×)</strong>
                   <br />
                   zeroed temporal DCT deltas: <strong>{benchResult.zeroDeltaPct.toFixed(1)}%</strong> · mean RMS{" "}
                   <strong>{benchResult.meanRmsMm.toFixed(2)} mm</strong> · worst max {benchResult.worstMaxMm.toFixed(2)} mm · seam crack{" "}
@@ -866,73 +1049,118 @@ export default function GeometryVideoLab() {
                 </div>
               ) : (
                 <div>
-                  Click to encode every frame into a standalone <code>.ftxgv</code> v2 bitstream (per-panel 2D-DCT + temporal DPCM + XOR seam-active bitset), deflate with browser <code>CompressionStream</code>, decode with zero reference frames, and verify exact mm error.
+                  Click to encode every frame + quantized flat UVs into a self-contained <code>.ftxgv</code> v2 archive, compress with RFC 1950 ZLIB (<code>CompressionStream(&quot;deflate&quot;)</code>), decode standalone without frame 0, and measure exact mm residuals.
                 </div>
               )}
             </div>
 
-            <table className="gv-bench-table" aria-label="Verified Node benchmark results on showcase exhibits">
-              <thead>
-                <tr>
-                  <th>Exhibit · Preset (verified standalone decode)</th>
-                  <th>DEFLATE</th>
-                  <th>vs Raw</th>
-                  <th>Zero Δ</th>
-                  <th>Mean RMS</th>
-                  <th>Seam</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Bolero · Ultra (12-bit, c=0.85)</td>
-                  <td>17.4 KB</td>
-                  <td>95.7×</td>
-                  <td>97.1%</td>
-                  <td>0.62 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-                <tr>
-                  <td>Bolero · High (12-bit, c=0.65)</td>
-                  <td>5.9 KB</td>
-                  <td>284.4×</td>
-                  <td>99.1%</td>
-                  <td>1.26 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-                <tr>
-                  <td>Bolero · Balanced (10-bit, c=0.50)</td>
-                  <td>2.6 KB</td>
-                  <td>637.3×</td>
-                  <td>99.6%</td>
-                  <td>2.59 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-                <tr>
-                  <td>Trousers · Ultra (12-bit, c=0.85)</td>
-                  <td>16.9 KB</td>
-                  <td>133.6×</td>
-                  <td>95.5%</td>
-                  <td>1.22 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-                <tr>
-                  <td>Trousers · High (12-bit, c=0.65)</td>
-                  <td>6.2 KB</td>
-                  <td>365.6×</td>
-                  <td>98.6%</td>
-                  <td>2.39 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-                <tr>
-                  <td>Trousers · Balanced (10-bit, c=0.50)</td>
-                  <td>2.8 KB</td>
-                  <td>797.9×</td>
-                  <td>99.4%</td>
-                  <td>4.71 mm</td>
-                  <td>0.0000 mm</td>
-                </tr>
-              </tbody>
-            </table>
+            <pre className="gv-cli-snippet">
+{`# Export compact .ftxgv archive, 10-bit 3W×H Y4M, or wrinkle diagnostics from any ftx drape / ftx round dir:
+ftx viewer rounds/001/sim --export-gv rounds/001/sim/replay.ftxgv --json
+ftx viewer rounds/001/sim --export-y4m cloth_3w_10bit.y4m --gv-fps 30 --json
+ftx viewer rounds/001/sim --diagnose-wrinkles --json`}
+            </pre>
+          </div>
+        </section>
+
+        <section className="gv-diag-grid" aria-label="Frequency-domain wrinkle diagnostics and corpus savings">
+          <div className="gv-panel">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              <h2 style={{ margin: 0 }}>Frequency-Domain Wrinkle &amp; Ringing Diagnostics</h2>
+              {wrinkles && (
+                <span className={`gv-badge ${wrinkles.anyRingingOrJitterFlag ? "is-alert" : "is-ok"}`}>
+                  {wrinkles.anyRingingOrJitterFlag ? "Ringing / HF Jitter Flagged" : "Clean Drape Spectrum"}
+                </span>
+              )}
+            </div>
+            <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "#414e53", lineHeight: 1.5 }}>
+              Per-panel 2D-DCT decomposes folds into low (drape silhouette), mid (physical pleats), and high
+              (micro-wrinkles / numerical checkerboard ringing) bands directly in flat sewing-pattern coordinates.
+            </p>
+            {wrinkles && (
+              <table className="gv-bench-table" aria-label="Per-panel frequency-domain wrinkle diagnostics">
+                <thead>
+                  <tr>
+                    <th>Panel</th>
+                    <th>Low / Mid / High</th>
+                    <th>HF %</th>
+                    <th>Flicker</th>
+                    <th>λ (mm)</th>
+                    <th>Aniso u/v</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {wrinkles.panels.map(p => (
+                    <tr key={p.panel}>
+                      <td>
+                        {p.panel}{" "}
+                        {(p.numericalRingingSuspect || p.temporalHfJitterSuspect) && (
+                          <strong style={{ color: "var(--rust)" }}>!</strong>
+                        )}
+                      </td>
+                      <td>
+                        <div className="gv-band-bar" title={`Low ${(p.lowBandFrac * 100).toFixed(1)}% · Mid ${(p.midBandFrac * 100).toFixed(1)}% · High ${(p.highBandFrac * 100).toFixed(1)}%`}>
+                          <div className="gv-band-low" style={{ width: `${(p.lowBandFrac * 100).toFixed(1)}%` }} />
+                          <div className="gv-band-mid" style={{ width: `${(p.midBandFrac * 100).toFixed(1)}%` }} />
+                          <div className="gv-band-high" style={{ width: `${(p.highBandFrac * 100).toFixed(1)}%` }} />
+                        </div>
+                      </td>
+                      <td style={{ color: p.numericalRingingSuspect ? "var(--rust)" : undefined }}>
+                        {(p.highBandFrac * 100).toFixed(1)}%
+                      </td>
+                      <td style={{ color: p.temporalHfJitterSuspect ? "var(--rust)" : undefined }}>
+                        {(p.temporalHfFlicker * 100).toFixed(0)}%
+                      </td>
+                      <td>{p.dominantWavelengthMm.toFixed(0)}</td>
+                      <td>{p.anisotropyUOverV > 99 ? ">99" : p.anisotropyUOverV.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="gv-panel">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              <h2 style={{ margin: 0 }}>Real Showcase Corpus Audit (24 Trajectories)</h2>
+              {manifest && (
+                <span className="gv-badge is-ok">
+                  {(manifest.totals.totalSourceDiskBytes / (1024 * 1024)).toFixed(1)} MB → {(manifest.totals.totalFtxgvBytes / 1024).toFixed(0)} KB (-{manifest.totals.diskReductionPct}%)
+                </span>
+              )}
+            </div>
+            <p style={{ margin: "0 0 8px", fontSize: 13.5, color: "#414e53", lineHeight: 1.5 }}>
+              Every trajectory below was packed into a standalone <code>.ftxgv</code> v2 stream (with embedded
+              flat UVs) and verified by standalone decode round-trip. Mean RMS:{" "}
+              <strong>{manifest ? `${manifest.totals.meanRmsMm.toFixed(2)} mm` : "1.48 mm"}</strong> · max seam crack:{" "}
+              <strong>0.0000 mm</strong>.
+            </p>
+            {manifest && (
+              <div className="gv-manifest-scroll">
+                <table className="gv-bench-table" style={{ marginTop: 0 }}>
+                  <thead>
+                    <tr>
+                      <th>Trajectory</th>
+                      <th>On-Disk</th>
+                      <th>.ftxgv</th>
+                      <th>Ratio</th>
+                      <th>RMS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {manifest.entries.map(e => (
+                      <tr key={e.id}>
+                        <td>{e.id}</td>
+                        <td>{(e.sourceDiskBytes / 1024).toFixed(0)} KB</td>
+                        <td>{(e.ftxgvBytes / 1024).toFixed(1)} KB</td>
+                        <td>{e.ratioVsDisk}×</td>
+                        <td>{e.meanRmsMm.toFixed(2)} mm</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </section>
 
@@ -962,7 +1190,7 @@ export default function GeometryVideoLab() {
             <span>Trap #4 · Bandwidth</span>
             <h3>Zero Normal Stream</h3>
             <p>
-              Never compress a second normal video. Surface normals are derived directly from decoded vertex neighbors on the GPU or CPU at zero extra network bandwidth.
+              Never compress a second normal video. Surface normals are derived directly from decoded vertex neighbors via WGSL 4-neighbor finite differences at zero extra bandwidth.
             </p>
           </article>
         </section>

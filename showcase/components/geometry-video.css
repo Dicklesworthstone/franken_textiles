@@ -352,10 +352,58 @@
   color: #414e53;
 }
 
+.gv-diag-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 18px;
+}
+.gv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  font: 600 10.5px/1.2 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.gv-badge.is-ok { background: #e3f2ea; color: #165e3b; }
+.gv-badge.is-alert { background: #fbe7e2; color: #a83318; }
+.gv-band-bar {
+  display: flex;
+  height: 8px;
+  width: 110px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #e7dfd0;
+  margin-left: auto;
+}
+.gv-band-low { background: #2c5f78; }
+.gv-band-mid { background: #d4943a; }
+.gv-band-high { background: #c54227; }
+.gv-manifest-scroll {
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid #e4ddd0;
+  border-radius: 4px;
+  margin-top: 10px;
+}
+.gv-cli-snippet {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #18242b;
+  color: #efeae0;
+  font: 400 11.5px/1.5 var(--mono);
+  overflow-x: auto;
+}
+
 @media (max-width: 1040px) {
   .gv-heading,
   .gv-stage-grid,
-  .gv-controls {
+  .gv-controls,
+  .gv-diag-grid {
     grid-template-columns: 1fr;
   }
   .gv-traps { grid-template-columns: repeat(2, minmax(0, 1fr)); }

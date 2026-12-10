@@ -1,14 +1,22 @@
 /**
- * Pattern-Atlas Per-Panel 2D-DCT + Temporal DPCM Geometry Video codec for FrankenTextiles cloth replays.
+ * Pattern-Aligned Per-Panel 2D-DCT + Temporal-DPCM Geometry Video codec (`.ftxgv` v2),
+ * frequency-domain wrinkle/ringing diagnostics, and 10-bit `3W×H` luma frame packing.
+ *
+ * Wire-format & determinism parity with Rust `crates/ftx-export/src/geometry_video.rs`:
+ * - Exact 48-byte FTGV v2 header + optional `FLAG_EMBED_FLAT_UV (0x08)` quantized flat UVs.
+ * - UTF-8 / code-unit sorting (`a < b ? -1 : a > b ? 1 : 0`) matching Rust `String::cmp` / `BTreeMap`.
+ * - `f32`-snapped bounding box + `roundHalfAway` matching Rust `f64::round()`.
+ * - Standard RFC 1950 ZLIB transport (`miniz_oxide::*_zlib` == Node `zlib.deflateSync` == Browser `CompressionStream("deflate")`).
  *
  * Scope & honesty boundary (Four Claims):
- * - Display & web-replay transport only. Decoded positions are NEVER authoritative for flat-pattern
- *   measurements, contact admission, or collision checks (those stay on exact FP64 solver outputs).
- * - Exploits flat 2D sewing-pattern panel coordinates (frame 0 cutting-board layout) + canonical
- *   welded seam pairs so multi-panel garment meshes pack into one compact W × H Geometry Video atlas
- *   with Pattern-Aligned Per-Panel 2D-DCT blocks (eliminating inter-panel step cliffs), panel-private
- *   1-ring tangent-plane + harmonic silhouette fill, and mathematically zero hairline seam cracks.
+ * - Display, diagnostics, and web-replay transport only. Decoded positions are NEVER authoritative
+ *   for flat-pattern measurements, contact admission, or collision checks (those stay on exact FP64 outputs).
  */
+
+export const FLAG_HARMONIC_GUTTER = 0x01;
+export const FLAG_WELD_SEAMS = 0x02;
+export const FLAG_SIMULATE_420 = 0x04;
+export const FLAG_EMBED_FLAT_UV = 0x08;
 
 export interface SeamPairList {
   side_a: number[];
@@ -43,6 +51,8 @@ export interface PatternAtlas {
   height: number;
   vertices: number;
   panels: PanelRect[];
+  /** Original flat 2D pattern coordinates [u0, v0, u1, v1, ...] in metres. */
+  flatUv: Float32Array;
   /** Per-vertex continuous atlas coordinate strictly inside its panel tile's texel centers. */
   vertU: Float32Array;
   vertV: Float32Array;
@@ -64,6 +74,8 @@ export interface PatternAtlas {
   skirtBary: Float32Array;
   /** All seam vertex index pairs flattened [a0, b0, a1, b1, ...] in verified sewn orientation. */
   seamPairs: Int32Array;
+  /** Per-seam orientation (`1` = side_b reversed, `0` = forward) in code-unit sorted `mesh.seams` order. */
+  seamReversed: Uint8Array;
   /** Fraction of atlas texels covered by active garment panels. */
   fillFraction: number;
 }
@@ -84,34 +96,28 @@ export interface EncodeOptions {
   simulate420: boolean;
   /** If true, project sewn seam components to one canonical coordinate (0.0000 mm seam crack). */
   weldSeams: boolean;
+  /** If true, embed quantized flat 2D UVs so the `.ftxgv` decodes standalone without frame 0 `.bin`. */
+  embedFlatUv?: boolean;
   /** Optional quantization step in DCT domain (0 = pure frequency cutoff in single-frame preview). */
   dctQuantStep?: number;
 }
 
 export interface DecodedFrameResult {
-  /** Decoded 3D positions (x, y, z per vertex, metres). */
   positions: Float32Array;
-  /** Encoded/decoded W × H × 3 normalized [0, 1] atlas image for RGB or 3W×H luma display. */
   atlasRgb: Float32Array;
-  /** Assembled per-panel log-magnitude 2D-DCT spectrum [0, 1] of length W × H. */
   spectrumLog: Float32Array;
-  /** Per-vertex Euclidean error in millimetres against reference frame. */
   vertexErrorMm: Float32Array;
   rmsMm: number;
   p95Mm: number;
   maxMm: number;
-  /** Max gap across active sewn seams (mm). Strictly 0 when `weldSeams` is true. */
   maxSeamCrackMm: number;
-  /** Active sewn seam pair count in this frame. */
   activeSeamPairs: number;
-  /** Fraction of per-panel 2D-DCT coefficients equal to exact zero after cutoff & quantization. */
   zeroCoeffFraction: number;
   nonzeroCoeffs: number;
   totalCoeffs: number;
 }
 
 export interface EncodedSequenceStream {
-  /** Self-contained `.ftxgv` raw DPCM bitstream (48-byte header + per-panel temporal-DPCM DCT channels). */
   bytes: Uint8Array;
   bbox: BBox3;
   qStep: number;
@@ -119,6 +125,7 @@ export interface EncodedSequenceStream {
   frames: number;
   width: number;
   height: number;
+  embedFlatUv: boolean;
   zeroDeltaFraction: number;
 }
 
@@ -140,6 +147,40 @@ export interface SequenceCompressionReport {
   perFrameRmsMm: number[];
   perFrameMaxMm: number[];
   perFrameSeamCrackMm: number[];
+}
+
+export interface PanelWrinkleDiagnostics {
+  panel: string;
+  tileW: number;
+  tileH: number;
+  lowBandFrac: number;
+  midBandFrac: number;
+  highBandFrac: number;
+  anisotropyUOverV: number;
+  dominantWavelengthMm: number;
+  temporalHfFlicker: number;
+  numericalRingingSuspect: boolean;
+  temporalHfJitterSuspect: boolean;
+}
+
+export interface WrinkleDiagnosticsReport {
+  diagnosticOnly: true;
+  frameIndex: number;
+  prevFrameIndex: number | null;
+  meanHighBandFrac: number;
+  maxHighBandFrac: number;
+  maxTemporalHfFlicker: number;
+  anyRingingOrJitterFlag: boolean;
+  panels: PanelWrinkleDiagnostics[];
+}
+
+function cmpCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Match Rust `f64::round()` (ties away from zero) identically across JS and Rust. */
+function roundHalfAway(x: number): number {
+  return x >= 0 ? Math.floor(x + 0.5) : -Math.floor(-x + 0.5);
 }
 
 /** Precomputed orthonormal 1D DCT-II cosine matrix of size N × N. */
@@ -224,7 +265,7 @@ export function idct2d(coeff: Float64Array, w: number, h: number, dst?: Float32A
   return out;
 }
 
-/** Compute tight 3D axis-aligned bounding box across one or more frames (padded by 1e-4 m). */
+/** Compute `f32`-snapped padded 3D axis-aligned bounding box across frames (matches Rust `compute_bbox`). */
 export function computeSequenceBBox(frames: ArrayLike<number>[], vertices: number): BBox3 {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -240,27 +281,34 @@ export function computeSequenceBBox(frames: ArrayLike<number>[], vertices: numbe
     }
   }
   const pad = 1e-4;
+  const loX = Math.fround(minX - pad), loY = Math.fround(minY - pad), loZ = Math.fround(minZ - pad);
   return {
-    min: [minX - pad, minY - pad, minZ - pad],
-    max: [Math.max(maxX + pad, minX + 2 * pad), Math.max(maxY + pad, minY + 2 * pad), Math.max(maxZ + pad, minZ + 2 * pad)],
+    min: [loX, loY, loZ],
+    max: [
+      Math.fround(Math.max(maxX + pad, loX + 2 * pad)),
+      Math.fround(Math.max(maxY + pad, loY + 2 * pad)),
+      Math.fround(Math.max(maxZ + pad, loZ + 2 * pad)),
+    ],
   };
 }
 
+/** Extract flat 2D `(u, v) = (x, z)` metres array from a frame-0 cutting-board 3D buffer. */
+export function extractFlatUvFromFrame0(flatFrame: ArrayLike<number>, vertices: number): Float32Array {
+  const flatUv = new Float32Array(vertices * 2);
+  for (let v = 0; v < vertices; v++) {
+    flatUv[v * 2] = flatFrame[v * 3];
+    flatUv[v * 2 + 1] = flatFrame[v * 3 + 2];
+  }
+  return flatUv;
+}
+
 /**
- * Shelf-pack every flat sewing panel from `flatFrame` (frame 0 cutting-board layout: x = u, z = v)
- * into disjoint panel tiles inside a `width × height` Geometry Video atlas.
- *
- * Key invariants:
- * 1. Every vertex in panel `p` maps strictly inside texel centers `[x0 + 0.5 .. x0 + pw - 0.5] ×
- *    [y0 + 0.5 .. y0 + ph - 0.5]`, so bilinear sampling NEVER crosses into another panel tile.
- * 2. Narrow strips (waistbands, cuffs) get at least `minDim = 4` texels across their narrow axis
- *    so they never collapse into 1–2 texel slivers.
- * 3. Every off-panel silhouette texel inside a panel tile is seeded strictly from within that same
- *    panel tile (zero cross-panel bleed).
+ * Build a PatternAtlas directly from 2D flat pattern coordinates `flatUv` (`[u0, v0, ...]` in metres),
+ * matching Rust `ftx_export::geometry_video::build_pattern_atlas` identically.
  */
-export function buildPatternAtlas(
+export function buildPatternAtlasFromUv(
   mesh: GarmentMeshDescriptor,
-  flatFrame: ArrayLike<number>,
+  flatUv: ArrayLike<number>,
   width = 64,
   height = 64,
   sewnFrame?: ArrayLike<number>,
@@ -271,11 +319,12 @@ export function buildPatternAtlas(
 
   interface RawPanel { name: string; lo: number; hi: number; uMin: number; uMax: number; vMin: number; vMax: number; du: number; dv: number }
   const rawPanels: RawPanel[] = [];
-  for (const [name, [lo, hi]] of Object.entries(mesh.panels)) {
+  for (const name of Object.keys(mesh.panels).sort(cmpCodeUnit)) {
+    const [lo, hi] = mesh.panels[name];
     let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
     for (let v = lo; v < hi; v++) {
-      const u = flatFrame[v * 3];
-      const w = flatFrame[v * 3 + 2];
+      const u = flatUv[v * 2];
+      const w = flatUv[v * 2 + 1];
       if (u < uMin) uMin = u;
       if (u > uMax) uMax = u;
       if (w < vMin) vMin = w;
@@ -283,7 +332,7 @@ export function buildPatternAtlas(
     }
     rawPanels.push({ name, lo, hi, uMin, uMax, vMin, vMax, du: Math.max(uMax - uMin, 1e-5), dv: Math.max(vMax - vMin, 1e-5) });
   }
-  rawPanels.sort((a, b) => b.dv - a.dv || b.du - a.du || a.name.localeCompare(b.name));
+  rawPanels.sort((a, b) => Math.round(b.dv * 1000) - Math.round(a.dv * 1000) || Math.round(b.du * 1000) - Math.round(a.du * 1000) || cmpCodeUnit(a.name, b.name));
 
   const tryPack = (scale: number): PanelRect[] | null => {
     const placed: PanelRect[] = [];
@@ -314,6 +363,9 @@ export function buildPatternAtlas(
   const panels = tryPack(loScale) ?? tryPack(loScale * 0.95);
   if (!panels) throw new Error(`Cannot pack ${rawPanels.length} panels into ${width}×${height} atlas`);
 
+  const flatCopy = new Float32Array(n * 2);
+  for (let i = 0; i < n * 2; i++) flatCopy[i] = flatUv[i];
+
   const vertU = new Float32Array(n);
   const vertV = new Float32Array(n);
   const vertPanel = new Int16Array(n).fill(-1);
@@ -323,9 +375,9 @@ export function buildPatternAtlas(
   for (let pi = 0; pi < panels.length; pi++) {
     const p = panels[pi];
     for (let v = p.lo; v < p.hi; v++) {
-      // Strictly inside [x0 + 0.5, x0 + w - 0.5] × [y0 + 0.5, y0 + h - 0.5].
-      vertU[v] = p.x0 + 0.5 + (flatFrame[v * 3] - p.uMin) * p.scaleX;
-      vertV[v] = p.y0 + 0.5 + (flatFrame[v * 3 + 2] - p.vMin) * p.scaleY;
+      if (vertPanel[v] >= 0) throw new Error(`Vertex ${v} is covered by more than one panel`);
+      vertU[v] = p.x0 + 0.5 + (flatCopy[v * 2] - p.uMin) * p.scaleX;
+      vertV[v] = p.y0 + 0.5 + (flatCopy[v * 2 + 1] - p.vMin) * p.scaleY;
       vertPanel[v] = pi;
     }
     for (let ly = 0; ly < p.h; ly++) {
@@ -341,7 +393,6 @@ export function buildPatternAtlas(
   const texelTri = new Int32Array(total).fill(-1);
   const texelBary = new Float32Array(total * 3);
 
-  // Rasterize every triangle strictly within its owning panel tile.
   const tris = mesh.triangles;
   for (let t = 0; t < tris.length; t += 3) {
     const a = tris[t], b = tris[t + 1], c = tris[t + 2];
@@ -381,7 +432,6 @@ export function buildPatternAtlas(
     }
   }
 
-  // Panel-private BFS seeding + 1-ring tangent-plane affine extrapolation strictly within each panel tile.
   const gutterSeed = new Int32Array(total).fill(-1);
   const skirtMask = new Uint8Array(total);
   const skirtTri = new Int32Array(total).fill(-1);
@@ -447,9 +497,12 @@ export function buildPatternAtlas(
     }
   }
 
-  // Flatten seam pairs in verified sewn orientation (opposing CCW panel borders match reversed).
+  // Deterministic code-unit seam key order matching Rust `BTreeMap<String, _>`.
+  const sortedSeamNames = Object.keys(mesh.seams).sort(cmpCodeUnit);
+  const seamReversed = new Uint8Array(sortedSeamNames.length);
   const pairBuf: number[] = [];
-  for (const seam of Object.values(mesh.seams)) {
+  for (let si = 0; si < sortedSeamNames.length; si++) {
+    const seam = mesh.seams[sortedSeamNames[si]];
     const len = Math.min(seam.side_a.length, seam.side_b.length);
     let reverse = true;
     if (sewnFrame && len > 0) {
@@ -463,6 +516,7 @@ export function buildPatternAtlas(
       }
       reverse = revSum <= fwdSum;
     }
+    seamReversed[si] = reverse ? 1 : 0;
     for (let k = 0; k < len; k++) {
       pairBuf.push(seam.side_a[k], reverse ? seam.side_b[len - 1 - k] : seam.side_b[k]);
     }
@@ -473,6 +527,7 @@ export function buildPatternAtlas(
     height,
     vertices: n,
     panels,
+    flatUv: flatCopy,
     vertU,
     vertV,
     vertPanel,
@@ -485,8 +540,20 @@ export function buildPatternAtlas(
     skirtTri,
     skirtBary,
     seamPairs: new Int32Array(pairBuf),
+    seamReversed,
     fillFraction: activeCount / total,
   };
+}
+
+/** Shelf-pack flat sewing panels from a frame-0 cutting-board 3D buffer `(u = x, v = z)`. */
+export function buildPatternAtlas(
+  mesh: GarmentMeshDescriptor,
+  flatFrame: ArrayLike<number>,
+  width = 64,
+  height = 64,
+  sewnFrame?: ArrayLike<number>,
+): PatternAtlas {
+  return buildPatternAtlasFromUv(mesh, extractFlatUvFromFrame0(flatFrame, mesh.vertices), width, height, sewnFrame);
 }
 
 /** Rasterize one 3D frame into 3 normalized [0, 1] channels of length W × H (panel-private fill). */
@@ -521,7 +588,6 @@ export function rasterizeFrame(
   }
 
   if (harmonicGutter) {
-    // Panel-private silhouette fill: each panel tile fills ONLY its own off-silhouette pixels.
     for (const p of panels) {
       for (let ly = 0; ly < p.h; ly++) {
         const gy = p.y0 + ly;
@@ -571,6 +637,28 @@ export function rasterizeFrame(
     }
   }
   return [chX, chY, chZ];
+}
+
+/** Pack normalized `[chX, chY, chZ]` into a `3W×H` 10-bit `Uint16Array` grayscale luma frame (`0..1023`). */
+export function packLuma3wFrame10Bit(
+  chX: Float32Array,
+  chY: Float32Array,
+  chZ: Float32Array,
+  width: number,
+  height: number,
+): Uint16Array {
+  const out = new Uint16Array(width * 3 * height);
+  const w3 = width * 3;
+  for (let y = 0; y < height; y++) {
+    const sRow = y * width;
+    const dRow = y * w3;
+    for (let x = 0; x < width; x++) {
+      out[dRow + x] = Math.round(Math.max(0, Math.min(1, chX[sRow + x])) * 1023);
+      out[dRow + width + x] = Math.round(Math.max(0, Math.min(1, chY[sRow + x])) * 1023);
+      out[dRow + width * 2 + x] = Math.round(Math.max(0, Math.min(1, chZ[sRow + x])) * 1023);
+    }
+  }
+  return out;
 }
 
 /** Apply BT.709 RGB -> YCbCr -> 2×2 chroma box-downsample -> RGB to demonstrate Trap #2 (YUV 4:2:0). */
@@ -642,11 +730,7 @@ export function sampleAtlasToVertices(
   return pos;
 }
 
-/**
- * Union-find canonical seam welding using an explicit boolean/bitmask `activeMask` (length = pairCount)
- * OR a `reference` frame (coincident within 1 mm). Every connected component of active seam vertices
- * receives the exact same mean decoded coordinate, making hairline seam cracks mathematically 0.0000 mm.
- */
+/** Union-find canonical seam welding using an explicit bitmask `activeBits`. */
 export function applySeamWeldFromMask(
   decoded: Float32Array,
   seamPairs: Int32Array,
@@ -767,7 +851,6 @@ export function applySeamWeldAndMeasure(
   return { maxCrackMm: Math.sqrt(maxCrackSq) * 1000, activePairs };
 }
 
-/** Extract one panel tile `(p.x0, p.y0, p.w, p.h)` from a full W × H channel buffer. */
 function extractPanelBlock(ch: Float32Array, atlasW: number, p: PanelRect): Float32Array {
   const block = new Float32Array(p.w * p.h);
   for (let ly = 0; ly < p.h; ly++) {
@@ -778,7 +861,6 @@ function extractPanelBlock(ch: Float32Array, atlasW: number, p: PanelRect): Floa
   return block;
 }
 
-/** Copy a reconstructed panel tile back into a full W × H channel buffer. */
 function writePanelBlock(dst: Float32Array, atlasW: number, p: PanelRect, block: Float32Array) {
   for (let ly = 0; ly < p.h; ly++) {
     const dstOff = (p.y0 + ly) * atlasW + p.x0;
@@ -787,10 +869,7 @@ function writePanelBlock(dst: Float32Array, atlasW: number, p: PanelRect, block:
   }
 }
 
-/**
- * Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT, returning decoded
- * vertex positions, live RGB atlas pixels, per-panel DCT spectrum canvas, and exact error metrics.
- */
+/** Encode and decode one cloth frame through Pattern-Aligned Per-Panel 2D-DCT. */
 export function encodeDecodeFrame(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
@@ -833,7 +912,7 @@ export function encodeDecodeFrame(
           if (ku + kv > 0 && nu * nu + nv * nv > cutoffSq) {
             dct[bIdx] = 0;
           } else if (qStep > 0) {
-            dct[bIdx] = Math.round(dct[bIdx] / qStep) * qStep;
+            dct[bIdx] = roundHalfAway(dct[bIdx] / qStep) * qStep;
           }
           if (dct[bIdx] !== 0) nonzeroCoeffs++;
         }
@@ -899,7 +978,127 @@ export function encodeDecodeFrame(
   };
 }
 
-/** Write signed zigzag-varint into byte array (deterministic, zero-dependency entropy packer). */
+/** Frequency-domain drape, wrinkle wavelength, warp/weft anisotropy, and numerical ringing diagnostics. */
+export function analyzeWrinkleSpectrum(
+  atlas: PatternAtlas,
+  mesh: GarmentMeshDescriptor,
+  frame: ArrayLike<number>,
+  prevFrame: ArrayLike<number> | null,
+  frameIndex: number,
+  prevFrameIndex: number | null = null,
+): WrinkleDiagnosticsReport {
+  const bbox = prevFrame
+    ? computeSequenceBBox([prevFrame, frame], atlas.vertices)
+    : computeSequenceBBox([frame], atlas.vertices);
+  const chCur = rasterizeFrame(atlas, mesh, frame, bbox, true);
+  const chPrev = prevFrame ? rasterizeFrame(atlas, mesh, prevFrame, bbox, true) : null;
+
+  const panels: PanelWrinkleDiagnostics[] = [];
+  let sumHf = 0, maxHf = 0, maxFlicker = 0;
+  let anyFlag = false;
+
+  for (const p of atlas.panels) {
+    const blockLen = p.w * p.h;
+    const denomU = Math.max(1, p.w - 1);
+    const denomV = Math.max(1, p.h - 1);
+    const spanUMm = ((p.w - 1) / p.scaleX) * 1000;
+    const spanVMm = ((p.h - 1) / p.scaleY) * 1000;
+
+    let eLow = 0, eMid = 0, eHigh = 0;
+    let eUDom = 0, eVDom = 0;
+    let dtTotal = 0, dtHigh = 0;
+    const modeEnergy = new Float64Array(blockLen);
+
+    for (let c = 0; c < 3; c++) {
+      const dctCur = dct2d(extractPanelBlock(chCur[c], atlas.width, p), p.w, p.h);
+      const dctPrev = chPrev ? dct2d(extractPanelBlock(chPrev[c], atlas.width, p), p.w, p.h) : null;
+
+      for (let kv = 0; kv < p.h; kv++) {
+        const nv = kv / denomV;
+        for (let ku = 0; ku < p.w; ku++) {
+          if (ku + kv < 2) continue;
+          const nu = ku / denomU;
+          const idx = kv * p.w + ku;
+          const r = Math.sqrt(0.5 * (nu * nu + nv * nv));
+          const e = dctCur[idx] * dctCur[idx];
+          modeEnergy[idx] += e;
+          if (r <= 0.25) eLow += e;
+          else if (r <= 0.45) eMid += e;
+          else eHigh += e;
+          if (nu > nv) eUDom += e;
+          else if (nv > nu) eVDom += e;
+          if (dctPrev) {
+            const diff = dctCur[idx] - dctPrev[idx];
+            const de = diff * diff;
+            dtTotal += de;
+            if (r > 0.45) dtHigh += de;
+          }
+        }
+      }
+    }
+
+    const eAc = Math.max(1e-18, eLow + eMid + eHigh);
+    const lowBandFrac = eLow / eAc;
+    const midBandFrac = eMid / eAc;
+    const highBandFrac = eHigh / eAc;
+    const anisotropyUOverV = eUDom / Math.max(1e-18, eVDom);
+    const temporalHfFlicker = dtTotal > 1e-14 ? dtHigh / dtTotal : 0;
+
+    let bestIdx = 0, bestE = -1;
+    for (let kv = 0; kv < p.h; kv++) {
+      for (let ku = 0; ku < p.w; ku++) {
+        if (ku + kv < 2) continue;
+        const idx = kv * p.w + ku;
+        if (modeEnergy[idx] > bestE) {
+          bestE = modeEnergy[idx];
+          bestIdx = idx;
+        }
+      }
+    }
+    let dominantWavelengthMm = 0;
+    if (bestE > 0) {
+      const ku = bestIdx % p.w;
+      const kv = (bestIdx - ku) / p.w;
+      const kU = ku / (2 * Math.max(1, spanUMm));
+      const kV = kv / (2 * Math.max(1, spanVMm));
+      const kMag = Math.hypot(kU, kV);
+      if (kMag > 1e-9) dominantWavelengthMm = 1 / kMag;
+    }
+
+    const numericalRingingSuspect = highBandFrac > 0.12;
+    const temporalHfJitterSuspect = temporalHfFlicker > 0.35;
+    if (numericalRingingSuspect || temporalHfJitterSuspect) anyFlag = true;
+    sumHf += highBandFrac;
+    if (highBandFrac > maxHf) maxHf = highBandFrac;
+    if (temporalHfFlicker > maxFlicker) maxFlicker = temporalHfFlicker;
+
+    panels.push({
+      panel: p.name,
+      tileW: p.w,
+      tileH: p.h,
+      lowBandFrac,
+      midBandFrac,
+      highBandFrac,
+      anisotropyUOverV,
+      dominantWavelengthMm,
+      temporalHfFlicker,
+      numericalRingingSuspect,
+      temporalHfJitterSuspect,
+    });
+  }
+
+  return {
+    diagnosticOnly: true,
+    frameIndex,
+    prevFrameIndex,
+    meanHighBandFrac: sumHf / Math.max(1, atlas.panels.length),
+    maxHighBandFrac: maxHf,
+    maxTemporalHfFlicker: maxFlicker,
+    anyRingingOrJitterFlag: anyFlag,
+    panels,
+  };
+}
+
 function pushSignedVarint(out: number[], val: number) {
   let u = val >= 0 ? val * 2 : -val * 2 - 1;
   while (u >= 0x80) {
@@ -909,15 +1108,18 @@ function pushSignedVarint(out: number[], val: number) {
   out.push(u);
 }
 
-/** Read signed zigzag-varint from byte array at cursor `{ pos }`. */
 function readSignedVarint(buf: Uint8Array, cur: { pos: number }): number {
   let u = 0;
   let mul = 1;
-  while (cur.pos < buf.length) {
+  let shift = 0;
+  for (;;) {
+    if (cur.pos >= buf.length) throw new Error("Truncated varint in FTGV stream");
+    if (shift >= 53) throw new Error("Varint overflow in FTGV stream");
     const b = buf[cur.pos++];
     u += (b & 0x7f) * mul;
     if ((b & 0x80) === 0) break;
     mul *= 128;
+    shift += 7;
   }
   return (u % 2 === 0) ? u / 2 : -((u + 1) / 2);
 }
@@ -937,7 +1139,191 @@ export function buildZigzagOrder(width: number, height: number): Int32Array {
   return scanOrder;
 }
 
-/** Encode a cloth sequence into a real, decodable `.ftxgv` Per-Panel 2D-DCT + Temporal-DPCM bitstream. */
+function pushEmbeddedFlatUv(out: number[], atlas: PatternAtlas, mesh: GarmentMeshDescriptor) {
+  const { flatUv, vertices, panels } = atlas;
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  for (let v = 0; v < vertices; v++) {
+    const u = flatUv[v * 2], w = flatUv[v * 2 + 1];
+    if (u < uMin) uMin = u;
+    if (u > uMax) uMax = u;
+    if (w < vMin) vMin = w;
+    if (w > vMax) vMax = w;
+  }
+  const u0 = Math.fround(uMin), v0 = Math.fround(vMin);
+  const u1 = Math.fround(Math.max(uMax, uMin + 1e-5));
+  const v1 = Math.fround(Math.max(vMax, vMin + 1e-5));
+  const spanU = u1 - u0, spanV = v1 - v0;
+
+  const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
+  const seamCount = atlas.seamReversed.length;
+  const orientBytes = Math.ceil(seamCount / 8);
+  const hdr = new Uint8Array(20 + vertices * 4 + 2 + panels.length * 10 + 2 + orientBytes);
+  const view = new DataView(hdr.buffer);
+  view.setUint32(0, vertices, true);
+  view.setFloat32(4, u0, true);
+  view.setFloat32(8, v0, true);
+  view.setFloat32(12, u1, true);
+  view.setFloat32(16, v1, true);
+  for (let v = 0; v < vertices; v++) {
+    const qu = Math.round(Math.max(0, Math.min(1, (flatUv[v * 2] - u0) / spanU)) * 65535);
+    const qv = Math.round(Math.max(0, Math.min(1, (flatUv[v * 2 + 1] - v0) / spanV)) * 65535);
+    view.setUint16(20 + v * 4, qu, true);
+    view.setUint16(20 + v * 4 + 2, qv, true);
+  }
+  let off = 20 + vertices * 4;
+  view.setUint16(off, panels.length, true);
+  off += 2;
+  for (const p of panels) {
+    const nameIdx = Math.max(0, sortedNames.indexOf(p.name));
+    view.setUint16(off, nameIdx, true);
+    view.setUint16(off + 2, p.x0, true);
+    view.setUint16(off + 4, p.y0, true);
+    view.setUint16(off + 6, p.w, true);
+    view.setUint16(off + 8, p.h, true);
+    off += 10;
+  }
+  view.setUint16(off, seamCount, true);
+  off += 2;
+  for (let si = 0; si < seamCount; si++) {
+    if (atlas.seamReversed[si]) hdr[off + (si >> 3)] |= 1 << (si & 7);
+  }
+  for (let i = 0; i < hdr.length; i++) out.push(hdr[i]);
+}
+
+function readEmbeddedFlatUv(
+  bytes: Uint8Array,
+  cur: { pos: number },
+): { flatUv: Float32Array; tiles: [number, number, number, number, number][]; seamReversed: Uint8Array } {
+  if (cur.pos + 20 > bytes.length) throw new Error("Truncated embedded flat_uv header");
+  const view = new DataView(bytes.buffer, bytes.byteOffset + cur.pos, bytes.byteLength - cur.pos);
+  const n = view.getUint32(0, true);
+  const u0 = view.getFloat32(4, true);
+  const v0 = view.getFloat32(8, true);
+  const u1 = view.getFloat32(12, true);
+  const v1 = view.getFloat32(16, true);
+  cur.pos += 20;
+  if (!Number.isFinite(u0) || !Number.isFinite(v0) || !Number.isFinite(u1) || !Number.isFinite(v1) || u1 < u0 || v1 < v0) {
+    throw new Error("Invalid embedded flat_uv bounds");
+  }
+  if (cur.pos + n * 4 + 2 > bytes.length) throw new Error("Truncated embedded flat_uv payload");
+  const uv = new Float32Array(n * 2);
+  const dView = new DataView(bytes.buffer, bytes.byteOffset + cur.pos, n * 4 + 2);
+  const spanU = u1 - u0, spanV = v1 - v0;
+  for (let i = 0; i < n; i++) {
+    uv[i * 2] = u0 + (dView.getUint16(i * 4, true) / 65535) * spanU;
+    uv[i * 2 + 1] = v0 + (dView.getUint16(i * 4 + 2, true) / 65535) * spanV;
+  }
+  const panelCount = dView.getUint16(n * 4, true);
+  cur.pos += n * 4 + 2;
+  if (cur.pos + panelCount * 10 + 2 > bytes.length) throw new Error("Truncated embedded panel tiles");
+  const tView = new DataView(bytes.buffer, bytes.byteOffset + cur.pos, panelCount * 10 + 2);
+  const tiles: [number, number, number, number, number][] = [];
+  for (let i = 0; i < panelCount; i++) {
+    tiles.push([
+      tView.getUint16(i * 10, true),
+      tView.getUint16(i * 10 + 2, true),
+      tView.getUint16(i * 10 + 4, true),
+      tView.getUint16(i * 10 + 6, true),
+      tView.getUint16(i * 10 + 8, true),
+    ]);
+  }
+  const seamCount = tView.getUint16(panelCount * 10, true);
+  cur.pos += panelCount * 10 + 2;
+  const orientBytes = Math.ceil(seamCount / 8);
+  if (cur.pos + orientBytes > bytes.length) throw new Error("Truncated embedded seam orientation bitmask");
+  const seamReversed = new Uint8Array(seamCount);
+  for (let si = 0; si < seamCount; si++) {
+    seamReversed[si] = (bytes[cur.pos + (si >> 3)] >> (si & 7)) & 1;
+  }
+  cur.pos += orientBytes;
+  return { flatUv: uv, tiles, seamReversed };
+}
+
+function buildPatternAtlasWithExplicitTiles(
+  mesh: GarmentMeshDescriptor,
+  flatUv: Float32Array,
+  width: number,
+  height: number,
+  tiles: [number, number, number, number, number][],
+  seamReversed: Uint8Array,
+): PatternAtlas {
+  const n = mesh.vertices;
+  if (n === 0 || flatUv.length !== n * 2) throw new Error("Embedded flat_uv length does not match mesh.vertices");
+  const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
+  if (tiles.length !== sortedNames.length) throw new Error("Embedded panel count does not match mesh.panels");
+  const panels: PanelRect[] = [];
+  for (const [nameIdx, x0, y0, w, h] of tiles) {
+    const name = sortedNames[nameIdx];
+    if (!name) throw new Error("Embedded panel index out of range");
+    const [lo, hi] = mesh.panels[name];
+    if (w < 2 || h < 2 || x0 + w > width || y0 + h > height || lo >= hi || hi > n) {
+      throw new Error("Embedded panel tile out of atlas bounds");
+    }
+    let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+    for (let v = lo; v < hi; v++) {
+      const u = flatUv[v * 2], vv = flatUv[v * 2 + 1];
+      if (u < uMin) uMin = u;
+      if (u > uMax) uMax = u;
+      if (vv < vMin) vMin = vv;
+      if (vv > vMax) vMax = vv;
+    }
+    const du = Math.max(uMax - uMin, 1e-5);
+    const dv = Math.max(vMax - vMin, 1e-5);
+    panels.push({ name, lo, hi, x0, y0, w, h, uMin, vMin, scaleX: (w - 1) / du, scaleY: (h - 1) / dv });
+  }
+  const vertU = new Float32Array(n);
+  const vertV = new Float32Array(n);
+  const vertPanel = new Int16Array(n).fill(-1);
+  for (let pi = 0; pi < panels.length; pi++) {
+    const p = panels[pi];
+    for (let v = p.lo; v < p.hi; v++) {
+      if (vertPanel[v] >= 0) throw new Error(`Vertex ${v} is covered by more than one panel`);
+      vertU[v] = p.x0 + 0.5 + (flatUv[v * 2] - p.uMin) * p.scaleX;
+      vertV[v] = p.y0 + 0.5 + (flatUv[v * 2 + 1] - p.vMin) * p.scaleY;
+      vertPanel[v] = pi;
+    }
+  }
+  for (let v = 0; v < n; v++) {
+    if (vertPanel[v] < 0) throw new Error(`Vertex ${v} is not covered by any panel`);
+  }
+  const sortedSeamNames = Object.keys(mesh.seams).sort(cmpCodeUnit);
+  if (seamReversed.length !== sortedSeamNames.length) {
+    throw new Error("Embedded seam count does not match mesh.seams");
+  }
+  const pairBuf: number[] = [];
+  for (let si = 0; si < sortedSeamNames.length; si++) {
+    const seam = mesh.seams[sortedSeamNames[si]];
+    const len = Math.min(seam.side_a.length, seam.side_b.length);
+    const rev = seamReversed[si] !== 0;
+    for (let k = 0; k < len; k++) {
+      pairBuf.push(seam.side_a[k], rev ? seam.side_b[len - 1 - k] : seam.side_b[k]);
+    }
+  }
+  const total = width * height;
+  return {
+    width,
+    height,
+    vertices: n,
+    panels,
+    flatUv,
+    vertU,
+    vertV,
+    vertPanel,
+    texelMask: new Uint8Array(total),
+    texelPanel: new Int16Array(total).fill(-1),
+    texelTri: new Int32Array(total).fill(-1),
+    texelBary: new Float32Array(total * 3),
+    gutterSeed: new Int32Array(total).fill(-1),
+    skirtMask: new Uint8Array(total),
+    skirtTri: new Int32Array(total).fill(-1),
+    skirtBary: new Float32Array(total * 3),
+    seamPairs: new Int32Array(pairBuf),
+    seamReversed,
+    fillFraction: 0,
+  };
+}
+
+/** Encode a cloth sequence into a real, decodable `.ftxgv` v2 Per-Panel 2D-DCT + Temporal-DPCM bitstream. */
 export function encodeSequenceStream(
   atlas: PatternAtlas,
   mesh: GarmentMeshDescriptor,
@@ -950,10 +1336,9 @@ export function encodeSequenceStream(
   const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
   const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
   const qStep = options.dctQuantStep && options.dctQuantStep > 0 ? options.dctQuantStep : 2.0 / levels;
+  const embedFlatUv = options.embedFlatUv ?? false;
   const panelScans = panels.map(p => buildZigzagOrder(p.w, p.h));
 
-  // 48-byte little-endian header: magic "FTGV" (4B), ver=2 (2B), width (2B), height (2B),
-  // bits (1B), flags (1B), frames (4B), bbox min/max f32×6 (24B), qStep f64 (8B).
   const header = new Uint8Array(48);
   const view = new DataView(header.buffer);
   header[0] = 0x46; header[1] = 0x54; header[2] = 0x47; header[3] = 0x56;
@@ -961,7 +1346,11 @@ export function encodeSequenceStream(
   view.setUint16(6, width, true);
   view.setUint16(8, height, true);
   header[10] = options.bits;
-  header[11] = (options.harmonicGutter ? 1 : 0) | (options.weldSeams ? 2 : 0) | (options.simulate420 ? 4 : 0);
+  header[11] =
+    (options.harmonicGutter ? FLAG_HARMONIC_GUTTER : 0) |
+    (options.weldSeams ? FLAG_WELD_SEAMS : 0) |
+    (options.simulate420 ? FLAG_SIMULATE_420 : 0) |
+    (embedFlatUv ? FLAG_EMBED_FLAT_UV : 0);
   view.setUint32(12, frames.length, true);
   view.setFloat32(16, bbox.min[0], true);
   view.setFloat32(20, bbox.min[1], true);
@@ -972,6 +1361,8 @@ export function encodeSequenceStream(
   view.setFloat64(40, qStep, true);
 
   const stream: number[] = Array.from(header);
+  if (embedFlatUv) pushEmbeddedFlatUv(stream, atlas, mesh);
+
   const pairCount = atlas.seamPairs.length >> 1;
   const maskBytes = options.weldSeams ? Math.ceil(pairCount / 8) : 0;
   const prevSeamMask = new Uint8Array(maskBytes);
@@ -985,7 +1376,6 @@ export function encodeSequenceStream(
   let zeroDeltasAll = 0;
 
   for (let fi = 0; fi < frames.length; fi++) {
-    // Store standalone XOR-delta seam-active bitset so the decoder never needs reference frames.
     if (options.weldSeams && maskBytes > 0) {
       const ref = frames[fi];
       const curMask = new Uint8Array(maskBytes);
@@ -1016,7 +1406,7 @@ export function encodeSequenceStream(
           const kv = (idx - ku) / p.w;
           const nu = ku / Math.max(1, p.w - 1);
           const nv = kv / Math.max(1, p.h - 1);
-          const q = (ku + kv > 0 && nu * nu + nv * nv > cutoffSq) ? 0 : Math.round(dct[idx] / qStep);
+          const q = (ku + kv > 0 && nu * nu + nv * nv > cutoffSq) ? 0 : roundHalfAway(dct[idx] / qStep);
           curQ[idx] = q;
           const delta = fi === 0 ? q : q - prevQ[pi][c][idx];
           totalCoeffsAll++;
@@ -1046,40 +1436,55 @@ export function encodeSequenceStream(
     frames: frames.length,
     width,
     height,
+    embedFlatUv,
     zeroDeltaFraction: zeroDeltasAll / Math.max(1, totalCoeffsAll),
   };
 }
 
-/** Decode a self-contained `.ftxgv` bitstream back into per-frame 3D vertex positions (standalone, zero reference frames needed). */
-export function decodeSequenceStream(
-  atlas: PatternAtlas,
-  bytes: Uint8Array,
-): Float32Array[] {
+function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos?: number): Float32Array[] {
   if (bytes.length < 48 || bytes[0] !== 0x46 || bytes[1] !== 0x54 || bytes[2] !== 0x47 || bytes[3] !== 0x56) {
     throw new Error("Invalid FTGV Geometry Video stream header");
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const ver = view.getUint16(4, true);
+  if (ver !== 2) throw new Error(`Unsupported FTGV version ${ver}`);
   const width = view.getUint16(6, true);
   const height = view.getUint16(8, true);
   if (width !== atlas.width || height !== atlas.height) {
     throw new Error(`Stream dimensions ${width}×${height} do not match atlas ${atlas.width}×${atlas.height}`);
   }
   const bits = bytes[10];
+  if (bits !== 8 && bits !== 10 && bits !== 12 && bits !== 16) {
+    throw new Error(`Unsupported FTGV bit depth ${bits}`);
+  }
   const flags = bytes[11];
-  const weldSeams = (flags & 2) !== 0;
-  const simulate420 = (flags & 4) !== 0;
+  const weldSeams = (flags & FLAG_WELD_SEAMS) !== 0;
+  const simulate420 = (flags & FLAG_SIMULATE_420) !== 0;
+  const hasFlatUv = (flags & FLAG_EMBED_FLAT_UV) !== 0;
   const frameCount = view.getUint32(12, true);
   const bbox: BBox3 = {
     min: [view.getFloat32(16, true), view.getFloat32(20, true), view.getFloat32(24, true)],
     max: [view.getFloat32(28, true), view.getFloat32(32, true), view.getFloat32(36, true)],
   };
+  for (let c = 0; c < 3; c++) {
+    if (!Number.isFinite(bbox.min[c]) || !Number.isFinite(bbox.max[c]) || bbox.max[c] < bbox.min[c]) {
+      throw new Error("Invalid bounding box in FTGV header");
+    }
+  }
   const qStep = view.getFloat64(40, true);
+  if (!Number.isFinite(qStep) || qStep <= 0) {
+    throw new Error("Non-positive qStep in FTGV header");
+  }
   const levels = (1 << bits) - 1;
   const invLevels = 1 / levels;
   const total = width * height;
   const { panels } = atlas;
   const panelScans = panels.map(p => buildZigzagOrder(p.w, p.h));
-  const cur = { pos: 48 };
+  const cur = { pos: startPos ?? 48 };
+  if (startPos === undefined && hasFlatUv) {
+    readEmbeddedFlatUv(bytes, cur);
+  }
+
   const pairCount = atlas.seamPairs.length >> 1;
   const maskBytes = weldSeams ? Math.ceil(pairCount / 8) : 0;
   const seamMask = new Uint8Array(maskBytes);
@@ -1093,9 +1498,8 @@ export function decodeSequenceStream(
   const outFrames: Float32Array[] = [];
   for (let fi = 0; fi < frameCount; fi++) {
     if (weldSeams && maskBytes > 0) {
-      for (let m = 0; m < maskBytes; m++) {
-        seamMask[m] ^= bytes[cur.pos++] ?? 0;
-      }
+      if (cur.pos + maskBytes > bytes.length) throw new Error("Truncated FTGV seam mask");
+      for (let m = 0; m < maskBytes; m++) seamMask[m] ^= bytes[cur.pos++];
     }
     const recChannels = [new Float32Array(total), new Float32Array(total), new Float32Array(total)];
     for (let pi = 0; pi < panels.length; pi++) {
@@ -1105,21 +1509,23 @@ export function decodeSequenceStream(
       for (let c = 0; c < 3; c++) {
         const curQ = fi === 0 ? new Int32Array(blockLen) : new Int32Array(prevQ[pi][c]);
         let s = 0;
+        let ended = false;
         while (cur.pos < bytes.length) {
           if (bytes[cur.pos] === 0) {
             cur.pos++;
             const run = readSignedVarint(bytes, cur);
-            if (run === 0) break;
+            if (run === 0) { ended = true; break; }
+            if (run < 0 || s + run > blockLen) throw new Error("Corrupt FTGV DCT zero-run");
             s += run;
           } else {
+            if (s >= blockLen) throw new Error("Corrupt FTGV DCT coefficient overflow");
             const delta = readSignedVarint(bytes, cur);
-            if (s < blockLen) {
-              const idx = scanOrder[s];
-              curQ[idx] = (fi === 0 ? 0 : prevQ[pi][c][idx]) + delta;
-            }
+            const idx = scanOrder[s];
+            curQ[idx] = (fi === 0 ? 0 : prevQ[pi][c][idx]) + delta;
             s++;
           }
         }
+        if (!ended) throw new Error("Unexpected EOF in FTGV DCT channel");
         prevQ[pi][c] = curQ;
         const deq = new Float64Array(blockLen);
         for (let i = 0; i < blockLen; i++) deq[i] = curQ[i] * qStep;
@@ -1138,6 +1544,39 @@ export function decodeSequenceStream(
     outFrames.push(pos);
   }
   return outFrames;
+}
+
+/** Decode a self-contained `.ftxgv` raw bitstream using a prebuilt `PatternAtlas`. */
+export function decodeSequenceStream(atlas: PatternAtlas, bytes: Uint8Array): Float32Array[] {
+  return decodeSequenceInternal(atlas, bytes);
+}
+
+/**
+ * Decode a standalone `.ftxgv` raw bitstream with `FLAG_EMBED_FLAT_UV` set from `mesh` topology
+ * alone (zero frame-0 `.bin` needed!), returning both the reconstructed `PatternAtlas` and packed frames.
+ */
+export function decodeStandaloneStream(
+  mesh: GarmentMeshDescriptor,
+  rawBytes: Uint8Array,
+): { atlas: PatternAtlas; frames: Float32Array[]; packed: Float32Array } {
+  if (rawBytes.length < 48 || rawBytes[0] !== 0x46 || rawBytes[1] !== 0x54 || rawBytes[2] !== 0x47 || rawBytes[3] !== 0x56) {
+    throw new Error("Invalid FTGV Geometry Video stream header");
+  }
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  const width = view.getUint16(6, true);
+  const height = view.getUint16(8, true);
+  const flags = rawBytes[11];
+  if ((flags & FLAG_EMBED_FLAT_UV) === 0) {
+    throw new Error("Stream does not embed flat_uv; supply a PatternAtlas to decodeSequenceStream");
+  }
+  const cur = { pos: 48 };
+  const { flatUv, tiles, seamReversed } = readEmbeddedFlatUv(rawBytes, cur);
+  const atlas = buildPatternAtlasWithExplicitTiles(mesh, flatUv, width, height, tiles, seamReversed);
+  const frames = decodeSequenceInternal(atlas, rawBytes, cur.pos);
+  const stride = mesh.vertices * 3;
+  const packed = new Float32Array(frames.length * stride);
+  for (let fi = 0; fi < frames.length; fi++) packed.set(frames[fi], fi * stride);
+  return { atlas, frames, packed };
 }
 
 /**

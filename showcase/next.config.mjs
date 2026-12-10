@@ -19,8 +19,9 @@ const revisions = Object.fromEntries(
 const geometryAssets = {};
 const sri = bytes => "sha256-" + createHash("sha256").update(bytes).digest("base64");
 for (const [folder, files, allowDecoded] of [
-  ["atelier", /(?:\.gz|-mesh\.json)$/, true],
-  ["exhibits", /^(?:bolero|trousers)\.(?:json|bin)$/, false],
+  ["atelier", /(?:\.gz|\.ftxgv|-mesh\.json)$/, true],
+  ["exhibits", /^(?:bolero|trousers)\.(?:json|bin|ftxgv)$/, false],
+  ["exhibits/poses", /\.ftxgv$/, false],
   ["exhibits/trouser-study", /(?:\.gz|-topology\.json)$/, false],
   ["exhibits/sundress", /^dress\.(?:json|gz)$/, false],
   ["exhibits/sundress-compare", /^(?:compare\.json|slender\.(?:json|gz))$/, false],
