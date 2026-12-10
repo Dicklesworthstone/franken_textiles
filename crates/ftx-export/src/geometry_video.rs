@@ -1528,12 +1528,15 @@ pub fn decode_sequence(
     decode_sequence_at_offset(atlas, bytes, None)
 }
 
+/// Standalone-decoded pattern atlas paired with its reconstructed 3D frame sequence (metres).
+pub type StandaloneDecoded = (PatternAtlas, Vec<Vec<[f64; 3]>>);
+
 /// Standalone decode of an RFC 1950 ZLIB-compressed `.ftxgv` v2 archive that has `FLAG_EMBED_FLAT_UV`
 /// set, reconstructing `PatternAtlas` from the embedded flat UVs and `mesh` topology alone.
 pub fn decode_standalone_zlib(
     mesh: &GarmentMeshInput,
     zlib_bytes: &[u8],
-) -> Result<(PatternAtlas, Vec<Vec<[f64; 3]>>), GeometryVideoError> {
+) -> Result<StandaloneDecoded, GeometryVideoError> {
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib(zlib_bytes)
         .map_err(|e| GeometryVideoError::CorruptStream(format!("zlib inflate: {e}")))?;
     if raw.len() < FTGV_HEADER_BYTES || raw[0..4] != FTGV_MAGIC {
