@@ -149,7 +149,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // normal, plane and the body's motion over the substep. Keeps a penetrating vertex's previous plane (moved with the
 // body) when its cell has no candidate, so a vertex that ends up deep inside is still pushed out.
 const CONTACT = GRID_COMMON + /* wgsl */ `
-struct Phys { a: vec4f, b: vec4f, c: vec4f };
+struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 struct Sub { alpha0: f32, alpha1: f32, nCloth: u32, nEdges: u32, edgeList: u32, pad0: u32, pad1: u32, pad2: u32 };
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<uniform> P: Phys;

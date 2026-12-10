@@ -503,8 +503,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
 
-  // Slot 0: tightest approaching non-incident cloth triangle.
-  var bestClear0 = S.query; var bestD0 = S.query; var bestR0 = S.penaltyR;
+  // Slot 0: tightest approaching non-incident cloth triangle (ranked by signed clearance so any slightly crossed
+  // sheet preserved by coherentNormal strictly outranks uncrossed sheets).
+  var bestClear0 = S.query; var bestSigned0 = S.query; var bestR0 = S.penaltyR;
   var nrm0 = vec3f(0.0); var found0 = false; var bt0 = vec3u(0u); var bw0 = vec3f(0.0);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
@@ -516,19 +517,19 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
     let rPair = clamp(dRest, 5e-4, S.penaltyR);
-    let clear = d - rPair;
+    let fnorm = featureCross(bb - a, c - a);
+    let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
+    if (dot(candN, candN) <= 0.0) { continue; }
+    let signedD = dot(candN, p - cq);
+    let clear = signedD - rPair;
     if (!found0 || clear < bestClear0) {
-      let fnorm = featureCross(bb - a, c - a);
-      let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
-      if (dot(candN, candN) > 0.0) {
-        bestClear0 = clear; bestD0 = d; bestR0 = rPair; found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
-      }
+      bestClear0 = clear; bestSigned0 = signedD; bestR0 = rPair; found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
     }
   }
 
   // Slot 1: tightest distinct-normal triangle (opposing wall of a sandwich fold / armpit / gather) so pushing
   // away from slot 0 never drives a vertex straight through a second cloth layer.
-  var bestClear1 = S.query; var bestD1 = S.query; var bestR1 = S.penaltyR;
+  var bestClear1 = S.query; var bestSigned1 = S.query; var bestR1 = S.penaltyR;
   var nrm1 = vec3f(0.0); var found1 = false; var bt1 = vec3u(0u); var bw1 = vec3f(0.0);
   if (found0) {
     for (var j = grid[b]; j < j1; j++) {
@@ -542,17 +543,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
       let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
       let rPair = clamp(dRest, 5e-4, S.penaltyR);
-      let clear = d - rPair;
-      if (found1 && clear >= bestClear1) { continue; }
       let fnorm = featureCross(bb - a, c - a);
       let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
-      if (dot(candN, candN) > 0.0 && dot(candN, nrm0) < 0.75) {
-        bestClear1 = clear; bestD1 = d; bestR1 = rPair; found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
+      if (dot(candN, candN) <= 0.0 || dot(candN, nrm0) >= 0.75) { continue; }
+      let signedD = dot(candN, p - cq);
+      let clear = signedD - rPair;
+      if (!found1 || clear < bestClear1) {
+        bestClear1 = clear; bestSigned1 = signedD; bestR1 = rPair; found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
       }
     }
   }
 
-  let lamSelf0 = select(0.0, S.penaltyK * max(0.0, bestR0 - bestD0), found0);
+  let lamSelf0 = select(0.0, S.penaltyK * max(0.0, bestR0 - bestSigned0), found0);
   contact[k0] = vec4f(bw0, select(0.0, 1.0, found0));
   contact[k0 + 1u] = vec4f(nrm0, bestR0);
   contact[k0 + 2u] = vec4f(f32(bt0.x), f32(bt0.y), f32(bt0.z), lamSelf0);
@@ -563,7 +565,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (bw0.z > 0.0) { listAppend(bt0.z, pSlot0); }
   }
 
-  let lamSelf1 = select(0.0, S.penaltyK * max(0.0, bestR1 - bestD1), found1);
+  let lamSelf1 = select(0.0, S.penaltyK * max(0.0, bestR1 - bestSigned1), found1);
   contact[k1] = vec4f(bw1, select(0.0, 1.0, found1));
   contact[k1 + 1u] = vec4f(nrm1, bestR1);
   contact[k1 + 2u] = vec4f(f32(bt1.x), f32(bt1.y), f32(bt1.z), lamSelf1);
