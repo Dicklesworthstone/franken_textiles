@@ -143,11 +143,16 @@ export function fullControls(orbit: OrbitControls, canvas: HTMLCanvasElement, op
     orbit.update();
     repaint();
   }
+  // Turning works in the camera's own up-space, as OrbitControls does: a view with z up (camera.up = +z) turns about
+  // z, not about the world's y.
+  const toYUp = new THREE.Quaternion(), fromYUp = new THREE.Quaternion(), yUp = new THREE.Vector3(0, 1, 0);
   function turn(azimuth: number, polar: number) {
-    const spherical = new THREE.Spherical().setFromVector3(offset.copy(camera.position).sub(orbit.target));
+    toYUp.setFromUnitVectors(camera.up, yUp);
+    fromYUp.copy(toYUp).invert();
+    const spherical = new THREE.Spherical().setFromVector3(offset.copy(camera.position).sub(orbit.target).applyQuaternion(toYUp));
     spherical.theta += azimuth;
     spherical.phi = THREE.MathUtils.clamp(spherical.phi + polar, Math.max(orbit.minPolarAngle, 0.02), Math.min(orbit.maxPolarAngle, Math.PI - 0.02));
-    camera.position.copy(orbit.target).add(offset.setFromSpherical(spherical));
+    camera.position.copy(orbit.target).add(offset.setFromSpherical(spherical).applyQuaternion(fromYUp));
     camera.lookAt(orbit.target);
     orbit.update();
     repaint();
