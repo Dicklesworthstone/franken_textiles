@@ -21,10 +21,10 @@
 
 import { NedoNet, buildGraph } from "./nedo-net.mjs";
 import { meshEdges } from "./cloth-mesh.mjs";
-import { SelfContact, SELF_LIST_CAP } from "./self-gpu.mjs";
+import { SelfContact, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs";
 
 /** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
-export const VBD_ITERATIONS = 10;
+export const VBD_ITERATIONS = 16;
 
 // flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
 // (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = vertex block descent (the step starts
@@ -34,7 +34,7 @@ const STRUCTS = /* wgsl */ `
 // eList: the edge endpoint pairs in inc; selfLists: the cloth-cloth pair lists' first vec4 in the contact buffer
 struct Counts { n: u32, T: u32, H: u32, nColl: u32, E: u32, eBase: u32, eList: u32, flags: u32, S: u32, selfLists: u32, pad2: u32, pad3: u32 };
 // a = (1/h², h, r, k)  b = (gravity.xyz, mu)  c = (eps, self r, self k, block-descent step cap)
-// d = (velocity kept per step exp(−c·h) for the damping rate c, -, -, -)
+// d = (velocity kept per step exp(−c·h), rayleighMem/h, rayleighBend/h, -)
 struct Phys { a: vec4f, b: vec4f, c: vec4f, d: vec4f };
 fn finite1(v: f32) -> bool { return (bitcast<u32>(v) & 0x7f800000u) != 0x7f800000u; }
 fn finite3(v: vec3f) -> bool {
@@ -123,6 +123,25 @@ const TRI = STRUCTS + PRINCIPAL + /* wgsl */ `
 @group(0) @binding(3) var<storage, read> triG: array<vec4f>;
 @group(0) @binding(4) var<storage, read> mats: array<vec4f>;
 @group(0) @binding(5) var<storage, read_write> triForce: array<vec4f>;
+@group(0) @binding(6) var<uniform> P: Phys;
+@group(0) @binding(7) var<storage, read> xPrev: array<vec4f>;
+fn triStrainPrev(v: vec3u, g1: vec2f, g2: vec2f, m0w: f32, m1w: f32, delta: f32) -> vec3f {
+  let x0 = xPrev[v.x].xyz;
+  let d1 = xPrev[v.y].xyz - x0; let d2 = xPrev[v.z].xyz - x0;
+  let f1 = d1 * g1.x + d2 * g2.x; let f2 = d1 * g1.y + d2 * g2.y;
+  let e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
+  if ((C.flags & 1u) != 0u) {
+    let r = select(sqrt(sqrt(m0w)) * sqrt(sqrt(m1w)), sqrt(m0w), m0w == m1w);
+    return principalSoften(e, r, delta).eff;
+  }
+  var eff = e;
+  let comp = vec2f(m0w, m1w);
+  for (var i = 0u; i < 2u; i++) {
+    let r = sqrt(comp[i]);
+    if (e[i] < 0.0 && r < 1.0) { eff[i] = r * e[i] + (1.0 - r) * delta * tanhs(e[i] / delta); }
+  }
+  return eff;
+}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let t = gid.x;
@@ -140,14 +159,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
   let m0 = mats[3u * v.w]; let m1 = mats[3u * v.w + 1u]; let m2 = mats[3u * v.w + 2u];
   let delta = m2.w;
+  let rMem = P.d.y;
   if ((C.flags & 1u) != 0u) {
     // principal-strain softening with the scalar ratio r = (c0·c1)^(1/4) (elements.rs principal_ratio)
     let r = select(sqrt(sqrt(m0.w)) * sqrt(sqrt(m1.w)), sqrt(m0.w), m0.w == m1.w);
     let soft = principalSoften(e, r, delta);
     let sig = vec3f(dot(m0.xyz, soft.eff), dot(m1.xyz, soft.eff), dot(m2.xyz, soft.eff));
+    var sigTot = sig;
+    var psi = area * dot(sig, soft.eff) / 6.0;
+    if (rMem > 0.0) {
+      let deff = soft.eff - triStrainPrev(v.xyz, g1, g2, m0.w, m1.w, delta);
+      let sigD = rMem * vec3f(dot(m0.xyz, deff), dot(m1.xyz, deff), dot(m2.xyz, deff));
+      sigTot += sigD;
+      psi += area * dot(sigD, deff) / 6.0;
+    }
     // stress pulled back to the raw strain: Σ_r σ_r ∂Φ_r/∂e_p
-    let sr = area * vec3f(dot(sig, soft.jac[0]), dot(sig, soft.jac[1]), dot(sig, soft.jac[2]));
-    let psi = area * dot(sig, soft.eff) / 6.0;
+    let sr = area * vec3f(dot(sigTot, soft.jac[0]), dot(sigTot, soft.jac[1]), dot(sigTot, soft.jac[2]));
     triForce[3u * t] = vec4f(sr.x * g0.x * f1 + sr.y * g0.y * f2 + sr.z * (g0.x * f2 + g0.y * f1), psi);
     triForce[3u * t + 1u] = vec4f(sr.x * g1.x * f1 + sr.y * g1.y * f2 + sr.z * (g1.x * f2 + g1.y * f1), psi);
     triForce[3u * t + 2u] = vec4f(sr.x * g2.x * f1 + sr.y * g2.y * f2 + sr.z * (g2.x * f2 + g2.y * f1), psi);
@@ -167,8 +194,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   let sigma = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
-  let s0 = area * sigma.x * dphi.x; let s1 = area * sigma.y * dphi.y; let s2 = area * sigma.z;
-  let psi = area * dot(sigma, eff) / 6.0;
+  var sigTot = sigma;
+  var psi = area * dot(sigma, eff) / 6.0;
+  if (rMem > 0.0) {
+    let deff = eff - triStrainPrev(v.xyz, g1, g2, m0.w, m1.w, delta);
+    let sigD = rMem * vec3f(dot(m0.xyz, deff), dot(m1.xyz, deff), dot(m2.xyz, deff));
+    sigTot += sigD;
+    psi += area * dot(sigD, deff) / 6.0;
+  }
+  let s0 = area * sigTot.x * dphi.x; let s1 = area * sigTot.y * dphi.y; let s2 = area * sigTot.z;
   triForce[3u * t] = vec4f(s0 * g0.x * f1 + s1 * g0.y * f2 + s2 * (g0.x * f2 + g0.y * f1), psi);
   triForce[3u * t + 1u] = vec4f(s0 * g1.x * f1 + s1 * g1.y * f2 + s2 * (g1.x * f2 + g1.y * f1), psi);
   triForce[3u * t + 2u] = vec4f(s0 * g2.x * f1 + s1 * g2.y * f2 + s2 * (g2.x * f2 + g2.y * f1), psi);
@@ -181,16 +215,32 @@ const HINGE = STRUCTS + /* wgsl */ `
 @group(0) @binding(3) var<storage, read> hingeK: array<vec4f>;
 @group(0) @binding(4) var<storage, read> hingeW: array<f32>;
 @group(0) @binding(5) var<storage, read_write> hingeForce: array<vec4f>;
+@group(0) @binding(6) var<uniform> P: Phys;
+@group(0) @binding(7) var<storage, read> xPrev: array<vec4f>;
+fn wrapPi(a: f32) -> f32 {
+  if (a > 3.14159265) { return a - 6.2831853; }
+  if (a < -3.14159265) { return a + 6.2831853; }
+  return a;
+}
+fn dihedralPrev(v: vec4u, orient: f32) -> vec2f {
+  let p0 = xPrev[v.x].xyz; let p1 = xPrev[v.y].xyz; let p2 = xPrev[v.z].xyz; let p3 = xPrev[v.w].xyz;
+  let e = p1 - p0; let l2 = dot(e, e);
+  let n0 = cross(e, p2 - p0); let n1 = cross(p3 - p0, e);
+  let a0 = dot(n0, n0); let a1 = dot(n1, n1);
+  if (!(l2 > 0.0 && a0 > 0.0 && a1 > 0.0)) { return vec2f(0.0, 0.0); }
+  let y = dot(cross(n1, n0), e) / sqrt(l2); let c0 = dot(n0, n1);
+  let sc = max(abs(c0), abs(y));
+  return vec2f(orient * atan2(y / sc, c0 / sc), 1.0);
+}
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let h = gid.x;
   if (h >= C.H) { return; }
   let v = hinge[h];
   let k = hingeK[h];
+  let rBend = P.d.z;
   if ((C.flags & 2u) != 0u) {
-    // Discrete Shells (elements.rs dihedral_local): ½·c·(θ − θ₀)² with k = (c = B·w_d, orient, θ₀, -) and
-    // θ = orient·atan2((n1 × n0)·ê, n0·n1). ∂θ/∂x2 = |e| n0/|n0|², ∂θ/∂x3 = |e| n1/|n1|², the edge ends take
-    // minus their projections (translation invariance), all times orient.
+    // Discrete Shells (elements.rs dihedral_local): ½·c·(θ − θ₀)² + ½·(β/h)·c·(θ − θ_prev)²
     let p0 = x[v.x].xyz; let p1 = x[v.y].xyz; let p2 = x[v.z].xyz; let p3 = x[v.w].xyz;
     let e = p1 - p0;
     let l2 = dot(e, e);
@@ -203,8 +253,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let y = dot(cross(n1, n0), e) / l; let c0 = dot(n0, n1);
       let sc = max(abs(c0), abs(y));
       let theta = k.y * atan2(y / sc, c0 / sc);
-      let c = k.x * (theta - k.z) * k.y;
-      psi = 0.125 * k.x * (theta - k.z) * (theta - k.z);
+      var dStep = 0.0;
+      if (rBend > 0.0) {
+        let prev = dihedralPrev(v, k.y);
+        if (prev.y != 0.0) { dStep = wrapPi(theta - prev.x); }
+      }
+      let c = k.x * ((theta - k.z) + rBend * dStep) * k.y;
+      psi = 0.125 * k.x * ((theta - k.z) * (theta - k.z) + rBend * dStep * dStep);
       let g2 = n0 * (l / a0); let g3 = n1 * (l / a1);
       let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
       f0 = c * (-(1.0 - t0) * g2 - (1.0 - t1) * g3);
@@ -220,8 +275,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // Σ_i k_i x_i with Σ_i k_i = 0, from differences (exact in f32 for nearby vertices), as the membrane does
   let x0 = x[v.x].xyz;
   let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
-  let c = hingeW[h] * s;
-  let psi = 0.125 * dot(c, s);
+  var c = hingeW[h] * s;
+  var psi = 0.125 * dot(c, s);
+  if (rBend > 0.0) {
+    let xp0 = xPrev[v.x].xyz;
+    let ds = s - (k.y * (xPrev[v.y].xyz - xp0) + k.z * (xPrev[v.z].xyz - xp0) + k.w * (xPrev[v.w].xyz - xp0));
+    c += (rBend * hingeW[h]) * ds;
+    psi += 0.125 * rBend * hingeW[h] * dot(ds, ds);
+  }
   hingeForce[4u * h] = vec4f(k.x * c, psi);
   hingeForce[4u * h + 1u] = vec4f(k.y * c, psi);
   hingeForce[4u * h + 2u] = vec4f(k.z * c, psi);
@@ -280,10 +341,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // same formulas as TRI/HINGE/ELASTIC/VERTEX above. One step is capped at P.c.w metres. Every sweep lowers G (checked
 // against an f64 evaluation of G on the bolero, docs/live-cloth-plan.md).
 const SELF_FNS = /* wgsl */ `
-// Cloth-cloth pairs (self-gpu.mjs PENALTY): 3 vec4 per point P (vertex i < n, edge midpoint n + e) after the body
-// planes, (b, found), (n, r), (the triangle's vertices); the pair potential ½·k·max(0, r − n·(x_P − Σ b_j x_j))² acts on
-// P and on the triangle's vertices, so it cancels in sum. Lists per vertex (count, then points) after them, as u32 bits.
-fn selfPlane(p: u32) -> u32 { return 3u * (C.n + C.E) + 3u * p; }
+// Cloth-cloth pairs (self-gpu.mjs PENALTY): SELF_SLOTS planes per point P (vertex i < n, edge midpoint n + e) after the
+// body planes, each 3 vec4: (b, found), (n, r), (tri vertices, lamSelf). Lists per vertex store pSlot = SELF_SLOTS*P + sl.
+const SELF_SLOTS: u32 = ${SELF_SLOTS}u;
+fn selfPlane(pSlot: u32) -> u32 { return 3u * (C.n + C.E) + 3u * pSlot; }
 fn selfTriPoint(k: u32) -> vec3f {
   let b = contact[k]; let t = contact[k + 2u];
   return b.x * x[u32(t.x)].xyz + b.y * x[u32(t.y)].xyz + b.z * x[u32(t.z)].xyz;
@@ -293,12 +354,14 @@ fn selfTriDisp(k: u32) -> vec3f {
   let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
   return b.x * (x[a].xyz - xPrev[a].xyz) + b.y * (x[c].xyz - xPrev[c].xyz) + b.z * (x[d].xyz - xPrev[d].xyz);
 }
-fn selfPoint(p: u32) -> vec3f {
+fn selfPoint(pSlot: u32) -> vec3f {
+  let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return x[p].xyz; }
   let e = p - C.n;
   return 0.5 * (x[inc[C.eList + 2u * e]].xyz + x[inc[C.eList + 2u * e + 1u]].xyz);
 }
-fn selfPointDisp(p: u32) -> vec3f {
+fn selfPointDisp(pSlot: u32) -> vec3f {
+  let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return x[p].xyz - xPrev[p].xyz; }
   let e = p - C.n;
   let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
@@ -336,12 +399,14 @@ fn selfTriDispSnap(k: u32) -> vec3f {
   let a = u32(t.x); let c = u32(t.y); let d = u32(t.z);
   return b.x * (xSnap[a].xyz - xPrev[a].xyz) + b.y * (xSnap[c].xyz - xPrev[c].xyz) + b.z * (xSnap[d].xyz - xPrev[d].xyz);
 }
-fn selfPointSnap(p: u32) -> vec3f {
+fn selfPointSnap(pSlot: u32) -> vec3f {
+  let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return xSnap[p].xyz; }
   let e = p - C.n;
   return 0.5 * (xSnap[inc[C.eList + 2u * e]].xyz + xSnap[inc[C.eList + 2u * e + 1u]].xyz);
 }
-fn selfPointDispSnap(p: u32) -> vec3f {
+fn selfPointDispSnap(pSlot: u32) -> vec3f {
+  let p = pSlot / SELF_SLOTS;
   if (p < C.n) { return xSnap[p].xyz - xPrev[p].xyz; }
   let e = p - C.n;
   let a = inc[C.eList + 2u * e]; let b = inc[C.eList + 2u * e + 1u];
@@ -373,7 +438,39 @@ fn solve3(a: mat3x3f, b: vec3f) -> vec3f {
   if (!(det > 0.0)) { return vec3f(0.0); }
   return vec3f(dot(r0, b), dot(r1, b), dot(r2, b)) / det;
 }
-// membrane triangle t seen from its corner c: gradient and Gauss–Newton block (TRI's strain, softening and stress)
+fn vbdTriStrainPrev(v: vec3u, g1: vec2f, g2: vec2f, m0w: f32, m1w: f32, delta: f32) -> vec3f {
+  let x0 = xPrev[v.x].xyz;
+  let d1 = xPrev[v.y].xyz - x0; let d2 = xPrev[v.z].xyz - x0;
+  let f1 = d1 * g1.x + d2 * g2.x; let f2 = d1 * g1.y + d2 * g2.y;
+  let e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
+  if ((C.flags & 1u) != 0u) {
+    let r = select(sqrt(sqrt(m0w)) * sqrt(sqrt(m1w)), sqrt(m0w), m0w == m1w);
+    return principalSoften(e, r, delta).eff;
+  }
+  var eff = e;
+  let comp = vec2f(m0w, m1w);
+  for (var k = 0u; k < 2u; k++) {
+    let r = sqrt(comp[k]);
+    if (e[k] < 0.0 && r < 1.0) { eff[k] = r * e[k] + (1.0 - r) * delta * tanhs(e[k] / delta); }
+  }
+  return eff;
+}
+fn vbdWrapPi(a: f32) -> f32 {
+  if (a > 3.14159265) { return a - 6.2831853; }
+  if (a < -3.14159265) { return a + 6.2831853; }
+  return a;
+}
+fn vbdDihedralPrev(v: vec4u, orient: f32) -> vec2f {
+  let p0 = xPrev[v.x].xyz; let p1 = xPrev[v.y].xyz; let p2 = xPrev[v.z].xyz; let p3 = xPrev[v.w].xyz;
+  let e = p1 - p0; let l2 = dot(e, e);
+  let n0 = cross(e, p2 - p0); let n1 = cross(p3 - p0, e);
+  let a0 = dot(n0, n0); let a1 = dot(n1, n1);
+  if (!(l2 > 0.0 && a0 > 0.0 && a1 > 0.0)) { return vec2f(0.0, 0.0); }
+  let y = dot(cross(n1, n0), e) / sqrt(l2); let c0 = dot(n0, n1);
+  let sc = max(abs(c0), abs(y));
+  return vec2f(orient * atan2(y / sc, c0 / sc), 1.0);
+}
+// membrane triangle t seen from its corner c: gradient and Gauss–Newton block (TRI's strain, softening, Rayleigh damping)
 fn membrane(t: u32, c: u32) -> Blk {
   let v = vec4u(topo[4u * t], topo[4u * t + 1u], topo[4u * t + 2u], topo[4u * t + 3u]);
   let ga = coef[2u * t]; let gb = coef[2u * t + 1u];
@@ -403,27 +500,33 @@ fn membrane(t: u32, c: u32) -> Blk {
       }
     }
   }
-  let sig = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
+  let rMem = P.d.y;
+  var sig = vec3f(dot(m0.xyz, eff), dot(m1.xyz, eff), dot(m2.xyz, eff));
+  if (rMem > 0.0) {
+    let deff = eff - vbdTriStrainPrev(v.xyz, g1, g2, m0.w, m1.w, delta);
+    sig += rMem * vec3f(dot(m0.xyz, deff), dot(m1.xyz, deff), dot(m2.xyz, deff));
+  }
   let s = area * vec3f(dot(sig, jac[0]), dot(sig, jac[1]), dot(sig, jac[2]));
   let gc = select(select(g2, g1, c == 1u), g0, c == 0u);
   // ∂e_p/∂x_c for p = 0, 1, 2
   let j0 = gc.x * f1; let j1 = gc.y * f2; let j2 = gc.x * f2 + gc.y * f1;
-  // strain stiffness area·jacᵀ Q jac
+  // strain stiffness (1 + rMem)·area·jacᵀ Q jac
   let q0 = vec3f(dot(m0.xyz, jac[0]), dot(m1.xyz, jac[0]), dot(m2.xyz, jac[0]));
   let q1 = vec3f(dot(m0.xyz, jac[1]), dot(m1.xyz, jac[1]), dot(m2.xyz, jac[1]));
   let q2 = vec3f(dot(m0.xyz, jac[2]), dot(m1.xyz, jac[2]), dot(m2.xyz, jac[2]));
-  let cs = area * mat3x3f(vec3f(dot(jac[0], q0), dot(jac[1], q0), dot(jac[2], q0)),
+  let cs = ((1.0 + rMem) * area) * mat3x3f(vec3f(dot(jac[0], q0), dot(jac[1], q0), dot(jac[2], q0)),
                           vec3f(dot(jac[0], q1), dot(jac[1], q1), dot(jac[2], q1)),
                           vec3f(dot(jac[0], q2), dot(jac[1], q2), dot(jac[2], q2)));
   let jm = mat3x3f(j0, j1, j2);
   let geo = s.x * gc.x * gc.x + s.y * gc.y * gc.y + 2.0 * s.z * gc.x * gc.y;
   return Blk(s.x * j0 + s.y * j1 + s.z * j2, jm * cs * transpose(jm) + max(geo, 0.0) * I3);
 }
-// hinge h seen from its slot j (HINGE's two models)
+// hinge h seen from its slot j (HINGE's two models + Rayleigh bending damping)
 fn hinge(h: u32, j: u32) -> Blk {
   let hb = V.hingeBase + 4u * h;
   let v = vec4u(topo[hb], topo[hb + 1u], topo[hb + 2u], topo[hb + 3u]);
   let k = coef[V.hkBase + h];
+  let rBend = P.d.z;
   if ((C.flags & 2u) != 0u) {
     let p0 = x[v.x].xyz; let p1 = x[v.y].xyz; let p2 = x[v.z].xyz; let p3 = x[v.w].xyz;
     let e = p1 - p0;
@@ -435,6 +538,11 @@ fn hinge(h: u32, j: u32) -> Blk {
     let y = dot(cross(n1, n0), e) / l; let c0 = dot(n0, n1);
     let sc = max(abs(c0), abs(y));
     let theta = k.y * atan2(y / sc, c0 / sc);
+    var dStep = 0.0;
+    if (rBend > 0.0) {
+      let prev = vbdDihedralPrev(v, k.y);
+      if (prev.y != 0.0) { dStep = vbdWrapPi(theta - prev.x); }
+    }
     let gt2 = n0 * (l / a0); let gt3 = n1 * (l / a1);
     let t0 = dot(p2 - p0, e) / l2; let t1 = dot(p3 - p0, e) / l2;
     var dth = gt3;
@@ -442,13 +550,19 @@ fn hinge(h: u32, j: u32) -> Blk {
     else if (j == 1u) { dth = -t0 * gt2 - t1 * gt3; }
     else if (j == 2u) { dth = gt2; }
     dth = k.y * dth;
-    return Blk(k.x * (theta - k.z) * dth, k.x * outer(dth, dth));
+    return Blk(k.x * ((theta - k.z) + rBend * dStep) * dth, ((1.0 + rBend) * k.x) * outer(dth, dth));
   }
   let x0 = x[v.x].xyz;
   let s = k.y * (x[v.y].xyz - x0) + k.z * (x[v.z].xyz - x0) + k.w * (x[v.w].xyz - x0);
+  var sTot = s;
+  if (rBend > 0.0) {
+    let xp0 = xPrev[v.x].xyz;
+    let sPrev = k.y * (xPrev[v.y].xyz - xp0) + k.z * (xPrev[v.z].xyz - xp0) + k.w * (xPrev[v.w].xyz - xp0);
+    sTot += rBend * (s - sPrev);
+  }
   let w = coef[V.hwBase + h / 4u][h % 4u];
   let kj = k[j];
-  return Blk(w * kj * s, (w * kj * kj) * I3);
+  return Blk(w * kj * sTot, ((1.0 + rBend) * w * kj * kj) * I3);
 }
 // elastic segment s seen from its end j (ELASTIC's tension-only spring)
 fn elastic(s: u32, j: u32) -> Blk {
@@ -525,17 +639,17 @@ fn relax(i: u32) {
       H += (0.25 * P.b.w * lamE * f1y) * (I3 - outer(nrm, nrm));
     }
   }
-  // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY): opposing layer read from colour-start xSnap
-  // with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent updates across same-colour
-  // colliding layers are race-free and provably energy-monotone (zero Jacobi overshoot/pumping).
-  var sn = vec3f(0.0); var sd = 1e30; var sr = 0.0;
+  // cloth-cloth penalty + lagged Coulomb friction (self-gpu.mjs PENALTY, SELF_SLOTS planes/point): opposing layer read
+  // from colour-start xSnap with Cauchy–Schwarz majorization-minimization Hessian diagonal (2·|α|·k) so concurrent
+  // updates across same-colour colliding layers are race-free and energy-monotone.
   let ks = P.c.z; let muS = P.b.w;
   if ((C.flags & 4u) != 0u) {
-    let q = selfPlane(i);
-    if (contact[q].w != 0.0) {
-      sn = contact[q + 1u].xyz;
-      sr = contact[q + 1u].w;  // per-pair rest-excluded radius
-      sd = dot(sn, xi - selfTriPointSnap(q));
+    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+      let q = selfPlane(SELF_SLOTS * i + sl);
+      if (contact[q].w == 0.0) { continue; }
+      let sn = contact[q + 1u].xyz;
+      let sr = contact[q + 1u].w;  // per-pair rest-excluded radius
+      let sd = dot(sn, xi - selfTriPointSnap(q));
       if (sd < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); }
       let lamS = contact[q + 2u].w;
       if (lamS > 0.0 && muS > 0.0) {
@@ -550,35 +664,38 @@ fn relax(i: u32) {
     // the edges' midpoint pairs: m = (x_i + x_o)/2, half at each end (α = 0.5 -> MM diagonal 2·0.5·k = k)
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = selfPlane(C.n + inc[slot]);
-      if (contact[qe].w == 0.0) { continue; }
       let o = inc[slot + 1u];
-      let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + xSnap[o].xyz) - selfTriPointSnap(qe));
-      if (d < pe.w) { f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); }
-      let lamS = contact[qe + 2u].w;
-      if (lamS > 0.0 && muS > 0.0) {
-        let uRel = 0.5 * ((xi - xPrev[i].xyz) + (xSnap[o].xyz - xPrev[o].xyz)) - selfTriDispSnap(qe);
-        let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
-        let f1y = frictionScale(length(ut), P.c.x);
-        let cF = muS * lamS * f1y;
-        f -= (0.5 * cF) * ut;
-        H += cF * (I3 - outer(pe.xyz, pe.xyz));
+      let edgePt = C.n + inc[slot];
+      for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+        let qe = selfPlane(SELF_SLOTS * edgePt + sl);
+        if (contact[qe].w == 0.0) { continue; }
+        let pe = contact[qe + 1u];
+        let d = dot(pe.xyz, 0.5 * (xi + xSnap[o].xyz) - selfTriPointSnap(qe));
+        if (d < pe.w) { f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); }
+        let lamS = contact[qe + 2u].w;
+        if (lamS > 0.0 && muS > 0.0) {
+          let uRel = 0.5 * ((xi - xPrev[i].xyz) + (xSnap[o].xyz - xPrev[o].xyz)) - selfTriDispSnap(qe);
+          let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
+          let f1y = frictionScale(length(ut), P.c.x);
+          let cF = muS * lamS * f1y;
+          f -= (0.5 * cF) * ut;
+          H += cF * (I3 - outer(pe.xyz, pe.xyz));
+        }
       }
     }
     // the pairs whose triangle has this vertex: reaction weighted by barycentric bi (α = bi -> MM diagonal 2·bi·k)
     let lb = i * (SELF_LIST_CAP + 1u);
     let lc = min(selfWord(lb), SELF_LIST_CAP);
     for (var s = 0u; s < lc; s++) {
-      let pnt = selfWord(lb + 1u + s);
-      let k = selfPlane(pnt);
+      let pSlot = selfWord(lb + 1u + s);
+      let k = selfPlane(pSlot);
       let pn = contact[k + 1u];
       let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPointSnap(pnt) - selfTriPointWithI(k, i, xi));
+      let d = dot(pn.xyz, selfPointSnap(pSlot) - selfTriPointWithI(k, i, xi));
       if (d < pn.w) { f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); }
       let lamS = contact[k + 2u].w;
       if (lamS > 0.0 && muS > 0.0) {
-        let uRel = selfPointDispSnap(pnt) - selfTriDispWithI(k, i, xi);
+        let uRel = selfPointDispSnap(pSlot) - selfTriDispWithI(k, i, xi);
         let ut = uRel - dot(uRel, pn.xyz) * pn.xyz;
         let f1y = frictionScale(length(ut), P.c.x);
         let cF = bi * muS * lamS * f1y;
@@ -592,7 +709,6 @@ fn relax(i: u32) {
   // add those planes (their quadratic on the penalty side) and solve again. One active-set refinement.
   var more = false;
   if (c0.w != 0.0 && d0 >= r && d0 + dot(n0, dx) < r) { f += kc * (r - d0) * n0; H += kc * outer(n0, n0); more = true; }
-  if (sd < 1e29 && sd >= sr && sd + dot(sn, dx) < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); more = true; }
   for (var j = e0; j < e1; j++) {
     let slot = C.eBase + C.n + 1u + 2u * j;
     let q = 3u * (C.n + inc[slot]);
@@ -603,24 +719,35 @@ fn relax(i: u32) {
     if (d >= r && d + 0.5 * dot(nrm, dx) < r) { f += 0.5 * kc * (r - d) * nrm; H += (0.25 * kc) * outer(nrm, nrm); more = true; }
   }
   if ((C.flags & 4u) != 0u) {
+    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+      let q = selfPlane(SELF_SLOTS * i + sl);
+      if (contact[q].w == 0.0) { continue; }
+      let sn = contact[q + 1u].xyz;
+      let sr = contact[q + 1u].w;
+      let sd = dot(sn, xi - selfTriPointSnap(q));
+      if (sd >= sr && sd + dot(sn, dx) < sr) { f += ks * (sr - sd) * sn; H += (2.0 * ks) * outer(sn, sn); more = true; }
+    }
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = selfPlane(C.n + inc[slot]);
-      if (contact[qe].w == 0.0) { continue; }
-      let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + xSnap[inc[slot + 1u]].xyz) - selfTriPointSnap(qe));
-      if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
-        f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); more = true;
+      let edgePt = C.n + inc[slot];
+      for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+        let qe = selfPlane(SELF_SLOTS * edgePt + sl);
+        if (contact[qe].w == 0.0) { continue; }
+        let pe = contact[qe + 1u];
+        let d = dot(pe.xyz, 0.5 * (xi + xSnap[inc[slot + 1u]].xyz) - selfTriPointSnap(qe));
+        if (d >= pe.w && d + 0.5 * dot(pe.xyz, dx) < pe.w) {
+          f += 0.5 * ks * (pe.w - d) * pe.xyz; H += ks * outer(pe.xyz, pe.xyz); more = true;
+        }
       }
     }
     let lb = i * (SELF_LIST_CAP + 1u);
     let lc = min(selfWord(lb), SELF_LIST_CAP);
     for (var s = 0u; s < lc; s++) {
-      let pnt = selfWord(lb + 1u + s);
-      let k = selfPlane(pnt);
+      let pSlot = selfWord(lb + 1u + s);
+      let k = selfPlane(pSlot);
       let pn = contact[k + 1u];
       let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPointSnap(pnt) - selfTriPointWithI(k, i, xi));
+      let d = dot(pn.xyz, selfPointSnap(pSlot) - selfTriPointWithI(k, i, xi));
       if (d >= pn.w && d - bi * dot(pn.xyz, dx) < pn.w) {
         f -= (ks * bi * (pn.w - d)) * pn.xyz; H += (2.0 * ks * bi) * outer(pn.xyz, pn.xyz); more = true;
       }
@@ -800,11 +927,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       en += 0.5 * P.b.w * lamE * frictionPotential(length(ut), P.c.x);
     }
   }
-  // cloth-cloth penalty + symmetric lagged Coulomb friction (self-gpu.mjs PENALTY)
+  // cloth-cloth penalty + symmetric lagged Coulomb friction (self-gpu.mjs PENALTY, SELF_SLOTS planes/point)
   if ((C.flags & 4u) != 0u) {
     let muS = P.b.w;
-    let q = selfPlane(i);
-    if (contact[q].w != 0.0) {
+    for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+      let q = selfPlane(SELF_SLOTS * i + sl);
+      if (contact[q].w == 0.0) { continue; }
       let sn = contact[q + 1u].xyz;
       let d = dot(sn, xi - selfTriPoint(q));
       let sr = contact[q + 1u].w;
@@ -820,33 +948,36 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     for (var j = e0; j < e1; j++) {
       let slot = C.eBase + C.n + 1u + 2u * j;
-      let qe = selfPlane(C.n + inc[slot]);
-      if (contact[qe].w == 0.0) { continue; }
       let o = inc[slot + 1u];
-      let pe = contact[qe + 1u];
-      let d = dot(pe.xyz, 0.5 * (xi + x[o].xyz) - selfTriPoint(qe));
-      if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; en += 0.25 * P.c.z * (pe.w - d) * (pe.w - d); }
-      let lamS = contact[qe + 2u].w;
-      if (lamS > 0.0 && muS > 0.0) {
-        let uRel = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - selfTriDisp(qe);
-        let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
-        let lenUt = length(ut);
-        g += (0.5 * muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
-        en += 0.5 * muS * lamS * frictionPotential(lenUt, P.c.x);
+      let edgePt = C.n + inc[slot];
+      for (var sl = 0u; sl < SELF_SLOTS; sl++) {
+        let qe = selfPlane(SELF_SLOTS * edgePt + sl);
+        if (contact[qe].w == 0.0) { continue; }
+        let pe = contact[qe + 1u];
+        let d = dot(pe.xyz, 0.5 * (xi + x[o].xyz) - selfTriPoint(qe));
+        if (d < pe.w) { g -= 0.5 * P.c.z * (pe.w - d) * pe.xyz; en += 0.25 * P.c.z * (pe.w - d) * (pe.w - d); }
+        let lamS = contact[qe + 2u].w;
+        if (lamS > 0.0 && muS > 0.0) {
+          let uRel = 0.5 * ((xi - xPrev[i].xyz) + (x[o].xyz - xPrev[o].xyz)) - selfTriDisp(qe);
+          let ut = uRel - dot(uRel, pe.xyz) * pe.xyz;
+          let lenUt = length(ut);
+          g += (0.5 * muS * lamS * frictionScale(lenUt, P.c.x)) * ut;
+          en += 0.5 * muS * lamS * frictionPotential(lenUt, P.c.x);
+        }
       }
     }
     let lb = i * (SELF_LIST_CAP + 1u);
     let lc = min(selfWord(lb), SELF_LIST_CAP);
     for (var s = 0u; s < lc; s++) {
-      let pnt = selfWord(lb + 1u + s);
-      let k = selfPlane(pnt);
+      let pSlot = selfWord(lb + 1u + s);
+      let k = selfPlane(pSlot);
       let pn = contact[k + 1u];
       let bi = selfBary(k, i);
-      let d = dot(pn.xyz, selfPoint(pnt) - selfTriPoint(k));
+      let d = dot(pn.xyz, selfPoint(pSlot) - selfTriPoint(k));
       if (d < pn.w) { g += (P.c.z * bi * (pn.w - d)) * pn.xyz; }
       let lamS = contact[k + 2u].w;
       if (lamS > 0.0 && muS > 0.0) {
-        let uRel = selfPointDisp(pnt) - selfTriDisp(k);
+        let uRel = selfPointDisp(pSlot) - selfTriDisp(k);
         let ut = uRel - dot(uRel, pn.xyz) * pn.xyz;
         g -= (bi * muS * lamS * frictionScale(length(ut), P.c.x)) * ut;
       }
@@ -1159,9 +1290,12 @@ export class ClothSim {
     this.polish = this.solver === "nedo" ? o.polish ?? VBD_ITERATIONS : 0;
     // block-descent sweeps run for the block-descent solver and for NeDO's polish
     const sweeping = this.solver === "vbd" || this.polish > 0;
-    this.maxStep = o.maxStep ?? 0.01;
-    // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction
+    this.maxStep = o.maxStep ?? 0.005;
+    // velocity damping rate (1/s): v·exp(−damping·h) enters each step's inertial prediction;
+    // internal Rayleigh damping (s) dissipates membrane stretch-rate and dihedral bend-rate vibrations with zero drag on rigid motion
     this.damping = o.damping ?? 0;
+    this.rayleighMem = o.rayleighMem ?? 0;
+    this.rayleighBend = o.rayleighBend ?? 0;
     const contact = { radius: 2e-3, stiffness: 1000, friction: 0.5, ...o.contact };
     contact.eps = contact.eps ?? 0.01 * this.dt;
     this.contact = contact;
@@ -1182,8 +1316,8 @@ export class ClothSim {
 
     this.x = buf(n * 16); this.v = buf(n * 16); this.xPrev = buf(n * 16); this.xt = buf(n * 16);
     this.grad = buf(n * 16);
-    // vertex planes, then edge-midpoint planes, then (cloth-cloth contact) a penalty plane per vertex
-    const listOffset = Math.ceil((n + this.E) * 96 / 256) * 256;
+    // vertex + edge body planes (1×), then SELF_SLOTS cloth-cloth penalty planes per point, then reaction lists
+    const listOffset = Math.ceil((n + this.E) * (1 + SELF_SLOTS) * 48 / 256) * 256;
     this.selfLists = o.selfContact ? { offset: listOffset, size: n * 4 * (SELF_LIST_CAP + 1) } : null;
     this.contactBuf = buf(o.selfContact ? listOffset + this.selfLists.size : (n + this.E) * 48);
     this.triForce = buf(3 * T * 16);
@@ -1237,7 +1371,7 @@ export class ClothSim {
       // with DAT truncation NeDO's update is cut per vertex between its proposal and its application: self-gpu.mjs
       // writes each vertex's fraction (trunc) and then the displacement it takes (applied)
       this.net = new NedoNet(device, { ...o.nedo, n, graph, frame: "yup", split: !!o.selfContact?.truncate,
-        gTol: o.nedo.gTol ?? 1e-5, maxLogScale: o.nedo.maxLogScale ?? Math.log(0.005),
+        gTol: o.nedo.gTol ?? 1e-5, maxLogScale: o.nedo.maxLogScale ?? Math.log(0.0025),
         buffers: { grad: this.grad, x: this.x, trunc: this.trunc, ...(this.applied ? { applied: this.applied } : {}) } });
       // the monotone guard's best iterate and its state (GUARD)
       this.xBest = buf(n * 16);
@@ -1261,8 +1395,8 @@ export class ClothSim {
       begin: [{ p: p.begin, g: group(p.begin, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.v], [4, this.xPrev], [5, this.xt]]), n: nv }],
       collide: [{ p: p.coll, g: group(p.coll, [[0, this.counts], [1, this.phys], [2, this.coll], [3, this.xPrev], [4, this.contactBuf]]), n: nv }],
       gradient: [
-        { p: p.tri, g: group(p.tri, [[0, this.counts], [1, this.x], [2, this.tri], [3, this.triG], [4, this.mats], [5, this.triForce]]), n: Math.ceil(T / 64) },
-        ...(H > 0 ? [{ p: p.hinge, g: group(p.hinge, [[0, this.counts], [1, this.x], [2, this.hinge], [3, this.hingeK], [4, this.hingeW], [5, this.hingeForce]]), n: Math.ceil(H / 64) }] : []),
+        { p: p.tri, g: group(p.tri, [[0, this.counts], [1, this.x], [2, this.tri], [3, this.triG], [4, this.mats], [5, this.triForce], [6, this.phys], [7, this.xPrev]]), n: Math.ceil(T / 64) },
+        ...(H > 0 ? [{ p: p.hinge, g: group(p.hinge, [[0, this.counts], [1, this.x], [2, this.hinge], [3, this.hingeK], [4, this.hingeW], [5, this.hingeForce], [6, this.phys], [7, this.xPrev]]), n: Math.ceil(H / 64) }] : []),
         ...(nEl > 0 ? [{ p: p.elastic, g: group(p.elastic, [[0, this.counts], [1, this.x], [2, this.elasticV], [3, this.elasticP], [4, this.hingeForce]]), n: Math.ceil(nEl / 64) }] : []),
         { p: p.vertex, g: group(p.vertex, [[0, this.counts], [1, this.phys], [2, this.x], [3, this.xt], [4, this.xPrev], [5, this.inc], [6, this.triForce], [7, this.contactBuf], [8, this.grad], [9, this.hingeForce]]), n: nv },
       ],
@@ -1309,8 +1443,25 @@ export class ClothSim {
     this.device.queue.writeBuffer(this.phys, 0, new Float32Array([
       1 / (this.dt * this.dt), this.dt, c.radius, c.stiffness,
       gravity[0], gravity[1], gravity[2], c.friction,
-      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, this.maxStep ?? 0.01,
-      Math.exp(-(this.damping ?? 0) * this.dt), 0, 0, 0]));
+      c.eps, this.selfPenalty.radius, this.selfPenalty.stiffness, this.maxStep ?? 0.005,
+      Math.exp(-(this.damping ?? 0) * this.dt), (this.rayleighMem ?? 0) / this.dt, (this.rayleighBend ?? 0) / this.dt, 0]));
+  }
+
+  /** Replace the solver positions (m, 3·n) and zero velocities — used after production IPC refinement settles a pose. */
+  setPositions(x3) {
+    const { device, n, model } = this;
+    const x4 = new Float32Array(4 * n), xt4 = new Float32Array(4 * n), v4 = new Float32Array(4 * n);
+    for (let i = 0; i < n; i++) {
+      x4[4 * i] = xt4[4 * i] = x3[3 * i];
+      x4[4 * i + 1] = xt4[4 * i + 1] = x3[3 * i + 1];
+      x4[4 * i + 2] = xt4[4 * i + 2] = x3[3 * i + 2];
+      xt4[4 * i + 3] = model.mass[i];
+    }
+    device.queue.writeBuffer(this.x, 0, x4);
+    device.queue.writeBuffer(this.xPrev, 0, x4);
+    device.queue.writeBuffer(this.xt, 0, xt4);
+    device.queue.writeBuffer(this.v, 0, v4);
+    if (this.net) this.net.resetHistory();
   }
 
   upload(model) {

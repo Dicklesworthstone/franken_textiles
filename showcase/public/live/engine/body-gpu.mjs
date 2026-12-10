@@ -38,7 +38,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let p = vec4f(rest[2u * i].xyz, 1.0);
   let n = vec4f(rest[2u * i + 1u].xyz, 0.0);
   let pos = vec4f(dot(r0, p), dot(r1, p), dot(r2, p), 1.0);
-  let nrm = vec4f(normalize(vec3f(dot(r0, n), dot(r1, n), dot(r2, n))), 0.0);
+  let rn = vec3f(dot(r0, n), dot(r1, n), dot(r2, n));
+  let rnl = length(rn);
+  let nrm = vec4f(select(vec3f(0.0, 0.0, 1.0), rn / rnl, rnl > 1e-12), 0.0);
   let nv = B.nv;
   // the frame's start is the previous frame's end (each thread moves only its own vertex)
   if (first.x == 1u) { body[i] = pos; body[2u * nv + i] = nrm; }
@@ -230,7 +232,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let va = tris[3u * bestTri]; let vb = tris[3u * bestTri + 1u]; let vc = tris[3u * bestTri + 2u];
   let q1 = bestBary.x * bodyAt(va, S.alpha1) + bestBary.y * bodyAt(vb, S.alpha1) + bestBary.z * bodyAt(vc, S.alpha1);
   let q0 = bestBary.x * bodyAt(va, S.alpha0) + bestBary.y * bodyAt(vb, S.alpha0) + bestBary.z * bodyAt(vc, S.alpha0);
-  let smoothN = normalize(bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1));
+  let snRaw = bestBary.x * nrmAt(va, S.alpha1) + bestBary.y * nrmAt(vb, S.alpha1) + bestBary.z * nrmAt(vc, S.alpha1);
+  let snLen = length(snRaw);
+  let smoothN = select(vec3f(0.0, 0.0, 1.0), snRaw / snLen, snLen > 1e-12);
   let rel = p - q1;
   let dist = length(rel);
   var nrm = smoothN;
@@ -286,9 +290,9 @@ export class BodyCollider {
     const dims = [0, 1, 2].map(a => Math.max(1, Math.ceil((hi[a] - lo[a]) / cell)));
     this.dims = dims;
     this.nCells = dims[0] * dims[1] * dims[2];
-    // Grid entries: a triangle's grown box covers about 27 cells at rest (58 % of 27 per triangle on the child form, 74 %
-    // on the adult one) and more while it moves; entries past the capacity would be dropped (contact lost), so 48.
-    this.capacity = nt * 48;
+    // Grid entries: a triangle's grown box covers about 27 cells at rest and more during fast arm raises; 64 keeps
+    // large posed forms well below capacity so contact triangles are never silently dropped.
+    this.capacity = nt * 64;
     this.gridU = buf(48, U);
     const g = new ArrayBuffer(48);
     new Float32Array(g, 0, 4).set([lo[0], lo[1], lo[2], cell]);

@@ -435,8 +435,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 // unrelated seam neighbor. Candidates are ranked by signed clearance (d − rPair), so an approaching/penetrating panel
 // always beats a non-penetrating gather neighbor. The lagged normal force lamSelf = k·max(0, rPair − d) is stored in
 // contact[k + 2].w so VBD and VERTEX apply symmetric lagged smoothed Coulomb cloth-cloth friction.
+/** Cloth-cloth penalty planes kept per point (vertex or edge midpoint): primary + opposing fold wall. */
+export const SELF_SLOTS = 2;
 /** Pairs a triangle vertex can take part in per substep (the lists in the contact buffer). */
-export const SELF_LIST_CAP = 63;  // a sheet piled in many layers overflowed 31
+export const SELF_LIST_CAP = 95;  // sized for 2 planes/point on tightly piled multi-layer folds
 
 const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(0) var<uniform> S: SelfParams;
@@ -448,10 +450,25 @@ const PENALTY = DAT_COMMON + /* wgsl */ `
 @group(0) @binding(7) var<storage, read> inc: array<u32>;
 @group(0) @binding(8) var<storage, read_write> lists: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read_write> overflow: array<atomic<u32>>;
-fn listAppend(v: u32, pnt: u32) {
+fn listAppend(v: u32, pSlot: u32) {
   let at = v * (${SELF_LIST_CAP}u + 1u);
   let s = atomicAdd(&lists[at], 1u);
-  if (s < ${SELF_LIST_CAP}u) { atomicStore(&lists[at + 1u + s], pnt); } else { atomicAdd(&overflow[0], 1u); }
+  if (s < ${SELF_LIST_CAP}u) { atomicStore(&lists[at + 1u + s], pSlot); } else { atomicAdd(&overflow[0], 1u); }
+}
+fn sharesAny(a: vec3u, b: vec3u) -> bool {
+  return a.x == b.x || a.x == b.y || a.x == b.z || a.y == b.x || a.y == b.y || a.y == b.z || a.z == b.x || a.z == b.y || a.z == b.z;
+}
+fn coherentNormal(p: vec3f, cq: vec3f, d: f32, fnorm: vec3f, v: vec3u,
+    oldOk0: bool, oldN0: vec3f, oldT0: vec3u, oldOk1: bool, oldN1: vec3f, oldT1: vec3u) -> vec3f {
+  var nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
+  // Temporal side coherence: if a point gets within 0.5 mm of the same opposing sheet as the previous substep
+  // and its displacement vector flipped across the triangle plane, keep the previous outward side so penalty
+  // contact pushes it BACK out instead of shoving it through the wrong side of the cloth.
+  if (d < 5e-4) {
+    if (oldOk0 && dot(nrm, oldN0) < -0.5 && sharesAny(v, oldT0)) { return oldN0; }
+    if (oldOk1 && dot(nrm, oldN1) < -0.5 && sharesAny(v, oldT1)) { return oldN1; }
+  }
+  return nrm;
 }
 // barycentric coordinates of a point on the triangle (a, b, c)
 fn baryOf(a: vec3f, b: vec3f, c: vec3f, p: vec3f) -> vec3f {
@@ -472,11 +489,23 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (i >= S.n) { ea = inc[S.edgeList + 2u * (i - S.n)]; eb = inc[S.edgeList + 2u * (i - S.n) + 1u]; }
   let p = 0.5 * (xPrev[ea].xyz + xPrev[eb].xyz);
   let pRest = 0.5 * (xRest[ea].xyz + xRest[eb].xyz);
+  let k0 = 3u * (S.n + S.E) + 3u * (${SELF_SLOTS}u * i);
+  let k1 = k0 + 3u;
+  // Read previous substep's planes before updating (for temporal side coherence).
+  let oldOk0 = contact[k0].w != 0.0;
+  let oldN0 = contact[k0 + 1u].xyz;
+  let oldT0 = vec3u(u32(contact[k0 + 2u].x), u32(contact[k0 + 2u].y), u32(contact[k0 + 2u].z));
+  let oldOk1 = contact[k1].w != 0.0;
+  let oldN1 = contact[k1 + 1u].xyz;
+  let oldT1 = vec3u(u32(contact[k1 + 2u].x), u32(contact[k1 + 2u].y), u32(contact[k1 + 2u].z));
+
   let b = bucket(cellOf(p, S.cell), S.mask);
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
-  var bestClear = S.query; var bestD = S.query; var bestR = S.penaltyR;
-  var nrm = vec3f(0.0); var found = false; var bt = vec3u(0u); var bw = vec3f(0.0);
+
+  // Slot 0: tightest approaching non-incident cloth triangle.
+  var bestClear0 = S.query; var bestD0 = S.query; var bestR0 = S.penaltyR;
+  var nrm0 = vec3f(0.0); var found0 = false; var bt0 = vec3u(0u); var bw0 = vec3f(0.0);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
@@ -488,22 +517,61 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
     let rPair = clamp(dRest, 5e-4, S.penaltyR);
     let clear = d - rPair;
-    if (!found || clear < bestClear) {
-      bestClear = clear; bestD = d; bestR = rPair; found = true; bt = v; bw = baryOf(a, bb, c, cq);
+    if (!found0 || clear < bestClear0) {
       let fnorm = featureCross(bb - a, c - a);
-      nrm = select(fnorm * select(-1.0, 1.0, dot(p - cq, fnorm) >= 0.0), (p - cq) / d, d > 1e-6);
+      let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
+      if (dot(candN, candN) > 0.0) {
+        bestClear0 = clear; bestD0 = d; bestR0 = rPair; found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
+      }
     }
   }
-  let ok = found && dot(nrm, nrm) > 0.0;
-  let lamSelf = select(0.0, S.penaltyK * max(0.0, bestR - bestD), ok);
-  let k = 3u * (S.n + S.E) + 3u * i;
-  contact[k] = vec4f(bw, select(0.0, 1.0, ok));
-  contact[k + 1u] = vec4f(nrm, bestR);
-  contact[k + 2u] = vec4f(f32(bt.x), f32(bt.y), f32(bt.z), lamSelf);  // exact below 2^24; .w holds lagged normal force
-  if (ok) {
-    if (bw.x > 0.0) { listAppend(bt.x, i); }
-    if (bw.y > 0.0) { listAppend(bt.y, i); }
-    if (bw.z > 0.0) { listAppend(bt.z, i); }
+
+  // Slot 1: tightest distinct-normal triangle (opposing wall of a sandwich fold / armpit / gather) so pushing
+  // away from slot 0 never drives a vertex straight through a second cloth layer.
+  var bestClear1 = S.query; var bestD1 = S.query; var bestR1 = S.penaltyR;
+  var nrm1 = vec3f(0.0); var found1 = false; var bt1 = vec3u(0u); var bw1 = vec3f(0.0);
+  if (found0) {
+    for (var j = grid[b]; j < j1; j++) {
+      let v = tri[grid[base + j]].xyz;
+      if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
+      if (v.x == bt0.x && v.y == bt0.y && v.z == bt0.z) { continue; }
+      let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
+      let cq = closestOnTri(a, bb, c, p);
+      let d = length(p - cq);
+      if (d >= S.query) { continue; }
+      let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
+      let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
+      let rPair = clamp(dRest, 5e-4, S.penaltyR);
+      let clear = d - rPair;
+      if (found1 && clear >= bestClear1) { continue; }
+      let fnorm = featureCross(bb - a, c - a);
+      let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
+      if (dot(candN, candN) > 0.0 && dot(candN, nrm0) < 0.75) {
+        bestClear1 = clear; bestD1 = d; bestR1 = rPair; found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
+      }
+    }
+  }
+
+  let lamSelf0 = select(0.0, S.penaltyK * max(0.0, bestR0 - bestD0), found0);
+  contact[k0] = vec4f(bw0, select(0.0, 1.0, found0));
+  contact[k0 + 1u] = vec4f(nrm0, bestR0);
+  contact[k0 + 2u] = vec4f(f32(bt0.x), f32(bt0.y), f32(bt0.z), lamSelf0);
+  if (found0) {
+    let pSlot0 = ${SELF_SLOTS}u * i;
+    if (bw0.x > 0.0) { listAppend(bt0.x, pSlot0); }
+    if (bw0.y > 0.0) { listAppend(bt0.y, pSlot0); }
+    if (bw0.z > 0.0) { listAppend(bt0.z, pSlot0); }
+  }
+
+  let lamSelf1 = select(0.0, S.penaltyK * max(0.0, bestR1 - bestD1), found1);
+  contact[k1] = vec4f(bw1, select(0.0, 1.0, found1));
+  contact[k1 + 1u] = vec4f(nrm1, bestR1);
+  contact[k1 + 2u] = vec4f(f32(bt1.x), f32(bt1.y), f32(bt1.z), lamSelf1);
+  if (found1) {
+    let pSlot1 = ${SELF_SLOTS}u * i + 1u;
+    if (bw1.x > 0.0) { listAppend(bt1.x, pSlot1); }
+    if (bw1.y > 0.0) { listAppend(bt1.y, pSlot1); }
+    if (bw1.z > 0.0) { listAppend(bt1.z, pSlot1); }
   }
 }`;
 
