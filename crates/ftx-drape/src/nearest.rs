@@ -233,11 +233,13 @@ impl NearestTree {
                 continue;
             }
             let n2 = self.nearest(cand);
-            let dir = if n.normal.dot(n2.normal) < -0.5 {
+            let mut dirs = [Vec3::ZERO; 4];
+            let n_dirs;
+            if n.normal.dot(n2.normal) < -0.5 {
                 let slit_n = (n.normal - n2.normal).normalized();
                 let rel = *p - n.point;
                 let lat = rel - slit_n * rel.dot(slit_n);
-                if lat.norm() > 1e-9 {
+                let dir = if lat.norm() > 1e-9 {
                     lat.normalized()
                 } else {
                     let [a, b, c] = self.triangles[n.triangle].map(|v| self.vertices[v]);
@@ -253,34 +255,44 @@ impl NearestTree {
                         };
                         slit_n.cross(ref_ax).normalized()
                     }
-                }
+                };
+                let ortho = slit_n.cross(dir).normalized();
+                dirs = [dir, -dir, ortho, -ortho];
+                n_dirs = 4;
             } else {
                 let sum = n.normal + n2.normal;
-                if sum.norm() > 1e-9 {
+                let dir = if sum.norm() > 1e-9 {
                     sum.normalized()
                 } else {
                     n.normal
-                }
-            };
+                };
+                dirs[0] = dir;
+                dirs[1] = -dir;
+                n_dirs = 2;
+            }
+            // Pick the shortest displacement reaching `clearance` (breaking ties by larger signed
+            // distance); if no ray reaches `clearance`, keep the highest signed distance found.
             let mut best = cand;
             let mut best_sd = cand_sd;
-            for sign in [1.0_f64, -1.0_f64] {
-                let step_dir = dir * sign;
-                let mut hit_clearance = false;
-                for step in 1..=8 {
-                    let trial = *p + step_dir * (clearance * 0.5 * f64::from(step));
+            let mut best_clear_step = u32::MAX;
+            for step_dir in &dirs[..n_dirs] {
+                for step in 1u32..=8 {
+                    if step > best_clear_step {
+                        break;
+                    }
+                    let trial = *p + *step_dir * (clearance * 0.5 * f64::from(step));
                     let sd = self.signed_distance(trial);
-                    if sd > best_sd {
+                    if sd >= clearance {
+                        if step < best_clear_step || (step == best_clear_step && sd > best_sd) {
+                            best = trial;
+                            best_sd = sd;
+                            best_clear_step = step;
+                        }
+                        break;
+                    } else if best_clear_step == u32::MAX && sd > best_sd {
                         best = trial;
                         best_sd = sd;
                     }
-                    if sd >= clearance {
-                        hit_clearance = true;
-                        break;
-                    }
-                }
-                if hit_clearance {
-                    break;
                 }
             }
             *p = best;
