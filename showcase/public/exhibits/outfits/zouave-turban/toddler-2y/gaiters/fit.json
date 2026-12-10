@@ -1,0 +1,35 @@
+{
+  "garment": "zouave_gaiters_p1",
+  "points": [
+    {
+      "body": "calf",
+      "id": "gaiter_top",
+      "kind": "path",
+      "label": "Top over the calf (incl. 15 mm underlap)",
+      "refs": [
+        "gaiter.R/top"
+      ],
+      "target_mm": [
+        20,
+        30,
+        45
+      ]
+    },
+    {
+      "body": "foot_pass",
+      "id": "gaiter_hem",
+      "kind": "path",
+      "label": "Hem passes the foot (incl. 15 mm underlap)",
+      "refs": [
+        "gaiter.R/hem"
+      ],
+      "target_mm": [
+        25,
+        35,
+        55
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

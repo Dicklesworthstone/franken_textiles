@@ -1,0 +1,21 @@
+{
+  "garment": "beret",
+  "points": [
+    {
+      "body": "head",
+      "id": "head_band",
+      "kind": "path",
+      "label": "Band (incl. 10 mm overlap) over the head girth",
+      "refs": [
+        "band/bottom"
+      ],
+      "target_mm": [
+        18.0,
+        25.0,
+        35.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

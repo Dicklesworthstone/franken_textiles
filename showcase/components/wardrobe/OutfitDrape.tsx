@@ -20,12 +20,23 @@ export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; 
 // pattern's default, recorded in each package's summary).
 const wool = (colour: string, sheen: string): DrapeLook["fabric"] =>
   ({ colour, lining: "#c9bfa8", sheen, weave: "plain", yarnPitchMm: 0.9, thickness: 0.002, nap: 0.7, wrinkleMm: 14 });
+// Keyed by garment, or `garment@wearer` where the sizes differ (the Russian general: green at age 5, crimson at age 2).
 const LOOKS: Record<string, Record<string, DrapeLook>> = {
-  zouave: { zouave_bolero: { fabric: wool("#1b2440", "#4d5d86"), cord: "#c9a24a" }, zouave_trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
-  "hussar-dolman": { dolman: { fabric: wool("#1d4c52", "#4f8288"), cord: "#d8dcd8", button: "#c9cdc9" }, breeches: { fabric: wool("#e6e0d2", "#fffaf0") } },
-  landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f") } },
-  viking: { tunic: { fabric: { ...wool("#6b5a45", "#93806a"), weave: "twill" } } },
+  zouave: { zouave_bolero: { fabric: wool("#1b2440", "#4d5d86"), cord: "#c8322e" }, zouave_trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
+  "zouave-turban": { jacket: { fabric: wool("#1f2f5c", "#4f5f8c"), cord: "#c8322e", button: "#c9a24a" }, trousers: { fabric: wool("#8c1f1c", "#b8544b") } },
+  "hussar-dolman": { dolman: { fabric: wool("#1d4c52", "#4f8288"), cord: "#d8dcd8", button: "#c9cdc9" },
+    pelisse: { fabric: wool("#1d4c52", "#4f8288"), cord: "#d8dcd8", button: "#c9cdc9" }, breeches: { fabric: wool("#e6e0d2", "#fffaf0") } },
+  "hussar-pelisse": { pelisse: { fabric: wool("#1d3f66", "#4f6f96"), cord: "#d9b45a", button: "#d9b45a" } },
+  "prussian-tunic": { tunic: { fabric: wool("#2f4636", "#5a7262"), cord: "#b8282a", button: "#c9a24a" } },
+  "generals-tunic": { tunic: { fabric: wool("#1f2a44", "#4a5878"), cord: "#d9b45a", button: "#c9a24a" } },
+  "dress-tunic": { "tunic@child-5y": { fabric: wool("#2f5a3a", "#5c866a"), cord: "#d9b45a", button: "#c9a24a" },
+    "tunic@toddler-2y": { fabric: wool("#7a1f2b", "#a8505a"), cord: "#d9b45a", button: "#c9a24a" } },
+  landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a" } },
+  "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
+  viking: { tunic: { fabric: { ...wool("#6b5a45", "#93806a"), weave: "twill" } }, undertunic: { fabric: { ...wool("#4a3628", "#6f5848"), weave: "twill" } } },
 };
+const lookOf = (outfit: string, garment: string, wearer: Wearer): DrapeLook =>
+  LOOKS[outfit]?.[`${garment}@${wearer}`] ?? LOOKS[outfit]?.[garment] ?? { fabric: wool("#3d4a52", "#6f7f88") };
 
 /** `jacket`: framed on a jacket mount at the chest; otherwise the whole form (trousers, a long tunic). */
 function views(stature: number, jacket: boolean): Record<string, DrapeView> {
@@ -48,7 +59,7 @@ export default function OutfitDrape({ outfit, drapes }: { outfit: Outfit; drapes
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
   return <div className="ow-drape">
-    <SolverDrape key={shown.source} source={shown.source} recording={shown.recording} looks={{ [shown.garment]: LOOKS[outfit.id]?.[shown.garment] ?? { fabric: wool("#3d4a52", "#6f7f88") } }} look={shown.garment}
+    <SolverDrape key={shown.source} source={shown.source} recording={shown.recording} looks={{ [shown.garment]: lookOf(outfit.id, shown.garment, shown.wearer) }} look={shown.garment}
       views={views(shown.stature, mount !== undefined)} view={framing} mountAt={mount} headless pieceName={pieceName}
       label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn garment, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}</p>

@@ -1,0 +1,21 @@
+{
+  "garment": "bracer",
+  "points": [
+    {
+      "body": "wrist",
+      "id": "wrist_end",
+      "kind": "path",
+      "label": "Wrist end over the wrist (laced, gap allowed)",
+      "refs": [
+        "bracer.R/e0"
+      ],
+      "target_mm": [
+        15.0,
+        25.0,
+        40.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

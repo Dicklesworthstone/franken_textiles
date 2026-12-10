@@ -11,12 +11,12 @@
         "back"
       ],
       "kind": "girth",
-      "label": "Chest ease (fronts edge to edge)",
+      "label": "Chest ease (fronts edge to edge, a close dolman)",
       "landmark": "chest",
       "target_mm": [
-        70,
-        100,
-        130
+        45.0,
+        70.0,
+        95.0
       ]
     },
     {
@@ -79,7 +79,7 @@
       "body": "neck_base",
       "id": "neckline",
       "kind": "path",
-      "label": "Neckline ease (open front)",
+      "label": "Neckline ease (a stand collar closed at CF)",
       "refs": [
         "front.R/neck",
         "front.L/neck",
@@ -87,9 +87,9 @@
         "back/neck.L"
       ],
       "target_mm": [
-        30,
-        50,
-        90
+        15.0,
+        30.0,
+        55.0
       ]
     },
     {
@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist",
+      "label": "Back length vs nape-to-waist (dolman 5 mm below the waist)",
       "target_mm": [
-        -10,
-        10,
-        30
+        -5.0,
+        5.0,
+        25.0
       ],
       "to": "cb_hem"
     }

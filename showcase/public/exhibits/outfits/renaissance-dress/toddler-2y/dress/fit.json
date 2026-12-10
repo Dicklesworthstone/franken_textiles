@@ -1,0 +1,129 @@
+{
+  "garment": "zouave_bolero",
+  "points": [
+    {
+      "body": "chest",
+      "dy": -24.0,
+      "id": "chest",
+      "instances": [
+        "front.R",
+        "front.L",
+        "back.R",
+        "back.L",
+        "stomacher",
+        "chemise"
+      ],
+      "kind": "girth",
+      "label": "Chest ease (fronts edge to edge)",
+      "landmark": "chest",
+      "target_mm": [
+        70,
+        100,
+        130
+      ]
+    },
+    {
+      "body": "across_back",
+      "id": "across_back",
+      "instances": [
+        "back.R",
+        "back.L"
+      ],
+      "kind": "girth",
+      "label": "Across-back ease",
+      "landmark": "across_back",
+      "target_mm": [
+        10,
+        25,
+        45
+      ]
+    },
+    {
+      "at_vertex": "ua_f",
+      "body": "upper_arm",
+      "id": "bicep",
+      "instance": "sleeve.R",
+      "kind": "width",
+      "label": "Upper-arm ease (puffed lining, +96 mm over the fitted sleeve)",
+      "target_mm": [
+        131,
+        146,
+        166
+      ]
+    },
+    {
+      "body": "hand_pass",
+      "id": "cuff_pass",
+      "kind": "path",
+      "label": "Sleeve hem passes the hand",
+      "refs": [
+        "sleeve_lower.R/hem"
+      ],
+      "target_mm": [
+        10,
+        25,
+        60
+      ]
+    },
+    {
+      "body": "neck_base",
+      "id": "neckline",
+      "kind": "path",
+      "label": "Neckline ease (the chemise insert's top, closed at CB)",
+      "refs": [
+        "chemise/neck.R",
+        "chemise/neck.L",
+        "back.R/neck",
+        "back.L/neck"
+      ],
+      "target_mm": [
+        15.0,
+        30.0,
+        55.0
+      ]
+    },
+    {
+      "body": "back_neck_to_waist",
+      "from": "cbn",
+      "id": "back_length",
+      "instance": "back.R",
+      "kind": "vertical",
+      "label": "Back length vs nape-to-waist",
+      "target_mm": [
+        -10,
+        10,
+        30
+      ],
+      "to": "cb_hem"
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0,
+  "truing": [
+    {
+      "end": "start",
+      "seam": "side_R"
+    },
+    {
+      "end": "end",
+      "seam": "side_L"
+    },
+    {
+      "end": "start",
+      "seam": "shoulder_R_2"
+    },
+    {
+      "end": "end",
+      "seam": "shoulder_L_2"
+    },
+    {
+      "end": "end",
+      "seam": "underarm_R_2"
+    },
+    {
+      "end": "start",
+      "seam": "underarm_L_2"
+    }
+  ],
+  "truing_tol_deg": 8.0
+}

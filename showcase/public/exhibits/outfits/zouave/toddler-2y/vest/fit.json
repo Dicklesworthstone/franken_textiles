@@ -1,0 +1,90 @@
+{
+  "garment": "zouave_bolero",
+  "points": [
+    {
+      "body": "chest",
+      "dy": -30.0,
+      "id": "chest",
+      "instances": [
+        "front.R",
+        "front.L",
+        "back"
+      ],
+      "kind": "girth",
+      "label": "Chest ease (fronts edge to edge, a vest under the jacket)",
+      "landmark": "chest",
+      "target_mm": [
+        30.0,
+        50.0,
+        80.0
+      ]
+    },
+    {
+      "body": "across_back",
+      "id": "across_back",
+      "instances": [
+        "back"
+      ],
+      "kind": "girth",
+      "label": "Across-back ease",
+      "landmark": "across_back",
+      "target_mm": [
+        10,
+        25,
+        45
+      ]
+    },
+    {
+      "body": "neck_base",
+      "id": "neckline",
+      "kind": "path",
+      "label": "Neckline ease (vest closed at CF, close to the neck)",
+      "refs": [
+        "front.R/neck",
+        "front.L/neck",
+        "back/neck.R",
+        "back/neck.L"
+      ],
+      "target_mm": [
+        15.0,
+        25.0,
+        45.0
+      ]
+    },
+    {
+      "body": "back_neck_to_waist",
+      "from": "cbn",
+      "id": "back_length",
+      "instance": "back",
+      "kind": "vertical",
+      "label": "Back length vs nape-to-waist (vest 10 mm below the waist)",
+      "target_mm": [
+        0.0,
+        10.0,
+        25.0
+      ],
+      "to": "cb_hem"
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0,
+  "truing": [
+    {
+      "end": "start",
+      "seam": "side_R"
+    },
+    {
+      "end": "end",
+      "seam": "side_L"
+    },
+    {
+      "end": "start",
+      "seam": "shoulder_R"
+    },
+    {
+      "end": "end",
+      "seam": "shoulder_L"
+    }
+  ],
+  "truing_tol_deg": 8.0
+}

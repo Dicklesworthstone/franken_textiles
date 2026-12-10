@@ -32,11 +32,13 @@ const captures = [
   ["measuring", "/measuring/", ".ms-photo-frame", 1, false],
   ["altering", "/altering/", ".al-drawing", 1, false],
   ["fitting", "/fitting/", ".fi-canvas", 1, false],
-  // The children's costumes with an admitted drape (the other three cards are pattern sheets, made by
+  // The children's costumes with an admitted drape (the other cards are pattern sheets, made by
   // scripts/stage-outfit-patterns.mjs). Reduced motion opens the stage on the sewn garment.
   ["outfit-zouave", "/wardrobe/outfits/zouave/", ".mk-canvas canvas", .9, true],
+  ["outfit-zouave-turban", "/wardrobe/outfits/zouave-turban/", ".mk-canvas canvas", .9, true],
   ["outfit-hussar-dolman", "/wardrobe/outfits/hussar-dolman/", ".mk-canvas canvas", .9, true],
-  ["outfit-landsknecht", "/wardrobe/outfits/landsknecht/", ".mk-canvas canvas", .9, true],
+  ["outfit-hussar-pelisse", "/wardrobe/outfits/hussar-pelisse/", ".mk-canvas canvas", .9, true],
+  ["outfit-prussian-tunic", "/wardrobe/outfits/prussian-tunic/", ".mk-canvas canvas", .9, true],
   ["outfit-viking", "/wardrobe/outfits/viking/", ".mk-canvas canvas", .9, true],
 ];
 // Index entries that already have a film still or a review picture: name, source file and, where the

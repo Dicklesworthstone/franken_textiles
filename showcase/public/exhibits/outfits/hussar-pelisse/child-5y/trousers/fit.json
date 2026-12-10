@@ -1,0 +1,93 @@
+{
+  "garment": "zouave_trousers",
+  "points": [
+    {
+      "body": "hip",
+      "id": "seat",
+      "instances": [
+        "tr_front.R",
+        "tr_front.L",
+        "tr_back.R",
+        "tr_back.L"
+      ],
+      "kind": "girth",
+      "label": "Seat ease (fitted; enough to pull on over the elastic casing)",
+      "landmark": "hip",
+      "target_mm": [
+        30.0,
+        50.0,
+        90.0
+      ]
+    },
+    {
+      "body": "total_crotch_length",
+      "id": "crotch",
+      "kind": "path",
+      "label": "Total crotch length ease",
+      "refs": [
+        "tr_front.R/crotch",
+        "tr_front.R/cf",
+        "tr_back.R/cb",
+        "tr_back.R/crotch"
+      ],
+      "target_mm": [
+        15,
+        30,
+        50
+      ]
+    },
+    {
+      "body": "hip",
+      "id": "casing_pass",
+      "kind": "path",
+      "label": "Elastic casing passes over the seat",
+      "refs": [
+        "waistband/bot_bR",
+        "waistband/bot_fR",
+        "waistband/bot_fL",
+        "waistband/bot_bL"
+      ],
+      "target_mm": [
+        20,
+        40,
+        120
+      ]
+    },
+    {
+      "body": "waist",
+      "id": "elastic_hold",
+      "kind": "path",
+      "label": "Relaxed elastic vs waist (must be shorter to hold)",
+      "refs": [
+        "waistband/bot_bR",
+        "waistband/bot_fR",
+        "waistband/bot_fL",
+        "waistband/bot_bL"
+      ],
+      "scale": 0.79403,
+      "target_mm": [
+        -67.2,
+        -28.0,
+        -5.0
+      ]
+    },
+    {
+      "body": "foot_pass",
+      "id": "hem_pass",
+      "kind": "path",
+      "label": "Trouser hem passes the foot",
+      "refs": [
+        "tr_front.R/hem",
+        "tr_back.R/hem"
+      ],
+      "target_mm": [
+        15.0,
+        35.0,
+        60.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0,
+  "truing_tol_deg": 8.0
+}

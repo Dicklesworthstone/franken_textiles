@@ -11,12 +11,12 @@
         "back"
       ],
       "kind": "girth",
-      "label": "Chest ease (fronts edge to edge)",
+      "label": "Chest ease (edge to edge, incl. 2 x 48 mm lap)",
       "landmark": "chest",
       "target_mm": [
-        166,
-        196,
-        226
+        166.6757334654492,
+        196.6757334654492,
+        226.6757334654492
       ]
     },
     {
@@ -79,7 +79,7 @@
       "body": "neck_base",
       "id": "neckline",
       "kind": "path",
-      "label": "Neckline ease (open front)",
+      "label": "Neckline ease (CF to CF: the collar closes at CF)",
       "refs": [
         "front.R/neck",
         "front.L/neck",
@@ -87,9 +87,9 @@
         "back/neck.L"
       ],
       "target_mm": [
-        30,
-        50,
-        90
+        15.0,
+        30.0,
+        55.0
       ]
     },
     {
@@ -98,11 +98,11 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist",
+      "label": "Back length vs nape-to-waist (tunic 130 mm below the waist)",
       "target_mm": [
-        116,
-        136,
-        166
+        115.0,
+        130.0,
+        150.0
       ],
       "to": "cb_hem"
     }

@@ -17,7 +17,7 @@ export const exhibits: SiteLink[] = [
   { href: "/studies/pose/", thumb: "pose", label: "Posing room", note: "Drag an arm and the solver sews the bolero on again in your browser" },
   { href: "/studies/trousers/", thumb: "trousers", label: "Trouser study", note: "Bend knees, test elastic grip, and slice through sewn folds" },
   { href: "/how-it-works/#visual-fitting", thumb: "visual-fitting", label: "Visual fitting", note: "Trace rendered pixels back to flat pattern edges" },
-  { href: "/sections/wardrobe/", thumb: "wardrobe", label: "Wardrobe", note: "A sundress, Swedish hussars of 1761 and 1765, and seven children’s costumes to print" },
+  { href: "/sections/wardrobe/", thumb: "wardrobe", label: "Wardrobe", note: "A sundress, Swedish hussars of 1761 and 1765, and ten children’s costumes to print" },
   { href: "/wardrobe/sundress/redraft/", thumb: "redraft", label: "Sundress ease redraft", note: "Redraft the sundress after a bust or waist ease warning and pin both outlines" },
   { href: "/wardrobe/sundress/compare/", thumb: "sundress-compare", label: "Compare two dress drapes", note: "Compare two independently accepted native drapes of one fixed sundress under one camera and scale" },
   { href: "/wardrobe/hussar/embroidery/", thumb: "embroidery", label: "Hussar embroidery trace", note: "Trace registered Tajima DST stitches onto the solved 3D dolman chest" },

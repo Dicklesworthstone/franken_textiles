@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import OutfitPiece, { outfitById } from "../../../../components/wardrobe/OutfitPiece";
+import OutfitPiece, { outfitAges, outfitById } from "../../../../components/wardrobe/OutfitPiece";
 import { OUTFITS } from "../../../../components/wardrobe/outfits";
 
 type Props = { params: Promise<{ outfit: string }> };
@@ -15,7 +15,7 @@ export async function generateMetadata(props: Props) {
   const outfit = outfitById(await outfitId(props))!;
   return {
     title: `${outfit.title} · children’s costume pattern · FrankenTextiles`,
-    description: `${outfit.lead} Full-size printable patterns for ages 2 and 5.`,
+    description: `${outfit.lead} Full-size printable patterns for ${outfitAges(outfit)}.`,
     alternates: { canonical: `/wardrobe/outfits/${outfit.id}/` },
   };
 }

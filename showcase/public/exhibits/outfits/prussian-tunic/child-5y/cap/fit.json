@@ -1,0 +1,21 @@
+{
+  "garment": "visor_cap",
+  "points": [
+    {
+      "body": "head",
+      "id": "head_band",
+      "kind": "path",
+      "label": "Crown's lower edge over the head girth",
+      "refs": [
+        "crown_side/base_0+base_1+base_2"
+      ],
+      "target_mm": [
+        8.0,
+        15.0,
+        25.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

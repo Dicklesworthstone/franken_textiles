@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="776.925mm" height="648.512mm" viewBox="0 0 776.925 648.512" fp:schema="fabric-pattern/1" data-style="ZOUAVE_TROUSER" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#b8892e;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#d9b45a}.fold *{stroke:#fffdf8}</style>
-<title>ZOUAVE_TROUSER master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
-<rect x="0" y="0" width="776.925" height="648.512" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="976.531mm" height="988.588mm" viewBox="0 0 976.531 988.588" fp:schema="fabric-pattern/1" data-style="PLUDERHOSE" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#b8892e;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#d9b45a}.fold *{stroke:#fffdf8}</style>
+<title>PLUDERHOSE master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="976.531" height="988.588" fill="#fff"/>
 <g id="piece-tr_front_R" data-piece="tr_front" data-instance="tr_front.R" data-name="TROUSER FRONT" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-tr_front_R-cut" class="cut">
-<path d="M729.211,427.9 L766.925,211.028 L754.944,210.796 L754.811,210.788 L754.676,210.775 L754.535,210.756 L754.389,210.73 L754.236,210.698 L754.075,210.657 L753.905,210.608 L753.725,210.55 L753.536,210.48 L753.335,210.4 L753.125,210.307 L752.903,210.201 L752.671,210.081 L752.429,209.947 L752.177,209.798 L751.914,209.632 L751.642,209.451 L751.362,209.253 L751.072,209.038 L750.775,208.806 L750.47,208.556 L750.158,208.289 L749.839,208.004 L749.514,207.701 L749.184,207.381 L748.849,207.043 L748.509,206.687 L748.165,206.313 L747.817,205.922 L747.465,205.514 L747.111,205.088 L746.754,204.646 L746.395,204.186 L746.033,203.71 L745.671,203.218 L745.307,202.709 L744.941,202.185 L744.576,201.644 L744.209,201.089 L743.842,200.518 L743.476,199.931 L743.109,199.331 L742.743,198.715 L742.378,198.085 L742.013,197.441 L741.649,196.784 L741.286,196.113 L740.924,195.428 L740.564,194.73 L740.206,194.02 L739.849,193.297 L739.494,192.561 L739.14,191.814 L738.789,191.054 L738.44,190.283 L738.094,189.5 L737.749,188.707 L737.408,187.902 L737.068,187.086 L736.732,186.26 L736.398,185.424 L736.067,184.578 L735.739,183.722 L735.414,182.856 L735.092,181.981 L734.773,181.096 L734.457,180.203 L734.145,179.301 L733.836,178.391 L733.531,177.472 L733.229,176.545 L732.931,175.61 L732.636,174.668 L732.345,173.718 L732.058,172.761 L731.774,171.796 L731.495,170.826 L731.219,169.848 L730.947,168.864 L730.68,167.874 L730.416,166.878 L730.157,165.876 L729.902,164.868 L729.651,163.856 L729.404,162.838 L729.162,161.815 L728.924,160.787 L728.691,159.755 L728.462,158.718 L728.238,157.678 L728.018,156.633 L727.803,155.585 L727.593,154.533 L727.387,153.477 L727.186,152.419 L726.99,151.358 L726.799,150.294 L726.613,149.227 L726.432,148.158 L726.255,147.088 L726.084,146.015 L725.918,144.94 L725.757,143.864 L725.601,142.787 L725.45,141.708 L725.305,140.629 L725.164,139.548 L725.029,138.468 L724.9,137.387 L724.776,136.306 L724.657,135.225 L724.544,134.144 L724.436,133.064 L724.334,131.985 L724.237,130.906 L724.146,129.829 L724.06,128.753 L723.981,127.678 L723.907,126.605 L723.838,125.534 L723.776,124.465 L723.719,123.399 L723.668,122.335 L723.623,121.274 L723.584,120.216 L723.551,119.161 L723.524,118.109 L723.503,117.061 L723.488,116.017 L723.478,114.976 L723.475,113.925 L723.475,10 L412.577,10 L448.575,427.9 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M692.291,407.9 L751.41,211.058 L737.911,210.796 L737.779,210.788 L737.643,210.775 L737.503,210.756 L737.357,210.73 L737.203,210.698 L737.042,210.657 L736.872,210.608 L736.692,210.55 L736.503,210.48 L736.303,210.4 L736.092,210.307 L735.871,210.201 L735.639,210.081 L735.396,209.947 L735.144,209.798 L734.881,209.632 L734.61,209.451 L734.329,209.253 L734.039,209.038 L733.742,208.806 L733.437,208.556 L733.125,208.289 L732.806,208.004 L732.482,207.701 L732.151,207.381 L731.816,207.043 L731.476,206.687 L731.132,206.313 L730.784,205.922 L730.432,205.514 L730.078,205.088 L729.721,204.646 L729.362,204.186 L729.001,203.71 L728.638,203.218 L728.274,202.709 L727.909,202.185 L727.543,201.644 L727.176,201.089 L726.81,200.518 L726.443,199.931 L726.076,199.331 L725.71,198.715 L725.345,198.085 L724.98,197.441 L724.616,196.784 L724.253,196.113 L723.892,195.428 L723.531,194.73 L723.173,194.02 L722.816,193.297 L722.461,192.561 L722.108,191.814 L721.757,191.054 L721.408,190.283 L721.061,189.5 L720.717,188.707 L720.375,187.902 L720.035,187.086 L719.699,186.26 L719.365,185.424 L719.034,184.578 L718.706,183.722 L718.381,182.856 L718.059,181.981 L717.74,181.096 L717.425,180.203 L717.112,179.301 L716.803,178.391 L716.498,177.472 L716.196,176.545 L715.898,175.61 L715.603,174.668 L715.312,173.718 L715.025,172.761 L714.741,171.796 L714.462,170.826 L714.186,169.848 L713.915,168.864 L713.647,167.874 L713.383,166.878 L713.124,165.876 L712.869,164.868 L712.618,163.856 L712.372,162.838 L712.129,161.815 L711.892,160.787 L711.658,159.755 L711.429,158.718 L711.205,157.678 L710.985,156.633 L710.77,155.585 L710.56,154.533 L710.354,153.477 L710.154,152.419 L709.958,151.358 L709.766,150.294 L709.58,149.227 L709.399,148.158 L709.222,147.088 L709.051,146.015 L708.885,144.94 L708.724,143.864 L708.568,142.787 L708.417,141.708 L708.272,140.629 L708.131,139.548 L707.997,138.468 L707.867,137.387 L707.743,136.306 L707.624,135.225 L707.511,134.144 L707.403,133.064 L707.301,131.985 L707.204,130.906 L707.113,129.829 L707.028,128.753 L706.948,127.678 L706.874,126.605 L706.806,125.534 L706.743,124.465 L706.686,123.399 L706.635,122.335 L706.59,121.274 L706.551,120.216 L706.518,119.161 L706.491,118.109 L706.47,117.061 L706.455,116.017 L706.446,114.976 L706.443,113.925 L706.443,10 L404.936,10 L460.94,407.9 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tr_front_R-sew" class="sew">
-<path d="M457.75,417.9 L720.8,417.9 L755.075,220.8 L754.556,220.79 L754.038,220.76 L753.522,220.71 L753.007,220.64 L752.494,220.551 L751.983,220.442 L751.473,220.315 L750.965,220.168 L750.458,220.002 L749.953,219.818 L749.451,219.616 L748.95,219.395 L748.45,219.156 L747.953,218.9 L747.458,218.625 L746.965,218.333 L746.474,218.024 L745.985,217.698 L745.498,217.354 L745.013,216.994 L744.53,216.617 L744.05,216.224 L743.571,215.814 L743.096,215.389 L742.622,214.947 L742.151,214.49 L741.682,214.018 L741.216,213.53 L740.752,213.026 L740.291,212.508 L739.832,211.975 L739.376,211.428 L738.923,210.865 L738.472,210.289 L738.024,209.699 L737.579,209.095 L737.137,208.477 L736.697,207.845 L736.261,207.2 L735.827,206.542 L735.396,205.871 L734.968,205.187 L734.543,204.491 L734.121,203.782 L733.703,203.061 L733.287,202.327 L732.875,201.582 L732.466,200.825 L732.06,200.057 L731.658,199.277 L731.258,198.486 L730.862,197.684 L730.47,196.871 L730.081,196.048 L729.695,195.214 L729.313,194.37 L728.935,193.515 L728.56,192.651 L728.189,191.777 L727.821,190.894 L727.458,190.001 L727.098,189.099 L726.741,188.188 L726.389,187.268 L726.04,186.34 L725.696,185.403 L725.355,184.458 L725.018,183.504 L724.685,182.543 L724.357,181.574 L724.032,180.598 L723.711,179.614 L723.395,178.623 L723.083,177.625 L722.775,176.62 L722.471,175.608 L722.172,174.59 L721.877,173.566 L721.587,172.535 L721.301,171.499 L721.019,170.457 L720.742,169.409 L720.469,168.356 L720.201,167.298 L719.938,166.235 L719.679,165.167 L719.425,164.094 L719.176,163.017 L718.932,161.935 L718.692,160.85 L718.457,159.76 L718.227,158.667 L718.002,157.57 L717.782,156.47 L717.567,155.366 L717.357,154.26 L717.152,153.15 L716.953,152.038 L716.758,150.924 L716.568,149.807 L716.384,148.688 L716.205,147.567 L716.032,146.445 L715.863,145.32 L715.7,144.195 L715.543,143.068 L715.391,141.94 L715.244,140.812 L715.103,139.682 L714.968,138.553 L714.838,137.422 L714.714,136.292 L714.595,135.162 L714.483,134.032 L714.376,132.903 L714.275,131.774 L714.179,130.645 L714.09,129.518 L714.006,128.392 L713.929,127.267 L713.857,126.144 L713.791,125.023 L713.732,123.903 L713.678,122.785 L713.631,121.67 L713.59,120.557 L713.555,119.447 L713.527,118.339 L713.504,117.234 L713.488,116.133 L713.479,115.035 L713.475,113.94 L713.475,20 L423.475,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M469.632,397.9 L684.854,397.9 L738.043,220.8 L737.523,220.79 L737.005,220.76 L736.489,220.71 L735.974,220.64 L735.461,220.551 L734.95,220.442 L734.44,220.315 L733.932,220.168 L733.425,220.002 L732.921,219.818 L732.418,219.616 L731.917,219.395 L731.418,219.156 L730.92,218.9 L730.425,218.625 L729.932,218.333 L729.441,218.024 L728.952,217.698 L728.465,217.354 L727.98,216.994 L727.497,216.617 L727.017,216.224 L726.539,215.814 L726.063,215.389 L725.589,214.947 L725.118,214.49 L724.649,214.018 L724.183,213.53 L723.719,213.026 L723.258,212.508 L722.8,211.975 L722.344,211.428 L721.89,210.865 L721.44,210.289 L720.992,209.699 L720.546,209.095 L720.104,208.477 L719.664,207.845 L719.228,207.2 L718.794,206.542 L718.363,205.871 L717.935,205.187 L717.51,204.491 L717.089,203.782 L716.67,203.061 L716.255,202.327 L715.842,201.582 L715.433,200.825 L715.027,200.057 L714.625,199.277 L714.225,198.486 L713.83,197.684 L713.437,196.871 L713.048,196.048 L712.663,195.214 L712.281,194.37 L711.902,193.515 L711.527,192.651 L711.156,191.777 L710.789,190.894 L710.425,190.001 L710.065,189.099 L709.708,188.188 L709.356,187.268 L709.007,186.34 L708.663,185.403 L708.322,184.458 L707.985,183.504 L707.652,182.543 L707.324,181.574 L706.999,180.598 L706.679,179.614 L706.362,178.623 L706.05,177.625 L705.742,176.62 L705.439,175.608 L705.139,174.59 L704.844,173.566 L704.554,172.535 L704.268,171.499 L703.986,170.457 L703.709,169.409 L703.437,168.356 L703.169,167.298 L702.905,166.235 L702.647,165.167 L702.393,164.094 L702.143,163.017 L701.899,161.935 L701.659,160.85 L701.424,159.76 L701.194,158.667 L700.969,157.57 L700.749,156.47 L700.534,155.366 L700.324,154.26 L700.119,153.15 L699.92,152.038 L699.725,150.924 L699.536,149.807 L699.351,148.688 L699.172,147.567 L698.999,146.445 L698.831,145.32 L698.668,144.195 L698.51,143.068 L698.358,141.94 L698.212,140.812 L698.071,139.682 L697.935,138.553 L697.805,137.422 L697.681,136.292 L697.563,135.162 L697.45,134.032 L697.343,132.903 L697.242,131.774 L697.146,130.645 L697.057,129.518 L696.973,128.392 L696.896,127.267 L696.824,126.144 L696.759,125.023 L696.699,123.903 L696.646,122.785 L696.598,121.67 L696.557,120.557 L696.522,119.447 L696.494,118.339 L696.471,117.234 L696.455,116.133 L696.446,115.035 L696.443,113.94 L696.443,20 L416.443,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-tr_front_R-notches" class="notches">
 </g>
 <g id="piece-tr_front_R-grain" class="grain">
-<path d="M589.275,357.9 L589.275,240.8" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M591.675,246.8 L589.275,240.8 L586.875,246.8" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M591.675,351.9 L589.275,357.9 L586.875,351.9" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M577.243,337.9 L577.243,240.8" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M579.643,246.8 L577.243,240.8 L574.843,246.8" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M579.643,331.9 L577.243,337.9 L574.843,331.9" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tr_front_R-fold" class="fold">
 </g>
@@ -25,29 +25,30 @@
 <g id="piece-tr_front_R-drills" class="drills">
 </g>
 <g id="piece-tr_front_R-labels" class="labels">
-<text x="545.366" y="120.931" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
-<text x="545.366" y="126.908" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 1100 mm stature</text>
-<text x="545.366" y="131.978" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="545.366" y="137.048" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="545.366" y="142.118" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="545.366" y="147.188" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="543.291" y="116.811" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER FRONT</text>
+<text x="543.291" y="122.788" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="543.291" y="127.858" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="543.291" y="132.928" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="543.291" y="137.998" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="543.291" y="143.068" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="543.291" y="148.138" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">The yellow puff: full, gathered into the waist casing and the knee band.</text>
 </g>
 <g id="piece-tr_front_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-tr_back_R" data-piece="tr_back" data-instance="tr_back.R" data-name="TROUSER BACK" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-tr_back_R-cut" class="cut">
-<path d="M361.791,448.512 L397.577,31.324 L83.054,10 L66.83,133.238 L66.68,134.363 L66.527,135.479 L66.37,136.595 L66.208,137.712 L66.043,138.828 L65.874,139.944 L65.7,141.059 L65.523,142.173 L65.342,143.287 L65.156,144.4 L64.967,145.513 L64.773,146.623 L64.576,147.733 L64.375,148.841 L64.17,149.948 L63.961,151.053 L63.748,152.156 L63.532,153.257 L63.311,154.356 L63.087,155.453 L62.859,156.548 L62.627,157.64 L62.392,158.729 L62.152,159.816 L61.909,160.899 L61.663,161.98 L61.413,163.058 L61.159,164.132 L60.901,165.203 L60.64,166.27 L60.375,167.333 L60.107,168.393 L59.835,169.448 L59.56,170.499 L59.281,171.547 L58.999,172.589 L58.713,173.627 L58.424,174.661 L58.131,175.69 L57.835,176.713 L57.536,177.732 L57.233,178.745 L56.928,179.753 L56.618,180.755 L56.306,181.752 L55.99,182.743 L55.672,183.728 L55.35,184.707 L55.025,185.679 L54.697,186.646 L54.365,187.605 L54.031,188.559 L53.694,189.505 L53.354,190.444 L53.011,191.376 L52.664,192.301 L52.316,193.219 L51.964,194.129 L51.609,195.032 L51.252,195.926 L50.892,196.813 L50.53,197.691 L50.164,198.562 L49.796,199.424 L49.426,200.277 L49.053,201.122 L48.678,201.957 L48.3,202.784 L47.92,203.602 L47.538,204.41 L47.153,205.209 L46.767,205.998 L46.378,206.778 L45.987,207.547 L45.594,208.307 L45.2,209.056 L44.803,209.795 L44.405,210.523 L44.005,211.241 L43.603,211.948 L43.2,212.644 L42.796,213.329 L42.39,214.002 L41.982,214.664 L41.574,215.315 L41.165,215.954 L40.754,216.58 L40.343,217.195 L39.931,217.798 L39.519,218.388 L39.105,218.966 L38.692,219.532 L38.278,220.084 L37.865,220.624 L37.451,221.151 L37.038,221.664 L36.625,222.165 L36.212,222.652 L35.8,223.126 L35.389,223.586 L34.979,224.032 L34.571,224.465 L34.164,224.884 L33.758,225.289 L33.354,225.68 L32.952,226.057 L32.553,226.42 L32.156,226.769 L31.761,227.105 L31.369,227.426 L30.981,227.733 L30.595,228.027 L30.213,228.307 L29.835,228.573 L29.46,228.825 L29.089,229.064 L28.722,229.29 L28.359,229.503 L28.001,229.703 L27.647,229.89 L27.297,230.065 L26.952,230.228 L26.611,230.378 L26.274,230.518 L25.941,230.646 L25.612,230.763 L25.287,230.87 L24.966,230.966 L24.648,231.052 L24.332,231.128 L24.019,231.195 L23.708,231.253 L23.398,231.301 L23.089,231.341 L22.781,231.371 L22.472,231.393 L22.163,231.407 L10,231.58 L47.565,448.512 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M329.902,427.961 L389.936,31.417 L84.741,10 L68.514,133.26 L68.364,134.385 L68.211,135.501 L68.053,136.618 L67.892,137.734 L67.727,138.85 L67.557,139.966 L67.384,141.081 L67.207,142.196 L67.025,143.31 L66.84,144.423 L66.65,145.535 L66.457,146.646 L66.26,147.755 L66.059,148.863 L65.854,149.97 L65.645,151.075 L65.432,152.178 L65.215,153.279 L64.995,154.378 L64.771,155.475 L64.543,156.57 L64.311,157.662 L64.075,158.751 L63.836,159.838 L63.593,160.922 L63.347,162.002 L63.096,163.08 L62.842,164.154 L62.585,165.225 L62.324,166.292 L62.059,167.355 L61.791,168.415 L61.519,169.47 L61.243,170.522 L60.965,171.569 L60.682,172.611 L60.397,173.65 L60.107,174.683 L59.815,175.712 L59.519,176.735 L59.22,177.754 L58.917,178.767 L58.611,179.775 L58.302,180.777 L57.99,181.774 L57.674,182.765 L57.355,183.75 L57.033,184.729 L56.708,185.702 L56.38,186.668 L56.049,187.628 L55.715,188.581 L55.378,189.527 L55.037,190.466 L54.694,191.399 L54.348,192.324 L53.999,193.241 L53.648,194.151 L53.293,195.054 L52.936,195.948 L52.576,196.835 L52.213,197.714 L51.848,198.584 L51.48,199.446 L51.11,200.299 L50.737,201.144 L50.362,201.979 L49.984,202.806 L49.604,203.624 L49.222,204.432 L48.837,205.231 L48.45,206.02 L48.062,206.8 L47.671,207.569 L47.278,208.329 L46.883,209.078 L46.487,209.817 L46.089,210.545 L45.689,211.263 L45.287,211.97 L44.884,212.666 L44.479,213.351 L44.073,214.024 L43.666,214.686 L43.258,215.337 L42.848,215.976 L42.438,216.603 L42.027,217.217 L41.615,217.82 L41.202,218.411 L40.789,218.988 L40.376,219.554 L39.962,220.106 L39.548,220.646 L39.135,221.173 L38.721,221.687 L38.308,222.187 L37.896,222.674 L37.484,223.148 L37.073,223.608 L36.663,224.054 L36.254,224.487 L35.847,224.906 L35.442,225.311 L35.038,225.702 L34.636,226.079 L34.236,226.442 L33.839,226.792 L33.445,227.127 L33.053,227.448 L32.664,227.755 L32.279,228.049 L31.897,228.329 L31.518,228.595 L31.143,228.847 L30.773,229.086 L30.406,229.312 L30.043,229.525 L29.685,229.725 L29.331,229.912 L28.981,230.087 L28.635,230.25 L28.294,230.401 L27.958,230.54 L27.625,230.668 L27.296,230.785 L26.971,230.892 L26.65,230.988 L26.331,231.074 L26.016,231.15 L25.703,231.217 L25.392,231.275 L25.082,231.323 L24.773,231.363 L24.465,231.394 L24.156,231.416 L23.846,231.429 L10,231.626 L71.248,427.961 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tr_back_R-sew" class="sew">
-<path d="M55.982,438.512 L352.612,438.512 L386.743,40.612 L91.743,20.612 L76.743,134.552 L76.59,135.704 L76.432,136.856 L76.27,138.008 L76.103,139.159 L75.933,140.311 L75.758,141.462 L75.579,142.613 L75.396,143.763 L75.209,144.913 L75.017,146.061 L74.822,147.209 L74.622,148.356 L74.419,149.501 L74.211,150.645 L73.999,151.788 L73.784,152.929 L73.564,154.068 L73.34,155.206 L73.112,156.341 L72.881,157.474 L72.645,158.606 L72.405,159.735 L72.162,160.861 L71.914,161.985 L71.663,163.106 L71.408,164.224 L71.149,165.339 L70.886,166.451 L70.619,167.56 L70.349,168.666 L70.074,169.768 L69.796,170.867 L69.514,171.962 L69.228,173.053 L68.939,174.14 L68.646,175.223 L68.349,176.302 L68.048,177.376 L67.744,178.446 L67.436,179.511 L67.124,180.572 L66.809,181.628 L66.49,182.678 L66.168,183.724 L65.841,184.765 L65.512,185.8 L65.179,186.83 L64.842,187.854 L64.501,188.872 L64.158,189.885 L63.81,190.891 L63.459,191.892 L63.105,192.886 L62.747,193.874 L62.386,194.855 L62.021,195.83 L61.653,196.798 L61.282,197.76 L60.907,198.714 L60.528,199.661 L60.147,200.601 L59.762,201.534 L59.373,202.459 L58.982,203.377 L58.587,204.287 L58.189,205.189 L57.787,206.083 L57.383,206.969 L56.975,207.847 L56.563,208.716 L56.149,209.577 L55.731,210.43 L55.311,211.273 L54.887,212.108 L54.46,212.934 L54.029,213.751 L53.596,214.558 L53.159,215.356 L52.72,216.145 L52.277,216.924 L51.832,217.693 L51.383,218.453 L50.931,219.203 L50.476,219.942 L50.019,220.671 L49.558,221.39 L49.094,222.099 L48.627,222.796 L48.158,223.484 L47.685,224.16 L47.21,224.825 L46.731,225.479 L46.25,226.122 L45.766,226.754 L45.279,227.374 L44.789,227.983 L44.296,228.579 L43.801,229.164 L43.303,229.737 L42.802,230.298 L42.298,230.847 L41.791,231.383 L41.282,231.907 L40.77,232.419 L40.255,232.917 L39.738,233.403 L39.218,233.875 L38.695,234.335 L38.17,234.782 L37.642,235.215 L37.111,235.634 L36.578,236.04 L36.042,236.432 L35.504,236.811 L34.963,237.175 L34.42,237.525 L33.874,237.862 L33.325,238.183 L32.774,238.491 L32.221,238.783 L31.665,239.061 L31.107,239.324 L30.546,239.572 L29.983,239.805 L29.417,240.023 L28.849,240.226 L28.278,240.413 L27.706,240.584 L27.131,240.74 L26.553,240.879 L25.973,241.003 L25.391,241.111 L24.807,241.202 L24.22,241.278 L23.631,241.336 L23.04,241.378 L22.447,241.404 L21.851,241.412 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M78.604,417.961 L321.302,417.961 L378.427,40.634 L93.427,20.634 L78.427,134.574 L78.273,135.726 L78.115,136.878 L77.953,138.03 L77.787,139.181 L77.616,140.333 L77.441,141.484 L77.263,142.635 L77.079,143.785 L76.892,144.935 L76.701,146.084 L76.505,147.231 L76.306,148.378 L76.102,149.523 L75.895,150.667 L75.683,151.81 L75.467,152.951 L75.247,154.09 L75.024,155.228 L74.796,156.363 L74.564,157.497 L74.329,158.628 L74.089,159.757 L73.846,160.883 L73.598,162.007 L73.347,163.128 L73.092,164.246 L72.832,165.361 L72.57,166.474 L72.303,167.583 L72.032,168.688 L71.758,169.79 L71.48,170.889 L71.198,171.984 L70.912,173.075 L70.623,174.162 L70.329,175.245 L70.032,176.324 L69.732,177.398 L69.428,178.468 L69.12,179.533 L68.808,180.594 L68.493,181.65 L68.174,182.701 L67.851,183.746 L67.525,184.787 L67.195,185.822 L66.862,186.852 L66.525,187.876 L66.185,188.894 L65.841,189.907 L65.494,190.913 L65.143,191.914 L64.789,192.908 L64.431,193.896 L64.07,194.878 L63.705,195.852 L63.337,196.821 L62.965,197.782 L62.59,198.736 L62.212,199.684 L61.83,200.624 L61.445,201.556 L61.057,202.481 L60.666,203.399 L60.271,204.309 L59.872,205.211 L59.471,206.105 L59.066,206.991 L58.658,207.869 L58.247,208.738 L57.833,209.599 L57.415,210.452 L56.994,211.295 L56.57,212.13 L56.143,212.956 L55.713,213.773 L55.28,214.58 L54.843,215.378 L54.404,216.167 L53.961,216.946 L53.515,217.716 L53.067,218.475 L52.615,219.225 L52.16,219.964 L51.702,220.693 L51.241,221.412 L50.778,222.121 L50.311,222.819 L49.841,223.506 L49.369,224.182 L48.893,224.847 L48.415,225.501 L47.934,226.144 L47.45,226.776 L46.963,227.396 L46.473,228.005 L45.98,228.602 L45.485,229.187 L44.986,229.76 L44.485,230.32 L43.982,230.869 L43.475,231.405 L42.966,231.929 L42.454,232.441 L41.939,232.939 L41.422,233.425 L40.902,233.898 L40.379,234.357 L39.854,234.804 L39.326,235.237 L38.795,235.656 L38.262,236.062 L37.726,236.454 L37.188,236.833 L36.647,237.197 L36.103,237.548 L35.557,237.884 L35.009,238.205 L34.458,238.513 L33.905,238.805 L33.349,239.083 L32.79,239.346 L32.229,239.595 L31.666,239.828 L31.101,240.045 L30.533,240.248 L29.962,240.435 L29.389,240.606 L28.814,240.762 L28.237,240.902 L27.657,241.025 L27.075,241.133 L26.491,241.225 L25.904,241.3 L25.315,241.358 L24.724,241.4 L24.131,241.426 L23.535,241.434 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-tr_back_R-notches" class="notches">
 </g>
 <g id="piece-tr_back_R-grain" class="grain">
-<path d="M204.297,378.512 L204.297,261.412" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M206.697,267.412 L204.297,261.412 L201.897,267.412" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M206.697,372.512 L204.297,378.512 L201.897,372.512" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M199.953,358.534 L199.953,261.434" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M202.353,267.434 L199.953,261.434 L197.553,267.434" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M202.353,352.534 L199.953,358.534 L197.553,352.534" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-tr_back_R-fold" class="fold">
 </g>
@@ -58,85 +59,393 @@
 <g id="piece-tr_back_R-drills" class="drills">
 </g>
 <g id="piece-tr_back_R-labels" class="labels">
-<text x="258.576" y="139.431" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
-<text x="258.576" y="145.408" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 1100 mm stature</text>
-<text x="258.576" y="150.478" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="258.576" y="155.548" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="258.576" y="160.618" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="258.576" y="165.688" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="244.051" y="134.389" font-size="6" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.72" fill="#000" data-kind="label">TROUSER BACK</text>
+<text x="244.051" y="140.366" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="244.051" y="145.436" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="244.051" y="150.506" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="244.051" y="155.576" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="244.051" y="160.646" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
+<text x="244.051" y="165.716" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">The yellow puff: full, gathered into the waist casing and the knee band.</text>
 </g>
 <g id="piece-tr_back_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-waistband" data-piece="waistband" data-instance="waistband" data-name="WAIST CASING" data-qty="1" data-mirror="false" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-waistband-cut" class="cut">
-<path d="M762.096,638.512 L762.096,558.512 L10,558.512 L10,638.512 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M737.126,899.588 L737.126,819.588 L10,819.588 L10,899.588 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-waistband-sew" class="sew">
-<path d="M20,628.512 L204.798,628.512 L386.048,628.512 L567.298,628.512 L752.096,628.512 L752.096,568.512 L20,568.512 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M20,889.588 L198.563,889.588 L373.563,889.588 L548.563,889.588 L727.126,889.588 L727.126,829.588 L20,829.588 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-waistband-notches" class="notches">
 </g>
 <g id="piece-waistband-grain" class="grain">
-<path d="M60,608.512 L712.096,608.512" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M706.096,610.912 L712.096,608.512 L706.096,606.112" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M66,610.912 L60,608.512 L66,606.112" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M60,869.588 L687.126,869.588" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M681.126,871.988 L687.126,869.588 L681.126,867.188" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M66,871.988 L60,869.588 L66,867.188" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-waistband-fold" class="fold">
 </g>
 <g id="piece-waistband-internal-draw" class="internal-draw">
-<path d="M20,598.512 L752.096,598.512" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M20,859.588 L727.126,859.588" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-waistband-internal-cut" class="internal-cut">
 </g>
 <g id="piece-waistband-drills" class="drills">
 </g>
 <g id="piece-waistband-labels" class="labels">
-<text x="53.96" y="574.25" font-size="3.53" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">WAIST CASING</text>
-<text x="53.96" y="577.765" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 1100 mm stature</text>
-<text x="53.96" y="580.747" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Cut 1</text>
-<text x="53.96" y="583.729" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="53.96" y="586.711" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="53.96" y="589.693" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Round 0</text>
-<text x="53.96" y="592.674" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.28" fill="#000" data-kind="label">Elastic 25 mm wide: cut 552 mm (includes 20 mm overlap)</text>
-<text x="768.516" y="599.166" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD (elastic casing)</text>
+<text x="244.43" y="835.551" font-size="3.52" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">WAIST CASING</text>
+<text x="244.43" y="839.057" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="244.43" y="842.031" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Cut 1</text>
+<text x="244.43" y="845.005" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="244.43" y="847.979" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="244.43" y="850.953" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Round 0</text>
+<text x="244.43" y="853.927" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Elastic 25 mm wide: cut 552 mm (includes 20 mm overlap)</text>
+<text x="743.546" y="860.242" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD (elastic casing)</text>
 </g>
 <g id="piece-waistband-decor-soutache" class="decor-soutache">
 </g>
 </g>
 <g id="piece-cuff_R" data-piece="cuff" data-instance="cuff.R" data-name="LEG CUFF" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
 <g id="piece-cuff_R-cut" class="cut">
-<path d="M284.4,543.512 L284.4,463.512 L10,463.512 L10,543.512 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M924.355,522.961 L924.355,442.961 L649.955,442.961 L649.955,522.961 Z" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-cuff_R-sew" class="sew">
-<path d="M20,533.512 L274.4,533.512 L274.4,473.512 L139.568,473.512 L20,473.512 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+<path d="M659.955,512.961 L914.355,512.961 L914.355,452.961 L779.523,452.961 L659.955,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
 </g>
 <g id="piece-cuff_R-notches" class="notches">
 </g>
 <g id="piece-cuff_R-grain" class="grain">
-<path d="M40,518.512 L254.4,518.512" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M248.4,520.912 L254.4,518.512 L248.4,516.112" fill="none" stroke="#000" stroke-width="0.25"/>
-<path d="M46,520.912 L40,518.512 L46,516.112" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M679.955,497.961 L894.355,497.961" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M888.355,500.361 L894.355,497.961 L888.355,495.561" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M685.955,500.361 L679.955,497.961 L685.955,495.561" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-cuff_R-fold" class="fold">
 </g>
 <g id="piece-cuff_R-internal-draw" class="internal-draw">
-<path d="M20,503.512 L274.4,503.512" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M659.955,482.961 L914.355,482.961" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-cuff_R-internal-cut" class="internal-cut">
 </g>
 <g id="piece-cuff_R-drills" class="drills">
 </g>
 <g id="piece-cuff_R-labels" class="labels">
-<text x="194.9" y="479.914" font-size="4.06" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.49" fill="#000" data-kind="label">LEG CUFF</text>
-<text x="194.9" y="483.962" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">ZOUAVE_TROUSER  size 1100 mm stature</text>
-<text x="194.9" y="487.395" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
-<text x="194.9" y="490.829" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Fabric: wool flannel</text>
-<text x="194.9" y="494.263" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="194.9" y="497.697" font-size="2.64" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.32" fill="#000" data-kind="label">Round 0</text>
-<text x="280.4" y="504.166" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD</text>
+<text x="834.855" y="458.894" font-size="3.52" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.42" fill="#000" data-kind="label">LEG CUFF</text>
+<text x="834.855" y="462.406" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="834.855" y="465.384" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="834.855" y="468.362" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="834.855" y="471.341" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="834.855" y="474.319" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Round 0</text>
+<text x="834.855" y="477.298" font-size="2.29" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.27" fill="#000" data-kind="label">Knee band: R red, L blue.</text>
+<text x="920.355" y="483.615" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">FOLD</text>
 </g>
 <g id="piece-cuff_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_f1_R" data-piece="pane_f1" data-instance="pane_f1.R" data-name="PANE FRONT 1" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_f1_R-cut" class="cut">
+<path d="M295.101,804.586 L316.33,442.961 L225.121,442.961 L246.349,804.586 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f1_R-sew" class="sew">
+<path d="M255.779,794.586 L285.671,794.586 L305.725,452.961 L235.725,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_f1_R-notches" class="notches">
+</g>
+<g id="piece-pane_f1_R-grain" class="grain">
+<path d="M270.725,726.261 L270.725,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M273.125,527.286 L270.725,521.286 L268.325,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M273.125,720.261 L270.725,726.261 L268.325,720.261" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f1_R-fold" class="fold">
+</g>
+<g id="piece-pane_f1_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_f1_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_f1_R-drills" class="drills">
+</g>
+<g id="piece-pane_f1_R-labels" class="labels">
+<text x="270.058" y="455.667" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE FRONT 1</text>
+<text x="270.058" y="457.659" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="270.058" y="459.349" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="270.058" y="461.039" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="270.058" y="462.729" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="270.058" y="464.419" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="270.058" y="466.109" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_f1_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_f2_R" data-piece="pane_f2" data-instance="pane_f2.R" data-name="PANE FRONT 2" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_f2_R-cut" class="cut">
+<path d="M401.31,804.586 L422.538,442.961 L331.33,442.961 L352.558,804.586 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f2_R-sew" class="sew">
+<path d="M361.988,794.586 L391.88,794.586 L411.934,452.961 L341.934,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_f2_R-notches" class="notches">
+</g>
+<g id="piece-pane_f2_R-grain" class="grain">
+<path d="M376.934,726.261 L376.934,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M379.334,527.286 L376.934,521.286 L374.534,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M379.334,720.261 L376.934,726.261 L374.534,720.261" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f2_R-fold" class="fold">
+</g>
+<g id="piece-pane_f2_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_f2_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_f2_R-drills" class="drills">
+</g>
+<g id="piece-pane_f2_R-labels" class="labels">
+<text x="376.267" y="455.667" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE FRONT 2</text>
+<text x="376.267" y="457.659" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="376.267" y="459.349" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="376.267" y="461.039" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="376.267" y="462.729" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="376.267" y="464.419" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="376.267" y="466.109" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_f2_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_f3_R" data-piece="pane_f3" data-instance="pane_f3.R" data-name="PANE FRONT 3" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_f3_R-cut" class="cut">
+<path d="M507.518,804.586 L528.746,442.961 L437.538,442.961 L458.766,804.586 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f3_R-sew" class="sew">
+<path d="M468.196,794.586 L498.088,794.586 L518.142,452.961 L448.142,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_f3_R-notches" class="notches">
+</g>
+<g id="piece-pane_f3_R-grain" class="grain">
+<path d="M483.142,726.261 L483.142,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M485.542,527.286 L483.142,521.286 L480.742,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M485.542,720.261 L483.142,726.261 L480.742,720.261" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f3_R-fold" class="fold">
+</g>
+<g id="piece-pane_f3_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_f3_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_f3_R-drills" class="drills">
+</g>
+<g id="piece-pane_f3_R-labels" class="labels">
+<text x="482.475" y="455.667" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE FRONT 3</text>
+<text x="482.475" y="457.659" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="482.475" y="459.349" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="482.475" y="461.039" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="482.475" y="462.729" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="482.475" y="464.419" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="482.475" y="466.109" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_f3_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_f4_R" data-piece="pane_f4" data-instance="pane_f4.R" data-name="PANE FRONT 4" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_f4_R-cut" class="cut">
+<path d="M613.727,804.586 L634.955,442.961 L543.746,442.961 L564.974,804.586 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f4_R-sew" class="sew">
+<path d="M574.405,794.586 L604.297,794.586 L624.351,452.961 L554.351,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_f4_R-notches" class="notches">
+</g>
+<g id="piece-pane_f4_R-grain" class="grain">
+<path d="M589.351,726.261 L589.351,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M591.751,527.286 L589.351,521.286 L586.951,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M591.751,720.261 L589.351,726.261 L586.951,720.261" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_f4_R-fold" class="fold">
+</g>
+<g id="piece-pane_f4_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_f4_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_f4_R-drills" class="drills">
+</g>
+<g id="piece-pane_f4_R-labels" class="labels">
+<text x="588.683" y="455.667" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE FRONT 4</text>
+<text x="588.683" y="457.659" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="588.683" y="459.349" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="588.683" y="461.039" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="588.683" y="462.729" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="588.683" y="464.419" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="588.683" y="466.109" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_f4_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_b1_R" data-piece="pane_b1" data-instance="pane_b1.R" data-name="PANE BACK 1" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_b1_R-cut" class="cut">
+<path d="M839.007,371.627 L858.97,10 L766.41,10 L786.373,371.627 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b1_R-sew" class="sew">
+<path d="M795.836,361.627 L829.544,361.627 L848.403,20 L776.977,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_b1_R-notches" class="notches">
+</g>
+<g id="piece-pane_b1_R-grain" class="grain">
+<path d="M812.69,293.301 L812.69,88.325" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M815.09,94.325 L812.69,88.325 L810.29,94.325" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M815.09,287.301 L812.69,293.301 L810.29,287.301" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b1_R-fold" class="fold">
+</g>
+<g id="piece-pane_b1_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_b1_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_b1_R-drills" class="drills">
+</g>
+<g id="piece-pane_b1_R-labels" class="labels">
+<text x="813.357" y="24.04" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE BACK 1</text>
+<text x="813.357" y="26.033" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="813.357" y="27.723" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="813.357" y="29.413" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="813.357" y="31.103" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="813.357" y="32.793" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="813.357" y="34.483" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_b1_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_b2_R" data-piece="pane_b2" data-instance="pane_b2.R" data-name="PANE BACK 2" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_b2_R-cut" class="cut">
+<path d="M946.568,371.627 L966.531,10 L873.97,10 L893.933,371.627 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b2_R-sew" class="sew">
+<path d="M903.397,361.627 L937.105,361.627 L955.964,20 L884.538,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_b2_R-notches" class="notches">
+</g>
+<g id="piece-pane_b2_R-grain" class="grain">
+<path d="M920.251,293.301 L920.251,88.325" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M922.651,94.325 L920.251,88.325 L917.851,94.325" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M922.651,287.301 L920.251,293.301 L917.851,287.301" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b2_R-fold" class="fold">
+</g>
+<g id="piece-pane_b2_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_b2_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_b2_R-drills" class="drills">
+</g>
+<g id="piece-pane_b2_R-labels" class="labels">
+<text x="920.918" y="24.04" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE BACK 2</text>
+<text x="920.918" y="26.033" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="920.918" y="27.723" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="920.918" y="29.413" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="920.918" y="31.103" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="920.918" y="32.793" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="920.918" y="34.483" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_b2_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_b3_R" data-piece="pane_b3" data-instance="pane_b3.R" data-name="PANE BACK 3" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_b3_R-cut" class="cut">
+<path d="M82.597,804.588 L102.561,442.961 L10,442.961 L29.963,804.588 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b3_R-sew" class="sew">
+<path d="M39.426,794.588 L73.134,794.588 L91.993,452.961 L20.567,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_b3_R-notches" class="notches">
+</g>
+<g id="piece-pane_b3_R-grain" class="grain">
+<path d="M56.28,726.263 L56.28,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M58.68,527.286 L56.28,521.286 L53.88,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M58.68,720.263 L56.28,726.263 L53.88,720.263" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b3_R-fold" class="fold">
+</g>
+<g id="piece-pane_b3_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_b3_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_b3_R-drills" class="drills">
+</g>
+<g id="piece-pane_b3_R-labels" class="labels">
+<text x="56.948" y="457.001" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE BACK 3</text>
+<text x="56.948" y="458.994" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="56.948" y="460.684" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="56.948" y="462.374" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="56.948" y="464.064" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="56.948" y="465.754" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="56.948" y="467.444" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_b3_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-pane_b4_R" data-piece="pane_b4" data-instance="pane_b4.R" data-name="PANE BACK 4" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-pane_b4_R-cut" class="cut">
+<path d="M190.158,804.588 L210.121,442.961 L117.561,442.961 L137.524,804.588 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b4_R-sew" class="sew">
+<path d="M146.987,794.588 L180.695,794.588 L199.554,452.961 L128.128,452.961 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-pane_b4_R-notches" class="notches">
+</g>
+<g id="piece-pane_b4_R-grain" class="grain">
+<path d="M163.841,726.263 L163.841,521.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M166.241,527.286 L163.841,521.286 L161.441,527.286" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M166.241,720.263 L163.841,726.263 L161.441,720.263" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-pane_b4_R-fold" class="fold">
+</g>
+<g id="piece-pane_b4_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-pane_b4_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-pane_b4_R-drills" class="drills">
+</g>
+<g id="piece-pane_b4_R-labels" class="labels">
+<text x="164.508" y="457.001" font-size="2" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.24" fill="#000" data-kind="label">PANE BACK 4</text>
+<text x="164.508" y="458.994" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="164.508" y="460.684" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="164.508" y="462.374" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="164.508" y="464.064" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="164.508" y="465.754" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Round 0</text>
+<text x="164.508" y="467.444" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); edges bound.</text>
+</g>
+<g id="piece-pane_b4_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+<g id="piece-garter_R" data-piece="garter" data-instance="garter.R" data-name="GARTER" data-qty="2" data-mirror="true" data-material="wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-garter_R-cut" class="cut">
+<path d="M730,978.588 L730,914.588 L10,914.588 L10,978.588 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-garter_R-sew" class="sew">
+<path d="M20,968.588 L720,968.588 L720,924.588 L20,924.588 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-garter_R-notches" class="notches">
+</g>
+<g id="piece-garter_R-grain" class="grain">
+<path d="M90,946.588 L650,946.588" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M644,948.988 L650,946.588 L644,944.188" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M96,948.988 L90,946.588 L96,944.188" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-garter_R-fold" class="fold">
+</g>
+<g id="piece-garter_R-internal-draw" class="internal-draw">
+</g>
+<g id="piece-garter_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-garter_R-drills" class="drills">
+</g>
+<g id="piece-garter_R-labels" class="labels">
+<text x="52.812" y="951.554" font-size="2.58" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.31" fill="#000" data-kind="label">GARTER</text>
+<text x="52.812" y="954.121" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">PLUDERHOSE  size 1100 mm stature</text>
+<text x="52.812" y="956.299" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="52.812" y="958.477" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">Fabric: wool flannel</text>
+<text x="52.812" y="960.655" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="52.812" y="962.833" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">Round 0</text>
+<text x="52.812" y="965.011" font-size="1.68" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.2" fill="#000" data-kind="label">Folded to 22 mm; R blue, L red; tied in a bow at the outer knee over the band.</text>
+</g>
+<g id="piece-garter_R-decor-soutache" class="decor-soutache">
 </g>
 </g>
 </svg>

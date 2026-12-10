@@ -14,9 +14,9 @@
       "label": "Seat fullness (design ease)",
       "landmark": "hip",
       "target_mm": [
-        300,
-        500,
-        800
+        200,
+        320,
+        480
       ]
     },
     {
@@ -64,7 +64,7 @@
         "waistband/bot_fL",
         "waistband/bot_bL"
       ],
-      "scale": 0.72668,
+      "scale": 0.75234,
       "target_mm": [
         -67.2,
         -28.0,

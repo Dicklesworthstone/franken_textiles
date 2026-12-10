@@ -1,0 +1,22 @@
+{
+  "garment": "tellerbarett",
+  "points": [
+    {
+      "body": "head",
+      "id": "head_band",
+      "kind": "path",
+      "label": "Head opening over the head girth",
+      "refs": [
+        "underside.R/waist0_0+waist0_1+waist0_2+waist0_3+waist0_4+waist0_5",
+        "underside.L/waist0_5+waist0_4+waist0_3+waist0_2+waist0_1+waist0_0"
+      ],
+      "target_mm": [
+        8.0,
+        15.0,
+        25.0
+      ]
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0
+}

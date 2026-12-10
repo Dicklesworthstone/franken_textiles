@@ -3,20 +3,19 @@
   "points": [
     {
       "body": "chest",
-      "dy": -24.0,
+      "dy": -42.0,
       "id": "chest",
       "instances": [
-        "front.R",
-        "front.L",
+        "front",
         "back"
       ],
       "kind": "girth",
-      "label": "Chest ease (fronts edge to edge)",
+      "label": "Chest ease (loose tunic)",
       "landmark": "chest",
       "target_mm": [
-        130,
-        170,
-        220
+        100.0,
+        140.0,
+        190.0
       ]
     },
     {
@@ -40,56 +39,28 @@
       "id": "bicep",
       "instance": "sleeve.R",
       "kind": "width",
-      "label": "Bicep ease",
+      "label": "Upper-arm ease (loose cap sleeve)",
       "target_mm": [
-        35,
-        50,
-        70
-      ]
-    },
-    {
-      "body": "arm_length",
-      "from": "top",
-      "id": "sleeve_length",
-      "instance": "sleeve.R",
-      "kind": "vertical",
-      "label": "Sleeve length over arm length",
-      "target_mm": [
-        0,
-        15,
-        35
-      ],
-      "to": "hem_f"
-    },
-    {
-      "body": "hand_pass",
-      "id": "cuff_pass",
-      "kind": "path",
-      "label": "Sleeve hem passes the hand",
-      "refs": [
-        "sleeve.R/hem"
-      ],
-      "target_mm": [
-        10,
-        25,
-        60
+        60.0,
+        90.0,
+        130.0
       ]
     },
     {
       "body": "neck_base",
       "id": "neckline",
       "kind": "path",
-      "label": "Neckline ease (open front)",
+      "label": "Neckline ease (round neck with a slit, over the head)",
       "refs": [
-        "front.R/neck",
-        "front.L/neck",
+        "front/neck.R",
+        "front/neck.L",
         "back/neck.R",
         "back/neck.L"
       ],
       "target_mm": [
-        30,
-        50,
-        90
+        40.0,
+        60.0,
+        90.0
       ]
     },
     {
@@ -98,13 +69,27 @@
       "id": "back_length",
       "instance": "back",
       "kind": "vertical",
-      "label": "Back length vs nape-to-waist",
+      "label": "Back length vs nape-to-waist (tunic 373 mm below the waist)",
       "target_mm": [
-        240,
-        260,
-        290
+        353.0,
+        373.0,
+        403.0
       ],
       "to": "cb_hem"
+    },
+    {
+      "body": "upper_arm",
+      "id": "sleeve_hem",
+      "kind": "path",
+      "label": "Cap sleeve hem over the upper arm",
+      "refs": [
+        "sleeve.R/hem"
+      ],
+      "target_mm": [
+        40.0,
+        70.0,
+        120.0
+      ]
     }
   ],
   "schema": "fabric-fit/1",
@@ -128,11 +113,11 @@
     },
     {
       "end": "end",
-      "seam": "underarm_R"
+      "seam": "underarm_R_2"
     },
     {
       "end": "start",
-      "seam": "underarm_L"
+      "seam": "underarm_L_2"
     }
   ],
   "truing_tol_deg": 8.0

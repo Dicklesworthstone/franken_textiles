@@ -1,0 +1,89 @@
+{
+  "garment": "zouave_bolero",
+  "points": [
+    {
+      "body": "chest",
+      "dy": -42.0,
+      "id": "chest",
+      "instances": [
+        "front",
+        "back"
+      ],
+      "kind": "girth",
+      "label": "Chest ease (loose tunic)",
+      "landmark": "chest",
+      "target_mm": [
+        90.0,
+        120.0,
+        170.0
+      ]
+    },
+    {
+      "body": "across_back",
+      "id": "across_back",
+      "instances": [
+        "back"
+      ],
+      "kind": "girth",
+      "label": "Across-back ease",
+      "landmark": "across_back",
+      "target_mm": [
+        10,
+        25,
+        45
+      ]
+    },
+    {
+      "body": "neck_base",
+      "id": "neckline",
+      "kind": "path",
+      "label": "Neckline ease (round neck with a slit, over the head)",
+      "refs": [
+        "front/neck.R",
+        "front/neck.L",
+        "back/neck.R",
+        "back/neck.L"
+      ],
+      "target_mm": [
+        40.0,
+        60.0,
+        90.0
+      ]
+    },
+    {
+      "body": "back_neck_to_waist",
+      "from": "cbn",
+      "id": "back_length",
+      "instance": "back",
+      "kind": "vertical",
+      "label": "Back length vs nape-to-waist (tunic 437 mm below the waist)",
+      "target_mm": [
+        417.0,
+        437.0,
+        467.0
+      ],
+      "to": "cb_hem"
+    }
+  ],
+  "schema": "fabric-fit/1",
+  "seam_tol_mm": 3.0,
+  "truing": [
+    {
+      "end": "start",
+      "seam": "side_R"
+    },
+    {
+      "end": "end",
+      "seam": "side_L"
+    },
+    {
+      "end": "start",
+      "seam": "shoulder_R"
+    },
+    {
+      "end": "end",
+      "seam": "shoulder_L"
+    }
+  ],
+  "truing_tol_deg": 8.0
+}

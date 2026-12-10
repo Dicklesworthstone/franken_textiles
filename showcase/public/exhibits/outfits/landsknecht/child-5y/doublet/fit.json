@@ -8,7 +8,9 @@
       "instances": [
         "front.R",
         "front.L",
-        "back"
+        "back",
+        "front_side.R",
+        "front_side.L"
       ],
       "kind": "girth",
       "label": "Chest ease (fronts edge to edge)",
@@ -40,26 +42,12 @@
       "id": "bicep",
       "instance": "sleeve.R",
       "kind": "width",
-      "label": "Bicep ease",
+      "label": "Upper-arm ease (puffed lining, +107 mm over the fitted sleeve)",
       "target_mm": [
-        35,
-        50,
-        70
+        142,
+        157,
+        177
       ]
-    },
-    {
-      "body": "arm_length",
-      "from": "top",
-      "id": "sleeve_length",
-      "instance": "sleeve.R",
-      "kind": "vertical",
-      "label": "Sleeve length over arm length",
-      "target_mm": [
-        0,
-        15,
-        35
-      ],
-      "to": "hem_f"
     },
     {
       "body": "hand_pass",
@@ -67,7 +55,7 @@
       "kind": "path",
       "label": "Sleeve hem passes the hand",
       "refs": [
-        "sleeve.R/hem"
+        "sleeve_lower.R/hem"
       ],
       "target_mm": [
         10,
@@ -79,7 +67,7 @@
       "body": "neck_base",
       "id": "neckline",
       "kind": "path",
-      "label": "Neckline ease (open front)",
+      "label": "Neckline ease (jewel neck, edge to edge at CF)",
       "refs": [
         "front.R/neck",
         "front.L/neck",
@@ -87,9 +75,9 @@
         "back/neck.L"
       ],
       "target_mm": [
-        30,
-        50,
-        90
+        15.0,
+        25.0,
+        45.0
       ]
     },
     {
@@ -100,9 +88,9 @@
       "kind": "vertical",
       "label": "Back length vs nape-to-waist",
       "target_mm": [
-        40,
-        60,
-        90
+        -10,
+        10,
+        30
       ],
       "to": "cb_hem"
     }
@@ -120,19 +108,19 @@
     },
     {
       "end": "start",
-      "seam": "shoulder_R"
+      "seam": "shoulder_R_2"
     },
     {
       "end": "end",
-      "seam": "shoulder_L"
+      "seam": "shoulder_L_2"
     },
     {
       "end": "end",
-      "seam": "underarm_R"
+      "seam": "underarm_R_2"
     },
     {
       "end": "start",
-      "seam": "underarm_L"
+      "seam": "underarm_L_2"
     }
   ],
   "truing_tol_deg": 8.0

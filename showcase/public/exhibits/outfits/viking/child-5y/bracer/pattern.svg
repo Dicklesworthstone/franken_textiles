@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="200.496mm" height="120mm" viewBox="0 0 200.496 120" fp:schema="fabric-pattern/1" data-style="VIKING_BRACER" data-size="1100 mm stature" data-units="mm" data-fold-mode="half">
+<title>VIKING_BRACER master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="200.496" height="120" fill="#fff"/>
+<g id="piece-bracer_R" data-piece="bracer" data-instance="bracer.R" data-name="BRACER" data-qty="2" data-mirror="true" data-material="leather" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="0" data-grain-default="false">
+<g id="piece-bracer_R-cut" class="cut">
+<path d="M171.648,110 L190.496,10 L10,10 L28.848,110 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-bracer_R-sew" class="sew">
+<path d="M28.848,110 L171.648,110 L190.496,10 L10,10 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-bracer_R-notches" class="notches">
+</g>
+<g id="piece-bracer_R-grain" class="grain">
+<path d="M100.248,90 L100.248,30" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M102.648,36 L100.248,30 L97.848,36" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M102.648,84 L100.248,90 L97.848,84" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-bracer_R-fold" class="fold">
+</g>
+<g id="piece-bracer_R-internal-draw" class="internal-draw">
+<path d="M36.588,98 L35.998,96.59 L34.588,96 L33.168,96.59 L32.588,98 L33.168,99.41 L34.588,100 L35.998,99.41 L36.588,98 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M33.008,79 L32.418,77.59 L31.008,77 L29.588,77.59 L29.008,79 L29.588,80.41 L31.008,81 L32.418,80.41 L33.008,79 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M29.428,60 L28.838,58.59 L27.428,58 L26.008,58.59 L25.428,60 L26.008,61.41 L27.428,62 L28.838,61.41 L29.428,60 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M25.838,41 L25.258,39.59 L23.838,39 L22.428,39.59 L21.838,41 L22.428,42.41 L23.838,43 L25.258,42.41 L25.838,41 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M22.258,22 L21.678,20.59 L20.258,20 L18.848,20.59 L18.258,22 L18.848,23.41 L20.258,24 L21.678,23.41 L22.258,22 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M167.908,98 L167.328,96.59 L165.908,96 L164.498,96.59 L163.908,98 L164.498,99.41 L165.908,100 L167.328,99.41 L167.908,98 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M171.488,79 L170.908,77.59 L169.488,77 L168.078,77.59 L167.488,79 L168.078,80.41 L169.488,81 L170.908,80.41 L171.488,79 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M175.068,60 L174.488,58.59 L173.068,58 L171.658,58.59 L171.068,60 L171.658,61.41 L173.068,62 L174.488,61.41 L175.068,60 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M178.658,41 L178.068,39.59 L176.658,39 L175.238,39.59 L174.658,41 L175.238,42.41 L176.658,43 L178.068,42.41 L178.658,41 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M182.238,22 L181.648,20.59 L180.238,20 L178.818,20.59 L178.238,22 L178.818,23.41 L180.238,24 L181.648,23.41 L182.238,22 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+</g>
+<g id="piece-bracer_R-internal-cut" class="internal-cut">
+</g>
+<g id="piece-bracer_R-drills" class="drills">
+</g>
+<g id="piece-bracer_R-labels" class="labels">
+<text x="140.084" y="15.355" font-size="2.79" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.33" fill="#000" data-kind="label">BRACER</text>
+<text x="140.084" y="18.132" font-size="1.81" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">VIKING_BRACER  size 1100 mm stature</text>
+<text x="140.084" y="20.488" font-size="1.81" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Cut 2 (mirror pair)</text>
+<text x="140.084" y="22.844" font-size="1.81" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Fabric: leather</text>
+<text x="140.084" y="25.2" font-size="1.81" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.22" fill="#000" data-kind="label">Dark leather, 2-3 mm; edges stitched; laced closed on the inside of the forearm.</text>
+<text x="34.808" y="98.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">lacing holes</text>
+</g>
+<g id="piece-bracer_R-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>

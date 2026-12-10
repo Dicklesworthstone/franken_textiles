@@ -1,0 +1,1800 @@
+{
+ "fabric": {
+  "areal_g_m2": 380,
+  "bending_Nm": 0.00012,
+  "id": "shell",
+  "kind": "woven",
+  "name": "dark green wool, lined",
+  "sim_note": "lined-jacket composite (UNCERTAIN)",
+  "tensile_N_m": 10000,
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "Stand collar (green), 7 buttons right over left, red piping, Brandenburg cuff flaps and shoulder straps."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_bolero",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "870 mm stature",
+  "solved": {
+   "armhole_mm": 264,
+   "cap_height_mm": 86.9,
+   "cap_target_mm": 275.9,
+   "cap_top_offset_mm": 10.5,
+   "neck_scale": 1.1462
+  },
+  "style": {
+   "across_back_ease": 25,
+   "armhole_drop": 12,
+   "back_neck_rise": 12,
+   "back_shoulder_ease": 4,
+   "back_slope_deg": 16,
+   "bicep_ease": 50,
+   "cap_ease": 0.045,
+   "chest_ease": 100,
+   "cuff_ease": 25,
+   "front_belly_mm": 0,
+   "front_cutaway": 0,
+   "front_gap_mm": -15,
+   "front_neck_extra": 12,
+   "front_slope_deg": 20,
+   "hem_y": -125,
+   "motif": 0,
+   "neck_ease": 5,
+   "neckline_ease": 60,
+   "sleeve_band": 35,
+   "sleeve_extra": 15,
+   "soutache": false,
+   "soutache_inset": 12,
+   "soutache_width": 3
+  },
+  "title": "Prussian Waffenrock, dark green"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1
+   },
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.11817,
+        0.44105
+       ],
+       [
+        0.65225,
+        0.20894
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.1648,
+        0.29876
+       ],
+       [
+        0.57236,
+        0.09779
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_back_arm",
+     "s": 0.45,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0,
+     -125
+    ],
+    "cbn": [
+     0,
+     212.5
+    ],
+    "side_hem": [
+     155.825,
+     -125
+    ],
+    "snp": [
+     52.478,
+     224.5
+    ],
+    "tip": [
+     130.051,
+     202.256
+    ],
+    "ua": [
+     160.825,
+     87.4
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.02768,
+        0
+       ],
+       [
+        0.45,
+        0
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.29248,
+        0.27444
+       ],
+       [
+        0.72521,
+        0.13894
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.33349,
+        0.2317
+       ],
+       [
+        0.95039,
+        0.18788
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     110.82499999999999,
+     0
+    ],
+    [
+     110.82499999999999,
+     150
+    ]
+   ],
+   "id": "front",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "red piping (the overlapping L front's edge)",
+     "pts": [
+      [
+       164.32,
+       -125
+      ],
+      [
+       164.32,
+       -124.38
+      ],
+      [
+       164.32,
+       -123.5
+      ],
+      [
+       164.32,
+       -122.35
+      ],
+      [
+       164.32,
+       -120.93
+      ],
+      [
+       164.33,
+       -119.26
+      ],
+      [
+       164.32,
+       -117.33
+      ],
+      [
+       164.32,
+       -115.15
+      ],
+      [
+       164.32,
+       -112.72
+      ],
+      [
+       164.32,
+       -110.04
+      ],
+      [
+       164.32,
+       -107.13
+      ],
+      [
+       164.32,
+       -103.98
+      ],
+      [
+       164.32,
+       -100.6
+      ],
+      [
+       164.32,
+       -96.99
+      ],
+      [
+       164.32,
+       -93.15
+      ],
+      [
+       164.32,
+       -89.09
+      ],
+      [
+       164.32,
+       -84.81
+      ],
+      [
+       164.32,
+       -80.32
+      ],
+      [
+       164.32,
+       -75.62
+      ],
+      [
+       164.32,
+       -70.71
+      ],
+      [
+       164.32,
+       -65.59
+      ],
+      [
+       164.32,
+       -60.28
+      ],
+      [
+       164.32,
+       -54.77
+      ],
+      [
+       164.32,
+       -49.07
+      ],
+      [
+       164.32,
+       -43.18
+      ],
+      [
+       164.32,
+       -37.11
+      ],
+      [
+       164.32,
+       -30.85
+      ],
+      [
+       164.32,
+       -24.42
+      ],
+      [
+       164.32,
+       -17.81
+      ],
+      [
+       164.32,
+       -11.03
+      ],
+      [
+       164.32,
+       -4.09
+      ],
+      [
+       164.32,
+       3.01
+      ],
+      [
+       164.32,
+       10.28
+      ],
+      [
+       164.32,
+       17.7
+      ],
+      [
+       164.32,
+       25.27
+      ],
+      [
+       164.32,
+       32.99
+      ],
+      [
+       164.32,
+       40.85
+      ],
+      [
+       164.32,
+       48.86
+      ],
+      [
+       164.32,
+       57
+      ],
+      [
+       164.32,
+       65.27
+      ],
+      [
+       164.32,
+       73.67
+      ],
+      [
+       164.32,
+       82.2
+      ],
+      [
+       164.32,
+       90.85
+      ],
+      [
+       164.32,
+       99.62
+      ],
+      [
+       164.32,
+       108.5
+      ],
+      [
+       164.32,
+       117.5
+      ],
+      [
+       164.32,
+       126.6
+      ],
+      [
+       164.32,
+       135.8
+      ],
+      [
+       164.32,
+       145.11
+      ],
+      [
+       164.32,
+       154.51
+      ],
+      [
+       164.32,
+       164
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "7 buttons, R front",
+     "pts": [
+      [
+       158.32,
+       138.23
+      ],
+      [
+       157.32,
+       141.98
+      ],
+      [
+       154.57,
+       144.73
+      ],
+      [
+       150.82,
+       145.73
+      ],
+      [
+       147.07,
+       144.73
+      ],
+      [
+       144.33,
+       141.98
+      ],
+      [
+       143.32,
+       138.23
+      ],
+      [
+       144.33,
+       134.48
+      ],
+      [
+       147.07,
+       131.74
+      ],
+      [
+       150.82,
+       130.73
+      ],
+      [
+       154.57,
+       131.74
+      ],
+      [
+       157.32,
+       134.48
+      ],
+      [
+       158.32,
+       138.23
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "7 buttonholes, L front",
+     "pts": [
+      [
+       147.82,
+       138.23
+      ],
+      [
+       165.82,
+       138.23
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       106.86
+      ],
+      [
+       157.32,
+       110.61
+      ],
+      [
+       154.57,
+       113.36
+      ],
+      [
+       150.82,
+       114.36
+      ],
+      [
+       147.07,
+       113.36
+      ],
+      [
+       144.33,
+       110.61
+      ],
+      [
+       143.32,
+       106.86
+      ],
+      [
+       144.33,
+       103.11
+      ],
+      [
+       147.07,
+       100.37
+      ],
+      [
+       150.82,
+       99.36
+      ],
+      [
+       154.57,
+       100.37
+      ],
+      [
+       157.32,
+       103.11
+      ],
+      [
+       158.32,
+       106.86
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       106.86
+      ],
+      [
+       165.82,
+       106.86
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       75.49
+      ],
+      [
+       157.32,
+       79.24
+      ],
+      [
+       154.57,
+       81.98
+      ],
+      [
+       150.82,
+       82.99
+      ],
+      [
+       147.07,
+       81.98
+      ],
+      [
+       144.33,
+       79.24
+      ],
+      [
+       143.32,
+       75.49
+      ],
+      [
+       144.33,
+       71.74
+      ],
+      [
+       147.07,
+       68.99
+      ],
+      [
+       150.82,
+       67.99
+      ],
+      [
+       154.57,
+       68.99
+      ],
+      [
+       157.32,
+       71.74
+      ],
+      [
+       158.32,
+       75.49
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       75.49
+      ],
+      [
+       165.82,
+       75.49
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       44.12
+      ],
+      [
+       157.32,
+       47.87
+      ],
+      [
+       154.57,
+       50.61
+      ],
+      [
+       150.82,
+       51.62
+      ],
+      [
+       147.07,
+       50.61
+      ],
+      [
+       144.33,
+       47.87
+      ],
+      [
+       143.32,
+       44.12
+      ],
+      [
+       144.33,
+       40.37
+      ],
+      [
+       147.07,
+       37.62
+      ],
+      [
+       150.82,
+       36.62
+      ],
+      [
+       154.57,
+       37.62
+      ],
+      [
+       157.32,
+       40.37
+      ],
+      [
+       158.32,
+       44.12
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       44.12
+      ],
+      [
+       165.82,
+       44.12
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       12.74
+      ],
+      [
+       157.32,
+       16.49
+      ],
+      [
+       154.57,
+       19.24
+      ],
+      [
+       150.82,
+       20.24
+      ],
+      [
+       147.07,
+       19.24
+      ],
+      [
+       144.33,
+       16.49
+      ],
+      [
+       143.32,
+       12.74
+      ],
+      [
+       144.33,
+       8.99
+      ],
+      [
+       147.07,
+       6.25
+      ],
+      [
+       150.82,
+       5.24
+      ],
+      [
+       154.57,
+       6.25
+      ],
+      [
+       157.32,
+       8.99
+      ],
+      [
+       158.32,
+       12.74
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       12.74
+      ],
+      [
+       165.82,
+       12.74
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       -18.63
+      ],
+      [
+       157.32,
+       -14.88
+      ],
+      [
+       154.57,
+       -12.13
+      ],
+      [
+       150.82,
+       -11.13
+      ],
+      [
+       147.07,
+       -12.13
+      ],
+      [
+       144.33,
+       -14.88
+      ],
+      [
+       143.32,
+       -18.63
+      ],
+      [
+       144.33,
+       -22.38
+      ],
+      [
+       147.07,
+       -25.12
+      ],
+      [
+       150.82,
+       -26.13
+      ],
+      [
+       154.57,
+       -25.12
+      ],
+      [
+       157.32,
+       -22.38
+      ],
+      [
+       158.32,
+       -18.63
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       -18.63
+      ],
+      [
+       165.82,
+       -18.63
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       158.32,
+       -50
+      ],
+      [
+       157.32,
+       -46.25
+      ],
+      [
+       154.57,
+       -43.5
+      ],
+      [
+       150.82,
+       -42.5
+      ],
+      [
+       147.07,
+       -43.5
+      ],
+      [
+       144.33,
+       -46.25
+      ],
+      [
+       143.32,
+       -50
+      ],
+      [
+       144.33,
+       -53.75
+      ],
+      [
+       147.07,
+       -56.5
+      ],
+      [
+       150.82,
+       -57.5
+      ],
+      [
+       154.57,
+       -56.5
+      ],
+      [
+       157.32,
+       -53.75
+      ],
+      [
+       158.32,
+       -50
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       147.82,
+       -50
+      ],
+      [
+       165.82,
+       -50
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_front_arm",
+     "s": 0.55,
+     "type": "V"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 7.16197243913529,
+    "x0": 165.825,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     165.825,
+     163.999
+    ],
+    "front_hem": [
+     165.825,
+     -125
+    ],
+    "side_hem": [
+     5,
+     -125
+    ],
+    "snp": [
+     101.347,
+     224.5
+    ],
+    "tip": [
+     29.273,
+     198.267
+    ],
+    "ua": [
+     0,
+     87.4
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "curve": {
+      "c": [
+       [
+        0.32902,
+        0.02545
+       ],
+       [
+        0.67098,
+        0.02545
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "hem_b",
+     "id": "hem",
+     "to": "hem_f"
+    },
+    {
+     "from": "hem_f",
+     "id": "under_f",
+     "to": "ua_f"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16757,
+        0.13734
+       ],
+       [
+        0.78094,
+        -0.2098
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua_f",
+     "id": "cap_f",
+     "to": "top"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.29912,
+        -0.23261
+       ],
+       [
+        0.82874,
+        0.11312
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "top",
+     "id": "cap_b",
+     "to": "ua_b"
+    },
+    {
+     "from": "ua_b",
+     "id": "under_b",
+     "to": "hem_b"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -106.90672490432362
+    ],
+    [
+     0,
+     -288.3
+    ]
+   ],
+   "id": "sleeve",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "red piping: cuff top",
+     "pts": [
+      [
+       -86.75,
+       -274.3
+      ],
+      [
+       86.75,
+       -274.3
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "Brandenburg flap: centre line",
+     "pts": [
+      [
+       -45,
+       -314.3
+      ],
+      [
+       -45,
+       -248.3
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "SLEEVE",
+   "notches": [
+    {
+     "edge": "cap_f",
+     "id": "n_cap_f",
+     "s": 0.45,
+     "type": "V"
+    },
+    {
+     "edge": "cap_b",
+     "id": "n_cap_b",
+     "s": 0.55,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "part": "arm",
+    "radius_mm": 33.91179814474114,
+    "theta_deg": -90,
+    "x0": 10.507,
+    "y0_landmark": "shoulder_tip"
+   },
+   "role": "sleeve",
+   "vertices": {
+    "hem_b": [
+     -83.35,
+     -318.3
+    ],
+    "hem_f": [
+     83.35,
+     -318.3
+    ],
+    "top": [
+     10.507,
+     0
+    ],
+    "ua_b": [
+     -101.25,
+     -86.907
+    ],
+    "ua_f": [
+     101.25,
+     -86.907
+    ]
+   }
+  },
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1
+   },
+   "edges": [
+    {
+     "from": "cb_bot",
+     "id": "neck_back",
+     "to": "sn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.49798,
+        -0.03175
+       ]
+      ],
+      "type": "quad"
+     },
+     "from": "sn",
+     "id": "neck_front",
+     "to": "fe_bot"
+    },
+    {
+     "from": "fe_bot",
+     "id": "front_end",
+     "to": "fe_top"
+    },
+    {
+     "from": "fe_top",
+     "id": "top",
+     "to": "cb_top"
+    },
+    {
+     "from": "cb_top",
+     "id": "cb",
+     "to": "cb_bot"
+    }
+   ],
+   "grain": [
+    [
+     10,
+     4
+    ],
+    [
+     10,
+     24
+    ]
+   ],
+   "id": "collar",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "red piping: top and front end",
+     "pts": [
+      [
+       0,
+       26.5
+      ],
+      [
+       148.55,
+       33.77
+      ],
+      [
+       152.1,
+       6
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "red piping: collar base",
+     "pts": [
+      [
+       0,
+       1.5
+      ],
+      [
+       58,
+       0
+      ],
+      [
+       152.1,
+       6
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "COLLAR",
+   "notches": [
+    {
+     "edge": "neck_back",
+     "id": "n_collar_sn",
+     "s": 1,
+     "type": "V"
+    }
+   ],
+   "note": "Stand collar, green wool, interfaced; its ends lap with the fronts, hooked at CF.",
+   "placement": {
+    "clearance_mm": 12,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "snp"
+   },
+   "role": "collar",
+   "vertices": {
+    "cb_bot": [
+     0,
+     0
+    ],
+    "cb_top": [
+     0,
+     28
+    ],
+    "fe_bot": [
+     152.096,
+     6
+    ],
+    "fe_top": [
+     148.553,
+     33.775
+    ],
+    "sn": [
+     58,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     14,
+     7
+    ],
+    [
+     14,
+     63
+    ]
+   ],
+   "id": "cuff_flap",
+   "internal": [
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "3 buttons",
+     "pts": [
+      [
+       20.5,
+       54
+      ],
+      [
+       19.63,
+       57.25
+      ],
+      [
+       17.25,
+       59.63
+      ],
+      [
+       14,
+       60.5
+      ],
+      [
+       10.75,
+       59.63
+      ],
+      [
+       8.37,
+       57.25
+      ],
+      [
+       7.5,
+       54
+      ],
+      [
+       8.37,
+       50.75
+      ],
+      [
+       10.75,
+       48.37
+      ],
+      [
+       14,
+       47.5
+      ],
+      [
+       17.25,
+       48.37
+      ],
+      [
+       19.63,
+       50.75
+      ],
+      [
+       20.5,
+       54
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       20.5,
+       35
+      ],
+      [
+       19.63,
+       38.25
+      ],
+      [
+       17.25,
+       40.63
+      ],
+      [
+       14,
+       41.5
+      ],
+      [
+       10.75,
+       40.63
+      ],
+      [
+       8.37,
+       38.25
+      ],
+      [
+       7.5,
+       35
+      ],
+      [
+       8.37,
+       31.75
+      ],
+      [
+       10.75,
+       29.37
+      ],
+      [
+       14,
+       28.5
+      ],
+      [
+       17.25,
+       29.37
+      ],
+      [
+       19.63,
+       31.75
+      ],
+      [
+       20.5,
+       35
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       20.5,
+       16
+      ],
+      [
+       19.63,
+       19.25
+      ],
+      [
+       17.25,
+       21.63
+      ],
+      [
+       14,
+       22.5
+      ],
+      [
+       10.75,
+       21.63
+      ],
+      [
+       8.37,
+       19.25
+      ],
+      [
+       7.5,
+       16
+      ],
+      [
+       8.37,
+       12.75
+      ],
+      [
+       10.75,
+       10.37
+      ],
+      [
+       14,
+       9.5
+      ],
+      [
+       17.25,
+       10.37
+      ],
+      [
+       19.63,
+       12.75
+      ],
+      [
+       20.5,
+       16
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "CUFF FLAP",
+   "note": "Brandenburg flap: dark green, piped red on its edges; three buttons; stitch on the cuff's back.",
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     28,
+     0
+    ],
+    "tl": [
+     0,
+     70
+    ],
+    "tr": [
+     28,
+     70
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "a",
+     "id": "bottom",
+     "to": "b"
+    },
+    {
+     "from": "b",
+     "id": "point_lo",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "point_hi",
+     "to": "c"
+    },
+    {
+     "from": "c",
+     "id": "top",
+     "to": "d"
+    },
+    {
+     "from": "d",
+     "id": "armhole_end",
+     "to": "a"
+    }
+   ],
+   "grain": [
+    [
+     13.739924074127618,
+     14
+    ],
+    [
+     54.95969629651047,
+     14
+    ]
+   ],
+   "id": "shoulder_strap",
+   "internal": [
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "small button",
+     "pts": [
+      [
+       60.7,
+       14
+      ],
+      [
+       59.9,
+       17
+      ],
+      [
+       57.7,
+       19.2
+      ],
+      [
+       54.7,
+       20
+      ],
+      [
+       51.7,
+       19.2
+      ],
+      [
+       49.5,
+       17
+      ],
+      [
+       48.7,
+       14
+      ],
+      [
+       49.5,
+       11
+      ],
+      [
+       51.7,
+       8.8
+      ],
+      [
+       54.7,
+       8
+      ],
+      [
+       57.7,
+       8.8
+      ],
+      [
+       59.9,
+       11
+      ],
+      [
+       60.7,
+       14
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "SHOULDER STRAP",
+   "note": "Dark green, piped red all round; the pointed end at the collar takes a small button, the square end is sewn into the armhole seam.",
+   "sim": false,
+   "vertices": {
+    "a": [
+     0,
+     0
+    ],
+    "b": [
+     54.69962037063809,
+     0
+    ],
+    "c": [
+     54.69962037063809,
+     28
+    ],
+    "d": [
+     0,
+     28
+    ],
+    "tip": [
+     68.69962037063809,
+     14
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "front.R/side",
+   "b": "back/side.R",
+   "id": "side_R",
+   "reverse": true
+  },
+  {
+   "a": "front.L/side",
+   "b": "back/side.L",
+   "id": "side_L",
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.R",
+   "b": "front.R/shoulder",
+   "id": "shoulder_R",
+   "kind": "ease",
+   "ratio": 1.0522,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.L",
+   "b": "front.L/shoulder",
+   "id": "shoulder_L",
+   "kind": "ease",
+   "ratio": 1.0522,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_f",
+   "b": "front.R/armhole",
+   "id": "armhole_f_R",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_f",
+   "b": "front.L/armhole",
+   "id": "armhole_f_L",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_b",
+   "b": "back/armhole.R",
+   "id": "armhole_b_R",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_b",
+   "b": "back/armhole.L",
+   "id": "armhole_b_L",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/under_f",
+   "b": "sleeve.R/under_b",
+   "id": "underarm_R",
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/under_f",
+   "b": "sleeve.L/under_b",
+   "id": "underarm_L",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_back.R",
+   "b": "back/neck.R",
+   "id": "collar_back_R",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_back.L",
+   "b": "back/neck.L",
+   "id": "collar_back_L",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_front.R",
+   "b": "front.R/neck",
+   "id": "collar_front_R",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_front.L",
+   "b": "front.L/neck",
+   "id": "collar_front_L",
+   "reverse": true
+  }
+ ],
+ "style": "PRUSSIAN_WAFFENROCK",
+ "units": "mm"
+}

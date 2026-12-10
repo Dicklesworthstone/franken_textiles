@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="352mm" height="1422mm" viewBox="0 0 352 1422" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SASH" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><style>svg>rect{fill:#fffdf8}.cut path{fill:#a3201c;stroke:#202c33;stroke-width:1.6}.sew path{stroke:#fffdf8;stroke-opacity:.7}.labels,.notches,.drills{display:none}.grain *{stroke:#fffdf8}.decor-soutache *{stroke:#c8322e}.fold *{stroke:#fffdf8}</style>
+<title>ZOUAVE_SASH master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
+<rect x="0" y="0" width="352" height="1422" fill="#fff"/>
+<g id="piece-sash" data-piece="sash" data-instance="sash" data-name="SASH" data-qty="1" data-mirror="false" data-material="red wool flannel" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
+<g id="piece-sash-cut" class="cut">
+<path d="M342,1412 L342,10 L10,10 L10,1412 Z" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sash-sew" class="sew">
+<path d="M20,1402 L332,1402 L332,20 L20,20 Z" fill="none" stroke="#000" stroke-width="0.175" stroke-dasharray="3 1.5"/>
+</g>
+<g id="piece-sash-notches" class="notches">
+</g>
+<g id="piece-sash-grain" class="grain">
+<path d="M176,1263.8 L176,158.2" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M178.4,164.2 L176,158.2 L173.6,164.2" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M178.4,1257.8 L176,1263.8 L173.6,1257.8" fill="none" stroke="#000" stroke-width="0.25"/>
+</g>
+<g id="piece-sash-fold" class="fold">
+</g>
+<g id="piece-sash-internal-draw" class="internal-draw">
+</g>
+<g id="piece-sash-internal-cut" class="internal-cut">
+</g>
+<g id="piece-sash-drills" class="drills">
+</g>
+<g id="piece-sash-labels" class="labels">
+<text x="177.35" y="29.015" font-size="5.93" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.71" fill="#000" data-kind="label">SASH</text>
+<text x="177.35" y="34.92" font-size="3.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">ZOUAVE_SASH  size 1100 mm stature</text>
+<text x="177.35" y="39.928" font-size="3.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Cut 1</text>
+<text x="177.35" y="44.937" font-size="3.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">Fabric: red wool flannel</text>
+<text x="177.35" y="49.945" font-size="3.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="177.35" y="54.954" font-size="3.85" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.46" fill="#000" data-kind="label">red wool. Hem the long edges; fold in thirds lengthwise to about 120 mm; wind twice round the waist (560 mm) over the trouser casing and tuck the end in at the left side.</text>
+</g>
+<g id="piece-sash-decor-soutache" class="decor-soutache">
+</g>
+</g>
+</svg>
