@@ -265,10 +265,20 @@ export default function SolverDrape(props: SolverDrapeProps) {
         // The solver draped the garment on the whole body. Below the line the pelvis and legs are left out
         // and a plate, a pole and a base are drawn, as on a museum jacket form.
         const hip = stand.y + mountAt, at3 = body.getAttribute("position"), kept: number[] = [];
-        const below = (i: number) => at3.getY(i) < hip && Math.abs(at3.getX(i) - stand.x) < TRUNK_HALF_WIDTH;
+        const inBand = (i: number) => at3.getY(i) > hip - 0.02 && at3.getY(i) < hip + 0.06;
+        // The trunk's half-width at the line: the central run of offsets from the axis up to the first gap over 40 mm.
+        // On a child's form the hanging arms cross the line beside the hip (the 870 mm form's trunk ends at 0.10 m and
+        // its arms start at 0.19 m, inside TRUNK_HALF_WIDTH). The mesh's own spacing leaves gaps up to about 11 mm
+        // (the adult hussar form), so without a wider gap the trunk is taken as TRUNK_HALF_WIDTH, as before.
+        const offsets: number[] = [];
+        for (let i = 0; i < at3.count; i++) { const off = Math.abs(at3.getX(i) - stand.x); if (inBand(i) && off < TRUNK_HALF_WIDTH) offsets.push(off); }
+        offsets.sort((a, b) => a - b);
+        let trunk = TRUNK_HALF_WIDTH;
+        for (let k = 1; k < offsets.length; k++) if (offsets[k] - offsets[k - 1] > 0.04) { trunk = offsets[k - 1] + 0.01; break; }
+        const below = (i: number) => at3.getY(i) < hip && Math.abs(at3.getX(i) - stand.x) < trunk;
         const section = new T.Box2();
         // The plate is as wide as the trunk anywhere it overlaps it.
-        for (let i = 0; i < at3.count; i++) if (at3.getY(i) > hip - 0.02 && at3.getY(i) < hip + 0.06 && Math.abs(at3.getX(i) - stand.x) < TRUNK_HALF_WIDTH) section.expandByPoint(place2.set(at3.getX(i), at3.getZ(i)));
+        for (let i = 0; i < at3.count; i++) if (inBand(i) && Math.abs(at3.getX(i) - stand.x) < trunk) section.expandByPoint(place2.set(at3.getX(i), at3.getZ(i)));
         // A triangle that reaches below the line goes entirely, so the ragged edge is above it and inside the plate.
         for (let t = 0; t < faces.length; t += 3) if (!(below(faces[t]) || below(faces[t + 1]) || below(faces[t + 2]))) kept.push(faces[t], faces[t + 1], faces[t + 2]);
         body.setIndex(kept);

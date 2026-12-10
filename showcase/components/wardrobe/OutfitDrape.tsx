@@ -5,7 +5,8 @@ import { useState } from "react";
 import type { DrapeLook, DrapeView } from "../atelier3d/SolverDrape";
 import { WEARERS, type Outfit, type Wearer } from "./outfits";
 
-const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false });
+// Until three.js and the stage arrive, a block of the stage's own height and ground keeps the page from jumping.
+const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false, loading: () => <div className="ow-drape-wait" aria-hidden="true" /> });
 
 // One costume's admitted drapes in the shared 3D stage (flat pattern → sewn garment, turn, zoom, pan), one garment and
 // one size at a time: garments draped separately are never shown together. Packaged by

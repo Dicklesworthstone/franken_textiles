@@ -61,7 +61,7 @@ export const OUTFITS: Outfit[] = [
     id: "dress-tunic",
     title: "The dress tunic",
     detail: "Double-breasted tunic · trousers",
-    lead: "A double-breasted tunic with braided cuffs, worn over plain trousers.",
+    lead: "A double-breasted dress tunic reaching the upper thigh, worn over plain trousers.",
     garments: [
       { id: "tunic", name: "Tunic", how: "A 60 mm overlap for two rows of buttons (48 mm at age 2), hem 17 cm below the waist (13.6 cm at age 2)." },
       { id: "trousers", name: "Trousers", how: "Straight legs with a close seat and an ankle band.", lower: true },
@@ -71,9 +71,9 @@ export const OUTFITS: Outfit[] = [
     id: "landsknecht",
     title: "The Landsknecht",
     detail: "Doublet · pluderhose",
-    lead: "A short-skirted doublet over the enormous puffed knee breeches of the sixteenth-century foot soldier.",
+    lead: "A doublet worn over the enormous puffed knee breeches of the sixteenth-century foot soldier.",
     garments: [
-      { id: "doublet", name: "Doublet", how: "Closed at the centre front, with a short skirt 6 cm below the waist (4.8 cm at age 2)." },
+      { id: "doublet", name: "Doublet", how: "Closed at the centre front, the hem 6 cm below the waist (4.8 cm at age 2)." },
       { id: "pluderhose", name: "Pluderhose", how: "Very full legs, 12 cm extra width a panel, gathered hard into a knee band and bloused 6 cm over it.", lower: true },
     ],
   },

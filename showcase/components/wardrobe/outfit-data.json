@@ -2,6 +2,7 @@
  "zouave": {
   "toddler-2y": {
    "zouave_bolero": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -18,6 +19,8 @@
      "a4": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/pattern.svg",
+     "style": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/style.json",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/fit.json",
      "preview": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/preview.svg"
     },
     "drape": {
@@ -31,6 +34,7 @@
     }
    },
    "zouave_trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -47,6 +51,8 @@
      "a4": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/pattern.svg",
+     "style": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/style.json",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/fit.json",
      "preview": "/exhibits/outfits/zouave/toddler-2y/zouave_trousers/preview.svg"
     },
     "drape": {
@@ -60,6 +66,7 @@
     }
    },
    "fez": {
+    "program": "fez",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -76,6 +83,8 @@
      "a4": "/exhibits/outfits/zouave/toddler-2y/fez/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/toddler-2y/fez/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/toddler-2y/fez/pattern.svg",
+     "style": "/exhibits/outfits/zouave/toddler-2y/fez/style.json",
+     "fit": "/exhibits/outfits/zouave/toddler-2y/fez/fit.json",
      "preview": "/exhibits/outfits/zouave/toddler-2y/fez/preview.svg"
     },
     "drape": null
@@ -83,6 +92,7 @@
   },
   "child-5y": {
    "zouave_bolero": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -99,6 +109,8 @@
      "a4": "/exhibits/outfits/zouave/child-5y/zouave_bolero/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/child-5y/zouave_bolero/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/child-5y/zouave_bolero/pattern.svg",
+     "style": "/exhibits/outfits/zouave/child-5y/zouave_bolero/style.json",
+     "fit": "/exhibits/outfits/zouave/child-5y/zouave_bolero/fit.json",
      "preview": "/exhibits/outfits/zouave/child-5y/zouave_bolero/preview.svg"
     },
     "drape": {
@@ -112,6 +124,7 @@
     }
    },
    "zouave_trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -128,6 +141,8 @@
      "a4": "/exhibits/outfits/zouave/child-5y/zouave_trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/child-5y/zouave_trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/child-5y/zouave_trousers/pattern.svg",
+     "style": "/exhibits/outfits/zouave/child-5y/zouave_trousers/style.json",
+     "fit": "/exhibits/outfits/zouave/child-5y/zouave_trousers/fit.json",
      "preview": "/exhibits/outfits/zouave/child-5y/zouave_trousers/preview.svg"
     },
     "drape": {
@@ -141,6 +156,7 @@
     }
    },
    "fez": {
+    "program": "fez",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -157,6 +173,8 @@
      "a4": "/exhibits/outfits/zouave/child-5y/fez/pattern-A4.pdf",
      "letter": "/exhibits/outfits/zouave/child-5y/fez/pattern-letter.pdf",
      "svg": "/exhibits/outfits/zouave/child-5y/fez/pattern.svg",
+     "style": "/exhibits/outfits/zouave/child-5y/fez/style.json",
+     "fit": "/exhibits/outfits/zouave/child-5y/fez/fit.json",
      "preview": "/exhibits/outfits/zouave/child-5y/fez/preview.svg"
     },
     "drape": null
@@ -166,6 +184,7 @@
  "hussar-dolman": {
   "toddler-2y": {
    "dolman": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -182,6 +201,8 @@
      "a4": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/pattern-A4.pdf",
      "letter": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/pattern-letter.pdf",
      "svg": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/pattern.svg",
+     "style": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/style.json",
+     "fit": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/fit.json",
      "preview": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/preview.svg"
     },
     "drape": {
@@ -195,6 +216,7 @@
     }
    },
    "breeches": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -211,6 +233,8 @@
      "a4": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/pattern-A4.pdf",
      "letter": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/pattern-letter.pdf",
      "svg": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/pattern.svg",
+     "style": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/style.json",
+     "fit": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/fit.json",
      "preview": "/exhibits/outfits/hussar-dolman/toddler-2y/breeches/preview.svg"
     },
     "drape": {
@@ -226,6 +250,7 @@
   },
   "child-5y": {
    "dolman": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "001",
      "status": "CONVERGED",
@@ -242,6 +267,8 @@
      "a4": "/exhibits/outfits/hussar-dolman/child-5y/dolman/pattern-A4.pdf",
      "letter": "/exhibits/outfits/hussar-dolman/child-5y/dolman/pattern-letter.pdf",
      "svg": "/exhibits/outfits/hussar-dolman/child-5y/dolman/pattern.svg",
+     "style": "/exhibits/outfits/hussar-dolman/child-5y/dolman/style.json",
+     "fit": "/exhibits/outfits/hussar-dolman/child-5y/dolman/fit.json",
      "preview": "/exhibits/outfits/hussar-dolman/child-5y/dolman/preview.svg"
     },
     "drape": {
@@ -255,6 +282,7 @@
     }
    },
    "breeches": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -271,6 +299,8 @@
      "a4": "/exhibits/outfits/hussar-dolman/child-5y/breeches/pattern-A4.pdf",
      "letter": "/exhibits/outfits/hussar-dolman/child-5y/breeches/pattern-letter.pdf",
      "svg": "/exhibits/outfits/hussar-dolman/child-5y/breeches/pattern.svg",
+     "style": "/exhibits/outfits/hussar-dolman/child-5y/breeches/style.json",
+     "fit": "/exhibits/outfits/hussar-dolman/child-5y/breeches/fit.json",
      "preview": "/exhibits/outfits/hussar-dolman/child-5y/breeches/preview.svg"
     },
     "drape": {
@@ -288,6 +318,7 @@
  "prussian-tunic": {
   "toddler-2y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -304,11 +335,14 @@
      "a4": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/style.json",
+     "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -325,6 +359,8 @@
      "a4": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/style.json",
+     "fit": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/toddler-2y/trousers/preview.svg"
     },
     "drape": null
@@ -332,6 +368,7 @@
   },
   "child-5y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -348,11 +385,14 @@
      "a4": "/exhibits/outfits/prussian-tunic/child-5y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/prussian-tunic/child-5y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/prussian-tunic/child-5y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/prussian-tunic/child-5y/tunic/style.json",
+     "fit": "/exhibits/outfits/prussian-tunic/child-5y/tunic/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/child-5y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -369,6 +409,8 @@
      "a4": "/exhibits/outfits/prussian-tunic/child-5y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/prussian-tunic/child-5y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/prussian-tunic/child-5y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/prussian-tunic/child-5y/trousers/style.json",
+     "fit": "/exhibits/outfits/prussian-tunic/child-5y/trousers/fit.json",
      "preview": "/exhibits/outfits/prussian-tunic/child-5y/trousers/preview.svg"
     },
     "drape": null
@@ -378,6 +420,7 @@
  "generals-tunic": {
   "toddler-2y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -394,11 +437,14 @@
      "a4": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/style.json",
+     "fit": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -415,6 +461,8 @@
      "a4": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/style.json",
+     "fit": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/toddler-2y/trousers/preview.svg"
     },
     "drape": null
@@ -422,6 +470,7 @@
   },
   "child-5y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -438,11 +487,14 @@
      "a4": "/exhibits/outfits/generals-tunic/child-5y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/generals-tunic/child-5y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/generals-tunic/child-5y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/generals-tunic/child-5y/tunic/style.json",
+     "fit": "/exhibits/outfits/generals-tunic/child-5y/tunic/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/child-5y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -459,6 +511,8 @@
      "a4": "/exhibits/outfits/generals-tunic/child-5y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/generals-tunic/child-5y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/generals-tunic/child-5y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/generals-tunic/child-5y/trousers/style.json",
+     "fit": "/exhibits/outfits/generals-tunic/child-5y/trousers/fit.json",
      "preview": "/exhibits/outfits/generals-tunic/child-5y/trousers/preview.svg"
     },
     "drape": null
@@ -468,6 +522,7 @@
  "dress-tunic": {
   "toddler-2y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -484,11 +539,14 @@
      "a4": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/style.json",
+     "fit": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/fit.json",
      "preview": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -505,6 +563,8 @@
      "a4": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/style.json",
+     "fit": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/fit.json",
      "preview": "/exhibits/outfits/dress-tunic/toddler-2y/trousers/preview.svg"
     },
     "drape": null
@@ -512,6 +572,7 @@
   },
   "child-5y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "005",
      "status": "CONVERGED",
@@ -528,11 +589,14 @@
      "a4": "/exhibits/outfits/dress-tunic/child-5y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/dress-tunic/child-5y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/dress-tunic/child-5y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/dress-tunic/child-5y/tunic/style.json",
+     "fit": "/exhibits/outfits/dress-tunic/child-5y/tunic/fit.json",
      "preview": "/exhibits/outfits/dress-tunic/child-5y/tunic/preview.svg"
     },
     "drape": null
    },
    "trousers": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -549,6 +613,8 @@
      "a4": "/exhibits/outfits/dress-tunic/child-5y/trousers/pattern-A4.pdf",
      "letter": "/exhibits/outfits/dress-tunic/child-5y/trousers/pattern-letter.pdf",
      "svg": "/exhibits/outfits/dress-tunic/child-5y/trousers/pattern.svg",
+     "style": "/exhibits/outfits/dress-tunic/child-5y/trousers/style.json",
+     "fit": "/exhibits/outfits/dress-tunic/child-5y/trousers/fit.json",
      "preview": "/exhibits/outfits/dress-tunic/child-5y/trousers/preview.svg"
     },
     "drape": null
@@ -558,6 +624,7 @@
  "landsknecht": {
   "toddler-2y": {
    "doublet": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -574,6 +641,8 @@
      "a4": "/exhibits/outfits/landsknecht/toddler-2y/doublet/pattern-A4.pdf",
      "letter": "/exhibits/outfits/landsknecht/toddler-2y/doublet/pattern-letter.pdf",
      "svg": "/exhibits/outfits/landsknecht/toddler-2y/doublet/pattern.svg",
+     "style": "/exhibits/outfits/landsknecht/toddler-2y/doublet/style.json",
+     "fit": "/exhibits/outfits/landsknecht/toddler-2y/doublet/fit.json",
      "preview": "/exhibits/outfits/landsknecht/toddler-2y/doublet/preview.svg"
     },
     "drape": {
@@ -587,6 +656,7 @@
     }
    },
    "pluderhose": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -603,6 +673,8 @@
      "a4": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/pattern-A4.pdf",
      "letter": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/pattern-letter.pdf",
      "svg": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/pattern.svg",
+     "style": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/style.json",
+     "fit": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/fit.json",
      "preview": "/exhibits/outfits/landsknecht/toddler-2y/pluderhose/preview.svg"
     },
     "drape": null
@@ -610,6 +682,7 @@
   },
   "child-5y": {
    "doublet": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -626,6 +699,8 @@
      "a4": "/exhibits/outfits/landsknecht/child-5y/doublet/pattern-A4.pdf",
      "letter": "/exhibits/outfits/landsknecht/child-5y/doublet/pattern-letter.pdf",
      "svg": "/exhibits/outfits/landsknecht/child-5y/doublet/pattern.svg",
+     "style": "/exhibits/outfits/landsknecht/child-5y/doublet/style.json",
+     "fit": "/exhibits/outfits/landsknecht/child-5y/doublet/fit.json",
      "preview": "/exhibits/outfits/landsknecht/child-5y/doublet/preview.svg"
     },
     "drape": {
@@ -639,6 +714,7 @@
     }
    },
    "pluderhose": {
+    "program": "zouave_trousers",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -655,6 +731,8 @@
      "a4": "/exhibits/outfits/landsknecht/child-5y/pluderhose/pattern-A4.pdf",
      "letter": "/exhibits/outfits/landsknecht/child-5y/pluderhose/pattern-letter.pdf",
      "svg": "/exhibits/outfits/landsknecht/child-5y/pluderhose/pattern.svg",
+     "style": "/exhibits/outfits/landsknecht/child-5y/pluderhose/style.json",
+     "fit": "/exhibits/outfits/landsknecht/child-5y/pluderhose/fit.json",
      "preview": "/exhibits/outfits/landsknecht/child-5y/pluderhose/preview.svg"
     },
     "drape": null
@@ -664,6 +742,7 @@
  "viking": {
   "toddler-2y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -680,6 +759,8 @@
      "a4": "/exhibits/outfits/viking/toddler-2y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/viking/toddler-2y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/viking/toddler-2y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/viking/toddler-2y/tunic/style.json",
+     "fit": "/exhibits/outfits/viking/toddler-2y/tunic/fit.json",
      "preview": "/exhibits/outfits/viking/toddler-2y/tunic/preview.svg"
     },
     "drape": {
@@ -695,6 +776,7 @@
   },
   "child-5y": {
    "tunic": {
+    "program": "zouave_bolero",
     "flat": {
      "round": "003",
      "status": "CONVERGED",
@@ -711,6 +793,8 @@
      "a4": "/exhibits/outfits/viking/child-5y/tunic/pattern-A4.pdf",
      "letter": "/exhibits/outfits/viking/child-5y/tunic/pattern-letter.pdf",
      "svg": "/exhibits/outfits/viking/child-5y/tunic/pattern.svg",
+     "style": "/exhibits/outfits/viking/child-5y/tunic/style.json",
+     "fit": "/exhibits/outfits/viking/child-5y/tunic/fit.json",
      "preview": "/exhibits/outfits/viking/child-5y/tunic/preview.svg"
     },
     "drape": {

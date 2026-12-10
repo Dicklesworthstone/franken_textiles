@@ -2,11 +2,12 @@
 // For each outfit garment and chart wearer: the newest round with exports gives the A4 and Letter PDFs and the master
 // SVG; an admitted drape (no gating flag) is packed for the 3D stage, a refused one is left out (never replaced by a
 // picture). Writes public/exhibits/outfits/..., the cards public/media/cards/outfit-*.webp and
-// components/wardrobe/outfit-data.json (round status, basis, files, drape package).
+// components/wardrobe/outfit-data.json (program, round status, basis, files incl. the redraft style and fit targets, drape
+// package).
 // Usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT   (e.g. ~/fittings/outfits)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 
@@ -77,8 +78,20 @@ for (const [outfit, { prefix, garments }] of Object.entries(OUTFITS)) {
         const f = pick(suffix);
         if (!f) throw new Error(`${flat}: no ${suffix} export`);
         copyFileSync(path.join(flat, "exports", f), path.join(out, name));
+        chmodSync(path.join(out, name), 0o644); // ftx writes its exports 0600
         files[key] = `/exhibits/outfits/${outfit}/${wearer}/${garment}/${name}`;
       }
+      // What a reader needs to redraft the garment for their own child: the style keys the program resolved
+      // (pattern meta.style, the full set) and the fit targets this round was judged by. Drafting with the first and
+      // rounding under the second reproduces these pieces exactly (checked on the Prussian tunic, 2026-12-10).
+      const flatPattern = json(path.join(flat, "pattern.json"));
+      if (!flatPattern.meta?.program || !flatPattern.meta?.style) throw new Error(`${flat}: pattern meta has no program or style keys`);
+      const program = flatPattern.meta.program.replace(/^drafting\./, "");
+      writeFileSync(path.join(out, "style.json"), JSON.stringify(flatPattern.meta.style, null, 1) + "\n");
+      copyFileSync(path.join(flat, "fit_spec.json"), path.join(out, "fit.json"));
+      chmodSync(path.join(out, "fit.json"), 0o644);
+      files.style = `/exhibits/outfits/${outfit}/${wearer}/${garment}/style.json`;
+      files.fit = `/exhibits/outfits/${outfit}/${wearer}/${garment}/fit.json`;
       // The page's picture of the sheet: the same master SVG with the pieces filled in the costume's cloth colour
       // and the small print hidden (the full-size files keep everything).
       writeFileSync(path.join(out, "preview.svg"), clothSheet(readFileSync(path.join(out, "pattern.svg"), "utf8"), CLOTH[outfit]?.[garment], BRAID[outfit]));
@@ -86,6 +99,7 @@ for (const [outfit, { prefix, garments }] of Object.entries(OUTFITS)) {
       const validation = json(path.join(flat, "validation.json"));
       // The round's own note stays in the workspace: it can speak of the wearer or of reference pictures.
       const entry = {
+        program,
         flat: { round: path.basename(flat), status: flatRound.status, basis: flatRound.basis,
           seams: (validation.seams ?? []).length, points: (validation.points ?? []).length },
         files,
@@ -110,8 +124,14 @@ for (const [outfit, { prefix, garments }] of Object.entries(OUTFITS)) {
         gating = r.sim?.gating ?? [];
         if (gating.length === 0 && r.basis?.sim === "no gating flags") sim = path.join(draped, "sim");
       }
+      // The stage shows the drape beside these downloads, so it must be of these very pieces: a drape of an earlier
+      // cut (a round before a re-draft) is left out. A closed-front run differs only by its closure seam.
+      const pattern = sim && (closed ? path.join(closedRoot, "pattern.json") : path.join(draped, "pattern.json"));
+      if (sim && JSON.stringify(json(pattern).pieces) !== JSON.stringify(flatPattern.pieces)) {
+        gating = [`drape ${path.relative(root, sim)} is of other pieces than round ${path.basename(flat)}`];
+        sim = null;
+      }
       if (sim) {
-        const pattern = closed ? path.join(closedRoot, "pattern.json") : path.join(draped, "pattern.json");
         // Already packed from this very recording: keep it (packing re-runs the contact check, about a minute).
         const packed = path.join(out, "drape-summary.json");
         const recorded = createHash("sha256").update(readFileSync(path.join(sim, "fold.pc2"))).digest("hex");

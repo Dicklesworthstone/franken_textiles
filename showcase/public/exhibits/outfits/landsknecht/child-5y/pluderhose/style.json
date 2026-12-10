@@ -1,0 +1,18 @@
+{
+ "back_rise_extra": 20,
+ "blouse_drop": 60,
+ "casing_height": 30,
+ "cb_slant": 15,
+ "crotch_ease": 30,
+ "cuff_ease": 25,
+ "cuff_height": 30,
+ "cuff_level": "knee",
+ "elastic_frac": 0.95,
+ "elastic_overlap": 20,
+ "front_ext_frac": 0.065,
+ "fullness": 120,
+ "leg_gather": 2.2,
+ "nappy": false,
+ "rise_ease": 15,
+ "seat_ease": 80
+}

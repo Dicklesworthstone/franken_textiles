@@ -1,19 +1,35 @@
 import SitePage from "../site/SitePage";
 import Crumbs from "../site/Crumbs";
+import CodeBlock from "../site/CodeBlock";
 import { OUTFITS, WEARERS, type Outfit, type Wearer } from "./outfits";
 import OutfitDrape, { type DrapeRecording, type OutfitDrapeEntry } from "./OutfitDrape";
 import outfitData from "./outfit-data.json";
 import "./outfit.css";
 
 // One children's costume outfit: its admitted drapes in the 3D stage (a refused drape is left out, never replaced by a
-// picture), every garment's flat pattern at both chart sizes with its round status and full-size downloads. Static: outfits.ts (authored) and outfit-data.json (staged from the ftx
-// workspaces by scripts/stage-outfit-patterns.mjs).
+// picture), every garment's flat pattern at both chart sizes with its round status and full-size downloads, and the
+// files and commands that redraft it for another child. Static: outfits.ts (authored) and outfit-data.json (staged
+// from the ftx workspaces by scripts/stage-outfit-patterns.mjs).
 
 type Entry = {
+  /** the ftx drafting program, e.g. zouave_bolero */
+  program: string;
   flat: { round: string; status: string; basis: Record<string, string>; seams: number; points: number };
-  files: { a4: string; letter: string; svg: string; preview: string };
+  /** style.json: the program's resolved style keys; fit.json: the fit targets the round was judged by */
+  files: { a4: string; letter: string; svg: string; preview: string; style: string; fit: string };
   drape: null | { closed: boolean; source: string; recording: DrapeRecording };
 };
+
+/** The redraft, garment by garment: draft with the style keys, judge the round by the fit targets. */
+function redraft(outfit: Outfit): string {
+  const steps = outfit.garments.flatMap(g => {
+    const program = OUTFIT_DATA[outfit.id]["child-5y"][g.id].program;
+    return [`ftx draft ${program} --measurements my-child.json --ws ${g.id} --style ${g.id}.style.json`,
+      `cp ${g.id}.fit.json ${g.id}/fit_spec.json`, `ftx round ${g.id} --export`];
+  });
+  return ["# my-child.json: your child's measurements (see Get started)",
+    "# beside it, each garment's style keys and fit targets, from the size nearer your child", ...steps].join("\n");
+}
 export const OUTFIT_DATA = outfitData as unknown as Record<string, Record<Wearer, Record<string, Entry>>>;
 
 export function outfitById(id: string): Outfit | undefined { return OUTFITS.find(o => o.id === id); }
@@ -71,6 +87,10 @@ export default function OutfitPiece({ id }: { id: string }) {
                     <a href={e.files.a4} download>A4 PDF <span aria-hidden="true">↓</span></a>
                     <a href={e.files.letter} download>Letter PDF <span aria-hidden="true">↓</span></a>
                   </span>
+                  <span className="ow-files ow-redraft">
+                    <a href={e.files.style} download={`${g.id}.style.json`}>Style keys</a>
+                    <a href={e.files.fit} download={`${g.id}.fit.json`}>Fit targets</a>
+                  </span>
                 </figcaption>
               </figure>;
             })}
@@ -81,7 +101,9 @@ export default function OutfitPiece({ id }: { id: string }) {
       <section className="ow-chapter ow-make" aria-labelledby="ow-make">
         <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-make">Make it for your child</h2>
           <p>Both sizes are drafted from public children’s size charts. With your child’s own tape measurements,
-            FrankenTextiles redrafts every piece to fit them, checks every seam again and prints new sheets.</p>
+            FrankenTextiles redrafts every piece to fit them, checks every seam again and prints new sheets: download
+            each garment’s style keys and fit targets under its pattern, then run</p>
+          <div className="ow-code"><CodeBlock title="Redraft for your child" code={redraft(outfit)} /></div>
           <a className="ow-cta" href="/get-started/">Get started <span aria-hidden="true">→</span></a></div>
       </section>
     </div>
