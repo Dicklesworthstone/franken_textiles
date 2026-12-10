@@ -144,9 +144,12 @@ impl serde::Serialize for OValue {
                 }
                 seq.end()
             }
-            Self::Object(m) => {
-                let mut map = s.serialize_map(Some(m.len()))?;
-                for (k, v) in m {
+            // Python's dict semantics, as `get`, `entries` and `to_value`: a repeated key is written once, at its
+            // first position, with its last value (json.dump of a loaded dict never repeats a key)
+            Self::Object(_) => {
+                let entries = self.entries();
+                let mut map = s.serialize_map(Some(entries.len()))?;
+                for (k, v) in entries {
                     map.serialize_entry(k, v)?;
                 }
                 map.end()
@@ -223,5 +226,19 @@ mod tests {
         assert_eq!(keys, ["z", "a"]);
         assert_eq!(v.get("z").and_then(OValue::as_str), Some("last"));
         assert!(v.get("a").is_some_and(OValue::truthy) && !OValue::Null.truthy());
+    }
+
+    #[test]
+    fn serializing_resolves_repeated_keys_as_python_dict_dump() {
+        let v: OValue =
+            serde_json::from_str(r#"{"z": 1, "a": {"q": 2, "q": 3}, "z": "last"}"#).unwrap();
+        // first position, last value, nested objects too, document order otherwise kept
+        assert_eq!(
+            serde_json::to_string(&v).unwrap(),
+            r#"{"z":"last","a":{"q":3}}"#
+        );
+        let back: OValue = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert_eq!(back.entries().len(), 2);
+        assert_eq!(back.to_value(), v.to_value());
     }
 }
