@@ -4,10 +4,10 @@
 
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider, HandPose, Legs,
-    Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_skin_with_hands,
-    fit_tape, hand_section_diagnostics, pose_deltas, pose_deltas_with_thumbs, skin_mesh,
-    tape_targets,
+    AnnyData, AnnyModel, BodyFrames, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider, HandCollider,
+    HandPose, Legs, Pose, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer,
+    clothing_skin_with_hands, clothing_skin_with_limbs, fit_tape, hand_section_diagnostics,
+    pose_deltas, pose_deltas_with_thumbs, skin_mesh, tape_targets,
 };
 use ftx_drape::{
     run::{DrapeBody, DrapeOptions, StaticEquilibriumOptions, drape_with_nedo, viewer},
@@ -216,6 +216,14 @@ fn hand_collider_is_convex(hands: &HandCollider) -> bool {
     hands.is_convex()
 }
 
+fn default_foot_collider_convex() -> FootCollider {
+    FootCollider::Convex
+}
+
+fn foot_collider_is_convex(feet: &FootCollider) -> bool {
+    feet.is_convex()
+}
+
 fn hand_pose_is_open(pose: &HandPose) -> bool {
     pose.is_open()
 }
@@ -271,6 +279,12 @@ pub struct FoldSettings {
         skip_serializing_if = "hand_collider_is_convex"
     )]
     pub hand_collider: HandCollider,
+    /// Foot collider cut (`"convex"` canonical default enclosing each foot; `"ankle"` trims feet at the ankles).
+    #[serde(
+        default = "default_foot_collider_convex",
+        skip_serializing_if = "foot_collider_is_convex"
+    )]
+    pub foot_collider: FootCollider,
     /// Deterministic hand posture preset (`"open"` default; `"tucked"` for long-sleeve donning).
     #[serde(default, skip_serializing_if = "hand_pose_is_open")]
     pub hand_pose: HandPose,
@@ -354,6 +368,7 @@ impl Default for FoldSettings {
             hip_abduction_deg: 0.0,
             skinning: SkinningMode::LinearBlend,
             hand_collider: HandCollider::Convex,
+            foot_collider: FootCollider::Convex,
             hand_pose: HandPose::Open,
             thumb_pose: None,
             max_settle_steps: 0,
@@ -541,6 +556,7 @@ fn fold_on_source(
         hip_abduction_deg,
         skinning,
         hand_collider,
+        foot_collider,
         hand_pose,
         thumb_pose,
         max_settle_steps,
@@ -625,7 +641,8 @@ fn fold_on_source(
     } else {
         measurements.clone()
     };
-    let pose_line = |deg: f64| hand_collider.drape_pose_line_with_arms(deg, arm_pose);
+    let pose_line =
+        |deg: f64| hand_collider.drape_pose_line_with_limbs(deg, arm_pose, foot_collider);
     let (params, mut description) = if let Some(source) = source {
         let (shape, mut description) = ftx_body::accepted_shape::prepare(
             model,
@@ -673,7 +690,8 @@ fn fold_on_source(
     if source.is_none()
         && (arm_pose.is_some()
             || arm_abduction_deg != Pose::A_POSE_DEG
-            || !hand_collider.is_wrist())
+            || !hand_collider.is_wrist()
+            || !foot_collider.is_ankle())
     {
         description["pose"] = json!(pose_line(arm_abduction_deg));
     }
@@ -686,7 +704,8 @@ fn fold_on_source(
         description["readings_mm"]["seat_over_nappy"] = json!(occupied.seat_over_nappy_mm);
         description["nappy_occupancy"] = occupied.description;
     }
-    let rest_skin = clothing_skin_with_hands(model, &rest.vertices, hand_collider).map_err(m)?;
+    let rest_skin =
+        clothing_skin_with_limbs(model, &rest.vertices, hand_collider, foot_collider).map_err(m)?;
     let deltas = match thumb_pose {
         Some(thumbs) => pose_deltas_with_thumbs(model, &rest, &pose, 1.0, &thumbs).map_err(m)?,
         None => pose_deltas(model, &rest, &pose, 1.0).map_err(m)?,
@@ -694,7 +713,8 @@ fn fold_on_source(
     let posed = model
         .pose_with_skinning(&rest, &deltas, skinning)
         .map_err(m)?;
-    let skin = clothing_skin_with_hands(model, &posed.vertices, hand_collider).map_err(m)?;
+    let skin = clothing_skin_with_limbs(model, &posed.vertices, hand_collider, foot_collider)
+        .map_err(m)?;
     let authored_hand_surface = thumb_pose
         .filter(|thumbs| *thumbs != ThumbPose::default())
         .map(|_| {
@@ -752,6 +772,9 @@ fn fold_on_source(
     .map_err(m)?;
     if !hand_collider.is_wrist() {
         run.report["hand_collider"] = json!(hand_collider.as_str());
+    }
+    if !foot_collider.is_ankle() {
+        run.report["foot_collider"] = json!(foot_collider.as_str());
     }
     if !hand_pose.is_open() {
         run.report["hand_pose"] = json!(hand_pose.as_str());
@@ -923,16 +946,26 @@ mod tests {
     fn configured_fold_defaults_to_convex_hand_collider_and_retains_hand_pose() {
         let default = serde_json::to_value(FoldSettings::default()).unwrap();
         assert!(default.get("hand_collider").is_none());
+        assert!(default.get("foot_collider").is_none());
         assert!(default.get("hand_pose").is_none());
         let parsed_default: FoldSettings = serde_json::from_value(default.clone()).unwrap();
         assert_eq!(parsed_default.hand_collider, HandCollider::Convex);
+        assert_eq!(parsed_default.foot_collider, FootCollider::Convex);
         assert_eq!(parsed_default.hand_pose, HandPose::Open);
 
         let mut explicit_convex = default.clone();
         explicit_convex["hand_collider"] = json!("convex");
+        explicit_convex["foot_collider"] = json!("convex");
         let parsed_convex: FoldSettings = serde_json::from_value(explicit_convex).unwrap();
         assert_eq!(parsed_convex.hand_collider, HandCollider::Convex);
+        assert_eq!(parsed_convex.foot_collider, FootCollider::Convex);
         assert_eq!(serde_json::to_value(parsed_convex).unwrap(), default);
+
+        let mut ankle_feet = default.clone();
+        ankle_feet["foot_collider"] = json!("ankle");
+        let parsed_ankle: FoldSettings = serde_json::from_value(ankle_feet.clone()).unwrap();
+        assert_eq!(parsed_ankle.foot_collider, FootCollider::Ankle);
+        assert_eq!(serde_json::to_value(parsed_ankle).unwrap(), ankle_feet);
 
         for (label, expected) in [
             ("wrist", HandCollider::Wrist),
