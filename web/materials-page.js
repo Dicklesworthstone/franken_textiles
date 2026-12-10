@@ -671,7 +671,8 @@ function controls() {
   $("scenario").disabled ||= !scenarioInputsReady;
   $("saveStudy").disabled = !!pending || !studyInputsReady;
   $("saveScenario").disabled = !!pending || !scenarioInputsReady;
-  $("runSavedStudy").disabled = !ready || !!pending || !savedStudy || (!!savedStudy.body_model && !has("body"));
+  $("runSavedStudy").disabled = !ready || !!pending || !savedStudy || (!!savedStudy.body_model && !has("body")) ||
+    (!!savedStudy.nedo_weights && !has("drapeNedoWeightsFile"));
   $("clearSavedStudy").disabled = !savedStudy && pending?.op !== "studyImport";
   $("exports").disabled ||= !has("measurements") || !has("fit");
   $("bodyCheck").disabled ||= !has("body") || (!has("measurements") && !has("bodyFitFile")) ||
@@ -8156,7 +8157,7 @@ async function prepareStudyMessage(msg, id) {
     msg.bytes = await read("body", true);
   }
 }
-async function studyModelIdentity(bytes) {
+async function studyBinaryIdentity(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return { sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""),
     byte_length: bytes.byteLength };
@@ -8170,13 +8171,18 @@ async function saveStudyInputs(op) {
     const msg = { type: op };
     await prepareStudyMessage(msg, id);
     if (pending?.id !== id) return;
-    const model = msg.bytes ? await studyModelIdentity(msg.bytes) : undefined;
+    const weights = op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest) ? await readLocalNedoWeights() : undefined;
+    if (pending?.id !== id) return;
+    const [model, nedoWeights] = await Promise.all([
+      msg.bytes ? studyBinaryIdentity(msg.bytes) : undefined,
+      weights ? studyBinaryIdentity(weights) : undefined,
+    ]);
     if (pending?.id !== id) return;
     delete msg.bytes;
-    const raw = buildWorkbenchStudyBundle(msg, model);
+    const raw = buildWorkbenchStudyBundle(msg, model, nedoWeights);
     link("studySave", $("studySaveFiles"), { name: "workbench-study.json", text: raw, mime: "application/json" });
     studySavedFor = op; pending = null;
-    $("studySaveStatus").textContent = "Complete inputs are ready to download. No evaluation was run. Keep the matching body model separately when one is required.";
+    $("studySaveStatus").textContent = "Complete inputs are ready to download. No evaluation was run. Keep the matching body model and any requested NeDO weights separately.";
     $("status").textContent = "Study inputs prepared; download workbench-study.json to keep them."; controls();
   } catch (e) {
     if (pending?.id !== id) return;
@@ -8207,7 +8213,8 @@ function showSavedStudy() {
   $("savedStudySummary").textContent = `Frozen ${request.type === "scenario" ? "scenario" : "manufacturing"} study loaded. ` +
     "Run saved study uses these exact inputs independently of the form drafts. " + (savedStudy.body_model ?
       `Select the original body model (${savedStudy.body_model.byte_length} bytes; SHA-256 ${savedStudy.body_model.sha256}) before running.` :
-      "No body model is required.");
+      "No body model is required.") + (savedStudy.nedo_weights ?
+      ` Select the original NeDO weights (${savedStudy.nedo_weights.byte_length} bytes; SHA-256 ${savedStudy.nedo_weights.sha256}) in section 3 before running.` : "");
 }
 async function reopenStudy() {
   const file = $("savedStudyFile").files[0];
@@ -8261,13 +8268,17 @@ async function runSavedStudy() {
       msg.bytes = await read("body", true);
       if (pending?.id !== id || savedStudy !== bundle) return;
       if (msg.bytes.byteLength !== bundle.body_model.byte_length) throw Error("Choose the original body model: its byte length differs from the saved study.");
-      const model = await studyModelIdentity(msg.bytes);
+      const model = await studyBinaryIdentity(msg.bytes);
       if (pending?.id !== id || savedStudy !== bundle) return;
       if (model.sha256 !== bundle.body_model.sha256) throw Error("Choose the original body model: its SHA-256 differs from the saved study.");
     }
-    if (op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest)) {
+    if (bundle.nedo_weights) {
       msg.nedoWeights = await readLocalNedoWeights();
       if (pending?.id !== id || savedStudy !== bundle) return;
+      if (msg.nedoWeights.byteLength !== bundle.nedo_weights.byte_length) throw Error("Choose the original NeDO weights: their byte length differs from the saved study.");
+      const weights = await studyBinaryIdentity(msg.nedoWeights);
+      if (pending?.id !== id || savedStudy !== bundle) return;
+      if (weights.sha256 !== bundle.nedo_weights.sha256) throw Error("Choose the original NeDO weights: their SHA-256 differs from the saved study.");
     }
     const transfer = [];
     if (msg.bytes) transfer.push(msg.bytes);

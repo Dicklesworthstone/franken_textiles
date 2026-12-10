@@ -2478,7 +2478,7 @@ function workbenchSource(raw, label, schemas) {
 }
 
 function workbenchStudyBundle(value) {
-  object(value, ["schema", "request", "body_model"], ["schema", "request"], "Saved study");
+  object(value, ["schema", "request", "body_model", "nedo_weights"], ["schema", "request"], "Saved study");
   if (value.schema !== "ftx-workbench-study/1") throw Error("Choose an ftx-workbench-study/1 saved study.");
   const request = object(value.request, ["type", "pattern", "studyRequest", "onBody", "scenarioRequest",
     "measurements", "measurementSources", "measurementConsent", "measurementPrimary", "measurementAcceptedFit",
@@ -2496,9 +2496,23 @@ function workbenchStudyBundle(value) {
   }
   workbenchSource(request.pattern, "Original pattern", ["fabric-pattern/1"]);
   workbenchSource(request.studyRequest, "Original study request", ["ftx-material-study/1", "ftx-design-study/1"]);
+  let needsNedo = false;
   if (request.type === "scenario") {
-    workbenchSource(request.scenarioRequest, "Original scenario request", ["ftx-drape-scenario/1", "ftx-drape-scenario-matrix/1"]);
+    const scenario = workbenchSource(request.scenarioRequest, "Original scenario request", ["ftx-drape-scenario/1", "ftx-drape-scenario-matrix/1"]);
+    needsNedo = scenario.schema === "ftx-drape-scenario-matrix/1" && Array.isArray(scenario.cases) ?
+      scenario.cases.some(item => item?.scenario?.options?.newton_strategy?.kind === "nedo") :
+      scenario.options?.newton_strategy?.kind === "nedo";
   } else if (own(request, "scenarioRequest")) throw Error("Manufacturing studies cannot contain an unused scenario request.");
+  if (needsNedo) {
+    if (!own(value, "nedo_weights")) {
+      throw Error("This saved NeDO study has no weights identity. Save it again with its original local NeDO weights before replaying.");
+    }
+    const weights = object(value.nedo_weights, ["sha256", "byte_length"], ["sha256", "byte_length"], "Saved NeDO weights identity");
+    if (typeof weights.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(weights.sha256) || !Number.isSafeInteger(weights.byte_length)
+      || weights.byte_length < 1 || weights.byte_length > 16 * 1024 * 1024) {
+      throw Error("Saved NeDO weights identity needs a lowercase SHA-256 and a byte length from 1 to 16 MiB.");
+    }
+  } else if (own(value, "nedo_weights")) throw Error("Studies without a NeDO scenario cannot contain unused NeDO weights.");
   const onBody = request.type === "scenario" || request.onBody === true;
   if (onBody) {
     workbenchSource(request.measurements, "Original body input");
@@ -2589,12 +2603,14 @@ function workbenchStudyBundle(value) {
   }
   if (request.outfit) frozenRequest.outfit = Object.freeze({ ...request.outfit });
   return Object.freeze({ schema: value.schema, request: Object.freeze(frozenRequest),
-    ...(onBody ? { body_model: Object.freeze({ ...value.body_model }) } : {}) });
+    ...(onBody ? { body_model: Object.freeze({ ...value.body_model }) } : {}),
+    ...(needsNedo ? { nedo_weights: Object.freeze({ ...value.nedo_weights }) } : {}) });
 }
 
-export function buildWorkbenchStudyBundle(request, bodyModel) {
+export function buildWorkbenchStudyBundle(request, bodyModel, nedoWeights) {
   const saved = workbenchStudyBundle({ schema: "ftx-workbench-study/1", request,
-    ...(bodyModel !== undefined ? { body_model: bodyModel } : {}) });
+    ...(bodyModel !== undefined ? { body_model: bodyModel } : {}),
+    ...(nedoWeights !== undefined ? { nedo_weights: nedoWeights } : {}) });
   const raw = JSON.stringify(saved);
   bytes(raw, MAX_WORKBENCH_STUDY_BYTES, "Saved study exceeds 128 MiB.");
   return raw;

@@ -22669,6 +22669,77 @@ test('saved named scenarios verify actual model bytes before ordinary comparison
   q.e.body.handlers.change();assert.equal(result.hidden,true);assert.ok(downloads.every(url=>!q.live.has(url)));
 });
 
+test('saved NeDO scenarios bind exact local weights and refuse mismatched single or mixed-case replays',async()=>{
+  const weights=new Uint8Array([70,84,88,78,1,2]),hash=require('node:crypto').createHash('sha256').update(weights).digest('hex');
+  for(const matrix of [false,true]) {
+    const {p}=await guidedScenarioSetup(false,workbenchSavedPattern);
+    if(matrix){guidedNamedCases(p);await saveGuidedCase(p,'projected');}
+    p.e.guidedScenarioNewtonStrategy.value='nedo';p.e.guidedScenarioNewtonStrategy.handlers.change();
+    if(matrix)await saveGuidedCase(p,'neural');
+    await p.e.saveScenario.onclick();
+    assert.equal(p.e.studySaveFiles.children.length,0,'A complete NeDO save requires the actual source weights');
+    assert.match(p.e.error.textContent,/NeDO weights file/);
+    p.e.drapeNedoWeightsFile.files=[new Blob([weights])];p.e.drapeNedoWeightsFile.handlers.change();
+    const {raw,bundle,link}=await savedStudyDownload(p,'scenario');
+    assert.deepEqual(bundle.nedo_weights,{sha256:hash,byte_length:weights.length});
+    assert.equal(Object.hasOwn(bundle.request,'nedoWeights'),false,'Binary weights stay local, identified by their full exact bytes');
+    p.e.drapeNedoWeightsFile.handlers.change();assert.equal(p.live.has(link.href),false);
+    const q=await pageModule();await reopenSavedStudy(q,raw);
+    q.e.body.files=[new Blob([new Uint8Array([2,4,6])])];q.e.body.handlers.change();
+    assert.equal(q.e.runSavedStudy.disabled,true,'A matching model alone cannot enable a NeDO replay');
+    assert.ok(q.e.savedStudySummary.textContent.includes(hash));assert.match(q.e.savedStudySummary.textContent,/NeDO weights/);
+    for(const [replacement,message] of [[new Uint8Array([70,84,88,78]),/byte length/],
+      [new Uint8Array([70,84,88,78,2,1]),/SHA-256/]]) {
+      q.e.drapeNedoWeightsFile.files=[new Blob([replacement])];q.e.drapeNedoWeightsFile.handlers.change();
+      await q.e.runSavedStudy.onclick();assert.equal(q.current().messages.length,0);
+      assert.match(q.e.error.textContent,message);
+    }
+    q.e.drapeNedoWeightsFile.files=[new Blob([weights])];q.e.drapeNedoWeightsFile.handlers.change();
+    await q.e.runSavedStudy.onclick();const sent=q.current().messages.at(-1);
+    const {nedoWeights,...inputs}=sent;
+    assert.deepEqual(savedMessageInputs(inputs),bundle.request);assert.deepEqual([...new Uint8Array(nedoWeights)],[...weights]);
+    const calls=[],w=await workerModule({bindings:{default:async()=>{},WebBody:class{free(){}},
+      material_scenario_study_with_nedo:(_body,...args)=>{
+        calls.push([...args.slice(0,-1),[...args.at(-1)]]);
+        return JSON.stringify({schema:matrix?'ftx-material-scenario-matrix-study/1':'ftx-material-scenario-study/1',alternatives:[]});
+      }}});
+    const response=await w.send(sent);assert.equal(response.type,'result',response.message);
+    assert.deepEqual(calls,[[sent.pattern,sent.studyRequest,sent.scenarioRequest,sent.measurements,[...weights]]]);
+  }
+});
+
+test('legacy NeDO studies without a weights identity cannot replace a complete saved study',async()=>{
+  const p=await pageModule();await reopenSavedStudy(p,workbenchSavedFile());
+  const name=p.e.patternName.textContent,summary=p.e.savedStudySummary.textContent,urls=new Set(p.live);
+  const legacy={schema:'ftx-workbench-study/1',request:{type:'scenario',pattern:workbenchSavedPattern,
+    studyRequest:workbenchSavedRequest,measurements:'{}',scenarioRequest:JSON.stringify({schema:'ftx-drape-scenario/1',
+      options:{newton_strategy:{kind:'nedo',iterations:8}}})},body_model:{sha256:'a'.repeat(64),byte_length:3}};
+  await reopenSavedStudy(p,JSON.stringify(legacy));
+  assert.match(p.e.error.textContent,/NeDO.*weights identity/i);assert.match(p.e.error.textContent,/save.*original/i);
+  assert.equal(p.e.patternName.textContent,name);assert.equal(p.e.savedStudySummary.textContent,summary);
+  assert.deepEqual(p.live,urls);assert.equal(p.e.runSavedStudy.disabled,false);
+});
+
+test('cancelled or replaced NeDO weights reads cannot publish a saved study or replay',async()=>{
+  const weights=new Uint8Array([70,84,88,78,1,2]);
+  for(const replay of [false,true])for(const edit of ['cancel','replacement']) {
+    const {p}=await guidedScenarioSetup(false,workbenchSavedPattern);
+    p.e.guidedScenarioNewtonStrategy.value='nedo';p.e.guidedScenarioNewtonStrategy.handlers.change();
+    p.e.drapeNedoWeightsFile.files=[new Blob([weights])];p.e.drapeNedoWeightsFile.handlers.change();
+    if(replay){const {raw}=await savedStudyDownload(p,'scenario');await reopenSavedStudy(p,raw);}
+    const delay=deferred(),reading=deferred();
+    p.e.drapeNedoWeightsFile.files=[{size:weights.length,arrayBuffer:()=>{reading.resolve();return delay.promise;}}];
+    p.e.drapeNedoWeightsFile.handlers.change();
+    const before=p.workers.reduce((count,w)=>count+w.messages.length,0),old=p.current();
+    const running=p.e[replay?'runSavedStudy':'saveScenario'].onclick();await reading.promise;
+    if(edit==='cancel')p.e.cancel.onclick();
+    else {p.e.drapeNedoWeightsFile.files=[new Blob([new Uint8Array([9,8,7])])];p.e.drapeNedoWeightsFile.handlers.change();}
+    assert.equal(old.dead,true);delay.resolve(weights.slice().buffer);await running;p.ready();
+    assert.equal(p.workers.reduce((count,w)=>count+w.messages.length,0),before);
+    assert.equal(p.e.studySaveFiles.children.length,0);
+  }
+});
+
 test('invalid saved files preserve the working pattern and prior frozen study atomically',async()=>{
   const p=await pageModule(),raw=workbenchSavedFile();await reopenSavedStudy(p,raw);
   assert.equal(p.e.runSavedStudy.disabled,false,p.e.error.textContent);

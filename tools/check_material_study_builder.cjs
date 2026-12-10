@@ -4110,6 +4110,42 @@ test('saved body-dependent manufacturing, design and named scenario studies requ
   assert.throws(()=>build(workbenchRequest(),workbenchModel()),/unused body/);
 });
 
+test('saved NeDO scenarios require and freeze exact bounded weights identities for single and mixed cases', async () => {
+  const {buildWorkbenchStudyBundle:build,parseWorkbenchStudyBundle:parse}=await modulePromise;
+  const scenario={schema:'ftx-drape-scenario/1',options:{newton_strategy:{kind:'nedo',iterations:8}}};
+  for(const matrix of [false,true]) {
+    const request={type:'scenario',pattern:workbenchPattern,studyRequest:workbenchRequest().studyRequest,
+      scenarioRequest:JSON.stringify(matrix?{schema:'ftx-drape-scenario-matrix/1',cases:[
+        {key:'default',scenario:{schema:'ftx-drape-scenario/1',options:{}}},{key:'neural',scenario}]}:scenario),measurements:workbenchBody};
+    assert.throws(()=>build(request,workbenchModel()),/NeDO.*weights identity/i);
+    const identity={sha256:'b'.repeat(64),byte_length:6},before=JSON.stringify(request);
+    const raw=build(request,workbenchModel(),identity),saved=parse(raw);
+    assert.equal(JSON.stringify(request),before);assert.deepEqual(JSON.parse(JSON.stringify(saved.request)),request);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.nedo_weights)),identity);assert.ok(Object.isFrozen(saved.nedo_weights));
+    identity.sha256='c'.repeat(64);assert.equal(saved.nedo_weights.sha256,'b'.repeat(64));
+    const legacy=JSON.parse(raw);delete legacy.nedo_weights;
+    assert.throws(()=>parse(JSON.stringify(legacy)),/NeDO.*weights identity/i);
+    for(const invalid of [null,{},[],{...identity,sha256:'B'.repeat(64)},{...identity,sha256:'short'},
+      {...identity,byte_length:0},{...identity,byte_length:1.5},{...identity,byte_length:16*1024*1024+1},
+      {...identity,bytes:[1,2,3]}])assert.throws(()=>build(request,workbenchModel(),invalid),/weights identity/i);
+    assert.equal(parse(build(request,workbenchModel(),{...identity,byte_length:16*1024*1024})).nedo_weights.byte_length,16*1024*1024);
+  }
+});
+
+test('saved studies reject unused neural weights and preserve non-NeDO source envelopes', async () => {
+  const {buildWorkbenchStudyBundle:build,parseWorkbenchStudyBundle:parse}=await modulePromise;
+  const identity={sha256:'b'.repeat(64),byte_length:6};
+  const requests=[workbenchRequest(),{...workbenchRequest(),onBody:true,measurements:workbenchBody},
+    {type:'scenario',pattern:workbenchPattern,studyRequest:workbenchRequest().studyRequest,
+      scenarioRequest:'{"schema":"ftx-drape-scenario/1","options":{"newton_strategy":{"kind":"projected_newton"}}}',measurements:workbenchBody}];
+  for(const request of requests) {
+    const model=request.type==='scenario'||request.onBody?workbenchModel():undefined;
+    const raw=build(request,model);assert.equal(Object.hasOwn(parse(raw),'nedo_weights'),false);
+    assert.throws(()=>build(request,model,identity),/unused NeDO weights/i);
+    assert.throws(()=>parse(JSON.stringify({...JSON.parse(raw),nedo_weights:identity})),/unused NeDO weights/i);
+  }
+});
+
 test('saved study supplemental fusion, preview pose, accepted fit and outfit provenance retain unfused originals', async () => {
   const {buildWorkbenchStudyBundle:build,parseWorkbenchStudyBundle:parse}=await modulePromise;
   const extra=' {"schema":"fabric-measurements/1","source":{"value":1.0,"seed":18446744073709551615}}\n';
