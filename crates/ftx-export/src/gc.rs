@@ -235,6 +235,15 @@ fn split_side(segs: &mut Segs, eids: &[String], fr: &[f64], ids: &mut Ids) -> Ve
 /// A malformed edge or curve; a stitch naming a sub-edge no panel kept (the reference raises there too).
 pub fn export_garmentcode(ctx: &Ctx) -> Result<(String, String, PyJson), Refusal> {
     let pat = ctx.pattern;
+    if !pat.build_errors.is_empty() {
+        return Err(Refusal::new(
+            RefusalCode::InvalidDocument,
+            format!(
+                "cannot export GarmentCode for malformed pattern: {}",
+                pat.build_errors.join("; ")
+            ),
+        ));
+    }
     let raw = pat.raw();
     let insts: Vec<&Instance> = pat
         .instances
@@ -769,5 +778,31 @@ mod tests {
                 err.message
             );
         }
+        // Defense-in-depth: edge_segs itself refuses mismatched Bézier controls on an Instance.
+        let mut pat = Pattern::new(serde_json::json!({
+            "schema": "fabric-pattern/1",
+            "style": "DIRECTBEZ",
+            "units": "mm",
+            "meta": {"size_label": "2T", "sa_mm": 0},
+            "pieces": [{
+                "id": "p",
+                "name": "P",
+                "vertices": {"v0": [0, 0], "v1": [100, 0], "v2": [50, 100]},
+                "edges": [
+                    {"id": "e0", "from": "v0", "to": "v1", "curve": {"type": "quad", "c": [[0.5, 0.2]]}},
+                    {"id": "e1", "from": "v1", "to": "v2"},
+                    {"id": "e2", "from": "v2", "to": "v0"}
+                ],
+                "cut": {"qty": 1}
+            }]
+        }));
+        pat.instances[0].edges[0].curve = Some(ftx_core::Curve::new(
+            ftx_core::curve::CurveKind::Quad,
+            vec![[0.2, 0.1], [0.5, 0.2], [0.8, 0.1]],
+        ));
+        let ctx = Ctx::new(&pat, ExportOptions::default()).unwrap();
+        let err = export_garmentcode(&ctx).unwrap_err();
+        assert_eq!(err.code, RefusalCode::InvalidDocument);
+        assert!(err.message.contains("control points"), "{}", err.message);
     }
 }
