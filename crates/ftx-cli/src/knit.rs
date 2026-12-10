@@ -21,7 +21,7 @@ use ftx_body::knit_shell::{
     AnnyAnatomicalShell, AnnyKnitShell, anatomical_shell_json, body_mesh_sha256,
     validate_ease_profile,
 };
-use ftx_body::{BodyFrames, clothing_skin_with_hands, skin_mesh};
+use ftx_body::{BodyFrames, clothing_skin_with_hands, clothing_skin_with_limbs, skin_mesh};
 use ftx_core::receipt::sha256_hex;
 use ftx_core::shaping::{EaseProfile, EaseShellMesh, KnitShellRegion, ShapingSurface};
 use ftx_core::{Refusal, RefusalCode, TargetRaster};
@@ -2352,6 +2352,7 @@ pub(super) fn cmd_drape_knit(
     thumbs: Option<ftx_body::ThumbPose>,
     skinning: ftx_body::SkinningMode,
     hands: ftx_body::HandCollider,
+    feet: ftx_body::FootCollider,
     expected_model_sha256: Option<&str>,
 ) -> Result<(Value, i32, String), Refusal> {
     let doc: KnitDoc = serde_json::from_value(pat.clone())
@@ -2437,7 +2438,7 @@ pub(super) fn cmd_drape_knit(
     } = body_source::prepare_bound(args, Some(&meas), expected_model_sha256)?;
     let rest = model.rest(&params)?;
     let posed = pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_hands(&model, &posed.vertices, hands)?;
+    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
     let frames = BodyFrames::new(&model, &posed)?;
     let posed_frames = ftx_drape::scene::PosedFrames::new(&frames, pose.arm_pose);
@@ -7269,6 +7270,7 @@ mod tests {
             None,
             ftx_body::SkinningMode::LinearBlend,
             ftx_body::HandCollider::Wrist,
+            ftx_body::FootCollider::Ankle,
             None,
         )
         .unwrap_err();

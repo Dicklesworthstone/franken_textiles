@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use ftx_body::{
-    BodyFrames, HandCollider, SkinningMode, ThumbPose, clothing_skin_with_hands, skin_mesh,
+    BodyFrames, HandCollider, SkinningMode, ThumbPose, clothing_skin_with_limbs, skin_mesh,
 };
 use ftx_core::intersection::{indexed_triangle_pair, validate_mesh};
 use ftx_core::{Refusal, RefusalCode, Vec3};
@@ -1305,6 +1305,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "hip-abduction-deg",
             "skinning",
             "hands",
+            "feet",
             "res",
             "shading",
         ],
@@ -1314,6 +1315,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
     let thumbs = super::parse_thumb_pose(args)?;
     let skinning = super::parse_skinning(args)?;
     let hands = super::parse_hands(args)?;
+    let feet = super::parse_feet(args)?;
     let size = render::resolution(args.options.get("res").map(String::as_str))?;
     let shading = render::shading(args.options.get("shading").map(String::as_str))?;
     if args.positional.len() != 2 {
@@ -1342,7 +1344,7 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         body_source::prepare_bound(args, Some(&meas), None)?;
     let rest = model.rest(&params)?;
     let posed = super::pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_hands(&model, &posed.vertices, hands)?;
+    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
     let thumb_audit = super::audit_authored_hands(&model, &posed, &skin, hands, thumbs);
     let frames = BodyFrames::new(&model, &posed)?;

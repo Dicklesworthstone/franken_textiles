@@ -639,6 +639,9 @@ pub(super) fn render(ws: &Path, entries: &[Value]) -> Result<String, Refusal> {
             if let Some(hands) = sim["hand_collider"].as_str() {
                 let _ = write!(out, " Hand collider: {}.", xml_escape(hands));
             }
+            if let Some(feet) = sim["foot_collider"].as_str() {
+                let _ = write!(out, " Foot collider: {}.", xml_escape(feet));
+            }
             if let Some(thumbs) = sim["body"]["thumb_pose"].as_object() {
                 let fmt_vec = |key: &str| {
                     thumbs

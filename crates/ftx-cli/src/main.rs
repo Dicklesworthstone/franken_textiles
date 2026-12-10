@@ -43,10 +43,11 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use ftx_body::{
-    AnnyModel, BodyFrames, FREE, HandCollider, HandPose, Legs, Pose, PosedBody, RestBody, SkinMesh,
-    SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer, clothing_skin_with_hands,
-    default_model_path, fit_tape, hand_section_diagnostics, pose_deltas, pose_deltas_with_thumbs,
-    skin_mesh, tape_targets,
+    AnnyModel, BodyFrames, FREE, FootCollider, HandCollider, HandPose, Legs, Pose, PosedBody,
+    RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, TapeFit, ThumbPose, Wearer,
+    clothing_skin_with_hands, clothing_skin_with_limbs, default_model_path,
+    displayed_triangle_limb_region, fit_tape, hand_section_diagnostics, pose_deltas,
+    pose_deltas_with_thumbs, skin_mesh, tape_targets,
 };
 use ftx_core::Vec3;
 use ftx_core::receipt::sha256_hex;
@@ -73,7 +74,7 @@ const USAGE: &str = "usage:
   ftx preview PATTERN --out PNG [--validation VALIDATION.json] [--labels] [--json]
             (the round's flat picture; --labels names every vertex and edge, the ids alter takes)
   ftx round WS [--pattern P] [--measurements M] [--fit F] [--fabric F.json | --material-bindings B.json] [--export]
-            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--hand-pose open|tucked] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
+            [--sim|--stills] [--model PATH] [--body-fit REPORT] [--flat-body] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--arm-deg DEG] [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--feet convex|ankle] [--hand-pose open|tucked] [--max-settle-steps N] [--res WIDTHxHEIGHT] [--shading standard|legible|both]
             [--thumb-pose JSON] [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300]
             [--left-arm-deg DEG --right-arm-deg DEG] (independent initial arms; overrides --arm-deg)
             [--time-step-s SECONDS] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6] [--spread-clearance-mm 3] [--spread-seam-pp 1.5] [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
@@ -88,7 +89,7 @@ const USAGE: &str = "usage:
             [--two-start-sew N] [--spread-vertex-mm 10] [--spread-hem-mm 6]
             [--spread-clearance-mm 3] [--spread-seam-pp 1.5]
             [--model PATH] [--body-fit REPORT] [--arm-deg DEG] [--spacing-mm MM] [--compression F] [--self-contact-mm MM] [--self-mu MU] [--json]
-            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--hand-pose open|tucked] [--thumb-pose JSON] [--max-settle-steps N]
+            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--feet convex|ankle] [--hand-pose open|tucked] [--thumb-pose JSON] [--max-settle-steps N]
             [--left-arm-deg DEG --right-arm-deg DEG] (both in 0..=180 degrees from vertical)
             [--static-equilibrium] [--static-tol-mm 0.001] [--static-max-newton 300] (independent frictionless comparison)
             [--time-subdivision] [--subdivision-max-halvings 8] [--subdivision-max-trials 4096]
@@ -105,7 +106,7 @@ const USAGE: &str = "usage:
   ftx nedo inspect WEIGHTS [--json]
   ftx qualify (--ws WS | --measurements M --out DIR) [--pattern P] [--fabric F.json | --material-bindings B.json] [--model PATH] [--body-fit REPORT] [--arm-deg DEG]
               [--left-arm-deg DEG --right-arm-deg DEG]
-              [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--hand-pose open|tucked] [--thumb-pose JSON]
+              [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--feet convex|ankle] [--hand-pose open|tucked] [--thumb-pose JSON]
               [--compression F] [--newton-strategy projected|adaptive-ilu|trust-region|nedo|nedo-fixed] [--nedo-weights PATH] [--nedo-iterations N] [--nedo-polish projected-newton|trust-region|fixed-iterations] [--nedo-truncation dat|global-accd] [--integrator implicit-euler|generalized-alpha] [--rho-inf 0.0]
               [--bending-model quadratic|discrete-shells] [--compression-model axis-aligned|principal] [--air-drag] [--air-cn F] [--air-ct F] [--air-rho F] [--air-velocity VX,VY,VZ] [--rayleigh-membrane-s S] [--rayleigh-bending-s S]
               [--adaptive-barrier] [--stick-slip-mus F --stick-slip-muk F [--stick-slip-v F]]
@@ -116,7 +117,7 @@ const USAGE: &str = "usage:
             [--left-arm-deg DEG --right-arm-deg DEG]
             [--min-spacing-mm MM] [--cvt-iters N] [--max-turning-angle-rad RAD] [--gather-refinement F]
             [--start-self-repulsion] [--start-repulsion-mm MM] [--start-repulsion-stiffness F] [--start-repulsion-period N] [--start-repulsion-max-checks N]
-            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--hand-pose open|tucked] [--thumb-pose JSON] [--res 960x540] [--shading standard|legible] [--json] (start-state stills and numbers; no drape)
+            [--legs standing|seated|squat] [--leg-fraction F] [--hip-abduction-deg DEG] [--skinning lbs|dqs] [--hands convex|wrist|palm|knuckle|full] [--feet convex|ankle] [--hand-pose open|tucked] [--thumb-pose JSON] [--res 960x540] [--shading standard|legible] [--json] (start-state stills and numbers; no drape)
   ftx render DRAPE_DIR [--res 960x540] [--shading standard|legible] [--json]
              (legible: a second set, still_<view>_legible.png, drawn for reading folds and edges; describes no fabric)
   ftx render DRAPE_DIR --compare REVISED_DIR --view VIEW --out NEW_DIR [--res 960x540] [--shading standard|legible] [--json]
@@ -732,6 +733,18 @@ pub(crate) fn parse_hands(args: &Args) -> Result<HandCollider, Refusal> {
     }
 }
 
+/// `--feet ankle|convex`: how each foot enters the clothing collider (`convex` default encloses
+/// each foot in a watertight 3D convex hull; `ankle` keeps the legacy footless ankle cap).
+pub(crate) fn parse_feet(args: &Args) -> Result<FootCollider, Refusal> {
+    match args.options.get("feet").map(String::as_str) {
+        None => Ok(FootCollider::default()),
+        Some(value) => FootCollider::parse(value).ok_or_else(|| {
+            bad_input(format!("--feet {value}: no such foot collider"))
+                .repair("--feet ankle or convex")
+        }),
+    }
+}
+
 /// `--hand-pose open|tucked`: hand posture preset (`open` default preserves legacy poses bit-for-bit;
 /// `tucked` adducts the thumb chain alongside the palm for long-sleeve donning).
 pub(crate) fn parse_hand_pose(args: &Args) -> Result<HandPose, Refusal> {
@@ -767,6 +780,55 @@ fn hand_collider_hint(mut refusal: Refusal, hands: HandCollider) -> Refusal {
         hands.as_str()
     );
     refusal.repairs.insert(refusal.repairs.len().min(1), hint);
+    refusal
+}
+
+/// Parse `M` from `"… crosses displayed body triangle M"`.
+fn parse_displayed_body_triangle_id(message: &str) -> Option<usize> {
+    let tail = message.split("displayed body triangle ").nth(1)?;
+    let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// Attach a specific foot or hand repair hint when a drape is refused for crossing the displayed
+/// body (`ftx-nts7`). When `region` identifies a foot, names the foot directly and recommends
+/// `--feet convex` or raising the cuff above the malleoli.
+fn limb_collider_hint(
+    mut refusal: Refusal,
+    region: Option<&str>,
+    hands: HandCollider,
+    feet: FootCollider,
+) -> Refusal {
+    if refusal.code != RefusalCode::IntersectingTrajectory
+        || !refusal.message.contains("displayed body triangle")
+    {
+        return refusal;
+    }
+    if let Some(foot @ ("right foot" | "left foot")) = region {
+        let hint = if feet.is_ankle() {
+            format!(
+                "cloth crossed the displayed {foot}: this drape's collider (--feet ankle) leaves \
+                 the feet out of contact, so the solver could not keep an ankle cuff off it; drape \
+                 again with --feet convex (enclosed convex foot hulls) or raise the cuff placement \
+                 above the malleoli"
+            )
+        } else {
+            format!(
+                "cloth crossed the displayed {foot} even with --feet convex: raise the ankle cuff \
+                 or hem placement above the malleoli, or widen/adjust the lower leg fit"
+            )
+        };
+        refusal.repairs.insert(refusal.repairs.len().min(1), hint);
+        return refusal;
+    }
+    refusal = hand_collider_hint(refusal, hands);
+    if region.is_none() && feet.is_ankle() {
+        let hint = "if the cloth crossed a foot: this drape's collider (--feet ankle) leaves the \
+                    feet out of contact; drape again with --feet convex (enclosed convex foot hulls) \
+                    or raise the ankle cuff above the malleoli"
+            .to_string();
+        refusal.repairs.insert(refusal.repairs.len().min(1), hint);
+    }
     refusal
 }
 
@@ -2112,6 +2174,7 @@ fn cmd_drape_bound(
             "hip-abduction-deg",
             "skinning",
             "hands",
+            "feet",
             "body-fit",
             "two-start-sew",
             "fabric",
@@ -2134,6 +2197,7 @@ fn cmd_drape_bound(
     let thumbs = parse_thumb_pose(args)?;
     let skinning = parse_skinning(args)?;
     let hands = parse_hands(args)?;
+    let feet = parse_feet(args)?;
     // A drape writes no stills of its own. This is the size of the pictures a refusal leaves, which a
     // round sets to the size of its stills so a pixel means the same place in both.
     let refusal_size = render::resolution(args.options.get("res").map(String::as_str))?;
@@ -2158,6 +2222,7 @@ fn cmd_drape_bound(
             thumbs,
             skinning,
             hands,
+            feet,
             expected_model_sha256,
         );
     }
@@ -2253,9 +2318,9 @@ fn cmd_drape_bound(
         source_bytes,
     } = body_source::prepare_bound(args, Some(&meas), expected_model_sha256)?;
     let rest = model.rest(&params)?;
-    let rest_skin = clothing_skin_with_hands(&model, &rest.vertices, hands)?;
+    let rest_skin = clothing_skin_with_limbs(&model, &rest.vertices, hands, feet)?;
     let posed = pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_hands(&model, &posed.vertices, hands)?;
+    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
     let authored_hand_surface = audit_authored_hands(&model, &posed, &skin, hands, thumbs)
         .transpose()
@@ -2340,13 +2405,20 @@ fn cmd_drape_bound(
         ),
         None => refusal,
     })
-    .map_err(|refusal| hand_collider_hint(refusal, hands))?;
+    .map_err(|refusal| {
+        let region = parse_displayed_body_triangle_id(&refusal.message)
+            .and_then(|ti| displayed_triangle_limb_region(&model, &full, ti));
+        limb_collider_hint(refusal, region, hands, feet)
+    })?;
     run.report["body_contact_proxy"] =
         skin.contact_proxy_basis_with_rest_and_skinning(&rest_skin, skinning);
     let mut report = run.report.clone();
-    // Recorded whenever it is not the legacy wrist cap, so the canonical convex collider is explicit.
+    // Recorded whenever it is not the legacy cap, so convex hand/foot colliders are explicit.
     if !hands.is_wrist() {
         report["hand_collider"] = json!(hands.as_str());
+    }
+    if !feet.is_ankle() {
+        report["foot_collider"] = json!(feet.as_str());
     }
     if !pose.hand_pose.is_open() {
         report["hand_pose"] = json!(pose.hand_pose.as_str());
@@ -2368,7 +2440,7 @@ fn cmd_drape_bound(
         let mut b = description;
         b.insert(
             "pose".into(),
-            json!(hands.drape_pose_line_with_arms(body.arm_deg, body.arm_pose)),
+            json!(hands.drape_pose_line_with_limbs(body.arm_deg, body.arm_pose, feet)),
         );
         if let Some(arms) = pose.arm_pose {
             b.insert("arm_pose".into(), json!(arms));
@@ -2551,6 +2623,9 @@ fn cmd_drape_bound(
     }
     if let Some(hand_collider) = report.get("hand_collider") {
         result["hand_collider"] = hand_collider.clone();
+    }
+    if let Some(foot_collider) = report.get("foot_collider") {
+        result["foot_collider"] = foot_collider.clone();
     }
     if let Some(hand_pose) = report.get("hand_pose") {
         result["hand_pose"] = hand_pose.clone();
@@ -3231,6 +3306,41 @@ mod tests {
             hand_collider_hint(other, HandCollider::Wrist)
                 .repairs
                 .is_empty()
+        );
+
+        // Foot-specific displayed-body crossings name the exact foot and repair (`ftx-nts7`).
+        assert_eq!(
+            parse_displayed_body_triangle_id(
+                "physical frame 87: cloth triangle 1976 crosses displayed body triangle 7014"
+            ),
+            Some(7014)
+        );
+        let foot_ankle = limb_collider_hint(
+            crossing(),
+            Some("right foot"),
+            HandCollider::Convex,
+            FootCollider::Ankle,
+        );
+        assert!(
+            foot_ankle.repairs[1].contains("right foot")
+                && foot_ankle.repairs[1].contains("--feet ankle")
+                && foot_ankle.repairs[1].contains("--feet convex")
+                && foot_ankle.repairs[1].contains("malleoli"),
+            "{}",
+            foot_ankle.repairs[1]
+        );
+        let foot_convex = limb_collider_hint(
+            crossing(),
+            Some("left foot"),
+            HandCollider::Convex,
+            FootCollider::Convex,
+        );
+        assert!(
+            foot_convex.repairs[1].contains("left foot")
+                && foot_convex.repairs[1].contains("--feet convex")
+                && foot_convex.repairs[1].contains("malleoli"),
+            "{}",
+            foot_convex.repairs[1]
         );
     }
 
@@ -3959,7 +4069,18 @@ mod tests {
     fn the_hand_collider_is_the_convex_hull_default_unless_another_is_asked_for() {
         let none = parse(&["drape".into()]).unwrap();
         assert_eq!(parse_hands(&none).unwrap(), HandCollider::Convex);
+        assert_eq!(parse_feet(&none).unwrap(), FootCollider::Convex);
         assert_eq!(parse_hand_pose(&none).unwrap(), HandPose::Open);
+        for (word, expected) in [
+            ("ankle", FootCollider::Ankle),
+            ("convex", FootCollider::Convex),
+        ] {
+            let args = parse(&["drape", "--feet", word].map(String::from)).unwrap();
+            assert_eq!(parse_feet(&args).unwrap(), expected);
+            assert_eq!(expected.as_str(), word);
+        }
+        let bad_feet = parse(&["drape", "--feet", "shoe"].map(String::from)).unwrap();
+        assert!(parse_feet(&bad_feet).is_err());
         for (word, expected) in [
             ("wrist", HandCollider::Wrist),
             ("palm", HandCollider::Palm),

@@ -94,6 +94,7 @@ const SIM_OPTIONS: &[&str] = &[
     "hip-abduction-deg",
     "skinning",
     "hands",
+    "feet",
     "two-start-sew",
     "spread-vertex-mm",
     "spread-hem-mm",
@@ -495,6 +496,7 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
             "hip-abduction-deg",
             "skinning",
             "hands",
+            "feet",
             "two-start-sew",
             "spread-vertex-mm",
             "spread-hem-mm",
@@ -531,6 +533,7 @@ pub(super) fn cmd_round(args: &Args) -> Result<(Value, i32, String), Refusal> {
         super::parse_thumb_pose(args)?;
         super::parse_skinning(args)?;
         super::parse_hands(args)?;
+        super::parse_feet(args)?;
     } else if let Some(key) = SIM_OPTIONS
         .iter()
         .find(|&&k| !matches!(k, "model" | "body-fit") && args.options.contains_key(k))
@@ -1090,7 +1093,7 @@ fn publish_ws_qualification(ws: &Path, staged: &Path, current: &Path) -> Result<
 /// `ftx qualify`: run the three known-answer chest bands (`-20`, `0`, `+20` mm ease) at zero
 /// gravity (`--sew 70 --drape 0`) and write `qualify.json` (`fabric-qualify/1`, spec 04 §7.1).
 pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> {
-    use ftx_body::{BodyFrames, Pose, clothing_skin_with_hands, skin_mesh};
+    use ftx_body::{BodyFrames, Pose, clothing_skin_with_limbs, skin_mesh};
     use ftx_drape::animation::{mesh_map, pc2, seam_colours, strain_colours};
     use ftx_drape::qualify::{
         DEFAULT_BAND_HEIGHT_MM, QUALIFY_DRAPE_STEPS, QUALIFY_EASES, QUALIFY_SEW_STEPS,
@@ -1120,6 +1123,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             "hip-abduction-deg",
             "skinning",
             "hands",
+            "feet",
             "compression",
             "newton-strategy",
             "nedo-weights",
@@ -1164,6 +1168,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
     let thumbs = super::parse_thumb_pose(args)?;
     let skinning = super::parse_skinning(args)?;
     let hands = super::parse_hands(args)?;
+    let feet = super::parse_feet(args)?;
     let mut opts = super::drape_options(args)?;
     opts.sew_steps = QUALIFY_SEW_STEPS;
     opts.drape_steps = QUALIFY_DRAPE_STEPS;
@@ -1227,9 +1232,9 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
         ..
     } = super::body_source::prepare(args, Some(&data))?;
     let rest = model.rest(&params)?;
-    let rest_skin = clothing_skin_with_hands(&model, &rest.vertices, hands)?;
+    let rest_skin = clothing_skin_with_limbs(&model, &rest.vertices, hands, feet)?;
     let posed = super::pose_fitted_body(&model, &rest, &pose, skinning, thumbs)?;
-    let skin = clothing_skin_with_hands(&model, &posed.vertices, hands)?;
+    let skin = clothing_skin_with_limbs(&model, &posed.vertices, hands, feet)?;
     let authored_hand_surface =
         super::audit_authored_hands(&model, &posed, &skin, hands, thumbs).transpose()?;
     let full = skin_mesh(&posed.vertices, &model.data().faces)?;
@@ -1330,6 +1335,9 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
             if !hands.is_wrist() {
                 report["hand_collider"] = json!(hands.as_str());
             }
+            if !feet.is_ankle() {
+                report["foot_collider"] = json!(feet.as_str());
+            }
             if !pose.hand_pose.is_open() {
                 report["hand_pose"] = json!(pose.hand_pose.as_str());
             }
@@ -1350,7 +1358,7 @@ pub(super) fn cmd_qualify(args: &Args) -> Result<(Value, i32, String), Refusal> 
                 let mut b = description.clone();
                 b.insert(
                     "pose".into(),
-                    json!(hands.drape_pose_line_with_arms(body.arm_deg, body.arm_pose)),
+                    json!(hands.drape_pose_line_with_limbs(body.arm_deg, body.arm_pose, feet)),
                 );
                 super::record_leg_pose(&mut b, &pose);
                 if !skinning.is_lbs() {

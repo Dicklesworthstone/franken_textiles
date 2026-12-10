@@ -392,12 +392,16 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   `convex`, enclosing each hand in a closed 3D convex hull distal to the trimmed wrist cap so solver
   contact covers the displayed hand across all ages without infant finger-web self-intersections;
   `wrist` is the legacy reference cap, `palm` cuts at finger bases, `knuckle` at second finger joints,
-  `full` keeps the whole hand) and `--hand-pose open|tucked` (default `open`; `tucked` adducts the
+  `full` keeps the whole hand), `--feet convex|ankle` (also on `place`, `round` and `qualify`; canonical
+  default `convex`, enclosing each foot in a closed 3D convex hull distal to the trimmed ankle cap so
+  ankle-level trouser cuffs cannot cross the displayed foot; `ankle` retains the legacy ankle-capped
+  collider) and `--hand-pose open|tucked` (default `open`; `tucked` adducts the
   thumb alongside the palm for long-sleeve donning) are validated before any file is read. The report
-  records `hand_collider` whenever it is not `wrist`, `hand_pose` whenever it is not `open`,
+  records `hand_collider` whenever it is not `wrist`, `foot_collider` whenever it is not `ankle`,
+  `hand_pose` whenever it is not `open`,
   `body.hand_diagnostics` (left/right radial reach, convex girth, distal extent), and a `pose` line
   stating what the chosen collider leaves out of contact
-  (`ftx_body::HandCollider`; `ftx-body/CONTRACT.md` and spec 05 have the geometry and its limits). Then
+  (`ftx_body::HandCollider`, `ftx_body::FootCollider`; `ftx-body/CONTRACT.md` and spec 05 have the geometry and its limits). Then
   `ftx_drape::run::drape`, writing `sim_report.json` (the metrics and flags plus run fields: pattern path
   as given, measurements SHA-256, wall time, and `body` with the fit's target and body value per
   measurement, its free parameters, every available tape reading and the body's mass; with `wearer.weight_kg` or
