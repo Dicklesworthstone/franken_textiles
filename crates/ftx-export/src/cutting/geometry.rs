@@ -431,6 +431,9 @@ pub(crate) fn clear_bvh(
     work: &mut Work,
 ) -> Option<bool> {
     work.tick()?;
+    if a.is_empty() || b.is_empty() {
+        return Some(true);
+    }
     if separated_boxes(ab, bb, gap) {
         return Some(true);
     }
@@ -444,6 +447,9 @@ pub(crate) fn clear_bvh(
 }
 // The same exact boundary/containment acceptance without a caller-supplied broad-phase box.
 pub(crate) fn clear_paths(a: &[Vec2], b: &[Vec2], gap: f64, work: &mut Work) -> Option<bool> {
+    if a.is_empty() || b.is_empty() {
+        return Some(true);
+    }
     if !boundaries_clear(a, b, gap, work)? {
         return Some(false);
     }
@@ -549,6 +555,9 @@ pub(crate) fn enclosed(
     margin: f64,
     work: &mut Work,
 ) -> Option<bool> {
+    if inner.is_empty() || outer.is_empty() {
+        return Some(false);
+    }
     if !inside(inner[0], outer, work)? {
         return Some(false);
     }
@@ -565,6 +574,9 @@ pub(crate) fn enclosed_bvh(
     margin: f64,
     work: &mut Work,
 ) -> Option<bool> {
+    if inner.is_empty() || outer.is_empty() {
+        return Some(false);
+    }
     if !inside_bvh(inner[0], outer, outer_bvh, Vec2::ZERO, work)? {
         return Some(false);
     }
@@ -1078,5 +1090,40 @@ mod tests {
         vertex_touch[40] = vertex_touch[10];
         assert!(!brute_simple(&vertex_touch));
         assert_eq!(simple(&vertex_touch, &mut Work::new(100_000)), Some(false));
+    }
+
+    #[test]
+    fn empty_rings_never_panic_in_clearance_or_enclosure_predicates() {
+        let sq = poly(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        let mut w = Work::new(1000);
+        let sq_bvh = EdgeBvh::build(&sq, &mut w).unwrap();
+        let empty_bvh = EdgeBvh::build(&[], &mut w).unwrap();
+        let box_sq = [0.0, 0.0, 10.0, 10.0];
+        assert_eq!(clear_paths(&[], &sq, 0.0, &mut w), Some(true));
+        assert_eq!(clear_paths(&sq, &[], 0.0, &mut w), Some(true));
+        assert_eq!(
+            clear_bvh(
+                &[],
+                &empty_bvh,
+                Vec2::ZERO,
+                box_sq,
+                &sq,
+                &sq_bvh,
+                box_sq,
+                0.0,
+                &mut w,
+            ),
+            Some(true)
+        );
+        assert_eq!(enclosed(&[], &sq, 0.0, &mut w), Some(false));
+        assert_eq!(enclosed(&sq, &[], 0.0, &mut w), Some(false));
+        assert_eq!(
+            enclosed_bvh(&[], &empty_bvh, Vec2::ZERO, &sq, &sq_bvh, 0.0, &mut w),
+            Some(false)
+        );
+        assert_eq!(
+            enclosed_bvh(&sq, &sq_bvh, Vec2::ZERO, &[], &empty_bvh, 0.0, &mut w),
+            Some(false)
+        );
     }
 }
