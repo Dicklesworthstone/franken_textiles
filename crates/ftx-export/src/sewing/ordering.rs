@@ -1118,7 +1118,11 @@ mod tests {
             "initial_setup": {"needle": "n1", "thread": "t1"},
             "setup_times": {
                 "machine": "m1",
-                "source": {"reference": "test:ordering-replay", "accessed_on": "2026-12-10"},
+                "source": {
+                    "reference": "test:ordering-replay",
+                    "accessed_on": "2026-12-10",
+                    "note": "Synthetic unit test setup source"
+                },
                 "method": "Synthetic unit test setup times",
                 "evidence": "estimate",
                 "allow_estimates": true,
