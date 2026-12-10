@@ -40,6 +40,8 @@ const captures = [
   ["outfit-hussar-dolman", "/wardrobe/outfits/hussar-dolman/", ".mk-canvas canvas", .9, true],
   ["outfit-hussar-pelisse", "/wardrobe/outfits/hussar-pelisse/", ".mk-canvas canvas", .9, true],
   ["outfit-prussian-tunic", "/wardrobe/outfits/prussian-tunic/", ".mk-canvas canvas", .9, true],
+  ["outfit-generals-tunic", "/wardrobe/outfits/generals-tunic/", ".mk-canvas canvas", .9, true],
+  ["outfit-dress-tunic", "/wardrobe/outfits/dress-tunic/", ".mk-canvas canvas", .9, true],
   ["outfit-viking", "/wardrobe/outfits/viking/", ".mk-canvas canvas", .9, true],
   ["outfit-landsknecht", "/wardrobe/outfits/landsknecht/", ".mk-canvas canvas", .9, true],
   ["outfit-renaissance-dress", "/wardrobe/outfits/renaissance-dress/", ".mk-canvas canvas", .9, true],

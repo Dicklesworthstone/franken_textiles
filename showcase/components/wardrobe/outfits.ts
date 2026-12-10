@@ -131,11 +131,11 @@ export const OUTFITS: Outfit[] = [
   {
     id: "renaissance-dress",
     title: "The Renaissance girl",
-    detail: "Square-neck dress · slashed beret",
+    detail: "Square-neck dress with chemise insert and bow sash · slashed beret",
     lead: "A Renaissance gown in green, blue and pink: a slashed front panel under a square neck, puffed and paned sleeves, a banded skirt and a big bow, with a slashed beret.",
     ages: ["toddler-2y"],
     garments: [
-      { id: "dress", name: "Dress", how: "A green front panel slashed in a chevron and framed in pink bands, blue side fronts, a white chemise filling the square neck; puffed sleeves of green panes over pink with slashed forearms and wrist frills; a skirt gathered to the bodice with green and pink bands near the hem, and a pink sash; it opens at the back.", long: true },
+      { id: "dress", name: "Dress", how: "A green front panel slashed in a chevron over a pink underlay and framed in pink bands, blue side fronts, a white chemise insert filling the square neck; puffed sleeves of green panes over a pink puff, slashed green forearms and pink wrist frills; a skirt gathered to the bodice, blue in front and green behind, with applied green, blue and pink bands near the hem; a pink sash tied in a big bow at the front; it opens at the back.", long: true },
       { id: "beret", name: "Beret", how: "A blue crown gathered into a green band piped in pink, slashed all round with pink puffs." },
     ],
   },

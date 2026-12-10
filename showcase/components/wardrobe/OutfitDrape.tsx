@@ -33,9 +33,10 @@ const LOOKS: Record<string, Record<string, DrapeLook>> = {
   "hussar-pelisse": { "pelisse@child-5y": { fabric: wool("#1d2747", "#4f5f86"), cord: "#d9b45a", button: "#d9b45a" },
     "pelisse@toddler-2y": { fabric: wool("#b0262a", "#d0605a"), cord: "#d9b45a", button: "#d9b45a" } },
   "prussian-tunic": { tunic: { fabric: wool("#2f4636", "#5a7262"), cord: "#b8282a", button: "#c9a24a" } },
-  "generals-tunic": { tunic: { fabric: wool("#1f2a44", "#4a5878"), cord: "#d9b45a", button: "#c9a24a" } },
-  "dress-tunic": { "tunic@child-5y": { fabric: wool("#2f5a3a", "#5c866a"), cord: "#d9b45a", button: "#c9a24a" },
-    "tunic@toddler-2y": { fabric: wool("#7a1f2b", "#a8505a"), cord: "#d9b45a", button: "#c9a24a" } },
+  // the generals' cord is their piping (red; dark green on the crimson tunic), the gold is in the buttons
+  "generals-tunic": { tunic: { fabric: wool("#1f2a44", "#4a5878"), cord: "#c02a2a", button: "#c9a24a" } },
+  "dress-tunic": { "tunic@child-5y": { fabric: wool("#2f5a3a", "#5c866a"), cord: "#c02a2a", button: "#c9a24a" },
+    "tunic@toddler-2y": { fabric: wool("#7a1f2b", "#a8505a"), cord: "#2f4636", button: "#c9a24a" } },
   landsknecht: { doublet: { fabric: wool("#7b1f1f", "#a85a4f"), cord: "#d9b45a" } },
   "renaissance-dress": { dress: { fabric: wool("#2f6b4a", "#5f9a78"), cord: "#e58fb0" } },
   viking: { "tunic@child-5y": { fabric: { ...wool("#7a6550", "#9a8570"), weave: "twill" } },
