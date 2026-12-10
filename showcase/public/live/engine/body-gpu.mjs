@@ -214,10 +214,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let old2 = contact[3u * i + 2u];
   if (bestTri == 0xffffffffu) {
     // Nothing near: keep a penetrating vertex's last plane, moved with the body; otherwise no contact.
-    let oldD = dot(old1.xyz, p - old0.xyz);
+    let qMoved = old0.xyz + old2.xyz;
+    let oldD = dot(old1.xyz, p - qMoved);
     if (old0.w != 0.0 && oldD < 0.0) {
       let lam = P.a.w * max(0.0, P.a.z - oldD);
-      contact[3u * i] = vec4f(old0.xyz + old2.xyz, 1.0);
+      contact[3u * i] = vec4f(qMoved, 1.0);
       contact[3u * i + 1u] = vec4f(old1.xyz, lam);
     } else {
       contact[3u * i] = vec4f(0.0);
