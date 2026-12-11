@@ -50,7 +50,7 @@ assert(idMatches.length >= 18, `expected >= 18 DOM bindings, found ${idMatches.l
 for (const id of new Set(idMatches)) {
   assert(seenIds.has(id), `web/knit.html missing id="${id}" referenced by web/knit-page.js`);
 }
-for (const prefix of ["panel", "pullover"]) {
+for (const prefix of ["panel", "pullover", "shape"]) {
   for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
     assert(seenIds.has(`${prefix}Gauge${suffix}`), `missing editable ${prefix} gauge ${suffix}`);
   }
@@ -67,6 +67,12 @@ for (const selectId of ["panelAgeClass", "outlineAgeClass", "pulloverAgeClass", 
     assert(validAgeClasses.has(v), `<select id="${selectId}"> has invalid WearerAgeClass "${v}"`);
   }
 }
+const shapeAgeSelect = html.match(/<select id="shapeAgeClass">([\s\S]*?)<\/select>/);
+assert(shapeAgeSelect, "guided shaping must require an explicit wearer age");
+const shapeAgeOptions = [...shapeAgeSelect[1].matchAll(/<option value="([^"]*)"([^>]*)>/g)];
+assert.deepEqual(shapeAgeOptions.map(option => option[1]).sort(), ["", "adult", "child3_to14", "infant_under3"]);
+assert.equal((shapeAgeOptions.find(option => /\bselected\b/.test(option[2])) || shapeAgeOptions[0])[1], "",
+  "the guided shell form must not silently assume an adult wearer");
 assert(page.includes("relaxed_after_wash"), "knit-page.js must send GaugeSpec.relaxed_after_wash");
 assert(page.includes("needle_pitch_mm"), "knit-page.js must send GaugeSpec.needle_pitch_mm");
 assert(!page.includes("measured_after_wash_block"), "knit-page.js must not send unknown GaugeSpec field measured_after_wash_block");
@@ -412,6 +418,18 @@ elMap.pulloverGaugeCourses.value = "20";
 elMap.pulloverGaugeRelaxed.checked = false;
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
+elMap.exportShapeMode.value = "guided";
+elMap.shapeName.value = "synthetic-guided-shape";
+elMap.shapeAgeClass.value = "";
+elMap.shapeYarn.value = "";
+elMap.shapeCarrier.value = "1";
+elMap.shapeCam.value = "7";
+elMap.shapeMaxIdtFlips.value = "1024";
+elMap.shapeDrawstring.checked = false;
+elMap.shapeGaugeMode.value = "automatic";
+elMap.shapeGaugeWales.value = "20";
+elMap.shapeGaugeCourses.value = "25";
+elMap.shapeGaugeRelaxed.checked = false;
 elMap.exportBodyDesignMode.value = "file";
 elMap.bodyDesign_garment.value = "pullover";
 elMap.drapeSkinning.value = "lbs";
@@ -1731,6 +1749,117 @@ elMap.exportKind.handlers.change();
 assert.equal(elMap.exportSavedInputs.hidden, true);
 assert.equal(elMap.exportShapeInputs.hidden, false);
 elMap.exportShell.files = [localFile(rawShell)];
+elMap.exportQualification.files = [];
+elMap.exportDrapeReceipt.files = [];
+elMap.exportMaterialSha256.value = "";
+
+// Guided shaping reaches the native shell drafter without authored config or gauge files.
+const beforeGuidedShape = posted.length;
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeGuidedShape, "a garment's wearer age must be an explicit choice");
+assert.match(elMap.error.textContent, /wearer age/i);
+elMap.shapeAgeClass.value = "adult";
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeGuidedShape, "unqualified shaping requires an authored yarn identity");
+assert.match(elMap.error.textContent, /Yarn ID/);
+elMap.shapeYarn.value = "synthetic-shape-yarn";
+elMap.shapeCarrier.value = "2";
+elMap.shapeGaugeWales.value = "invalid inactive manual gauge";
+await elMap.runExport.handlers.click();
+const automaticShape = posted.at(-1);
+assert.equal(automaticShape.type, "shape");
+assert.equal(automaticShape.payload.shell_json, rawShell);
+assert.deepEqual(JSON.parse(JSON.stringify(automaticShape.payload.config)), {
+  name: "synthetic-guided-shape", wearer_age_class: "adult", yarn_id: "synthetic-shape-yarn",
+  carrier_id: "2", cam_setting: 7, max_idt_flips: 1024, has_hood_or_neck_drawstring: false,
+});
+assert.equal(Object.hasOwn(automaticShape.payload, "gauge"), false,
+  "automatic shaping must defer uncalibrated profile gauge to the native engine");
+assert.equal(Object.hasOwn(automaticShape.payload, "qualification_json"), false);
+replyExport(automaticShape.request);
+assert.equal(elMap.exportDownloads.children.length, 1);
+elMap.shapeAgeClass.value = "infant_under3";
+elMap.shapeAgeClass.handlers.change();
+replyExport(automaticShape.request);
+assert.equal(elMap.exportDownloads.children.length, 0, "an age edit withdraws the old shaped artifact");
+elMap.shapeDrawstring.checked = true;
+const beforeShapeRefusals = posted.length;
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeShapeRefusals, "child drawstrings must refuse before shaping");
+assert.match(elMap.error.textContent, /drawstrings/);
+elMap.shapeDrawstring.checked = false;
+elMap.shapeAgeClass.value = "calibration_swatch_only";
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeShapeRefusals, "a shell garment cannot bypass wearer rules as a swatch");
+elMap.shapeAgeClass.value = "adult";
+elMap.shapeMaxIdtFlips.value = "1.5";
+await elMap.runExport.handlers.click();
+assert.equal(posted.length, beforeShapeRefusals, "numerical work budgets must be whole numbers");
+elMap.shapeMaxIdtFlips.value = "1024";
+
+elMap.shapeGaugeMode.value = "manual";
+elMap.shapeGaugeMode.handlers.change();
+elMap.shapeGaugeWales.value = "21.25";
+elMap.shapeGaugeCourses.value = "29.75";
+elMap.shapeGaugeThickness.value = "1.6";
+elMap.shapeGaugeRelaxed.checked = true;
+await elMap.runExport.handlers.click();
+const manualShape = posted.at(-1);
+assert.deepEqual(JSON.parse(JSON.stringify(manualShape.payload.gauge)), {
+  wales_per_100mm: 21.25, courses_per_100mm: 29.75, needle_pitch_mm: 25.4 / 7,
+  thickness_mm: 1.6, relaxed_after_wash: true,
+});
+elMap.shapeGaugeWales.value = "0";
+await elMap.runExport.handlers.click();
+assert.equal(posted.at(-1), manualShape, "an invalid measured gauge must not silently use a profile default");
+
+// Swatch authority preserves its original source text and cannot be shadowed by manual controls.
+const rawShapeQualification = ' \r\n{"yarn_lot_id":"synthetic-shape-lot","cam_stitch_setting":6.25,"wales_per_100mm":21.25000000000000001,"courses_per_100mm":29.75,"thickness_mm":1.6,"was_washed_and_blocked":true}\r\n';
+elMap.exportQualification.files = [localFile(rawShapeQualification)];
+elMap.exportQualification.handlers.change();
+elMap.exportMaterialSha256.value = "9".repeat(64);
+elMap.shapeYarn.value = "ignored manual lot";
+elMap.shapeCam.value = "NaN";
+elMap.shapeGaugeWales.value = "invalid inactive manual gauge";
+assert.equal(elMap.shapeYarn.disabled, true);
+assert.equal(elMap.shapeCam.disabled, true);
+assert.equal(elMap.shapeGaugeWales.disabled, true);
+await elMap.runExport.handlers.click();
+const qualifiedShape = posted.at(-1);
+assert.equal(qualifiedShape.type, "shape");
+assert.equal(qualifiedShape.payload.config.yarn_id, "synthetic-shape-lot");
+assert.equal(qualifiedShape.payload.config.cam_setting, 6.25);
+assert.equal(qualifiedShape.payload.qualification_json, rawShapeQualification);
+assert.equal(qualifiedShape.payload.material_sha256, "9".repeat(64));
+assert.equal(Object.hasOwn(qualifiedShape.payload, "gauge"), false,
+  "the native engine must derive a qualified gauge from the unchanged swatch evidence");
+workerInstance.onmessage({ data: {
+  type: "refusal", kind: "export", request: qualifiedShape.request,
+  code: "unqualified_process", message: "Swatch qualification does not bind this shell material.",
+} });
+assert.match(elMap.error.textContent, /Swatch qualification does not bind this shell material/);
+assert.equal(elMap.exportDownloads.children.length, 0, "guided choices must not bypass the native qualification gate");
+elMap.exportQualification.files = [];
+elMap.exportQualification.handlers.change();
+elMap.exportMaterialSha256.value = "";
+elMap.shapeYarn.value = "synthetic-shape-yarn";
+elMap.shapeCam.value = "7";
+elMap.shapeGaugeMode.value = "automatic";
+elMap.shapeGaugeMode.handlers.change();
+let finishGuidedShellRead;
+elMap.exportShell.files = [{ size: 16, text: () => new Promise(resolve => { finishGuidedShellRead = resolve; }) }];
+const beforePendingShape = posted.length;
+const pendingGuidedShape = elMap.runExport.handlers.click();
+elMap.shapeAgeClass.value = "child3_to14";
+elMap.shapeAgeClass.handlers.input();
+finishGuidedShellRead(rawShell);
+await pendingGuidedShape;
+assert.equal(posted.length, beforePendingShape, "edited shaping choices must retire a pending shell read");
+elMap.exportShell.files = [localFile(rawShell)];
+
+// Advanced config and gauge files retain the existing source workflow.
+elMap.exportShapeMode.value = "file";
+elMap.exportShapeMode.handlers.change();
 elMap.exportShapeConfig.files = [localFile('{"name":"synthetic-shape"}')];
 elMap.exportShapeGauge.files = [localFile('{"wales_per_100mm":20}')];
 await elMap.runExport.handlers.click();
@@ -1744,6 +1873,10 @@ assert.match(elMap.exportPre.textContent, /girth_residual_mm/);
 elMap.exportShapeGauge.handlers.input();
 replyExport(shapeExport.request);
 assert.equal(elMap.exportDownloads.children.length, 0, "changed gauge invalidates a shaped artifact");
+elMap.exportShapeGauge.files = [];
+await elMap.runExport.handlers.click();
+assert.equal(posted.at(-1).payload.config.name, "synthetic-shape");
+assert.equal(Object.hasOwn(posted.at(-1).payload, "gauge"), false, "advanced config also admits the native optional gauge");
 
 elMap.exportKind.value = "measured";
 elMap.exportKind.handlers.change();
@@ -3200,8 +3333,21 @@ assert(elMap.shellDownloads.children.some((a) => a.download === "shell_summary.j
 
 // One-click handoff to Section 4 overrides any stale manual #exportShell file and passes exact Rust shell_json.
 elMap.exportShell.files = [localFile('{"stale_manual_shell":true}')];
-elMap.exportShapeConfig.files = [localFile('{"name":"sleeve-from-s8"}')];
-elMap.exportShapeGauge.files = [localFile('{"wales_per_100mm":20}')];
+elMap.exportShapeMode.value = "guided";
+elMap.exportShapeMode.handlers.change();
+elMap.exportShapeConfig.files = [];
+elMap.exportShapeGauge.files = [];
+elMap.exportQualification.files = [];
+elMap.exportMachine.value = "hand-knit";
+elMap.exportMachine.handlers.change();
+elMap.shapeName.value = "sleeve-from-s8";
+elMap.shapeAgeClass.value = "child3_to14";
+elMap.shapeYarn.value = "synthetic-sleeve-yarn";
+elMap.shapeCarrier.value = "1";
+elMap.shapeCam.value = "13";
+elMap.shapeMaxIdtFlips.value = "1024";
+elMap.shapeGaugeMode.value = "automatic";
+elMap.shapeGaugeMode.handlers.change();
 elMap.useExtractedShellBtn.handlers.click();
 assert.equal(elMap.exportKind.value, "shape");
 assert.equal(elMap.exportShapeInputs.hidden, false);
@@ -3211,6 +3357,9 @@ await elMap.runExport.handlers.click();
 const handedOffShapeReq = posted.at(-1);
 assert.equal(handedOffShapeReq.type, "shape");
 assert.equal(handedOffShapeReq.payload.shell_json, rawExtractedShell, "Section 4 must use the exact handed-off Rust shell_json");
+assert.equal(handedOffShapeReq.payload.config.name, "sleeve-from-s8");
+assert.equal(handedOffShapeReq.payload.config.wearer_age_class, "child3_to14");
+assert.equal(Object.hasOwn(handedOffShapeReq.payload, "gauge"), false);
 replyExport(handedOffShapeReq.request);
 assert.equal(elMap.exportDownloads.children.length, 1);
 

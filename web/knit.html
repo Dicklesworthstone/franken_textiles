@@ -520,14 +520,14 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
 
 <section id="exportSection">
   <h2>4. Draft &amp; Export a Knit Garment</h2>
-  <p>Verify a saved knit pattern, draft a pullover, beanie or trousers from body measurements and explicit ease, or shape a sleeve or tube from an extracted 3D shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
+  <p>Verify a saved knit pattern, draft a pullover, beanie or trousers from body measurements and explicit ease, or shape knitting directly from an extracted 3D body shell. Add measured swatch qualification and a sealed drape receipt when required. All inputs stay in this browser.</p>
   <p>Download the complete program, charts, source inputs, residuals and certificate as a ZIP. Kniterate exports include KCode when the program is representable; otherwise the result explains the conversion refusal. Export does not authorize hardware execution or establish physical knitting or fit validation.</p>
   <div class="row">
     <label>Starting Point
       <select id="exportKind">
         <option value="saved">Saved knit pattern</option>
         <option value="measured">Body measurements → pullover, beanie or trousers</option>
-        <option value="shape">3D sleeve or tube shell → shaped knitting</option>
+        <option value="shape">3D body shell → shaped knitting</option>
       </select>
     </label>
     <label>Export Machine
@@ -565,16 +565,69 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
     <button id="clearExportPatternHandoff" type="button">Clear handed-off pattern</button>
   </p>
   <div id="exportShapeInputs" hidden>
-    <p>Choose a local <code>shell.json</code> file or extract one in Section 8 below, then supply explicit shaping choices and your relaxed gauge. This route supports one sleeve or tube with two openings. Full upper-body branching is refused; use the measured pullover route for a branched garment.</p>
+    <p>Choose a local <code>shell.json</code> file or extract one in Section 8 below, then choose the wearer, yarn and gauge. Sleeves, tubes and supported branching body shells use the same shaping engine; source geometry, available carriers and machine limits determine which designs are admitted for shaping and export.</p>
     <div class="row">
       <label>3D Shell JSON <input id="exportShell" type="file" accept=".json,application/json"></label>
-      <label>Shaping Choices JSON <input id="exportShapeConfig" type="file" accept=".json,application/json"></label>
-      <label>Relaxed Gauge JSON <input id="exportShapeGauge" type="file" accept=".json,application/json"></label>
+      <label>Shaping Choices
+        <select id="exportShapeMode">
+          <option value="guided">Shaping controls</option>
+          <option value="file">Existing shaping JSON</option>
+        </select>
+      </label>
     </div>
     <p id="exportShellHandoff" hidden>
       <span id="exportShellHandoffText"></span>
       <button id="clearShellHandoff" type="button">Clear handed-off shell</button>
     </p>
+    <div id="shapeControls">
+      <div class="row">
+        <label>Pattern Name <input id="shapeName" type="text" value="workbench_shaped_garment"></label>
+        <label>Wearer Age Class (required)
+          <select id="shapeAgeClass">
+            <option value="">Choose wearer age</option>
+            <option value="infant_under3">Infant / toddler (under 3)</option>
+            <option value="child3_to14">Child (3 to 14)</option>
+            <option value="adult">Adult</option>
+          </select>
+        </label>
+        <label>Yarn ID <input id="shapeYarn" type="text" placeholder="Your yarn identifier"></label>
+        <label>Primary Carrier <input id="shapeCarrier" type="text" value="1"></label>
+        <label>Cam Setting <input id="shapeCam" type="number" step="any" value="7"></label>
+        <label><input id="shapeDrawstring" type="checkbox"> Garment includes a hood or neck drawstring</label>
+      </div>
+      <div class="row">
+        <label>Gauge Source
+          <select id="shapeGaugeMode">
+            <option value="automatic">Qualified swatch, or unmeasured machine default</option>
+            <option value="manual">Enter relaxed gauge</option>
+          </select>
+        </label>
+      </div>
+      <p id="shapeGaugeNote">A supplied swatch qualification provides its measured gauge, yarn lot and cam setting. Without one, automatic gauge is an unmeasured machine-profile default; production machine compilation still requires a qualified washed swatch.</p>
+      <fieldset id="shapeGaugeInputs" hidden>
+        <legend>Relaxed gauge for the selected yarn</legend>
+        <div class="row">
+          <label>Wales per 100 mm <input id="shapeGaugeWales" type="number" min="0" step="any"></label>
+          <label>Courses per 100 mm <input id="shapeGaugeCourses" type="number" min="0" step="any"></label>
+          <label>Yarn Density (tex, optional) <input id="shapeGaugeYarnTex" type="number" min="0" step="any"></label>
+          <label>Thickness (mm, optional) <input id="shapeGaugeThickness" type="number" min="0" step="any"></label>
+          <label><input id="shapeGaugeRelaxed" type="checkbox"> Gauge measured after washing and relaxation</label>
+        </div>
+        <p>Needle pitch comes from the selected machine. Entering gauge does not replace the measured swatch qualification required for a production machine.</p>
+      </fieldset>
+      <details>
+        <summary>Shaping work limit</summary>
+        <label>Maximum Intrinsic Edge Flips <input id="shapeMaxIdtFlips" type="number" min="0" max="100000" step="1" value="100000"></label>
+        <p>The local engine checks geometry, shaping residuals and machine feasibility. A work limit can stop shaping without producing a garment.</p>
+      </details>
+    </div>
+    <div id="shapeFileInputs" hidden>
+      <div class="row">
+        <label>Shaping Choices JSON (required) <input id="exportShapeConfig" type="file" accept=".json,application/json"></label>
+        <label>Relaxed Gauge JSON (optional) <input id="exportShapeGauge" type="file" accept=".json,application/json"></label>
+      </div>
+      <p>Without a gauge file, the engine uses the supplied swatch qualification or its unmeasured machine-profile default. Shaping choices, qualifications and machine limits are still checked together.</p>
+    </div>
   </div>
   <div id="exportMeasuredInputs" hidden>
     <p>Choose garment dimensions and signed circumference ease below, or open an existing design file. The local engine reads body girths from your original measurements or your accepted fitted body. Garment lengths remain your design choices.</p>
