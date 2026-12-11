@@ -19,6 +19,8 @@
 //! branch while retaining the complete independently qualified Maxwell law and all other properties.
 //! Version 5 jointly identifies explicitly selected plastic and Maxwell coefficients in the same
 //! qualified parallel network, preserving its elastic tensor and all untargeted observations.
+//! Version 6 identifies selected coefficients of an explicitly qualified directional bending
+//! tensor, preserving its kinematics, preferred curvature and all unselected observations.
 //!
 //! Published coefficients remain `Evidence::Estimate` with explicit `fitted_green_strain_range`
 //! support. Unloaded contact `thickness` is never fabricated from presser-foot `reported_thickness`,
@@ -67,6 +69,10 @@ pub const PLASTIC_REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/4";
 pub const JOINT_INPUT_SCHEMA: &str = "ftx-cylinder-calibration/5";
 /// Joint diagnostics bind both selected coefficient families to one FIT-only source receipt.
 pub const JOINT_REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/5";
+/// Opt-in identification of an existing directional panel-bending tensor.
+pub const PANEL_BENDING_INPUT_SCHEMA: &str = "ftx-cylinder-calibration/6";
+/// Directional bending diagnostics retain the exact original kinematic model and fixed properties.
+pub const PANEL_BENDING_REPORT_SCHEMA: &str = "ftx-cylinder-calibration-report/6";
 
 const FIT_SCOPE: &str = "Bounded 3D cylindrical-holder inverse identification on an isometric chord-radius welded shell: rigid coaxial lower/upper holder rings, explicit pretension offset (never delta/nominal_height), explicit force/torque tare subtraction, grain-rotated scalar or independently qualified nonlinear Green-strain membrane, scalar hinge and independently qualified directional panel bending, three-start projected Levenberg-Marquardt search with doubled-mesh refinement, sensitivity Gram-pivot check on the reported prediction mesh, coarse-to-doubled-mesh stability check, held-out CHECK verification and fitted Green-strain domain replay. Zero gravity. Identified coefficients are model estimates; unloaded contact thickness, skin friction, inside-clamp slip physics, moisture/thermal coupling and physical garment fit are never inferred.";
 const HISTORY_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder identification with an explicitly supplied source-qualified Maxwell law, pristine timed loading and actual production history integration. Caller-selected proportional branch stiffness ratios, proportional or orthotropic branch recovery times, and scalar equilibrium/bending coefficients share the existing three-start finite-difference search, excitation and FIT/CHECK gates. Untargeted branch tensors and initialization/integration policies remain unchanged. Doubled-mesh predictions additionally require a fixed-candidate half-time-step check under the same aggregate solve and path limits. FIT-only strain support is enforced on frozen material replay. No inferred branch count, unmeasured direction, grip slip/compliance, plastic law, statistical confidence, empirical validation or garment-fit claim.";
@@ -76,6 +82,8 @@ const PARALLEL_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder Maxwell identifi
 const PLASTIC_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder identification of selected directional equilibrium-branch yield and isotropic hardening in an explicitly source-qualified parallel_green_maxwell_plastic/1 network. The complete independently qualified Maxwell law, elastic tensor, unselected plastic observations, strain/accumulation limits and network qualification remain fixed. Pristine loading, hold, unload and reload advance both production histories with matching complete-material locks. Three-start finite-difference search, excitation, FIT/CHECK isolation, doubled-mesh and half-time-step checks and FIT-only domain replay remain required. Selected coefficients are model estimates, not newly measured observations. No inferred Maxwell coefficients, missing plastic law, nonlinear or damaged equilibrium response, bending plasticity, same-branch viscoplasticity, statistical confidence, empirical validation or garment-fit claim.";
 
 const JOINT_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder joint identification of selected directional yield/hardening and exact-branch Maxwell stiffness ratios/recovery times in an explicitly source-qualified parallel_green_maxwell_plastic/1 network. The elastic tensor, unselected plastic and Maxwell observations, strain/accumulation limits and network qualification remain fixed. Pristine loading, hold, unload and reload advance the same production histories with matching complete-material locks. Three-start finite-difference search, joint excitation, FIT/CHECK isolation, doubled-mesh and half-time-step checks and FIT-only domain replay remain required. Only selected coefficients become model estimates under one joint source receipt. No inferred missing laws, branch count, nonlinear or damaged equilibrium response, bending plasticity, same-branch viscoplasticity, statistical confidence, empirical validation or garment-fit claim.";
+
+const PANEL_BENDING_FIT_SCOPE: &str = "Bounded 3D cylindrical-holder identification of selected source-qualified directional panel-bending coefficients. The complete declared parameter box is positive definite. The original vector-Hessian or normal-projected model, preferred curvature, unselected tensor coefficients and scalar seam rigidity remain fixed; scalar membrane coefficients may be explicitly selected alongside bending. Every finite-difference trial and doubled-mesh FIT/CHECK replay uses the ordinary production tensor. Three-start convergence, excitation, residual and FIT-only strain replay gates remain required. Selected bending coefficients and any fitted scalar membrane tensor become estimates. No inferred bending model, missing tensor entries, curvature validity range, history law, statistical confidence, empirical calibration or garment-fit claim.";
 
 fn has_parallel_history(schema: &str) -> bool {
     matches!(
@@ -93,6 +101,7 @@ fn has_history(schema: &str) -> bool {
 
 fn report_schema(schema: &str) -> &'static str {
     match schema {
+        PANEL_BENDING_INPUT_SCHEMA => PANEL_BENDING_REPORT_SCHEMA,
         JOINT_INPUT_SCHEMA => JOINT_REPORT_SCHEMA,
         PLASTIC_INPUT_SCHEMA => PLASTIC_REPORT_SCHEMA,
         PARALLEL_INPUT_SCHEMA => PARALLEL_REPORT_SCHEMA,
@@ -103,6 +112,7 @@ fn report_schema(schema: &str) -> &'static str {
 
 fn model_scope(schema: &str) -> &'static str {
     match schema {
+        PANEL_BENDING_INPUT_SCHEMA => PANEL_BENDING_FIT_SCOPE,
         JOINT_INPUT_SCHEMA => JOINT_FIT_SCOPE,
         PLASTIC_INPUT_SCHEMA => PLASTIC_FIT_SCOPE,
         PARALLEL_INPUT_SCHEMA => PARALLEL_FIT_SCOPE,
@@ -125,6 +135,14 @@ pub enum TargetKind {
     ShearStiffness,
     /// Scalar dihedral hinge bending rigidity `B` (`N*m`).
     BendingRigidity,
+    /// Positive source-panel warp bending stiffness `D11` (`N*m`).
+    BendingWarp,
+    /// Positive source-panel weft bending stiffness `D22` (`N*m`).
+    BendingWeft,
+    /// Signed source-panel normal-curvature coupling `D12` (`N*m`).
+    BendingCoupling,
+    /// Positive source-panel engineering-twist stiffness `D66` (`N*m`).
+    BendingTwist,
     /// Positive multiplier of the equilibrium tangent for the explicitly named proportional branch.
     MaxwellStiffnessRatio,
     /// Positive recovery time of the explicitly named proportional or orthotropic Maxwell branch.
@@ -153,6 +171,10 @@ impl TargetKind {
             Self::PoissonWarpWeft => "poisson_warp_weft",
             Self::ShearStiffness => "shear_stiffness",
             Self::BendingRigidity => "bending_rigidity",
+            Self::BendingWarp => "bending_warp",
+            Self::BendingWeft => "bending_weft",
+            Self::BendingCoupling => "bending_coupling",
+            Self::BendingTwist => "bending_twist",
             Self::MaxwellStiffnessRatio => "maxwell_stiffness_ratio",
             Self::MaxwellRelaxationTime => "maxwell_relaxation_time",
             Self::MembraneYieldWarp => "membrane_yield_warp",
@@ -178,13 +200,24 @@ impl TargetKind {
             | Self::MembraneHardeningWeft
             | Self::MembraneHardeningShear => "N/m",
             Self::PoissonWarpWeft | Self::MaxwellStiffnessRatio => "1",
-            Self::BendingRigidity => "N*m",
+            Self::BendingRigidity
+            | Self::BendingWarp
+            | Self::BendingWeft
+            | Self::BendingCoupling
+            | Self::BendingTwist => "N*m",
             Self::MaxwellRelaxationTime => "s",
         }
     }
 
     const fn requires_positive_lower_bound(self) -> bool {
-        !matches!(self, Self::PoissonWarpWeft) && !self.is_hardening()
+        !matches!(self, Self::PoissonWarpWeft | Self::BendingCoupling) && !self.is_hardening()
+    }
+
+    const fn is_panel_bending(self) -> bool {
+        matches!(
+            self,
+            Self::BendingWarp | Self::BendingWeft | Self::BendingCoupling | Self::BendingTwist
+        )
     }
 
     const fn is_hardening(self) -> bool {
@@ -406,7 +439,7 @@ pub struct TemporalRefinement {
 #[serde(deny_unknown_fields)]
 pub struct Input {
     /// One of [`INPUT_SCHEMA`], [`HISTORY_INPUT_SCHEMA`], [`PARALLEL_INPUT_SCHEMA`],
-    /// [`PLASTIC_INPUT_SCHEMA`] or [`JOINT_INPUT_SCHEMA`].
+    /// [`PLASTIC_INPUT_SCHEMA`], [`JOINT_INPUT_SCHEMA`] or [`PANEL_BENDING_INPUT_SCHEMA`].
     pub schema: String,
     /// Base sheet record carrying `areal_density`, non-targeted baseline moduli and observation sources.
     pub material: Material,
@@ -570,8 +603,10 @@ struct Baseline {
 }
 
 impl Baseline {
-    fn apply(&self, targets: &[TargetParameter], values: &[f64]) -> Self {
+    fn apply(&self, targets: &[TargetParameter], values: &[f64]) -> Result<Self, Refusal> {
         let mut result = self.clone();
+        let mut panel = self.panel_bending.map(|law| law.matrix());
+        let mut panel_changed = false;
         for (target, &val) in targets.iter().zip(values) {
             match target.parameter {
                 TargetKind::WarpStiffness => result.warp_n_m = val,
@@ -579,6 +614,25 @@ impl Baseline {
                 TargetKind::PoissonWarpWeft => result.poisson = val,
                 TargetKind::ShearStiffness => result.shear_n_m = val,
                 TargetKind::BendingRigidity => result.bending_nm = val,
+                TargetKind::BendingWarp
+                | TargetKind::BendingWeft
+                | TargetKind::BendingCoupling
+                | TargetKind::BendingTwist => {
+                    let matrix = panel.as_mut().ok_or_else(|| {
+                        invalid("directional bending target requires the original complete tensor")
+                    })?;
+                    match target.parameter {
+                        TargetKind::BendingWarp => matrix[0][0] = val,
+                        TargetKind::BendingWeft => matrix[1][1] = val,
+                        TargetKind::BendingCoupling => {
+                            matrix[0][1] = val;
+                            matrix[1][0] = val;
+                        }
+                        TargetKind::BendingTwist => matrix[2][2] = val,
+                        _ => unreachable!(),
+                    }
+                    panel_changed = true;
+                }
                 TargetKind::MaxwellStiffnessRatio | TargetKind::MaxwellRelaxationTime => {
                     let quantity = target_quantity_mut(
                         result.relaxation.as_mut().expect("validated Maxwell law"),
@@ -601,7 +655,16 @@ impl Baseline {
                 }
             }
         }
-        result
+        if panel_changed {
+            let original = self
+                .panel_bending
+                .expect("validated complete bending tensor");
+            let matrix = panel.expect("validated complete bending tensor");
+            let law =
+                original.with_stiffness(matrix[0][0], matrix[1][1], matrix[0][1], matrix[2][2])?;
+            result.panel_bending = Some(law);
+        }
+        Ok(result)
     }
 }
 
@@ -768,7 +831,7 @@ impl Budget<'_> {
         refine_time: bool,
     ) -> Result<ExperimentRun, ForwardFailure> {
         let controls = self.input.controls.clone();
-        let coeffs = self.baseline.apply(&self.input.targets, parameters);
+        let coeffs = self.baseline.apply(&self.input.targets, parameters)?;
         let membrane = Membrane::orthotropic(
             coeffs.warp_n_m,
             coeffs.weft_n_m,
@@ -1049,9 +1112,10 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
     let joint_fit = input.schema == JOINT_INPUT_SCHEMA;
     let plastic_fit = input.schema == PLASTIC_INPUT_SCHEMA || joint_fit;
     let parallel = has_parallel_history(&input.schema);
-    if input.schema != INPUT_SCHEMA && !history {
+    let panel_fit = input.schema == PANEL_BENDING_INPUT_SCHEMA;
+    if input.schema != INPUT_SCHEMA && !history && !panel_fit {
         return Err(invalid(format!(
-            "unsupported cylinder calibration schema {}; expected {INPUT_SCHEMA}, {HISTORY_INPUT_SCHEMA}, {PARALLEL_INPUT_SCHEMA}, {PLASTIC_INPUT_SCHEMA} or {JOINT_INPUT_SCHEMA}",
+            "unsupported cylinder calibration schema {}; expected {INPUT_SCHEMA}, {HISTORY_INPUT_SCHEMA}, {PARALLEL_INPUT_SCHEMA}, {PLASTIC_INPUT_SCHEMA}, {JOINT_INPUT_SCHEMA} or {PANEL_BENDING_INPUT_SCHEMA}",
             input.schema
         )));
     }
@@ -1065,7 +1129,21 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
         || input.targets.len() > 5
     {
         return Err(invalid(
-            "cylinder calibration requires schema ftx-cylinder-calibration/1, /2, /3, /4 or /5, explicit cylindrical-shell model consent, a sheet material, method/date, 1..=5 targets and 1..=16 experiments",
+            "cylinder calibration requires schema ftx-cylinder-calibration/1 through /6, explicit cylindrical-shell model consent, a sheet material, method/date, 1..=5 targets and 1..=16 experiments",
+        ));
+    }
+    let targets_panel = input.targets.iter().any(|t| t.parameter.is_panel_bending());
+    if panel_fit != targets_panel
+        || (panel_fit
+            && (!input.replace_existing
+                || input.policy.sensitivity != SensitivityMode::FiniteDifference
+                || input
+                    .targets
+                    .iter()
+                    .any(|t| !t.parameter.is_panel_bending() && !t.parameter.is_membrane())))
+    {
+        return Err(invalid(
+            "directional bending identification requires schema /6, at least one existing panel coefficient, explicit replace_existing and finite_difference sensitivity; only scalar membrane coefficients may be fitted alongside it",
         ));
     }
     if (input.material.membrane_relaxation.is_some() && !history)
@@ -1297,6 +1375,28 @@ fn resolve_baseline_and_validate(input: &Input) -> Result<Baseline, Refusal> {
     // forward experiment and the published selection, never a scalar surrogate during fitting.
     let membrane_response = resolved.membrane_response()?;
     let panel_bending = resolved.bending_response()?;
+    if panel_fit {
+        let matrix = panel_bending
+            .ok_or_else(|| invalid("directional bending identification requires an existing source-qualified complete bending_model"))?
+            .matrix();
+        let bounds = |kind: TargetKind, fixed: f64| {
+            input
+                .targets
+                .iter()
+                .find(|target| target.parameter == kind)
+                .map_or([fixed, fixed], |target| target.bounds)
+        };
+        let warp = bounds(TargetKind::BendingWarp, matrix[0][0]);
+        let weft = bounds(TargetKind::BendingWeft, matrix[1][1]);
+        let coupling = bounds(TargetKind::BendingCoupling, matrix[0][1]);
+        let twist = bounds(TargetKind::BendingTwist, matrix[2][2]);
+        let greatest_coupling = coupling[0].abs().max(coupling[1].abs());
+        BendingTensor::new(warp[0], weft[0], greatest_coupling, twist[0]).map_err(|_| {
+            invalid(
+                "the entire declared directional bending parameter box must be positive-definite",
+            )
+        })?;
+    }
     let reference_moduli = membrane_response
         .as_ref()
         .map(CompiledMembrane::reference_moduli)
@@ -1721,43 +1821,46 @@ fn adjoint_jacobian<const N: usize>(
         ));
     }
     let phys = physical(input, p);
-    let coeffs = budget.baseline.apply(&input.targets, &phys);
-    let target_row = |grad: crate::adjoint::ConstitutiveGradient,
-                      scale: f64|
-     -> Result<[f64; N], Refusal> {
-        let d_ortho = crate::adjoint::orthotropic_chain_rule(
-            coeffs.warp_n_m,
-            coeffs.weft_n_m,
-            coeffs.poisson,
-            coeffs.shear_n_m,
-            grad.dq,
-        )?;
-        let row = std::array::from_fn(|k| {
-            let deriv = match input.targets[k].parameter {
-                TargetKind::WarpStiffness => d_ortho[0],
-                TargetKind::WeftStiffness => d_ortho[1],
-                TargetKind::PoissonWarpWeft => d_ortho[2],
-                TargetKind::ShearStiffness => d_ortho[3],
-                TargetKind::BendingRigidity => grad.d_bending,
-                TargetKind::MaxwellStiffnessRatio
-                | TargetKind::MaxwellRelaxationTime
-                | TargetKind::MembraneYieldWarp
-                | TargetKind::MembraneYieldWeft
-                | TargetKind::MembraneYieldShear
-                | TargetKind::MembraneHardeningWarp
-                | TargetKind::MembraneHardeningWeft
-                | TargetKind::MembraneHardeningShear => {
-                    unreachable!("history sensitivity requires complete timed finite differences")
-                }
-            };
-            let [lo, hi] = input.targets[k].bounds;
-            deriv * (hi - lo) / scale
-        });
-        if row.iter().any(|v| !v.is_finite()) {
-            return Err(invalid("cylinder adjoint sensitivity overflow"));
-        }
-        Ok(row)
-    };
+    let coeffs = budget.baseline.apply(&input.targets, &phys)?;
+    let target_row =
+        |grad: crate::adjoint::ConstitutiveGradient, scale: f64| -> Result<[f64; N], Refusal> {
+            let d_ortho = crate::adjoint::orthotropic_chain_rule(
+                coeffs.warp_n_m,
+                coeffs.weft_n_m,
+                coeffs.poisson,
+                coeffs.shear_n_m,
+                grad.dq,
+            )?;
+            let row = std::array::from_fn(|k| {
+                let deriv = match input.targets[k].parameter {
+                    TargetKind::WarpStiffness => d_ortho[0],
+                    TargetKind::WeftStiffness => d_ortho[1],
+                    TargetKind::PoissonWarpWeft => d_ortho[2],
+                    TargetKind::ShearStiffness => d_ortho[3],
+                    TargetKind::BendingRigidity => grad.d_bending,
+                    TargetKind::MaxwellStiffnessRatio
+                    | TargetKind::MaxwellRelaxationTime
+                    | TargetKind::BendingWarp
+                    | TargetKind::BendingWeft
+                    | TargetKind::BendingCoupling
+                    | TargetKind::BendingTwist
+                    | TargetKind::MembraneYieldWarp
+                    | TargetKind::MembraneYieldWeft
+                    | TargetKind::MembraneYieldShear
+                    | TargetKind::MembraneHardeningWarp
+                    | TargetKind::MembraneHardeningWeft
+                    | TargetKind::MembraneHardeningShear => {
+                        unreachable!("history and directional bending require finite differences")
+                    }
+                };
+                let [lo, hi] = input.targets[k].bounds;
+                deriv * (hi - lo) / scale
+            });
+            if row.iter().any(|v| !v.is_finite()) {
+                return Err(invalid("cylinder adjoint sensitivity overflow"));
+            }
+            Ok(row)
+        };
     let mut rows = Vec::with_capacity(eval.residuals.len());
     let mut solvers = eval.adjoint_solvers.iter_mut();
     for experiment in input
@@ -2585,7 +2688,7 @@ fn publish(
     material.sources.insert(
         source.clone(),
         Source {
-            reference: format!("local:ftx-cylinder{}-calibration/{digest}", if joint { "-joint" } else if input.schema == PLASTIC_INPUT_SCHEMA { "-plastic" } else if history { "-history" } else { "" }),
+            reference: format!("local:ftx-cylinder{}-calibration/{digest}", if input.schema == PANEL_BENDING_INPUT_SCHEMA { "-panel-bending" } else if joint { "-joint" } else if input.schema == PLASTIC_INPUT_SCHEMA { "-plastic" } else if history { "-history" } else { "" }),
             accessed_on: input.fitted_on.clone(),
             note: format!(
                 "Inverse 3D cylindrical-holder model; complete experiments, pretension/tare protocol audit, sensitivity and doubled-mesh checks retained in {report_schema} input {digest}. {}",
@@ -2601,7 +2704,7 @@ fn publish(
     conditions.insert("held_out_checks".into(), "true".into());
     conditions.insert("fixture_model".into(), model_scope(&input.schema).into());
 
-    let coeffs = baseline.apply(&input.targets, parameters);
+    let coeffs = baseline.apply(&input.targets, parameters)?;
     let fits_membrane = input.targets.iter().any(|t| t.parameter.is_membrane());
     let method = "Bounded inverse 3D cylindrical-holder shell identification using isometric chord-radius clamping, explicit pretension/tare, local sensitivity pivot and held-out doubled-mesh checks. No unloaded contact thickness or skin friction is inferred.";
 
@@ -2673,7 +2776,21 @@ fn publish(
         material.membrane_relaxation = Some(law);
     }
     for (target, &value) in input.targets.iter().zip(parameters) {
-        if target.parameter.is_plastic() {
+        if target.parameter.is_panel_bending() {
+            let quantity = material
+                .properties
+                .get_mut(target.parameter.key())
+                .expect("validated existing directional bending coefficient");
+            quantity.value = value;
+            quantity.evidence = Evidence::Estimate;
+            quantity.source.clone_from(&source);
+            quantity.method = "Bounded inverse 3D cylindrical-holder directional panel-bending identification using the original kinematic model, complete positive-definite parameter box, independent FIT/CHECK and doubled-mesh refinement; unselected coefficients and preferred curvature remain unchanged.".into();
+            quantity.conditions.extend(conditions.clone());
+            quantity
+                .conditions
+                .insert("cylinder_panel_bending_fit_sha256".into(), digest.into());
+            quantity.bounds = None;
+        } else if target.parameter.is_plastic() {
             let quantity = material
                 .properties
                 .get_mut(target.parameter.key())
@@ -4334,6 +4451,370 @@ mod tests {
             }
         };
         static_coupon_input(material, target, nonlinear_membrane)
+    }
+
+    fn directional_bending_input(target: TargetKind) -> Input {
+        let mut input = fixed_law_input(false);
+        input.schema = PANEL_BENDING_INPUT_SCHEMA.into();
+        input.targets = vec![TargetParameter {
+            parameter: target,
+            bounds: if target == TargetKind::BendingCoupling {
+                [-0.001, 0.001]
+            } else {
+                [0.001, 0.008]
+            },
+            branch_id: None,
+        }];
+        input
+    }
+
+    #[test]
+    fn directional_bending_requires_complete_sources_and_a_stable_parameter_box() {
+        for kind in [
+            TargetKind::BendingWarp,
+            TargetKind::BendingWeft,
+            TargetKind::BendingCoupling,
+            TargetKind::BendingTwist,
+        ] {
+            let input = directional_bending_input(kind);
+            assert!(resolve_baseline_and_validate(&input).is_ok(), "{kind:?}");
+            for schema in [
+                INPUT_SCHEMA,
+                HISTORY_INPUT_SCHEMA,
+                PARALLEL_INPUT_SCHEMA,
+                PLASTIC_INPUT_SCHEMA,
+                JOINT_INPUT_SCHEMA,
+            ] {
+                let mut old = input.clone();
+                old.schema = schema.into();
+                assert!(resolve_baseline_and_validate(&old).is_err(), "{schema}");
+            }
+            for change in [
+                "source",
+                "unit",
+                "model",
+                "missing",
+                "estimate",
+                "replacement",
+                "adjoint",
+            ] {
+                let mut invalid = input.clone();
+                match change {
+                    "source" => {
+                        invalid
+                            .material
+                            .properties
+                            .get_mut(kind.key())
+                            .unwrap()
+                            .source = "missing".into()
+                    }
+                    "unit" => {
+                        invalid
+                            .material
+                            .properties
+                            .get_mut(kind.key())
+                            .unwrap()
+                            .unit = "N/m".into()
+                    }
+                    "model" => {
+                        invalid.material.structure.remove("bending_model");
+                    }
+                    "missing" => {
+                        invalid.material.properties.remove(kind.key());
+                    }
+                    "estimate" => {
+                        invalid
+                            .material
+                            .properties
+                            .get_mut(kind.key())
+                            .unwrap()
+                            .evidence = Evidence::Estimate
+                    }
+                    "replacement" => invalid.replace_existing = false,
+                    "adjoint" => invalid.policy.sensitivity = SensitivityMode::Adjoint,
+                    _ => unreachable!(),
+                }
+                assert!(
+                    resolve_baseline_and_validate(&invalid).is_err(),
+                    "{kind:?} {change}"
+                );
+            }
+        }
+        let mut unstable = directional_bending_input(TargetKind::BendingWarp);
+        unstable.targets[0].bounds = [0.00001, 0.008];
+        assert!(
+            resolve_baseline_and_validate(&unstable)
+                .err()
+                .unwrap()
+                .message
+                .contains("entire declared")
+        );
+        let mut negative = directional_bending_input(TargetKind::BendingTwist);
+        negative.targets[0].bounds[0] = 0.0;
+        assert!(resolve_baseline_and_validate(&negative).is_err());
+        let mut coupling = directional_bending_input(TargetKind::BendingCoupling);
+        coupling.targets[0].bounds = [-0.004, 0.001];
+        assert!(resolve_baseline_and_validate(&coupling).is_err());
+
+        let mut joint = directional_bending_input(TargetKind::BendingWarp);
+        joint.targets.push(TargetParameter {
+            parameter: TargetKind::WarpStiffness,
+            bounds: [600.0, 1400.0],
+            branch_id: None,
+        });
+        joint.experiments[0].observations[0].torque_nm = Some(Channel {
+            value: 0.0,
+            scale: 1.0,
+        });
+        let baseline = resolve_baseline_and_validate(&joint).unwrap();
+        let mut published = publish(
+            &joint,
+            &baseline,
+            &sha256_hex(b"mixed-panel-receipt"),
+            &[0.006, 900.0],
+            [[-0.5, 0.5]; 3],
+        )
+        .unwrap();
+        for key in [
+            "warp_stiffness",
+            "weft_stiffness",
+            "poisson_warp_weft",
+            "shear_stiffness",
+        ] {
+            published
+                .properties
+                .get_mut(key)
+                .unwrap()
+                .conditions
+                .insert(
+                    "fitted_green_strain_range".into(),
+                    "[[-0.1,0.1],[-0.1,0.1],[-0.1,0.1]]".into(),
+                );
+        }
+        assert!(
+            fitted_domain(&published)
+                .unwrap_err()
+                .message
+                .contains("one receipt")
+        );
+    }
+
+    #[test]
+    fn directional_bending_preserves_kinematics_sources_and_public_forward_replay() {
+        for normal in [false, true] {
+            let mut input = directional_bending_input(TargetKind::BendingWarp);
+            if normal {
+                input.material.structure.insert(
+                    "bending_model".into(),
+                    ftx_pattern::material_bending::NORMAL_MODEL.into(),
+                );
+                for (key, value) in ftx_pattern::material_bending::PREFERRED_CURVATURE_PROPERTIES
+                    .into_iter()
+                    .zip([2.0, -1.0, 0.3])
+                {
+                    input
+                        .material
+                        .properties
+                        .insert(key.into(), reference_quantity(value, "1/m"));
+                }
+            }
+            let original = input.material.clone();
+            let baseline = resolve_baseline_and_validate(&input).unwrap();
+            let candidate = baseline.apply(&input.targets, &[0.006]).unwrap();
+            let selected = candidate.panel_bending.unwrap();
+            assert_eq!(
+                selected.matrix(),
+                [
+                    [0.006, 0.0004, 0.0],
+                    [0.0004, 0.005, 0.0],
+                    [0.0, 0.0, 0.002]
+                ]
+            );
+            assert_eq!(selected.uses_normal(), normal);
+            assert_eq!(
+                selected.preferred_curvature(),
+                if normal { [2.0, -1.0, 0.3] } else { [0.0; 3] }
+            );
+            let material = publish(
+                &input,
+                &baseline,
+                &sha256_hex(b"directional-bending-test"),
+                &[0.006],
+                [[-0.5, 0.5]; 3],
+            )
+            .unwrap();
+            assert_eq!(material.structure, original.structure);
+            for (key, quantity) in &original.properties {
+                if key != "bending_warp" {
+                    assert_eq!(
+                        serde_json::to_value(&material.properties[key]).unwrap(),
+                        serde_json::to_value(quantity).unwrap()
+                    );
+                }
+            }
+            assert_eq!(
+                material.properties["bending_warp"].evidence,
+                Evidence::Estimate
+            );
+            assert_eq!(
+                fitted_domain(&material).unwrap().unwrap().ranges(),
+                [[-0.5, 0.5]; 3]
+            );
+            for field in [
+                "fitted_green_strain_range",
+                "cylinder_panel_bending_fit_sha256",
+                "held_out_checks",
+            ] {
+                let mut incomplete = material.clone();
+                incomplete
+                    .properties
+                    .get_mut("bending_warp")
+                    .unwrap()
+                    .conditions
+                    .remove(field);
+                assert!(fitted_domain(&incomplete).is_err(), "{field}");
+            }
+            let mut mismatched = material.clone();
+            let mut second = mismatched.properties["bending_warp"].clone();
+            second.conditions.insert(
+                "fitted_green_strain_range".into(),
+                "[[-0.1,0.1],[-0.1,0.1],[-0.1,0.1]]".into(),
+            );
+            mismatched.properties.insert("bending_weft".into(), second);
+            assert!(fitted_domain(&mismatched).is_err());
+            assert_eq!(
+                serde_json::to_value(&input.material).unwrap(),
+                serde_json::to_value(&original).unwrap()
+            );
+            let experiment = &input.experiments[0];
+            let mut budget = Budget {
+                used: 0,
+                adjoint_solves: 0,
+                limit: 8,
+                inherited_domain: None,
+                baseline,
+                input: &input,
+                recovery: SearchRecovery::default(),
+            };
+            let fit = budget
+                .solve(experiment, &experiment.fixture, &[0.006])
+                .unwrap();
+            let public = cylinder::evaluate(&cylinder::Request {
+                schema: cylinder::REQUEST_SCHEMA.into(),
+                geometry_output: cylinder::GeometryOutput::EveryStep,
+                material: Selection {
+                    id: material.id.clone(),
+                    record: Some(material),
+                    allow_estimates: true,
+                    ..Selection::default()
+                },
+                fixture: experiment.fixture.clone(),
+                loading: experiment.loading.clone(),
+                nominal_protocol: None,
+                controls: input.controls.clone(),
+            })
+            .unwrap();
+            assert_eq!(
+                fit.waypoint_states[0].tare_adjusted_force_n,
+                public.states[0].tare_adjusted_force_n
+            );
+            assert_eq!(
+                fit.waypoint_states[0].tare_adjusted_torque_nm,
+                public.states[0].tare_adjusted_torque_nm
+            );
+            assert_eq!(
+                fit.waypoint_states[0].stored_bending_energy_j,
+                public.states[0].stored_bending_energy_j
+            );
+        }
+    }
+
+    #[test]
+    fn directional_bending_recovers_twist_from_independent_small_angle_torque() {
+        let mut input = directional_bending_input(TargetKind::BendingTwist);
+        for (key, value, unit) in [
+            ("warp_stiffness", 1.0e5, "N/m"),
+            ("weft_stiffness", 1.0e5, "N/m"),
+            ("poisson_warp_weft", 0.0, "1"),
+            ("shear_stiffness", 10.0, "N/m"),
+            ("bending_warp", 1.0e-4, "N*m"),
+            ("bending_weft", 2.0e-4, "N*m"),
+            ("bending_coupling", 0.0, "N*m"),
+            ("bending_twist", 0.0032, "N*m"),
+        ] {
+            input
+                .material
+                .properties
+                .insert(key.into(), reference_quantity(value, unit));
+        }
+        input.targets[0].bounds = [0.002, 0.006];
+        input.method =
+            "Synthetic independent small-angle shell torque; no empirical calibration".into();
+        input.controls.static_tolerance_m = 1e-10;
+        input.controls.velocity_tolerance_m_s = 1e-10;
+        let fit = input.experiments[0].clone();
+        let mut check = input.experiments[1].clone();
+        check.loading[0].rotation_deg = 0.025;
+        input.experiments = [
+            ("warp-negative", [0.0, 1.0], -0.05),
+            ("warp-zero", [0.0, 1.0], 0.0),
+            ("warp-positive", [0.0, 1.0], 0.05),
+            ("weft-negative", [1.0, 0.0], -0.05),
+            ("weft-zero", [1.0, 0.0], 0.0),
+            ("weft-positive", [1.0, 0.0], 0.05),
+        ]
+        .into_iter()
+        .map(|(id, axis, angle)| {
+            let mut experiment = fit.clone();
+            experiment.id = id.into();
+            experiment.observations[0].id = format!("{id}-torque");
+            experiment.fixture.warp_axis = axis;
+            experiment.loading[0].rotation_deg = angle;
+            experiment
+        })
+        .collect();
+        input.experiments.push(check);
+        for experiment in &mut input.experiments {
+            experiment.fixture.cells = [16, 4];
+            experiment.fixture.pretension_displacement_m = 0.0;
+            experiment.fixture.tare_force_n = 0.0;
+            experiment.fixture.tare_torque_nm = 0.0;
+            let angle = experiment.loading[0].rotation_deg;
+            experiment.loading[0].axial_displacement_m = 0.0;
+            let r = experiment.fixture.holder_radius_m;
+            let length = experiment.fixture.nominal_free_height_m;
+            let a = angle.to_radians();
+            // Continuum shell x(s,z) = [R cos(s/R+a*z/L), R sin(...), z].
+            // Hessians x_ss=-n/R, x_sz=-a*n/L and x_zz=-R*(a/L)^2*n yield
+            // T = 2*pi*R/L * [G*R^2 + 2*D12 + 4*D66]*a + O(a^3).
+            // Independent D66=0.004 N*m supplies half the linear torque. Finite shear
+            // stiffness suppresses free nonuniform relaxation. Signed and unloaded FIT
+            // states expose mesh torque bias and cover the held-out strain path in both
+            // grain orientations; no simulated tare is subtracted from the analytic data.
+            let slope = 2.0 * std::f64::consts::PI * r / length * (10.0 * r * r + 4.0 * 0.004);
+            experiment.observations[0].force_n = None;
+            experiment.observations[0].torque_nm = Some(Channel {
+                value: slope * a,
+                scale: slope * 0.05_f64.to_radians(),
+            });
+        }
+        let report = calibrate(&input).unwrap();
+        assert!(
+            report.accepted,
+            "{:?}; parameters={:?}",
+            report.reasons, report.parameters
+        );
+        assert_eq!(report.schema, PANEL_BENDING_REPORT_SCHEMA);
+        assert!(
+            (report.parameters[0] / 0.004 - 1.0).abs() < 0.01,
+            "{:?}",
+            report.parameters
+        );
+        assert!(report.fit.peak_scaled < 0.04);
+        assert!(report.check.as_ref().unwrap().peak_scaled < 0.04);
+        assert!(report.domain_replay_verified);
+        assert!(report.selection.is_some());
+        assert_eq!(report.adjoint_solves, 0);
     }
 
     fn static_coupon_input(

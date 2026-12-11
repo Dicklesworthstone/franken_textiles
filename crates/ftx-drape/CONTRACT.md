@@ -1858,6 +1858,21 @@ four-parameter recovery, CHECK isolation, unexcited plasticity, source admission
 single-family refits; their execution is separate evidence. Empirical specimen/garment validation,
 missing laws, damage and inside-clamp mechanics remain outside these schemas.
 
+Opt-in `ftx-cylinder-calibration/6` identifies selected `bending_warp`, `bending_weft`,
+`bending_coupling` and `bending_twist` coefficients of an existing complete source-qualified panel
+tensor. One to five coordinates may include scalar membrane moduli; scalar seam rigidity and
+history coefficients are not targets of this schema. The entire declared parameter box must be
+positive definite, including signed coupling bounds. Every finite-difference trial preserves the
+original vector-Hessian or normal-projected kinematics, preferred curvature, unselected bending
+observations and scalar seam rigidity, and uses the ordinary production forward model. The existing
+three-start, excitation, residual, doubled-mesh and held-out CHECK gates remain required.
+Selected bending observations become estimates under a shared panel-bending receipt; jointly fitted
+scalar membrane coefficients retain the same FIT-only Green-strain domain. The ordinary material
+resolver rejects missing or inconsistent receipt metadata and intersects independently fitted
+support. These strain bounds do not qualify a curvature range. Synthetic independent torque
+recovery, source/parameter-box refusal and exact public-forward replay are separate software checks;
+they supply neither empirical bending calibration nor a garment-fit claim.
+
 **Material-frame strain consumer** (`study::strain`, `ftx-ds2`). Optional scenario `material_strain`
 requests raw `[E11, E22, 2E12]` on explicitly selected retained instances or the whole retained garment.
 The ordinary production membrane gradients and welded triangle ownership define material axes;

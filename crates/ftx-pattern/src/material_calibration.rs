@@ -140,6 +140,7 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
                             "local:ftx-cylinder-history-calibration/",
                             "local:ftx-cylinder-plastic-calibration/",
                             "local:ftx-cylinder-joint-calibration/",
+                            "local:ftx-cylinder-panel-bending-calibration/",
                             "local:ftx-nonlinear-swatch-area-calibration/",
                             "local:ftx-strip-area-calibration/",
                         ]
@@ -283,7 +284,119 @@ pub fn fitted_domain(material: &Material) -> Result<Option<StrainDomain>, Refusa
             });
         }
     }
-    if let Some(domain) = fitted_cylinder_plastic_domain(material)? {
+    for domain in [
+        fitted_cylinder_plastic_domain(material)?,
+        fitted_cylinder_panel_bending_domain(material)?,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        result = Some(if let Some(prior) = result {
+            StrainDomain::new(std::array::from_fn(|axis| {
+                [
+                    prior.ranges()[axis][0].max(domain.ranges()[axis][0]),
+                    prior.ranges()[axis][1].min(domain.ranges()[axis][1]),
+                ]
+            }))?
+        } else {
+            domain
+        });
+    }
+    Ok(result)
+}
+
+// Cylinder /6 changes selected tensor entries without relabeling the fixed membrane or the
+// remaining bending observations. Their sampled strain support still constrains ordinary replay.
+fn fitted_cylinder_panel_bending_domain(
+    material: &Material,
+) -> Result<Option<StrainDomain>, Refusal> {
+    const MARKER: &str = "cylinder_panel_bending_fit_sha256";
+    const PREFIX: &str = "local:ftx-cylinder-panel-bending-calibration/";
+    let mut receipts = BTreeMap::<&str, StrainDomain>::new();
+    let mut result: Option<StrainDomain> = None;
+    for key in [
+        "bending_warp",
+        "bending_weft",
+        "bending_coupling",
+        "bending_twist",
+    ] {
+        let Some(quantity) = material.properties.get(key) else {
+            continue;
+        };
+        let marker = quantity.conditions.get(MARKER);
+        let source_digest = material
+            .sources
+            .get(&quantity.source)
+            .and_then(|source| source.reference.strip_prefix(PREFIX));
+        if marker.is_none() && source_digest.is_none() {
+            continue;
+        }
+        let digest =
+            marker.ok_or_else(|| invalid("fitted panel bending is missing its receipt digest"))?;
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || source_digest != Some(digest.as_str())
+            || quantity
+                .conditions
+                .get("held_out_checks")
+                .map(String::as_str)
+                != Some("true")
+            || !matches!(
+                material.structure.get("bending_model").map(String::as_str),
+                Some(crate::material_bending::MODEL | crate::material_bending::NORMAL_MODEL)
+            )
+        {
+            return Err(invalid(
+                "fitted panel bending requires matching SHA-256 marker/source, held-out metadata and its declared bending model",
+            ));
+        }
+        let ranges = quantity
+            .conditions
+            .get("fitted_green_strain_range")
+            .ok_or_else(|| invalid("fitted panel bending is missing its Green-strain domain"))?;
+        let domain = StrainDomain::new(
+            serde_json::from_str(ranges)
+                .map_err(|error| invalid(format!("fitted panel bending domain: {error}")))?,
+        )?;
+        for membrane_key in KEYS {
+            let Some(membrane) = material.properties.get(membrane_key) else {
+                continue;
+            };
+            if material
+                .sources
+                .get(&membrane.source)
+                .and_then(|source| source.reference.strip_prefix(PREFIX))
+                != Some(digest.as_str())
+            {
+                continue;
+            }
+            let membrane_ranges = membrane
+                .conditions
+                .get("fitted_green_strain_range")
+                .ok_or_else(|| {
+                    invalid("jointly fitted membrane and panel bending lack their shared domain")
+                })?;
+            let membrane_domain =
+                StrainDomain::new(serde_json::from_str(membrane_ranges).map_err(|error| {
+                    invalid(format!("joint panel-bending membrane domain: {error}"))
+                })?)?;
+            if membrane_domain != domain {
+                return Err(invalid(
+                    "membrane and panel-bending coefficients from one receipt must share the same FIT domain",
+                ));
+            }
+        }
+        if !domain.contains([0.0; 3])
+            || receipts
+                .insert(digest, domain)
+                .is_some_and(|previous| previous != domain)
+        {
+            return Err(invalid(
+                "one panel-bending receipt must retain the same FIT domain including the reference",
+            ));
+        }
         result = Some(if let Some(prior) = result {
             StrainDomain::new(std::array::from_fn(|axis| {
                 [

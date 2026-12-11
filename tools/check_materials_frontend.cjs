@@ -26402,6 +26402,54 @@ test('joint cylinder identification retains both parameter families and refuses 
   assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
 });
 
+test('directional cylinder bending retains its explicit model and refuses stale scalar reports', async () => {
+  const source=' {\r\n"schema":"ftx-cylinder-calibration/6","allow_estimates":true,'+
+    '"targets":[{"parameter":"bending_twist","bounds":[0.001,0.008]}]}\r\n';
+  const report=(accepted=true)=>{
+    const r=calibrationReport('nonlinear',true),quality=r.calibration.fit;
+    r.calibration={schema:'ftx-cylinder-calibration-report/6',accepted,input_sha256:'6'.repeat(64),
+      input:{...JSON.parse(source),policy:{max_forward_solves:500,max_mesh_scaled:0.25}},
+      parameters:[0.004],parameter_descriptors:[{key:'bending_twist',unit:'N*m',bounds:[0.001,0.008]}],
+      fitted_green_strain_range:[[0,0.05],[-0.01,0.01],[-0.01,0.01]],
+      fit:quality,check:quality,starts:[{converged:true}],excitation_pivot:0.25,forward_solves:72,
+      mesh_change_peak_scaled:0.02,domain_replay_verified:accepted,predictions:[],
+      reasons:accepted?[]:['Directional bending observations are not independently excited.']};
+    r.simulation_ready=false;
+    if(!accepted)Object.assign(r,{selection:null,selection_json:null,material:null});
+    return r;
+  };
+  for(const accepted of [false,true]) {
+    const r=report(accepted),raw=' '+JSON.stringify(r)+'\n',calls=[];
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:(...args)=>{calls.push(args);return raw;}}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'result',result.message);assert.deepEqual(calls,[[source,true]]);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-input.json').text,source);
+    assert.equal(result.files.find(f=>f.name==='cylinder-calibration-report.json').text,raw);
+    assert.equal(result.files.some(f=>f.name==='cylinder-calibrated-selection.json'),accepted);
+  }
+  for(const version of [1,2,3,4,5]) {
+    const r=report();r.calibration.schema='ftx-cylinder-calibration-report/'+version;
+    const w=await workerModule({bindings:{default:async()=>{},material_calibrate_cylinder:()=>JSON.stringify(r)}});
+    const result=await w.send({type:'cylinderFit',stripRequest:source});
+    assert.equal(result.type,'error');assert.match(result.message,/does not match the requested model/);
+  }
+  const p=await pageModule();await p.load();p.select('cylinderFitRequest',source);p.e.cylinderFitRequest.handlers.change();
+  await p.e.cylinderFit.onclick();
+  const r=report(),raw=JSON.stringify(r);
+  p.emit(r,[{name:'cylinder-calibration-report.json',text:raw,mime:'application/json'},
+    {name:'cylinder-calibrated-selection.json',text:r.selection_json,mime:'application/json'}]);
+  const s=section(p,'Cylindrical-holder identification');
+  assert.match(visibleText(s),/Identified directional panel-bending coefficients/);
+  assert.match(visibleText(s),/original bending model and preferred curvature/);
+  assert.match(visibleText(s),/no curvature validity range is inferred/);
+  assert.equal(JSON.parse(s.children[1].textContent).panel_bending,
+    'Selected directional stiffnesses identified; kinematics and preferred curvature preserved');
+  assert.equal(p.e.selection.value,r.selection_json);
+  p.e.cylinderFitRequest.handlers.change();assert.equal(s.hidden,true);assert.equal(p.e.assign.disabled,true);
+  await p.e.cylinderFit.onclick();p.emit(report(false));
+  assert.match(visibleText(s),/not independently excited/);assert.equal(p.e.selection.value,'');assert.equal(p.e.assign.disabled,true);
+});
+
 test('cylinder calibration surfaces opt-in adjoint sensitivity and thermal views surface microclimate_convection without altering defaults', async () => {
   const p = await pageModule();
 

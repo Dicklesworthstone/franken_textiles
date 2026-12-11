@@ -5061,7 +5061,7 @@ function measuredMechanicsResult(parent, r) {
 }
 function calibrationResult(parent, r) {
   if (r.calibration?.schema === "ftx-strip-calibration-report/1") return stripCalibrationResult(parent, r);
-  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2", "ftx-cylinder-calibration-report/3", "ftx-cylinder-calibration-report/4", "ftx-cylinder-calibration-report/5"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
+  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2", "ftx-cylinder-calibration-report/3", "ftx-cylinder-calibration-report/4", "ftx-cylinder-calibration-report/5", "ftx-cylinder-calibration-report/6"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
   if (r.calibration?.schema === "ftx-membrane-plasticity-calibration-report/1") return permanentStretchResult(parent, r);
   if (["ftx-swatch-calibration-report/1", "ftx-bending-calibration-report/1", "ftx-friction-calibration-report/1"].includes(r.calibration?.schema)) {
     return measuredMechanicsResult(parent, r);
@@ -5310,6 +5310,7 @@ function cylinderCalibrationResult(parent, r) {
   const fixedPlasticity = c.schema === "ftx-cylinder-calibration-report/3";
   const identifiedPlasticity = c.schema === "ftx-cylinder-calibration-report/4";
   const jointHistory = c.schema === "ftx-cylinder-calibration-report/5";
+  const panelBending = c.schema === "ftx-cylinder-calibration-report/6";
   const parallel = fixedPlasticity || identifiedPlasticity || jointHistory;
   const history = parallel || c.schema === "ftx-cylinder-calibration-report/2";
   const errors = table(parent, "Observed cylindrical-holder channel errors — independent partitions",
@@ -5319,6 +5320,7 @@ function cylinderCalibrationResult(parent, r) {
       metric(quality?.rms_scaled), metric(quality?.peak_scaled)]);
   }
   const params = table(parent, jointHistory ? "Jointly identified permanent stretch and Maxwell recovery" :
+    panelBending ? "Identified directional panel-bending coefficients" :
     identifiedPlasticity ? "Identified directional yield and hardening" :
     history ? "Identified canonical shell and Maxwell branch parameters" : "Identified canonical shell parameters",
     ["Property", ...(history && !identifiedPlasticity ? ["Maxwell branch"] : []), "Unit", "Lower bound", "Candidate value", "Upper bound"]);
@@ -5382,6 +5384,9 @@ function cylinderCalibrationResult(parent, r) {
   const note = document.createElement("p");
   note.textContent = "Each prediction solves the 3D wrapped cylindrical shell with isometric polygon chord radius, " +
     "explicit pretension offset, tare subtraction and prescribed axial/twist holder trajectories. " +
+    (panelBending ? "Selected directional panel-bending coefficients use the original bending model and preferred curvature. " +
+      "The complete declared stiffness box remains positive definite, and unselected bending observations and scalar seam rigidity stay fixed. " +
+      "Finite-difference identification retains independent FIT/CHECK and mesh-refinement gates; no curvature validity range is inferred. " : "") +
     (history ? (jointHistory ? "Selected permanent-set and Maxwell recovery coefficients are jointly identified from the complete cyclic holder history. The elastic tensor, network qualification and all unselected observations remain unchanged. Both families share one source receipt and the same FIT-only support. Plastic and Maxwell dissipation remain separate; neither is automatically converted to heat. " :
       identifiedPlasticity ? "The independently qualified generalized-Maxwell recovery law remains fixed. " : "Rate-dependent coefficients retain the explicitly supplied generalized-Maxwell branches. ") +
       (identifiedPlasticity ? "Only the selected directional yield and hardening coefficients are identified from the complete cyclic holder history. Unselected plastic observations, the equilibrium tensor and recovery sources remain unchanged. " +
@@ -5403,6 +5408,7 @@ function cylinderCalibrationResult(parent, r) {
     ...(fixedPlasticity ? { permanent_stretch_law: "Preserved; not identified" } : {}),
     ...(identifiedPlasticity ? { permanent_stretch_law: "Selected yield and hardening identified", recovery_law: "Preserved; not identified" } : {}),
     ...(jointHistory ? { permanent_stretch_law: "Jointly identified selected yield and hardening", recovery_law: "Jointly identified selected Maxwell coefficients" } : {}),
+    ...(panelBending ? { panel_bending: "Selected directional stiffnesses identified; kinematics and preferred curvature preserved" } : {}),
     ...(c.input?.policy?.sensitivity === "adjoint" ? { sensitivity: "adjoint" } : {}),
     ...(c.adjoint_solves > 0 ? { adjoint_solves: c.adjoint_solves } : {}),
     ...(c.temporal_refinement ? { temporal_refinement: c.temporal_refinement } : {}),
