@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 
 use ftx_body::drape::ArmPose;
 use ftx_body::{
-    Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, HandCollider,
-    HandPose, Legs, NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode, TAPE_FIELDS, ThumbPose,
-    Wearer, accepted_shape::AcceptedShape, clothing_skin_with_hands, fit_tape, joint_rotations,
-    partial_tape_readings, pose_deltas, pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs,
-    skin_mesh, tape_targets,
+    Affine, AnnyModel, BodyFrames, BodyParams, DEFAULT_POSE_AUDIT_PAIR_BUDGET, FootCollider,
+    HandCollider, HandPose, Legs, NappyOccupancy, Pose, RestBody, SkinMesh, SkinningMode,
+    TAPE_FIELDS, ThumbPose, Wearer, accepted_shape::AcceptedShape, clothing_skin_with_hands,
+    clothing_skin_with_limbs, fit_tape, joint_rotations, partial_tape_readings, pose_deltas,
+    pose_deltas_with_thumbs, pose_rotation_vectors_with_thumbs, skin_mesh, tape_targets,
 };
 use ftx_core::{Mat3, Refusal, Vec3, det};
 use ftx_pattern::{instance::PyError, validate::BodyMeasure};
@@ -46,6 +46,9 @@ pub struct BodyRequest {
         skip_serializing_if = "is_full_leg_fraction"
     )]
     pub leg_fraction: f64,
+    /// Symmetric hip abduction outward from the midline in degrees, −180..=180 (omitted when zero).
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub hip_abduction_deg: f64,
     /// Skinning operator (`"lbs"` default; `"dqs"` opt-in dual-quaternion linear blending).
     #[serde(default, skip_serializing_if = "skinning_is_lbs")]
     pub skinning: SkinningMode,
@@ -55,6 +58,12 @@ pub struct BodyRequest {
         skip_serializing_if = "hand_collider_is_wrist"
     )]
     pub hand_collider: HandCollider,
+    /// Foot collider cut (`"ankle"` default scenario cap; `"convex"` opt-in closed foot hulls).
+    #[serde(
+        default = "default_foot_collider_ankle",
+        skip_serializing_if = "foot_collider_is_ankle"
+    )]
+    pub foot_collider: FootCollider,
     /// Optional deterministic hand posture preset (`"open"` default; `"tucked"` for long-sleeve donning).
     #[serde(default, skip_serializing_if = "hand_pose_is_open")]
     pub hand_pose: HandPose,
@@ -75,6 +84,9 @@ fn full_leg_fraction() -> f64 {
 fn is_full_leg_fraction(fraction: &f64) -> bool {
     *fraction == 1.0
 }
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
 fn skinning_is_lbs(mode: &SkinningMode) -> bool {
     mode.is_lbs()
 }
@@ -83,6 +95,12 @@ fn default_hand_collider_wrist() -> HandCollider {
 }
 fn hand_collider_is_wrist(hands: &HandCollider) -> bool {
     hands.is_wrist()
+}
+fn default_foot_collider_ankle() -> FootCollider {
+    FootCollider::Ankle
+}
+fn foot_collider_is_ankle(feet: &FootCollider) -> bool {
+    feet.is_ankle()
 }
 fn hand_pose_is_open(pose: &HandPose) -> bool {
     pose.is_open()
@@ -124,8 +142,10 @@ impl BodyRequest {
                     "arm_pose",
                     "legs",
                     "leg_fraction",
+                    "hip_abduction_deg",
                     "skinning",
                     "hand_collider",
+                    "foot_collider",
                     "hand_pose",
                     "thumb_pose",
                 ]
@@ -145,8 +165,10 @@ impl BodyRequest {
                     arm_pose: None,
                     legs: Legs::Standing,
                     leg_fraction: 1.0,
+                    hip_abduction_deg: 0.0,
                     skinning: SkinningMode::LinearBlend,
                     hand_collider: HandCollider::Wrist,
+                    foot_collider: FootCollider::Ankle,
                     hand_pose: HandPose::Open,
                     thumb_pose: None,
                 }
@@ -178,6 +200,12 @@ impl BodyRequest {
         }
         if !(0.0..=1.0).contains(&self.leg_fraction) {
             return Err(invalid("scenario leg fraction must be finite and in 0..=1"));
+        }
+        if !self.hip_abduction_deg.is_finite() || !(-180.0..=180.0).contains(&self.hip_abduction_deg)
+        {
+            return Err(invalid(
+                "scenario hip abduction must be finite and in -180..=180 degrees",
+            ));
         }
         if let Some(arms) = &self.arm_pose {
             arms.validate()?;
@@ -245,6 +273,7 @@ pub struct FittedBody {
     initial_pose: Pose,
     skinning: SkinningMode,
     hand_collider: HandCollider,
+    foot_collider: FootCollider,
     thumb_pose: Option<ThumbPose>,
     measurement_pose: Pose,
     params: BodyParams,
@@ -378,8 +407,10 @@ impl FittedBody {
             arm_pose: None,
             legs: Legs::Standing,
             leg_fraction: 1.0,
+            hip_abduction_deg: 0.0,
             skinning: SkinningMode::LinearBlend,
             hand_collider: HandCollider::Wrist,
+            foot_collider: FootCollider::Ankle,
             hand_pose: HandPose::Open,
             thumb_pose: None,
         };
@@ -413,15 +444,25 @@ impl FittedBody {
         pose.legs = request.legs;
         pose.leg_fraction = request.leg_fraction;
         pose.hand_pose = request.hand_pose;
+        pose = pose.with_hip_abduction_deg(request.hip_abduction_deg)?;
         let rest = model.rest(occupied_params)?;
-        let rest_collision =
-            clothing_skin_with_hands(model, &rest.vertices, request.hand_collider)?;
+        let rest_collision = clothing_skin_with_limbs(
+            model,
+            &rest.vertices,
+            request.hand_collider,
+            request.foot_collider,
+        )?;
         let deltas = match request.thumb_pose {
             Some(thumbs) => pose_deltas_with_thumbs(model, &rest, &pose, 1.0, &thumbs)?,
             None => pose_deltas(model, &rest, &pose, 1.0)?,
         };
         let posed = model.pose_with_skinning(&rest, &deltas, request.skinning)?;
-        let collision = clothing_skin_with_hands(model, &posed.vertices, request.hand_collider)?;
+        let collision = clothing_skin_with_limbs(
+            model,
+            &posed.vertices,
+            request.hand_collider,
+            request.foot_collider,
+        )?;
         let authored_hand_surface = request
             .thumb_pose
             .filter(|thumbs| *thumbs != ThumbPose::default())
@@ -468,11 +509,17 @@ impl FittedBody {
         if request.leg_fraction != 1.0 {
             report["pose"]["leg_fraction"] = json!(request.leg_fraction);
         }
+        if request.hip_abduction_deg != 0.0 {
+            report["pose"]["hip_abduction_deg"] = json!(request.hip_abduction_deg);
+        }
         if !request.skinning.is_lbs() {
             report["pose"]["skinning"] = json!(request.skinning);
         }
         if !request.hand_collider.is_wrist() {
             report["pose"]["hand_collider"] = json!(request.hand_collider);
+        }
+        if !request.foot_collider.is_ankle() {
+            report["pose"]["foot_collider"] = json!(request.foot_collider);
         }
         if !request.hand_pose.is_open() {
             report["pose"]["hand_pose"] = json!(request.hand_pose);
@@ -497,6 +544,7 @@ impl FittedBody {
             initial_pose: pose,
             skinning: request.skinning,
             hand_collider: request.hand_collider,
+            foot_collider: request.foot_collider,
             thumb_pose: request.thumb_pose,
             measurement_pose,
             params,
@@ -688,7 +736,12 @@ impl FittedBody {
                         *vertex += displacement;
                     }
                 }
-                let skin = clothing_skin_with_hands(model, &posed.vertices, self.hand_collider)?;
+                let skin = clothing_skin_with_limbs(
+                    model,
+                    &posed.vertices,
+                    self.hand_collider,
+                    self.foot_collider,
+                )?;
                 if skin.triangles != self.collision.triangles
                     || skin.source_vertex != self.collision.source_vertex
                 {
@@ -2653,6 +2706,74 @@ mod tests {
 
         // Legacy fabric-measurements/1 documents must reject hand_collider upfront.
         let legacy = json!({"schema": "fabric-measurements/1", "hand_collider": "palm"});
+        assert!(BodyRequest::read(&legacy).is_err());
+    }
+
+    #[test]
+    fn body_request_retains_opt_in_foot_collider_and_omits_default_ankle() {
+        let base = json!({"schema": "ftx-scenario-body/1", "measurements": {}});
+        let parsed_default = BodyRequest::read(&base).unwrap();
+        assert_eq!(parsed_default.foot_collider, FootCollider::Ankle);
+        let encoded_default = serde_json::to_value(&parsed_default).unwrap();
+        assert!(encoded_default.get("foot_collider").is_none());
+
+        let mut explicit_ankle = base.clone();
+        explicit_ankle["foot_collider"] = json!("ankle");
+        let parsed_ankle = BodyRequest::read(&explicit_ankle).unwrap();
+        assert_eq!(parsed_ankle.foot_collider, FootCollider::Ankle);
+        assert_eq!(
+            serde_json::to_value(&parsed_ankle).unwrap(),
+            encoded_default
+        );
+
+        let mut convex = base.clone();
+        convex["foot_collider"] = json!("convex");
+        let parsed_convex = BodyRequest::read(&convex).unwrap();
+        assert_eq!(parsed_convex.foot_collider, FootCollider::Convex);
+        assert_eq!(
+            serde_json::to_value(&parsed_convex).unwrap()["foot_collider"],
+            json!("convex")
+        );
+
+        let mut invalid = base;
+        invalid["foot_collider"] = json!("shoe");
+        assert!(BodyRequest::read(&invalid).is_err());
+
+        // Legacy fabric-measurements/1 documents must reject foot_collider upfront.
+        let legacy = json!({"schema": "fabric-measurements/1", "foot_collider": "convex"});
+        assert!(BodyRequest::read(&legacy).is_err());
+    }
+
+    #[test]
+    fn body_request_retains_opt_in_hip_abduction_and_omits_zero() {
+        let base = json!({"schema": "ftx-scenario-body/1", "measurements": {}});
+        let parsed_default = BodyRequest::read(&base).unwrap();
+        assert_eq!(parsed_default.hip_abduction_deg, 0.0);
+        let encoded_default = serde_json::to_value(&parsed_default).unwrap();
+        assert!(encoded_default.get("hip_abduction_deg").is_none());
+
+        let mut explicit_zero = base.clone();
+        explicit_zero["hip_abduction_deg"] = json!(0.0);
+        let parsed_zero = BodyRequest::read(&explicit_zero).unwrap();
+        assert_eq!(parsed_zero.hip_abduction_deg, 0.0);
+        assert_eq!(serde_json::to_value(&parsed_zero).unwrap(), encoded_default);
+
+        let mut splayed = base.clone();
+        splayed["hip_abduction_deg"] = json!(6.0);
+        let parsed_splayed = BodyRequest::read(&splayed).unwrap();
+        assert_eq!(parsed_splayed.hip_abduction_deg, 6.0);
+        assert_eq!(
+            serde_json::to_value(&parsed_splayed).unwrap()["hip_abduction_deg"],
+            json!(6.0)
+        );
+
+        for bad in [json!(181.0), json!(-181.0), json!("wide")] {
+            let mut invalid = base.clone();
+            invalid["hip_abduction_deg"] = bad;
+            assert!(BodyRequest::read(&invalid).is_err());
+        }
+
+        let legacy = json!({"schema": "fabric-measurements/1", "hip_abduction_deg": 6.0});
         assert!(BodyRequest::read(&legacy).is_err());
     }
 
