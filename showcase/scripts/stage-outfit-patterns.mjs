@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
 import sharp from "sharp";
-import { clothSheet } from "./outfit-cloth.mjs";
+import { CLOTH_COLOURS, clothSheet, trimOf } from "./outfit-cloth.mjs";
 
 const root = process.argv[2];
 if (!root || !existsSync(root)) throw new Error("usage: node scripts/stage-outfit-patterns.mjs WORKSPACE_ROOT");
@@ -85,12 +85,44 @@ const PACK = `import runpy, sys, pathlib
 m = runpy.run_path(${JSON.stringify(path.join(SITE, "scripts/prepare-hussar-drape.py"))}, run_name="packing")
 m["package"](pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), sys.argv[4])`;
 
-const data = {};
+/** Pack a finished native drape under a name from its recording, the pattern it is packed with and the packer, and
+ *  return its stage entry; a package already made from all three is kept. */
+function packDrape(sim, packing, out, publicDir, label) {
+  const recorded = createHash("sha256").update(readFileSync(path.join(sim, "fold.pc2"))).digest("hex");
+  const name = `drape-${createHash("sha256").update(recorded).update(packing)
+    .update(readFileSync(path.join(SITE, "scripts/prepare-hussar-drape.py"))).digest("hex").slice(0, 12)}`;
+  const packed = path.join(out, `${name}-summary.json`);
+  if (!existsSync(packed)) {
+    const clean = path.join(TMP, `${label}.pattern.json`);
+    writeFileSync(clean, packing);
+    if (mentionsPhoto(clean)) throw new Error(`${label}: the scrub left a photo mention; reword it in the workspace`);
+    const pack = spawnSync("python3", ["-c", PACK, sim, clean, out, name], { stdio: ["ignore", "inherit", "inherit"],
+      env: { ...process.env, FTX_BIN: process.env.FTX_BIN ?? "ftx" } });
+    if (pack.status !== 0) throw new Error(`${sim}: packing failed`);
+  }
+  for (const f of [`${name}.json`, `${name}-pattern.json`, `${name}-summary.json`])
+    if (mentionsPhoto(path.join(out, f))) throw new Error(`${path.join(out, f)} mentions a photo`);
+  const summary = json(packed);
+  if (summary.sourcePc2Sha256 !== recorded) throw new Error(`${packed}: packed from another recording`);
+  return { name, source: `${publicDir}/${name}`,
+    recording: { sourcePc2Sha256: summary.sourcePc2Sha256, layoutIntegrity: summary.layoutIntegrity, geometryIntegrity: summary.geometryIntegrity } };
+}
+/** An admitted native drape: settled with no gating flag. */
+const admitted = dir => {
+  const reportPath = path.join(dir, "sim_report.json");
+  if (!existsSync(reportPath)) return false;
+  const report = json(reportPath);
+  return (report.gating ?? []).length === 0 && report.numerical?.settled === true;
+};
+
+const data = {}, ensembles = {};
 for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
   data[outfit] = {};
+  ensembles[outfit] = {};
   for (const wearer of WEARERS) {
     if (!wsOf[wearer]) continue;
     data[outfit][wearer] = {};
+    const flatOf = {}; // garment directory -> the staged round's pattern
     for (const [garment, dir] of Object.entries(garments)) {
       const ws = path.join(root, wsOf[wearer], dir);
       if (!existsSync(path.join(ws, "rounds"))) { console.log(`${outfit} ${wearer} ${garment}: not made in this size`); continue; }
@@ -121,6 +153,7 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
       // piece by piece, then carry the costume's own pieces and marks, so the block's style keys alone no longer
       // reproduce them: no style file is published.
       const flatPattern = json(path.join(flat, "pattern.json"));
+      flatOf[dir] = flatPattern;
       const program = flatPattern.meta?.program ? flatPattern.meta.program.replace(/^drafting\./, "") : null;
       copyFileSync(path.join(flat, "fit_spec.json"), path.join(out, "fit.json"));
       chmodSync(path.join(out, "fit.json"), 0o644);
@@ -173,29 +206,49 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         // pattern and the packer (which never overwrites a different drape): a new drape, a re-marked round or a
         // changed packer gets new files, and one already packed from all three is kept (packing re-runs the contact
         // check, about a minute).
-        const recorded = createHash("sha256").update(readFileSync(path.join(sim, "fold.pc2"))).digest("hex");
-        const own = json(pattern);
-        const packing = JSON.stringify(scrub({ ...own, meta: flatPattern.meta, pieces: flatPattern.pieces }), null, 1) + "\n";
-        const name = `drape-${createHash("sha256").update(recorded).update(packing)
-          .update(readFileSync(path.join(SITE, "scripts/prepare-hussar-drape.py"))).digest("hex").slice(0, 12)}`;
-        const packed = path.join(out, `${name}-summary.json`);
-        if (!existsSync(packed)) {
-          const clean = path.join(TMP, `${outfit}-${wearer}-${garment}.pattern.json`);
-          writeFileSync(clean, packing);
-          if (mentionsPhoto(clean)) throw new Error(`${flat}/pattern.json: the scrub left a photo mention; reword it in the workspace`);
-          const pack = spawnSync("python3", ["-c", PACK, sim, clean, out, name], { stdio: ["ignore", "inherit", "inherit"],
-            env: { ...process.env, FTX_BIN: process.env.FTX_BIN ?? "ftx" } });
-          if (pack.status !== 0) throw new Error(`${sim}: packing failed`);
-        }
-        for (const f of [`${name}.json`, `${name}-pattern.json`, `${name}-summary.json`])
-          if (mentionsPhoto(path.join(out, f))) throw new Error(`${path.join(out, f)} mentions a photo`);
-        const summary = json(packed);
-        if (summary.sourcePc2Sha256 !== recorded) throw new Error(`${packed}: packed from another recording`);
-        entry.drape = { closed, source: `/exhibits/outfits/${outfit}/${wearer}/${garment}/${name}`,
-          recording: { sourcePc2Sha256: summary.sourcePc2Sha256, layoutIntegrity: summary.layoutIntegrity, geometryIntegrity: summary.geometryIntegrity } };
+        const packing = JSON.stringify(scrub({ ...json(pattern), meta: flatPattern.meta, pieces: flatPattern.pieces }), null, 1) + "\n";
+        const { source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
+          `${outfit}-${wearer}-${garment}`);
+        entry.drape = { closed, source, recording };
       }
       data[outfit][wearer][garment] = entry;
       console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (front closed)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
+    }
+    // The whole outfit draped together in one contact system (ftx drape of an ftx-outfit-drape/1 request), from
+    // WORKSPACE_ROOT/ensembles/<workspace>/<run>/ (request.json, drape/): the last admitted run in name order whose
+    // every garment is of the staged round's pieces (drapeKey). It is packed with those rounds' pieces, each named
+    // GARMENT::PIECE as the solver names them and carrying its own cloth, so the figure wears every piece in the cloth
+    // its sheet shows (scripts/outfit-cloth.mjs colours); a garment the run leaves out (a hat, a belt) is not on it.
+    const ensembleRoot = path.join(root, "ensembles", wsOf[wearer]);
+    const dirToGarment = Object.fromEntries(Object.entries(garments).map(([g, d]) => [d, g]));
+    let chosen = null;
+    for (const run of existsSync(ensembleRoot) ? readdirSync(ensembleRoot).sort() : []) {
+      const sim = path.join(ensembleRoot, run, "drape");
+      if (!admitted(sim)) continue;
+      const request = json(path.join(ensembleRoot, run, "request.json"));
+      const stale = request.garments.filter(g => !flatOf[g.id] || drapeKey(g.pattern) !== drapeKey(flatOf[g.id]));
+      if (stale.length) { console.log(`${outfit} ${wearer} outfit ${run}: of other pieces than the staged ${stale.map(g => g.id).join(", ")}`); continue; }
+      chosen = { run, sim, request };
+    }
+    if (chosen) {
+      const ids = chosen.request.garments.map(g => g.id);
+      const pieces = ids.flatMap(id => flatOf[id].pieces.map(p => ({ ...p, id: `${id}::${p.id}`,
+        cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatOf[id].fabric?.name ?? "cloth" } })));
+      const first = flatOf[ids[0]];
+      const packing = JSON.stringify(scrub({ schema: first.schema, units: first.units, style: "JOINT_OUTFIT",
+        meta: { title: `${outfit} (${ids.join(", ")})` }, fabric: first.fabric, pieces, seams: [] }), null, 1) + "\n";
+      const out = path.join(PUBLIC, outfit, wearer, "outfit");
+      mkdirSync(out, { recursive: true });
+      const packed = packDrape(chosen.sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, `${outfit}-${wearer}-outfit`);
+      const layout = json(path.join(out, `${packed.name}.json`));
+      const labels = new Set([...Object.values(layout.cloth ?? {}), ...(layout.patches ?? []).map(p => p.cloth)]
+        .flatMap(c => c.split(" / ")));
+      const missing = [...labels].filter(c => !(c in CLOTH_COLOURS));
+      if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.join(", ")} (scripts/outfit-cloth.mjs)`);
+      ensembles[outfit][wearer] = { source: packed.source, recording: packed.recording,
+        garments: ids.map(id => dirToGarment[id]),
+        cloths: { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer) } };
+      console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})`);
     }
   }
 }
@@ -218,5 +271,6 @@ for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
   console.log(`card ${path.relative(SITE, card)}`);
 }
 writeFileSync(path.join(SITE, "components/wardrobe/outfit-data.json"), JSON.stringify(data, null, 1) + "\n");
-console.log("wrote components/wardrobe/outfit-data.json");
+writeFileSync(path.join(SITE, "components/wardrobe/outfit-ensembles.json"), JSON.stringify(ensembles, null, 1) + "\n");
+console.log("wrote components/wardrobe/outfit-data.json and outfit-ensembles.json");
 rmSync(TMP, { recursive: true, force: true }); // this run's own scrubbed pattern copies

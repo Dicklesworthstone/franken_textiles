@@ -2,19 +2,26 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import type { DrapeLook, DrapeView } from "../atelier3d/SolverDrape";
+import type { DrapeLook, DrapeView, SolverDrapeProps } from "../atelier3d/SolverDrape";
 import { WEARERS, type Outfit, type Wearer } from "./outfits";
 
 // Until three.js and the stage arrive, a block of the stage's own height and ground keeps the page from jumping.
 const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: false, loading: () => <div className="ow-drape-wait" aria-hidden="true" /> });
 
-// One costume's admitted drapes in the shared 3D stage (flat pattern → sewn garment, turn, zoom, pan), one garment and
-// one size at a time: garments draped separately are never shown together. Packaged by
-// scripts/stage-outfit-patterns.mjs from the native drape (prepare-hussar-drape.py's package()).
+// One costume's admitted drapes in the shared 3D stage (flat pattern → sewn garment, turn, zoom, pan), one size at a
+// time: the whole outfit where its garments were draped together in one contact system (every piece in its own cloth),
+// and each garment draped on its own. Garments draped separately are never shown together. Packaged by
+// scripts/stage-outfit-patterns.mjs from the native drapes (prepare-hussar-drape.py's package()).
 
 export type DrapeRecording = { sourcePc2Sha256: string; layoutIntegrity: string; geometryIntegrity: string };
 export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; source: string; recording: DrapeRecording;
-  stature: number; jacket: boolean; closed: boolean };
+  stature: number; jacket: boolean; closed: boolean;
+  /** For the whole outfit: each piece's cloth, and the garment whose look (weave, sheen, buttons) the cloth takes. */
+  cloths?: SolverDrapeProps["cloths"]; look?: string };
+/** The garments of an outfit draped together, per size (outfit-ensembles.json). */
+export type OutfitEnsemble = { source: string; recording: DrapeRecording; garments: string[];
+  cloths: NonNullable<SolverDrapeProps["cloths"]> };
+const WHOLE = "outfit";
 
 // Display colours after the costumes' usual cloths: a look, not a measured fabric (the drape's cloth is the
 // pattern's default, recorded in each package's summary).
@@ -55,14 +62,25 @@ function views(stature: number, jacket: boolean): Record<string, DrapeView> {
 const PIECES: Record<string, string> = { back: "Back", front: "Front", sleeve: "Sleeve", tr_front: "Front leg", tr_back: "Back leg",
   waistband: "Waistband", cuff: "Cuff", collar: "Collar", front_side: "Side front", sleeve_lower: "Forearm",
   stomacher: "Front panel", chemise: "Chemise insert" };
-// Any other piece: its id in words, without the instance side (".R", ".L").
+// Any other piece: its id in words, without the instance side (".R", ".L"); in a whole outfit ("GARMENT::PIECE") the
+// garment's directory name follows in brackets.
 const pieceName = (panel: string) => {
-  const base = panel.replace(/\.[RLC]$/, "");
+  const [garment, piece] = panel.includes("::") ? panel.split("::") : ["", panel];
+  const base = piece.replace(/\.[RLC]$/, "");
   const words = base.replace(/_/g, " ");
-  return PIECES[base] ?? words.charAt(0).toUpperCase() + words.slice(1);
+  const name = PIECES[base] ?? words.charAt(0).toUpperCase() + words.slice(1);
+  return garment ? `${name} (${garment.replace(/_/g, " ")})` : name;
 };
 
-export default function OutfitDrape({ outfit, drapes }: { outfit: Outfit; drapes: OutfitDrapeEntry[] }) {
+export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
+  { outfit: Outfit; drapes: OutfitDrapeEntry[]; ensembles?: Partial<Record<Wearer, OutfitEnsemble>> }) {
+  // The whole outfit first in each size that has one, then each garment on its own.
+  const drapes: OutfitDrapeEntry[] = WEARERS.flatMap(w => {
+    const e = ensembles[w.id];
+    const whole = e ? [{ garment: WHOLE, name: "Whole outfit", wearer: w.id, source: e.source, recording: e.recording,
+      stature: w.statureM, jacket: false, closed: false, cloths: e.cloths, look: e.garments[0] }] : [];
+    return [...whole, ...single.filter(d => d.wearer === w.id)];
+  });
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));
   const [wearer, setWearer] = useState<Wearer>(sizes.at(-1)!.id);
   const garments = drapes.filter(d => d.wearer === wearer);
@@ -73,9 +91,10 @@ export default function OutfitDrape({ outfit, drapes }: { outfit: Outfit; drapes
   // A jacket that ends near the waist is shown on a jacket mount; a long tunic or trousers on the whole form.
   const mount = shown.jacket ? 0.5 * shown.stature : undefined;
   return <div className="ow-drape">
-    <SolverDrape key={shown.source} source={shown.source} recording={shown.recording} looks={{ [shown.garment]: lookOf(outfit.id, shown.garment, shown.wearer) }} look={shown.garment}
+    <SolverDrape key={shown.source} source={shown.source} recording={shown.recording}
+      looks={{ [shown.garment]: lookOf(outfit.id, shown.look ?? shown.garment, shown.wearer) }} look={shown.garment} cloths={shown.cloths}
       views={views(shown.stature, mount !== undefined)} view={framing} mountAt={mount} headless pieceName={pieceName}
-      label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn garment, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
+      label={`The ${shown.name.toLowerCase()} for ${size.label.toLowerCase()} from flat pattern to sewn ${shown.garment === WHOLE ? "costume" : "garment"}, draped by the cloth solver on a child's form from the size chart. Drag or use the arrow keys to turn it, right-drag or Shift with the arrow keys to move it, scroll, pinch or use plus and minus to zoom.`}>
       <p className="ow-drape-tag">{shown.name} · {size.label}{shown.closed ? " · front closed" : ""}</p>
     </SolverDrape>
     <div className="ow-drape-controls">

@@ -124,6 +124,70 @@ def is_button(mark):
     return span <= (BUTTON_MM if mark.get("closed") else STATION_MM)
 
 
+def outline(piece, n=16):
+    """A piece's closed outline in its pattern millimetres, each edge sampled (straight, or a quad/cubic Bezier whose
+    controls are chord-relative: t along the chord, h along its left normal, both in chords)."""
+    v, points = piece["vertices"], []
+    for e in piece["edges"]:
+        a, b = np.array(v[e["from"]], dtype=float), np.array(v[e["to"]], dtype=float)
+        d = b - a
+        chord = float(np.linalg.norm(d))
+        curve = e.get("curve")
+        if not curve or chord == 0.0 or curve.get("type") not in ("quad", "cubic"):
+            points.append(a)
+            continue
+        normal = np.array([-d[1], d[0]]) / chord
+        ctrl = [a] + [a + d * t + normal * h * chord for t, h in curve["c"]] + [b]
+        for t in np.linspace(0.0, 1.0, n, endpoint=False):
+            pts = list(ctrl)
+            while len(pts) > 1:
+                pts = [p + (q - p) * t for p, q in zip(pts, pts[1:])]
+            points.append(pts[0])
+    return np.array(points)
+
+
+def inside(points, polygon):
+    """Whether each 2D point lies inside a closed polygon (even-odd rule)."""
+    x, y = points[:, 0][:, None], points[:, 1][:, None]
+    x1, y1 = polygon[:, 0][None, :], polygon[:, 1][None, :]
+    x2, y2 = np.roll(polygon[:, 0], -1)[None, :], np.roll(polygon[:, 1], -1)[None, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        crosses = ((y1 > y) != (y2 > y)) & (x < x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+    return crosses.sum(axis=1) % 2 == 1
+
+
+OVERLAY_SHARE = 0.6
+
+
+def overlays(pattern):
+    """The pieces cut separately and applied on top of a draped one (a cuff, a pane), drawn in the host's own frame:
+    piece id -> host piece id, for each piece left out of the drape (no placement) of which at least OVERLAY_SHARE of
+    its area lies inside one draped piece of the same garment (`garment::` prefix). An underlay lies beneath, and a
+    piece laid out elsewhere (a strip at the origin) has no host; neither is an overlay."""
+    draped = [p for p in pattern["pieces"] if p.get("placement") and p.get("sim") is not False]
+    found = {}
+    for piece in pattern["pieces"]:
+        if piece in draped or "underlay" in piece["id"]:
+            continue
+        shape = outline(piece)
+        lo, hi = shape.min(axis=0), shape.max(axis=0)
+        grid = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 24), np.linspace(lo[1], hi[1], 24)), -1).reshape(-1, 2)
+        grid = grid[inside(grid, shape)]
+        if len(grid) == 0:
+            continue
+        garment = piece["id"].rsplit("::", 1)[0] if "::" in piece["id"] else ""
+        share, host = max(((float(inside(grid, outline(h)).mean()), h["id"]) for h in draped
+                           if (h["id"].rsplit("::", 1)[0] if "::" in h["id"] else "") == garment), default=(0.0, None))
+        if share >= OVERLAY_SHARE:
+            found[piece["id"]] = host
+    return found
+
+
+def cloth_of(piece, pattern):
+    """The cloth a piece is cut from, as its sheet names it: the piece's cut.material, else the pattern's fabric."""
+    return (piece.get("cut") or {}).get("material") or (pattern.get("fabric") or {}).get("name") or "cloth"
+
+
 def locate(points, flat, triangles):
     """Triangle index and barycentric weights of each 2D point on a flat mesh (nearest triangle if outside)."""
     a, b, c = (flat[triangles[:, i]] for i in range(3))
@@ -178,17 +242,22 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         lo, hi = mesh["inst_range"][key]
         owner[lo:hi] = k
     cords, buttons = [], []
+    # Each draped piece's cloth, and the applied pieces (cuffs, panes) drawn on it as outlines on the board, so the
+    # page can show every piece in its own cloth as the sheet does.
+    applied = overlays(pattern)
+    cloth, patches = {}, []
     for k, key in enumerate(names):
         piece = pieces[key.rsplit(".", 1)[0] if key.rsplit(".", 1)[-1] in ("R", "L", "C") else key]
-        # Button stations are the short drawn marks on a corded panel; other pieces' drawn marks are match marks.
-        if not piece.get("decor"):
-            continue
-        lines = [(d, "cord") for d in piece["decor"]] + \
-                [(d, "button") for d in piece.get("internal", []) if d.get("kind") == "draw" and is_button(d)]
+        cloth[key] = cloth_of(piece, pattern)
         # Pattern millimetres to board metres for this instance, from its named corners (a mirrored
         # copy comes out with a reflection; nothing is assumed about the board layout).
-        corners = [(piece["vertices"][c.split(":", 1)[1]], i) for c, i in mesh["corners"].items()
-                   if c.split(":", 1)[0] == key and c.split(":", 1)[1] in piece["vertices"]]
+        # "INSTANCE:VERTEX": split at the last colon, as a joint outfit's instances are "GARMENT::PIECE.R"
+        corners = [(piece["vertices"][c.rsplit(":", 1)[1]], i) for c, i in mesh["corners"].items()
+                   if c.rsplit(":", 1)[0] == key and c.rsplit(":", 1)[1] in piece["vertices"]]
+        hosted = [p for p in pattern["pieces"] if applied.get(p["id"]) == piece["id"]]
+        # Button stations are the short drawn marks on a corded panel; other pieces' drawn marks are match marks.
+        if not piece.get("decor") and not hosted:
+            continue
         if len(corners) < 3:
             raise ValueError(f"{key}: too few named corners to locate its decoration")
         source_xy = np.array([[x, y, 1.0] for (x, y), _ in corners])
@@ -196,6 +265,14 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         affine, *_ = np.linalg.lstsq(source_xy, target_xy, rcond=None)
         if np.abs(source_xy @ affine - target_xy).max() > 5e-4:
             raise ValueError(f"{key}: the board layout is not an affine image of the pattern piece")
+        for p in hosted:
+            ring = np.c_[outline(p), np.ones(len(outline(p)))] @ affine
+            patches.append({"instance": key, "piece": p["id"], "cloth": cloth_of(p, pattern),
+                            "outline": [round(float(v), 5) for v in ring.flatten()]})
+        if not piece.get("decor"):
+            continue
+        lines = [(d, "cord") for d in piece["decor"]] + \
+                [(d, "button") for d in piece.get("internal", []) if d.get("kind") == "draw" and is_button(d)]
         local = triangles[owner[triangles[:, 0]] == k]
         global_index = np.flatnonzero(owner[triangles[:, 0]] == k)
         for line, kind in lines:
@@ -211,6 +288,7 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
                 buttons.append({"instance": key, "anchor": anchors[0]})
             else:
                 cords.append({"instance": key, "width_mm": line.get("width_mm", 3), "closed": bool(line.get("closed")),
+                              "kind": line.get("kind", "soutache"),
                               "anchors": [v for anchor in anchors for v in anchor]})
 
     frames = replay_frames(phases)
@@ -223,7 +301,7 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         "units": "m", "vertices": n, "triangles": triangles.flatten().tolist(),
         "panels": mesh["inst_range"], "seams": mesh["seams"],
         "frames": frames, "sourceFrames": count, "phases": phases,
-        "cords": cords, "buttons": buttons,
+        "cords": cords, "buttons": buttons, "cloth": cloth, "patches": patches,
         "body": {"vertices": int(len(used)), "indices": int(body_faces.size)},
         "sourcePc2Sha256": hashlib.sha256(cache).hexdigest(),
         "sourcePatternSha256": hashlib.sha256(pattern_path.read_bytes()).hexdigest(),

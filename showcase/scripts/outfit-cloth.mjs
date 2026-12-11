@@ -46,7 +46,7 @@ export const TRIM = {
   "renaissance-dress": { soutache: "#e58fb0", embroidery: GOLD },
   viking: { soutache: "#3a2a1e", embroidery: "#3a2a1e" },
 };
-const trimOf = (outfit, wearer) => { const t = TRIM[outfit] ?? {}; return t[wearer] ?? t; };
+export const trimOf = (outfit, wearer) => { const t = TRIM[outfit] ?? {}; return t[wearer] ?? t; };
 const lightness = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)); return 0.299 * r + 0.587 * g + 0.114 * b; };
 const attr = s => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 const unescapeXml = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");

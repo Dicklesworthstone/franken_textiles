@@ -48,6 +48,10 @@ export interface SolverDrapeProps {
   /** Open on the settled endpoint without playing the making, as for a visitor who prefers no motion (for a
    *  stage that swaps one drape for another in place); Play still replays it. */
   opensFinished?: boolean;
+  /** Each piece in its own cloth once sewn, as on its pattern sheet: the colour of each cloth the package names (a
+   *  piece's `cloth`, and the applied pieces drawn on a draped one, its `patches`; "A / B" is cut A on the wearer's
+   *  right and B on the left), and the colour of each kind of braid (soutache, embroidery). A look, not a fabric. */
+  cloths?: { colours: Record<string, string>; trims?: Record<string, string> };
   /** Captions laid over the stage. */
   children?: ReactNode;
   onFailure?: () => void;
@@ -58,7 +62,9 @@ interface Package {
   vertices: number; triangles: number[]; panels: Record<string, [number, number]>;
   seams: Record<string, { side_a: number[]; side_b: number[] }>;
   frames: number[]; phases: DrapeInfo["phases"];
-  cords: { width_mm: number; anchors: number[] }[]; buttons: { anchor: [number, number, number] }[];
+  cords: { width_mm: number; kind?: string; anchors: number[] }[]; buttons: { anchor: [number, number, number] }[];
+  /** The cloth of each draped piece (by instance), and applied pieces as outlines on the board (x, z pairs, metres). */
+  cloth?: Record<string, string>; patches?: { instance: string; cloth: string; outline: number[] }[];
 }
 interface Outline { panel: string; path: string; colour: string; at: [number, number] }
 interface Sheet { box: [number, number, number, number]; pieces: Outline[] }
@@ -315,6 +321,47 @@ export default function SolverDrape(props: SolverDrapeProps) {
         for (let v = lo; v < hi; v++) tone.toArray(tints, v * 3);
       }
       setSheet(patternSheet(pack, flat, colours));
+      // Each piece's own cloth once sewn (cloths), else the look's one fabric: a piece of a cloth with no colour keeps it.
+      const cloths = latest.current.cloths;
+      let clothTints: Float32Array | null = null;
+      if (cloths && pack.cloth) {
+        const ct = clothTints = new Float32Array(n * 3), fabric = new T.Color(latest.current.looks[latest.current.look].fabric.colour);
+        const colourOf = (label: string, panel: string) => {
+          const [right, left = right] = label.split(" / ");
+          const hex = cloths.colours[panel.endsWith(".L") ? left : right];
+          return hex ? tone.set(hex) : tone.copy(fabric);
+        };
+        for (const [panel, [lo, hi]] of Object.entries(pack.panels)) {
+          colourOf(pack.cloth[panel] ?? "", panel);
+          for (let v = lo; v < hi; v++) tone.toArray(ct, v * 3);
+        }
+        for (const patch of pack.patches ?? []) {
+          const range = pack.panels[patch.instance], ring = patch.outline;
+          if (!range) continue;
+          colourOf(patch.cloth, patch.instance);
+          for (let v = range[0]; v < range[1]; v++) {
+            const x = flat[v * 2], y = flat[v * 2 + 1];
+            let hit = false;
+            for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+              const yi = ring[i + 1], yj = ring[j + 1];
+              if ((yi > y) !== (yj > y) && x < ring[i] + (y - yi) * (ring[j] - ring[i]) / (yj - yi)) hit = !hit;
+            }
+            if (hit) tone.toArray(ct, v * 3);
+          }
+        }
+      }
+      // With cloths, the pieces turn from their assembly colours to their cloths' as the garment hangs (one tint array,
+      // mixed again only when the mix changes); without, the tint fades out to the look's fabric.
+      const mixed = clothTints ? new Float32Array(n * 3) : null;
+      let mixedAt = -1;
+      const tintTo = (pieceShare: number) => {
+        if (!mixed || !clothTints) return pieceShare;
+        if (pieceShare !== mixedAt) {
+          for (let i = 0; i < mixed.length; i++) mixed[i] = tints[i] * pieceShare + clothTints[i] * (1 - pieceShare);
+          garment!.tints(mixed); mixedAt = pieceShare;
+        }
+        return 1;
+      };
 
       // The flat cut fills the opening view: the pieces lie on a board in front of the form.
       const arrange = cuttingTable(upright(0), Object.values(pack.panels));
@@ -357,13 +404,18 @@ export default function SolverDrape(props: SolverDrapeProps) {
         normal.copy(b).sub(a).cross(out.copy(c).sub(a)).normalize();
         return out.copy(a).multiplyScalar(w0).addScaledVector(b, w1).addScaledVector(c, 1 - w0 - w1).addScaledVector(normal, lift);
       };
-      const cordMaterial = new T.MeshStandardMaterial({ roughness: 0.62, metalness: 0.12 });
+      // One cord material per kind of braid (all the look's cord colour unless the cloths give a colour per kind).
+      const cordMaterials = new Map<string, T.MeshStandardMaterial>();
+      const cordMaterial = (kind: string) => {
+        if (!cordMaterials.has(kind)) cordMaterials.set(kind, new T.MeshStandardMaterial({ roughness: 0.62, metalness: 0.12 }));
+        return cordMaterials.get(kind)!;
+      };
       const buttonMaterial = new T.MeshStandardMaterial({ roughness: 0.34, metalness: 0.86 });
       const buttonShape = new T.SphereGeometry(0.0042, 14, 10);
       const trim = new T.Group(); scene.add(trim);
-      const cords = pack.cords.map(() => { const mesh = new T.Mesh(new T.BufferGeometry(), cordMaterial); mesh.castShadow = true; mesh.frustumCulled = false; trim.add(mesh); return mesh; });
+      const cords = pack.cords.map(cord => { const mesh = new T.Mesh(new T.BufferGeometry(), cordMaterial(cord.kind ?? "soutache")); mesh.castShadow = true; mesh.frustumCulled = false; trim.add(mesh); return mesh; });
       const buttons = new T.InstancedMesh(buttonShape, buttonMaterial, pack.buttons.length); buttons.castShadow = true; buttons.frustumCulled = false; trim.add(buttons);
-      disposables.push(cordMaterial, buttonMaterial, buttonShape, buttons, { dispose() { for (const mesh of cords) mesh.geometry.dispose(); } });
+      disposables.push(buttonMaterial, buttonShape, buttons, { dispose() { for (const mesh of cords) mesh.geometry.dispose(); for (const m of cordMaterials.values()) m.dispose(); } });
       // `shownView` is the page's view object, not its name: choosing the same preset again is a new object, and
       // brings the camera back after the visitor has turned it.
       let garment: ReturnType<typeof dressCloth> | undefined, shownLook: string | undefined, shownFrame = -1, shownView: SolverDrapeProps["view"] | undefined;
@@ -390,8 +442,9 @@ export default function SolverDrape(props: SolverDrapeProps) {
         if (next.look !== shownLook) {
           if (garment) { scene.remove(garment.mesh); garment.dispose(); }
           garment = dressCloth(topology, flat, look.fabric, { sewn, edge: look.edge ?? "hem" });
-          garment.tints(tints); scene.add(garment.mesh);
-          cordMaterial.color.set(look.cord ?? "#cfa648"); buttonMaterial.color.set(look.button ?? "#a98a43");
+          garment.tints(tints); scene.add(garment.mesh); mixedAt = -1;
+          for (const [kind, m] of cordMaterials) m.color.set(next.cloths?.trims?.[kind] ?? look.cord ?? "#cfa648");
+          buttonMaterial.color.set(look.button ?? "#a98a43");
           shownLook = next.look; shownFrame = -1;
         }
         const index = Math.max(0, Math.min(frameCount - 1, Math.round(next.frame < 0 ? frameCount - 1 : next.frame))), stage = stageOf(drape, index);
@@ -415,7 +468,7 @@ export default function SolverDrape(props: SolverDrapeProps) {
         }
         // Pieces keep their own colours until the seams are sewn, then take the cloth's as the garment hangs.
         const fade = stage < 2 ? 1 : stage === 2 ? 1 - 0.5 * (index - wrapped) / Math.max(1, firstHung - wrapped) : Math.max(0, 0.5 - 0.5 * (index - firstHung) / Math.max(1, Math.min(4, hung - firstHung)));
-        garment!.tintAmount.value = next.tinted ? 1 : fade;
+        garment!.tintAmount.value = tintTo(next.tinted ? 1 : fade);
         if (next.view !== shownView) {
           steered = false;
           if(onBoard) frameBoard(); else frameForm(next.views[next.view.preset]);

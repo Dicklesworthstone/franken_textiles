@@ -1,8 +1,9 @@
 import SitePage from "../site/SitePage";
 import Crumbs from "../site/Crumbs";
 import { OUTFITS, WEARERS, garmentAges, type Garment, type Outfit, type Wearer } from "./outfits";
-import OutfitDrape, { type DrapeRecording, type OutfitDrapeEntry } from "./OutfitDrape";
+import OutfitDrape, { type DrapeRecording, type OutfitDrapeEntry, type OutfitEnsemble } from "./OutfitDrape";
 import outfitData from "./outfit-data.json";
+import outfitEnsembles from "./outfit-ensembles.json";
 import "./outfit.css";
 
 // One children's costume outfit: its admitted drapes in the 3D stage (a refused drape is left out, never replaced by a
@@ -19,6 +20,8 @@ type Entry = {
   drape: null | { closed: boolean; source: string; recording: DrapeRecording };
 };
 export const OUTFIT_DATA = outfitData as unknown as Record<string, Partial<Record<Wearer, Record<string, Entry>>>>;
+/** Each outfit's garments draped together in one contact system, per size (scripts/stage-outfit-patterns.mjs). */
+export const OUTFIT_ENSEMBLES = outfitEnsembles as unknown as Record<string, Partial<Record<Wearer, OutfitEnsemble>>>;
 
 export function outfitById(id: string): Outfit | undefined { return OUTFITS.find(o => o.id === id); }
 
@@ -53,7 +56,7 @@ export function outfitDrapes(outfit: Outfit): OutfitDrapeEntry[] {
 
 export default function OutfitPiece({ id }: { id: string }) {
   const outfit = outfitById(id)!;
-  const drapes = outfitDrapes(outfit);
+  const drapes = outfitDrapes(outfit), ensembles = OUTFIT_ENSEMBLES[outfit.id] ?? {};
   let n = 0;
   const num = () => String(++n).padStart(2, "0");
   return <SitePage className="ow-page">
@@ -66,11 +69,11 @@ export default function OutfitPiece({ id }: { id: string }) {
         <p className="ow-detail">{outfit.detail} · full-size patterns{outfit.ages.length > 1 ? " in two sizes" : ""}</p>
       </header>
 
-      {drapes.length > 0 && <section className="ow-chapter" aria-labelledby="ow-sewn">
+      {(drapes.length > 0 || Object.keys(ensembles).length > 0) && <section className="ow-chapter" aria-labelledby="ow-sewn">
         <div className="ow-chapter-head"><span>{num()}</span><h2 id="ow-sewn">From flat pattern to sewn costume</h2>
           <p>Watch the pieces fold up, sew together and settle on a child’s form of the same size, drawn by the
             FrankenTextiles cloth solver. Turn it, zoom in, or switch the size and the garment.</p></div>
-        <OutfitDrape outfit={outfit} drapes={drapes} />
+        <OutfitDrape outfit={outfit} drapes={drapes} ensembles={ensembles} />
       </section>}
 
       <section className="ow-chapter" aria-labelledby="ow-patterns">
