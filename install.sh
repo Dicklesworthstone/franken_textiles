@@ -23,7 +23,7 @@ MODEL_BYTES=152042752
 GLIBC_MIN="2.28"   # the Linux archives are linked for glibc 2.28 (cargo zigbuild); musl or older: --from-source
 
 DEST="${FTX_INSTALL_DIR:-$HOME/.local/bin}"
-VERSION=""; BODY_MODEL=0; MODEL_ONLY=0; MODEL_PATH=""; FROM_SOURCE=0; SOURCE_DIR=""; ARCHIVE=""; SUMS=""
+VERSION=""; BODY_MODEL=0; MODEL_ONLY=0; MODEL_PATH=""; FROM_SOURCE=0; SOURCE_DIR=""; ARCHIVE=""; SUMS=""; SIG=""
 CHECK=0; FORCE=0; QUIET=0; DRY_RUN=0; ADD_TO_PATH=0; REQUIRE_SIGNATURE=0
 
 usage() {
@@ -40,7 +40,8 @@ Usage: install.sh [options]
   --source DIR        with --from-source: build this checkout instead of cloning
   --archive FILE      install this already-downloaded archive (offline); --sums SHA256SUMS checks it
   --sums FILE         SHA256SUMS for --archive
-  --require-signature refuse a download unless minisign is installed and the release signature verifies
+  --sig FILE          minisign signature (.minisig) for --archive (default: FILE.minisig if present)
+  --require-signature refuse a download or --archive unless minisign is installed and the signature verifies
   --check             report the installed build against the newest release; install nothing
                       (exit 0 current, 10 update available, 11 not installed, 12 a source build we leave alone)
   --force             reinstall even when current; replace an ftx that has no build info (a source build)
@@ -67,11 +68,11 @@ die()  { err "$*"; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dest|--version|--model-path|--source|--archive|--sums)
+    --dest|--version|--model-path|--source|--archive|--sums|--sig)
       [ $# -ge 2 ] || { err "$1 needs a value"; usage >&2; exit 2; }
       case "$1" in
         --dest) DEST="$2" ;; --version) VERSION="$2" ;; --model-path) MODEL_PATH="$2" ;;
-        --source) SOURCE_DIR="$2" ;; --archive) ARCHIVE="$2" ;; --sums) SUMS="$2" ;;
+        --source) SOURCE_DIR="$2" ;; --archive) ARCHIVE="$2" ;; --sums) SUMS="$2" ;; --sig) SIG="$2" ;;
       esac
       shift 2 ;;
     --body-model) BODY_MODEL=1; shift ;;
@@ -88,6 +89,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$SOURCE_DIR" ] || FROM_SOURCE=1
+[ -z "$SIG" ] || [ -n "$ARCHIVE" ] || { err "--sig requires --archive"; usage >&2; exit 2; }
 case "$VERSION" in ""|v*) ;; *) VERSION="v$VERSION" ;; esac
 
 TMP=""; LOCK=""
@@ -184,6 +186,30 @@ verify_signature() {   # file name tag
   minisign -Vm "$1" -x "$1.minisig" -P "$MINISIGN_PUBLIC_KEY" >/dev/null 2>&1 \
     || die "minisign signature check failed for $2: not installing it"
   ok "minisign signature verified: $2"
+}
+
+verify_local_signature() {   # file explicit_sig
+  local sig="$2" name
+  name="$(basename "$1")"
+  if [ -n "$sig" ]; then
+    [ -f "$sig" ] || die "no minisign signature at $sig"
+  elif [ -f "$1.minisig" ]; then
+    sig="$1.minisig"
+  else
+    [ "$REQUIRE_SIGNATURE" -eq 0 ] \
+      || die "--require-signature: no minisign signature for $name (supply --sig FILE or $1.minisig)"
+    return 0
+  fi
+  if ! command -v minisign >/dev/null 2>&1; then
+    if [ "$REQUIRE_SIGNATURE" -eq 1 ] || [ -n "$2" ]; then
+      die "minisign is not installed; cannot verify $sig"
+    fi
+    warn "minisign is not installed; skipping local signature $sig"
+    return 0
+  fi
+  minisign -Vm "$1" -x "$sig" -P "$MINISIGN_PUBLIC_KEY" >/dev/null 2>&1 \
+    || die "minisign signature check failed for $name: not installing it"
+  ok "minisign signature verified: $name"
 }
 
 extract() {   # archive dir
@@ -363,6 +389,7 @@ if [ -n "$ARCHIVE" ]; then
   [ -f "$ARCHIVE" ] || die "no archive at $ARCHIVE"
   if [ -n "$SUMS" ]; then verify_sum "$ARCHIVE" "$(basename "$ARCHIVE")" "$SUMS"
   else warn "no --sums given: $ARCHIVE is installed unchecked"; fi
+  verify_local_signature "$ARCHIVE" "$SIG"
   [ "$DRY_RUN" -eq 0 ] || { info "would install $ARCHIVE into $DEST"; exit 0; }
   extract "$ARCHIVE" "$TMP/unpacked"
   built_dir="$(bin_dir_in "$TMP/unpacked")" || die "no ftx$EXE in $ARCHIVE"
