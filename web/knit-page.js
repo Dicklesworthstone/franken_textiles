@@ -511,6 +511,73 @@ function invalidateBodyDesign() {
   selectBodyDesignMode();
 }
 
+function shapeDesignMode() {
+  const mode = document.getElementById("exportShapeMode").value || "guided";
+  if (!["guided", "file"].includes(mode)) throw new Error("Choose shaping controls or an existing shaping JSON file.");
+  return mode;
+}
+
+function selectShapeDesignMode() {
+  const guided = (document.getElementById("exportShapeMode").value || "guided") === "guided";
+  const hasQualification = Boolean(document.getElementById("exportQualification").files[0]);
+  const manual = document.getElementById("shapeGaugeMode").value === "manual" && !hasQualification;
+  document.getElementById("shapeControls").hidden = !guided;
+  document.getElementById("shapeFileInputs").hidden = guided;
+  document.getElementById("exportShapeConfig").disabled = guided;
+  document.getElementById("exportShapeGauge").disabled = guided;
+  document.getElementById("shapeYarn").disabled = hasQualification;
+  document.getElementById("shapeCam").disabled = hasQualification;
+  document.getElementById("shapeGaugeMode").disabled = hasQualification;
+  document.getElementById("shapeGaugeInputs").hidden = !manual;
+  for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
+    document.getElementById(`shapeGauge${suffix}`).disabled = !manual;
+  }
+  document.getElementById("shapeGaugeNote").textContent = hasQualification
+    ? "The selected swatch supplies gauge, yarn lot and cam setting. The engine checks its evidence, washed state and exact machine/material identities."
+    : manual
+      ? "Enter the relaxed gauge for your yarn. Production machine compilation still requires a qualified washed swatch; gauge entries alone do not establish qualification."
+      : "Without a swatch qualification, the engine uses an unmeasured machine-profile gauge. This is available for exploratory hand-knit shaping; production machines still require a qualified washed swatch.";
+}
+
+function guidedShapeChoices(machine, hasQualification) {
+  const defaults = PANEL_MACHINE_DEFAULTS[machine];
+  if (!defaults) throw new Error("Choose a supported shaping machine.");
+  const name = document.getElementById("shapeName").value.trim();
+  if (!name) throw new Error("Pattern Name is required.");
+  const wearerAgeClass = document.getElementById("shapeAgeClass").value;
+  if (!["infant_under3", "child3_to14", "adult"].includes(wearerAgeClass)) {
+    throw new Error("Choose an explicit wearer age class before shaping.");
+  }
+  const carrier = document.getElementById("shapeCarrier").value.trim();
+  if (!carrier) throw new Error("Primary Carrier is required.");
+  const drawstring = Boolean(document.getElementById("shapeDrawstring").checked);
+  if (drawstring && wearerAgeClass !== "adult") {
+    throw new Error("Hood or neck drawstrings are not permitted for infant or child garments.");
+  }
+  const gaugeMode = document.getElementById("shapeGaugeMode").value || "automatic";
+  if (!["automatic", "manual"].includes(gaugeMode)) throw new Error("Choose a supported gauge source.");
+  const config = {
+    name,
+    wearer_age_class: wearerAgeClass,
+    carrier_id: carrier,
+    max_idt_flips: parseIntRange("shapeMaxIdtFlips", "Maximum Intrinsic Edge Flips", 0, 100000),
+    has_hood_or_neck_drawstring: drawstring,
+  };
+  if (!hasQualification) {
+    const yarn = document.getElementById("shapeYarn").value.trim();
+    if (!yarn) throw new Error("Yarn ID is required when no swatch qualification is supplied.");
+    config.yarn_id = yarn;
+    config.cam_setting = parseFiniteInput("shapeCam", "Cam Setting");
+  }
+  // Omitting gauge delegates the qualified-swatch/profile choice to the native authority.
+  return {
+    config,
+    ...(!hasQualification && gaugeMode === "manual"
+      ? { gauge: readDraftGauge("shape", defaults.needle_pitch_mm) }
+      : {}),
+  };
+}
+
 function selectExportMode() {
   const kind = document.getElementById("exportKind").value || "saved";
   document.getElementById("exportSavedInputs").hidden = kind !== "saved";
@@ -518,6 +585,7 @@ function selectExportMode() {
   document.getElementById("exportMeasuredInputs").hidden = kind !== "measured";
   document.getElementById("exportMachine").disabled = kind === "measured";
   selectBodyDesignMode();
+  selectShapeDesignMode();
   updateExportPatternHandoffUi();
 }
 
@@ -525,9 +593,7 @@ function updateShellHandoffUi() {
   const box = document.getElementById("exportShellHandoff");
   const text = document.getElementById("exportShellHandoffText");
   if (handedOffShell) {
-    const openingNote = handedOffShell.ring_count === 2
-      ? "2 openings"
-      : `${handedOffShell.ring_count} openings (Section 4 shaping requires 2 openings and refuses branched shells)`;
+    const openingNote = `${handedOffShell.ring_count} openings; source branching and machine feasibility are checked during shaping`;
     text.textContent = `Using extracted shell.json from Section 8 (SHA-256 ${handedOffShell.shell_sha256.slice(0, 12)}…, ${openingNote}). Choose a local 3D Shell JSON file above to override.`;
     box.hidden = false;
   } else {
@@ -666,6 +732,15 @@ function parseIntRange(id, label, min, max) {
 }
 
 const editedDraftGauges = new Set();
+const editedShapeSettings = new Set();
+
+function applyShapeMachineDefaults() {
+  const defaults = PANEL_MACHINE_DEFAULTS[document.getElementById("exportMachine").value];
+  if (!defaults) return;
+  for (const [id, key] of [["shapeCarrier", "carrier_id"], ["shapeCam", "cam_setting"]]) {
+    if (!editedShapeSettings.has(id)) document.getElementById(id).value = String(defaults[key]);
+  }
+}
 
 function applyDraftGaugePrior(prefix) {
   if (editedDraftGauges.has(prefix)) return;
@@ -3245,6 +3320,7 @@ runExportBtn.addEventListener("click", async () => {
     if (!engineReady) throw new Error("Wait for the local engine to finish loading.");
     const kind = document.getElementById("exportKind").value || "saved";
     if (!["saved", "shape", "measured"].includes(kind)) throw new Error("Choose a supported starting point.");
+    const machine = document.getElementById("exportMachine").value;
     const requiredFile = (id, label) => {
       const file = document.getElementById(id).files[0];
       if (!file) throw new Error(`Choose ${label}.`);
@@ -3256,6 +3332,9 @@ runExportBtn.addEventListener("click", async () => {
       : null;
     const qualification = document.getElementById("exportQualification").files[0];
     const drapeReceipt = document.getElementById("exportDrapeReceipt").files[0];
+    const shapeMode = kind === "shape" ? shapeDesignMode() : null;
+    const shapeChoices = shapeMode === "guided" ? guidedShapeChoices(machine, Boolean(qualification)) : null;
+    const shapeGaugeFile = shapeMode === "file" ? document.getElementById("exportShapeGauge").files[0] : null;
     const useHandedOffPattern = kind === "saved" && handedOffExportPattern !== null;
     const snapshotPatternJson = useHandedOffPattern ? handedOffExportPattern.pattern_json : null;
     const useHandedOffShell = kind === "shape" && handedOffShell !== null;
@@ -3267,8 +3346,8 @@ runExportBtn.addEventListener("click", async () => {
       : kind === "shape"
         ? {
           ...(useHandedOffShell ? {} : { shell_json: requiredFile("exportShell", "a 3D shell JSON file (or hand one off from Section 8)") }),
-          config: requiredFile("exportShapeConfig", "shaping choices JSON"),
-          gauge: requiredFile("exportShapeGauge", "relaxed gauge JSON"),
+          ...(shapeMode === "file" ? { config: requiredFile("exportShapeConfig", "shaping choices JSON") } : {}),
+          ...(shapeGaugeFile ? { gauge: shapeGaugeFile } : {}),
         }
         : {
           ...(guidedDesign === null ? { input_json: requiredFile("exportBodyDesign", "a garment design JSON file") } : {}),
@@ -3289,6 +3368,7 @@ runExportBtn.addEventListener("click", async () => {
     const encoder = new TextEncoder();
     const handedOffBytes =
       (guidedDesign !== null ? encoder.encode(guidedDesign).byteLength : 0) +
+      (shapeChoices !== null ? encoder.encode(JSON.stringify(shapeChoices)).byteLength : 0) +
       (snapshotPatternJson !== null ? encoder.encode(snapshotPatternJson).byteLength : 0) +
       (snapshotShellJson !== null ? encoder.encode(snapshotShellJson).byteLength : 0);
     const files = Object.values(sources);
@@ -3296,7 +3376,6 @@ runExportBtn.addEventListener("click", async () => {
         files.reduce((total, file) => total + file.size, handedOffBytes) > limit) {
       throw new Error(`Source and evidence files exceed the combined ${limit / (1024 * 1024)} MiB budget.`);
     }
-    const machine = document.getElementById("exportMachine").value;
     const materialSha256 = document.getElementById("exportMaterialSha256").value.trim();
     const created = document.getElementById("exportCreated").value;
     if (materialSha256 && !/^[0-9a-fA-F]{64}$/.test(materialSha256)) {
@@ -3313,15 +3392,33 @@ runExportBtn.addEventListener("click", async () => {
     const payload = {
       ...(kind === "measured" ? {} : { machine }),
       ...texts,
+      ...(shapeChoices !== null ? shapeChoices : {}),
       ...(guidedDesign !== null ? { input_json: guidedDesign } : {}),
       ...(snapshotPatternJson !== null ? { pattern_json: snapshotPatternJson } : {}),
       ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       ...(created ? { created } : {}),
     };
-    if (kind === "shape") {
+    if (shapeMode === "file") {
       payload.config = JSON.parse(texts.config);
-      payload.gauge = JSON.parse(texts.gauge);
+      if (shapeGaugeFile) payload.gauge = JSON.parse(texts.gauge);
+    } else if (shapeChoices !== null && qualification) {
+      let parsedQualification;
+      try {
+        parsedQualification = JSON.parse(texts.qualification_json);
+      } catch {
+        throw new Error("Swatch qualification must contain valid JSON.");
+      }
+      if (!parsedQualification || typeof parsedQualification !== "object" || Array.isArray(parsedQualification) ||
+          typeof parsedQualification.yarn_lot_id !== "string" || !parsedQualification.yarn_lot_id.trim() ||
+          !Number.isFinite(parsedQualification.cam_stitch_setting)) {
+        throw new Error("Swatch qualification must supply a yarn lot ID and finite cam setting.");
+      }
+      payload.config = {
+        ...shapeChoices.config,
+        yarn_id: parsedQualification.yarn_lot_id,
+        cam_setting: parsedQualification.cam_stitch_setting,
+      };
     }
     // JSON string escaping also counts against the WASM request's UTF-8 byte budget.
     if (encoder.encode(JSON.stringify(payload)).byteLength > limit) {
@@ -3405,11 +3502,15 @@ useExportedForInspectBtn.addEventListener("click", () => {
 for (const id of [
   "exportKind", "exportMachine", "exportPattern", "exportQualification", "exportDrapeReceipt", "exportMaterialSha256", "exportCreated",
   "exportShell", "exportShapeConfig", "exportShapeGauge", "exportBodyDesign", "exportMeasurements", "exportBodyFit", "exportBodyModel",
+  "exportShapeMode", "shapeName", "shapeAgeClass", "shapeYarn", "shapeCarrier", "shapeCam", "shapeMaxIdtFlips", "shapeDrawstring",
+  "shapeGaugeMode", "shapeGaugeWales", "shapeGaugeCourses", "shapeGaugeYarnTex", "shapeGaugeThickness", "shapeGaugeRelaxed",
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
     if (id === "exportPattern") clearExportPatternHandoff();
     if (id === "exportShell") clearShellHandoff();
+    if (id === "shapeCarrier" || id === "shapeCam") editedShapeSettings.add(id);
+    if (id === "exportMachine") applyShapeMachineDefaults();
     invalidateExport();
     selectExportMode();
     clearError();
@@ -4473,7 +4574,7 @@ useExtractedShellBtn.addEventListener("click", () => {
   selectExportMode();
   updateShellHandoffUi();
   statusEl.textContent =
-    `Loaded extracted shell.json (SHA-256 ${handedOffShell.shell_sha256.slice(0, 12)}…) into Section 4 shaping. Supply shaping choices and relaxed gauge JSON, then verify.`;
+    `Loaded extracted shell.json (SHA-256 ${handedOffShell.shell_sha256.slice(0, 12)}…) into Section 4 shaping. Choose wearer, yarn and gauge, then verify to build the garment ZIP.`;
 });
 
 for (const id of [
@@ -4640,6 +4741,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 }
 
 applyOutlinePreset();
+applyShapeMachineDefaults();
 selectExportMode();
 selectDyeMode();
 selectDyeExportMode();

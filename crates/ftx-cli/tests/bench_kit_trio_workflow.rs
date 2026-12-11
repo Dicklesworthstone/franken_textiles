@@ -3,18 +3,16 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use ftx_pattern::material_bench_kit::{
-    BENCH_OBSERVATIONS_SCHEMA, BenchObservations, ConditioningMetadata, InclinedPlaneSeries,
-    MassObservations, MembraneStripObservations, PeirceBendingObservations, PeirceSample,
-    StripStation, ThicknessObservations, WeightedStripRecord, plan_25_trio_specs,
-};
-use ftx_pattern::material_calibration::Partition;
-use ftx_pattern::materials::Evidence;
+use ftx_core::receipt::sha256_hex;
+use ftx_pattern::material_bench_kit::{BenchObservations, plan_25_trio_specs};
 use serde_json::Value;
+
+#[path = "support/bench_observations.rs"]
+mod bench_observations;
+use bench_observations::make_synthetic_observations;
 
 fn ftx_bin() -> &'static str {
     env!("CARGO_BIN_EXE_ftx")
@@ -25,231 +23,15 @@ fn ftx_materials_bin() -> &'static str {
 }
 
 fn fresh_temp_dir(tag: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!(
-        "ftx_bench_trio_{tag}_{}",
-        std::process::id()
-    ));
+    let base = std::env::temp_dir().join(format!("ftx_bench_trio_{tag}_{}", std::process::id()));
     let mut candidate = base.clone();
     let mut n = 0usize;
     while candidate.exists() {
         n += 1;
-        candidate = std::env::temp_dir().join(format!(
-            "ftx_bench_trio_{tag}_{}_{n}",
-            std::process::id()
-        ));
+        candidate =
+            std::env::temp_dir().join(format!("ftx_bench_trio_{tag}_{}_{n}", std::process::id()));
     }
     candidate
-}
-
-fn make_synthetic_observations(
-    archetype: &str,
-    synthetic_lab_only: bool,
-) -> BenchObservations {
-    let spec = plan_25_trio_specs()
-        .into_iter()
-        .find(|s| s.archetype == archetype)
-        .expect("plan-25 archetype exists");
-    let [e1, e2, nu12, g12] = spec.planning_nominal_membrane;
-    let e45 = 4.0 / (1.0 / e1 + 1.0 / e2 + 1.0 / g12 - 2.0 * nu12 / e1);
-    let w = 0.050;
-    let g = 0.150;
-    let station = |e: f64, eps: f64, with_nu: Option<f64>| StripStation {
-        load_n: e * w * eps,
-        extension: eps * g * 1000.0,
-        mid_width_after: with_nu.map(|nu| w * (1.0 - nu * eps) * 1000.0),
-    };
-    let (mass_g_m2, stack_4_mm, overhang_mm, skin_deg, self_deg) = match archetype {
-        "woven_linen" => (210.0, 1.92, 60.0, 22.8, 29.2),
-        "bovine_leather" => (850.0, 5.20, 88.0, 25.6, 31.8),
-        "performance_knit" => (240.0, 2.40, 38.0, 19.3, 23.7),
-        _ => unreachable!(),
-    };
-    let s0 = spec.recommended_strain_stations[0];
-    let s1 = spec.recommended_strain_stations[1];
-    let s_mid = 0.5 * (s0 + s1);
-    BenchObservations {
-        schema: BENCH_OBSERVATIONS_SCHEMA.into(),
-        material_id: spec.request.material_id,
-        name: spec.request.name,
-        form: spec.request.form,
-        composition: spec.request.composition,
-        composition_complete: spec.request.composition_complete,
-        structure: spec.request.structure,
-        conditioning: ConditioningMetadata {
-            relative_humidity_pct: 64.5,
-            temperature_c: 20.5,
-            conditioning_hours: 24.0,
-            lot_id: format!("SYNTH-LAB-{archetype}"),
-            supplier_id: "SYNTHETIC-BENCH-LOT-A".into(),
-            test_date: "2026-12-10".into(),
-            operator_uncertainty_rel: 0.02,
-            notes: BTreeMap::new(),
-        },
-        mass: MassObservations {
-            unit: "g/m2".into(),
-            evidence: Evidence::Measured,
-            instrument_sigma: 0.8,
-            fit_values: vec![
-                mass_g_m2 - 0.8,
-                mass_g_m2 + 0.4,
-                mass_g_m2 + 0.9,
-                mass_g_m2 - 0.5,
-                mass_g_m2,
-            ],
-            check_values: vec![mass_g_m2 + 0.2, mass_g_m2 - 0.3],
-            max_check_rel_residual: 0.05,
-        },
-        thickness: ThicknessObservations {
-            acquisition_mode: "unloaded_stack_caliper".into(),
-            applied_pressure_kpa: Some(0.0),
-            unit: "mm".into(),
-            plies: 4,
-            evidence: Evidence::Measured,
-            instrument_sigma: 0.04,
-            fit_stack_values: vec![
-                stack_4_mm - 0.02,
-                stack_4_mm + 0.01,
-                stack_4_mm,
-                stack_4_mm - 0.01,
-                stack_4_mm + 0.02,
-            ],
-            check_stack_values: vec![stack_4_mm],
-            max_check_rel_residual: 0.05,
-        },
-        bending: PeirceBendingObservations {
-            incline_angle_deg: 41.5,
-            overhang_unit: "mm".into(),
-            evidence: Evidence::Measured,
-            instrument_sigma: 1.0,
-            samples: vec![
-                PeirceSample {
-                    id: "w1".into(),
-                    direction_deg: 0.0,
-                    overhang: overhang_mm + 2.0,
-                    partition: Partition::Fit,
-                },
-                PeirceSample {
-                    id: "w2".into(),
-                    direction_deg: 0.0,
-                    overhang: overhang_mm + 2.5,
-                    partition: Partition::Fit,
-                },
-                PeirceSample {
-                    id: "f1".into(),
-                    direction_deg: 90.0,
-                    overhang: overhang_mm - 2.0,
-                    partition: Partition::Fit,
-                },
-                PeirceSample {
-                    id: "f2".into(),
-                    direction_deg: 90.0,
-                    overhang: overhang_mm - 2.4,
-                    partition: Partition::Fit,
-                },
-                PeirceSample {
-                    id: "b1".into(),
-                    direction_deg: 45.0,
-                    overhang: overhang_mm,
-                    partition: Partition::Fit,
-                },
-                PeirceSample {
-                    id: "wc".into(),
-                    direction_deg: 0.0,
-                    overhang: overhang_mm + 2.2,
-                    partition: Partition::Check,
-                },
-                PeirceSample {
-                    id: "fc".into(),
-                    direction_deg: 90.0,
-                    overhang: overhang_mm - 2.1,
-                    partition: Partition::Check,
-                },
-            ],
-            max_check_rel_residual: 0.08,
-        },
-        friction_skin: InclinedPlaneSeries {
-            counterface: "silicone_body_surrogate_or_forearm_skin".into(),
-            angle_unit: "deg".into(),
-            evidence: Evidence::Measured,
-            instrument_sigma: 0.5,
-            fit_angles: vec![
-                skin_deg - 0.3,
-                skin_deg,
-                skin_deg + 0.4,
-                skin_deg - 0.1,
-                skin_deg + 0.2,
-            ],
-            check_angles: vec![skin_deg + 0.1, skin_deg - 0.1],
-            max_check_abs_mu: 0.05,
-        },
-        friction_self: InclinedPlaneSeries {
-            counterface: format!("self:{archetype}"),
-            angle_unit: "deg".into(),
-            evidence: Evidence::Measured,
-            instrument_sigma: 0.5,
-            fit_angles: vec![
-                self_deg - 0.3,
-                self_deg + 0.1,
-                self_deg + 0.3,
-                self_deg - 0.2,
-                self_deg,
-            ],
-            check_angles: vec![self_deg + 0.1],
-            max_check_abs_mu: 0.05,
-        },
-        unlike_friction: Vec::new(),
-        membrane_strips: MembraneStripObservations {
-            length_unit: "mm".into(),
-            evidence: Evidence::Measured,
-            force_sigma_n: 0.05,
-            length_sigma: 0.15,
-            strips: vec![
-                WeightedStripRecord {
-                    id: "axis_0_fit".into(),
-                    orientation_deg: 0.0,
-                    width: 50.0,
-                    gauge: 150.0,
-                    partition: Partition::Fit,
-                    stations: vec![
-                        station(e1, s0, Some(nu12)),
-                        station(e1, s_mid, Some(nu12)),
-                        station(e1, s1, Some(nu12)),
-                    ],
-                },
-                WeightedStripRecord {
-                    id: "axis_90_fit".into(),
-                    orientation_deg: 90.0,
-                    width: 50.0,
-                    gauge: 150.0,
-                    partition: Partition::Fit,
-                    stations: vec![
-                        station(e2, s0, None),
-                        station(e2, s_mid, None),
-                        station(e2, s1, None),
-                    ],
-                },
-                WeightedStripRecord {
-                    id: "bias_45_fit".into(),
-                    orientation_deg: 45.0,
-                    width: 50.0,
-                    gauge: 150.0,
-                    partition: Partition::Fit,
-                    stations: vec![station(e45, s0, None), station(e45, s1, None)],
-                },
-                WeightedStripRecord {
-                    id: "bias_45_check".into(),
-                    orientation_deg: 45.0,
-                    width: 50.0,
-                    gauge: 150.0,
-                    partition: Partition::Check,
-                    stations: vec![station(e45, s_mid, None)],
-                },
-            ],
-            max_check_rel_residual: 0.05,
-        },
-        allow_estimate_output: false,
-        synthetic_lab_only,
-    }
 }
 
 fn oracle_bolero_fixture_files(dir: &std::path::Path) -> (PathBuf, PathBuf) {
@@ -378,7 +160,10 @@ fn plan_25_trio_binder_emits_deterministic_7of7_rank_certificates_and_refuses_ov
         ])
         .output()
         .unwrap();
-    assert!(!overwrite.status.success(), "existing --out dir must refuse");
+    assert!(
+        !overwrite.status.success(),
+        "existing --out dir must refuse"
+    );
 
     // Negative control: unknown preset refuses fail-closed.
     let bad_preset = Command::new(ftx_bin())
@@ -398,7 +183,7 @@ fn plan_25_trio_binder_emits_deterministic_7of7_rank_certificates_and_refuses_ov
 }
 
 #[test]
-fn bench_ingest_trio_runs_fixed_jacket_replay_and_enforces_all_negative_controls() {
+fn bench_ingest_trio_prepares_fixed_jacket_inputs_and_enforces_negative_controls() {
     let work = fresh_temp_dir("ingest_work");
     std::fs::create_dir_all(&work).unwrap();
     let (pat_path, meas_path) = oracle_bolero_fixture_files(&work);
@@ -447,6 +232,21 @@ fn bench_ingest_trio_runs_fixed_jacket_replay_and_enforces_all_negative_controls
     assert_eq!(res["empirical_validation_claim"], false);
     assert_eq!(res["hardware_execution_authorized"], false);
     assert_eq!(res["fixed_pattern"]["geometry_changed"], false);
+    assert_eq!(res["simulation"]["status"], "not_requested");
+    assert!(!out_synth.join("scenario_study.json").exists());
+    for (source, output) in [
+        (&pat_path, "source_pattern.json"),
+        (&meas_path, "body_input.json"),
+    ] {
+        assert_eq!(
+            std::fs::read(source).unwrap(),
+            std::fs::read(out_synth.join(output)).unwrap()
+        );
+    }
+    let study_bytes = std::fs::read(out_synth.join("study_request.json")).unwrap();
+    assert_eq!(res["study_request_sha256"], sha256_hex(&study_bytes));
+    let study: Value = serde_json::from_slice(&study_bytes).unwrap();
+    assert_eq!(study["variants"].as_array().unwrap().len(), 4);
     let rows = res["archetypes"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert_ne!(rows[0]["material_sha256"], rows[1]["material_sha256"]);
@@ -455,7 +255,90 @@ fn bench_ingest_trio_runs_fixed_jacket_replay_and_enforces_all_negative_controls
         assert_eq!(row["real_specimen_qualified"], false);
         assert_eq!(row["simulation_ready"], true);
         assert_eq!(row["geometry_changed"], false);
+        let archetype = row["archetype"].as_str().unwrap();
+        for (file, digest) in [
+            ("selection.json", "selection_sha256"),
+            ("bound_pattern.json", "bound_pattern_sha256"),
+            ("binding_report.json", "binding_report_sha256"),
+            ("observations.json", "observations_file_sha256"),
+            ("ingest_report.json", "ingest_report_sha256"),
+        ] {
+            assert_eq!(
+                row[digest],
+                sha256_hex(&std::fs::read(out_synth.join(archetype).join(file)).unwrap())
+            );
+        }
+        let bound: Value = serde_json::from_slice(
+            &std::fs::read(out_synth.join(archetype).join("bound_pattern.json")).unwrap(),
+        )
+        .unwrap();
+        let source: Value = serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
+        assert_eq!(bound["pieces"], source["pieces"]);
+        assert_eq!(
+            study["variants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["key"] == archetype)
+                .unwrap()["changes"]["default"],
+            bound["fabric"]["material"]
+        );
     }
+
+    // Both entry points refuse incomplete replay options before reading a scenario or writing.
+    for (binary, prefix) in [
+        (ftx_bin(), vec!["materials"]),
+        (ftx_materials_bin(), vec![]),
+    ] {
+        for option in ["--scenario", "--model", "--nedo-weights"] {
+            let bad_out = work.join(format!("out_partial_{}_{}", prefix.len(), &option[2..]));
+            let output = Command::new(binary)
+                .args(&prefix)
+                .args([
+                    "bench-ingest-trio",
+                    synth_dir.to_str().unwrap(),
+                    "--pattern",
+                    pat_path.to_str().unwrap(),
+                    "--measurements",
+                    meas_path.to_str().unwrap(),
+                    "--out",
+                    bad_out.to_str().unwrap(),
+                    option,
+                    "missing-input",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                !output.status.success(),
+                "{option} requires the complete replay input set"
+            );
+            assert!(!bad_out.exists());
+        }
+    }
+
+    // Default replacement must not hide a malformed explicit lining/cuff assignment.
+    let mut invalid_pattern: Value =
+        serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
+    invalid_pattern["pieces"][0]["fabric"] =
+        serde_json::json!({"material":{"id":"missing-retained-piece-material"}});
+    let invalid_path = work.join("invalid-piece-pattern.json");
+    std::fs::write(&invalid_path, serde_json::to_vec(&invalid_pattern).unwrap()).unwrap();
+    let invalid_out = work.join("out_invalid_piece");
+    let output = Command::new(ftx_materials_bin())
+        .args([
+            "bench-ingest-trio",
+            synth_dir.to_str().unwrap(),
+            "--pattern",
+            invalid_path.to_str().unwrap(),
+            "--measurements",
+            meas_path.to_str().unwrap(),
+            "--out",
+            invalid_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!invalid_out.exists());
 
     // 2. Negative control: missing 45 deg bias cut drops Fisher rank < 7 and recommends 45 deg cut.
     let mut no_bias = plan_25_trio_specs()[0].request.clone();
@@ -530,6 +413,13 @@ fn bench_ingest_trio_runs_fixed_jacket_replay_and_enforces_all_negative_controls
     });
     mutate_and_expect_refusal("failed_check_coupon", &|obs| {
         obs.mass.check_values = vec![340.0];
+    });
+    mutate_and_expect_refusal("swapped_material_form", &|obs| {
+        obs.form = ftx_pattern::materials::Form::Hide;
+    });
+    mutate_and_expect_refusal("mislabeled_archetype", &|obs| {
+        obs.structure
+            .insert("archetype".into(), "bovine_leather".into());
     });
 
     // 4. Non-synthetic mock physical trio sets all_real_specimen_qualified=true, fit_claim=false.

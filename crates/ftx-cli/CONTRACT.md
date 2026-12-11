@@ -1,5 +1,29 @@
 # ftx-cli contract
 
+**Measured bench materials on one fixed garment and body.** Both native binaries accept
+`bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR`
+with optional paired `--scenario SCENARIO.json --model MODEL.ftxbody` and optional
+`--nedo-weights PATH`. Without a scenario/model pair, the command prepares source-bearing
+bindings and reports `simulation.status: "not_requested"`. With the pair, it runs the
+ordinary scenario-study authority for the original material plus the linen, leather and
+knit alternatives, using one fixed body and a fresh solver for each alternative. Single
+scenarios and scenario matrices retain their existing numerical budgets, motion and NeDO
+contracts. An available study report may contain refused alternatives; those refusals
+are retained and never converted to successful simulations or wearer-fit claims.
+
+Each substitution changes the default material through `ftx-material-bindings/1`.
+Explicit lining/cuff selections and pair-friction evidence are preserved and validated by
+the same binding and mechanical authorities as ordinary studies. `simulation_ready`
+describes complete bound-pattern mechanical admission under default numerical options;
+the requested scenario has its own recorded outcomes. The new output directory retains
+exact source pattern, body input and observation bytes, the generated `study_request.json`,
+each frozen selection/binding report/bound pattern, and, when requested, `scenario.json`
+and `scenario_study.json`. Artifact hashes cover the exact written bytes, including JSON
+newlines. Inputs share a 64 MiB JSON budget; the body model has a separate 512 MiB limit
+and is identified by its digest. Invalid input and incomplete replay flags refuse before
+output publication. Successful numeric evaluation does not qualify real specimens,
+establish garment fit or authorize production.
+
 **Outline texture replay.** `ftx knit outline` accepts optional `texture` and
 `texture_zone` fields, including when geometry comes from `--svg-path`. The shared
 pattern authority returns the same transformed graph, canonical hash and diagnostics

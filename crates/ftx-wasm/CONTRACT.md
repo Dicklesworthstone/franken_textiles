@@ -875,6 +875,18 @@ and the worker. Replaced imports invalidate dependent results and reject stale a
 The workbench uses the ordinary composed-pattern drape route; it does not append the native
 `Prepared::drape` runtime garment-ownership report or claim successful physical dressing or fit.
 
+**Complete physical bench binder.** The existing `material_bench_kit` export accepts
+`{"preset":"plan-25-trio"}` to build all three acquisition worksheets, printable SVG checklists,
+blank observation templates and shared Fisher rank certificates. Its `ftx-bench-trio-binder/1`
+response includes a `download` object with the exact 13 UTF-8 files, file digests and a deterministic
+ZIP (`archive_base64`, `archive_sha256`). The archive keeps the native binder's archetype directories
+and filenames. All nominal parameters remain planning priors; blank templates and rank certificates
+do not qualify a real specimen or establish fit. The browser offers the ZIP and individual artifacts,
+removes stale downloads on preset changes, and uses an uploaded custom request only while the
+custom-file option is selected. `materials::bench_kit` integration tests check the generated files
+against the shared worksheet and DOE authorities; frontend tests cover complete transport and
+failures without publishing partial downloads.
+
 **Timed strips, cylindrical holders, and current-geometry vapor.** `materials::strip_history`,
 `materials::cylinder_experiment`, `materials::calibrate_cylinder`, and `thermal::vapor_surface`
 are file-free adapters to the shared production consumers, exported as `material_strip_history`,

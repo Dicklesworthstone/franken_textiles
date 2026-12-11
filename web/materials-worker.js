@@ -507,6 +507,27 @@ self.onmessage = async ({ data: msg }) => {
         if (typeof ftx.material_bench_kit !== "function") throw Error("Rebuild web/pkg: missing material_bench_kit.");
         raw = ftx.material_bench_kit(msg.benchRequest);
         result = json(raw);
+        if (json(msg.benchRequest).preset === "plan-25-trio") {
+          const { download, ...manifest } = result;
+          const expected = new Set(["binder_manifest.json", ...["woven_linen", "bovine_leather", "performance_knit"].flatMap(key =>
+            ["worksheet.json", "gauge_checklist.svg", "observations_template.json", "fisher_design_certificate.json"].map(name => `${key}/${name}`))]);
+          if (manifest.schema !== "ftx-bench-trio-binder/1" || manifest.archetype_count !== 3 ||
+              !Array.isArray(download?.files) || download.files.length !== expected.size ||
+              typeof download.archive_base64 !== "string" || !download.archive_base64 ||
+              typeof download.archive_sha256 !== "string") {
+            throw Error("Rebuild web/pkg: missing complete three-material bench binder.");
+          }
+          for (const entry of download.files) {
+            if (!expected.delete(entry.name) || typeof entry.text !== "string") {
+              throw Error("Incomplete bench binder: a worksheet, checklist, observations template or certificate is missing.");
+            }
+          }
+          const archive = Uint8Array.from(atob(download.archive_base64), byte => byte.charCodeAt(0));
+          files = [{ name: "plan-25-trio-bench-kit.zip", bytes: archive, mime: "application/zip" },
+            ...download.files.map(entry => file(entry.name, entry.text, entry.name.endsWith(".svg") ? "image/svg+xml" : "application/json"))];
+          result = { ...manifest, archive_sha256: download.archive_sha256 };
+          break;
+        }
         files = [
           file("bench-kit-worksheet.json", raw),
           file("bench-kit-checklist.svg", result.gauge_checklist_svg, "image/svg+xml"),

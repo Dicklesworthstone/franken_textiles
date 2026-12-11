@@ -833,26 +833,132 @@ pub fn material_lower_visco(input: &str) -> Result<String, wasm_bindgen::JsError
     lower_visco(input).map_err(|e| wasm_bindgen::JsError::new(&e.to_string()))
 }
 
-/// Generate a deterministic `ftx-bench-kit/1` acquisition worksheet and printable SVG ruler/Peirce
-/// incline checklist completely locally without network access.
+fn bench_trio() -> Result<String, Refusal> {
+    use ftx_core::receipt::sha256_hex;
+    use ftx_pattern::material_bench_kit::{
+        BENCH_TRIO_BINDER_SCHEMA, PLAN_25_TRIO_PRESET, generate_bench_kit, plan_25_trio_specs,
+    };
+
+    fn pretty(value: &impl serde::Serialize) -> Result<Vec<u8>, Refusal> {
+        let mut bytes = serde_json::to_vec_pretty(value).map_err(invalid)?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
+    let reports = ftx_drape::strip::doe::check_plan_25_trio_designs()?;
+    let mut files = Vec::new();
+    let mut archetypes = Vec::new();
+    for (spec, (key, certificate)) in plan_25_trio_specs().into_iter().zip(reports) {
+        debug_assert_eq!(spec.archetype, key);
+        let worksheet = generate_bench_kit(&spec.request)?;
+        let worksheet_bytes = pretty(&worksheet)?;
+        let observations_bytes = pretty(&worksheet.observation_template)?;
+        let certificate_bytes = pretty(&certificate)?;
+        let svg_bytes = worksheet.gauge_checklist_svg.into_bytes();
+        let prefix = &spec.archetype;
+        archetypes.push(json!({
+            "archetype": spec.archetype,
+            "label": spec.label,
+            "material_id": spec.request.material_id,
+            "form": spec.request.form,
+            "recommended_strain_stations": spec.recommended_strain_stations,
+            "fisher_rank": certificate.rank,
+            "fisher_parameter_count": certificate.parameter_count,
+            "fisher_identifiable": certificate.identifiable,
+            "fisher_relative_log_det_f": certificate.relative_log_det_f,
+            "fisher_relative_condition_number": certificate.relative_condition_number,
+            "files": {
+                "worksheet_json": format!("{prefix}/worksheet.json"),
+                "worksheet_sha256": sha256_hex(&worksheet_bytes),
+                "gauge_checklist_svg": format!("{prefix}/gauge_checklist.svg"),
+                "gauge_checklist_svg_sha256": sha256_hex(&svg_bytes),
+                "observations_template_json": format!("{prefix}/observations_template.json"),
+                "observations_template_sha256": sha256_hex(&observations_bytes),
+                "fisher_design_certificate_json": format!("{prefix}/fisher_design_certificate.json"),
+                "fisher_design_certificate_sha256": sha256_hex(&certificate_bytes)
+            }
+        }));
+        files.extend([
+            (format!("{prefix}/worksheet.json"), worksheet_bytes),
+            (format!("{prefix}/gauge_checklist.svg"), svg_bytes),
+            (
+                format!("{prefix}/observations_template.json"),
+                observations_bytes,
+            ),
+            (
+                format!("{prefix}/fisher_design_certificate.json"),
+                certificate_bytes,
+            ),
+        ]);
+    }
+    let mut manifest = json!({
+        "schema": BENCH_TRIO_BINDER_SCHEMA,
+        "preset": PLAN_25_TRIO_PRESET,
+        "all_full_rank_7_of_7": true,
+        "archetype_count": archetypes.len(),
+        "archetypes": archetypes,
+        "intake_checklist": [
+            "Condition all swatches at recorded temperature (°C) and relative humidity (%) for > 0 h (recommended >= 24 h) before testing.",
+            "Print each archetype's gauge_checklist.svg at 100% scale and verify the 100 mm bar with a physical ruler before cutting strips.",
+            "Tare the gram scale before each areal-mass repeat (record in g/m2 or kg/m2; mg/cm2 is refused fail-closed).",
+            "Measure unloaded stack-caliper thickness with zero applied pressure (presser-foot thicknesses are refused fail-closed).",
+            "Record >= 3 FIT repeats plus >= 1 independent held-out CHECK coupon per scalar channel and 0°/90°/45° tensile strips.",
+            "Never enter real-person names, emails, or PII in supplier_id, lot_id, or notes.",
+            "Complete each observations_template.json with your own coupon readings. Ingest the resulting observations in the workbench to obtain a frozen measured selection."
+        ],
+        "planning_prior_only": true,
+        "real_specimen_qualified": false,
+        "fit_claim": false,
+        "empirical_validation_claim": false,
+        "hardware_execution_authorized": false
+    });
+    files.push(("binder_manifest.json".into(), pretty(&manifest)?));
+    // Use the same archive writer as ordinary browser rounds. A fixed stamp makes repeated
+    // downloads byte-identical; the certificates describe planning excitation, not specimens.
+    let archive = crate::zip::zip(&files, "1980-01-01T00:00");
+    let downloads: Vec<_> = files
+        .into_iter()
+        .map(|(name, bytes)| {
+            let digest = sha256_hex(&bytes);
+            let text = String::from_utf8(bytes).map_err(invalid)?;
+            Ok(json!({"name": name, "text": text, "sha256": digest}))
+        })
+        .collect::<Result<_, Refusal>>()?;
+    manifest["download"] = json!({
+        "files": downloads,
+        "archive_base64": crate::knit::encode_base64(&archive),
+        "archive_sha256": sha256_hex(&archive)
+    });
+    serde_json::to_string(&manifest).map_err(invalid)
+}
+
+/// Generate a deterministic acquisition worksheet and printable SVG ruler/Peirce checklist.
+/// `{"preset":"plan-25-trio"}` includes all three worksheets, pre-checked Fisher certificates,
+/// blank observation templates and a complete ZIP. Everything runs locally.
 ///
 /// # Errors
 /// Oversized/invalid JSON, non-sheet form, insufficient repeats, invalid date, or PII.
 pub fn bench_kit(request: &str) -> Result<String, Refusal> {
     budget(&[request])?;
     let val: serde_json::Value = serde_json::from_str(request).map_err(invalid)?;
-    let req: ftx_pattern::material_bench_kit::BenchKitRequest =
-        if let Some(preset) = val.get("preset").and_then(serde_json::Value::as_str) {
-            ftx_pattern::material_bench_kit::plan_25_trio_spec_by_key(preset)
+    if val.get("preset").and_then(serde_json::Value::as_str)
+        == Some(ftx_pattern::material_bench_kit::PLAN_25_TRIO_PRESET)
+    {
+        return bench_trio();
+    }
+    let req: ftx_pattern::material_bench_kit::BenchKitRequest = if let Some(preset) =
+        val.get("preset").and_then(serde_json::Value::as_str)
+    {
+        ftx_pattern::material_bench_kit::plan_25_trio_spec_by_key(preset)
                 .ok_or_else(|| {
                     invalid(format!(
-                        "unknown bench-kit preset '{preset}'; expected 'woven_linen', 'bovine_leather', or 'performance_knit'"
+                        "unknown bench-kit preset '{preset}'; expected 'plan-25-trio', 'woven_linen', 'bovine_leather', or 'performance_knit'"
                     ))
                 })?
                 .request
-        } else {
-            serde_json::from_value(val).map_err(invalid)?
-        };
+    } else {
+        serde_json::from_value(val).map_err(invalid)?
+    };
     let worksheet = ftx_pattern::material_bench_kit::generate_bench_kit(&req)?;
     serde_json::to_string(&worksheet).map_err(invalid)
 }
