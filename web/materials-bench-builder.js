@@ -1,0 +1,185 @@
+// Observation authoring only. Native bench ingestion owns reduction, uncertainty and CHECK admission.
+export const MAX_BENCH_OBSERVATION_BYTES = 4 * 1024 * 1024;
+export const BENCH_FIELDS = [
+  ["Humidity", "conditioning.relative_humidity_pct", "number", "relative humidity", 10, 95],
+  ["Temperature", "conditioning.temperature_c", "number", "conditioning temperature", 5, 45],
+  ["Hours", "conditioning.conditioning_hours", "positive", "conditioning duration"],
+  ["Lot", "conditioning.lot_id", "text", "actual specimen lot"],
+  ["Supplier", "conditioning.supplier_id", "text", "actual specimen supplier/source"],
+  ["Date", "conditioning.test_date", "date", "observation date"],
+  ["OperatorSigma", "conditioning.operator_uncertainty_rel", "positive", "relative operator uncertainty"],
+  ["MassSigma", "mass.instrument_sigma", "positive", "mass instrument uncertainty"],
+  ["MassLimit", "mass.max_check_rel_residual", "positive", "mass CHECK limit"],
+  ["MassFit", "mass.fit_values", "fit", "mass FIT readings"],
+  ["MassCheck", "mass.check_values", "check", "mass CHECK readings"],
+  ["Plies", "thickness.plies", "integer", "stack ply count"],
+  ["ThicknessSigma", "thickness.instrument_sigma", "positive", "stack-height uncertainty"],
+  ["ThicknessLimit", "thickness.max_check_rel_residual", "positive", "thickness CHECK limit"],
+  ["ThicknessFit", "thickness.fit_stack_values", "fit", "stack-height FIT readings"],
+  ["ThicknessCheck", "thickness.check_stack_values", "check", "stack-height CHECK readings"],
+  ["BendingAngle", "bending.incline_angle_deg", "number", "cantilever incline angle", 30, 60],
+  ["BendingSigma", "bending.instrument_sigma", "positive", "overhang uncertainty"],
+  ["BendingLimit", "bending.max_check_rel_residual", "positive", "bending CHECK limit"],
+  ["BendingRows", "bending.samples", "bending", "cantilever observations"],
+  ["BodyCounterface", "friction_skin.counterface", "text", "body/form counterface"],
+  ["BodySigma", "friction_skin.instrument_sigma", "positive", "body/form angle uncertainty"],
+  ["BodyLimit", "friction_skin.max_check_abs_mu", "positive", "body/form friction CHECK limit"],
+  ["BodyFit", "friction_skin.fit_angles", "fit", "body/form FIT angles"],
+  ["BodyCheck", "friction_skin.check_angles", "check", "body/form CHECK angles"],
+  ["SelfCounterface", "friction_self.counterface", "text", "self-friction counterface"],
+  ["SelfSigma", "friction_self.instrument_sigma", "positive", "self-friction angle uncertainty"],
+  ["SelfLimit", "friction_self.max_check_abs_mu", "positive", "self-friction CHECK limit"],
+  ["SelfFit", "friction_self.fit_angles", "fit", "self-friction FIT angles"],
+  ["SelfCheck", "friction_self.check_angles", "check", "self-friction CHECK angles"],
+  ["StripForceSigma", "membrane_strips.force_sigma_n", "positive", "strip-force uncertainty"],
+  ["StripLengthSigma", "membrane_strips.length_sigma", "positive", "strip-length uncertainty"],
+  ["StripLimit", "membrane_strips.max_check_rel_residual", "positive", "strip CHECK limit"],
+  ["StripRows", "membrane_strips.strips", "strips", "directional strip observations"],
+];
+const clone = value => JSON.parse(JSON.stringify(value));
+const get = (value, path) => path.split(".").reduce((v, key) => v?.[key], value);
+function set(value, path, next) { const [group, key] = path.split("."); value[group][key] = next; }
+function object(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(`Supply the ${label} object.`);
+}
+function number(raw, label, complete, positive = false) {
+  const value = String(raw ?? "").trim();
+  if (!value && !complete) return null;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(Number(value)) ||
+      (positive && Number(value) <= 0)) throw Error(`Supply a finite ${positive ? "positive " : ""}${label}.`);
+  return Number(value);
+}
+function table(raw, columns, label) {
+  const lines = String(raw).split(/\r?\n/).filter(line => line.trim());
+  if (lines.length > 4096) throw Error(`${label} is limited to 4096 rows.`);
+  return lines.map((line, i) => {
+    const row = line.split(/\t|,/).map(cell => cell.trim());
+    if (!columns.includes(row.length)) throw Error(`${label}, row ${i + 1}: use ${columns.join(" or ")} comma/tab-separated columns.`);
+    return row;
+  });
+}
+function identity(value, label) {
+  if (!value || value.length > 2048 || /[\r\n\t,]/.test(value)) throw Error(`Supply ${label} without commas, tabs or newlines.`);
+  return value;
+}
+function partition(value) {
+  const part = value.toLowerCase();
+  if (!["fit", "check"].includes(part)) throw Error("Assign each sample explicitly to FIT or CHECK.");
+  return part;
+}
+function direction(value) {
+  const angle = number(value, "sample direction", true);
+  if (![0, 45, 90].includes(angle)) throw Error("Sample direction must be 0, 45 or 90 degrees.");
+  return angle;
+}
+function readings(raw, kind, label, complete) {
+  const tokens = String(raw).trim() ? String(raw).trim().split(/[\s,]+/) : [];
+  if (tokens.length > 512 || (complete && tokens.length < (kind === "fit" ? 3 : 1))) {
+    throw Error(`${label} requires ${kind === "fit" ? "3" : "1"}–512 independent readings.`);
+  }
+  return tokens.map(token => number(token, label, true, true));
+}
+function bending(raw, complete) {
+  const ids = new Set();
+  const samples = table(raw, [4], "Cantilever table").map(([id, angle, overhang, part]) => {
+    identity(id, "a cantilever sample ID");
+    if (ids.has(id)) throw Error("Cantilever sample IDs must be unique."); ids.add(id);
+    return { id, direction_deg: direction(angle), overhang: number(overhang, "overhang", complete, true), partition: partition(part) };
+  });
+  if (complete && (!samples.some(s => s.partition === "check") ||
+      samples.filter(s => s.partition === "fit").length < 3 ||
+      ![0, 90].every(angle => samples.some(s => s.partition === "fit" && s.direction_deg === angle)))) {
+    throw Error("Supply at least three cantilever FIT observations covering 0° and 90°, plus an independent CHECK.");
+  }
+  return samples;
+}
+function strips(raw, complete) {
+  const records = new Map();
+  for (const [id, angle, width, gauge, part, load, extension, midWidth] of table(raw, [7, 8], "Strip table")) {
+    identity(id, "a strip ID");
+    const record = { id, orientation_deg: direction(angle), width: number(width, "strip width", complete, true),
+      gauge: number(gauge, "strip gauge length", complete, true), partition: partition(part) };
+    const previous = records.get(id);
+    if (previous && Object.keys(record).some(key => record[key] !== previous[key])) {
+      throw Error(`Strip ${id}: every station must retain the same direction, dimensions and FIT/CHECK role.`);
+    }
+    if (!previous) records.set(id, { ...record, stations: [] });
+    const station = { load_n: number(load, "strip load in newtons", complete, true),
+      extension: number(extension, "strip extension", complete, true) };
+    if (midWidth?.trim()) station.mid_width_after = number(midWidth, "measured mid-gauge width", true, true);
+    records.get(id).stations.push(station);
+  }
+  const result = [...records.values()];
+  if (complete && (![0, 45, 90].every(angle => result.some(s => s.partition === "fit" && s.orientation_deg === angle)) ||
+      !result.some(s => s.partition === "check") ||
+      !result.some(s => s.partition === "fit" && s.orientation_deg !== 45 && s.stations.some(x => x.mid_width_after != null)))) {
+    throw Error("Supply 0°, 90° and 45° FIT strips, an independent CHECK strip, and measured width on an axial FIT station.");
+  }
+  return result;
+}
+function display(value, kind) {
+  if (value == null) return "";
+  if (kind === "fit" || kind === "check") return value.map(v => v ?? "").join(", ");
+  if (kind === "bending") return value.map(s => [s.id, s.direction_deg, s.overhang, s.partition].join(", ")).join("\n");
+  if (kind === "strips") return value.flatMap(s => s.stations.map(st =>
+    [s.id, s.orientation_deg, s.width, s.gauge, s.partition, st.load_n, st.extension, st.mid_width_after ?? ""].join(", "))).join("\n");
+  return String(value);
+}
+export function openBenchObservations(raw, mode = "template") {
+  if (typeof raw !== "string" || new TextEncoder().encode(raw).byteLength > MAX_BENCH_OBSERVATION_BYTES) {
+    throw Error("Bench observations are limited to 4 MiB of UTF-8 JSON.");
+  }
+  if (!["template", "observations"].includes(mode)) throw Error("Choose a blank template or recorded observations.");
+  const doc = JSON.parse(raw); object(doc, "bench observations");
+  if (doc.schema !== "ftx-bench-observations/1") throw Error("Choose an ftx-bench-observations/1 template or observation file.");
+  for (const key of ["material_id", "name", "form"]) if (typeof doc[key] !== "string" || !doc[key].trim()) throw Error(`Missing specimen ${key}.`);
+  for (const group of ["conditioning", "mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"]) object(doc[group], group);
+  for (const group of ["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"]) {
+    if (!["measured", "published", "estimate"].includes(doc[group].evidence)) throw Error(`Unsupported ${group} evidence class; use the original file workflow.`);
+  }
+  for (const [path, allowed] of [["mass.unit", ["g/m2", "kg/m2"]], ["thickness.unit", ["mm", "m"]],
+    ["bending.overhang_unit", ["mm", "m"]], ["friction_skin.angle_unit", ["deg", "rad"]],
+    ["friction_self.angle_unit", ["deg", "rad"]], ["membrane_strips.length_unit", ["mm", "m"]]]) {
+    if (!allowed.includes(get(doc, path))) throw Error(`Unsupported ${path}; use explicit supported units or the original file workflow.`);
+  }
+  if (doc.thickness.acquisition_mode !== "unloaded_stack_caliper") throw Error("The guided recorder requires unloaded stack-caliper thickness.");
+  if (doc.unlike_friction !== undefined && !Array.isArray(doc.unlike_friction)) throw Error("Unlike-material friction must be an array.");
+  if (mode === "template" && doc.unlike_friction?.length) throw Error("Use recorded-observation mode to retain existing unlike-material friction, or the advanced file workflow to author it.");
+  const document = clone(doc), fields = {};
+  for (const [key, path, kind] of BENCH_FIELDS) {
+    if (mode === "template") set(document, path, ["fit", "check", "bending", "strips"].includes(kind) ? [] : ["text", "date"].includes(kind) ? "" : null);
+    const value = get(document, path);
+    if (["fit", "check", "bending", "strips"].includes(kind) && !Array.isArray(value)) throw Error(`Missing ${path} array.`);
+    fields[key] = display(value, kind);
+  }
+  if (mode === "template") document.conditioning.notes = {};
+  return { raw, document, fields };
+}
+export function buildBenchObservations(source, fields, { complete = true, confirmed = false } = {}) {
+  if (!source?.document) throw Error("Load an observation template first.");
+  if (complete && !confirmed) throw Error("Confirm that these are recorded observations and that stack thickness was measured unloaded.");
+  const doc = clone(source.document);
+  for (const [key, path, kind, label, min, max] of BENCH_FIELDS) {
+    const raw = String(fields[key] ?? ""), trimmed = raw.trim(); let value;
+    if (kind === "fit" || kind === "check") value = readings(raw, kind, label, complete);
+    else if (kind === "bending") value = bending(raw, complete);
+    else if (kind === "strips") value = strips(raw, complete);
+    else if (kind === "text" || kind === "date") {
+      if ((complete && !trimmed) || raw.length > 2048) throw Error(`Supply ${label} (at most 2048 characters).`);
+      if (trimmed && kind === "date") {
+        const date = new Date(trimmed + "T00:00:00Z");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== trimmed) throw Error("Supply a real calendar observation date, YYYY-MM-DD.");
+      }
+      value = trimmed;
+    } else {
+      value = number(raw, label, complete, kind === "positive" || kind === "integer");
+      if (value !== null && ((min !== undefined && value < min) || (max !== undefined && value > max) ||
+          (kind === "integer" && !Number.isSafeInteger(value)))) throw Error(`Correct the ${label}; ${kind === "integer" ? "a positive whole number is required" : `use ${min}–${max}`}.`);
+    }
+    // An unchanged recorded field retains optional values and original nested metadata exactly.
+    if (raw !== source.fields[key]) set(doc, path, value);
+  }
+  const text = JSON.stringify(doc, null, 2) + "\n";
+  if (new TextEncoder().encode(text).byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("The observation record exceeds 4 MiB.");
+  return text;
+}

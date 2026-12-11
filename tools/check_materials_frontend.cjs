@@ -415,6 +415,150 @@ test('bench preset controls choose the full binder explicitly and withdraw stale
   assert.equal(p.current().messages.at(-1).benchRequest,' {"custom":"worksheet"}\n');
 });
 
+// Synthetic observations exercise authoring and transport, not native reduction or empirical qualification.
+function benchObservationFixture() {
+  const friction={counterface:'synthetic silicone form',angle_unit:'deg',evidence:'measured',instrument_sigma:0.5,
+    fit_angles:[20,21,22],check_angles:[21],max_check_abs_mu:0.05};
+  return {schema:'ftx-bench-observations/1',material_id:'synthetic/bench',name:'Synthetic bench specimen',form:'woven',
+    composition:[],composition_complete:false,structure:{weave:'plain'},
+    conditioning:{relative_humidity_pct:65,temperature_c:20,conditioning_hours:24,lot_id:'SYNTHETIC-LOT',supplier_id:'SYNTHETIC-SOURCE',
+      test_date:'2026-12-11',operator_uncertainty_rel:0.02,notes:{apparatus:'independent synthetic test fixture'}},
+    mass:{unit:'g/m2',evidence:'measured',instrument_sigma:1,fit_values:[210,211,209],check_values:[210],max_check_rel_residual:0.05},
+    thickness:{acquisition_mode:'unloaded_stack_caliper',applied_pressure_kpa:null,unit:'mm',plies:4,evidence:'measured',
+      instrument_sigma:0.04,fit_stack_values:[2,2.01,1.99],check_stack_values:[2],max_check_rel_residual:0.05},
+    bending:{incline_angle_deg:41.5,overhang_unit:'mm',evidence:'measured',instrument_sigma:1,max_check_rel_residual:0.08,
+      samples:[{id:'warp-a',direction_deg:0,overhang:60,partition:'fit'},{id:'warp-b',direction_deg:0,overhang:61,partition:'fit'},
+        {id:'weft-a',direction_deg:90,overhang:58,partition:'fit'},{id:'held-out',direction_deg:90,overhang:58.5,partition:'check'}]},
+    friction_skin:{...friction},friction_self:{...friction,counterface:'same synthetic material'},unlike_friction:[],
+    membrane_strips:{length_unit:'mm',evidence:'measured',force_sigma_n:0.05,length_sigma:0.15,max_check_rel_residual:0.05,
+      strips:[0,90,45,45].map((angle,i)=>({id:'strip-'+i,orientation_deg:angle,width:50,gauge:150,partition:i===3?'check':'fit',
+        stations:[{load_n:2,extension:1,...(angle===0?{mid_width_after:49.9}:{})},{load_n:4,extension:2}]}))},
+    allow_estimate_output:false,synthetic_lab_only:true};
+}
+async function benchBuilder() {
+  const module=new vm.SourceTextModule(read('materials-bench-builder.js'),{context:vm.createContext({TextEncoder,Date})});
+  await module.link(()=>{throw Error('The observation builder has no dependencies.');});await module.evaluate();return module.namespace;
+}
+async function openBenchRecord(p,record=benchObservationFixture(),kind='observations') {
+  p.e.benchObservationMode.value='form';p.e.benchObservationMode.handlers.change();
+  p.e.benchOpenKind.value=kind;p.e.benchOpenKind.handlers.change();
+  p.select('benchObservationSource',typeof record==='string'?record:JSON.stringify(record));p.e.benchObservationSource.handlers.change();
+  await p.e.benchOpenSource.onclick();
+}
+
+test('bench observation builder clears planned values and preserves incomplete drafts without inventing measurements',async()=>{
+  const b=await benchBuilder(),fixture=benchObservationFixture(),source=b.openBenchObservations(JSON.stringify(fixture),'template');
+  for(const [key]of b.BENCH_FIELDS)assert.equal(source.fields[key],'',key);
+  const draft=JSON.parse(b.buildBenchObservations(source,source.fields,{complete:false}));
+  assert.equal(draft.material_id,fixture.material_id);assert.deepEqual(draft.structure,fixture.structure);
+  assert.deepEqual(draft.mass.fit_values,[]);assert.equal(draft.conditioning.temperature_c,null);
+  assert.equal(draft.conditioning.test_date,'');assert.equal(draft.thickness.plies,null);
+  assert.equal(draft.mass.instrument_sigma,null);assert.equal(draft.mass.max_check_rel_residual,null);
+  assert.equal(draft.synthetic_lab_only,true);assert.deepEqual(draft.conditioning.notes,{});
+  assert.throws(()=>b.buildBenchObservations(source,source.fields,{confirmed:true}),/humidity/);
+  const partial={...source.fields,Lot:'SYNTHETIC-PARTIAL',MassFit:'210, 211, 209',StripRows:'saved-strip, 0, 50, 150, FIT, 2, ,'};
+  const saved=b.buildBenchObservations(source,partial,{complete:false}),reopened=b.openBenchObservations(saved,'observations');
+  assert.equal(reopened.fields.Lot,'SYNTHETIC-PARTIAL');assert.equal(reopened.fields.MassFit,'210, 211, 209');
+  assert.match(reopened.fields.StripRows,/saved-strip/);assert.equal(JSON.parse(saved).membrane_strips.strips[0].stations[0].extension,null);
+  assert.deepEqual(JSON.parse(b.buildBenchObservations(reopened,reopened.fields,{complete:false})),JSON.parse(saved));
+  assert.throws(()=>b.buildBenchObservations(reopened,reopened.fields,{confirmed:true}),/humidity/);
+});
+
+test('bench observation builder retains source evidence optional fields and full records while refusing incomplete or conflicting input',async()=>{
+  const b=await benchBuilder(),fixture=benchObservationFixture();
+  fixture.mass.evidence='estimate';fixture.allow_estimate_output=true;
+  fixture.unlike_friction=[{partner_material_id:'synthetic/lining',series:{...fixture.friction_self}}];
+  fixture.membrane_strips.strips[1].stations[0].mid_width_after=null;
+  const raw=JSON.stringify(fixture),source=b.openBenchObservations(raw,'observations');
+  assert.throws(()=>b.buildBenchObservations(source,source.fields),/Confirm/);
+  assert.deepEqual(JSON.parse(b.buildBenchObservations(source,source.fields,{confirmed:true})),fixture);
+  const changed=JSON.parse(b.buildBenchObservations(source,{...source.fields,MassFit:'208 209 210'},{confirmed:true}));
+  const expected=plain(fixture);expected.mass.fit_values=[208,209,210];assert.deepEqual(changed,expected);
+  assert.equal(source.raw,raw);assert.deepEqual(plain(source.document),fixture);
+  const invalid=[['Date','2026-02-30'],['MassSigma',''],['MassFit','210 211'],['MassCheck',''],['Plies','2.5'],
+    ['BendingRows',source.fields.BendingRows+'\nwarp-a, 0, 60, CHECK'],
+    ['StripRows',source.fields.StripRows+'\nstrip-0, 0, 50, 150, CHECK, 2, 1, 49.8']];
+  for(const[key,value]of invalid)assert.throws(()=>b.buildBenchObservations(source,{...source.fields,[key]:value},{confirmed:true}),undefined,key);
+  assert.throws(()=>b.openBenchObservations(raw,'template'),/unlike-material friction/);
+  for(const mutation of [d=>{d.schema='unsupported';},d=>{d.mass.unit='mg/cm2';},d=>{d.thickness.acquisition_mode='presser_foot';}]){
+    const doc=benchObservationFixture();mutation(doc);assert.throws(()=>b.openBenchObservations(JSON.stringify(doc),'observations'));
+  }
+});
+
+test('bench observation page reopens exact records and sends the authored observations through the native ingestion seam',async()=>{
+  const p=await pageModule(),fixture=benchObservationFixture();await openBenchRecord(p,fixture);
+  assert.equal(p.e.benchLot.value,fixture.conditioning.lot_id);assert.match(p.e.benchObservationIdentity.textContent,/Synthetic-lab/);
+  assert.match(p.e.benchObservationUnits.textContent,/g\/m2/);assert.equal(p.e.benchIngest.disabled,true);
+  p.e.benchSaveObservations.onclick();
+  const saved=p.e.benchObservationFiles.children[0];assert.deepEqual(JSON.parse(await p.blobs.get(saved.href).text()),fixture);
+  p.e.benchObservedConsent.checked=true;p.e.benchObservedConsent.handlers.change();assert.equal(p.e.benchIngest.disabled,false);
+  await p.e.benchIngest.onclick();const message=p.current().messages.at(-1);
+  assert.equal(message.type,'benchIngest');assert.deepEqual(JSON.parse(message.benchRequest),fixture);
+  const calls=[],selection=' {"id":"synthetic/identified","expected_sha256":"lock","value":1.0}\n';
+  const w=await workerModule({bindings:{default:async()=>{},material_bench_ingest:raw=>{
+    calls.push(raw);return JSON.stringify({schema:'ftx-bench-ingest-report/1',selection_json:selection,fit_claim:false,
+      real_specimen_qualified:false,material:{selection:JSON.parse(selection),snapshot:{id:'synthetic/identified'},capabilities:{}}});
+  }}});
+  const response=await w.send(message);assert.equal(response.type,'result',response.message);
+  assert.deepEqual(calls,[message.benchRequest]);assert.equal(response.files.find(f=>f.name==='bench-observations-input.json').text,message.benchRequest);
+  p.current().emit(response);assert.equal(p.e.selection.value,selection);
+  p.e.benchMassFit.value='208 209 210';p.e.benchMassFit.handlers.input();
+  assert.equal(p.e.selection.value,'');assert.equal(section(p,'Ingested bench material characterization').hidden,true);
+  assert.equal(p.e.benchObservedConsent.checked,false);assert.equal(p.e.benchLot.value,fixture.conditioning.lot_id);
+  assert.equal(p.e.benchObservationFiles.children.length,0);
+});
+
+test('bench observation page uses each generated kit explicitly and retains recorded drafts across kit changes and worker restarts',async()=>{
+  const p=await pageModule();p.e.benchKitPreset.value='plan-25-trio';p.e.benchKitPreset.handlers.change();await p.e.benchKit.onclick();
+  const files=['linen','leather','knit'].map(key=>{const d=benchObservationFixture();d.material_id='synthetic/'+key;return{name:key+'/observations_template.json',text:JSON.stringify(d),mime:'application/json'};});
+  p.emit({schema:'ftx-bench-trio-binder/1'},files);assert.equal(p.e.benchGeneratedTemplate.children.length,3);
+  p.e.benchObservationMode.value='form';p.e.benchObservationMode.handlers.change();p.e.benchGeneratedTemplate.value='1';p.e.benchUseGenerated.onclick();
+  assert.match(p.e.benchObservationIdentity.textContent,/synthetic\/leather/);
+  for(const key of ['Humidity','Temperature','Hours','Date','Plies','MassSigma','MassLimit','BendingAngle','MassFit','StripRows'])assert.equal(p.e['bench'+key].value,'',key);
+  p.e.benchLot.value='SYNTHETIC-IN-PROGRESS';p.e.benchLot.handlers.input();p.e.benchSaveObservations.onclick();
+  const before=p.e.benchObservationFiles.children[0].href;
+  p.e.benchKitPreset.value='woven_linen';p.e.benchKitPreset.handlers.change();
+  assert.equal(p.e.benchLot.value,'SYNTHETIC-IN-PROGRESS');assert.ok(p.live.has(before));
+  assert.equal(p.e.benchGeneratedTemplate.children.length,0);
+  await p.e.benchKit.onclick();p.current().onerror({message:'synthetic worker restart'});
+  assert.equal(p.e.benchLot.value,'SYNTHETIC-IN-PROGRESS');assert.ok(p.live.has(before));
+  p.windowEvents.pagehide();assert.equal(p.live.size,0);assert.equal(p.e.benchLot.value,'SYNTHETIC-IN-PROGRESS');
+});
+
+test('bench observation imports are atomic bounded and superseded by new reads edits modes and page closure',async()=>{
+  const p=await pageModule();await openBenchRecord(p);p.e.benchSaveObservations.onclick();
+  const old=p.e.benchObservationFiles.children[0].href,lot=p.e.benchLot.value;
+  for(const file of [new Blob(['{"schema":"wrong"}']),new Blob([new Uint8Array([0xff])]),
+    {size:4*1024*1024+1,arrayBuffer:()=>{throw Error('oversized metadata must stop before reading');}},
+    {size:1,arrayBuffer:async()=>new Uint8Array(4*1024*1024+1).buffer}]){
+    p.e.benchObservationSource.files=[file];p.e.benchObservationSource.handlers.change();await p.e.benchOpenSource.onclick();
+    assert.equal(p.e.benchLot.value,lot);assert.ok(p.live.has(old));assert.equal(p.e.error.hidden,false);
+  }
+  const next=benchObservationFixture();next.conditioning.lot_id='SYNTHETIC-REPLACEMENT';
+  for(const action of ['edit','mode','new-import','pagehide']){
+    const q=await pageModule();await openBenchRecord(q);const slow=deferred();
+    q.e.benchObservationSource.files=[{size:1,arrayBuffer:()=>slow.promise}];q.e.benchObservationSource.handlers.change();const opening=q.e.benchOpenSource.onclick();
+    if(action==='edit'){q.e.benchLot.value='SYNTHETIC-NEW-EDIT';q.e.benchLot.handlers.input();}
+    else if(action==='mode'){q.e.benchObservationMode.value='file';q.e.benchObservationMode.handlers.change();}
+    else if(action==='new-import'){await openBenchRecord(q);}
+    else q.windowEvents.pagehide();
+    slow.resolve(utf8Buffer(JSON.stringify(next)));await opening;
+    assert.equal(q.e.benchLot.value,action==='edit'?'SYNTHETIC-NEW-EDIT':lot,action);
+  }
+});
+
+test('bench observation edits cancel delayed ingestion and advanced files retain their exact original bytes',async()=>{
+  const p=await pageModule();await openBenchRecord(p);p.e.benchObservedConsent.checked=true;p.e.benchObservedConsent.handlers.change();
+  await p.e.benchIngest.onclick();const oldWorker=p.current(),request=oldWorker.messages.at(-1).request;
+  p.e.benchMassLimit.value='0.04';p.e.benchMassLimit.handlers.input();assert.equal(oldWorker.dead,true);
+  oldWorker.emit({type:'result',request,result:{selection_json:'obsolete'},files:[]});assert.notEqual(p.e.selection.value,'obsolete');p.ready();
+  const raw=' {"schema":"ftx-bench-observations/1","numeric":1.0,"signed":-0.0}\n';
+  p.select('benchIngestRequest',raw);p.e.benchIngestRequest.handlers.change();assert.equal(p.e.benchObservationMode.value,'file');
+  await p.e.benchIngest.onclick();assert.equal(p.current().messages.at(-1).benchRequest,raw);
+  p.current().emit({type:'error',request:p.current().messages.at(-1).request,message:'Native held-out CHECK refused'});
+  assert.equal(section(p,'Ingested bench material characterization').hidden,true);assert.equal(p.e.benchMassLimit.value,'0.04');
+});
+
 test('GarmentCode worker retains optional annotations and exact native pattern, review and fit bytes', async () => {
   for (const annotated of [false,true]) {
     const result=garmentcodeImport(annotated),calls=[];
@@ -1576,7 +1720,7 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   }, window });
   const module = new vm.SourceTextModule(read('materials-page.js'), { context, initializeImportMeta: m => { m.url = 'https://unit.invalid/materials-page.js'; } });
   await module.link(specifier => {
-    assert.ok(['./materials-study-builder.js','./materials-screen-builder.js'].includes(specifier), 'unexpected material page import');
+    assert.ok(['./materials-study-builder.js','./materials-screen-builder.js','./materials-bench-builder.js'].includes(specifier), 'unexpected material page import');
     return new vm.SourceTextModule(read(specifier.slice(2)), { context });
   }); await module.evaluate();
   const current = () => workers.at(-1), ready = () => current().emit({ type: 'ready' }); ready();
