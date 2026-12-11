@@ -372,22 +372,31 @@ fn map_monotonic_contraction(
     }
     for i in 0..width_old {
         let old_w = left_old + i;
-        let new_w = left_new + ((i64::from(i) * i64::from(width_new)) / i64::from(width_old)) as i32;
+        let new_w =
+            left_new + ((i64::from(i) * i64::from(width_new)) / i64::from(width_old)) as i32;
         let id = prev_map[&(bed, old_w)];
-        buckets.get_mut(&new_w).expect("target bin").push((old_w, id));
+        buckets
+            .get_mut(&new_w)
+            .expect("target bin")
+            .push((old_w, id));
     }
     for (new_w, mut entries) in buckets {
         entries.sort_by_key(|&(old_w, _)| (old_w != new_w, old_w));
-        out.insert((bed, new_w), entries.into_iter().map(|(_, id)| id).collect());
+        out.insert(
+            (bed, new_w),
+            entries.into_iter().map(|(_, id)| id).collect(),
+        );
     }
 }
+
+type JoinChildSpec = (i32, i32, BTreeMap<(Bed, i32), u32>);
 
 /// Monotonic saddle-join contraction merging `k >= 2` contiguous child tubes into `width_new`
 /// logical wales (`W_old - width_new >= k - 1`), guaranteeing every inter-branch seam forms a real
 /// 2-parent decrease, every extra decrease is evenly distributed across non-seam singletons, every
 /// hook receives `<= 2` loops, and stationary loops stay at `stack_pos = 0`.
 fn map_saddle_join_contraction(
-    child_specs: &[(i32, i32, BTreeMap<(Bed, i32), u32>)],
+    child_specs: &[JoinChildSpec],
     left_new: i32,
     width_new: i32,
 ) -> BTreeMap<(Bed, i32), Vec<u32>> {
@@ -469,7 +478,10 @@ fn map_saddle_join_contraction(
             let new_w = left_new + b_idx as i32;
             let mut entries: Vec<(i32, u32)> = items.iter().map(|&i| flat[i as usize]).collect();
             entries.sort_by_key(|&(old_w, _)| (old_w != new_w, old_w));
-            joined.insert((bed, new_w), entries.into_iter().map(|(_, id)| id).collect());
+            joined.insert(
+                (bed, new_w),
+                entries.into_iter().map(|(_, id)| id).collect(),
+            );
         }
     }
     joined
@@ -610,7 +622,12 @@ pub fn draft_autoknit_from_shell(
                 ),
             ));
         }
-        raw_samples.push((course, harmonic_time, fraction * shell_height_mm, shell_girth_mm));
+        raw_samples.push((
+            course,
+            harmonic_time,
+            fraction * shell_height_mm,
+            shell_girth_mm,
+        ));
         target_girths_mm.push(shell_girth_mm);
         raw_per_bed.push(per_bed as u32);
     }
@@ -629,9 +646,8 @@ pub fn draft_autoknit_from_shell(
             .repair("smooth the shell taper or increase course resolution before drafting"));
         }
     }
-    let max_annular_decrease = 2
-        * i32::from(profile.max_loops_per_hook.saturating_sub(1))
-            .min((profile.max_racking_quarter_pitches / 4).max(0));
+    let max_annular_decrease = 2 * i32::from(profile.max_loops_per_hook.saturating_sub(1))
+        .min((profile.max_racking_quarter_pitches / 4).max(0));
     let planned_per_bed = solve_annular_viterbi_widths(
         &target_girths_mm,
         wale_pitch_mm,
@@ -1359,8 +1375,7 @@ fn draft_autoknit_merge_tree(
         // State at course k: index `ci = (w - lo) as usize`, flag `dec ∈ {0 (false), 1 (true)}`.
         let mut dp: Vec<Vec<[f64; 2]>> = Vec::with_capacity(t_len);
         let mut back: Vec<Vec<[(usize, usize); 2]>> = Vec::with_capacity(t_len);
-        let mut init_tag: Vec<[usize; 2]> =
-            vec![[0; 2]; (bands[0].1 - bands[0].0 + 1) as usize];
+        let mut init_tag: Vec<[usize; 2]> = vec![[0; 2]; (bands[0].1 - bands[0].0 + 1) as usize];
 
         let (lo0, hi0) = bands[0];
         let mut row0 = vec![[f64::INFINITY; 2]; (hi0 - lo0 + 1) as usize];
@@ -1392,8 +1407,7 @@ fn draft_autoknit_merge_tree(
                 if is_bind_off {
                     if w >= p_lo && w <= p_hi {
                         let pi = (w - p_lo) as usize;
-                        for pd in 0..2 {
-                            let pc = dp[k - 1][pi][pd];
+                        for (pd, &pc) in dp[k - 1][pi].iter().enumerate() {
                             if pc.is_finite() {
                                 let cand = pc + emit;
                                 if cand < row[ci][0] {
@@ -1408,8 +1422,7 @@ fn draft_autoknit_merge_tree(
                 // 1) Hold (`w_prev == w`) -> cur_dec = false (0)
                 if w >= p_lo && w <= p_hi {
                     let pi = (w - p_lo) as usize;
-                    for pd in 0..2 {
-                        let pc = dp[k - 1][pi][pd];
+                    for (pd, &pc) in dp[k - 1][pi].iter().enumerate() {
                         if pc.is_finite() {
                             let cand = pc + emit;
                             if cand < row[ci][0] {
@@ -1447,8 +1460,7 @@ fn draft_autoknit_merge_tree(
                     if p_start <= p_end {
                         for w_prev in p_start..=p_end {
                             let pi = (w_prev - p_lo) as usize;
-                            for pd in 0..2 {
-                                let pc = dp[k - 1][pi][pd];
+                            for (pd, &pc) in dp[k - 1][pi].iter().enumerate() {
                                 if pc.is_finite() {
                                     let tv = VITERBI_TV_WEIGHT * f64::from(w_prev - w);
                                     let cand = pc + emit + tv;
@@ -1551,9 +1563,7 @@ fn draft_autoknit_merge_tree(
             let mut init_states: Vec<(i32, bool, f64, usize)> = Vec::new();
             for (tag, &(w_sum, sum_cost, ref c_widths)) in conv_list.iter().enumerate() {
                 let extra_cap = saddle_extra_decrease_capacity(c_widths);
-                let max_d = max_shrink
-                    .min(seam_min_drop + extra_cap)
-                    .min(w_sum / 2);
+                let max_d = max_shrink.min(seam_min_drop + extra_cap).min(w_sum / 2);
                 if max_d < seam_min_drop {
                     continue;
                 }
@@ -1580,15 +1590,8 @@ fn draft_autoknit_merge_tree(
             }
             let is_root = bid == tree.root_branch;
             if is_root {
-                let outcomes = run_branch_dp(
-                    girths,
-                    raw_w,
-                    &init_states,
-                    max_per_bed,
-                    true,
-                    true,
-                    None,
-                );
+                let outcomes =
+                    run_branch_dp(girths, raw_w, &init_states, max_per_bed, true, true, None);
                 for (w_exit, cost, traj, tag) in outcomes {
                     let chosen_children = conv_list[tag].2.clone();
                     let replace = table.get(&w_exit).is_none_or(|(pc, _, _)| cost < *pc);
@@ -1762,8 +1765,7 @@ fn draft_autoknit_merge_tree(
                     // child loops guaranteeing real 2-parent seam decreases + <=2 loops/hook +
                     // bounded racking + Knaster-Tarski acyclic transfer resolution.
                     let children = &active_saddles[&bid];
-                    let mut child_specs: Vec<(i32, i32, BTreeMap<(Bed, i32), u32>)> =
-                        Vec::with_capacity(children.len());
+                    let mut child_specs: Vec<JoinChildSpec> = Vec::with_capacity(children.len());
                     for &child_id in children {
                         let (c_left, c_w) = branch_span[&child_id];
                         let child_live = live_loops
@@ -1833,13 +1835,7 @@ fn draft_autoknit_merge_tree(
                         let left_new = prev_left + shift_left;
                         for bed in [Bed::Front, Bed::Back] {
                             map_monotonic_contraction(
-                                prev_m,
-                                bed,
-                                prev_left,
-                                prev_w,
-                                left_new,
-                                width,
-                                &mut map,
+                                prev_m, bed, prev_left, prev_w, left_new, width, &mut map,
                             );
                         }
                         left_new

@@ -781,7 +781,8 @@ mod tests {
     }
 
     #[test]
-    fn default_uncalibrated_gauge_scales_monotonically_with_machine_pitch_and_never_claims_washed() {
+    fn default_uncalibrated_gauge_scales_monotonically_with_machine_pitch_and_never_claims_washed()
+    {
         let profiles = [
             MachineProfile::generic_vbed_12e(),
             MachineProfile::shima_seiki_12e_handoff(),

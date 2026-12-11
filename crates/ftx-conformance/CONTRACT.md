@@ -8,10 +8,21 @@ pinned reference implementations (plan §17.1–17.3):
   fixed reduction orders, explicit `mul_add` rules).
 - Deterministic property and metamorphic checks (`propcheck`) across geometry, alteration, annotation,
   and polygon buffering.
+- Cross-language geometry-video wire and spectral conformance (`tests/geometry_video_conformance.rs`
+  for `.ftxgv` v2, Parseval energy identity, wrinkle-band diagnostics, and decompression-bomb refusal).
+- Hardware-independent solver-work roofline ledger (`tests/solver_work_ledger.rs`) locking exact
+  deterministic Newton iterations, sparse LDLᵀ fill-in (`l_nnz`), active contact pairs, CCD checks,
+  and fail-closed budget refusal independently of machine wall clock.
+- NeDO optimizer conformance (`tests/nedo_conformance.rs`) against pinned `zhojyu/nedo` (`ef77a7c9`,
+  `tools/nedo/PIN.md`) and `SubspaceVbd` stiff-cloth / nonlinear-strain regressions.
 
 Body-model parity against pinned upstream `anny==0.6.1` (`tools/body-model/PIN.md`) lives next to the
-body crate in `crates/ftx-body/tests/{anny_parity.rs,drape_poses.rs,fit_tape.rs}` because those suites
-require the external converted `.ftxbody` asset outside Git.
+body crate in `crates/ftx-body/tests/{anny_parity.rs,drape_poses.rs,fit_tape.rs,independent_tape_qualification.rs,knit_shell_anny.rs}`
+(along with fitted drape KATs and CLI model tests) because those suites require the external converted
+`.ftxbody` asset outside Git. `tools/run_anny_tests.sh` pre-flights the pinned asset SHA-256s
+fail-closed, builds and runs all 9 Anny-backed targets locally (plus optional NeDO/FFmpeg/OpenCV/session-timing
+lanes) with a zero-run guard and JSON receipt; `tools/bench_native_g2.sh` records fingerprinted native
+G2 timings with explicit non-M4 hardware labeling.
 
 **Units and frames.** Each suite compares values in the owning crate's documented coordinate frame
 (2D pattern/export millimetres or crop pixels; 3D garment/start/metric metres and millimetres).

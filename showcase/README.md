@@ -116,8 +116,7 @@ bun run deploy
 - `frankentextiles-www` (`www-redirect/`) answers `www.franken-textiles.com` with a permanent redirect
   to the same path on the bare domain.
 
-Afterwards, `sh scripts/check-deploy.sh` confirms the published site: page statuses, the `www` and
-HTTPS redirects, byte-range answers for the films, caching and the content security policy.
+Afterwards, `sh scripts/check-deploy.sh` confirms the published site: page statuses across all 30 App Router routes (including `/experiments/geometry-video/` and all 10 `/wardrobe/outfits/*` children's costumes), the `www` and HTTPS redirects, byte-range answers for the films, `ftx-wasm-manifest/1` provenance manifests and `no-cache` headers across `serial`, `threads`, and `simd128` WASM bundles, live worker `WASM_INTERFACE_STAMP` and `no-transform` parity, required JS glue exports, caching, and the content security policy.
 
 An API token needs the *Workers Scripts: Edit* account permission, and *Workers Routes: Edit* and
 *DNS: Edit* on the zone so Wrangler can attach the two custom domains. Leave `FTX_SITE_ORIGIN` unset
@@ -128,7 +127,7 @@ and the wasm module, and a content security policy that keeps every request on t
 A workbench page therefore cannot send a pattern, measurements or a photograph anywhere else. Cloudflare
 serves the workbench pages without their `.html` extension and redirects the longer form.
 
-The site serves its own fonts, videos, geometry and workbench assets across 28 App Router page routes (including `/live/`, `/live/bench/`, `/knitting/`, `/studies/*`, `/wardrobe/*`, `/experiments/*`, `/altering/`, `/fitting/`, `/measuring/`, `/how-it-works/`, and `/get-started/`), plus a `robots.txt`, a sitemap and a web manifest. The commands printed on `/get-started/` were run against this repository; rerun them before changing that page.
+The site serves its own fonts, videos, geometry and workbench assets across 30 App Router page routes (including `/live/`, `/live/bench/`, `/knitting/`, `/studies/*`, `/wardrobe/*` including all 10 settled children's costumes under `/wardrobe/outfits/[outfit]/`, `/experiments/*` including `/experiments/geometry-video/`, `/altering/`, `/fitting/`, `/measuring/`, `/how-it-works/`, and `/get-started/`), plus a `robots.txt`, a sitemap and a web manifest. The commands printed on `/get-started/` were run against this repository; rerun them before changing that page.
 
 ## Share a section
 

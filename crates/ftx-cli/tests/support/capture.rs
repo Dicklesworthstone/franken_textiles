@@ -10,8 +10,11 @@ use std::{path::Path, process::Command};
 fn write(path: &Path, value: &Value) {
     std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
 }
+fn ftx_bin() -> String {
+    std::env::var("FTX_TEST_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_ftx").to_string())
+}
 fn command(dir: &Path, args: &[&str]) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let out = Command::new(ftx_bin())
         .current_dir(dir)
         .args(args)
         .arg("--json")

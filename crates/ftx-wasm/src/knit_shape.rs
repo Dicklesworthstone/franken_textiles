@@ -267,10 +267,17 @@ mod tests {
             serde_json::from_str(&knit_shape_json(&omitted_hand.to_string()).unwrap()).unwrap();
         let omitted_doc: ftx_pattern::knit::KnitDoc =
             serde_json::from_str(omitted_res["pattern_json"].as_str().unwrap()).unwrap();
-        let expected_hand_gauge =
-            crate::knit::resolve_knit_machine("hand-knit").unwrap().default_uncalibrated_gauge();
-        assert_eq!(omitted_doc.gauge.wales_per_100mm, expected_hand_gauge.wales_per_100mm);
-        assert_eq!(omitted_doc.gauge.courses_per_100mm, expected_hand_gauge.courses_per_100mm);
+        let expected_hand_gauge = crate::knit::resolve_knit_machine("hand-knit")
+            .unwrap()
+            .default_uncalibrated_gauge();
+        assert_eq!(
+            omitted_doc.gauge.wales_per_100mm,
+            expected_hand_gauge.wales_per_100mm
+        );
+        assert_eq!(
+            omitted_doc.gauge.courses_per_100mm,
+            expected_hand_gauge.courses_per_100mm
+        );
         assert!(!omitted_doc.gauge.relaxed_after_wash);
 
         omitted_hand["machine"] = json!("kniterate-7e");

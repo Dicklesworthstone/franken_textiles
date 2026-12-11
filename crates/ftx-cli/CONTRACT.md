@@ -1,6 +1,10 @@
 # ftx-cli contract
 
 **Measured bench materials on one fixed garment and body.** Both native binaries accept
+`bench-kit --preset plan-25-trio --out NEW_DIR` (emitting the complete 3-archetype Plan §25.1
+acquisition binder for woven linen, treated leather, and performance knit with SVG checklists,
+blank templates, and 7/7 D-optimal Fisher rank certificates; planning priors only, never real
+specimen qualification) and
 `bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR`
 with optional paired `--scenario SCENARIO.json --model MODEL.ftxbody` and optional
 `--nedo-weights PATH`. Without a scenario/model pair, the command prepares source-bearing
@@ -402,6 +406,12 @@ trajectory, time, metrics, gates and exit status keep their dynamic basis. See
   that the saved garment coordinates round to the final PC2 frame. Strain views also require the
   same positions and faces as the plain garment. A successful JSON check reports `endpoint_view`
   when this endpoint check ran.
+- `ftx viewer SIMDIR --export-gv FILE.ftxgv [--export-y4m FILE.y4m] [--diagnose-wrinkles [JSON]] [--json]`
+  encodes saved simulation geometry into the `.ftxgv` v2 spectral geometry-video container (and
+  optional 10-bit 4:4:4 `.y4m` side-channel for external H.265/AV1 archival) and optionally computes
+  2D DCT-II band-energy wrinkle diagnostics (`crates/ftx-export/CONTRACT.md`). Strictly a display,
+  compression, and spectral-inspection surface — establishes no physical wrinkle qualification or
+  wearer fit claim.
 - `ftx drape PATTERN --measurements M --out DIR [--fit F] [--sew N] [--drape N] [--elastic-ea N] [--elastic-hold-steps N] [--model PATH]
   [--arm-deg DEG] [--skinning lbs|dqs] [--self-contact-mm MM] [--self-mu MU] [--compression F] [--two-start-sew N] [--res WxH] [--json]` (`--elastic-ea`: the stiffness EA in newtons of a drafted
   casing's elastic, default 15; 0 simulates the casing at its finished size as the reference does).

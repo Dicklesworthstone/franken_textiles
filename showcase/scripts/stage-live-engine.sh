@@ -9,8 +9,9 @@ set -eu
 cd "$(dirname "$0")/../.."
 artifact="${FTX_WASM_SIMD_ARTIFACT:-${CARGO_TARGET_DIR:-target}/simd/wasm32-unknown-unknown/wasm-release/ftx_wasm.wasm}"
 if [ -z "${FTX_WASM_SIMD_ARTIFACT:-}" ]; then
-  RUSTFLAGS="-C target-feature=+simd128" cargo build --profile wasm-release --locked --target wasm32-unknown-unknown \
-    -p ftx-wasm --target-dir "${CARGO_TARGET_DIR:-target}/simd"
+  cargo build --profile wasm-release --locked --target wasm32-unknown-unknown \
+    -p ftx-wasm --target-dir "${CARGO_TARGET_DIR:-target}/simd" \
+    --config 'target.wasm32-unknown-unknown.rustflags=["-C","target-feature=+simd128"]'
 fi
 dest=showcase/public/live/engine/wasm
 mkdir -p "$dest"

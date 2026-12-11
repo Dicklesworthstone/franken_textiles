@@ -184,7 +184,10 @@ fn hanging_sheet_solver_work_roofline_and_bit_determinism() {
     let (rep_a, x_a, v_a) = run_hanging_sheet_ledger();
     let (rep_b, x_b, v_b) = run_hanging_sheet_ledger();
 
-    assert_eq!(rep_a, rep_b, "hanging-sheet SolveReport drifted across runs");
+    assert_eq!(
+        rep_a, rep_b,
+        "hanging-sheet SolveReport drifted across runs"
+    );
     assert_vec3_bit_exact("hanging-sheet x", &x_a, &x_b);
     assert_vec3_bit_exact("hanging-sheet v", &v_a, &v_b);
 
@@ -210,7 +213,10 @@ fn ipc_contact_table_solver_work_roofline_and_non_penetration() {
     let (rep_a, x_a, v_a) = run_contact_table_ledger();
     let (rep_b, x_b, v_b) = run_contact_table_ledger();
 
-    assert_eq!(rep_a, rep_b, "contact-table SolveReport drifted across runs");
+    assert_eq!(
+        rep_a, rep_b,
+        "contact-table SolveReport drifted across runs"
+    );
     assert_vec3_bit_exact("contact-table x", &x_a, &x_b);
     assert_vec3_bit_exact("contact-table v", &v_a, &v_b);
 
@@ -292,7 +298,9 @@ fn sparse_ldlt_amd_fill_and_flop_roofline_is_deterministic() {
     );
 
     // Solve Ax = b and verify accuracy + bit-identity.
-    let b: Vec<f64> = (0..n_dofs).map(|i| ((i % 17) as f64 - 8.0) * 0.25).collect();
+    let b: Vec<f64> = (0..n_dofs)
+        .map(|i| ((i % 17) as f64 - 8.0) * 0.25)
+        .collect();
     let x1 = f1.solve(&b);
     let x2 = f2.solve(&b);
     for (i, (u, v)) in x1.iter().zip(x2.iter()).enumerate() {
@@ -305,7 +313,10 @@ fn sparse_ldlt_amd_fill_and_flop_roofline_is_deterministic() {
         .zip(b.iter())
         .map(|(y, rhs)| (y - rhs).abs())
         .fold(0.0_f64, f64::max);
-    assert!(max_err < 1e-11, "LDL^T solve residual too large: {max_err:e}");
+    assert!(
+        max_err < 1e-11,
+        "LDL^T solve residual too large: {max_err:e}"
+    );
 }
 
 #[test]

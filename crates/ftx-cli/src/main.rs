@@ -4036,6 +4036,8 @@ mod tests {
         assert_eq!(default.self_contact.unwrap().thickness, 0.002);
         let round = drape_options(&parse(&["round".into()]).unwrap()).unwrap();
         assert_eq!(round.self_contact, default.self_contact);
+        let qualify = drape_options(&parse(&["qualify".into()]).unwrap()).unwrap();
+        assert!(qualify.self_contact.is_none());
         let place = drape_options(&parse(&["place".into()]).unwrap()).unwrap();
         assert!(place.self_contact.is_none());
         let zero =

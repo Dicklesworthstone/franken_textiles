@@ -49,8 +49,12 @@ fn read(path: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
+fn ftx_bin() -> String {
+    std::env::var("FTX_TEST_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_ftx").to_string())
+}
+
 fn run(dir: &Path, args: &[&str], code: i32) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let out = Command::new(ftx_bin())
         .current_dir(dir)
         .args(args)
         .arg("--json")
@@ -452,7 +456,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     std::fs::create_dir(&active).unwrap();
     let earlier = json!({"schema":"fabric-qualify/1", "pass":false, "rows":[]});
     save(&active.join("qualify.json"), &earlier);
-    let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let out = Command::new(ftx_bin())
         .current_dir(&dir)
         .args(["qualify", "--ws", "ws", "--json"])
         .output()
@@ -509,7 +513,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         assert!((girth_of_band - (girth + f64::from(ease))).abs() <= 0.01);
         assert!(band.join("sim/sim_report.json").is_file());
     }
-    let replay = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let replay = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "drape",
@@ -541,12 +545,53 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         qualified["pattern"],
         "ws/qualification/band_+0/pattern.json"
     );
-    for key in ["landmarks", "seams", "numerical", "material"] {
+    for key in ["landmarks", "seams", "material"] {
         assert_eq!(replay_report[key], qualified[key], "{key}");
     }
+    // `ftx qualify` solves each single-sheet chest band without self-contact (so multi-material
+    // garments do not require cross-fabric pairwise friction to qualify individual sheets),
+    // whereas `ftx drape` enables 2 mm cloth self-contact by default. Verify zero active
+    // self-contact pairs on the single-layer band and exact numerical equality once that
+    // zero-pair self_contact telemetry slot is normalized to `null`.
+    let mut replay_numerical = replay_report["numerical"].clone();
+    let samples = replay_numerical["sew"]["samples"]
+        .as_array_mut()
+        .expect("sew samples array");
+    assert!(!samples.is_empty());
+    for step in samples {
+        let sc = &step["contact"]["self_contact"];
+        assert_eq!(
+            sc["active_pairs"], 0,
+            "single-layer band self-contact: {sc}"
+        );
+        step["contact"]["self_contact"] = Value::Null;
+    }
+    assert_eq!(replay_numerical, qualified["numerical"], "numerical");
+    let replay_pc2 = std::fs::read(dir.join("band-replay/fold.pc2")).unwrap();
+    let original_pc2 = std::fs::read(original.join("fold.pc2")).unwrap();
+    assert_eq!(replay_pc2.len(), original_pc2.len(), "fold.pc2 length");
+    assert_eq!(&replay_pc2[..32], &original_pc2[..32], "fold.pc2 header");
+    // Cosmetic pre-sew fold frames (1..=86) separate panel stations by 40 mm when self-contact is
+    // active on `ftx drape`; frame 0 and all 71 physical solver frames (start + 70 sew steps,
+    // frames 87..=157) plus final garment.obj must match byte-for-byte.
+    let num_pts = u32::from_le_bytes(replay_pc2[16..20].try_into().unwrap()) as usize;
+    let num_samples = u32::from_le_bytes(replay_pc2[28..32].try_into().unwrap()) as usize;
+    let frame_bytes = num_pts * 12;
+    let physical_start = 32 + (num_samples - 71) * frame_bytes;
     assert_eq!(
-        std::fs::read(dir.join("band-replay/fold.pc2")).unwrap(),
-        std::fs::read(original.join("fold.pc2")).unwrap()
+        &replay_pc2[32..32 + frame_bytes],
+        &original_pc2[32..32 + frame_bytes],
+        "frame 0"
+    );
+    assert_eq!(
+        &replay_pc2[physical_start..],
+        &original_pc2[physical_start..],
+        "all 71 physical solver frames in fold.pc2"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("band-replay/garment.obj")).unwrap(),
+        std::fs::read(original.join("garment.obj")).unwrap(),
+        "final garment.obj"
     );
     let measurements = std::fs::read(dir.join("ws/measurements.json")).unwrap();
     assert_eq!(
@@ -574,7 +619,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     );
     assert!(!dir.join("ws/qualification.before-001").exists());
     assert!(dir.join("ws/qualification.pending-000").is_dir());
-    let round = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let round = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "round", "ws", "--sim", "--sew", "40", "--drape", "0", "--json",
@@ -631,7 +676,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     aligned_meas = ftx_measure::fuse(&aligned_meas, true).unwrap();
     save(&dir.join("ws/measurements.json"), &aligned_meas);
 
-    let aligned_qual = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let aligned_qual = Command::new(ftx_bin())
         .current_dir(&dir)
         .args(["qualify", "--ws", "ws", "--pattern", "p.json", "--json"])
         .output()
@@ -652,7 +697,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         "{aq}"
     );
 
-    let aligned_round = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let aligned_round = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "round",
@@ -684,7 +729,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
             old.as_object_mut().unwrap().remove("qualification_basis");
             save(&dir.join("ws/qualification/qualify.json"), &old);
         }
-        let output = Command::new(env!("CARGO_BIN_EXE_ftx"))
+        let output = Command::new(ftx_bin())
             .current_dir(&dir)
             .args([
                 "round",
@@ -738,7 +783,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         aq["fabric_key"]
     );
     save(&dir.join("changed_material.json"), &changed_pattern);
-    let output = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let output = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "round",
@@ -792,8 +837,53 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
                 json!({"material": if idx == 0 { mat_a.clone() } else { mat_b.clone() }});
         }
     }
+    let attach_pair_interface = |pat: &mut Value| {
+        if let Some(obj) = pat["fabric"].as_object_mut() {
+            obj.remove("interfaces");
+        }
+        let initial = ftx_drape::material::resolve(
+            &ftx_pattern::Pattern::new(pat.clone()),
+            &ftx_drape::run::DrapeOptions::default(),
+        )
+        .unwrap()
+        .report;
+        let mut shas: Vec<String> = initial["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["record_sha256"].as_str().map(str::to_string))
+            .collect();
+        shas.sort();
+        shas.dedup();
+        assert_eq!(
+            shas.len(),
+            2,
+            "expected 2 distinct piece materials: {shas:?}"
+        );
+        pat["fabric"]["interfaces"] = json!([{
+            "materials": [shas[0], shas[1]],
+            "friction": {
+                "value": 0.22,
+                "unit": "1",
+                "source": "pair",
+                "evidence": "estimate",
+                "method": "Synthetic unlike-sheet coefficient",
+                "bounds": [0.22, 0.22],
+                "conditions": {"orientation": "symmetric scalar, both sides"},
+            },
+            "sources": {
+                "pair": {
+                    "reference": "test:round-workflow-pair",
+                    "accessed_on": "2026-12-10",
+                    "note": "Synthetic interface, not a textile measurement",
+                }
+            },
+            "allow_estimates": true,
+        }]);
+    };
+    attach_pair_interface(&mut per_piece_pat);
     save(&dir.join("per_piece.json"), &per_piece_pat);
-    let pp_qual = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let pp_qual = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "qualify",
@@ -833,7 +923,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
             .is_file()
     );
 
-    let pp_round = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let pp_round = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "round",
@@ -862,8 +952,9 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     let mut pp_mutated = per_piece_pat.clone();
     pp_mutated["pieces"][0]["fabric"]["material"]["record"]["properties"]["friction_skin"]["value"] =
         json!(0.49);
+    attach_pair_interface(&mut pp_mutated);
     save(&dir.join("per_piece_mutated.json"), &pp_mutated);
-    let pp_bad_round = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let pp_bad_round = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "round",
@@ -887,7 +978,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
     );
 
     // Seated pose qualification and round parity.
-    let seated = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let seated = Command::new(ftx_bin())
         .current_dir(&dir)
         .args(["qualify", "--ws", "ws", "--pattern", "p.json", "--json"])
         .args(["--legs", "seated", "--leg-fraction", "0.5"])
@@ -904,7 +995,7 @@ fn qualify_runs_three_chest_bands_and_writes_qualify_json() {
         seated_q["qualification_basis"]["body_sha256"],
         aq["qualification_basis"]["body_sha256"]
     );
-    let round = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let round = Command::new(ftx_bin())
         .current_dir(&dir)
         .args(["round", "ws", "--pattern", "p.json", "--sim", "--json"])
         .args(["--sew", "6", "--drape", "0"])

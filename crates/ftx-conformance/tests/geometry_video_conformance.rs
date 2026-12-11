@@ -62,10 +62,12 @@ fn parseval_2d_dct_energy_conservation_and_inverse_kat() {
     }
 }
 
+type GarmentSequenceFixture = (GarmentMeshInput, Vec<[f64; 2]>, Vec<Vec<[f64; 3]>>);
+
 /// Builds a 4-panel curved mesh (NW, NE, SW, SE quadrants, each 4×4 vertices) meeting at one
 /// 4-way corner junction plus four 2-panel interior seams, proving transitive union-find welding
 /// collapses all 4 corner vertices to one exact coordinate (`0.0000 mm` crack).
-fn four_panel_junction_garment() -> (GarmentMeshInput, Vec<[f64; 2]>, Vec<Vec<[f64; 3]>>) {
+fn four_panel_junction_garment() -> GarmentSequenceFixture {
     let (nx, ny) = (4usize, 4usize);
     let per = nx * ny;
     let offsets = [
@@ -231,7 +233,7 @@ fn published_bolero_ftxgv_decodes_standalone_with_zero_seam_crack() {
         .iter()
         .map(|v| v.as_u64().unwrap() as usize)
         .collect();
-    let triangles: Vec<[usize; 3]> = tri_flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    let triangles: Vec<[usize; 3]> = tri_flat.as_chunks::<3>().0.to_vec();
     let mut panels = BTreeMap::new();
     for (name, arr) in meta_val["panels"].as_object().unwrap() {
         let lo = arr[0].as_u64().unwrap() as usize;
@@ -341,8 +343,15 @@ fn hostile_ftxgv_containers_refuse_fail_closed_without_panic_or_oom() {
     }
 
     // 3. Truncated valid stream (cuts off inside embedded UVs / seam bitset / DCT payload).
-    let (valid_raw, _) = encode_sequence(&atlas, &mesh, &frames, GeometryVideoOptions::default()).unwrap();
-    for cut in [10usize, FTGV_HEADER_BYTES, FTGV_HEADER_BYTES + 12, valid_raw.len() / 2, valid_raw.len() - 3] {
+    let (valid_raw, _) =
+        encode_sequence(&atlas, &mesh, &frames, GeometryVideoOptions::default()).unwrap();
+    for cut in [
+        10usize,
+        FTGV_HEADER_BYTES,
+        FTGV_HEADER_BYTES + 12,
+        valid_raw.len() / 2,
+        valid_raw.len() - 3,
+    ] {
         let trunc = &valid_raw[..cut];
         let z = miniz_oxide::deflate::compress_to_vec_zlib(trunc, 1);
         assert!(

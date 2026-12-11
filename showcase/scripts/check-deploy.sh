@@ -82,8 +82,12 @@ for spec in "serial:/workbench/pkg/manifest.json" "threads:/workbench/pkg-thread
   fi
 done
 
-# Verify live worker scripts carry matching WASM_INTERFACE_STAMP and cache-buster.
+# Verify live worker scripts carry matching WASM_INTERFACE_STAMP, cache-buster, and no-transform header.
 for w in worker.js materials-worker.js knit-worker.js photo-worker.js trace-worker.js; do
+  case "$(header cache-control "$site/workbench/$w")" in
+    *no-transform*) echo "ok    no-transform on /workbench/$w";;
+    *) echo "FAIL  no-transform missing on /workbench/$w"; failed=1;;
+  esac
   wbody="$(curl -s -A "$agent" -m 30 "$site/workbench/$w")"
   case "$wbody" in
     *"$expected_stamp"*) echo "ok    /workbench/$w stamp matches $expected_stamp";;
@@ -97,7 +101,7 @@ done
 
 # Verify live JS glue exports key post-Dec-9 APIs.
 glue="$(curl -s -A "$agent" -m 30 "$site/workbench/pkg/ftx_wasm.js")"
-for sym in wasm_interface_stamp material_bench_kit material_bench_check_design material_bench_ingest nedo_determinism_digest_json; do
+for sym in wasm_interface_stamp material_bench_kit material_bench_check_design material_bench_ingest nedo_determinism_digest_json fold_up_configured; do
   case "$glue" in
     *"$sym"*) echo "ok    /workbench/pkg/ftx_wasm.js exports $sym";;
     *) echo "FAIL  /workbench/pkg/ftx_wasm.js missing export $sym"; failed=1;;

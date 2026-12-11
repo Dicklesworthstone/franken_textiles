@@ -24,6 +24,7 @@ WITH_OPENCV=0
 WITH_SESSION_TIMING=0
 PREFLIGHT_ONLY=0
 NO_BUILD=0
+CONTINUE_ON_FAILURE=0
 FILTER=""
 OUT_JSON=""
 JOBS="2"
@@ -37,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --with-session-timing) WITH_SESSION_TIMING=1; shift ;;
     --preflight-only) PREFLIGHT_ONLY=1; shift ;;
     --no-build) NO_BUILD=1; shift ;;
+    --continue-on-failure) CONTINUE_ON_FAILURE=1; shift ;;
     --filter) FILTER="${2:?missing filter value}"; shift 2 ;;
     --out) OUT_JSON="${2:?missing --out path}"; shift 2 ;;
     --target-dir) TARGET_DIR="${2:?missing --target-dir path}"; shift 2 ;;
@@ -128,6 +130,9 @@ export FTX_ANNY_MODEL="$ANNY_MODEL"
 export FTX_ANNY_FULL_REFERENCE="$ANNY_FULLREF"
 export FTX_NEDO_WEIGHTS="$NEDO_WEIGHTS"
 export CARGO_HTTP_USER_AGENT="OpenAI File Downloader, XaiImageApiFetch/1.0"
+if [[ -x "$TARGET_DIR/release/ftx" ]]; then
+  export FTX_TEST_BIN="$TARGET_DIR/release/ftx"
+fi
 
 COMMIT_SHA="$(git rev-parse HEAD)"
 TMP_RESULTS="$(mktemp)"
@@ -222,21 +227,25 @@ print(json.dumps(rec))
 
   if [[ "$rc" -ne 0 || "$failed" -gt 0 ]]; then
     echo "FAILED: $pkg::$test_name exited $rc (passed=$passed failed=$failed ignored=$ignored)" >&2
-    exit 1
+    if [[ "$CONTINUE_ON_FAILURE" -eq 0 ]]; then
+      exit 1
+    fi
   fi
   if [[ "$ignored" -gt 0 ]]; then
     echo "REFUSED: $pkg::$test_name left $ignored ignored test(s) unexecuted" >&2
-    exit 1
+    if [[ "$CONTINUE_ON_FAILURE" -eq 0 ]]; then
+      exit 1
+    fi
   fi
 done
 
 # Fail-closed zero-run guard: NEVER report green if zero tests actually ran.
-if [[ "$TOTAL_PASSED" -eq 0 ]]; then
+if [[ "$TOTAL_PASSED" -eq 0 && "$TOTAL_FAILED" -eq 0 ]]; then
   echo "REFUSED: zero-run guard triggered (total passed == 0; check --filter '$FILTER')" >&2
   exit 1
 fi
-if [[ -z "$FILTER" && "$TOTAL_PASSED" -lt 32 ]]; then
-  echo "REFUSED: expected at least 32 Anny-lane tests executed without --filter, got $TOTAL_PASSED" >&2
+if [[ -z "$FILTER" && $((TOTAL_PASSED + TOTAL_FAILED)) -lt 32 ]]; then
+  echo "REFUSED: expected at least 32 Anny-lane tests executed without --filter, got $((TOTAL_PASSED + TOTAL_FAILED))" >&2
   exit 1
 fi
 
@@ -265,3 +274,8 @@ if [[ -n "$OUT_JSON" ]]; then
   printf '%s\n' "$RECEIPT" > "$OUT_JSON"
 fi
 printf '%s\n' "$RECEIPT"
+
+if [[ "$TOTAL_FAILED" -gt 0 || "$TOTAL_IGNORED" -gt 0 ]]; then
+  echo "FAILED: Anny test suite finished with failed=$TOTAL_FAILED ignored=$TOTAL_IGNORED (passed=$TOTAL_PASSED)" >&2
+  exit 1
+fi

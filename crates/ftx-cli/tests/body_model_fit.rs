@@ -17,6 +17,10 @@ use ftx_core::{Mat3, Vec2, Vec3, receipt::sha256_hex};
 use ftx_measure::camera::{Camera, Distortion, Intrinsics};
 use serde_json::{Value, json};
 
+fn ftx_bin() -> String {
+    std::env::var("FTX_TEST_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_ftx").to_string())
+}
+
 #[test]
 #[ignore = "needs the converted Anny model"]
 fn unmeasured_readings_come_back_as_model_fit() {
@@ -44,7 +48,7 @@ fn unmeasured_readings_come_back_as_model_fit() {
     meas["fused"] = Value::Object(kept);
     meas["wearer"]["reference"] = json!(false);
     std::fs::write(dir.join("m.json"), serde_json::to_vec(&meas).unwrap()).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let out = Command::new(ftx_bin())
         .current_dir(&dir)
         .args([
             "body",
@@ -245,7 +249,7 @@ fn unmeasured_readings_come_back_as_model_fit() {
 }
 
 fn production_command(dir: &Path, args: &[&str], expected: i32, receipt: &str) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_ftx"))
+    let out = Command::new(ftx_bin())
         .current_dir(dir)
         .args(args)
         .arg("--json")
@@ -437,10 +441,10 @@ fn standalone_body_and_drape_ignore_poisoned_caches_but_retain_source_identity()
         assert_eq!(
             proxy["selected_trim_roots"],
             json!([
-                "wrist.R",
-                "wrist.L",
-                "foot.R",
-                "foot.L",
+                "convex_hand.R",
+                "convex_hand.L",
+                "convex_foot.R",
+                "convex_foot.L",
                 "levator05.R",
                 "levator05.L"
             ])

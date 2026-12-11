@@ -118,12 +118,15 @@ An active nonzero wind refuses only the optional conservative static comparison,
 preserving dynamic results. Reference drag coefficients remain uncalibrated; this is
 neither a resolved airflow field nor empirical garment qualification.
 
-**Opt-in drape solver strategies, Generalized-α, hand colliders, microclimate, and viscoelastic lowering.**
+**Opt-in drape solver strategies, Generalized-α, hand/foot colliders, microclimate, and viscoelastic lowering.**
 `fold::FoldSettings` carries `hand_collider` (`"convex"` canonical default omitted from settings JSON,
 enclosing each hand in a closed 3D convex hull so browser drapes cover displayed hands by default;
 `"wrist"`, `"palm"`, `"knuckle"` and `"full"` explicit overrides forwarding into
-`clothing_skin_with_hands` and recorded on `sim_report.json["hand_collider"]` whenever not `"wrist"`,
-wired across both browser workbenches, workers and round handoffs) and `hand_pose` (`"open"` default
+`clothing_skin_with_limbs` and recorded on `sim_report.json["hand_collider"]` whenever not `"wrist"`,
+wired across both browser workbenches, workers and round handoffs), `foot_collider` (`"convex"`
+canonical default omitted from settings JSON, enclosing each foot in a closed 3D convex hull distal
+to the trimmed ankle cap so ankle-level cuffs clear the displayed foot; `"ankle"` explicit legacy
+override; recorded on `sim_report.json["foot_collider"]` whenever not `"ankle"`), and `hand_pose` (`"open"` default
 omitted from JSON; `"tucked"` for long-sleeve donning, emitting `sim_report.json["hand_pose"]` and
 `body.hand_diagnostics`), `newton_strategy`
 (`ProjectedNewton` default omitted from JSON;
@@ -669,10 +672,17 @@ physical fit. The ordinary fold-up remains a separate action with its existing p
 `web/worker.js` (a module worker loading `web/pkg`, built by `tools/build_web.sh`: `--profile wasm-release`
 keeping hot solver crates `ftx-drape`/`ftx-core`/`spade` at `opt-level = 3` and cold glue/schema/export/trace
 crates at `opt-level = "s"`, thin LTO, single codegen unit, `panic = "abort"`, symbol stripping, and
-`wasm-bindgen --target web --remove-name-section --remove-producers-section`, producing a `21.76 MiB` raw
-(`22,818,811 B`) / `6.84 MiB` gzipped (`7,167,400 B`) `ftx_wasm_bg.wasm` bundle as of 2026-12-09 — under
-Cloudflare's 25 MiB asset limit; historically `15 MiB / 4.3 MiB` gz in Nov 2026 before knitting, dyeing, NeDO,
-bench-kit/DOE and SubspaceVBD were added, and `3.2 MB` in Oct 2026 before the materials/photo/trace workbenches). A round (draft, checks, every export, the zip) takes about a second.
+`wasm-bindgen --target web --remove-name-section --remove-producers-section`, producing a `21.89 MiB` raw
+(`22,956,987 B`) / `6.87 MiB` gzipped (`7,208,512 B`) serial `ftx_wasm_bg.wasm` bundle (with `threads`
+at `22.00 MiB` / `23,069,138 B` and `simd128` at `21.49 MiB` / `22,538,333 B`, all under Cloudflare's
+25 MiB / `26,214,400 B` asset limit) as of 2026-12-10; historically `21.76 MiB / 6.84 MiB` gz on 2026-12-09, `15 MiB / 4.3 MiB` gz in Nov 2026 before knitting, dyeing, NeDO,
+bench-kit/DOE and SubspaceVBD were added, and `3.2 MB` in Oct 2026 before the materials/photo/trace workbenches).
+Each staged bundle (`web/pkg`, `showcase/public/workbench/pkg`, `showcase/public/workbench/pkg-threads`,
+and `showcase/public/live/engine/wasm`) emits a deterministic content-addressed `ftx-wasm-manifest/1`
+provenance manifest (`tools/write_wasm_manifest.mjs`) recording `flavor`, `wasm_interface_stamp`,
+`git_commit`, exact `.wasm`/`.js`/`.wasm.gz` byte counts and SHA-256 digests, sorted `export_surface_sha256`,
+required export checks, worker stamp parity, and Cloudflare 25 MiB cap enforcement, checked live by
+`showcase/scripts/check-deploy.sh` with `Cache-Control: public, no-cache, no-transform`. A round (draft, checks, every export, the zip) takes about a second.
 After a round whose pattern has fold-up placements, the page offers the fold-up: the wearer picks the
 converted model file (145 MB, read in about 0.1 s, kept for later rounds), and the worker drapes the round's
 own `pattern.json`, `measurements.json` and `fit_spec.json`, then shows the flags, the viewer in the page

@@ -15,6 +15,14 @@ const REQUIRED_EXPORTS = [
   "material_bench_check_design",
   "material_bench_ingest",
   "nedo_determinism_digest_json",
+  "fold_up_configured",
+];
+const WORKER_FILES = [
+  "web/worker.js",
+  "web/materials-worker.js",
+  "web/photo-worker.js",
+  "web/trace-worker.js",
+  "web/knit-worker.js",
 ];
 
 const [, , dirArg, flavorArg] = process.argv;
@@ -37,6 +45,17 @@ if (!stampMatch) {
 }
 const wasmInterfaceStamp = stampMatch[1];
 
+for (const wf of WORKER_FILES) {
+  const wfPath = join(repoRoot, wf);
+  if (existsSync(wfPath)) {
+    const wfText = readFileSync(wfPath, "utf8");
+    if (!wfText.includes(wasmInterfaceStamp)) {
+      console.error(`ERROR: ${wf} does not match WASM_INTERFACE_STAMP '${wasmInterfaceStamp}'`);
+      process.exit(1);
+    }
+  }
+}
+
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 
 const wasmBuf = readFileSync(wasmPath);
@@ -47,15 +66,15 @@ if (wasmBuf.byteLength > CLOUDFLARE_LIMIT) {
 const jsBuf = readFileSync(jsPath);
 const jsText = jsBuf.toString("utf8");
 for (const sym of REQUIRED_EXPORTS) {
-  if (!jsText.includes(`export function ${sym}(`) && !jsText.includes(`export {`) && !jsText.includes(sym)) {
-    console.error(`ERROR: ${jsPath} is missing required export '${sym}'`);
-    process.exit(1);
-  }
   if (!new RegExp(`\\b${sym}\\b`).test(jsText)) {
     console.error(`ERROR: ${jsPath} is missing required symbol '${sym}'`);
     process.exit(1);
   }
 }
+const exportedSymbols = Array.from(
+  new Set(Array.from(jsText.matchAll(/^export\s+(?:async\s+)?(?:function|class|const)\s+([A-Za-z0-9_$]+)/gm), (m) => m[1])),
+).sort();
+const exportSurfaceSha256 = sha256(Buffer.from(exportedSymbols.join("\n"), "utf8"));
 
 let gitCommit = "unknown";
 try {
@@ -75,6 +94,8 @@ const manifest = {
   js_file: "ftx_wasm.js",
   js_bytes: jsBuf.byteLength,
   js_sha256: sha256(jsBuf),
+  export_surface_count: exportedSymbols.length,
+  export_surface_sha256: exportSurfaceSha256,
   ...(existsSync(gzPath)
     ? (() => {
         const gzBuf = readFileSync(gzPath);

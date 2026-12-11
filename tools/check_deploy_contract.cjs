@@ -30,6 +30,7 @@ const GOOD_JS = [
   "export function material_bench_check_design() {}",
   "export function material_bench_ingest() {}",
   "export function nedo_determinism_digest_json() {}",
+  "export function fold_up_configured() {}",
 ].join("\n");
 
 test("write_wasm_manifest.mjs writes valid ftx-wasm-manifest/1 and refuses missing exports or >25 MiB wasm", () => {
@@ -114,7 +115,10 @@ function startMockSite(opts = {}) {
       return res.end("export {};");
     }
     if (url.startsWith("/workbench/") && url.endsWith("worker.js")) {
-      res.writeHead(200, { "Content-Type": "application/javascript" });
+      res.writeHead(200, {
+        "Content-Type": "application/javascript",
+        "Cache-Control": "public, max-age=0, must-revalidate, no-transform",
+      });
       return res.end(`const STAMP="${workerStamp}"; import("./pkg/ftx_wasm.js?v=${workerRev}");`);
     }
     if (url.startsWith("/_next/static/chunks/")) {
@@ -191,6 +195,22 @@ test("check-deploy.sh passes on valid mock site and fails closed on stale stamp,
       const r = await runScriptAsync("sh", [script, url]);
       assert.notEqual(r.status, 0, "manifest without no-cache must fail check-deploy.sh");
       assert.match(r.stdout, /FAIL .*no-cache missing/);
+    } finally {
+      server.closeAllConnections?.();
+      server.close();
+    }
+  }
+
+  // Negative control 4: stale worker stamp (2026-11-30.1) fails naming the worker.
+  {
+    const { server, url } = await startMockSite({
+      workerStamp: "ftx-wasm-interface/2026-11-30.1",
+      workerRev: "2026-11-30.1",
+    });
+    try {
+      const r = await runScriptAsync("sh", [script, url]);
+      assert.notEqual(r.status, 0, "stale worker stamp must fail check-deploy.sh");
+      assert.match(r.stdout, /FAIL .*\/workbench\/materials-worker\.js stamp mismatch/);
     } finally {
       server.closeAllConnections?.();
       server.close();
