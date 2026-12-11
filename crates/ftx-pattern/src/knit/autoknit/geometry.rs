@@ -45,7 +45,6 @@ pub(super) struct AnnularField {
 pub(super) struct ReebBranch {
     pub start_ring: Option<String>,
     pub end_ring: Option<String>,
-    pub t_start: f64,
     pub t_end: f64,
     pub height_m: f64,
     pub start_centroid_x: f64,
@@ -647,7 +646,6 @@ impl ReebMergeTree {
                     branches.push(ReebBranch {
                         start_ring: Some(ring.name.clone()),
                         end_ring: None,
-                        t_start: t0,
                         t_end: t1,
                         height_m,
                         start_centroid_x: ring_centroid_x(&ring.vertices),
@@ -740,7 +738,6 @@ impl ReebMergeTree {
                         branches.push(ReebBranch {
                             start_ring: None,
                             end_ring: None,
-                            t_start: t0,
                             t_end: t1,
                             height_m,
                             start_centroid_x: cycle_centroid_x(cyc),
@@ -776,7 +773,6 @@ impl ReebMergeTree {
                             branches.push(ReebBranch {
                                 start_ring: None,
                                 end_ring: None,
-                                t_start: t0,
                                 t_end: t1,
                                 height_m,
                                 start_centroid_x: cycle_centroid_x(cyc),
@@ -1535,7 +1531,6 @@ mod tests {
             ReebBranch {
                 start_ring: Some("hem".to_string()),
                 end_ring: None,
-                t_start: 0.0,
                 t_end: 0.500,
                 height_m: b0.height_m,
                 start_centroid_x: 0.0,
@@ -1544,7 +1539,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: None,
-                t_start: 0.500,
                 t_end: 0.502,
                 height_m: c1.height_m,
                 start_centroid_x: -0.05,
@@ -1553,7 +1547,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: None,
-                t_start: 0.500,
                 t_end: 0.502,
                 height_m: c2.height_m,
                 start_centroid_x: 0.05,
@@ -1562,7 +1555,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: Some("neck".to_string()),
-                t_start: 0.502,
                 t_end: 1.0,
                 height_m: b_end.height_m,
                 start_centroid_x: 0.0,
@@ -1606,7 +1598,6 @@ mod tests {
             ReebBranch {
                 start_ring: Some("hem".to_string()),
                 end_ring: None,
-                t_start: 0.0,
                 t_end: 0.50,
                 height_m: 0.10,
                 start_centroid_x: 0.0,
@@ -1615,7 +1606,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: None,
-                t_start: 0.50,
                 t_end: 0.52,
                 height_m: 0.004,
                 start_centroid_x: -0.05,
@@ -1624,7 +1614,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: None,
-                t_start: 0.50,
                 t_end: 0.52,
                 height_m: 0.004,
                 start_centroid_x: 0.05,
@@ -1633,7 +1622,6 @@ mod tests {
             ReebBranch {
                 start_ring: None,
                 end_ring: Some("neck".to_string()),
-                t_start: 0.52,
                 t_end: 1.0,
                 height_m: 0.096,
                 start_centroid_x: 0.0,
