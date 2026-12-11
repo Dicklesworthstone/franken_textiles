@@ -659,7 +659,10 @@ function controls() {
   $("calibrate").disabled ||= !has("calibrationRequest");
   $("stageInterface").disabled ||= !source || !interfaceReady || !calibratedPair;
   $("replaceCalibratedInterface").disabled = !!pending || !calibratedPair;
-  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchKit", "benchCheckDesign", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
+  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
+  const benchPreset = $("benchKitPreset")?.value || "";
+  $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
+  $("benchCheckDesign").disabled ||= !benchPreset && !has("benchCheckDesignRequest");
   const studyReady = guided ? studyCandidates.length > 0 && (!$("guidedDesign").checked || has("fit")) : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
@@ -8342,7 +8345,11 @@ async function execute(op, studio = null) {
       msg.calibrationRequest = await read("calibrationRequest");
     }
     else if (["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"].includes(op)) msg.stripRequest = await read(`${op}Request`);
-    else if (["benchKit", "benchCheckDesign", "benchIngest"].includes(op)) msg.benchRequest = await read(`${op}Request`);
+    else if (op === "benchKit" || op === "benchCheckDesign") {
+      const preset = $("benchKitPreset")?.value || "";
+      msg.benchRequest = has(`${op}Request`) ? await read(`${op}Request`) : JSON.stringify({ preset });
+    }
+    else if (op === "benchIngest") msg.benchRequest = await read("benchIngestRequest");
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
@@ -9697,7 +9704,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
   ...Object.fromEntries(REALISM_SUFFIXES.map(suffix => ["drape" + suffix, ["fold", "heat", "vaporSurface", "coverage"]])),
   stockRequest:["stock","stockIdentities","stockPrice"], stockPricing:["stockPrice"], cutJobRequest:["cutJob"], sewOptions:["sew"], sewOptimize:["sew"], heatConditions:["heat"], map:["coverage"], coverageConditions:["coverage"], vaporRequest:["vapor"], microclimateRequest:["microclimate"], viscoRequest:["lowerVisco"],
   stripAcquisitionRequest:["stripAcquisition"], stripExperimentRequest:["stripExperiment"],
-  benchKitRequest:["benchKit"], benchCheckDesignRequest:["benchCheckDesign"],
+  benchKitPreset:["benchKit","benchCheckDesign"], benchKitRequest:["benchKit"], benchCheckDesignRequest:["benchCheckDesign"],
   stripHistoryRequest:["stripHistory"], cylinderExperimentRequest:["cylinderExperiment"], vaporSurfaceConditions:["vaporSurface"],
   treatmentRequest:["treatment"], screenRequest:["screen"], studyRequest:["study","scenario"], scenarioRequest:["scenario"], scenarioBody:[] })) {
   $(id).addEventListener("change", () => {

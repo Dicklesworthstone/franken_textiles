@@ -385,6 +385,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
                 || round::BOOLEAN_OPTIONS.contains(&name)
                 || trace::BOOLEAN_OPTIONS.contains(&name)
                 || (name == "seams" && command == Some("outfit"))
+                || (name == "check-design" && command == Some("materials"))
                 // --labels takes a file in audit
                 || (name == "labels" && command == Some("preview"))
             {
@@ -2852,8 +2853,8 @@ fn append_drape_constitutive_summary(
                         push_step(&mut parts, obj);
                     }
                 }
-            } else {
-                push_step(&mut parts, repair);
+            } else if let Some(obj) = repair.as_object() {
+                push_step(&mut parts, obj);
             }
             if !parts.is_empty() {
                 text.push_str(&format!("start repair: {}\n", parts.join("; ")));

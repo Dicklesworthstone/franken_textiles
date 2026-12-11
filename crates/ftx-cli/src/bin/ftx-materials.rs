@@ -95,7 +95,9 @@ ftx-materials calibrate-cylinder REQUEST.json [--allow-estimates]
 ftx-materials calibrate-bending COUPONS.json [--allow-estimates]
 ftx-materials calibrate-friction SLIDING.json [--allow-estimates]
 ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]
+ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR
 ftx-materials bench-ingest OBSERVATIONS.json [--out NEW.json]
+ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR
 ftx-materials thermal-transient STACK.json
 ftx-materials thermal-compression HISTORY.json
 ftx-materials thermal-vapor STACK.json
@@ -442,6 +444,7 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
         }
         ["bench-kit", rest @ ..] => {
             let mut path: Option<&str> = None;
+            let mut preset: Option<&str> = None;
             let mut check_design = false;
             let mut out: Option<&str> = None;
             let mut svg: Option<&str> = None;
@@ -452,9 +455,16 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                         check_design = true;
                         i += 1;
                     }
+                    "--preset" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-kit --preset requires a preset name"));
+                        };
+                        preset = Some(v);
+                        i += 2;
+                    }
                     "--out" => {
                         let Some(v) = rest.get(i + 1) else {
-                            return Err(invalid("bench-kit --out requires a file path"));
+                            return Err(invalid("bench-kit --out requires a file or directory path"));
                         };
                         out = Some(v);
                         i += 2;
@@ -478,15 +488,80 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                     }
                 }
             }
+            if let Some(preset_name) = preset {
+                if path.is_some() || check_design || svg.is_some() {
+                    return Err(invalid(
+                        "usage: ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR",
+                    ));
+                }
+                let Some(out_dir) = out else {
+                    return Err(invalid(
+                        "usage: ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR",
+                    ));
+                };
+                return bench::bench_kit_preset(preset_name, out_dir);
+            }
             let Some(path) = path else {
                 return Err(invalid(
-                    "usage: ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]",
+                    "usage: ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg] | bench-kit --preset plan-25-trio --out NEW_DIR",
                 ));
             };
             bench::bench_kit(path, check_design, out, svg)
         }
         ["bench-ingest", path] => bench::bench_ingest(path, None),
         ["bench-ingest", path, "--out", out] => bench::bench_ingest(path, Some(out)),
+        ["bench-ingest-trio", rest @ ..] => {
+            let mut dir: Option<&str> = None;
+            let mut pattern: Option<&str> = None;
+            let mut measurements: Option<&str> = None;
+            let mut out: Option<&str> = None;
+            let mut i = 0;
+            while i < rest.len() {
+                match rest[i] {
+                    "--pattern" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-ingest-trio --pattern requires a path"));
+                        };
+                        pattern = Some(v);
+                        i += 2;
+                    }
+                    "--measurements" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-ingest-trio --measurements requires a path"));
+                        };
+                        measurements = Some(v);
+                        i += 2;
+                    }
+                    "--out" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            return Err(invalid("bench-ingest-trio --out requires a new directory"));
+                        };
+                        out = Some(v);
+                        i += 2;
+                    }
+                    flag if flag.starts_with("--") => {
+                        return Err(invalid(format!("unknown bench-ingest-trio option {flag}")));
+                    }
+                    d if dir.is_none() => {
+                        dir = Some(d);
+                        i += 1;
+                    }
+                    extra => {
+                        return Err(invalid(format!(
+                            "unexpected bench-ingest-trio argument {extra}"
+                        )));
+                    }
+                }
+            }
+            let (Some(dir), Some(pattern), Some(measurements), Some(out)) =
+                (dir, pattern, measurements, out)
+            else {
+                return Err(invalid(
+                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR",
+                ));
+            };
+            bench::bench_ingest_trio(dir, pattern, measurements, out)
+        }
         ["freeze", id] | ["freeze", id, "--allow-estimates"] => {
             let snapshot = catalog()?.resolve(&Selection {
                 id: (*id).into(),

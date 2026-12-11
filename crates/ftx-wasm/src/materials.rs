@@ -840,8 +840,19 @@ pub fn material_lower_visco(input: &str) -> Result<String, wasm_bindgen::JsError
 /// Oversized/invalid JSON, non-sheet form, insufficient repeats, invalid date, or PII.
 pub fn bench_kit(request: &str) -> Result<String, Refusal> {
     budget(&[request])?;
+    let val: serde_json::Value = serde_json::from_str(request).map_err(invalid)?;
     let req: ftx_pattern::material_bench_kit::BenchKitRequest =
-        serde_json::from_str(request).map_err(invalid)?;
+        if let Some(preset) = val.get("preset").and_then(serde_json::Value::as_str) {
+            ftx_pattern::material_bench_kit::plan_25_trio_spec_by_key(preset)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "unknown bench-kit preset '{preset}'; expected 'woven_linen', 'bovine_leather', or 'performance_knit'"
+                    ))
+                })?
+                .request
+        } else {
+            serde_json::from_value(val).map_err(invalid)?
+        };
     let worksheet = ftx_pattern::material_bench_kit::generate_bench_kit(&req)?;
     serde_json::to_string(&worksheet).map_err(invalid)
 }

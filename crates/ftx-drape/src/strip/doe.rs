@@ -1072,13 +1072,134 @@ pub fn design_from_bench_kit_request(
     }
 }
 
+/// Build a construction-specific 7-parameter planning `DesignRequest` from a Plan §25.1
+/// [`ftx_pattern::material_bench_kit::Plan25TrioSpec`].
+///
+/// Uses the archetype's planning-only nominal stiffness/friction priors and recommended strain
+/// stations; never constitutes a measured material claim (`planning_prior_only: true`).
+#[must_use]
+pub fn design_from_plan_25_spec(
+    spec: &ftx_pattern::material_bench_kit::Plan25TrioSpec,
+) -> DesignRequest {
+    let req = &spec.request;
+    let w_m = req.strip_width_mm * 1e-3;
+    let g_m = req.strip_gauge_mm * 1e-3;
+    let inv_sqrt2 = 1.0 / det::sqrt(2.0);
+    // Scale force measurement noise realistically to each archetype's load range (~0.5% of max).
+    let peak_strain = spec
+        .recommended_strain_stations
+        .iter()
+        .copied()
+        .fold(0.03_f64, f64::max);
+    let force_sigma_n = (spec.planning_nominal_membrane[0] * w_m * peak_strain * 0.005).max(0.02);
+    let stations_with_width = |with_width: bool| -> Vec<StripStationSpec> {
+        spec.recommended_strain_stations
+            .iter()
+            .map(|&ext| StripStationSpec {
+                extension_fraction: ext,
+                force_sigma_n,
+                width_sigma_m: if with_width { Some(0.0002) } else { None },
+            })
+            .collect()
+    };
+    let mut cuts = vec![
+        StripCutSpec {
+            id: "axis_0deg".into(),
+            fixture: Fixture {
+                gauge_length_m: g_m,
+                width_m: w_m,
+                warp_axis: [0.0, 1.0],
+                cells: [4, 8],
+            },
+            stations: stations_with_width(true),
+        },
+        StripCutSpec {
+            id: "axis_90deg".into(),
+            fixture: Fixture {
+                gauge_length_m: g_m,
+                width_m: w_m,
+                warp_axis: [1.0, 0.0],
+                cells: [4, 8],
+            },
+            stations: stations_with_width(true),
+        },
+    ];
+    if req.include_bias_45 {
+        cuts.push(StripCutSpec {
+            id: "bias_45deg".into(),
+            fixture: Fixture {
+                gauge_length_m: g_m,
+                width_m: w_m,
+                warp_axis: [inv_sqrt2, inv_sqrt2],
+                cells: [4, 8],
+            },
+            stations: stations_with_width(false),
+        });
+    }
+    DesignRequest {
+        schema: DOE_DESIGN_SCHEMA.into(),
+        nominal_membrane: spec.planning_nominal_membrane,
+        cuts,
+        scalar_bench: Some(ScalarBenchProtocol {
+            areal_kg_m2: spec.planning_areal_kg_m2,
+            bending_nm: spec.planning_bending_nm,
+            peirce_repeats: req.min_repeats,
+            peirce_overhang_sigma_m: 0.001,
+            peirce_angle_deg: PEIRCE_ANGLE_DEG,
+            friction_skin: spec.planning_friction_skin,
+            skin_repeats: req.min_repeats,
+            skin_angle_sigma_deg: 0.5,
+            friction_self: spec.planning_friction_self,
+            self_repeats: req.min_repeats,
+            self_angle_sigma_deg: 0.5,
+        }),
+        controls: Controls::default(),
+        max_condition_number: 1e6,
+        recommend_additional_steps: true,
+    }
+}
+
+/// Evaluate exact 7-parameter Fisher D-optimal identifiability on all three Plan §25.1 archetypes
+/// (`woven_linen`, `bovine_leather`, `performance_knit`).
+///
+/// # Errors
+/// Refuses if any archetype fails design analysis or fails to achieve full 7/7 identifiability.
+pub fn check_plan_25_trio_designs() -> Result<Vec<(String, DesignReport)>, Refusal> {
+    let mut out = Vec::with_capacity(3);
+    for spec in ftx_pattern::material_bench_kit::plan_25_trio_specs() {
+        let _ = ftx_pattern::material_bench_kit::generate_bench_kit(&spec.request)?;
+        let design = design_from_plan_25_spec(&spec);
+        let report = analyze_design(&design)?;
+        if report.parameter_count != 7 || report.rank != 7 || !report.identifiable {
+            return Err(invalid(format!(
+                "Plan 25 trio preset '{}' failed 7/7 Fisher identifiability (rank={}/{}, identifiable={})",
+                spec.archetype, report.rank, report.parameter_count, report.identifiable
+            )));
+        }
+        out.push((spec.archetype, report));
+    }
+    Ok(out)
+}
+
 /// Dispatch JSON input for `--check-design` across `ftx-doe-design/1`, `ftx-strip-calibration/1`,
+/// a Plan §25.1 archetype preset (`{"preset":"woven_linen"|"bovine_leather"|"performance_knit"}`),
 /// or a [`ftx_pattern::material_bench_kit::BenchKitRequest`].
 ///
 /// # Errors
 /// Refuses invalid JSON or unsupported request schema.
 pub fn analyze_design_json(raw: &str) -> Result<DesignReport, Refusal> {
     let val: serde_json::Value = serde_json::from_str(raw).map_err(|e| invalid(e.to_string()))?;
+    if let Some(preset) = val.get("preset").and_then(serde_json::Value::as_str) {
+        let spec = ftx_pattern::material_bench_kit::plan_25_trio_spec_by_key(preset)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "unknown design-check preset '{preset}'; expected 'woven_linen', 'bovine_leather', or 'performance_knit'"
+                ))
+            })?;
+        let _ = ftx_pattern::material_bench_kit::generate_bench_kit(&spec.request)?;
+        let design = design_from_plan_25_spec(&spec);
+        return analyze_design(&design);
+    }
     match val.get("schema").and_then(serde_json::Value::as_str) {
         Some(DOE_DESIGN_SCHEMA) => {
             let req: DesignRequest =
@@ -1387,5 +1508,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn plan_25_trio_designs_all_achieve_full_rank_7_of_7_and_preset_json_dispatch_works() {
+        let reports = check_plan_25_trio_designs().unwrap();
+        assert_eq!(reports.len(), 3);
+        for (arch, rep) in &reports {
+            assert_eq!(rep.parameter_count, 7, "{arch} must target 7 parameters");
+            assert_eq!(rep.rank, 7, "{arch} must achieve full rank 7/7");
+            assert!(rep.identifiable, "{arch} must be identifiable");
+            assert!(rep.planning_prior_only);
+            assert!(!rep.fit_claim);
+        }
+        let linen_json = analyze_design_json(r#"{"preset":"woven_linen"}"#).unwrap();
+        assert_eq!(linen_json.rank, 7);
+        assert!(linen_json.identifiable);
+        assert!(analyze_design_json(r#"{"preset":"nonexistent"}"#).is_err());
     }
 }

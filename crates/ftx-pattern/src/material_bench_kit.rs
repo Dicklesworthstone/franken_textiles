@@ -2291,6 +2291,176 @@ pub fn ingest_bench_observations(input: &BenchObservations) -> Result<BenchInges
     })
 }
 
+/// Versioned schema for the Plan §25.1 3-archetype physical bench-kit lab binder manifest.
+pub const BENCH_TRIO_BINDER_SCHEMA: &str = "ftx-bench-trio-binder/1";
+/// Canonical preset identifier for the Plan §25.1 three-archetype characterization trio.
+pub const PLAN_25_TRIO_PRESET: &str = "plan-25-trio";
+
+/// Construction-appropriate planning preset for one of the three Plan §25.1 textile archetypes.
+///
+/// All nominal mechanical values here are explicitly `planning_prior_only` for pre-cut Fisher
+/// information rank checks — NEVER measured textile properties, NEVER a fit claim.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Plan25TrioSpec {
+    /// Stable archetype key (`woven_linen`, `bovine_leather`, `performance_knit`).
+    pub archetype: String,
+    /// Human-readable construction summary.
+    pub label: String,
+    /// Recommended tensile strip extension fractions (dimensionless) matched to sheet compliance.
+    pub recommended_strain_stations: Vec<f64>,
+    /// Planning-only nominal orthotropic membrane stiffness `[E1, E2, nu12, G12]` (N/m, -, N/m).
+    pub planning_nominal_membrane: [f64; 4],
+    /// Planning-only nominal areal mass (kg/m^2) for Fisher Peirce sensitivity.
+    pub planning_areal_kg_m2: f64,
+    /// Planning-only nominal flexural rigidity (N*m) for Fisher Peirce sensitivity.
+    pub planning_bending_nm: f64,
+    /// Planning-only nominal skin/form friction coefficient for inclined-plane sensitivity.
+    pub planning_friction_skin: f64,
+    /// Planning-only nominal self-on-self friction coefficient for inclined-plane sensitivity.
+    pub planning_friction_self: f64,
+    /// Acquisition request ready for [`generate_bench_kit`].
+    pub request: BenchKitRequest,
+}
+
+/// Returns the deterministic Plan §25.1 three-archetype characterization specifications:
+/// 1. `woven_linen` (plain-weave flax linen, stiff low-strain stations),
+/// 2. `bovine_leather` (garment hide, backbone 0° / belly 90° / 45° bias, high-load stations),
+/// 3. `performance_knit` (stretch jersey/interlock, higher-strain curl-safe stations).
+#[must_use]
+pub fn plan_25_trio_specs() -> Vec<Plan25TrioSpec> {
+    let default_date = "2026-12-10";
+    vec![
+        Plan25TrioSpec {
+            archetype: "woven_linen".into(),
+            label: "Plan §25.1 Archetype 1 — Plain-weave woven linen (0° warp / 90° weft / 45° bias)"
+                .into(),
+            recommended_strain_stations: vec![0.02, 0.04],
+            planning_nominal_membrane: [1800.0, 1400.0, 0.24, 240.0],
+            planning_areal_kg_m2: 0.21,
+            planning_bending_nm: 4.5e-5,
+            planning_friction_skin: 0.42,
+            planning_friction_self: 0.56,
+            request: BenchKitRequest {
+                material_id: "bench/plan25-woven-linen".into(),
+                name: "Plan 25 bench lot — plain-weave flax linen".into(),
+                form: Form::Woven,
+                lot_id: "PLAN25-LINEN-LOT-PENDING".into(),
+                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                test_date: default_date.into(),
+                composition: vec![Component {
+                    fiber: "flax_linen".into(),
+                    fraction: 1.0,
+                    source: "plan_25_trio_template".into(),
+                }],
+                composition_complete: true,
+                structure: BTreeMap::from([
+                    ("archetype".into(), "woven_linen".into()),
+                    ("weave".into(), "plain_1x1".into()),
+                    ("axis_0deg".into(), "warp_selvedge_parallel".into()),
+                    ("axis_90deg".into(), "weft_cross_grain".into()),
+                ]),
+                include_bias_45: true,
+                body_counterface: "silicone_body_surrogate_or_forearm_skin".into(),
+                unlike_counterface: Some("silk-satin-lining".into()),
+                strip_width_mm: 50.0,
+                strip_gauge_mm: 150.0,
+                min_repeats: 5,
+            },
+        },
+        Plan25TrioSpec {
+            archetype: "bovine_leather".into(),
+            label: "Plan §25.1 Archetype 2 — Garment bovine hide (0° backbone / 90° belly / 45° bias)"
+                .into(),
+            recommended_strain_stations: vec![0.015, 0.03],
+            planning_nominal_membrane: [4500.0, 3200.0, 0.30, 1100.0],
+            planning_areal_kg_m2: 0.85,
+            planning_bending_nm: 6.0e-4,
+            planning_friction_skin: 0.48,
+            planning_friction_self: 0.62,
+            request: BenchKitRequest {
+                material_id: "bench/plan25-bovine-leather".into(),
+                name: "Plan 25 bench lot — garment-weight bovine hide".into(),
+                form: Form::Hide,
+                lot_id: "PLAN25-LEATHER-LOT-PENDING".into(),
+                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                test_date: default_date.into(),
+                composition: vec![Component {
+                    fiber: "bovine_hide".into(),
+                    fraction: 1.0,
+                    source: "plan_25_trio_template".into(),
+                }],
+                composition_complete: true,
+                structure: BTreeMap::from([
+                    ("archetype".into(), "bovine_leather".into()),
+                    ("tanning".into(), "garment_hide_record_tanning_on_ingest".into()),
+                    ("axis_0deg".into(), "backbone_direction".into()),
+                    ("axis_90deg".into(), "neck_to_belly_perpendicular".into()),
+                ]),
+                include_bias_45: true,
+                body_counterface: "silicone_body_surrogate_or_forearm_skin".into(),
+                unlike_counterface: Some("cotton-twill-lining".into()),
+                strip_width_mm: 50.0,
+                strip_gauge_mm: 150.0,
+                min_repeats: 5,
+            },
+        },
+        Plan25TrioSpec {
+            archetype: "performance_knit".into(),
+            label: "Plan §25.1 Archetype 3 — Performance jersey/interlock knit (0° wale / 90° course / 45° bias)"
+                .into(),
+            recommended_strain_stations: vec![0.04, 0.08],
+            planning_nominal_membrane: [260.0, 190.0, 0.34, 75.0],
+            planning_areal_kg_m2: 0.24,
+            planning_bending_nm: 1.2e-5,
+            planning_friction_skin: 0.35,
+            planning_friction_self: 0.44,
+            request: BenchKitRequest {
+                material_id: "bench/plan25-performance-knit".into(),
+                name: "Plan 25 bench lot — performance stretch knit".into(),
+                form: Form::Knit,
+                lot_id: "PLAN25-KNIT-LOT-PENDING".into(),
+                supplier_id: "SUPPLIER-LOT-REQUIRED-BEFORE-INGEST".into(),
+                test_date: default_date.into(),
+                composition: vec![
+                    Component {
+                        fiber: "polyamide_nylon".into(),
+                        fraction: 0.78,
+                        source: "plan_25_trio_template".into(),
+                    },
+                    Component {
+                        fiber: "elastane".into(),
+                        fraction: 0.22,
+                        source: "plan_25_trio_template".into(),
+                    },
+                ],
+                composition_complete: true,
+                structure: BTreeMap::from([
+                    ("archetype".into(), "performance_knit".into()),
+                    ("construction".into(), "circular_interlock_or_jersey".into()),
+                    ("axis_0deg".into(), "wale_column_direction".into()),
+                    ("axis_90deg".into(), "course_row_direction".into()),
+                    ("curl_guard".into(), "use_low_strain_stations_avoiding_edge_roll".into()),
+                ]),
+                include_bias_45: true,
+                body_counterface: "silicone_body_surrogate_or_forearm_skin".into(),
+                unlike_counterface: Some("woven-cotton-base".into()),
+                strip_width_mm: 50.0,
+                strip_gauge_mm: 150.0,
+                min_repeats: 5,
+            },
+        },
+    ]
+}
+
+/// Look up a single Plan §25.1 archetype spec by key (`woven_linen`, `bovine_leather`,
+/// `performance_knit`).
+#[must_use]
+pub fn plan_25_trio_spec_by_key(key: &str) -> Option<Plan25TrioSpec> {
+    plan_25_trio_specs()
+        .into_iter()
+        .find(|s| s.archetype == key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

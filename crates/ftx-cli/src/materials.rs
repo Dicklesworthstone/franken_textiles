@@ -185,10 +185,31 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         return Ok((result, 0, text));
     }
     if action == "bench-kit" {
-        known_options(args, "materials", &["check-design", "out", "svg"])?;
+        known_options(args, "materials", &["check-design", "out", "svg", "preset"])?;
+        if let Some(preset) = args.options.get("preset") {
+            if !args.positional[2..].is_empty() {
+                return Err(bad_input(
+                    "usage: ftx materials bench-kit --preset plan-25-trio --out NEW_DIR [--json]",
+                ));
+            }
+            if args.options.contains_key("check-design") || args.options.contains_key("svg") {
+                return Err(bad_input(
+                    "--preset plan-25-trio writes the full binder (worksheets, SVGs, and 7/7 Fisher certificates) into --out NEW_DIR and cannot be combined with --check-design or --svg",
+                ));
+            }
+            let Some(out_dir) = args.options.get("out").map(String::as_str) else {
+                return Err(bad_input(
+                    "usage: ftx materials bench-kit --preset plan-25-trio --out NEW_DIR [--json]",
+                ));
+            };
+            let result = bench::bench_kit_preset(preset, out_dir)?;
+            let text =
+                serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
+            return Ok((result, 0, text));
+        }
         let [path] = &args.positional[2..] else {
             return Err(bad_input(
-                "usage: ftx materials bench-kit REQUEST.json [--check-design] [--out WORKSHEET.json] [--svg CHECKLIST.svg] [--json]",
+                "usage: ftx materials bench-kit REQUEST.json [--check-design] [--out WORKSHEET.json] [--svg CHECKLIST.svg] [--json] | bench-kit --preset plan-25-trio --out NEW_DIR [--json]",
             ));
         };
         let result = bench::bench_kit(
@@ -208,6 +229,26 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
             ));
         };
         let result = bench::bench_ingest(path, args.options.get("out").map(String::as_str))?;
+        let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
+        return Ok((result, 0, text));
+    }
+    if action == "bench-ingest-trio" {
+        known_options(args, "materials", &["pattern", "measurements", "out"])?;
+        let [dir] = &args.positional[2..] else {
+            return Err(bad_input(
+                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR [--json]",
+            ));
+        };
+        let (Some(pattern), Some(measurements), Some(out_dir)) = (
+            args.options.get("pattern").map(String::as_str),
+            args.options.get("measurements").map(String::as_str),
+            args.options.get("out").map(String::as_str),
+        ) else {
+            return Err(bad_input(
+                "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR [--json]",
+            ));
+        };
+        let result = bench::bench_ingest_trio(dir, pattern, measurements, out_dir)?;
         let text = serde_json::to_string_pretty(&result).map_err(|e| bad_input(e.to_string()))?;
         return Ok((result, 0, text));
     }
