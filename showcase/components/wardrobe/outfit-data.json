@@ -529,7 +529,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
@@ -560,7 +560,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -639,7 +639,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -670,7 +670,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -701,7 +701,7 @@
    "breeches": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 194/194 checks",
@@ -774,7 +774,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -830,7 +830,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -861,7 +861,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "007",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
