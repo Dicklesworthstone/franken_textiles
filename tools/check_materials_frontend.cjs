@@ -1656,7 +1656,7 @@ class Element {
       moveTo: (...point) => this.paint.push(['move', ...point]), lineTo: (...point) => this.paint.push(['line', ...point]) };
   }
 }
-async function pageModule({roundToken=null,traceToken=null}={}) {
+async function pageModule({roundToken=null,traceToken=null,bundledPattern=null}={}) {
   const html = read('materials.html');
   const ids = [...html.matchAll(/id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length, 'materials.html must not contain duplicate element IDs');
@@ -1713,7 +1713,11 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   const window={opener,location:{href:'https://unit.invalid/materials.html'+(roundToken?'?roundImport='+roundToken:traceToken?'?traceImport='+traceToken:'?blank=1')},
     open:url=>{const messages=[],target={closed:false,postMessage:(data,origin)=>messages.push({data,origin})};popups.push({url,target,messages});return target;},
     addEventListener:(name,fn)=>{const old=windowEvents[name];windowEvents[name]=old?(...args)=>Promise.all([old(...args),fn(...args)]):fn;}};
-  const context = vm.createContext({ Worker, URL: LocalURL, Blob, JSON, Date, TextDecoder, TextEncoder,crypto:require('node:crypto').webcrypto, document: {
+  const context = vm.createContext({ Worker, URL: LocalURL, Blob, JSON, Date, TextDecoder, TextEncoder,crypto:require('node:crypto').webcrypto,
+    ...(bundledPattern===null?{}:{fetch:async url=>{
+      assert.equal(String(url),'https://unit.invalid/atelier-assets/bolero.json');return {ok:true,text:async()=>bundledPattern};
+    },File:class extends Blob {constructor(parts,name,options){super(parts,options);this.name=name;}},
+    DataTransfer:class {constructor(){this.files=[];this.items={add:file=>this.files.push(file)};}}}),document: {
     getElementById: id => { assert.ok(e[id], `HTML missing ${id}`); return e[id]; },
     querySelectorAll: () => commands, createElement: tag => Object.assign(new Element(), { tag }),
     addEventListener: (name, fn) => { const old = documentEvents[name]; documentEvents[name] = old ? (...args) => { old(...args); fn(...args); } : fn; },
@@ -11693,6 +11697,159 @@ test('purchasing displays exact intraday evidence, excluded latest offers and da
   p.select('market', market.replace('000000001', '000000002')); p.e.market.handlers.change();
   assert.equal(s.hidden, true); assert.equal(s.children[2].children.length, 0);
   assert.equal(p.live.has(link.href), false);
+});
+
+function ordinaryRollControls(p) {
+  for(const [suffix,value] of Object.entries({Copies:'1',Gap:'2',Edge:'5',End:'10',Allowance:'',
+    WidthBasis:'nominal',MaximumLength:'',NestingPasses:'3',NestingWork:'1000000',ConsolidationWork:'1000000'})) {
+    p.e['roll'+suffix].value=value;
+  }
+  p.e.rollNesting.checked=false;p.e.rollConsolidate.checked=false;
+  p.e.rollOptionsMode.value='form';p.e.rollOptionsMode.handlers.change();
+}
+
+test('ordinary roll controls send declared cutting and purchasing options through the shared native consumers',async()=>{
+  const p=await pageModule();ordinaryRollControls(p);assert.equal(p.e.cut.disabled,true,'A bound garment is still required');
+  await p.load();await p.e.bind.onclick();
+  const pattern=' {"pieces":[{"id":"front","x":-0.0},{"id":"lining","n":1.0}],"source":18446744073709551615}\r\n';
+  p.emit({pattern:JSON.parse(pattern),pattern_json:pattern,pieces:[],pattern_sha256:'synthetic-lock'});
+  assert.equal(p.e.cutOptions.files.length,0);assert.equal(p.e.cut.disabled,false);assert.equal(p.e.price.disabled,true);
+  assert.equal(p.e.rollNestingPasses.disabled,true);assert.equal(p.e.rollConsolidationWork.disabled,true);
+  p.e.rollCopies.value='4';p.e.rollGap.value='0';p.e.rollAllowance.value='0';p.e.rollMaximumLength.value='1.6';
+  p.e.rollWidthBasis.value='reported_lower_bound';p.e.rollNesting.checked=true;p.e.rollNesting.handlers.change();
+  assert.equal(p.e.rollNestingPasses.disabled,false);assert.equal(p.e.rollConsolidate.disabled,false);
+  p.e.rollConsolidate.checked=true;p.e.rollConsolidationWork.value='20000';p.e.rollConsolidate.handlers.change();
+  assert.equal(p.e.rollConsolidationWork.disabled,false);
+  const options={copies:4,gap_mm:0,edge_margin_mm:5,end_margin_mm:10,seam_allowance_mm:0,
+    width_basis:'reported_lower_bound',maximum_marker_length_m:1.6,
+    nesting:{passes:3,work_limit:1000000,consolidate_markers:{work_limit:20000}}};
+  const calls=[],plan={schema:'ftx-roll-cut-plan/2',options,rolls:[{width_m:1,length_m:0.4}],limitations:[]};
+  const planText=' '+JSON.stringify(plan)+'\n',priceText=' {"roll_prices":[],"least_observed_independent_order_total":null}\n';
+  const w=await workerModule({bindings:{default:async()=>{},roll_job:(...args)=>{
+    calls.push(['cut',...args]);return JSON.stringify({schema:'ftx-roll-job/1',plan_json:planText,roll_index:0,
+      preview_svg:'<svg id="synthetic-layout"/>',preview_refusal:null});
+  },cut_price:(...args)=>{calls.push(['price',...args]);return priceText;}}});
+  await p.e.cut.onclick();let request=p.current().messages.at(-1);
+  assert.equal(request.type,'cut',p.e.error.textContent);assert.equal(request.pattern,pattern);
+  assert.deepEqual(JSON.parse(request.options),options);assert.equal(request.rollIndex,0);
+  const authored=request.options,response=await w.send(request);assert.equal(response.type,'result',response.message);
+  p.current().emit(response);assert.equal(section(p,'cut').hidden,false);assert.equal(p.e.marker.hidden,false);
+  assert.deepEqual(calls[0],['cut',pattern,authored,0]);
+  const quotes=' {"quotes":[],"source":18446744073709551615,"value":1.0}\r\n';
+  const market=' {"currency":"USD","signed":-0.0}\n';
+  p.select('quotes',quotes);p.e.quotes.handlers.change();p.select('market',market);p.e.market.handlers.change();
+  assert.equal(p.e.price.disabled,false);await p.e.price.onclick();request=p.current().messages.at(-1);
+  assert.equal(request.options,authored);assert.equal(request.pattern,pattern);
+  const priced=await w.send(request);assert.equal(priced.type,'result',priced.message);p.current().emit(priced);
+  assert.deepEqual(calls[1],['price',pattern,authored,quotes,market]);assert.equal(section(p,'price').hidden,false);
+  assert.equal(await p.blobs.get(descendants(section(p,'cut')).find(n=>n.download==='cut-plan.json').href).text(),planText);
+  p.e.saveRollOptions.onclick();assert.equal(await p.blobs.get(p.e.rollOptionsFiles.children[0].href).text(),authored);
+});
+
+test('ordinary roll controls refuse missing and contradictory allowances and retain native material refusals',async()=>{
+  const p=await pageModule();await p.load();await p.bind();ordinaryRollControls(p);
+  for(const [field,value,reason] of [['Copies','',/copy count/],['Copies','1.5',/copies/i],['Gap','-1',/nonnegative/],
+    ['Edge','Infinity',/finite/],['Allowance','bad',/finite/],['WidthBasis','',/width/],['MaximumLength','0.02',/both end margins/]]) {
+    const previous=p.e['roll'+field].value;p.e['roll'+field].value=value;
+    const count=p.current().messages.length;await p.e.cut.onclick();
+    assert.equal(p.current().messages.length,count);assert.match(p.e.error.textContent,reason);
+    assert.equal(section(p,'cut').hidden,true);p.e['roll'+field].value=previous;
+  }
+  p.e.rollNesting.checked=true;p.e.rollConsolidate.checked=true;p.e.rollConsolidate.handlers.change();
+  let count=p.current().messages.length;await p.e.cut.onclick();assert.equal(p.current().messages.length,count);
+  assert.match(p.e.error.textContent,/explicit maximum marker length/);
+  for(const suffix of ['Allowance','MaximumLength']) {
+    // A browser can expose incomplete numeric typing as empty value plus badInput, not omission.
+    p.e['roll'+suffix].validity={badInput:true};await p.e.cut.onclick();
+    assert.equal(p.current().messages.length,count);assert.match(p.e.error.textContent,/Supply a finite/);
+    p.e['roll'+suffix].validity={badInput:false};
+  }
+  p.e.rollMaximumLength.value='1';p.e.rollNestingWork.value='20000001';await p.e.cut.onclick();
+  assert.equal(p.current().messages.length,count);assert.match(p.e.error.textContent,/nesting work limit/i);
+  p.e.rollNesting.checked=false;p.e.rollNesting.handlers.change();
+  p.e.rollWidthBasis.value='reported_lower_bound';await p.e.cut.onclick();
+  const request=p.current().messages.at(-1);assert.equal(Object.hasOwn(JSON.parse(request.options),'nesting'),false);
+  const w=await workerModule({bindings:{default:async()=>{},roll_job:()=>{throw Error('Source has no reported lower width bound');}}});
+  const response=await w.send(request);assert.equal(response.type,'error');p.current().emit(response);
+  assert.match(p.e.error.textContent,/Source has no reported lower width bound/);
+  assert.equal(section(p,'cut').hidden,true);assert.equal(p.e.rollWidthBasis.value,'reported_lower_bound');
+  assert.equal(p.e.rollCopies.value,'1','Native refusal preserves the editable planning draft');
+});
+
+test('ordinary roll edits retire derived layouts prices and saved settings while retaining independent bench records',async()=>{
+  const p=await pageModule();await p.load();await p.bind();ordinaryRollControls(p);
+  await openBenchRecord(p,benchObservationFixture());p.e.benchSaveObservations.onclick();
+  const bench=p.e.benchObservationFiles.children[0].href,benchText=await p.blobs.get(bench).text();
+  p.select('quotes');p.select('market');await p.e.price.onclick();
+  p.emit({roll_prices:[],least_observed_independent_order_total:null},[{name:'price.json',text:'{}'}]);
+  await p.e.cut.onclick();p.emit({rolls:[{}]},[{name:'cut.json',text:'{}'},{name:'roll.svg',text:'<svg/>',mime:'image/svg+xml'}]);
+  const cut=section(p,'cut'),price=section(p,'price'),preview=p.e.marker.src;
+  const results=[...descendants(cut),...descendants(price)].filter(n=>n.download).map(n=>n.href);
+  p.e.saveRollOptions.onclick();const settings=p.e.rollOptionsFiles.children[0].href;
+  p.e.rollCopies.value='3';p.e.rollCopies.handlers.input();
+  assert.equal(cut.hidden,true);assert.equal(price.hidden,true);assert.equal(p.e.marker.hidden,true);
+  for(const url of [...results,preview,settings])assert.equal(p.live.has(url),false);
+  assert.equal(p.e.rollOptionsFiles.children.length,0);assert.equal(await p.blobs.get(bench).text(),benchText);
+  p.e.saveRollOptions.onclick();assert.equal(JSON.parse(await p.blobs.get(p.e.rollOptionsFiles.children[0].href).text()).copies,3);
+  await p.e.cut.onclick();const old=p.current(),request=old.messages.at(-1).request;
+  p.e.rollEnd.value='20';p.e.rollEnd.handlers.change();assert.equal(old.dead,true);p.ready();
+  old.emit({type:'result',request,result:{rolls:[]},files:[{name:'stale.svg',text:'<svg/>',mime:'image/svg+xml'}]});
+  assert.equal(cut.hidden,true);assert.equal(p.e.marker.hidden,true);assert.equal(p.live.has(bench),true);
+  p.e.saveRollOptions.onclick();p.windowEvents.pagehide();assert.equal(p.live.size,0);
+});
+
+test('ordinary roll source changes and cancellation suppress delayed price dispatch and stale worker replies',async()=>{
+  for(const change of ['allowance','mode','cancel','pattern','pagehide']) {
+    const p=await pageModule();await p.load();await p.bind();ordinaryRollControls(p);
+    const slow=deferred(),quotes=' {"quotes":[]}\n';p.select('quotes',quotes);p.select('market');
+    p.e.quotes.files[0].arrayBuffer=async()=>utf8Buffer(await slow.promise);
+    const old=p.current(),count=old.messages.length,running=p.e.price.onclick();
+    if(change==='allowance'){p.e.rollAllowance.value='4';p.e.rollAllowance.handlers.input();}
+    else if(change==='mode'){p.e.rollOptionsMode.value='file';p.e.rollOptionsMode.handlers.change();}
+    else if(change==='cancel')p.e.cancel.onclick();
+    else if(change==='pattern'){p.select('patternFile','{"pieces":[{"id":"replacement"}]}');await p.e.patternFile.onchange();}
+    else p.windowEvents.pagehide();
+    assert.equal(old.dead,true,change);if(change!=='pagehide')p.ready();
+    slow.resolve(quotes);await running;
+    assert.equal(old.messages.length,count,change);if(change!=='pagehide')assert.equal(p.current().messages.length,0);
+    const urls=p.live.size;
+    old.emit({type:'result',request:999,result:{roll_prices:[]},files:[{name:'stale-price.json',text:'{}'}]});
+    assert.equal(p.live.size,urls);assert.equal(section(p,'price').hidden,true);
+  }
+});
+
+test('ordinary roll advanced files remain byte exact and switching sources preserves the form draft',async()=>{
+  const p=await pageModule();await p.load();await p.bind();ordinaryRollControls(p);
+  p.e.rollCopies.value='7';p.e.rollAllowance.value='0';
+  const raw=' {"copies":2,"gap_mm":1.0,"edge_margin_mm":-0.0,"end_margin_mm":0,"source":18446744073709551615}\r\n';
+  p.select('cutOptions',raw);p.e.cutOptions.handlers.change();
+  assert.equal(p.e.rollOptionsMode.value,'file');assert.equal(p.e.rollOptionsForm.hidden,true);assert.equal(p.e.rollCopies.value,'7');
+  await p.e.cut.onclick();assert.equal(p.current().messages.at(-1).options,raw);p.emit({rolls:[]});
+  const slow=deferred();p.select('quotes');p.select('market');p.e.quotes.files[0].arrayBuffer=async()=>utf8Buffer(await slow.promise);
+  const old=p.current(),running=p.e.price.onclick();
+  p.e.rollCopies.value='9';p.e.rollCopies.handlers.input();assert.equal(old.dead,false,'An inactive draft is not a pricing source');
+  slow.resolve('{}');await running;assert.equal(p.current().messages.at(-1).options,raw);p.emit({roll_prices:[]});
+  p.e.rollOptionsMode.value='form';p.e.rollOptionsMode.handlers.change();
+  await p.e.cut.onclick();const options=JSON.parse(p.current().messages.at(-1).options);
+  assert.equal(options.copies,9);assert.equal(options.seam_allowance_mm,0);assert.equal(Object.hasOwn(options,'source'),false);
+  p.e.cancel.onclick();p.ready();p.e.rollOptionsMode.value='file';p.e.rollOptionsMode.handlers.change();
+  await p.e.cut.onclick();assert.equal(p.current().messages.at(-1).options,raw);
+});
+
+test('ordinary roll drafts leave comparison policies independent and bundled examples explicitly choose their own file',async()=>{
+  const p=await pageModule();await p.load();guidedControls(p);await addGuidedSelection(p);ordinaryRollControls(p);
+  p.e.rollCopies.value='8';p.e.rollGap.value='9';await p.e.study.onclick();
+  const old=p.current(),request=old.messages.at(-1);assert.equal(request.type,'study',p.e.error.textContent);
+  assert.deepEqual(JSON.parse(request.studyRequest).cutting,{copies:1,gap_mm:2,edge_margin_mm:5,end_margin_mm:10});
+  p.e.rollCopies.value='10';p.e.rollCopies.handlers.input();assert.equal(old.dead,false);
+  p.emit(studyReport());const output=section(p,'Fixed-pattern manufacturing alternatives');assert.equal(output.hidden,false);
+  p.e.rollOptionsMode.value='file';p.e.rollOptionsMode.handlers.change();assert.equal(output.hidden,false);
+  const demo=await pageModule({bundledPattern:'{"pieces":[{"id":"demo"}]}'});ordinaryRollControls(demo);
+  demo.e.rollCopies.value='11';demo.e.saveRollOptions.onclick();const saved=demo.e.rollOptionsFiles.children[0].href;
+  await demo.e.loadMaterialExample.onclick();assert.equal(demo.current().messages.at(-1).type,'catalog',demo.e.error.textContent);
+  assert.equal(demo.e.rollOptionsMode.value,'file');assert.equal(demo.e.rollCopies.value,'11');assert.equal(demo.live.has(saved),false);
+  assert.deepEqual(JSON.parse(await demo.e.cutOptions.files[0].text()),{copies:1,gap_mm:4,edge_margin_mm:10,end_margin_mm:10,
+    nesting:{passes:2,work_limit:2500000}});
 });
 
 test('bounded-marker purchasing shows one whole order and preserves exact totals and stock exclusions', async () => {

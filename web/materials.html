@@ -668,7 +668,35 @@ Elastic hold window is report-only over the last N accepted gravity steps on the
 <button id="fold" data-command="fold" disabled>Re-drape on this body</button>
 </div><div>
 <h3>Cutting, purchasing and sewing</h3>
+<label>Roll-planning source <select id="rollOptionsMode"><option value="file">Use an options file (advanced)</option>
+<option value="form">Set roll planning here</option></select></label>
+<div id="rollOptionsForm" hidden>
+<div class="study-fields">
+<label>Complete garment copies <input id="rollCopies" type="number" min="1" max="4096" step="1" value="1"></label>
+<label>Gap between cut outlines (mm) <input id="rollGap" type="number" min="0" step="any" value="2"></label>
+<label>Unused margin at each selvage (mm) <input id="rollEdge" type="number" min="0" step="any" value="5"></label>
+<label>Unused margin at each marker end (mm) <input id="rollEnd" type="number" min="0" step="any" value="10"></label>
+<label>Optional seam allowance override (mm) <input id="rollAllowance" type="number" min="0" step="any" placeholder="Keep the pattern's allowances"></label>
+<label>Planning width <select id="rollWidthBasis"><option value="nominal">Nominal source width</option>
+<option value="reported_lower_bound">Source-reported lower width bound</option></select></label>
+<label>Maximum length of each marker (m, optional) <input id="rollMaximumLength" type="number" min="0" step="any" placeholder="No marker-length limit"></label>
+<label><input id="rollNesting" type="checkbox"> Compact cut outlines with bounded nesting</label>
+<label>Nesting passes <input id="rollNestingPasses" type="number" min="1" max="8" step="1" value="3" disabled></label>
+<label>Nesting work per marker <input id="rollNestingWork" type="number" min="1" max="20000000" step="1" value="1000000" disabled></label>
+<label><input id="rollConsolidate" type="checkbox" disabled> Try combining complete bounded markers</label>
+<label>Shared marker-consolidation work <input id="rollConsolidationWork" type="number" min="1" max="20000000" step="1" value="1000000" disabled></label>
+</div>
+<p class="note">These declared allowances feed Plan rolls and Compare whole-order costs for the current bound garment.
+Each material supplies its own qualified width; a requested lower bound must be present in its source.
+Marker limits include both end margins and never split a physical pattern piece.
+Whole-marker consolidation requires nesting and an explicit marker-length limit. Bounded search retains a complete layout;
+its report distinguishes calculated layout savings from a proof of optimality.</p>
+<button id="saveRollOptions" type="button">Download these roll settings</button><div id="rollOptionsFiles" class="links"></div>
+</div>
 <label>Roll-planning options JSON <input id="cutOptions" type="file" accept=".json,application/json"></label>
+<p class="note">Selecting a file switches direct roll planning to that original file and preserves the form draft.
+Use the file path for exact material-specific grain-reversal permissions or a qualified knife program.
+Material-comparison studies retain their independently chosen roll policy.</p>
 <p class="note">Set <code>maximum_marker_length_m</code> in the options to place complete pieces across separate markers within a cutting-table or continuous-cut limit. Purchasing normally combines markers of the same material into one order; optional supplier allocation can distribute whole markers across qualified offers.</p>
 <p class="note">To fill unused space across those markers, add <code>nesting.consolidate_markers: {"work_limit":100000}</code>
 to the nesting options. The bounded search tries to absorb a complete later marker into an earlier same-material marker without

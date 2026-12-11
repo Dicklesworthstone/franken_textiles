@@ -5,7 +5,7 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   hasTextileWaterPolicy, hasTextileWaterMechanicsPolicy, buildMaterialSurfaceConditions,
   buildMaterialVaporSurfaceConditions, buildMaterialCoverageRequest, buildMaterialCoverageTopology,
   buildMaterialExteriorExchange, buildMicroclimateRequest, buildMicroclimateExteriorExchange,
-  buildViscoLoweringRequest,
+  buildViscoLoweringRequest, buildRollCutOptions,
   buildWorkbenchStudyBundle, parseWorkbenchStudyBundle,
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
@@ -109,6 +109,8 @@ const microclimateFields = ["Temperature", "Pressure", "Humidity", "Correlation"
   "Exterior", "Min", "Max", "AllowEstimates"];
 const viscoFields = ["E0", "EInf", "Alpha", "TauS", "FLoHz", "FHiHz", "NTerms", "RelTol",
   "ReplayEnabled", "ReplayDt", "ReplayStrains"];
+const rollOptionFields = ["Copies", "Gap", "Edge", "End", "Allowance", "WidthBasis", "MaximumLength",
+  "Nesting", "NestingPasses", "NestingWork", "Consolidate", "ConsolidationWork"];
 const microclimateTargets = { heatExterior: "steady sheet heat", guidedCoverageExterior: "steady body/layer heat",
   guidedMotionHeatExterior: "moving sheet heat", guidedMotionCoverageExterior: "moving covered-cloth heat",
   guidedMotionExposedExterior: "moving exposed-cloth heat" };
@@ -692,13 +694,14 @@ function controls() {
   $("fold").disabled ||= has("bodyFitFile") && !$("bodyFitConsent").checked;
   $("clearBodyFit").disabled = !has("bodyFitFile");
   $("selfContact").disabled = !!outfit;
-  $("cut").disabled ||= !has("cutOptions");
+  rollOptionControls();
+  $("cut").disabled ||= rollOptionsMode() !== "form" && !has("cutOptions");
   $("stock").disabled ||= !has("stockRequest");
   $("stockIdentities").disabled ||= !has("stockRequest");
   $("stockPrice").disabled ||= !has("stockRequest") || !has("stockPricing");
   $("clearStockRequest").disabled = !has("stockRequest");
   $("cutJob").disabled ||= !has("cutJobRequest");
-  $("price").disabled ||= !has("cutOptions") || !has("quotes") || !has("market");
+  $("price").disabled ||= (rollOptionsMode() !== "form" && !has("cutOptions")) || !has("quotes") || !has("market");
   $("sew").disabled ||= !has("sewOptions");
   $("sewPreview").disabled ||= !currentSewingPreviewOperation();
   const previewBlocked = !!pending && pending.op !== "sewPreview";
@@ -757,6 +760,7 @@ function clear(keys) {
     if (key === "benchObservationSave") {
       $("benchObservationFiles").replaceChildren(); $("benchObservationSaveStatus").textContent = "";
     }
+    if (key === "rollOptionsDraft") $("rollOptionsFiles").replaceChildren();
     if (key === "microclimate") {
       microclimateExterior = null; microclimateExteriorProblem = ""; $("microclimateReplace").checked = false;
     }
@@ -771,6 +775,34 @@ function clear(keys) {
       $("replaceCalibratedInterface").checked = false;
     }
   }
+}
+function rollOptionsMode() { return $("rollOptionsMode").value || "file"; }
+function rollOptionControls() {
+  const form = rollOptionsMode() === "form", nesting = form && $("rollNesting").checked;
+  $("rollOptionsForm").hidden = !form;
+  for (const suffix of rollOptionFields) $("roll" + suffix).disabled = !form;
+  for (const suffix of ["NestingPasses", "NestingWork", "Consolidate"]) $("roll" + suffix).disabled = !nesting;
+  $("rollConsolidationWork").disabled = !nesting || !$("rollConsolidate").checked;
+  $("saveRollOptions").disabled = !form;
+}
+function authoredRollOptions() {
+  const number = (suffix, label) => {
+    const field = $("roll" + suffix), text = field.value.trim(), value = Number(text);
+    if (field.validity?.badInput || !text || !Number.isFinite(value)) throw Error(`Supply a finite ${label}.`);
+    return value;
+  };
+  const options = {
+    copies: number("Copies", "garment copy count"), gap_mm: number("Gap", "piece gap in millimetres"),
+    edge_margin_mm: number("Edge", "side margin in millimetres"), end_margin_mm: number("End", "end margin in millimetres"),
+    width_basis: $("rollWidthBasis").value,
+  };
+  if ($("rollAllowance").value.trim() || $("rollAllowance").validity?.badInput) options.seam_allowance_mm = number("Allowance", "seam allowance in millimetres");
+  if ($("rollMaximumLength").value.trim() || $("rollMaximumLength").validity?.badInput) options.maximum_marker_length_m = number("MaximumLength", "maximum marker length in metres");
+  if ($("rollNesting").checked) {
+    options.nesting = { passes: number("NestingPasses", "nesting pass count"), work_limit: number("NestingWork", "nesting work limit") };
+    if ($("rollConsolidate").checked) options.nesting.consolidate_markers = { work_limit: number("ConsolidationWork", "marker consolidation work limit") };
+  }
+  return buildRollCutOptions(options);
 }
 function benchObservationMode() { return $("benchObservationMode").value || "file"; }
 function benchObservationControls() {
@@ -8536,7 +8568,7 @@ async function execute(op, studio = null) {
           if (has("coverageBridges")) msg.thermalBridges = await read("coverageBridges");
         }
       }
-      if (op === "cut" || op === "price") msg.options = await read("cutOptions");
+      if (op === "cut" || op === "price") msg.options = rollOptionsMode() === "form" ? authoredRollOptions() : await read("cutOptions");
       if (op === "cut") {
         const marker = Number($("rollPreview").value || "1");
         if (!Number.isSafeInteger(marker) || marker < 1) throw Error("Preview marker number must be a positive integer.");
@@ -9558,6 +9590,7 @@ async function loadStudioExample() {
     transfer.items.add(new File([JSON.stringify({copies: 1, gap_mm: 4, edge_margin_mm: 10, end_margin_mm: 10,
       nesting: {passes: 2, work_limit: 2500000}})], "bolero-roll-options.json", {type: "application/json"}));
     $("cutOptions").files = transfer.files;
+    $("rollOptionsMode").value = "file"; clear(["rollOptionsDraft"]);
     $("query").value = "linen";
     $("selection").value = text({id: studioLinen, allow_estimates: false});
     controls();
@@ -9751,6 +9784,20 @@ for (const [key] of BENCH_FIELDS) for (const event of ["input", "change"]) {
   $("bench" + key).addEventListener(event, () => invalidateBenchObservations());
 }
 $("benchObservedConsent").addEventListener("change", () => invalidateBenchObservations(false));
+$("rollOptionsMode").addEventListener("change", () => { clear(["rollOptionsDraft"]); invalidate(["cut", "price"], true); });
+for (const suffix of rollOptionFields) for (const event of ["input", "change"]) {
+  $("roll" + suffix).addEventListener(event, () => {
+    clear(["rollOptionsDraft"]);
+    if (rollOptionsMode() === "form") invalidate(["cut", "price"], true); else controls();
+  });
+}
+$("saveRollOptions").onclick = () => {
+  try {
+    const text = authoredRollOptions();
+    clear(["rollOptionsDraft"]);
+    link("rollOptionsDraft", $("rollOptionsFiles"), { name: "roll-options.json", text, mime: "application/json" });
+  } catch (e) { error(String(e.message || e)); }
+};
 for (const [id, operation] of [["compressionRequest", "pressure"], ["compressionLayer", "pressure"], ["calibrationRequest", "calibrate"],
   ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"]]) {
   $(id).addEventListener(id === "compressionLayer" ? "input" : "change", () => {
@@ -9845,6 +9892,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
       $("selectedStockFiles").replaceChildren(); $("selectedStockNote").hidden = true;
     }
     if (id === "studyRequest") $("studyMode").value = "file";
+    if (id === "cutOptions") { $("rollOptionsMode").value = "file"; clear(["rollOptionsDraft"]); }
     if (id === "microclimateRequest") $("microclimateMode").value = "file";
     if (id === "viscoRequest") $("viscoMode").value = "file";
     if (id === "screenRequest") $("screenMode").value = "file";
@@ -10113,5 +10161,5 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
 } else roundToken = null;
 window.addEventListener("pagehide", () => { clearPhotoEvidence(); clearRoundSources(); resetGuidedFit(); ++savedStudyRead;
   ++benchObservationRead;
-  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave"]); });
+  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft"]); });
 start();

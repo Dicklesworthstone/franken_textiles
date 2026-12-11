@@ -106,6 +106,50 @@ test('microclimate exterior handoff refuses absent consent promoted evidence or 
   }
 });
 const cutting = () => ({copies:1,gap_mm:2,edge_margin_mm:5,end_margin_mm:10});
+
+test('ordinary roll authoring retains explicit units allowances and complete garment counts',async()=>{
+  const {buildRollCutOptions:build}=await modulePromise;
+  for(const copies of [1,4096]) {
+    const input={...cutting(),copies},before=JSON.stringify(input);
+    assert.deepEqual(JSON.parse(build(input)),input);
+    assert.equal(JSON.stringify(input),before);
+    assert.equal(Object.hasOwn(JSON.parse(build(input)),'seam_allowance_mm'),false);
+  }
+  const input={...cutting(),gap_mm:0,edge_margin_mm:0,end_margin_mm:0,seam_allowance_mm:0};
+  assert.deepEqual(JSON.parse(build(input)),input,'Explicit zero is an allowance, not a missing value');
+});
+
+test('ordinary roll authoring preserves width basis bounded markers and independent nesting budgets',async()=>{
+  const {buildRollCutOptions:build}=await modulePromise;
+  const input={...cutting(),width_basis:'reported_lower_bound',maximum_marker_length_m:1.6,
+    nesting:{passes:3,work_limit:1000000,consolidate_markers:{work_limit:20000}}};
+  const before=JSON.stringify(input),result=JSON.parse(build(input));
+  assert.deepEqual(result,input);assert.equal(JSON.stringify(input),before);
+  assert.equal(Object.hasOwn(result,'width_m'),false,'Actual roll width stays with the bound material');
+  assert.equal(Object.hasOwn(result.nesting,'grain_reversal_materials'),false,'A form never infers nap symmetry');
+  assert.equal(Object.hasOwn(result,'program'),false,'Planning allowances do not create a machine program');
+  const noLimit={...cutting(),width_basis:'nominal',nesting:{passes:1,work_limit:1}};
+  assert.deepEqual(JSON.parse(build(noLimit)),noLimit);
+});
+
+test('ordinary roll authoring refuses nonfinite blank fractional and contradictory options',async()=>{
+  const {buildRollCutOptions:build}=await modulePromise;
+  for(const copies of [0,4097,1.5,NaN,Infinity,'1',null])assert.throws(()=>build({...cutting(),copies}),/copies/i);
+  for(const field of ['gap_mm','edge_margin_mm','end_margin_mm','seam_allowance_mm'])
+    for(const value of [-1,NaN,Infinity,'',null,undefined])assert.throws(()=>build({...cutting(),[field]:value}),/nonnegative/);
+  for(const maximum_marker_length_m of [0,-1,0.02,NaN,Infinity,'1',null])
+    assert.throws(()=>build({...cutting(),maximum_marker_length_m}),/marker length/);
+  for(const width_basis of ['',null,'automatic'])assert.throws(()=>build({...cutting(),width_basis}),/width/);
+  for(const nesting of [null,{}, {passes:0,work_limit:1},{passes:9,work_limit:1},{passes:1.5,work_limit:1},
+    {passes:1,work_limit:0},{passes:1,work_limit:20000001},{passes:1,work_limit:'100'},
+    {passes:1,work_limit:1,grain_reversal_materials:[]},
+    {passes:1,work_limit:1,consolidate_markers:{work_limit:100}}])assert.throws(()=>build({...cutting(),nesting}));
+  for(const work_limit of [0,20000001,0.5,NaN])assert.throws(()=>build({...cutting(),maximum_marker_length_m:1,
+    nesting:{passes:1,work_limit:1,consolidate_markers:{work_limit}}}),/consolidation/i);
+  for(const input of [null,[],{...cutting(),width_m:1.5},{...cutting(),program:{}},
+    {copies:1,gap_mm:2,edge_margin_mm:5}])assert.throws(()=>build(input));
+});
+
 const mass = (complete = true) => ({schema:'ftx-assembly-mass/1',inventory_complete:complete,extras:[]});
 const state = () => ({candidates:[{key:'alternative',selection:selection()}],target:{scope:'default'},pieceIds:['front','lining'],
   cutting:cutting(),objectives:[{metric:'stock_area_m2',direction:'minimize'}],basis:'nominal'});
