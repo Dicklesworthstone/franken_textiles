@@ -19,4 +19,5 @@ if [ "$size" -gt 26214400 ]; then
   echo "ERROR: web/pkg/ftx_wasm_bg.wasm is $size bytes, exceeding Cloudflare's 25 MiB (26214400 B) asset limit" >&2
   exit 1
 fi
+node tools/write_wasm_manifest.mjs web/pkg serial
 echo "built web/pkg ($size bytes raw, $gz bytes gzip); serve the page with: python3 -m http.server -d web 8000  (then open http://localhost:8000/)"

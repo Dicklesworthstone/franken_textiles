@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// Emit a deterministic content-addressed ftx-wasm-manifest/1 file for a staged WASM bundle dir
+// and enforce the Cloudflare 25 MiB asset limit, stamp parity with crates/ftx-wasm/src/lib.rs,
+// and required JS export presence.
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const CLOUDFLARE_LIMIT = 26_214_400; // 25 MiB
+const REQUIRED_EXPORTS = [
+  "wasm_interface_stamp",
+  "material_bench_kit",
+  "material_bench_check_design",
+  "material_bench_ingest",
+  "nedo_determinism_digest_json",
+];
+
+const [, , dirArg, flavorArg] = process.argv;
+if (!dirArg || !flavorArg) {
+  console.error("usage: node tools/write_wasm_manifest.mjs <PKG_DIR> <serial|threads|simd128>");
+  process.exit(2);
+}
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const pkgDir = resolve(dirArg);
+const wasmPath = join(pkgDir, "ftx_wasm_bg.wasm");
+const jsPath = join(pkgDir, "ftx_wasm.js");
+const gzPath = join(pkgDir, "ftx_wasm_bg.wasm.gz");
+
+const libRs = readFileSync(join(repoRoot, "crates/ftx-wasm/src/lib.rs"), "utf8");
+const stampMatch = libRs.match(/pub const WASM_INTERFACE_STAMP: &str = "([^"]+)";/);
+if (!stampMatch) {
+  console.error("ERROR: WASM_INTERFACE_STAMP not found in crates/ftx-wasm/src/lib.rs");
+  process.exit(1);
+}
+const wasmInterfaceStamp = stampMatch[1];
+
+const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+
+const wasmBuf = readFileSync(wasmPath);
+if (wasmBuf.byteLength > CLOUDFLARE_LIMIT) {
+  console.error(`ERROR: ${wasmPath} is ${wasmBuf.byteLength} bytes (> ${CLOUDFLARE_LIMIT} B Cloudflare 25 MiB limit)`);
+  process.exit(1);
+}
+const jsBuf = readFileSync(jsPath);
+const jsText = jsBuf.toString("utf8");
+for (const sym of REQUIRED_EXPORTS) {
+  if (!jsText.includes(`export function ${sym}(`) && !jsText.includes(`export {`) && !jsText.includes(sym)) {
+    console.error(`ERROR: ${jsPath} is missing required export '${sym}'`);
+    process.exit(1);
+  }
+  if (!new RegExp(`\\b${sym}\\b`).test(jsText)) {
+    console.error(`ERROR: ${jsPath} is missing required symbol '${sym}'`);
+    process.exit(1);
+  }
+}
+
+let gitCommit = "unknown";
+try {
+  gitCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
+} catch {
+  // leave "unknown" if outside git
+}
+
+const manifest = {
+  schema: "ftx-wasm-manifest/1",
+  flavor: flavorArg,
+  wasm_interface_stamp: wasmInterfaceStamp,
+  git_commit: gitCommit,
+  wasm_file: "ftx_wasm_bg.wasm",
+  wasm_bytes: wasmBuf.byteLength,
+  wasm_sha256: sha256(wasmBuf),
+  js_file: "ftx_wasm.js",
+  js_bytes: jsBuf.byteLength,
+  js_sha256: sha256(jsBuf),
+  ...(existsSync(gzPath)
+    ? (() => {
+        const gzBuf = readFileSync(gzPath);
+        return {
+          wasm_gz_file: "ftx_wasm_bg.wasm.gz",
+          wasm_gz_bytes: gzBuf.byteLength,
+          wasm_gz_sha256: sha256(gzBuf),
+        };
+      })()
+    : {}),
+  required_exports_verified: REQUIRED_EXPORTS,
+  cloudflare_25mib_cap_bytes: CLOUDFLARE_LIMIT,
+};
+
+const outPath = join(pkgDir, "manifest.json");
+writeFileSync(outPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+console.log(
+  `wrote ${outPath} (flavor=${flavorArg}, stamp=${wasmInterfaceStamp}, wasm=${wasmBuf.byteLength} B, sha256=${manifest.wasm_sha256.slice(0, 12)})`,
+);

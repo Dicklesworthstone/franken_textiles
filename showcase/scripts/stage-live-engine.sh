@@ -20,4 +20,5 @@ gzip -6n -c "$dest/ftx_wasm_bg.wasm" > "$dest/ftx_wasm_bg.wasm.gz"
 size=$(wc -c < "$dest/ftx_wasm_bg.wasm")
 # Cloudflare refuses any single asset over 25 MiB.
 if [ "$size" -gt 26214400 ]; then echo "ftx_wasm_bg.wasm is $size bytes, over Cloudflare's 25 MiB asset limit" >&2; exit 1; fi
+node tools/write_wasm_manifest.mjs "$dest" simd128
 echo "staged $dest ($size bytes, gzip $(wc -c < "$dest/ftx_wasm_bg.wasm.gz"))"

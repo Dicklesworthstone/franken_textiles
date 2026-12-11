@@ -21,6 +21,11 @@ if [ "$serial_size" -gt 26214400 ]; then
   echo "ERROR: $dest/pkg/ftx_wasm_bg.wasm is $serial_size bytes, over Cloudflare's 25 MiB asset limit" >&2
   exit 1
 fi
+node tools/write_wasm_manifest.mjs "$dest/pkg" serial
+if [ -f web/pkg/ftx_wasm_bg.wasm ] && ! cmp -s web/pkg/ftx_wasm_bg.wasm "$dest/pkg/ftx_wasm_bg.wasm"; then
+  echo "ERROR: $dest/pkg/ftx_wasm_bg.wasm differs from web/pkg/ftx_wasm_bg.wasm (rebuild both from the same artifact)" >&2
+  exit 1
+fi
 echo "staged $dest/pkg ($serial_size bytes, gzip $(wc -c < "$dest/pkg/ftx_wasm_bg.wasm.gz"))"
 # The posing room's threaded engine (ftx-wasm `threads`, public/labs/studio-engine-threads.mjs): std rebuilt
 # with atomics into shared memory (1 GiB at most), in its own target directory. It only runs where the page
@@ -41,5 +46,6 @@ if [ "$threads_size" -gt 26214400 ]; then
   echo "ERROR: $dest/pkg-threads/ftx_wasm_bg.wasm is $threads_size bytes, over Cloudflare's 25 MiB asset limit" >&2
   exit 1
 fi
+node tools/write_wasm_manifest.mjs "$dest/pkg-threads" threads
 echo "staged $dest/pkg-threads ($threads_size bytes, gzip $(wc -c < "$dest/pkg-threads/ftx_wasm_bg.wasm.gz"))"
 (cd showcase && bun scripts/workbench-share.tsx)
