@@ -1565,11 +1565,13 @@ export class ClothSim {
     for (const { p, g, n } of list) { pass.setPipeline(p); pass.setBindGroup(0, g); pass.dispatchWorkgroups(n); }
   }
 
-  /** One substep into an open compute pass; `s` is its index within the frame (a body collider uses it). */
-  encodeSubstep(pass, s = 0) {
+  /** One substep into an open compute pass; `s` is its index within the frame (a body collider uses it).
+   *  `vbdOnly` runs the VBD sweeps on the identical incremental potential G (used during static initial settle so
+   *  NeDO pages open swiftly without running hundreds of neural forward passes on a stationary rest pose). */
+  encodeSubstep(pass, s = 0, vbdOnly = false) {
     this.encodePasses(pass, this.passes.begin);
     this.encodePasses(pass, this.colliderPassFor ? this.colliderPassFor(s) : this.colliderPass);
-    if (this.solver === "vbd") {
+    if (this.solver === "vbd" || (vbdOnly && this.passes.vbd)) {
       if (this.sweepCount !== this.sweepsWritten) this.writeSweeps();
       this.self?.encodeGrid(pass);
       this.encodePasses(pass, this.passes.vbd);

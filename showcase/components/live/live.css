@@ -46,6 +46,9 @@
 .live-credit{margin:0;font-size:12px;line-height:1.5;color:#6b6457}
 .live-credit a{color:var(--ink);text-decoration:underline;text-underline-offset:2px}
 
+@media(min-width:961px){
+  .live-figure{position:sticky;top:76px}
+}
 @media(max-width:960px){
   .live-bench{grid-template-columns:minmax(0,1fr)}
   .live-figure{min-height:clamp(420px,70vh,640px)}

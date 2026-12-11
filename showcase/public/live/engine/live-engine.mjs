@@ -289,7 +289,7 @@ export class LiveEngine {
    * and edge midpoints against the body) does not have, so it settles a few millimetres.
    * Resolves with the settled positions when the GPU is done; the figure's cloth time (`clothTime`) does not advance.
    */
-  async settle(frames = 30, freeFrames = 40) {
+  async settle(frames = 20, freeFrames = 20) {
     const { device, sim } = this;
     const S = this.substeps;
     for (let f = 0; f < frames + freeFrames; f++) {
@@ -299,7 +299,7 @@ export class LiveEngine {
       this.collider.encodeFrame(enc);
       for (let s = 0; s < S; s++) {
         const pass = enc.beginComputePass();
-        sim.encodeSubstep(pass, s);
+        sim.encodeSubstep(pass, s, true);
         pass.end();
         if (f < frames) enc.clearBuffer(sim.v);
       }
