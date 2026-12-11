@@ -97,7 +97,7 @@ ftx-materials calibrate-friction SLIDING.json [--allow-estimates]
 ftx-materials bench-kit REQUEST.json [--check-design] [--out NEW.json] [--svg NEW.svg]
 ftx-materials bench-kit --preset plan-25-trio --out NEW_DIR
 ftx-materials bench-ingest OBSERVATIONS.json [--out NEW.json]
-ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR
+ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]
 ftx-materials thermal-transient STACK.json
 ftx-materials thermal-compression HISTORY.json
 ftx-materials thermal-vapor STACK.json
@@ -160,6 +160,7 @@ JSON output. `show` includes a portable selection, missing-property coverage and
 `calibrate-friction` identifies explicit pair/self/body kinetic coefficients from corrected steady sliding forces.
 `bench-kit` generates a deterministic `ftx-bench-kit/1` acquisition worksheet + printable SVG ruler/Peirce checklist, or with `--check-design` computes the exact gripped-strip FE Fisher information matrix, Cramér–Rao bounds, and D-optimal next-cut recommendations before cutting swatches.
 `bench-ingest` validates repeats, conditioning metadata, unit boundaries (`g/m2` vs `mg/cm2`, `deg` vs `rad`, unloaded caliper vs presser-foot), held-out CHECK residuals, and zero-PII rules, publishing a source-bearing frozen selection without promoting `Evidence::Estimate` to `Measured`.
+`bench-ingest-trio` prepares frozen alternatives and replay inputs for all three bench materials. Add both --scenario and --model to evaluate the original material and all three substitutions on one fixed body, retaining every solver refusal. Explicit piece selections and pair-friction evidence stay in place; preparation alone reports simulation as not_requested.
 `thermal-surface` calculates dry heat maps on frozen drape geometry, not whole-wearer comfort.
 `thermal-coverage` couples mapped layers and bare body areas; generated geometry receipts are replayed.
 `thermal-map` derives coverage polygons from actual cloth and body geometry under a local-normal closure.
@@ -515,6 +516,9 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
             let mut pattern: Option<&str> = None;
             let mut measurements: Option<&str> = None;
             let mut out: Option<&str> = None;
+            let mut scenario: Option<&str> = None;
+            let mut model: Option<&str> = None;
+            let mut nedo_weights: Option<&str> = None;
             let mut i = 0;
             while i < rest.len() {
                 match rest[i] {
@@ -539,6 +543,17 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                         out = Some(v);
                         i += 2;
                     }
+                    "--scenario" | "--model" | "--nedo-weights" => {
+                        let Some(v) = rest.get(i + 1).filter(|v| !v.starts_with("--")) else {
+                            return Err(invalid(format!("bench-ingest-trio {} requires a path", rest[i])));
+                        };
+                        match rest[i] {
+                            "--scenario" => scenario = Some(v),
+                            "--model" => model = Some(v),
+                            _ => nedo_weights = Some(v),
+                        }
+                        i += 2;
+                    }
                     flag if flag.starts_with("--") => {
                         return Err(invalid(format!("unknown bench-ingest-trio option {flag}")));
                     }
@@ -557,10 +572,10 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                 (dir, pattern, measurements, out)
             else {
                 return Err(invalid(
-                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements MEAS.json --out NEW_DIR",
+                    "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
                 ));
             };
-            bench::bench_ingest_trio(dir, pattern, measurements, out)
+            bench::bench_ingest_trio(dir, pattern, measurements, out, scenario, model, nedo_weights)
         }
         ["freeze", id] | ["freeze", id, "--allow-estimates"] => {
             let snapshot = catalog()?.resolve(&Selection {

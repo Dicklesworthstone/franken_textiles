@@ -60,7 +60,7 @@ fn read<T: DeserializeOwned>(path: &str, remaining: &mut u64) -> Result<T, Refus
     serde_json::from_slice(&bytes(path, remaining)?).map_err(invalid)
 }
 
-fn read_body_request(input: &Value) -> Result<BodyRequest, Refusal> {
+pub(super) fn read_body_request(input: &Value) -> Result<BodyRequest, Refusal> {
     // Source records govern fitting and passage; keep the untouched input for the replay report.
     // Fused-only callers deliberately supply their own targets and retain that contract.
     let mut current = input.clone();
@@ -147,6 +147,46 @@ pub(super) fn run(
     let source: Value = read(pattern, &mut remaining)?;
     let request: Request = read(request, &mut remaining)?;
     let scenario_input: Value = read(scenario, &mut remaining)?;
+    run_loaded(
+        source,
+        request,
+        scenario_input,
+        || read(measurements, &mut remaining),
+        || bytes(model, &mut (512 * 1024 * 1024)),
+        nedo_weights_path,
+    )
+}
+
+/// Compose already bounded CLI inputs through the ordinary fixed-body scenario authority.
+/// Every alternative still starts from a fresh solver and retains its own consumer refusals.
+pub(super) fn run_inputs(
+    source: Value,
+    request: Request,
+    scenario_input: Value,
+    body_input: Value,
+    model_bytes: Vec<u8>,
+    nedo_weights_path: Option<&str>,
+) -> Result<Value, Refusal> {
+    run_loaded(
+        source,
+        request,
+        scenario_input,
+        || Ok(body_input),
+        || Ok(model_bytes),
+        nedo_weights_path,
+    )
+}
+
+fn run_loaded(
+    source: Value,
+    request: Request,
+    scenario_input: Value,
+    load_body: impl FnOnce() -> Result<Value, Refusal>,
+    load_model: impl FnOnce() -> Result<Vec<u8>, Refusal>,
+    nedo_weights_path: Option<&str>,
+) -> Result<Value, Refusal> {
+    // File callers keep model loading after scenario, comparison and pattern admission. Preloaded
+    // callers reuse that same ordering rather than maintaining a second fit/drape composition.
     if scenario_input["schema"] == "ftx-drape-scenario-matrix/1" {
         let matrix: matrix::Request = serde_json::from_value(scenario_input).map_err(invalid)?;
         matrix.validate()?;
@@ -173,8 +213,8 @@ pub(super) fn run(
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
         let prepared = matrix.prepare(source)?;
-        let body_input: Value = read(measurements, &mut remaining)?;
-        let bytes = bytes(model, &mut (512 * 1024 * 1024))?;
+        let body_input = load_body()?;
+        let bytes = load_model()?;
         return run_matrix(
             request,
             matrix,
@@ -196,8 +236,8 @@ pub(super) fn run(
     );
     let nedo_weights = load_scenario_nedo_weights(any_nedo, nedo_weights_path)?;
     let prepared = PreparedInput::new(source, &scenario.options)?;
-    let body_input: Value = read(measurements, &mut remaining)?;
-    let bytes = bytes(model, &mut (512 * 1024 * 1024))?;
+    let body_input = load_body()?;
+    let bytes = load_model()?;
     let model_sha256 = sha256_hex(&bytes);
     let model = AnnyData::from_bytes(&bytes, false).and_then(AnnyModel::from_data);
     let body_request = read_body_request(&body_input);

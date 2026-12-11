@@ -17,6 +17,8 @@ mod outfit;
 mod surface_water;
 #[path = "accepted_body_workflow/thermal_bridges.rs"]
 mod thermal_bridges;
+#[path = "support/bench_observations.rs"]
+mod bench_observations;
 
 #[test]
 fn finite_grid_linked_vertex_moves_reach_native_and_portable_selected_body_workflows() {
@@ -2946,6 +2948,198 @@ fn simulated_round_preserves_the_import_refusal_in_its_own_verdict() {
     assert!(result["viewer"].is_null());
     assert!(!dir.join("ws/rounds/000/sim/sim_report.json").exists());
     assert_eq!(std::fs::read(dir.join("fit.json")).unwrap(), original);
+}
+
+#[test]
+fn bench_trio_replays_actual_fixed_body_drapes_and_retains_budget_refusals() {
+    let dir = setup();
+    let bytes = model_bytes_with_rig(true);
+    let accepted = receipt(&sha256_hex(&bytes));
+    std::fs::write(dir.join("model.ftxbody"), &bytes).unwrap();
+    let body_input = json!({"schema":"ftx-scenario-body/1","accepted_body_fit":accepted,
+        "arm_abduction_deg":35.0,"measurements":{"wearer":{"stature_mm":1111.0}}});
+    save(&dir.join("body-input.json"), &body_input);
+
+    let mut pattern: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/materials/synthetic-scenario-pattern.json"
+    ))
+    .unwrap();
+    let width = std::f64::consts::TAU * 180.0;
+    pattern["pieces"][0]["vertices"]["b"][0] = json!(width);
+    pattern["pieces"][0]["vertices"]["c"][0] = json!(width);
+    pattern["pieces"][0]["placement"]["radius_mm"] = json!(180.0);
+    pattern["pieces"][0]["placement"]["x0"] = json!(width / 2.0);
+    save(&dir.join("pattern.json"), &pattern);
+    let original_pattern = std::fs::read(dir.join("pattern.json")).unwrap();
+
+    let mut scenario = json!({"schema":"ftx-drape-scenario/1",
+        "options":{"spacing":100.0,"sew_steps":3,"drape_steps":3,"step":0.001},
+        "fit_spec":{},"max_mesh_points":4096,"max_vertex_frames":1000000});
+    save(&dir.join("scenario.json"), &scenario);
+    let archetypes = ["woven_linen", "bovine_leather", "performance_knit"];
+    let input_dir = dir.join("bench-inputs");
+    std::fs::create_dir(&input_dir).unwrap();
+    for archetype in archetypes {
+        let observations = bench_observations::make_synthetic_observations(archetype, true);
+        save(
+            &input_dir.join(format!("{archetype}.json")),
+            &serde_json::to_value(observations).unwrap(),
+        );
+    }
+    let run = |binary: &str, prefix: &[&str], out_dir: &str| {
+        let output = Command::new(binary)
+            .current_dir(&dir)
+            .args(prefix)
+            .args([
+                "bench-ingest-trio",
+                "bench-inputs",
+                "--pattern",
+                "pattern.json",
+                "--measurements",
+                "body-input.json",
+                "--out",
+                out_dir,
+                "--scenario",
+                "scenario.json",
+                "--model",
+                "model.ftxbody",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{} / {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let raw: Value = serde_json::from_slice(&output.stdout).unwrap();
+        raw.get("result").unwrap_or(&raw).clone()
+    };
+
+    let mut simulations = Vec::new();
+    for (binary, prefix, out_dir) in [
+        (
+            env!("CARGO_BIN_EXE_ftx"),
+            &["--json", "materials"][..],
+            "trio-ftx",
+        ),
+        (env!("CARGO_BIN_EXE_ftx-materials"), &[][..], "trio-companion"),
+    ] {
+        let summary = run(binary, prefix, out_dir);
+        assert_eq!(summary["all_simulation_ready"], true);
+        assert_eq!(summary["all_real_specimen_qualified"], false);
+        assert_eq!(summary["any_synthetic_lab_only"], true);
+        assert_eq!(summary["fit_claim"], false);
+        assert_eq!(summary["simulation"]["status"], "available");
+        let simulation = &summary["simulation"]["result"];
+        assert_eq!(simulation["schema"], "ftx-material-scenario-study/1");
+        assert_eq!(simulation["scenario"]["body_input"], body_input);
+        assert_eq!(simulation["scenario"]["body_fit"]["source_fit"], accepted);
+        assert_eq!(
+            simulation["scenario"]["body_fit"]["shape_source"]["refitted"],
+            false
+        );
+        let saved = std::fs::read(dir.join(out_dir).join("scenario_study.json")).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap(), *simulation);
+        assert_eq!(summary["simulation"]["report_sha256"], sha256_hex(&saved));
+
+        let rows: BTreeMap<_, _> = simulation["simulations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| (row["key"].as_str().unwrap(), &row["evaluation"]))
+            .collect();
+        assert_eq!(rows.len(), 4);
+        for key in [
+            "baseline",
+            "woven_linen",
+            "bovine_leather",
+            "performance_knit",
+        ] {
+            let row = rows[key];
+            assert_eq!(row["status"], "available", "{key}: {row}");
+            let result = &row["result"];
+            assert_eq!(
+                result["body_geometry_sha256"],
+                simulation["scenario"]["body_geometry_sha256"]
+            );
+            assert_eq!(
+                result["scenario_sha256"],
+                simulation["scenario"]["scenario_sha256"]
+            );
+            assert!(!result["positions_m"].as_array().unwrap().is_empty());
+            assert!(result["charged_vertex_frames"].as_u64().unwrap() > 0);
+            assert_eq!(result["physical_validation_claim"], false);
+        }
+        let baseline_mass = rows["baseline"]["result"]["metrics"]["cloth_mass_kg"]
+            .as_f64()
+            .unwrap();
+        assert!(baseline_mass > 0.0);
+        for row in summary["archetypes"].as_array().unwrap() {
+            let key = row["archetype"].as_str().unwrap();
+            let result = &rows[key]["result"];
+            let mass = result["metrics"]["cloth_mass_kg"].as_f64().unwrap();
+            let density_ratio = row["mechanics"]["areal_density_g_m2"].as_f64().unwrap() / 200.0;
+            assert!((mass / baseline_mass - density_ratio).abs() < 1e-10, "{key}");
+            assert_ne!(
+                mass, baseline_mass,
+                "{key} must reach the real inertia model"
+            );
+            let bound_path = dir
+                .join(out_dir)
+                .join(row["files"]["bound_pattern_json"].as_str().unwrap());
+            let bound_bytes = std::fs::read(bound_path).unwrap();
+            assert_eq!(row["bound_pattern_sha256"], sha256_hex(&bound_bytes));
+            let bound: Value = serde_json::from_slice(&bound_bytes).unwrap();
+            assert_eq!(bound["pieces"], pattern["pieces"]);
+            assert_eq!(bound["seams"], pattern["seams"]);
+            assert_eq!(
+                result["pattern_sha256"],
+                sha256_hex(&serde_json::to_vec(&bound).unwrap())
+            );
+        }
+        simulations.push(simulation.clone());
+    }
+    assert_eq!(simulations[0], simulations[1]);
+    assert_eq!(
+        std::fs::read(dir.join("pattern.json")).unwrap(),
+        original_pattern
+    );
+    assert_eq!(std::fs::read(dir.join("model.ftxbody")).unwrap(), bytes);
+    assert_eq!(read(&dir.join("body-input.json")), body_input);
+
+    // Scalar readiness cannot turn an unrun numerical alternative into a successful drape.
+    // This valid but insufficient shared work budget must retain every real production refusal.
+    scenario["max_vertex_frames"] = json!(1);
+    save(&dir.join("scenario.json"), &scenario);
+    let refused = run(
+        env!("CARGO_BIN_EXE_ftx-materials"),
+        &[],
+        "trio-budget-refused",
+    );
+    assert_eq!(refused["all_simulation_ready"], true);
+    let result = &refused["simulation"]["result"];
+    assert_eq!(
+        result["scenario"]["body_geometry_sha256"],
+        simulations[0]["scenario"]["body_geometry_sha256"]
+    );
+    let rows = result["simulations"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        let evaluation = &row["evaluation"];
+        assert_eq!(evaluation["status"], "refused", "{row}");
+        assert!(
+            evaluation["refusal"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("vertex-frame")
+        );
+        assert!(evaluation.get("result").is_none());
+    }
+    assert_eq!(
+        read(&dir.join("trio-budget-refused/scenario_study.json")),
+        *result
+    );
 }
 
 #[test]
