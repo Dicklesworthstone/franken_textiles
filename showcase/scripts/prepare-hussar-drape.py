@@ -146,40 +146,27 @@ def outline(piece, n=16):
     return np.array(points)
 
 
-def inside(points, polygon):
-    """Whether each 2D point lies inside a closed polygon (even-odd rule)."""
-    x, y = points[:, 0][:, None], points[:, 1][:, None]
-    x1, y1 = polygon[:, 0][None, :], polygon[:, 1][None, :]
-    x2, y2 = np.roll(polygon[:, 0], -1)[None, :], np.roll(polygon[:, 1], -1)[None, :]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        crosses = ((y1 > y) != (y2 > y)) & (x < x1 + (y - y1) * (x2 - x1) / (y2 - y1))
-    return crosses.sum(axis=1) % 2 == 1
-
-
-OVERLAY_SHARE = 0.6
-
-
 def overlays(pattern):
-    """The pieces cut separately and applied on top of a draped one (a cuff, a pane), drawn in the host's own frame:
-    piece id -> host piece id, for each piece left out of the drape (no placement) of which at least OVERLAY_SHARE of
-    its area lies inside one draped piece of the same garment (`garment::` prefix). An underlay lies beneath, and a
-    piece laid out elsewhere (a strip at the origin) has no host; neither is an overlay."""
-    draped = [p for p in pattern["pieces"] if p.get("placement") and p.get("sim") is not False]
+    """The pieces cut separately and applied on top of a draped one (a cuff, a pane, a stripe, a fur strip, a sash worn
+    over the trousers): piece id -> [(host piece id, the outline it covers in the host's millimetres)]. Each says where
+    it goes with `applied_on`: {"piece": HOST, "outline": [[x, y], ...]} in HOST's frame, or a list of them; without an
+    outline, the piece is drawn in HOST's own frame and its own outline is used. HOST is named without the piece's own
+    `garment::` prefix, or in full for another garment of the outfit. Only a piece that says so is drawn: a piece laid
+    out at the origin can overlap a draped one by chance (a layout guide, a garter on the waistband)."""
+    draped = {p["id"] for p in pattern["pieces"] if p.get("placement") and p.get("sim") is not False}
     found = {}
     for piece in pattern["pieces"]:
-        if piece in draped or "underlay" in piece["id"]:
+        if piece["id"] in draped or not piece.get("applied_on"):
             continue
-        shape = outline(piece)
-        lo, hi = shape.min(axis=0), shape.max(axis=0)
-        grid = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 24), np.linspace(lo[1], hi[1], 24)), -1).reshape(-1, 2)
-        grid = grid[inside(grid, shape)]
-        if len(grid) == 0:
-            continue
-        garment = piece["id"].rsplit("::", 1)[0] if "::" in piece["id"] else ""
-        share, host = max(((float(inside(grid, outline(h)).mean()), h["id"]) for h in draped
-                           if (h["id"].rsplit("::", 1)[0] if "::" in h["id"] else "") == garment), default=(0.0, None))
-        if share >= OVERLAY_SHARE:
-            found[piece["id"]] = host
+        garment = piece["id"].rsplit("::", 1)[0] + "::" if "::" in piece["id"] else ""
+        # one place, or several (a stripe over a seam lies half on each panel)
+        places = piece["applied_on"] if isinstance(piece["applied_on"], list) else [piece["applied_on"]]
+        for place in places:
+            host = place["piece"] if "::" in place["piece"] else garment + place["piece"]
+            if host not in draped:
+                raise ValueError(f"{piece['id']}: applied on {host}, which is not draped")
+            shape = np.array(place["outline"], dtype=float) if "outline" in place else outline(piece)
+            found.setdefault(piece["id"], []).append((host, shape))
     return found
 
 
@@ -254,7 +241,7 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         # "INSTANCE:VERTEX": split at the last colon, as a joint outfit's instances are "GARMENT::PIECE.R"
         corners = [(piece["vertices"][c.rsplit(":", 1)[1]], i) for c, i in mesh["corners"].items()
                    if c.rsplit(":", 1)[0] == key and c.rsplit(":", 1)[1] in piece["vertices"]]
-        hosted = [p for p in pattern["pieces"] if applied.get(p["id"]) == piece["id"]]
+        hosted = [(p, shape) for p in pattern["pieces"] for host, shape in applied.get(p["id"], []) if host == piece["id"]]
         # Button stations are the short drawn marks on a corded panel; other pieces' drawn marks are match marks.
         if not piece.get("decor") and not hosted:
             continue
@@ -265,8 +252,8 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         affine, *_ = np.linalg.lstsq(source_xy, target_xy, rcond=None)
         if np.abs(source_xy @ affine - target_xy).max() > 5e-4:
             raise ValueError(f"{key}: the board layout is not an affine image of the pattern piece")
-        for p in hosted:
-            ring = np.c_[outline(p), np.ones(len(outline(p)))] @ affine
+        for p, shape in hosted:
+            ring = np.c_[shape, np.ones(len(shape))] @ affine
             patches.append({"instance": key, "piece": p["id"], "cloth": cloth_of(p, pattern),
                             "outline": [round(float(v), 5) for v in ring.flatten()]})
         if not piece.get("decor"):

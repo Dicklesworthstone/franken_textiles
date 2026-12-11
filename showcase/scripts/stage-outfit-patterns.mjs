@@ -42,6 +42,31 @@ const OUTFITS = {
     cloak: "cloak", pelt: "pelt", gear: "gear", bracer: "bracer" } },
 };
 const WEARERS = ["toddler-2y", "child-5y"];
+// A sash or belt worn at the waist is not draped; on the whole-outfit figure it is drawn as a band of its own cloth on
+// the garments it is worn over (their directories), on every piece measured from the waist (placement y0_landmark
+// "waist"). Its height comes from its pattern: the sash shows a third of its cut width (sash.py cuts 2.6 x the shown
+// height, folded), the belt its own width. The sash sits from 0.75 of its height below the waist to 0.25 above; a belt
+// over it on its middle, otherwise centred on the waist.
+const WORN = {
+  zouave: ["trousers", "vest", "shirt"], "zouave-turban": ["trousers", "shirt"], "hussar-pelisse": ["pelisse"],
+  "prussian-tunic": ["tunic"], viking: ["tunic"],
+};
+function wornAtWaist(outfit, flatOf, ids) {
+  const hosts = (WORN[outfit] ?? []).filter(d => ids.includes(d));
+  const extent = (pc, k) => { const v = Object.values(pc.vertices).map(q => q[k]); return Math.max(...v) - Math.min(...v); };
+  const sash = flatOf.sash?.pieces.find(p => p.id === "sash"), belt = flatOf.gear?.pieces.find(p => p.id === "belt");
+  const shown = sash ? extent(sash, 0) / 2.6 : 0, worn = [];
+  const band = (dir, pc, lo, hi) => ({ ...pc, id: `${dir}::${pc.id}`, sim: false,
+    cut: { ...(pc.cut ?? {}), material: pc.cut?.material ?? flatOf[dir].fabric?.name ?? "cloth" },
+    applied_on: hosts.flatMap(h => flatOf[h].pieces.filter(q => q.placement?.y0_landmark === "waist").map(q => {
+      const y0 = q.placement.y0 ?? 0;
+      return { piece: `${h}::${q.id}`, outline: [[-2000, y0 + lo], [2000, y0 + lo], [2000, y0 + hi], [-2000, y0 + hi]] };
+    })) });
+  if (!hosts.length) return worn;
+  if (sash) worn.push(band("sash", sash, -0.75 * shown, 0.25 * shown));
+  if (belt) { const c = sash ? -0.25 * shown : 0, w = extent(belt, 1); worn.push(band("gear", belt, c - w / 2, c + w / 2)); }
+  return worn;
+}
 const CARD = { width: 840, height: 560 };
 const json = p => JSON.parse(readFileSync(p, "utf8"));
 // Reference pictures stay private: nothing published may point at them. A round whose sheet, fit targets or PDF text
@@ -106,6 +131,16 @@ function packDrape(sim, packing, out, publicDir, label) {
   if (summary.sourcePc2Sha256 !== recorded) throw new Error(`${packed}: packed from another recording`);
   return { name, source: `${publicDir}/${name}`,
     recording: { sourcePc2Sha256: summary.sourcePc2Sha256, layoutIntegrity: summary.layoutIntegrity, geometryIntegrity: summary.geometryIntegrity } };
+}
+/** The colours the stage paints a package in: each cloth its pieces and applied pieces name (CLOTH_COLOURS, refusing
+ *  one it lacks) and the costume's braid colours. */
+function clothsOf(packageJson, outfit, wearer) {
+  const layout = json(packageJson);
+  const labels = new Set([...Object.values(layout.cloth ?? {}), ...(layout.patches ?? []).map(p => p.cloth)]
+    .flatMap(c => c.split(" / ")));
+  const missing = [...labels].filter(c => !(c in CLOTH_COLOURS));
+  if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.join(", ")} (scripts/outfit-cloth.mjs)`);
+  return { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer) };
 }
 /** An admitted native drape: settled with no gating flag. */
 const admitted = dir => {
@@ -206,10 +241,13 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         // pattern and the packer (which never overwrites a different drape): a new drape, a re-marked round or a
         // changed packer gets new files, and one already packed from all three is kept (packing re-runs the contact
         // check, about a minute).
-        const packing = JSON.stringify(scrub({ ...json(pattern), meta: flatPattern.meta, pieces: flatPattern.pieces }), null, 1) + "\n";
-        const { source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
+        // the garment's pieces named by the cloth they are cut from (its own fabric for a piece without one)
+        const clothed = { ...flatPattern, pieces: flatPattern.pieces.map(p => ({ ...p,
+          cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatPattern.fabric?.name ?? "cloth" } })) };
+        const packing = JSON.stringify(scrub({ ...json(pattern), meta: clothed.meta, pieces: clothed.pieces }), null, 1) + "\n";
+        const { name, source, recording } = packDrape(sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/${garment}`,
           `${outfit}-${wearer}-${garment}`);
-        entry.drape = { closed, source, recording };
+        entry.drape = { closed, source, recording, cloths: clothsOf(path.join(out, `${name}.json`), outfit, wearer) };
       }
       data[outfit][wearer][garment] = entry;
       console.log(`${outfit} ${wearer} ${garment}: flat ${entry.flat.status} (${entry.flat.round}); drape ${entry.drape ? (entry.drape.closed ? "packed (front closed)" : "packed") : gating.length ? `refused: ${gating.join("; ").slice(0, 90)}` : "none"}`);
@@ -232,22 +270,17 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
     }
     if (chosen) {
       const ids = chosen.request.garments.map(g => g.id);
-      const pieces = ids.flatMap(id => flatOf[id].pieces.map(p => ({ ...p, id: `${id}::${p.id}`,
-        cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatOf[id].fabric?.name ?? "cloth" } })));
+      const pieces = [...ids.flatMap(id => flatOf[id].pieces.map(p => ({ ...p, id: `${id}::${p.id}`,
+        cut: { ...(p.cut ?? {}), material: p.cut?.material ?? flatOf[id].fabric?.name ?? "cloth" } }))),
+        ...wornAtWaist(outfit, flatOf, ids)];
       const first = flatOf[ids[0]];
       const packing = JSON.stringify(scrub({ schema: first.schema, units: first.units, style: "JOINT_OUTFIT",
         meta: { title: `${outfit} (${ids.join(", ")})` }, fabric: first.fabric, pieces, seams: [] }), null, 1) + "\n";
       const out = path.join(PUBLIC, outfit, wearer, "outfit");
       mkdirSync(out, { recursive: true });
       const packed = packDrape(chosen.sim, packing, out, `/exhibits/outfits/${outfit}/${wearer}/outfit`, `${outfit}-${wearer}-outfit`);
-      const layout = json(path.join(out, `${packed.name}.json`));
-      const labels = new Set([...Object.values(layout.cloth ?? {}), ...(layout.patches ?? []).map(p => p.cloth)]
-        .flatMap(c => c.split(" / ")));
-      const missing = [...labels].filter(c => !(c in CLOTH_COLOURS));
-      if (missing.length) throw new Error(`${outfit} ${wearer}: no colour for cloth ${missing.join(", ")} (scripts/outfit-cloth.mjs)`);
       ensembles[outfit][wearer] = { source: packed.source, recording: packed.recording,
-        garments: ids.map(id => dirToGarment[id]),
-        cloths: { colours: Object.fromEntries([...labels].sort().map(c => [c, CLOTH_COLOURS[c]])), trims: trimOf(outfit, wearer) } };
+        garments: ids.map(id => dirToGarment[id]), cloths: clothsOf(path.join(out, `${packed.name}.json`), outfit, wearer) };
       console.log(`${outfit} ${wearer} outfit: ${chosen.run} packed (${ids.join(", ")})`);
     }
   }

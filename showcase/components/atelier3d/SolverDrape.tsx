@@ -335,18 +335,41 @@ export default function SolverDrape(props: SolverDrapeProps) {
           colourOf(pack.cloth[panel] ?? "", panel);
           for (let v = lo; v < hi; v++) tone.toArray(ct, v * 3);
         }
+        // The mesh's own spacing on the board (median triangle edge), the smallest patch the colours can show.
+        const edges: number[] = [];
+        for (let t = 0; t < pack.triangles.length; t += 3 * 7) {
+          const a = pack.triangles[t], b = pack.triangles[t + 1];
+          edges.push(Math.hypot(flat[a * 2] - flat[b * 2], flat[a * 2 + 1] - flat[b * 2 + 1]));
+        }
+        edges.sort((p, q) => p - q);
+        const spacing = edges[edges.length >> 1] ?? 0;
         for (const patch of pack.patches ?? []) {
           const range = pack.panels[patch.instance], ring = patch.outline;
           if (!range) continue;
           colourOf(patch.cloth, patch.instance);
+          // A patch narrower than the mesh (a 10 mm stripe on a 20 mm mesh) would catch only scattered vertices: it
+          // also takes the vertices within half a spacing of its outline, so it shows as an even band.
+          let area = 0, perimeter = 0;
+          for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+            area += ring[j] * ring[i + 1] - ring[i] * ring[j + 1];
+            perimeter += Math.hypot(ring[i] - ring[j], ring[i + 1] - ring[j + 1]);
+          }
+          // the shoelace sum is twice the area; a strip's width is twice its area over its perimeter
+          const width = perimeter > 0 ? Math.abs(area) / perimeter : 0;
+          const reach = width < 1.5 * spacing ? 0.5 * spacing : 0;
           for (let v = range[0]; v < range[1]; v++) {
             const x = flat[v * 2], y = flat[v * 2 + 1];
-            let hit = false;
+            let hit = false, near = Infinity;
             for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
-              const yi = ring[i + 1], yj = ring[j + 1];
-              if ((yi > y) !== (yj > y) && x < ring[i] + (y - yi) * (ring[j] - ring[i]) / (yj - yi)) hit = !hit;
+              const xi = ring[i], yi = ring[i + 1], xj = ring[j], yj = ring[j + 1];
+              if ((yi > y) !== (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi)) hit = !hit;
+              if (reach > 0) {
+                const dx = xj - xi, dy = yj - yi, len2 = dx * dx + dy * dy;
+                const u = len2 > 0 ? Math.max(0, Math.min(1, ((x - xi) * dx + (y - yi) * dy) / len2)) : 0;
+                near = Math.min(near, Math.hypot(x - xi - u * dx, y - yi - u * dy));
+              }
             }
-            if (hit) tone.toArray(ct, v * 3);
+            if (hit || near <= reach) tone.toArray(ct, v * 3);
           }
         }
       }

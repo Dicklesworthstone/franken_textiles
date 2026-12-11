@@ -16,7 +16,8 @@ const SolverDrape = dynamic(() => import("../atelier3d/SolverDrape"), { ssr: fal
 export type DrapeRecording = { sourcePc2Sha256: string; layoutIntegrity: string; geometryIntegrity: string };
 export type OutfitDrapeEntry = { garment: string; name: string; wearer: Wearer; source: string; recording: DrapeRecording;
   stature: number; jacket: boolean; closed: boolean;
-  /** For the whole outfit: each piece's cloth, and the garment whose look (weave, sheen, buttons) the cloth takes. */
+  /** For the whole outfit: each piece's cloth, and the garment whose look (weave, sheen, buttons) the cloth takes: the
+   *  outermost (the request lists them from the innermost out), the one most of the figure shows. */
   cloths?: SolverDrapeProps["cloths"]; look?: string };
 /** The garments of an outfit draped together, per size (outfit-ensembles.json). */
 export type OutfitEnsemble = { source: string; recording: DrapeRecording; garments: string[];
@@ -78,11 +79,12 @@ export default function OutfitDrape({ outfit, drapes: single, ensembles = {} }:
   const drapes: OutfitDrapeEntry[] = WEARERS.flatMap(w => {
     const e = ensembles[w.id];
     const whole = e ? [{ garment: WHOLE, name: "Whole outfit", wearer: w.id, source: e.source, recording: e.recording,
-      stature: w.statureM, jacket: false, closed: false, cloths: e.cloths, look: e.garments[0] }] : [];
+      stature: w.statureM, jacket: false, closed: false, cloths: e.cloths, look: e.garments.at(-1) }] : [];
     return [...whole, ...single.filter(d => d.wearer === w.id)];
   });
   const sizes = WEARERS.filter(w => drapes.some(d => d.wearer === w.id));
-  const [wearer, setWearer] = useState<Wearer>(sizes.at(-1)!.id);
+  // open on the oldest size draped as a whole outfit, else the oldest size draped at all
+  const [wearer, setWearer] = useState<Wearer>((sizes.filter(w => ensembles[w.id]).at(-1) ?? sizes.at(-1)!).id);
   const garments = drapes.filter(d => d.wearer === wearer);
   const [garment, setGarment] = useState(garments[0].garment);
   const [framing, setFraming] = useState({ preset: "Front" });
