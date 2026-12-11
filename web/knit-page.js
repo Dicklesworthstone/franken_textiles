@@ -4090,6 +4090,10 @@ runDrapeBtn.addEventListener("click", async () => {
     if (!["wrist", "convex", "palm", "knuckle", "full"].includes(handCollider)) {
       throw new Error("Choose a supported hand collider (wrist, convex, palm, knuckle, or full).");
     }
+    const footCollider = document.getElementById("drapeFeet")?.value || "ankle";
+    if (!["ankle", "convex"].includes(footCollider)) {
+      throw new Error("Choose a supported foot collider (ankle or convex).");
+    }
     const patch = document.getElementById("drapePatch").value;
     if (!["", "all", "boundary", "selvedge"].includes(patch)) throw new Error("Choose a supported patch report.");
     const patchRung1 = document.getElementById("drapePatchRung1").value;
@@ -4108,6 +4112,7 @@ runDrapeBtn.addEventListener("click", async () => {
       use_priors: document.getElementById("drapePriors").value === "true",
       ...(skinning !== "lbs" ? { skinning } : {}),
       ...(handCollider !== "wrist" ? { hand_collider: handCollider } : {}),
+      ...(footCollider !== "ankle" ? { foot_collider: footCollider } : {}),
       ...(patch ? { audit_patch: patch } : {}),
       ...(patchRung1 ? { audit_patch_rung1: patchRung1 } : {}) };
     if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > MAX_DRAPE_INPUT_BYTES) {
@@ -4200,7 +4205,7 @@ document.getElementById("drapeNedoWeightsFile").addEventListener("change", async
 });
 
 for (const id of ["drapePattern", "drapeMaterial", "drapeMeasurements", "drapeBodyFit", "drapeModel", "drapePriors",
-  "drapeArm", "drapeSkinning", "drapeHands", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep",
+  "drapeArm", "drapeSkinning", "drapeHands", "drapeFeet", "drapeSewSteps", "drapeGravitySteps", "drapeSettleSteps", "drapeStep",
   "drapeTolerance", "drapeSelfContact", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "drapeBendingModel",
   "drapeAirDrag", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeTimeSubdivision",
   "drapePatch", "drapePatchRung1"]) {

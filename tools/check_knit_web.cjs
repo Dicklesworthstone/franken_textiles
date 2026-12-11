@@ -169,6 +169,7 @@ for (const id of [
 for (const [selectId, allowed] of [
   ["drapeSkinning", new Set(["lbs", "dqs"])],
   ["drapeHands", new Set(["wrist", "convex", "palm", "knuckle", "full"])],
+  ["drapeFeet", new Set(["ankle", "convex"])],
   ["drapeNewtonStrategy", new Set(["projected_newton", "adaptive_ilu", "trust_region_steihaug", "nedo", "nedo_fixed"])],
   ["drapeIntegrator", new Set(["implicit_euler", "generalized_alpha"])],
   ["drapeBendingModel", new Set(["quadratic", "discrete_shells"])],
@@ -434,6 +435,7 @@ elMap.exportBodyDesignMode.value = "file";
 elMap.bodyDesign_garment.value = "pullover";
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeFeet.value = "ankle";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
@@ -2543,12 +2545,19 @@ await elMap.runDrape.handlers.click();
 assert.equal(posted.length, beforeBadDrapeBody);
 assert.match(elMap.error.textContent, /hand collider/);
 elMap.drapeHands.value = "knuckle";
+elMap.drapeFeet.value = "shoe";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.length, beforeBadDrapeBody);
+assert.match(elMap.error.textContent, /foot collider/);
+elMap.drapeFeet.value = "convex";
 await elMap.runDrape.handlers.click();
 const dqsDrapeReq = posted.at(-1);
 assert.equal(dqsDrapeReq.payload.skinning, "dqs");
 assert.equal(dqsDrapeReq.payload.hand_collider, "knuckle");
+assert.equal(dqsDrapeReq.payload.foot_collider, "convex");
 elMap.drapeSkinning.value = "lbs";
 elMap.drapeHands.value = "wrist";
+elMap.drapeFeet.value = "ankle";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNedoIterations.value = "8";
 elMap.drapeIntegrator.value = "implicit_euler";
@@ -2563,6 +2572,7 @@ await elMap.runDrape.handlers.click();
 const drapeReqDefault = posted.at(-1);
 assert.equal(Object.hasOwn(drapeReqDefault.payload, "skinning"), false);
 assert.equal(Object.hasOwn(drapeReqDefault.payload, "hand_collider"), false);
+assert.equal(Object.hasOwn(drapeReqDefault.payload, "foot_collider"), false);
 const points = [[0, 0, 0], [0.1, 0, 0], [0, 0, 0.1]];
 const rung1Audit = {
   zone_id: "selvedge",

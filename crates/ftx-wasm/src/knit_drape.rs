@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ftx_body::{AnnyData, AnnyModel, HandCollider, Pose, SkinningMode};
+use ftx_body::{AnnyData, AnnyModel, FootCollider, HandCollider, Pose, SkinningMode};
 use ftx_core::{Refusal, RefusalCode, Vec3, receipt::sha256_hex};
 use ftx_drape::cloth::local_patch_audit::{LocalPatchAuditConfig, audit_flagged_patch};
 use ftx_drape::knit::{
@@ -174,6 +174,9 @@ pub struct KnitDrapeRequest {
     /// Hand collider cut (`"wrist"` default knit-scenario cap; `"palm"`, `"knuckle"`, `"full"`, or `"convex"`).
     #[serde(default = "default_hand_collider_wrist")]
     pub hand_collider: HandCollider,
+    /// Foot collider cut (`"ankle"` default knit-scenario cap; `"convex"` encloses each foot in a closed hull).
+    #[serde(default = "default_foot_collider_ankle")]
+    pub foot_collider: FootCollider,
     /// Bounded physical schedule and explicit self-contact choice.
     #[serde(default)]
     pub settings: KnitDrapeSettings,
@@ -194,6 +197,10 @@ fn default_arm_angle() -> f64 {
 
 fn default_hand_collider_wrist() -> HandCollider {
     HandCollider::Wrist
+}
+
+fn default_foot_collider_ankle() -> FootCollider {
+    FootCollider::Ankle
 }
 
 fn invalid(message: impl Into<String>) -> Refusal {
@@ -365,6 +372,9 @@ pub fn knit_drape_json_with_nedo(
     }
     if !request.hand_collider.is_wrist() {
         body_input["hand_collider"] = json!(request.hand_collider);
+    }
+    if !request.foot_collider.is_ankle() {
+        body_input["foot_collider"] = json!(request.foot_collider);
     }
     if let Some(report) = &request.body_fit_json {
         body_input["accepted_body_fit"] = parse::<Value>(report, "accepted body fit")?;
@@ -856,6 +866,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(bad_hands.code, RefusalCode::InvalidDocument);
+        let bad_feet = knit_drape_json(
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","foot_collider":"shoe"}"#,
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(bad_feet.code, RefusalCode::InvalidDocument);
 
         let parsed_default: KnitDrapeRequest = parse(
             r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}"}"#,
@@ -864,14 +880,16 @@ mod tests {
         .unwrap();
         assert!(parsed_default.skinning.is_lbs());
         assert!(parsed_default.hand_collider.is_wrist());
+        assert!(parsed_default.foot_collider.is_ankle());
 
         let parsed_opt_in: KnitDrapeRequest = parse(
-            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"dqs","hand_collider":"knuckle","settings":{"adaptive_barrier":{},"time_subdivision":true}}"#,
+            r#"{"pattern_json":"{}","material_json":"{}","measurements_json":"{}","skinning":"dqs","hand_collider":"knuckle","foot_collider":"convex","settings":{"adaptive_barrier":{},"time_subdivision":true}}"#,
             "req",
         )
         .unwrap();
         assert_eq!(parsed_opt_in.skinning, SkinningMode::DualQuaternion);
         assert_eq!(parsed_opt_in.hand_collider, HandCollider::Knuckle);
+        assert_eq!(parsed_opt_in.foot_collider, FootCollider::Convex);
         assert_eq!(
             parsed_opt_in.settings.adaptive_barrier,
             Some(AdaptiveBarrierPolicy::default())

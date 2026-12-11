@@ -126,7 +126,8 @@ enclosing each hand in a closed 3D convex hull so browser drapes cover displayed
 wired across both browser workbenches, workers and round handoffs), `foot_collider` (`"convex"`
 canonical default omitted from settings JSON, enclosing each foot in a closed 3D convex hull distal
 to the trimmed ankle cap so ankle-level cuffs clear the displayed foot; `"ankle"` explicit legacy
-override; recorded on `sim_report.json["foot_collider"]` whenever not `"ankle"`), and `hand_pose` (`"open"` default
+override; recorded on `sim_report.json["foot_collider"]` whenever not `"ankle"`, wired across
+Pattern, Materials, and Knit workbenches, workers, scenarios, and round handoffs), and `hand_pose` (`"open"` default
 omitted from JSON; `"tucked"` for long-sleeve donning, emitting `sim_report.json["hand_pose"]` and
 `body.hand_diagnostics`), `newton_strategy`
 (`ProjectedNewton` default omitted from JSON;
