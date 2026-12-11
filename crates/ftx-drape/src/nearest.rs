@@ -27,6 +27,11 @@ struct Node {
 pub struct NearestTree {
     vertices: Vec<Vec3>,
     triangles: Vec<[usize; 3]>,
+    /// Connected-component representative ID per triangle (shared-vertex union-find).
+    component: Vec<u32>,
+    /// True iff `triangles` contains two or more vertex-disconnected shell components
+    /// (e.g., a trimmed wrist/ankle cap opposite a separate convex hand/foot hull).
+    has_multiple_components: bool,
     order: Vec<usize>,
     nodes: Vec<Node>,
 }
@@ -98,10 +103,13 @@ impl NearestTree {
             .iter()
             .map(|t| (vertices[t[0]] + vertices[t[1]] + vertices[t[2]]) / 3.0)
             .collect();
+        let (component, has_multiple_components) = triangle_components(vertices.len(), &triangles);
         let mut tree = Self {
             order: (0..triangles.len()).collect(),
             vertices,
             triangles,
+            component,
+            has_multiple_components,
             nodes: Vec::new(),
         };
         tree.build(0, tree.triangles.len(), &centroid);
@@ -217,9 +225,11 @@ impl NearestTree {
     }
 
     /// Moves every point closer than `clearance` (signed) back out to `q + n·clearance`, in order.
-    /// When that direct offset lands inside an opposing surface (such as across the sub-millimetre
-    /// slit between a trimmed wrist/ankle cap and a convex hand/foot hull), escapes laterally out of
-    /// the slit or along the groove bisector instead of teleporting the vertex into the body.
+    /// When the surface has multiple disconnected shell components and that direct offset lands
+    /// inside a *different* component (such as across the 0.35 mm slit between a trimmed
+    /// wrist/ankle cap and a separate convex hand/foot hull), escapes laterally out of the slit
+    /// instead of teleporting the vertex into the opposing shell. Same-component anatomical
+    /// creases (armpits, crotch) retain the exact direct projection.
     pub fn push_out(&self, points: &mut [Vec3], clearance: f64) {
         for p in points.iter_mut() {
             let n = self.nearest(*p);
@@ -227,12 +237,16 @@ impl NearestTree {
                 continue;
             }
             let cand = n.point + n.normal * clearance;
-            let cand_sd = self.signed_distance(cand);
-            if cand_sd >= 0.0 {
+            if !self.has_multiple_components {
                 *p = cand;
                 continue;
             }
             let n2 = self.nearest(cand);
+            let cand_sd = (cand - n2.point).dot(n2.normal);
+            if cand_sd >= 0.0 || self.component[n.triangle] == self.component[n2.triangle] {
+                *p = cand;
+                continue;
+            }
             let mut dirs = [Vec3::ZERO; 4];
             let n_dirs;
             if n.normal.dot(n2.normal) < -0.5 {
@@ -298,6 +312,47 @@ impl NearestTree {
             *p = best;
         }
     }
+}
+
+/// Computes a deterministic connected-component ID per triangle using shared-vertex union-find.
+fn triangle_components(n_verts: usize, triangles: &[[usize; 3]]) -> (Vec<u32>, bool) {
+    let mut parent: Vec<usize> = (0..n_verts).collect();
+    let find = |parent: &mut [usize], mut x: usize| -> usize {
+        while parent[x] != x {
+            let p = parent[x];
+            parent[x] = parent[p];
+            x = p;
+        }
+        x
+    };
+    let union = |parent: &mut [usize], a: usize, b: usize| {
+        let ra = find(parent, a);
+        let rb = find(parent, b);
+        if ra != rb {
+            if ra < rb {
+                parent[rb] = ra;
+            } else {
+                parent[ra] = rb;
+            }
+        }
+    };
+    for &[a, b, c] in triangles {
+        union(&mut parent, a, b);
+        union(&mut parent, b, c);
+    }
+    let mut comp = Vec::with_capacity(triangles.len());
+    let mut first: Option<u32> = None;
+    let mut multi = false;
+    for &[a, _, _] in triangles {
+        let r = find(&mut parent, a) as u32;
+        match first {
+            None => first = Some(r),
+            Some(f) if f != r => multi = true,
+            _ => {}
+        }
+        comp.push(r);
+    }
+    (comp, multi)
 }
 
 #[cfg(test)]
@@ -404,5 +459,32 @@ mod tests {
                 "vertex {p:?} must escape outside both boxes with >= 4.7 mm clearance, got sd={sd}"
             );
         }
+    }
+
+    #[test]
+    fn push_out_keeps_direct_projection_in_single_component_concave_crease() {
+        // Two connected planes meeting at a sharp concave V-crease (one connected shell, modelling
+        // an armpit or crotch fold narrower than `clearance`), where `cand = q + n * clearance`
+        // crosses the opposite wall of the same shell. Same-component creases must retain the
+        // exact direct `q + n * clearance` projection rather than jumping laterally out of the fold.
+        let verts = vec![
+            Vec3::new(0.0, -0.05, 0.0),     // 0: hinge bottom
+            Vec3::new(0.0, 0.05, 0.0),      // 1: hinge top
+            Vec3::new(0.001, -0.05, 0.05),  // 2: right wall bottom
+            Vec3::new(0.001, 0.05, 0.05),   // 3: right wall top
+            Vec3::new(-0.001, -0.05, 0.05), // 4: left wall bottom
+            Vec3::new(-0.001, 0.05, 0.05),  // 5: left wall top
+        ];
+        // Outward normals point into the V-groove (right wall toward -x, left wall toward +x).
+        let tris = vec![[0, 1, 3], [0, 3, 2], [0, 4, 5], [0, 5, 1]];
+        let tree = NearestTree::new(verts, tris).unwrap();
+        assert!(!tree.has_multiple_components);
+
+        let p0 = Vec3::new(0.0002, 0.0, 0.02);
+        let n = tree.nearest(p0);
+        let expected = n.point + n.normal * 0.008;
+        let mut pts = vec![p0];
+        tree.push_out(&mut pts, 0.008);
+        assert_eq!(pts[0], expected);
     }
 }
