@@ -20,6 +20,17 @@ use ftx_drape::run::{DrapeBody, DrapeOptions, drape};
 use ftx_pattern::Pattern;
 use serde_json::Value;
 
+// Fix the nominal chart body used by the original 2026-10-13 ladder (matching kat_fitted.rs
+// after 80efc68c/d6f399f8 made production fit_tape honor chart_prior sigma_mm = 35 mm on waist/hip).
+// Production callers continue to pass tape_targets(meas) directly.
+fn nominal_reference_targets(meas: &Value) -> Vec<ftx_body::TapeTarget> {
+    let mut targets = tape_targets(meas).unwrap();
+    for target in &mut targets {
+        target.sigma_mm = None;
+    }
+    targets
+}
+
 #[test]
 #[ignore = "needs the converted Anny model; minutes"]
 fn kat7_elastic_ladder() {
@@ -43,7 +54,7 @@ fn kat7_elastic_ladder() {
     let fit = fit_tape(
         &model,
         &Wearer::from_measurements(meas).unwrap(),
-        &tape_targets(meas).unwrap(),
+        &nominal_reference_targets(meas),
         &pose,
     )
     .unwrap();
