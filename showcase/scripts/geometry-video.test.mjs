@@ -248,3 +248,60 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
   assert.equal(gpu.f32ToF16(-0.5), 0);
   assert.equal(gpu.f32ToF16(1.0), 0x3c00);
 });
+
+test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costumes carry PDFs + settled drapes", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const codec = await loadTsModule("components/geometry-video/codec.ts");
+
+  // 1. Parseval energy conservation on non-square tiles: sum(x^2) == sum(X^2) within f32 precision.
+  for (const [w, h] of [[8, 12], [16, 24], [24, 16], [19, 13]]) {
+    const src = new Float32Array(w * h);
+    let spatialEnergy = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const val = 0.25 + 0.6 * Math.sin(0.37 * x + 0.19 * y) - 0.35 * Math.cos(0.71 * x - 0.53 * y);
+        src[y * w + x] = val;
+        spatialEnergy += val * val;
+      }
+    }
+    const spec = codec.dct2d(src, w, h);
+    let spectralEnergy = 0;
+    for (let i = 0; i < spec.length; i++) spectralEnergy += spec[i] * spec[i];
+    const relErr = Math.abs(spectralEnergy - spatialEnergy) / spatialEnergy;
+    assert.ok(relErr < 1e-5, `Parseval failed on ${w}x${h}: relErr=${relErr}`);
+  }
+
+  // 2. All 10 published showcase costumes carry both print PDFs and settled gunzippable .gz drapes.
+  const expectedCostumes = [
+    "dress-tunic",
+    "generals-tunic",
+    "hussar-dolman",
+    "hussar-pelisse",
+    "landsknecht",
+    "prussian-tunic",
+    "renaissance-dress",
+    "viking",
+    "zouave",
+    "zouave-turban",
+  ];
+  const outfitsRoot = join(showcaseRoot, "public/exhibits/outfits");
+  async function walk(dir) {
+    const out = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...(await walk(full)));
+      else out.push(full);
+    }
+    return out;
+  }
+  for (const costume of expectedCostumes) {
+    const files = await walk(join(outfitsRoot, costume));
+    const pdfs = files.filter((f) => f.endsWith(".pdf"));
+    const drapes = files.filter((f) => f.endsWith(".gz"));
+    assert.ok(pdfs.length >= 4, `${costume}: expected >= 4 PDFs, found ${pdfs.length}`);
+    assert.ok(drapes.length >= 1, `${costume}: expected >= 1 settled .gz drape, found ${drapes.length}`);
+    // Verify at least one settled .gz drape inflates cleanly to non-empty geometry bytes.
+    const raw = gunzipSync(await readFile(drapes[0]));
+    assert.ok(raw.byteLength > 1024, `${costume}: inflated drape too small (${raw.byteLength} B)`);
+  }
+});

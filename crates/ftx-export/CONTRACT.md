@@ -1444,6 +1444,36 @@ cell geometry across both tile boundaries, preserve source-order invariance and 
 grids/page counts. Source-operation guides do not establish a complete physically qualified
 hand-knitting procedure. These chart guarantees do not imply that an AYAB raster represents both beds.
 
+## Geometry Video (`.ftxgv` v2), 10-bit `.y4m`, and Wrinkle Spectrum Diagnostics (`geometry_video`)
+
+`geometry_video` encodes draped multi-panel garment trajectories as pattern-aligned per-panel
+orthonormal 2D-DCT + temporal-DPCM `.ftxgv` v2 streams (`encode_sequence`, `decode_sequence`,
+`decode_standalone_zlib`, `encode_and_verify_sequence`), exports 10-bit `3W×H` planar grayscale
+YUV4MPEG2 hardware-video streams (`export_luma3w_y4m_10bit`), and computes per-panel spatial/temporal
+wrinkle and ringing diagnostics (`analyze_wrinkle_spectrum`).
+
+- **Wire format (`.ftxgv` v2):** RFC 1950 ZLIB (`miniz_oxide::*_zlib`) wrapping a fixed 48-byte
+  little-endian header (`magic = "FTGV"`, `version = 2`, flags mask `KNOWN_FLAGS_MASK = 0x01 | 0x02 | 0x04 | 0x08`:
+  `FLAG_HARMONIC_GUTTER`, `FLAG_WELD_SEAMS`, `FLAG_SIMULATE_420`, `FLAG_EMBED_FLAT_UV`, atlas `(W, H)`,
+  frame/vertex/panel/seam counts, `f32`-snapped `BBox3`, DCT quantization step), followed by optional
+  quantized flat 2D UVs (`u16` per axis) when `FLAG_EMBED_FLAT_UV` is set, panel tile descriptors,
+  XOR-delta active seam bitsets (`FLAG_WELD_SEAMS`), and zigzag-ordered temporal-DPCM DCT blocks.
+- **Bounds & fail-closed admission:** Decoders refuse ZLIB decompression bombs expanding past
+  `MAX_FTGV_RAW_BYTES` (`64 MiB`), atlas dimensions `0` or `> MAX_ATLAS_DIM` (`2048`), unknown flag
+  bits outside `KNOWN_FLAGS_MASK`, mismatched magic/version, truncated headers/UV/seam bitsets, and
+  out-of-range vertex/panel indices with structured `GeometryVideoError` (never panicking or OOMing).
+- **Numerical invariants & cross-language parity:** Orthonormal 2D-DCT uses `ftx_core::det::cos`
+  (zero platform `libm` calls, satisfying Parseval's theorem within `< 1e-12` relative energy error);
+  panels and seams sort in canonical UTF-8/code-unit order (`BTreeMap`); union-find seam welding
+  projects every active sewn seam connected component to one canonical 3D coordinate (`0.0000 mm`
+  hairline crack) identically in Rust (`geometry_video.rs`), `wasm32`, and browser TypeScript
+  (`showcase/components/geometry-video/codec.ts`).
+- **Four-Claims no-claim boundary:** `.ftxgv`, `.y4m`, and wrinkle diagnostics are **display,
+  diagnostics, and web-replay transport ONLY**. Decoded vertex coordinates are NEVER authoritative
+  for flat-pattern lengths, contact admission, collision auditing, or physical garment fit (those
+  remain solely on exact FP64 flat-pattern and drape-solver outputs, and physical fit requires a
+  muslin or dressed photo).
+
 ## Saved knitting documents (`FTX-K17`, `FTX-K18`)
 
 `knit::export_knit_document` is the shared byte authority for `ftx knit export`, `ftx knit draft`

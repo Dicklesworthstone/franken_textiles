@@ -19,6 +19,9 @@ ftx-trace = { path = "../ftx-trace" }
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+miniz_oxide.workspace = true
+
 [features]
 parallel = ["ftx-drape/parallel"]
 frankentorch = ["ftx-drape/frankentorch"]
