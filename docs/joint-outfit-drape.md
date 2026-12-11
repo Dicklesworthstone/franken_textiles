@@ -73,15 +73,18 @@ A request may instead **declare** the order: `"layered": true` lists the garment
 (trousers, then a tunic worn over them). Each composed piece then carries its garment's `outfit_layer`
 (0 innermost; a source piece may not set it). When the combined start fails cloth-cloth admission, one more
 start repair runs after the existing ones: every outer garment's torso panels are lifted radially outside
-the inner garments' cloth across their overlap, and inner cloth sticking out ahead of them is tucked
-behind (the lapped-front separation, in the outer panel's torso frame), innermost layer first; then each
-lapped front is lifted outside its mirror without tucking the mirror inward (it already lies on the
-garments under it). The result goes through the same full contact admission as any start; when it is
-refused, the same passes are tried on each earlier relaxation checkpoint (a garment's own start can need
-one from before its legs crossed), the latest admitted winning. When all are refused the start's refusal
-says so among its repairs. The report records `start_layer_repair` (welded-vertex moves summed
-over the passes, the largest displacement) and the advisory "outfit garments separated into their declared
-layers in the starting placement". An undeclared request is unchanged.
+the inner garments' cloth across their overlap, and inner torso cloth sticking out ahead of them is tucked
+behind (the lapped-front separation, in the outer panel's torso frame), innermost layer first; a leg or
+sleeve is never tucked, as that would push it toward the torso's axis, into the other leg or the body's
+side. Then each lapped front is lifted outside its mirror without tucking the mirror inward (it already lies
+on the garments under it). This is tried on the legs as they lie and on each leg-separation candidate; each
+result goes through the same full contact admission as any start. When all are refused, the same passes
+are tried on each earlier relaxation checkpoint (a garment's own start can need one from before its legs
+crossed), the latest admitted winning. When all are refused the start's refusal says so among its
+repairs. The report records `start_layer_repair` (welded-vertex moves summed over the passes, the largest
+displacement), a leg separation or earlier checkpoint it used under their own receipts, and the advisory
+"outfit garments separated into their declared layers in the starting placement". An undeclared request
+is unchanged.
 
 The garment default and all effective piece material selections are resolved and frozen before meshing.
 The composed pattern uses those exact snapshots, preserving independent evidence consent, material roles

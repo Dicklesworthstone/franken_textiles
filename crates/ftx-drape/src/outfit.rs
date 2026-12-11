@@ -27,7 +27,7 @@ pub struct Garment {
     pub pattern: Value,
 }
 
-/// An explicit, bounded joint simulation request. Garment order does not imply layer ordering.
+/// An explicit, bounded joint simulation request. Garment order implies layer ordering only when `layered` is set.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {

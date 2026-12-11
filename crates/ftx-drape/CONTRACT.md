@@ -959,6 +959,18 @@ friction, attached weight, disabled behavior, frozen replay and drafted jacket/t
   placement. Only welds owned exclusively by the same leg move, by at most one mesh spacing.
   The rebuilt start passes the same body, material and cloth-contact checks. The report records
   how many welded vertices moved and their maximum displacement in millimetres.
+- Layered outfit start (`outfit::Input::layered`: garments listed from the innermost out, each composed
+  piece carrying `outfit_layer`): after the leg and lapped-front repairs fail, each outer garment's torso
+  panels are lifted radially outside the inner garments' cloth across their overlap and inner torso cloth
+  ahead of them is tucked behind (the lapped-front separation in the outer panel's torso frame, innermost
+  layer first); then each lapped front is lifted outside its mirror without tucking it. This is tried on the
+  legs as they lie and on each leg-separation candidate, on the relaxed start and then on every earlier
+  relaxation checkpoint, the latest admitted winning; every candidate passes the same body, material,
+  cloth-contact and displayed-body checks. The report records `start_layer_repair` (welded-vertex moves
+  summed over the passes, the largest displacement in mm), any leg separation and checkpoint under their own
+  receipts, and the advisory "outfit garments separated into their declared layers in the starting
+  placement". When every attempt is refused, the start's refusal says so among its repairs. Without
+  `layered` nothing changes: overlapping garment starts refuse rather than invent an order.
 - Offset ramp: when an edge of the start passes closer to the body than the cloth offset ξ, contact
   starts at half the smallest distance. `run_phase` tries up to eight increments bounded by 0.25 mm,
   retaining more than a tenth of each preceding gap, including for partial increments. Unsafe final

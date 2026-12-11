@@ -1252,8 +1252,6 @@ fn separate_leg_positions(
         .next()
 }
 
-/// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg,
-/// returning first the `x = 0` candidate and (when distinct) the shared-seam-midline candidate.
 /// Each welded vertex's leg (right, left, neither), or `None` when the scene has no pair of opposing legs.
 fn leg_side_owners(scene: &Scene) -> Option<Vec<[bool; 3]>> {
     let mut owners = vec![[false; 3]; scene.solver.x.len()];
@@ -1272,6 +1270,8 @@ fn leg_side_owners(scene: &Scene) -> Option<Vec<[bool; 3]>> {
     (legs == [true, true]).then_some(owners)
 }
 
+/// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg,
+/// returning first the `x = 0` candidate and (when distinct) the shared-seam-midline candidate.
 fn separated_leg_starts(
     scene: &Scene,
     clearance_m: f64,
@@ -1562,6 +1562,9 @@ fn separate_lapped_torso_positions(
 /// The piece key a layered outfit request (`outfit::Input::layered`) sets on each composed piece: its garment's place
 /// from the innermost out (0 innermost). A source piece never carries it.
 pub const OUTFIT_LAYER: &str = "outfit_layer";
+
+/// The layered start repair's own refusal when no declared layer overlaps another (nothing was lifted or tried).
+const NOTHING_TO_LIFT: &str = "the declared outfit layers have nothing to lift at this start";
 
 /// The lapped mirrored torso pairs (inner, outer instance): the same pairs `layer_lapped_pairs` offset at wrap.
 fn lapped_torso_pairs(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize)> {
@@ -1885,20 +1888,18 @@ pub(crate) fn build_scene_resolved_with_options(
                         let clearance = params.thickness + params.dhat;
                         let spacing = material.options.spacing * MM;
                         let legs = leg_side_owners(&scene);
+                        // (the scene, the layer moves and largest move in mm, the leg moves and largest in mm)
+                        type Layered = (Scene, usize, f64, usize, f64);
                         let mut layered =
-                            |base: &StartState,
-                             welded: Vec<Vec3>|
-                             -> Result<(Scene, usize, f64), Refusal> {
+                            |base: &StartState, welded: Vec<Vec3>| -> Result<Layered, Refusal> {
                                 let mut bases = vec![(welded.clone(), 0usize, 0.0_f64)];
                                 if let Some(owners) = &legs {
                                     bases.extend(separate_leg_position_candidates(
                                         &welded, owners, clearance, spacing,
                                     ));
                                 }
-                                let mut last = Refusal::new(
-                                    RefusalCode::IntersectingStart,
-                                    "no outfit layer to separate",
-                                );
+                                let mut last =
+                                    Refusal::new(RefusalCode::IntersectingStart, NOTHING_TO_LIFT);
                                 for (positions, leg_moved, leg_max) in bases {
                                     let (positions, moved, max_move) = match separated_positions(
                                         &scene,
@@ -1921,8 +1922,10 @@ pub(crate) fn build_scene_resolved_with_options(
                                         Ok(built) => {
                                             return Ok((
                                                 built,
-                                                moved + leg_moved,
-                                                max_move.max(leg_max) / MM,
+                                                moved,
+                                                max_move / MM,
+                                                leg_moved,
+                                                leg_max / MM,
                                             ));
                                         }
                                         Err(refusal)
@@ -1939,11 +1942,25 @@ pub(crate) fn build_scene_resolved_with_options(
                                 }
                                 Err(last)
                             };
+                        // Each repair is recorded under its own receipt: the layers moved, and the legs when a
+                        // leg-separation candidate was the one admitted.
+                        let repaired = |(mut candidate, moved, max_mm, legs, legs_mm): Layered| {
+                            candidate.start_layer_separation =
+                                (moved > 0).then_some((moved, max_mm));
+                            candidate.start_leg_separation = (legs > 0).then_some((legs, legs_mm));
+                            candidate
+                        };
                         match layered(&scene.start, scene.solver.x.clone()) {
-                            Ok((mut candidate, moved, max_mm)) => {
+                            Ok(found) => {
+                                let mut candidate = repaired(found);
                                 candidate.start_backtracked_from = scene.start_backtracked_from;
-                                candidate.start_layer_separation = Some((moved, max_mm));
                                 next_scene = Some(candidate);
+                            }
+                            Err(refusal) if refusal.message == NOTHING_TO_LIFT => {
+                                layer_refusal = Some(
+                                    "The declared outfit layers had nothing to lift at the relaxed start."
+                                        .to_string(),
+                                );
                             }
                             Err(refusal)
                                 if matches!(
@@ -1974,9 +1991,9 @@ pub(crate) fn build_scene_resolved_with_options(
                                     layered(checkpoint, welded)
                                 },
                             )?;
-                            if let Some((_, (mut candidate, moved, max_mm))) = found {
+                            if let Some((_, found)) = found {
+                                let mut candidate = repaired(found);
                                 candidate.start_backtracked_from = Some(rejected);
-                                candidate.start_layer_separation = Some((moved, max_mm));
                                 next_scene = Some(candidate);
                             } else if let Some(note) = layer_refusal.as_mut() {
                                 note.push_str(

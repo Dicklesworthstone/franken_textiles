@@ -1760,6 +1760,15 @@ fn legacy_casing_beside_an_unsimulated_piece_loads_only_meshed_instances() {
 fn layered_garment_starts_are_lifted_apart_in_their_declared_order() {
     let mut input = input();
     input.garments[1].pattern = input.garments[0].pattern.clone();
+    let unlayered = prepare(&input, &options()).unwrap();
+    assert!(
+        unlayered.pattern().raw()["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("outfit_layer").is_none()),
+        "an unlayered request marks no layers"
+    );
     input.layered = true;
     let prepared = prepare(&input, &options()).unwrap();
     let raw = prepared.pattern().raw();

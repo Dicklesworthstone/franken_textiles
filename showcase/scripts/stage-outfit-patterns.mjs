@@ -43,9 +43,9 @@ const OUTFITS = {
 };
 const WEARERS = ["toddler-2y", "child-5y"];
 // A sash or belt worn at the waist is not draped; on the whole-outfit figure it is drawn as a band of its own cloth on
-// the garments it is worn over (their directories), on every piece measured from the waist (placement y0_landmark
-// "waist"). Its height comes from its pattern: the sash shows a third of its cut width (sash.py cuts 2.6 x the shown
-// height, folded), the belt its own width. The sash sits from 0.75 of its height below the waist to 0.25 above; a belt
+// the garments it is worn over (their directories), on every draped piece measured from the waist (placement
+// y0_landmark "waist", the default). Its height comes from its pattern: the sash shows its cut width / 2.6 (sash.py
+// cuts it 2.6 x the height it shows, hemmed and folded in thirds), the belt its own width. The sash sits from 0.75 of its height below the waist to 0.25 above; a belt
 // over it on its middle, otherwise centred on the waist.
 const WORN = {
   zouave: ["trousers", "vest", "shirt"], "zouave-turban": ["trousers", "shirt"], "hussar-pelisse": ["pelisse"],
@@ -58,7 +58,8 @@ function wornAtWaist(outfit, flatOf, ids) {
   const shown = sash ? extent(sash, 0) / 2.6 : 0, worn = [];
   const band = (dir, pc, lo, hi) => ({ ...pc, id: `${dir}::${pc.id}`, sim: false,
     cut: { ...(pc.cut ?? {}), material: pc.cut?.material ?? flatOf[dir].fabric?.name ?? "cloth" },
-    applied_on: hosts.flatMap(h => flatOf[h].pieces.filter(q => q.placement?.y0_landmark === "waist").map(q => {
+    applied_on: hosts.flatMap(h => flatOf[h].pieces.filter(q => q.placement && q.sim !== false
+      && (q.placement.y0_landmark ?? "waist") === "waist").map(q => {
       const y0 = q.placement.y0 ?? 0;
       return { piece: `${h}::${q.id}`, outline: [[-2000, y0 + lo], [2000, y0 + lo], [2000, y0 + hi], [-2000, y0 + hi]] };
     })) });
@@ -286,12 +287,13 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
   }
 }
 // The card picture of an outfit for the wardrobe section (/media/cards/outfit-ID.webp). A draped outfit's card is its
-// sewn 3D stage, captured by scripts/render-exhibit-cards.mjs (re-run it after a drape changes); it is left alone here
+// sewn 3D stage (the whole outfit where there is one), captured by scripts/render-exhibit-cards.mjs (re-run it after a drape changes); it is left alone here
 // once it exists. Any other outfit gets its first garment's pattern sheet on paper (age 5, or age 2 when it is not
 // made at age 5), the pieces filled in the costume's cloth colour (a look, not a fabric).
 for (const [outfit, { garments }] of Object.entries(OUTFITS)) {
   const card = path.join(SITE, "public/media/cards", `outfit-${outfit}.webp`);
-  const draped = Object.values(data[outfit]).some(sizes => Object.values(sizes).some(e => e.drape));
+  const draped = Object.keys(ensembles[outfit]).length > 0
+    || Object.values(data[outfit]).some(sizes => Object.values(sizes).some(e => e.drape));
   if (draped && existsSync(card)) continue;
   const first = Object.keys(garments)[0];
   const wearer = ["child-5y", "toddler-2y"].find(w => data[outfit][w]?.[first]);
