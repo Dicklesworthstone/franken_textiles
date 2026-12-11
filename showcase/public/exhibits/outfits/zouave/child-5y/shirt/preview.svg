@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="738.192mm" height="674.001mm" viewBox="0 0 738.192 674.001" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SHIRT" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="white cotton"]>.cut path{fill:#f3efe6}g[data-material="white cotton"]>.sew path,g[data-material="white cotton"]>.grain *,g[data-material="white cotton"]>.fold *{stroke:#6b6457}.decor-soutache *{stroke:#c8322e;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="738.192mm" height="674.001mm" viewBox="0 0 738.192 674.001" fp:schema="fabric-pattern/1" data-style="ZOUAVE_SHIRT" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}g[data-material="white cotton"]>.cut path{fill:#f3efe6}g[data-material="white cotton"]>.sew path,g[data-material="white cotton"]>.grain *,g[data-material="white cotton"]>.fold *,g[data-material="white cotton"]>.internal-draw *,g[data-material="white cotton"]>.internal-cut *{stroke:#6b6457}.decor-soutache *{stroke:#c8322e;stroke-opacity:.92}.decor-embroidery *{stroke:#d9b45a;stroke-opacity:.92}</style>
 <title>ZOUAVE_SHIRT master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="738.192" height="674.001" fill="#fff"/>
 <g id="piece-back" data-piece="back" data-instance="back" data-name="BACK" data-qty="1" data-mirror="false" data-material="white cotton" data-on-fold="cb" data-fold-mode="half" data-size="1100 mm stature" data-sa-mm="10" data-grain-default="false">
@@ -107,7 +107,7 @@
 <g id="piece-sleeve_R-internal-draw" class="internal-draw">
 </g>
 <g id="piece-sleeve_R-internal-cut" class="internal-cut">
-<path d="M558.785,410 L558.785,360" fill="none" stroke="#000" stroke-width="0.25"/>
+<path d="M558.785,408.61 L558.785,358.61" fill="none" stroke="#000" stroke-width="0.25"/>
 </g>
 <g id="piece-sleeve_R-drills" class="drills">
 </g>
@@ -118,7 +118,7 @@
 <text x="529.8" y="167.954" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Fabric: white cotton</text>
 <text x="529.8" y="173.024" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">SA included: 10 mm</text>
 <text x="529.8" y="178.094" font-size="3.9" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.47" fill="#000" data-kind="label">Round 0</text>
-<text x="582.875" y="385.654" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">slit 50 mm, faced with a bias strip</text>
+<text x="582.875" y="384.264" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">slit 50 mm, faced with a bias strip</text>
 </g>
 <g id="piece-sleeve_R-decor-soutache" class="decor-soutache">
 </g>
@@ -215,6 +215,7 @@
 <g id="piece-wrist_band_R-internal-draw" class="internal-draw">
 <path d="M20,512.81 L183,512.81" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 <path d="M32.5,524.81 L31.83,522.31 L30,520.48 L27.5,519.81 L25,520.48 L23.17,522.31 L22.5,524.81 L23.17,527.31 L25,529.14 L27.5,529.81 L30,529.14 L31.83,527.31 L32.5,524.81 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M178.5,524.81 L166.5,524.81" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-wrist_band_R-internal-cut" class="internal-cut">
 </g>
@@ -230,6 +231,7 @@
 <text x="104.684" y="504.493" font-size="1.42" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.17" fill="#000" data-kind="label">White cotton, interfaced; folded in half to 24 mm. The sleeve hem is gathered to 148 mm into it; 15 mm overlap, one button.</text>
 <text x="187.418" y="513.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">fold</text>
 <text x="27.885" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">button</text>
+<text x="187.505" y="525.464" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">buttonhole</text>
 </g>
 <g id="piece-wrist_band_R-decor-soutache" class="decor-soutache">
 </g>

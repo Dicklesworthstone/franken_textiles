@@ -51,9 +51,10 @@ const lightness = hex => { const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.sli
 const attr = s => s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 const unescapeXml = s => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-/** The master pattern SVG of a costume garment with each piece filled in its cloth's colour, stitching, grain and fold
- *  in a thread that shows on it, braid and embroidery in the costume's trim colours and the small print (labels,
- *  notches, drill holes) hidden; the full-size files keep everything. Refuses a cloth missing from CLOTH_COLOURS. */
+/** The master pattern SVG of a costume garment with each piece filled in its cloth's colour; stitching, grain, fold and
+ *  the marks (buttons, buttonholes, slits, the places of bought fittings) in a thread that shows on it; braid and
+ *  embroidery in the costume's trim colours; the small print (labels, notches, drill holes) hidden. The full-size files
+ *  keep everything. Refuses a cloth missing from CLOTH_COLOURS. */
 export function clothSheet(svg, outfit, wearer) {
   const cloths = [...new Set([...svg.matchAll(/data-material="([^"]*)"/g)].map(m => unescapeXml(m[1])))];
   const parts = c => c in STRIPES ? [] : c.split(" / ");
@@ -73,10 +74,11 @@ export function clothSheet(svg, outfit, wearer) {
       fill = `url(#cloth-${i})`; base = a;
     } else fill = base = CLOTH_COLOURS[c];
     const thread = lightness(base) > 160 ? "#6b6457" : "#fffdf8", g = `g[data-material="${attr(c)}"]`;
-    return `${g}>.cut path{fill:${fill}}${g}>.sew path,${g}>.grain *,${g}>.fold *{stroke:${thread}}`;
+    return `${g}>.cut path{fill:${fill}}${g}>.sew path,${g}>.grain *,${g}>.fold *,${g}>.internal-draw *,${g}>.internal-cut *` +
+      `{stroke:${thread}}`;
   }).join("");
   return svg.replace(/(<svg[^>]*>)/, `$1<defs>${defs.join("")}</defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}` +
-    `.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}${rules}` +
+    `.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}${rules}` +
     `.decor-soutache *{stroke:${soutache};stroke-opacity:.92}.decor-embroidery *{stroke:${embroidery};stroke-opacity:.92}</style>`);
 }
 

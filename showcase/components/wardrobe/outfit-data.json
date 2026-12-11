@@ -81,7 +81,7 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 169/169 checks",
@@ -104,7 +104,7 @@
    "sash": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 84/84 checks",
@@ -252,7 +252,7 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 188/188 checks",
@@ -275,7 +275,7 @@
    "sash": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 84/84 checks",
@@ -379,7 +379,7 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 147/147 checks",
@@ -529,7 +529,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 235/235 checks",
@@ -560,7 +560,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -639,7 +639,7 @@
    "dolman": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 213/213 checks",
@@ -670,7 +670,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -701,7 +701,7 @@
    "breeches": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 194/194 checks",
@@ -774,7 +774,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 284/284 checks",
@@ -830,7 +830,7 @@
    "pelisse": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "004",
+     "round": "005",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 265/265 checks",
@@ -861,7 +861,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "006",
+     "round": "007",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -965,7 +965,7 @@
    "helmet": {
     "program": null,
     "flat": {
-     "round": "002",
+     "round": "003",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 163/163 checks",
@@ -1044,7 +1044,7 @@
    "trousers": {
     "program": "zouave_trousers",
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 172/172 checks",
@@ -1067,7 +1067,7 @@
    "cap": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 152/152 checks",
@@ -1117,7 +1117,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1137,11 +1137,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-e2dcc7430f37",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-7b54738edf55",
      "recording": {
-      "sourcePc2Sha256": "e2dcc7430f372cf05ef6daec9014b3e51ab02f81fda4772dd45d8cf11dcde61c",
-      "layoutIntegrity": "sha256-6ZtlciZH98M33CE2U6IL/8QrK0Tj9AzibzpdBL9lqiY=",
-      "geometryIntegrity": "sha256-KBdMw8A01WMm662wdkc8x7I2oKzukck7m1XnWPmmwtU="
+      "sourcePc2Sha256": "7b54738edf55b1abe97beac4119ef82e07bb26df68951e2172184a64ff14c8e3",
+      "layoutIntegrity": "sha256-QtzSsK7QdK8klQGggbou+YSknb8CibwIm14N+MRzHrM=",
+      "geometryIntegrity": "sha256-ARHQgnNbB/qvXOuRwcRPXrv640ydElE/kdksdmy3+/k="
      }
     }
    },
@@ -1173,7 +1173,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 273/273 checks",
@@ -1193,11 +1193,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-fe5dde2705e0",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-72ab5fadb80f",
      "recording": {
-      "sourcePc2Sha256": "fe5dde2705e0152d5bc6f7fb0dc73394adcb75b1bca6735d98f602b0a81f048c",
-      "layoutIntegrity": "sha256-rlgvfIAygsliZ0r7flZGmYpO6wKax6R6WNJNhWeqXhg=",
-      "geometryIntegrity": "sha256-yX2OwFEMO7H4f7RqPkCThSATDigrWDlPqt9RWyR2HDM="
+      "sourcePc2Sha256": "72ab5fadb80f146ea88d7b904dc363ae7a3ce7082c23a23615bce75e7fec676e",
+      "layoutIntegrity": "sha256-Le9EaK1+mQl2l8DvMf5rsH6gtmGtxNBpBlw1SBgUBB4=",
+      "geometryIntegrity": "sha256-FBnppEdfgq4XYDe3VLDSTEAfkEpfIqtqkkTlHvpOsqY="
      }
     }
    },
@@ -1231,7 +1231,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
@@ -1251,11 +1251,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-3e82ae265428",
+     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-661101e07ad9",
      "recording": {
-      "sourcePc2Sha256": "3e82ae2654283b5c2378d281e6238cb52259fc385b4f346218c99a95869a3060",
-      "layoutIntegrity": "sha256-3HOZtANuOaTLFEwwk09JLz1c0nfYQWCbdrwJOQmwlPA=",
-      "geometryIntegrity": "sha256-EAlB0JOoeisGDPb5uG6JFuz3GGuVwqoN60iBLnHWWjU="
+      "sourcePc2Sha256": "661101e07ad9db5be2ed12074067843622d78dd273256d48bc9d4556077e6f2e",
+      "layoutIntegrity": "sha256-0BfvXzahtn1VqShMvKua+ptwezbrhB5IIA5N666Q2GU=",
+      "geometryIntegrity": "sha256-4FDCu/EeF2u5ICyKRbMCl1XncDecfx8BdGg3/BOtyuI="
      }
     }
    },
@@ -1287,7 +1287,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "009",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 295/295 checks",
@@ -1307,11 +1307,11 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-9ffde1b3e38b",
+     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-fb9e2bbc1e54",
      "recording": {
-      "sourcePc2Sha256": "9ffde1b3e38b8a4ab4c7fed7ac81cdd2d6a272b3e3555ad2f60c2d852b83499e",
-      "layoutIntegrity": "sha256-+MMSI5w878jCZpf07+UZPTmo2Gs3OBTg8VBjcXlZlK8=",
-      "geometryIntegrity": "sha256-veKbaieMVrpo+kRCu1Gg071bCLSBeP5pr/bzq4K6O3o="
+      "sourcePc2Sha256": "fb9e2bbc1e54afbaa03aae952b86f664829dad630191443ea615d5365f263c90",
+      "layoutIntegrity": "sha256-1L0FP8rgj7gWGZpF/Na7Ycx1TU6NgC8IydVZZc29WA8=",
+      "geometryIntegrity": "sha256-RKiF2NMRI8P7bQcVmRQ7ccL0p9Cp1ReIcmfN/C3nVec="
      }
     }
    },
@@ -1345,7 +1345,7 @@
    "doublet": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "007",
+     "round": "008",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 392/392 checks",
@@ -1376,7 +1376,7 @@
    "shirt": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 210/210 checks",
@@ -1445,7 +1445,7 @@
    "hat": {
     "program": null,
     "flat": {
-     "round": "003",
+     "round": "004",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 232/232 checks",
@@ -1530,7 +1530,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 125/125 checks",
@@ -1607,7 +1607,7 @@
    "pelt": {
     "program": null,
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 188/188 checks",
@@ -1632,7 +1632,7 @@
    "tunic": {
     "program": "zouave_bolero",
     "flat": {
-     "round": "005",
+     "round": "006",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 125/125 checks",
@@ -1701,7 +1701,7 @@
    "cloak": {
     "program": null,
     "flat": {
-     "round": "000",
+     "round": "001",
      "status": "CONVERGED",
      "basis": {
       "exports": "PASS: 150/150 checks",

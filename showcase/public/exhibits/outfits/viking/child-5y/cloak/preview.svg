@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="895.726mm" height="947.46mm" viewBox="0 0 895.726 947.46" fp:schema="fabric-pattern/1" data-style="VIKING_CLOAK" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="brown fur"]>.cut path{fill:#7a5a3c}g[data-material="brown fur"]>.sew path,g[data-material="brown fur"]>.grain *,g[data-material="brown fur"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="895.726mm" height="947.46mm" viewBox="0 0 895.726 947.46" fp:schema="fabric-pattern/1" data-style="VIKING_CLOAK" data-size="1100 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}g[data-material="brown fur"]>.cut path{fill:#7a5a3c}g[data-material="brown fur"]>.sew path,g[data-material="brown fur"]>.grain *,g[data-material="brown fur"]>.fold *,g[data-material="brown fur"]>.internal-draw *,g[data-material="brown fur"]>.internal-cut *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
 <title>VIKING_CLOAK master pattern, size 1100 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="895.726" height="947.46" fill="#fff"/>
 <g id="piece-cloak_R" data-piece="cloak" data-instance="cloak.R" data-name="CLOAK QUARTER" data-qty="2" data-mirror="true" data-material="brown fur" data-on-fold="" data-fold-mode="none" data-size="1100 mm stature" data-sa-mm="8" data-grain-default="false">
@@ -52,7 +52,7 @@
 <g id="piece-head_side_R-fold" class="fold">
 </g>
 <g id="piece-head_side_R-internal-draw" class="internal-draw">
-<path d="M112.344,871.49 L111.544,868.51 L109.364,866.34 L106.394,865.54 L103.424,866.34 L101.244,868.51 L100.444,871.49 L101.244,874.46 L103.414,876.64 L106.394,877.44 L109.364,876.64 L111.544,874.46 L112.344,871.49 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M125.944,871.49 L125.144,868.51 L122.964,866.34 L119.994,865.54 L117.014,866.34 L114.844,868.51 L114.044,871.49 L114.844,874.46 L117.014,876.64 L119.994,877.44 L122.964,876.64 L125.144,874.46 L125.944,871.49 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-head_side_R-internal-cut" class="internal-cut">
 </g>
@@ -65,7 +65,7 @@
 <text x="138.933" y="899.508" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Fabric: brown fur</text>
 <text x="138.933" y="901.475" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">SA included: 8 mm</text>
 <text x="138.933" y="903.442" font-size="1.51" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.18" fill="#000" data-kind="label">Two sides, mirrored: sew to the gusset from the nose to the back, close the jaw seam, stuff firm; glass eyes and a black felt nose at the marks.</text>
-<text x="106.851" y="872.143" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
+<text x="120.45" y="872.143" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
 </g>
 <g id="piece-head_side_R-decor-soutache" class="decor-soutache">
 </g>

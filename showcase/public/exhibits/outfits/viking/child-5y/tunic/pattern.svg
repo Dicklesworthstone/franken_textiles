@@ -30,13 +30,13 @@
 <g id="piece-back-drills" class="drills">
 </g>
 <g id="piece-back-labels" class="labels">
-<text x="317.088" y="309.655" font-size="5.5" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.66" fill="#000" data-kind="label">BACK</text>
-<text x="317.088" y="315.133" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">VIKING_TUNIC  size 1100 mm stature</text>
-<text x="317.088" y="319.779" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="317.088" y="324.426" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">Fabric: suede</text>
-<text x="317.088" y="329.073" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="317.088" y="333.719" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">Round 0</text>
-<text x="317.088" y="338.366" font-size="3.57" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.43" fill="#000" data-kind="label">Suede-look cloth, grey-brown; neck bound in dark leather (no allowance there); hem tabs cut ragged.</text>
+<text x="317.088" y="309.574" font-size="4.99" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.6" fill="#000" data-kind="label">BACK</text>
+<text x="317.088" y="314.541" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">VIKING_TUNIC  size 1100 mm stature</text>
+<text x="317.088" y="318.754" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">Cut 1 on fold</text>
+<text x="317.088" y="322.967" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">Fabric: suede</text>
+<text x="317.088" y="327.18" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="317.088" y="331.393" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">Round 0</text>
+<text x="317.088" y="335.606" font-size="3.24" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.39" fill="#000" data-kind="label">Grey-brown suede (or suede-look cloth); neck bound in dark leather (no allowance there); hem tabs cut ragged.</text>
 <text x="234.07" y="606.685" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 <text x="296.858" y="595.267" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">slit 150</text>
 </g>
@@ -76,13 +76,13 @@
 <g id="piece-front-drills" class="drills">
 </g>
 <g id="piece-front-labels" class="labels">
-<text x="103.27" y="309.533" font-size="5.18" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.62" fill="#000" data-kind="label">FRONT</text>
-<text x="103.27" y="314.698" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">VIKING_TUNIC  size 1100 mm stature</text>
-<text x="103.27" y="319.079" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">Cut 1 on fold</text>
-<text x="103.27" y="323.459" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">Fabric: suede</text>
-<text x="103.27" y="327.84" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">SA included: 10 mm</text>
-<text x="103.27" y="332.221" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">Round 0</text>
-<text x="103.27" y="336.602" font-size="3.37" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.4" fill="#000" data-kind="label">Suede-look cloth, grey-brown; neck bound in dark leather (no allowance there); hem tabs cut ragged.</text>
+<text x="103.27" y="310.656" font-size="4.7" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.56" fill="#000" data-kind="label">FRONT</text>
+<text x="103.27" y="315.338" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">VIKING_TUNIC  size 1100 mm stature</text>
+<text x="103.27" y="319.309" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Cut 1 on fold</text>
+<text x="103.27" y="323.281" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Fabric: suede</text>
+<text x="103.27" y="327.252" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">SA included: 10 mm</text>
+<text x="103.27" y="331.223" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Round 0</text>
+<text x="103.27" y="335.195" font-size="3.05" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.37" fill="#000" data-kind="label">Grey-brown suede (or suede-look cloth); neck bound in dark leather (no allowance there); hem tabs cut ragged.</text>
 <text x="181.142" y="152.919" font-size="4" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" font-weight="bold" paint-order="stroke" stroke="#fff" stroke-width="0.48" fill="#000" data-kind="fold">PLACE ON FOLD</text>
 <text x="211.608" y="134.661" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">neck slit at CF</text>
 <text x="188.384" y="101.661" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">lacing eyelets, 4 each side</text>

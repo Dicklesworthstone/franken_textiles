@@ -59,9 +59,9 @@ export const OUTFITS: Outfit[] = [
     lead: "The full hussar, black and gold at age 5 and teal and silver at age 2: a dolman crossed with rows of frogging, a fur-trimmed pelisse slung over one shoulder, white breeches, a belled shako with its cords, cockade and plume, and at age 5 a red sabretache on red slings.",
     ages: BOTH,
     garments: [
-      { id: "dolman", name: "Dolman", how: "Closed edge to edge at the centre front under 14 rows of frogging (13 at age 2), each with three ball buttons and loop ends tracing a V; a braided stand collar; pointed cuffs of three chevron lines under a Hungarian knot (the cuff itself black velvet at age 2); braid down each side of the back ending in a knot at the hip." },
-      { id: "pelisse", name: "Pelisse", how: "Roomier and longer than the dolman, with frogging and toggles and a Hungarian knot above each cuff; brown fur at age 5 and black fur at age 2 on the collar, down both fronts and round the cuffs, and round the hem at age 2.", long: true },
-      { id: "breeches", name: "Breeches", how: "White, close through the seat and leg to a knee band; at age 5 a gold Hungarian knot on each thigh and a gold braid down the outside of the leg.", lower: true },
+      { id: "dolman", name: "Dolman", how: "Closed edge to edge at the centre front under 14 rows of frogging (13 at age 2), each with three ball buttons and loop ends tracing a V; a braided stand collar; on each cuff a broad chevron band of braid with small loops curling along it, a teardrop under its point and a framed trefoil knot standing on it (the pointed cuff itself black velvet at age 2); braid down each side of the back ending in a four-loop knot at the hip." },
+      { id: "pelisse", name: "Pelisse", how: "Roomier and longer than the dolman, with frogging and toggles, and a lace band and a Hungarian knot above each fur cuff; brown fur at age 5 and black fur at age 2 on the collar, down both fronts and round the cuffs, and round the hem at age 2.", long: true },
+      { id: "breeches", name: "Breeches", how: "White, close through the seat and leg to a knee band; at age 5 a gold four-loop Hungarian knot on each thigh and a gold braid down the outside of the leg.", lower: true },
       { id: "shako", name: "Shako", how: "A crown that widens to the top, laced round its top edge; an oval cockade standing on the front, a loop of three cords down to an emblem (a wreathed ring at age 5, a heart-shaped knot at age 2), a plaited cord swagged across the front to tassels at the sides, a plume socket and a crescent peak. Black felt and gold at age 5; teal felt and silver on a black leather band at age 2." },
       { id: "gear", name: "Sabretache and slings", how: "A red cloth sabretache with a scalloped foot, laced in gold round the edge with a cypher in the middle, hung from a red sword belt on five red slings with the sabre's.", ages: ["child-5y"] },
     ],
@@ -73,8 +73,8 @@ export const OUTFITS: Outfit[] = [
     lead: "A hussar's pelisse worn as a coat, rows of gold frogging between fur-trimmed fronts: dark blue with brown fur at age 5, scarlet with dark brown fur at age 2, over dark blue trousers striped down the side.",
     ages: BOTH,
     garments: [
-      { id: "pelisse", name: "Pelisse", how: "Thirteen rows of gold frogging with toggles at age 5 (sixteen at age 2), loops on both fronts and three ball buttons a row; fur on the collar, down both fronts and round the cuffs, and round the hem at age 2; a Hungarian knot above each cuff and gold braid above the hem.", long: true },
-      { id: "trousers", name: "Trousers", how: "Straight dark blue legs: at age 5 a double gold braid down each side and a large gold Hungarian knot on each thigh; at age 2 two red cloth stripes down each side.", lower: true },
+      { id: "pelisse", name: "Pelisse", how: "Thirteen rows of gold frogging with toggles at age 5 (sixteen at age 2), loops on both fronts and three ball buttons a row; fur on the collar, down both fronts and round the cuffs, and round the hem at age 2; a gold lace band and a Hungarian knot above each fur cuff, and gold braid above the hem.", long: true },
+      { id: "trousers", name: "Trousers", how: "Straight dark blue legs: at age 5 a double gold braid down each side and on each thigh a large gold Hungarian knot of two crossing loops, its cords rising to the waist; at age 2 two red cloth stripes down each side.", lower: true },
       { id: "gear", name: "Belt and sabretache", how: "A broad belt of gold-and-red brocade closed by a gilt plate, and a red cloth sabretache laced in gold with a scalloped foot, hung at the left hip on three red slings.", ages: ["child-5y"] },
     ],
   },
@@ -87,7 +87,7 @@ export const OUTFITS: Outfit[] = [
     garments: [
       { id: "tunic", name: "Waffenrock", how: "Single-breasted, the left front over the right, eight buttons (seven at age 2) and red piping down the front edge; a scarlet stand collar at age 5 (dark green piped red at age 2), Brandenburg cuffs piped red with a green flap of three buttons, pointed shoulder straps piped red; the hem below the hip.", long: true },
       { id: "trousers", name: "Trousers", how: "Dark blue with red piping down the outside seam: at age 5 breeches full through the thigh, gathered into a knee band and bloused over the boots; at age 2 straight to the ankle.", lower: true },
-      { id: "cap", name: "Jäger shako", how: "A straight dark green body on a black band, the crown piped in red and a black leather peak, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
+      { id: "cap", name: "Jäger shako", how: "A straight dark green body on a black band, the crown piped in red and a black leather peak bound in brass, with the eagle plate and the cockade at the front.", ages: ["child-5y"] },
       { id: "helmet", name: "Pickelhaube", how: "A costume helmet of black leather over buckram: a skull of six gores, a front peak bound in brass, a sloping neck guard, a leather head band and a chin strap with square brass slides; the spike, the eagle plate and the side rosettes placed for bought fittings.", ages: ["toddler-2y"] },
       { id: "gear", name: "Belt", how: "Brown leather with a brass frame buckle; at age 5 a brown leather cartridge pouch rides on it at the left front." },
     ],

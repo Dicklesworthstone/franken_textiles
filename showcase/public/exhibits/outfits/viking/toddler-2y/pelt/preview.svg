@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="627.9mm" height="664.243mm" viewBox="0 0 627.9 664.243" fp:schema="fabric-pattern/1" data-style="VIKING_PELT" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.labels,.notches,.drills{display:none}g[data-material="grey wolf fur"]>.cut path{fill:#9a8f80}g[data-material="grey wolf fur"]>.sew path,g[data-material="grey wolf fur"]>.grain *,g[data-material="grey wolf fur"]>.fold *{stroke:#fffdf8}g[data-material="suede"]>.cut path{fill:#7a6550}g[data-material="suede"]>.sew path,g[data-material="suede"]>.grain *,g[data-material="suede"]>.fold *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:fp="urn:fabric-pattern:export:1" width="627.9mm" height="664.243mm" viewBox="0 0 627.9 664.243" fp:schema="fabric-pattern/1" data-style="VIKING_PELT" data-size="870 mm stature" data-units="mm" data-fold-mode="half"><defs></defs><style>svg>rect{fill:#fffdf8}.cut path{stroke:#202c33;stroke-width:1.6}.sew path{stroke-opacity:.7}.internal-draw *,.internal-cut *{stroke-width:.6}.labels,.notches,.drills{display:none}g[data-material="grey wolf fur"]>.cut path{fill:#9a8f80}g[data-material="grey wolf fur"]>.sew path,g[data-material="grey wolf fur"]>.grain *,g[data-material="grey wolf fur"]>.fold *,g[data-material="grey wolf fur"]>.internal-draw *,g[data-material="grey wolf fur"]>.internal-cut *{stroke:#fffdf8}g[data-material="suede"]>.cut path{fill:#7a6550}g[data-material="suede"]>.sew path,g[data-material="suede"]>.grain *,g[data-material="suede"]>.fold *,g[data-material="suede"]>.internal-draw *,g[data-material="suede"]>.internal-cut *{stroke:#fffdf8}.decor-soutache *{stroke:#3a2a1e;stroke-opacity:.92}.decor-embroidery *{stroke:#3a2a1e;stroke-opacity:.92}</style>
 <title>VIKING_PELT master pattern, size 870 mm stature (1 unit = 1 mm)</title>
 <rect x="0" y="0" width="627.9" height="664.243" fill="#fff"/>
 <g id="piece-pelt" data-piece="pelt" data-instance="pelt" data-name="PELT" data-qty="1" data-mirror="false" data-material="grey wolf fur" data-on-fold="" data-fold-mode="none" data-size="870 mm stature" data-sa-mm="8" data-grain-default="false">
@@ -118,7 +118,7 @@
 <g id="piece-head_side_R-fold" class="fold">
 </g>
 <g id="piece-head_side_R-internal-draw" class="internal-draw">
-<path d="M147.967,524.615 L147.377,522.395 L145.757,520.775 L143.537,520.185 L141.327,520.775 L139.707,522.395 L139.107,524.615 L139.707,526.825 L141.327,528.445 L143.537,529.045 L145.757,528.445 L147.377,526.825 L147.967,524.615 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
+<path d="M158.097,524.615 L157.497,522.395 L155.877,520.775 L153.667,520.185 L151.447,520.775 L149.827,522.395 L149.237,524.615 L149.827,526.825 L151.447,528.445 L153.667,529.045 L155.877,528.445 L157.497,526.825 L158.097,524.615 Z" fill="none" stroke="#000" stroke-width="0.2" stroke-dasharray="2 1"/>
 </g>
 <g id="piece-head_side_R-internal-cut" class="internal-cut">
 </g>
@@ -131,7 +131,7 @@
 <text x="168.749" y="543.704" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Fabric: grey wolf fur</text>
 <text x="168.749" y="545.394" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">SA included: 8 mm</text>
 <text x="168.749" y="547.084" font-size="1.3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.16" fill="#000" data-kind="label">Two sides, mirrored: sew to the gusset from the nose to the back, close the jaw seam, stuff firm; glass eyes and a black felt nose at the marks.</text>
-<text x="143.881" y="525.266" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
+<text x="154.004" y="525.266" font-size="3" font-family="Helvetica, Arial, sans-serif" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="0.36" fill="#000" data-kind="internal">eye</text>
 </g>
 <g id="piece-head_side_R-decor-soutache" class="decor-soutache">
 </g>
