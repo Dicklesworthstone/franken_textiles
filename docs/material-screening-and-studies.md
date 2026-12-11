@@ -46,6 +46,15 @@ original pattern as `baseline`; staged assignments and the bound single-preview 
 silently replace it. Choose the pattern default, every source piece, or selected source pieces.
 Default substitution preserves explicit lining, cuff and other piece assignments.
 
+To search garment shape using its current fabrics, enable **Search linked alterations against the
+selected body** and leave the material shortlist empty. Listed grids and adaptive discovery then
+compare each retained geometry with the unchanged baseline, preserving all original material and
+interface assignments. Supply the fit contract and selected body as usual; consumer-guided adaptive
+search still requires explicitly nominating `baseline`. Manufacturing, fresh scenarios, named cases
+and saved study inputs all support this mode. The original geometry, retained designs and any
+consumer probes still count toward their existing evaluation limits. A material-only comparison
+requires at least one alternative.
+
 Under **Stock planning mode**, choose one source for the guided comparison:
 
 - **Roll fabric** uses the declared copies, gaps and margins, or **Use the original roll-planning

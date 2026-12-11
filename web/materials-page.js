@@ -663,7 +663,7 @@ function controls() {
   const benchPreset = $("benchKitPreset")?.value || "";
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
   $("benchCheckDesign").disabled ||= !benchPreset && !has("benchCheckDesignRequest");
-  const studyReady = guided ? studyCandidates.length > 0 && (!$("guidedDesign").checked || has("fit")) : has("studyRequest");
+  const studyReady = guided ? $("guidedDesign").checked ? has("fit") : studyCandidates.length > 0 : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
     (!studyUsesBody() || (has("body") && studyBodyReady()));
@@ -674,7 +674,8 @@ function controls() {
   $("scenario").disabled ||= !scenarioInputsReady;
   $("saveStudy").disabled = !!pending || !studyInputsReady;
   $("saveScenario").disabled = !!pending || !scenarioInputsReady;
-  $("runSavedStudy").disabled = !ready || !!pending || !savedStudy || (!!savedStudy.body_model && !has("body"));
+  $("runSavedStudy").disabled = !ready || !!pending || !savedStudy || (!!savedStudy.body_model && !has("body")) ||
+    (!!savedStudy.nedo_weights && !has("drapeNedoWeightsFile"));
   $("clearSavedStudy").disabled = !savedStudy && pending?.op !== "studyImport";
   $("exports").disabled ||= !has("measurements") || !has("fit");
   $("bodyCheck").disabled ||= !has("body") || (!has("measurements") && !has("bodyFitFile")) ||
@@ -6833,7 +6834,7 @@ function showStudyCandidates() {
   }
   $("studyCandidateCount").textContent = studyCandidates.length ?
     `${studyCandidates.length} saved alternative${studyCandidates.length === 1 ? "" : "s"} plus the original baseline; limit seven. Single materials use the shared target; configurations retain their own assignments.` :
-    "No comparison alternatives added. Inspect a material in section 1, or save a configuration from section 2.";
+    "No alternative materials added. Linked alterations can use the original pattern's materials. To compare materials, inspect one in section 1 or save a configuration from section 2.";
   refreshGuidedDesignMaterials();
 }
 function guidedDesignMaterialSource(key) {
@@ -8159,7 +8160,7 @@ async function prepareStudyMessage(msg, id) {
     msg.bytes = await read("body", true);
   }
 }
-async function studyModelIdentity(bytes) {
+async function studyBinaryIdentity(bytes) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return { sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""),
     byte_length: bytes.byteLength };
@@ -8173,13 +8174,18 @@ async function saveStudyInputs(op) {
     const msg = { type: op };
     await prepareStudyMessage(msg, id);
     if (pending?.id !== id) return;
-    const model = msg.bytes ? await studyModelIdentity(msg.bytes) : undefined;
+    const weights = op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest) ? await readLocalNedoWeights() : undefined;
+    if (pending?.id !== id) return;
+    const [model, nedoWeights] = await Promise.all([
+      msg.bytes ? studyBinaryIdentity(msg.bytes) : undefined,
+      weights ? studyBinaryIdentity(weights) : undefined,
+    ]);
     if (pending?.id !== id) return;
     delete msg.bytes;
-    const raw = buildWorkbenchStudyBundle(msg, model);
+    const raw = buildWorkbenchStudyBundle(msg, model, nedoWeights);
     link("studySave", $("studySaveFiles"), { name: "workbench-study.json", text: raw, mime: "application/json" });
     studySavedFor = op; pending = null;
-    $("studySaveStatus").textContent = "Complete inputs are ready to download. No evaluation was run. Keep the matching body model separately when one is required.";
+    $("studySaveStatus").textContent = "Complete inputs are ready to download. No evaluation was run. Keep the matching body model and any requested NeDO weights separately.";
     $("status").textContent = "Study inputs prepared; download workbench-study.json to keep them."; controls();
   } catch (e) {
     if (pending?.id !== id) return;
@@ -8210,7 +8216,8 @@ function showSavedStudy() {
   $("savedStudySummary").textContent = `Frozen ${request.type === "scenario" ? "scenario" : "manufacturing"} study loaded. ` +
     "Run saved study uses these exact inputs independently of the form drafts. " + (savedStudy.body_model ?
       `Select the original body model (${savedStudy.body_model.byte_length} bytes; SHA-256 ${savedStudy.body_model.sha256}) before running.` :
-      "No body model is required.");
+      "No body model is required.") + (savedStudy.nedo_weights ?
+      ` Select the original NeDO weights (${savedStudy.nedo_weights.byte_length} bytes; SHA-256 ${savedStudy.nedo_weights.sha256}) in section 3 before running.` : "");
 }
 async function reopenStudy() {
   const file = $("savedStudyFile").files[0];
@@ -8264,13 +8271,17 @@ async function runSavedStudy() {
       msg.bytes = await read("body", true);
       if (pending?.id !== id || savedStudy !== bundle) return;
       if (msg.bytes.byteLength !== bundle.body_model.byte_length) throw Error("Choose the original body model: its byte length differs from the saved study.");
-      const model = await studyModelIdentity(msg.bytes);
+      const model = await studyBinaryIdentity(msg.bytes);
       if (pending?.id !== id || savedStudy !== bundle) return;
       if (model.sha256 !== bundle.body_model.sha256) throw Error("Choose the original body model: its SHA-256 differs from the saved study.");
     }
-    if (op === "scenario" && scenarioNeedsNedo(msg.scenarioRequest)) {
+    if (bundle.nedo_weights) {
       msg.nedoWeights = await readLocalNedoWeights();
       if (pending?.id !== id || savedStudy !== bundle) return;
+      if (msg.nedoWeights.byteLength !== bundle.nedo_weights.byte_length) throw Error("Choose the original NeDO weights: their byte length differs from the saved study.");
+      const weights = await studyBinaryIdentity(msg.nedoWeights);
+      if (pending?.id !== id || savedStudy !== bundle) return;
+      if (weights.sha256 !== bundle.nedo_weights.sha256) throw Error("Choose the original NeDO weights: their SHA-256 differs from the saved study.");
     }
     const transfer = [];
     if (msg.bytes) transfer.push(msg.bytes);
@@ -8459,6 +8470,7 @@ async function execute(op, studio = null) {
     if (["exports", "fold"].includes(op)) pending.garmentInputs = {
       pattern: msg.pattern, fit: msg.fit, sourceSha: bound.pattern_sha256,
       ...(op === "fold" ? { model: new Blob([msg.bytes]), bodyFit: msg.bodyFit ?? null,
+        ...(msg.nedoWeights ? { nedoWeights: new Blob([msg.nedoWeights]) } : {}),
         drapeSettings: { self_contact_mm: msg.selfContactMm, two_start: msg.twoStart,
           arm_abduction_deg: msg.armDeg, legs: msg.legs, leg_fraction: msg.legFraction, max_settle_steps: msg.maxSettleSteps,
           ...(msg.elasticHoldSteps !== undefined ? { elastic_hold_steps: msg.elasticHoldSteps } : {}),
@@ -9731,7 +9743,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
       "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol",
       "staticEquilibrium", "staticTolMm", "staticMaxNewton", ...REALISM_SUFFIXES.map(suffix => "drape" + suffix)].includes(id)) {
       ++roundRead; roundToken = null; window.opener = null; roundFiles.delete(id);
-      if (id === "body") showReceivedBody();
+      if (id === "body" || id === "drapeNedoWeightsFile") showReceivedBody();
     }
     const guidedKeys = guidedSourceStudies(id);
     const guidedProcessSource = guidedStudyMode() && ["cutOptions", "stockRequest", "stockPricing", "cutJobRequest",
@@ -9743,7 +9755,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
     return scenarioCasesLoading;
   });
 }
-for (const id of ["drapeLegFraction", "drapeThumbPose", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
+for (const id of ["drapeLegFraction", "drapeThumbPose", "drapeNedoIterations", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "timeMaxHalvings", "timeMaxTrials", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticTolMm", "staticMaxNewton", ...REALISM_NUM_SUFFIXES.map(suffix => "drape" + suffix)]) {
   $(id).addEventListener("input", () => {
     ++roundRead; roundToken = null; window.opener = null;
     invalidate(["fold", "heat", "vaporSurface", "coverage", ...bodyDependentStudies(id)], true);
@@ -9782,13 +9794,15 @@ $("clearCoverageBridges").onclick = () => { $("coverageBridges").value = ""; inv
 $("coverageBridges").addEventListener("change", () => invalidate(["coverage"]));
 function showReceivedBody() {
   clear(["roundBody"]); $("receivedBodyFiles").replaceChildren();
-  const model = roundFiles.get("body"), fit = roundFiles.get("bodyFitFile");
-  $("receivedBodyNote").hidden = !model && !fit;
-  $("receivedBodyNote").textContent = "Received body sources remain local immutable snapshots. Manual file choices replace them. " +
+  const model = roundFiles.get("body"), fit = roundFiles.get("bodyFitFile"), weights = roundFiles.get("drapeNedoWeightsFile");
+  $("receivedBodyNote").hidden = !model && !fit && !weights;
+  $("receivedBodyNote").textContent = "Received sources remain local immutable snapshots. Manual file choices replace them. " +
     (fit ? "Review the original fit, confirm this wearer, and choose the exact model before draping. The transferred angle selects the ordinary drape pose." :
-      "The received model will be fitted to the current measurements when you choose Re-drape.");
+      model ? "The received model will be fitted to the current measurements when you choose Re-drape." :
+      "Choose a body model before draping with the received NeDO weights.");
   if (model) link("roundBody", $("receivedBodyFiles"), { name: "body-model.ftxbody", bytes: model, mime: "application/octet-stream" });
   if (fit) link("roundBody", $("receivedBodyFiles"), { name: "body_fit.json", text: fit, mime: "application/json" });
+  if (weights) link("roundBody", $("receivedBodyFiles"), { name: "nedo-weights.ftxnedo", bytes: weights, mime: "application/octet-stream" });
 }
 function clearImportFit() {
   if (selectedImportFit !== null && roundFiles.get("fit") === selectedImportFit) roundFiles.delete("fit");
@@ -9812,7 +9826,8 @@ function offerCheckedGarment(op, msg, request) {
   const context = { fit: new Blob([effective.fit], { type: "application/json" }),
     measurements: new Blob([effective.measurements], { type: "application/json" }),
     ...(op === "fold" ? { model: input.model, bodyFit: input.bodyFit === null ? null :
-      new Blob([input.bodyFit], { type: "application/json" }), drapeSettings: input.drapeSettings } : {}) };
+      new Blob([input.bodyFit], { type: "application/json" }), drapeSettings: input.drapeSettings,
+      ...(input.nedoWeights ? { nedoWeights: input.nedoWeights } : {}) } : {}) };
   section.checkedGarment = context;
   const button = document.createElement("button"); button.type = "button"; button.textContent = "Continue checked garment in Pattern Workbench";
   button.onclick = () => {
@@ -9884,7 +9899,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
           !Number.isSafeInteger(settings.max_settle_steps) ||
           settings.max_settle_steps < 0 || settings.max_settle_steps > 256)) throw Error("Received drape settings are incomplete or outside the supported controls.");
       checkedTimeSubdivision(settings?.time_subdivision);
-      checkedNewtonStrategy(settings?.newton_strategy);
+      const newton = checkedNewtonStrategy(settings?.newton_strategy);
       checkedIntegrator(settings?.integrator);
       const checkedSchedule = checkedDrapeSchedule(settings);
       checkedElasticHoldSteps(settings?.elastic_hold_steps, checkedSchedule?.drape_steps ?? 36);
@@ -9897,6 +9912,15 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
         throw Error("Received drape arm angle must be from 0 to 180 degrees.");
       }
       const files = new Map();
+      if (newton?.kind === "nedo") {
+        if (!(m.nedoWeights instanceof Blob) || !m.nedoWeights.size || m.nedoWeights.size > 16 * 1024 * 1024) {
+          throw Error("A NeDO handoff needs its original weights, nonempty and at most 16 MiB.");
+        }
+        const bytes = await m.nedoWeights.arrayBuffer();
+        if (rev !== roundRead) return;
+        if (!bytes.byteLength || bytes.byteLength > 16 * 1024 * 1024) throw Error("Received NeDO weights exceed their input budget.");
+        files.set("drapeNedoWeightsFile", new Blob([bytes]));
+      } else if (m.nedoWeights !== undefined) throw Error("A handoff without NeDO cannot contain unused weights.");
       const inputs = traceImport ? [["pattern", "patternFile"]] : [["pattern", "patternFile"], ["measurements", "measurements"], ["fit", "fit"]];
       for (const [key, id] of inputs) {
         const blob = traceImport ? m.pattern : m.files?.[key];
@@ -9931,6 +9955,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
       }
       installPattern(files.get("patternFile"), traceImport ? `Traced pattern.json — image ${m.source_sha256}` : "Received round pattern.json");
       for (const [id, raw] of files) roundFiles.set(id, raw);
+      if (files.has("drapeNedoWeightsFile")) $("drapeNedoWeightsFile").value = "";
       if (files.has("fit")) $("fitSource").value = "file";
       $("bodyArmDeg").value = String(hasArm ? settings.arm_abduction_deg : context?.fit ? context.armDeg : 35);
       setArmPose(settings?.arm_pose);
@@ -9957,6 +9982,7 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
         "Received pattern.json, measurements.json and fit_spec.json. Originals retained in this tab. Review sources, then Freeze selections and bind before running a consumer. " +
         (context ? "Selected body sources also arrived; review them and confirm the accepted-fit association separately before draping. " : "Choose a body separately for draping. ") +
         (settings !== undefined ? "Drape controls retain the source round's posture, settling, contact and sewing-path choices. " : "") +
+        (files.has("drapeNedoWeightsFile") ? "The exact NeDO weights also arrived and will be validated by the local solver when used. " : "") +
         "Manual file choices replace received inputs.";
       controls();
     } catch (e) {

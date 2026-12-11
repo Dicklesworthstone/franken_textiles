@@ -2610,6 +2610,42 @@ const adaptiveDesignInput = (changes = {}) => ({mode:'adaptive',objective:'fit_b
     initialStepMm:10,minimumStepMm:0.001,sites:v.sites})),maxEvaluations:96,maxDesigns:2,
   fitSpec:linkedFitSource(),...changes});
 
+test('baseline-only designs retain original materials in linked grids and adaptive discovery', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  for(const design of [linkedDesignInput(),multiDesignInput(),adaptiveDesignInput(),
+    adaptiveDesignInput({objective:'consumer_comparison',materialKey:'baseline'}),
+    adaptiveDesignInput({objective:'consumer_pareto',materialKey:'baseline'})]) {
+    const input={...state(),candidates:[],design};delete input.target;
+    if(design.objective==='consumer_pareto')input.objectives.push({metric:'stock_mass_kg',direction:'minimize'});
+    const before=JSON.stringify(input),raw=build(input),result=JSON.parse(raw);
+    assert.equal(JSON.stringify(input),before);
+    assert.deepEqual(result.variants,[{key:'baseline',changes:{schema:'ftx-material-bindings/1'}}]);
+    assert.equal(result.schema,'ftx-design-study/1');assert.ok(raw.includes(design.fitSpec));
+    assert.deepEqual(result.comparison.objectives,input.objectives);
+    if(design.materialKey)assert.equal(result.design_adaptive.material_key,'baseline');
+    assert.throws(()=>build({...input,design:{...design,fitSpec:null}}),/fit/i);
+  }
+  assert.throws(()=>build({...state(),candidates:[]}),/1–7/);
+  for(const design of [null,undefined,{},false])assert.throws(()=>build({...state(),candidates:[],design}));
+  assert.throws(()=>build({...state(),candidates:[],design:adaptiveDesignInput({
+    objective:'consumer_comparison',materialKey:'alternative'})}),/material/i);
+});
+
+test('baseline-only design budgets count original geometry retained changes and named-case probes', async () => {
+  const {buildMaterialStudyRequest:build}=await modulePromise;
+  const design=multiDesignInput({variables:[{key:'length',values:Array.from({length:32},(_,i)=>i),
+    sites:[{piece:'front',axis:'y',at_mm:50,multiplier:1}]}],maxCandidates:32,maxDesigns:31});
+  const input={...state(),candidates:[],design};
+  assert.equal(JSON.parse(build(input,namedContext(undefined,64))).design_grid.max_designs,31);
+  assert.throws(()=>build(input,namedContext(undefined,63)),/64 reserved case evaluations/);
+  const adaptive={...input,design:namedDesign({materialKey:'baseline'})};
+  const request=JSON.parse(build(adaptive,namedContext(undefined,8)));
+  assert.equal(request.design_adaptive.material_key,'baseline');
+  assert.equal(request.design_adaptive.case_key,'cold');
+  assert.equal(request.design_adaptive.max_evaluations,2);
+  assert.throws(()=>build(adaptive,namedContext(undefined,7)),/8 reserved case evaluations/);
+});
+
 test('adaptive additional starts retain complete authored coordinates without increasing trial reservations', async () => {
   const {buildMaterialStudyRequest:build,buildGuidedDesignRestartPoints:points}=await modulePromise;
   const design=adaptiveDesignInput({restartPointsMm:[
@@ -4072,6 +4108,42 @@ test('saved body-dependent manufacturing, design and named scenario studies requ
   }
   assert.throws(()=>build({...requests[1],onBody:false},workbenchModel()),/Only manufacturing/);
   assert.throws(()=>build(workbenchRequest(),workbenchModel()),/unused body/);
+});
+
+test('saved NeDO scenarios require and freeze exact bounded weights identities for single and mixed cases', async () => {
+  const {buildWorkbenchStudyBundle:build,parseWorkbenchStudyBundle:parse}=await modulePromise;
+  const scenario={schema:'ftx-drape-scenario/1',options:{newton_strategy:{kind:'nedo',iterations:8}}};
+  for(const matrix of [false,true]) {
+    const request={type:'scenario',pattern:workbenchPattern,studyRequest:workbenchRequest().studyRequest,
+      scenarioRequest:JSON.stringify(matrix?{schema:'ftx-drape-scenario-matrix/1',cases:[
+        {key:'default',scenario:{schema:'ftx-drape-scenario/1',options:{}}},{key:'neural',scenario}]}:scenario),measurements:workbenchBody};
+    assert.throws(()=>build(request,workbenchModel()),/NeDO.*weights identity/i);
+    const identity={sha256:'b'.repeat(64),byte_length:6},before=JSON.stringify(request);
+    const raw=build(request,workbenchModel(),identity),saved=parse(raw);
+    assert.equal(JSON.stringify(request),before);assert.deepEqual(JSON.parse(JSON.stringify(saved.request)),request);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.nedo_weights)),identity);assert.ok(Object.isFrozen(saved.nedo_weights));
+    identity.sha256='c'.repeat(64);assert.equal(saved.nedo_weights.sha256,'b'.repeat(64));
+    const legacy=JSON.parse(raw);delete legacy.nedo_weights;
+    assert.throws(()=>parse(JSON.stringify(legacy)),/NeDO.*weights identity/i);
+    for(const invalid of [null,{},[],{...identity,sha256:'B'.repeat(64)},{...identity,sha256:'short'},
+      {...identity,byte_length:0},{...identity,byte_length:1.5},{...identity,byte_length:16*1024*1024+1},
+      {...identity,bytes:[1,2,3]}])assert.throws(()=>build(request,workbenchModel(),invalid),/weights identity/i);
+    assert.equal(parse(build(request,workbenchModel(),{...identity,byte_length:16*1024*1024})).nedo_weights.byte_length,16*1024*1024);
+  }
+});
+
+test('saved studies reject unused neural weights and preserve non-NeDO source envelopes', async () => {
+  const {buildWorkbenchStudyBundle:build,parseWorkbenchStudyBundle:parse}=await modulePromise;
+  const identity={sha256:'b'.repeat(64),byte_length:6};
+  const requests=[workbenchRequest(),{...workbenchRequest(),onBody:true,measurements:workbenchBody},
+    {type:'scenario',pattern:workbenchPattern,studyRequest:workbenchRequest().studyRequest,
+      scenarioRequest:'{"schema":"ftx-drape-scenario/1","options":{"newton_strategy":{"kind":"projected_newton"}}}',measurements:workbenchBody}];
+  for(const request of requests) {
+    const model=request.type==='scenario'||request.onBody?workbenchModel():undefined;
+    const raw=build(request,model);assert.equal(Object.hasOwn(parse(raw),'nedo_weights'),false);
+    assert.throws(()=>build(request,model,identity),/unused NeDO weights/i);
+    assert.throws(()=>parse(JSON.stringify({...JSON.parse(raw),nedo_weights:identity})),/unused NeDO weights/i);
+  }
 });
 
 test('saved study supplemental fusion, preview pose, accepted fit and outfit provenance retain unfused originals', async () => {

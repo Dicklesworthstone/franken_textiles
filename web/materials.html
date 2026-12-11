@@ -835,8 +835,9 @@ Its scalar frontier is not a garment ranking. Original observations and protocol
 <p>Add eligible discovery results above, <a href="#materialCatalog">inspect individual materials in section 1</a>, or
 <a href="#materialPattern">save a complete configuration from section 2</a>. The original pattern is always included as
 <strong>baseline</strong>. Individual materials use the shared target below; saved configurations retain their own default,
-piece assignments and interface evidence. Optional linked alterations also vary the geometry.</p>
-<p id="studyCandidateCount" role="status">No comparison materials added.</p>
+piece assignments and interface evidence. Enable linked alterations to search garment geometry with the original
+materials alone, or with additional shortlisted materials.</p>
+<p id="studyCandidateCount" role="status">No alternative materials added. Linked alterations can use the original pattern's materials.</p>
 <div id="studyCandidates"></div>
 <button id="clearStudyCandidates" disabled>Clear shortlist</button>
 <label>Shared target for individual materials <select id="studyTarget">
@@ -846,7 +847,7 @@ piece assignments and interface evidence. Optional linked alterations also vary 
 </select></label>
 <label>Source pieces <select id="studyPieces" multiple size="4" disabled aria-label="Source pieces for material comparison"></select></label>
 <p class="note">Changing the default does not replace an explicit lining or cuff material. Choose every piece or exact pieces
-to replace those assignments. This target is unused when every alternative is a saved configuration.
+to replace those assignments. This target is unused when there are no individual material alternatives.
 Current section-2 preview edits enter a comparison only when saved; they never change the original baseline.</p>
 <fieldset><legend>Fit-driven linked alterations</legend>
 <label><input id="guidedDesign" type="checkbox"> Search linked alterations against the selected body</label>
@@ -2872,7 +2873,7 @@ including synchronous simulation. Raw reports and exact input JSON are downloada
 </section>
 <section aria-labelledby="studySaveHeading"><h2 id="studySaveHeading">Save and reopen a complete study</h2>
 <p>Keep the exact pattern, material or design choices, policies and scenario inputs before running an evaluation.
-A saved study contains original inputs; keep its matching body model separately when one is required.</p>
+A saved study contains original inputs; keep its matching body model and any requested NeDO weights separately.</p>
 <div class="actions"><button id="saveStudy" disabled>Save manufacturing study inputs</button>
 <button id="saveScenario" disabled>Save scenario study inputs</button></div>
 <p id="studySaveStatus" aria-live="polite"></p><div id="studySaveFiles" class="links"></div>
@@ -2880,7 +2881,7 @@ A saved study contains original inputs; keep its matching body model separately 
 <p id="savedStudySummary" aria-live="polite">No saved study loaded.</p><div id="savedStudyFiles" class="links"></div>
 <div class="actions"><button id="runSavedStudy" disabled>Run saved study</button>
 <button id="clearSavedStudy" disabled>Clear saved study</button></div>
-<p class="note">Run saved study uses the frozen inputs independently of the form drafts and checks the body model's actual bytes.
+<p class="note">Run saved study uses the frozen inputs independently of the form drafts and checks the actual bytes of the body model and any requested NeDO weights.
 Download the original source files to revise a study. Saved files stay on your device and may contain personal measurement evidence.</p>
 </section>
 <section><h2>Current results</h2><pre id="progress" aria-live="polite"></pre>

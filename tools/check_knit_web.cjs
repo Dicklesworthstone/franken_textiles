@@ -50,6 +50,11 @@ assert(idMatches.length >= 18, `expected >= 18 DOM bindings, found ${idMatches.l
 for (const id of new Set(idMatches)) {
   assert(seenIds.has(id), `web/knit.html missing id="${id}" referenced by web/knit-page.js`);
 }
+for (const prefix of ["panel", "pullover"]) {
+  for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
+    assert(seenIds.has(`${prefix}Gauge${suffix}`), `missing editable ${prefix} gauge ${suffix}`);
+  }
+}
 
 // 4. HTML select values and JS request/response fields match ftx-wasm Rust serde schemas
 const validAgeClasses = new Set(["infant_under3", "child3_to14", "adult", "calibration_swatch_only"]);
@@ -377,6 +382,9 @@ elMap.panelNeckWidth.value = "0";
 elMap.panelNeckDepth.value = "0";
 elMap.panelShoulderPairs.value = "0";
 elMap.panelTexture.value = "stockinette";
+elMap.panelGaugeWales.value = "16.5";
+elMap.panelGaugeCourses.value = "22";
+elMap.panelGaugeRelaxed.checked = false;
 elMap.pulloverMachine.value = "hand-knit";
 elMap.pulloverAgeClass.value = "child3_to14";
 elMap.pulloverChest.value = "560";
@@ -399,6 +407,9 @@ elMap.pulloverStripeSecondary.value = "2";
 elMap.pulloverFairIsleMotif.value = ".#.#\n#.#.";
 elMap.pulloverFairIsleTrapFloats.checked = true;
 elMap.pulloverSeamTolerance.value = "6";
+elMap.pulloverGaugeWales.value = "15";
+elMap.pulloverGaugeCourses.value = "20";
+elMap.pulloverGaugeRelaxed.checked = false;
 elMap.exportMachine.value = "kniterate-7e";
 elMap.exportKind.value = "saved";
 elMap.exportBodyDesignMode.value = "file";
@@ -516,6 +527,39 @@ assert.equal(elMap.runSwatch.disabled, false);
 assert.equal(elMap.runPullover.disabled, false);
 assert.equal(elMap.runExport.disabled, false);
 
+// Untouched editors follow the selected profile's uncalibrated priors; edits retain their exact values.
+for (const [prefix, initialMachine, initialWales, initialCourses] of [
+  ["panel", "kniterate-7e", "16.5", "22"], ["pullover", "hand-knit", "15", "20"],
+]) {
+  const machine = elMap[`${prefix}Machine`];
+  const wales = elMap[`${prefix}GaugeWales`];
+  const courses = elMap[`${prefix}GaugeCourses`];
+  assert.equal(wales.value, initialWales);
+  assert.equal(courses.value, initialCourses);
+  for (const [profile, expectedWales, expectedCourses] of [
+    ["kniterate-7e", "16.5", "22"], ["brother-kh930-ayab", "13.5", "18"], ["brother-kh270-ayab", "6.5", "9"],
+    ["generic-vbed-12e", "28.5", "38"], ["generic-slider-12e", "28.5", "38"], ["hand-knit", "15", "20"],
+    ["shima-seiki-12e-handoff", "28.5", "38"], ["stoll-12e-handoff", "28.5", "38"],
+  ]) {
+    machine.value = profile;
+    machine.handlers.change();
+    assert.equal(wales.value, expectedWales, `${prefix}: ${profile} stitch prior`);
+    assert.equal(courses.value, expectedCourses, `${prefix}: ${profile} row prior`);
+    assert.equal(elMap[`${prefix}GaugeRelaxed`].checked, false, "a profile prior must never imply washed gauge");
+    assert.equal(elMap[`${prefix}GaugeYarnTex`].value, "");
+    assert.equal(elMap[`${prefix}GaugeThickness`].value, "");
+  }
+  machine.value = initialMachine;
+  machine.handlers.change();
+  wales.handlers.input();
+  machine.value = "generic-vbed-12e";
+  machine.handlers.change();
+  assert.equal(wales.value, initialWales, "an explicitly entered count matching a prior must still be retained");
+  assert.equal(courses.value, initialCourses, "one gauge edit preserves the gauge as a whole");
+  machine.value = initialMachine;
+  machine.handlers.change();
+}
+
 // Reject invalid cam tokens rather than silently dropping them.
 elMap.swatchCams.value = "5.0, oops, 7.0";
 elMap.runSwatch.handlers.click();
@@ -536,6 +580,7 @@ elMap.dyeWales.value = "4";
 elMap.runDye.handlers.click();
 elMap.runDye.handlers.click();
 assert.equal(posted.length, 2);
+assert.equal(elMap.cancelDye.disabled, false, "queued dye optimizations must remain cancellable");
 const rawRustDyeProgram = '{\n  "name": "test",\n  "exact_float": 1.0000\n}\n';
 const rawRustDyeReceipt = '{\n  "schema": "ftx-dye-uncertainty/1",\n  "exact_float": 0.5000\n}\n';
 const [req1, req2] = posted;
@@ -588,6 +633,7 @@ assert(dyeProgramLink && dyeReceiptLink, "dye result must render dye_program.jso
 assert.equal(await blobByUrl.get(dyeProgramLink.href).text(), rawRustDyeProgram, "dye_program.json must preserve exact Rust string");
 assert.equal(await blobByUrl.get(dyeReceiptLink.href).text(), rawRustDyeReceipt, "dye_uncertainty_receipt.json must preserve exact Rust string");
 assert.equal(activeUrls.size, 2);
+assert.equal(elMap.cancelDye.disabled, false, "a newer result must not hide an older outstanding optimization");
 
 // Stale refusal for req1 must NOT overwrite req2's clean status or raise error banner.
 workerInstance.onmessage({
@@ -595,6 +641,7 @@ workerInstance.onmessage({
 });
 assert.equal(elMap.error.hidden, true, "stale refusal must be ignored");
 assert.equal(elMap.knitStatus.textContent, "Completed dye.");
+assert.equal(elMap.cancelDye.disabled, true, "a stale terminal reply must retire its own pending optimization");
 
 // Refusal on unsupported claim withdraws prior downloads; switching transport model sends lifted porous_yarn_pde.
 elMap.runDye.handlers.click();
@@ -1291,10 +1338,64 @@ const rawPattern = ' \r\n{"measure":1.0000000000000001,"id":18446744073709551615
 const rawQualification = '{\n  "sample": 0.123456789012345678901, "sealed": true\n}\n';
 const rawReceipt = '{"residual":1.234567890123456789e-12,"sealed_sha256":"abc"}\r\n';
 const localFile = (text) => new Blob([text], { type: "application/json" });
+// Manual gauge reaches both drafters without invented density, thickness or washing.
+for (const prefix of ["panel", "pullover"]) {
+  const run = elMap[prefix === "panel" ? "runPanel" : "runPullover"];
+  await run.handlers.click();
+  assert.equal(posted.at(-1).payload.gauge.wales_per_100mm, prefix === "panel" ? 16.5 : 15);
+  assert.equal(posted.at(-1).payload.gauge.courses_per_100mm, prefix === "panel" ? 22 : 20);
+  elMap[`${prefix}GaugeWales`].value = "18.75";
+  elMap[`${prefix}GaugeCourses`].value = "2.65e1";
+  elMap[`${prefix}GaugeWales`].handlers.input();
+  const machine = elMap[`${prefix}Machine`];
+  const originalMachine = machine.value;
+  machine.value = "brother-kh270-ayab";
+  machine.handlers.change();
+  assert.equal(elMap[`${prefix}GaugeWales`].value, "18.75");
+  assert.equal(elMap[`${prefix}GaugeCourses`].value, "2.65e1");
+  machine.value = originalMachine;
+  machine.handlers.change();
+  await run.handlers.click();
+  const request = posted.at(-1);
+  assert.equal(request.type, prefix);
+  assert.equal((request.payload.panel || request.payload.spec).yarn_id, "workbench-yarn");
+  assert.deepEqual(JSON.parse(JSON.stringify(request.payload.gauge)), {
+    needle_pitch_mm: prefix === "panel" ? 25.4 / 7 : 4,
+    wales_per_100mm: 18.75,
+    courses_per_100mm: 26.5,
+    relaxed_after_wash: false,
+  });
+  elMap[`${prefix}GaugeYarnTex`].value = "145.5";
+  elMap[`${prefix}GaugeThickness`].value = ".85";
+  elMap[`${prefix}GaugeRelaxed`].checked = true;
+  await run.handlers.click();
+  assert.equal(posted.at(-1).payload.gauge.yarn_tex, 145.5);
+  assert.equal(posted.at(-1).payload.gauge.thickness_mm, 0.85);
+  assert.equal(posted.at(-1).payload.gauge.relaxed_after_wash, true);
+  for (const [suffix, bad] of [["Wales", ""], ["Wales", "0"], ["Courses", "NaN"],
+    ["Courses", "0x20"], ["YarnTex", "-1"], ["Thickness", "Infinity"]]) {
+    const input = elMap[`${prefix}Gauge${suffix}`];
+    const previous = input.value;
+    input.value = bad;
+    const beforeInvalidGauge = posted.length;
+    await run.handlers.click();
+    assert.equal(posted.length, beforeInvalidGauge, `${prefix} must reject invalid ${suffix}`);
+    assert.match(elMap.error.textContent, /positive finite decimal/);
+    input.value = previous;
+  }
+  elMap[`${prefix}GaugeWales`].value = prefix === "panel" ? "22" : "20";
+  elMap[`${prefix}GaugeCourses`].value = prefix === "panel" ? "30" : "25";
+  elMap[`${prefix}GaugeYarnTex`].value = "";
+  elMap[`${prefix}GaugeThickness`].value = "";
+  elMap[`${prefix}GaugeRelaxed`].checked = false;
+}
 // Swatch-backed panel sizing keeps the exact source file and independent digest together.
 const panelRawSwatch = ' \r\n{"yarn_lot_id":"test-lot","value":1.0000000000000001}\r\n';
 const panelDigest = "c".repeat(64);
 elMap.panelQualification.files = [localFile(panelRawSwatch)];
+elMap.panelQualification.handlers.change();
+elMap.panelGaugeWales.value = "invalid inactive gauge";
+assert.equal(elMap.panelGaugeWales.disabled, true);
 const beforeMissingDigest = posted.length;
 await elMap.runPanel.handlers.click();
 assert.equal(posted.length, beforeMissingDigest);
@@ -1329,7 +1430,20 @@ elMap.panelQualification.files = [localFile("\n".repeat(3 * 1024 * 1024))];
 await elMap.runPanel.handlers.click();
 assert.match(elMap.error.textContent, /encoded panel request/);
 elMap.panelQualification.files = [];
+elMap.panelQualification.handlers.change();
+assert.equal(elMap.panelGaugeWales.disabled, false);
+elMap.panelGaugeWales.value = "22";
 elMap.panelMaterialSha256.value = "";
+for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
+  await elMap.runPanel.handlers.click();
+  const current = posted.at(-1);
+  workerInstance.onmessage({ data: { type: "result", kind: "panel", request: current.request, result: qualifiedReply } });
+  assert.equal(elMap.panelOut.hidden, false);
+  elMap[`panelGauge${suffix}`].handlers.input();
+  assert.equal(elMap.panelDownloads.children.length, 0, `${suffix} edit withdraws panel downloads`);
+  workerInstance.onmessage({ data: { type: "result", kind: "panel", request: current.request, result: qualifiedReply } });
+  assert.equal(elMap.panelOut.hidden, true, `${suffix} edit retires old panel results`);
+}
 const beforeMissingFile = posted.length;
 await elMap.runExport.handlers.click();
 assert.equal(posted.length, beforeMissingFile);
@@ -1729,9 +1843,13 @@ const rawPulloverQual = JSON.stringify({
   cam_stitch_setting: 6.0,
   yarn_lot_id: "lot-7e-01",
   was_washed_and_blocked: true,
-}, null, 2) + "\n";
+}, null, 2).replace("22.5", "22.50000000000000001") + "\r\n";
 const rawPulloverReceipts = ' {\n  "front": { "schema": "ftx-drape-uncertainty/1", "x": 1.0000000000000001 }\n}\n';
 elMap.pulloverQualification.files = [localFile(rawPulloverQual)];
+elMap.pulloverQualification.handlers.change();
+elMap.pulloverGaugeWales.value = "invalid inactive gauge";
+elMap.pulloverGaugeYarnTex.value = "-5";
+assert.equal(elMap.pulloverGaugeWales.disabled, true);
 elMap.pulloverDrapeReceipts.files = [localFile(rawPulloverReceipts)];
 elMap.pulloverMaterialSha256.value = "a".repeat(64);
 await elMap.runPullover.handlers.click();
@@ -1749,6 +1867,7 @@ assert.equal(pulloverReq.payload.gauge.wales_per_100mm, 22.5);
 assert.equal(pulloverReq.payload.gauge.courses_per_100mm, 31.0);
 assert.equal(pulloverReq.payload.gauge.thickness_mm, 1.8);
 assert.equal(pulloverReq.payload.gauge.relaxed_after_wash, true);
+assert.equal("yarn_tex" in pulloverReq.payload.gauge, false, "unknown qualification yarn density stays unknown");
 assert.equal(pulloverReq.payload.qualification_json, rawPulloverQual);
 assert.equal(pulloverReq.payload.drape_receipts_json, rawPulloverReceipts);
 assert.equal(pulloverReq.payload.material_sha256, "a".repeat(64));
@@ -1780,6 +1899,63 @@ workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: po
 assert.match(elMap.error.textContent, /unqualified pullover claim/);
 assert.equal(elMap.pulloverDownloads.children.length, 0);
 assert(!activeUrls.has(pulloverUrl));
+// A malformed qualification must not be replaced with synthetic sizing values.
+for (const invalid of ["{", "[]", '{"wales_per_100mm":22}',
+  rawPulloverQual.replace('"courses_per_100mm": 31', '"courses_per_100mm": -1'),
+  rawPulloverQual.replace('"thickness_mm": 1.8', '"thickness_mm": "unknown"')]) {
+  elMap.pulloverQualification.files = [localFile(invalid)];
+  const beforeMalformedQualification = posted.length;
+  await elMap.runPullover.handlers.click();
+  assert.equal(posted.length, beforeMalformedQualification);
+  assert.match(elMap.error.textContent, /Swatch qualification/);
+}
+elMap.pulloverQualification.files = [];
+elMap.pulloverQualification.handlers.change();
+assert.equal(elMap.pulloverGaugeWales.disabled, false);
+elMap.pulloverGaugeWales.value = "20";
+elMap.pulloverGaugeYarnTex.value = "";
+for (const suffix of ["Wales", "Courses", "YarnTex", "Thickness", "Relaxed"]) {
+  await elMap.runPullover.handlers.click();
+  const current = posted.at(-1);
+  workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: current.request, result: pulloverResult } });
+  assert.equal(elMap.pulloverOut.hidden, false);
+  elMap[`pulloverGauge${suffix}`].handlers.change();
+  assert.equal(elMap.pulloverDownloads.children.length, 0, `${suffix} edit withdraws pullover downloads`);
+  workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: current.request, result: pulloverResult } });
+  assert.equal(elMap.pulloverOut.hidden, true, `${suffix} edit retires old pullover results`);
+}
+// Replacing an unfinished qualification read with manual gauge retires success and failure alike.
+for (const prefix of ["panel", "pullover"]) {
+  const run = elMap[prefix === "panel" ? "runPanel" : "runPullover"];
+  const input = elMap[`${prefix}Qualification`];
+  for (const rejectRead of [false, true]) {
+    let finishRead;
+    input.files = [{ size: 512, text: () => new Promise((resolve, reject) => {
+      finishRead = () => rejectRead ? reject(Error("retired read failed")) : resolve(prefix === "panel" ? panelRawSwatch : rawPulloverQual);
+    }) }];
+    elMap[`${prefix}MaterialSha256`].value = "a".repeat(64);
+    input.handlers.change();
+    const pending = run.handlers.click();
+    input.files = [];
+    input.handlers.change();
+    elMap[`${prefix}MaterialSha256`].value = "";
+    elMap[`${prefix}GaugeWales`].value = "23.25";
+    elMap[`${prefix}GaugeWales`].handlers.input();
+    await run.handlers.click();
+    const replacement = posted.at(-1);
+    assert.equal(replacement.type, prefix);
+    assert.equal(replacement.payload.gauge.wales_per_100mm, 23.25);
+    const beforeLateRead = posted.length;
+    finishRead();
+    await pending;
+    assert.equal(posted.length, beforeLateRead, "retired qualification cannot dispatch over current manual gauge");
+    assert.equal(elMap.error.hidden, true, "retired qualification cannot overwrite current status with an error");
+  }
+  elMap[`${prefix}GaugeWales`].value = prefix === "panel" ? "22" : "20";
+}
+elMap.pulloverQualification.files = [localFile(rawPulloverQual)];
+elMap.pulloverQualification.handlers.change();
+elMap.pulloverMaterialSha256.value = "a".repeat(64);
 
 // Section 3 pullover rib_kind + body_texture colorwork toggles, smart carrier defaults, and fail-closed validation.
 elMap.pulloverBodyRib.value = "4";
@@ -2361,6 +2537,73 @@ workerInstance.onmessage({
 assert.equal(elMap.drapeOut.hidden, false);
 assert.match(elMap.drapeSummary.textContent, /solver=nedo\(fixed_iterations, k=10\)/);
 assert.match(elMap.drapeSummary.textContent, /Fixed-iteration NeDO steps certify penetration-free DAT\/ACCD/);
+
+// A replacement weights file can still be reading when the current solve is cancelled.
+// Neither its bytes nor its failure may cross into the newly started worker.
+for (const outcome of ["resolve", "reject"]) {
+  elMap.drapeNewtonStrategy.value = "projected_newton";
+  elMap.drapeNewtonStrategy.handlers.change();
+  await elMap.runDrape.handlers.click();
+  const oldWorker = workerInstance;
+  elMap.drapeNewtonStrategy.value = "nedo_fixed";
+  elMap.drapeNewtonStrategy.handlers.change();
+  let finishWeightsRead;
+  elMap.drapeNedoWeightsFile.value = "pending.ftxnedo";
+  elMap.drapeNedoWeightsFile.files = [{
+    size: 12,
+    arrayBuffer: () => new Promise((resolve, reject) => {
+      finishWeightsRead = () => outcome === "resolve"
+        ? resolve(new Uint8Array(12).buffer)
+        : reject(new Error("Cancelled weights file could not be read"));
+    }),
+  }];
+  const readingWeights = elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+  const beforeCancelledWeightsRead = posted.length;
+  assert.equal(elMap.cancelDrape.disabled, false, "the running solve remains cancellable during a weights read");
+  elMap.cancelDrape.handlers.click();
+  assert.equal(oldWorker.terminated, true);
+  assert.equal(elMap.drapeNedoWeightsFile.value, "");
+  workerInstance.onmessage({ data: { type: "ready" } });
+  finishWeightsRead();
+  await readingWeights;
+  assert.equal(posted.length, beforeCancelledWeightsRead, "a cancelled weights read must not mutate the replacement worker");
+  assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded");
+  assert.equal(elMap.error.hidden, true, "a cancelled read failure must not overwrite the restarted engine status");
+  await elMap.runDrape.handlers.click();
+  assert.equal(posted.length, beforeCancelledWeightsRead, "restarted NeDO needs a newly selected, validated weights file");
+  assert.match(elMap.error.textContent, /Load a validated local \.ftxnedo/);
+}
+
+// Engine failure also retires pending reads and in-flight validation replies.
+let rejectFailedWeightsRead;
+elMap.drapeNedoWeightsFile.value = "unread.ftxnedo";
+elMap.drapeNedoWeightsFile.files = [{
+  size: 12,
+  arrayBuffer: () => new Promise((_, reject) => { rejectFailedWeightsRead = reject; }),
+}];
+const readingFailedWeights = elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+const beforeFailedWeightsRead = posted.length;
+workerInstance.onerror({ message: "weights engine outage" });
+rejectFailedWeightsRead(new Error("Obsolete weights read failed"));
+await readingFailedWeights;
+assert.equal(posted.length, beforeFailedWeightsRead, "a read from a failed engine must not send a clear command afterward");
+assert.equal(elMap.error.textContent, "weights engine outage");
+assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded");
+assert.equal(elMap.drapeNedoWeightsFile.value, "");
+workerInstance.onmessage({ data: { type: "ready" } });
+elMap.drapeNedoWeightsFile.value = "validating.ftxnedo";
+elMap.drapeNedoWeightsFile.files = [{ size: 12, arrayBuffer: async () => new Uint8Array(12).buffer }];
+await elMap.drapeNedoWeightsFile.handlers.change({ target: elMap.drapeNedoWeightsFile });
+const failedValidationRequest = posted.at(-1).request;
+workerInstance.onmessageerror();
+workerInstance.onmessage({ data: {
+  type: "nedoWeights", kind: "nedoWeights", request: failedValidationRequest,
+  summary: { header: { width: 128, depth: 3 }, param_count: 112643, payload_sha256: "e".repeat(64) },
+} });
+assert.equal(elMap.drapeNedoWeightsStatus.textContent, "No NeDO weights loaded", "a late validation cannot restore weights after engine failure");
+assert.match(elMap.error.textContent, /unreadable message/);
+assert.equal(elMap.runDrape.disabled, true);
+workerInstance.onmessage({ data: { type: "ready" } });
 elMap.drapeNedoIterations.value = "8";
 elMap.drapeNewtonStrategy.value = "projected_newton";
 elMap.drapeNewtonStrategy.handlers.change();
@@ -3930,6 +4173,135 @@ elMap.outlineFile.value = "";
 elMap.outlinePreset.value = "scoop_neck_front";
 elMap.outlinePreset.handlers.change();
 assert.equal(activeUrls.size, 0);
+
+// Pullover packaging and dye optimization remain cancellable through file reads and queued WASM work.
+elMap.cancelDye.handlers.click();
+workerInstance.onmessage({ data: { type: "ready" } });
+elMap.clearDyePatternHandoff.handlers.click();
+for (const id of ["dyeImageFile", "dyeMachineFile", "dyeKnitoutFile", "dyePatternFile", "dyeDrapeReceiptFile", "pulloverQualification", "pulloverDrapeReceipts"]) elMap[id].files = [];
+for (const [id, value] of Object.entries({
+  dyeMode: "circular", dyeRegime: "auto", dyeTransportModel: "gaussian_capillary", dyeCourses: "4", dyeWales: "4",
+  dyeKnitMachine: "", dyeYarnRun: "", pulloverMaterialSha256: "",
+})) elMap[id].value = value;
+for (const [kind, suffix, sourceId, sourceText, editId] of [
+  ["dye", "Dye", "dyeMachineFile", rawCustomDyeMachine, "dyeWick"],
+  ["pullover", "Pullover", "pulloverQualification", rawPulloverQual, "pulloverChest"],
+]) {
+  const run = elMap[`run${suffix}`];
+  const cancel = elMap[`cancel${suffix}`];
+  const source = elMap[sourceId];
+  assert.equal(cancel.disabled, true);
+  await run.handlers.click();
+  const first = posted.at(-1);
+  assert.equal(first.type, kind);
+  await run.handlers.click();
+  const second = posted.at(-1);
+  workerInstance.onmessage({ data: { type: "refusal", kind, request: second.request, message: "Current request refused." } });
+  assert.equal(cancel.disabled, false, `${kind}: an older queued request still needs cancellation`);
+  elMap[editId].handlers.input();
+  assert.equal(cancel.disabled, false, `${kind}: editing inputs must not hide queued work`);
+  workerInstance.onmessage({ data: { type: "result", kind, request: first.request, result: {} } });
+  assert.equal(cancel.disabled, true, `${kind}: stale result retires its own work before stale filtering`);
+  assert.equal(elMap.error.hidden, true);
+
+  await run.handlers.click();
+  const cancelled = posted.at(-1);
+  const busyWorker = workerInstance;
+  cancel.handlers.click();
+  assert.equal(busyWorker.terminated, true, `${kind}: cancel must stop synchronous WASM by terminating its worker`);
+  assert.notEqual(workerInstance, busyWorker);
+  assert.equal(cancel.disabled, true);
+  assert.equal(run.disabled, true);
+  busyWorker.onmessage({ data: { type: "error", kind, request: cancelled.request, message: "Late terminated worker error." } });
+  assert.equal(elMap.error.hidden, true);
+  workerInstance.onmessage({ data: { type: "ready" } });
+  assert.equal(run.disabled, false);
+
+  for (const cancelRead of [false, true]) {
+    for (const rejectRead of [false, true]) {
+      let finishRead;
+      source.files = [{ size: 512, text: () => new Promise((resolve, reject) => {
+        finishRead = () => rejectRead ? reject(Error("Retired source read failed.")) : resolve(sourceText);
+      }) }];
+      source.handlers.change();
+      const reading = run.handlers.click();
+      assert.equal(cancel.disabled, false, `${kind}: source preparation must enable cancel`);
+      const readingWorker = workerInstance;
+      source.files = [];
+      source.handlers.change();
+      assert.equal(cancel.disabled, false, `${kind}: retired reads remain outstanding until settled`);
+      if (cancelRead) {
+        cancel.handlers.click();
+        assert.equal(readingWorker.terminated, true);
+        assert.notEqual(workerInstance, readingWorker);
+        assert.equal(cancel.disabled, true);
+        workerInstance.onmessage({ data: { type: "ready" } });
+      }
+      await run.handlers.click();
+      const replacement = posted.at(-1);
+      assert.equal(replacement.type, kind);
+      const beforeLateRead = posted.length;
+      finishRead();
+      await reading;
+      assert.equal(posted.length, beforeLateRead, `${kind}: retired reads must never enter the current worker`);
+      assert.equal(elMap.error.hidden, true, `${kind}: retired read failure must not replace current status`);
+      assert.equal(cancel.disabled, false, `${kind}: retired read cleanup must retain newer pending work`);
+      workerInstance.onmessage({ data: { type: "error", kind, request: replacement.request, message: "Current job failed." } });
+      assert.equal(cancel.disabled, true, `${kind}: both read and worker request have retired`);
+    }
+  }
+
+  source.files = [{ size: 512, text: () => Promise.reject(Error("Selected source cannot be read.")) }];
+  const beforeUnreadable = posted.length;
+  await run.handlers.click();
+  assert.equal(posted.length, beforeUnreadable);
+  assert.equal(cancel.disabled, true, `${kind}: active read rejection must clear pending work`);
+  assert.match(elMap.error.textContent, /Selected source cannot be read/);
+  for (const files of [[], [localFile(sourceText)]]) {
+    source.files = files;
+    const originalPost = workerInstance.postMessage;
+    workerInstance.postMessage = () => { throw Error("Worker dispatch failed."); };
+    const beforeDispatchFailure = posted.length;
+    await run.handlers.click();
+    workerInstance.postMessage = originalPost;
+    assert.equal(posted.length, beforeDispatchFailure);
+    assert.equal(cancel.disabled, true, `${kind}: synchronous post failure must not leak pending work`);
+    assert.match(elMap.error.textContent, /Worker dispatch failed/);
+  }
+  source.files = [];
+}
+
+// Cancelling unrelated pullover work preserves a completed dye download.
+await elMap.runDye.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "dye", request: posted.at(-1).request, result: {
+  stage1_transport_model: "gaussian_capillary_surrogate", grid: [4, 4],
+  delta_e00_p50: 1, delta_e00_p95: 2, gamut_floor_delta_e00: 0.4,
+  coherent_horizon_circular_stitches: 40, coherent_horizon_flatbed_stitches: 35, iterations: 6,
+  predicted_stitch_srgb: Array.from({ length: 16 }, () => [100, 120, 140]), pareto_regimes: [],
+  program_json: rawRustDyeProgram, uncertainty_receipt_json: rawRustDyeReceipt,
+  uncertainty_receipt: { schema: "ftx-dye-uncertainty/1", four_claims: { color_fidelity_claimed: false }, gating_flags: [] },
+  hardware_execution_authorized: false, physical_dyeing_validated: false,
+} } });
+assert.equal(elMap.cancelDye.disabled, true);
+const completedDyeUrls = elMap.dyeDownloads.children.map((link) => link.href);
+assert.equal(completedDyeUrls.length, 2);
+await elMap.runPullover.handlers.click();
+elMap.cancelPullover.handlers.click();
+assert.deepEqual(elMap.dyeDownloads.children.map((link) => link.href), completedDyeUrls);
+for (const url of completedDyeUrls) assert(activeUrls.has(url));
+workerInstance.onmessage({ data: { type: "ready" } });
+await elMap.runPullover.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "pullover", request: posted.at(-1).request, result: pulloverResult } });
+assert.equal(elMap.cancelPullover.disabled, true);
+assert.equal(elMap.pulloverOut.hidden, false, "replacement engine must produce a new pullover download");
+await elMap.runPullover.handlers.click();
+await elMap.runDye.handlers.click();
+workerInstance.onerror({ message: "Cancelled-work test engine failure." });
+assert.equal(elMap.cancelPullover.disabled, true);
+assert.equal(elMap.cancelDye.disabled, true);
+assert.equal(elMap.runPullover.disabled, true);
+assert.equal(elMap.runDye.disabled, true);
+assert.equal(activeUrls.size, 0, "engine failure must clear completed artifacts and outstanding cancellation state");
 
 // Execute the worker dispatcher too: only the outer envelope is serialized, preserving raw files.
 const workerSource = worker

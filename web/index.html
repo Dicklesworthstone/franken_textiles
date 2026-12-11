@@ -442,7 +442,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   };
   let info = {}, program = store.get("program", "zouave_bolero"), fields = [], urls = [], ready = false;
   let foldable = false, bodyLoaded = false, nedoWeightsLoaded = false, folding = false, dead = false;
-  let nedoWeightsRequest = 0;
+  let nedoWeightsRequest = 0, nedoWeightsSource = null, materialNedoWeights = false;
   let bodyCheckable = false, bodyChecking = false, bodyCheckRequest = 0, bodyCheckUrls = [];
   let bodyFitText = null, bodyFitReady = true, bodyFitRead = 0;
   let automaticRound = false;
@@ -458,9 +458,10 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   const materialInputUrls = [];
   function showMaterialInputs() {
     materialInputUrls.forEach(u=>URL.revokeObjectURL(u));materialInputUrls.length=0;$("materialImportFiles").replaceChildren();
-    for(const [name,raw] of [["fit_spec.json",receivedMaterialFit],["measurements.json",receivedMaterialMeasurements]]) {
+    for(const [name,raw] of [["fit_spec.json",receivedMaterialFit],["measurements.json",receivedMaterialMeasurements],
+      ["nedo-weights.ftxnedo",materialNedoWeights ? nedoWeightsSource : null]]) {
       if(raw===null)continue;
-      const a=document.createElement("a");a.download=a.textContent=name;a.href=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+      const a=document.createElement("a");a.download=a.textContent=name;a.href=URL.createObjectURL(raw instanceof Blob ? raw : new Blob([raw],{type:"application/json"}));
       materialInputUrls.push(a.href);$("materialImportFiles").append(a);
     }
   }
@@ -474,6 +475,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     cancelMaterialImport(false);if(traceToken)window.opener=null;tracedPattern=traceToken=null;$("traceImportNote").hidden=true;
     if (keepEvaluatedInputs !== true) {
       receivedMaterialFit=receivedMaterialMeasurements=null;materialImportProblem=null;showMaterialInputs();
+      if(materialNedoWeights) clearNedoWeights();
       if(materialBodySources){materialBodySources=false;clearBodyImport();}
     }
   }
@@ -719,7 +721,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     for (const id of ["drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) $(id).disabled = !$("drapeStartRepulsion").checked;
     const available = !dead && !folding && !bodyChecking && bodyLoaded && bodyFitReady
       && (bodyFitText === null || $("bodyFitConsent").checked);
-    $("foldGo").disabled = !available || !foldable;
+    $("foldGo").disabled = !available || !foldable || (isNedo && !nedoWeightsLoaded);
     $("bodyCheckGo").disabled = !available || !bodyCheckable;
   }
   function bodyFitSummary(body) {
@@ -798,7 +800,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         value.initial_radius === 0.05 && value.max_radius === 0.5 && value.min_radius === 1e-12 && value.cg_iters === 0) {
       return { kind: "trust_region_steihaug", initial_radius: 0.05, max_radius: 0.5, min_radius: 1e-12, cg_iters: 0 };
     }
-    throw Error("Newton strategy must match one of the supported workbench presets (projected_newton, adaptive_ilu, or trust_region_steihaug).");
+    if (value.kind === "nedo" && keys.length === 6 &&
+        keys.every(key => ["kind", "iterations", "polish", "truncation", "inertial_predictor", "monotone_guard"].includes(key)) &&
+        Number.isSafeInteger(value.iterations) && value.iterations >= 1 && value.iterations <= 128 &&
+        ["projected_newton", "fixed_iterations"].includes(value.polish) &&
+        value.truncation === "dat" && value.inertial_predictor === true && value.monotone_guard === true) {
+      return { kind: "nedo", iterations: value.iterations, polish: value.polish, truncation: "dat",
+        inertial_predictor: true, monotone_guard: true };
+    }
+    throw Error("Newton strategy must match one of the supported workbench presets (projected_newton, adaptive_ilu, trust_region_steihaug, or nedo).");
   }
   function drapeNewtonStrategy() {
     const mode = $("drapeNewtonStrategy").value;
@@ -825,7 +835,9 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   function setNewtonStrategy(value) {
     const strategy = checkedNewtonStrategy(value);
     $("drapeNewtonStrategy").value = strategy === undefined ? "projected" :
-      strategy.kind === "adaptive_ilu" ? "adaptive_ilu" : "trust_region";
+      strategy.kind === "adaptive_ilu" ? "adaptive_ilu" : strategy.kind === "trust_region_steihaug" ? "trust_region" :
+      strategy.polish === "fixed_iterations" ? "nedo_fixed" : "nedo";
+    $("drapeNedoIterations").value = String(strategy?.kind === "nedo" ? strategy.iterations : 30);
   }
   function checkedIntegrator(value) {
     if (value === undefined) return undefined;
@@ -1335,12 +1347,14 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
         !settling || !Number.isSafeInteger(drapeSettings.max_settle_steps) || drapeSettings.max_settle_steps < 0 || drapeSettings.max_settle_steps > 256) {
       status("Choose a valid drape leg posture, fraction from 0 to 1, skinning mode, hand collider, hand pose and whole settling limit from 0 to 256 before opening materials."); return;
     }
+    let nedoWeights;
     try {
       const subdivision = drapeTimeSubdivision();
       if (subdivision !== undefined) drapeSettings.time_subdivision = subdivision;
       const newtonStrategy = drapeNewtonStrategy();
       if (newtonStrategy?.kind === "nedo") {
-        throw Error("Material-workbench handoff does not transfer local NeDO weight binaries; choose Projected Newton, Adaptive ILU-PCG, or Trust-region Steihaug before opening materials.");
+        if (!nedoWeightsLoaded || !nedoWeightsSource) throw Error("Validate the selected local NeDO weights before opening materials.");
+        nedoWeights = nedoWeightsSource;
       }
       if (newtonStrategy !== undefined) drapeSettings.newton_strategy = newtonStrategy;
       const integrator = drapeIntegrator();
@@ -1364,14 +1378,15 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     const url = new URL("materials.html", location.href); url.searchParams.set("roundImport", token);
     const target = window.open(url.href, "_blank");
     if (!target) { status("Allow the local material tab, or download the round ZIP and choose its three JSON files there."); return; }
-    materialTransfer = { target, token, files: materialSources, bodySource, drapeSettings };
+    materialTransfer = { target, token, files: materialSources, bodySource, drapeSettings, nedoWeights };
   });
   window.addEventListener("message", event => {
     const m = event.data, transfer = materialTransfer;
     if (!transfer || event.origin !== materialOrigin || event.source !== transfer.target ||
       m?.type !== "ftx-round-sources-ready" || m.token !== transfer.token) return;
     transfer.target.postMessage({ type: transfer.files ? "ftx-round-sources" : "ftx-round-sources-cancelled",
-      token: transfer.token, ...(transfer.files ? { files: transfer.files, bodySource: transfer.bodySource, drapeSettings: transfer.drapeSettings } : {}) }, materialOrigin);
+      token: transfer.token, ...(transfer.files ? { files: transfer.files, bodySource: transfer.bodySource, drapeSettings: transfer.drapeSettings,
+        ...(transfer.nedoWeights ? { nedoWeights: transfer.nedoWeights } : {}) } : {}) }, materialOrigin);
     materialTransfer = null;
   });
   window.addEventListener("pagehide", () => {
@@ -1878,7 +1893,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (!folding || msg.op === "fold") status("");     // a stray field error keeps the fold's status
       if (msg.fatal) {                                  // the module trapped: nothing in it can be trusted now
         dead = true; ready = false;
-        bodyLoaded = false; nedoWeightsLoaded = false; invalidateRound();
+        bodyLoaded = false; clearNedoWeights(); invalidateRound();
         $("go").disabled = true; $("go").textContent = "Reload the page";
       } else if (!ready) {
         $("go").textContent = "Could not load";         // no module to run: keep it disabled
@@ -1896,7 +1911,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if (msg.op === "alterSource") { alterationSourceBusy = true; alterationControls(); }
       if (msg.op === "fold") folding = false;
       if (msg.op === "nedoWeights") {
-        nedoWeightsLoaded = false;
+        nedoWeightsLoaded = false; nedoWeightsSource = null; materialNedoWeights = false; showMaterialInputs();
         $("nedoWeightsStatus").textContent = "NeDO weights refused; choose a valid .ftxnedo or .nedo file.";
       }
       if (msg.op === "inspectBody") dropBodyCheck();
@@ -1906,7 +1921,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
     }
   };
   worker.onerror = (e) => {
-    dead = true; ready = false; bodyLoaded = false; nedoWeightsLoaded = false; invalidateRound();
+    dead = true; ready = false; bodyLoaded = false; clearNedoWeights(); invalidateRound();
     status(""); $("go").textContent = "Reload the page";
     showError(e.message || "the worker failed to start");
   };
@@ -1954,13 +1969,18 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
   for (const id of ["drapeLegs", "drapeLegFraction", "drapeSkinning", "drapeHands", "drapeHandPose", "drapeThumbPose", "drapeNewtonStrategy", "drapeNedoIterations", "drapeIntegrator", "drapeRhoInf", "maxSettleSteps", "elasticHoldSteps", "splitTimeSteps", "timeMaxHalvings", "timeMaxTrials", "customDrapeSchedule", "drapeStepS", "drapeSewSteps", "drapeDrapeSteps", "drapeNewtonTol", "staticEquilibrium", "staticTolMm", "staticMaxNewton", "drapeBendingModel", "drapeCompressionModel", "drapeAirDrag", "drapeAirWindX", "drapeAirWindY", "drapeAirWindZ", "drapeRayleighMembraneS", "drapeRayleighBendingS", "drapeAdaptiveBarrier", "drapeStickSlip", "drapeStickSlipMus", "drapeStickSlipMuk", "drapeStickSlipV", "drapeSelfStickSlip", "drapeSelfStickSlipMus", "drapeSelfStickSlipMuk", "drapeSelfStickSlipV", "drapeAdaptiveMesh", "drapeMeshMinMm", "drapeMeshCvt", "drapeMeshTurnRad", "drapeMeshGather", "drapeConstruction", "drapeHemWidthMm", "drapeHemMassMult", "drapeHemBendMult", "drapeSeamWidthMm", "drapeSeamMassMult", "drapeSeamBendMult", "drapeStartRepulsion", "drapeRepulsionMm", "drapeRepulsionStiffness", "drapeRepulsionPeriod", "drapeRepulsionMaxChecks"]) {
     for (const event of ["input", "change"]) $(id).addEventListener(event,()=>{cancelMaterialImport();invalidateFold();});
   }
+  function clearNedoWeights() {
+    nedoWeightsRequest = ++nextRequest;
+    nedoWeightsLoaded = false; nedoWeightsSource = null; materialNedoWeights = false;
+    $("nedoWeightsStatus").textContent = "";
+    if (!dead) worker.postMessage({ type: "clearNedoWeights" });
+    showMaterialInputs(); foldButton();
+    return nedoWeightsRequest;
+  }
   $("nedoWeightsFile").addEventListener("change", async () => {
     if (dead) return;
     cancelMaterialImport(); invalidateFold();
-    const request = nedoWeightsRequest = ++nextRequest;
-    nedoWeightsLoaded = false;
-    $("nedoWeightsStatus").textContent = "";
-    worker.postMessage({ type: "clearNedoWeights" });
+    const request = clearNedoWeights();
     const f = $("nedoWeightsFile").files[0];
     if (!f) { foldButton(); return; }
     status("Validating NeDO weights locally…");
@@ -1969,6 +1989,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       const buf = await f.arrayBuffer();
       if (request !== nedoWeightsRequest || dead) return;
       if (!buf.byteLength || buf.byteLength > 16 * 1024 * 1024) throw new Error("NeDO weights file must be nonempty and at most 16 MiB.");
+      nedoWeightsSource = new Blob([buf]);
       worker.postMessage({ type: "nedoWeights", request, bytes: buf }, [buf]);
     } catch (e) {
       if (request !== nedoWeightsRequest || dead) return;
@@ -2255,11 +2276,20 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
       if(materialImport && m.evaluatedInputs !== undefined) {
         const revision=++materialImportRead, context=m.evaluatedInputs;
         materialImportBusy=true;materialImportProblem=null;invalidateRound();$("go").disabled=true;$("bodyFitConsent").checked=false;
+        const needsNedo=context?.drapeSettings?.newton_strategy?.kind==="nedo";
+        if(needsNedo) clearNedoWeights();
         try {
           if(!context || typeof context!=="object" || Array.isArray(context))throw Error("Checked garment inputs are incomplete.");
           const [fit,measurements]=await Promise.all([readJson({files:[context.fit]},"fit_spec.json"),
             readJson({files:[context.measurements]},"measurements.json")]);
-          let modelBytes=null,bodyFit=null;
+          let modelBytes=null,bodyFit=null,weightsBytes=null;
+          if(needsNedo) {
+            if(!(context.nedoWeights instanceof Blob) || !context.nedoWeights.size || context.nedoWeights.size>16*1024*1024) {
+              throw Error("Checked NeDO drape needs its original weights, nonempty and at most 16 MiB.");
+            }
+            weightsBytes=await context.nedoWeights.arrayBuffer();
+            if(!weightsBytes.byteLength || weightsBytes.byteLength>16*1024*1024)throw Error("Checked NeDO weights exceed their input budget.");
+          } else if(context.nedoWeights!==undefined)throw Error("Checked inputs without NeDO cannot contain unused weights.");
           if(context.model !== undefined) {
             const settings=context.drapeSettings;
             if(!(context.model instanceof Blob) || !context.model.size || context.model.size>256*1024*1024 ||
@@ -2310,10 +2340,17 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
             setArmPose(settings.arm_pose);
             setRealismOptions(settings);
             showBodyImport();worker.postMessage({type:"clearBody"});worker.postMessage({type:"body",request,bytes:modelBytes},[modelBytes]);
+            if(weightsBytes!==null) {
+              nedoWeightsSource=new Blob([weightsBytes]);materialNedoWeights=true;$("nedoWeightsFile").value="";
+              const weightsRequest=nedoWeightsRequest=++nextRequest;
+              $("nedoWeightsStatus").textContent="Validating received NeDO weights locally…";
+              worker.postMessage({type:"nedoWeights",request:weightsRequest,bytes:weightsBytes},[weightsBytes]);
+            }
           }
           materialImportBusy=false;showMaterialInputs();renderPrograms();onProgram(true);
           $("traceImportText").textContent="Loaded the checked garment's exact pattern, fit targets and effective measurement evidence"+
             (modelBytes!==null?", with its evaluated body sources and drape settings.":".")+
+            (weightsBytes!==null?" Its exact NeDO weights must finish local validation before draping or onward transfer.":"")+
             " Review the source downloads, confirm any accepted body for this wearer, and Draft and check again. No previous verdict or consent is carried forward.";
         } catch(error) {
           if(revision!==materialImportRead || dead)return;
