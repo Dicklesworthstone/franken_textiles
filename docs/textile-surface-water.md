@@ -646,6 +646,10 @@ flux by the current triangle area. The earliest positive `remaining_mass / evapo
 all wet triangles limits the substep, alongside the existing thermal maximum step. At a dryout event,
 remove exactly the remaining water; the remaining physical time still advances through dry heat.
 No unmet demand evaporates from a dry triangle.
+Patch dryout times within `64 * f64::EPSILON` relative event-time roundoff share that event. The
+complete depleted inventory is assigned to the outgoing phase and its latent, sensible and
+mechanical accounts; genuinely later dryouts retain their liquid. This avoids leaving an
+unrepresentable positive heat capacity after nearly simultaneous evaporation on refined meshes.
 
 With version 2, the supplied mass rate is the authored rate times reference triangle area; current
 area still controls potential evaporation. A wet triangle's depletion time becomes

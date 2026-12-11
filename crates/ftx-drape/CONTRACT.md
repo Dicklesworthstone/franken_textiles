@@ -1456,7 +1456,10 @@ and [0, maximum loading] domains. Missing evidence or Ret refuses this heat cons
 mechanical coupling is selected it also refuses the dependent motion.
 The inner thermal cell and its free liquid share temperature. Each substep samples pressure and
 vapor sensible outflow at the old temperature using the canonical retained Ret flux authority.
-The earliest exact mass-depletion time splits the step. The existing implicit dry heat/exterior
+The earliest exact mass-depletion time splits the step. Patch events within 64 machine epsilons of
+relative event-time roundoff share that dryout; their complete inventories enter the outgoing mass,
+latent/sensible heat and selected mechanical ledgers. A genuinely later event remains wet.
+The existing implicit dry heat/exterior
 solver advances with remaining-liquid sensible capacity and signed latent energy; after dryout its
 dry remainder uses the same solver. Dry storage + liquid storage change + exported vapor sensible
 energy + latent energy balances signed boundary input plus separately opted-in mechanical heat.
