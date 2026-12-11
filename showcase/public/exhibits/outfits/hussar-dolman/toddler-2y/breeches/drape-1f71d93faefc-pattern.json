@@ -1,0 +1,600 @@
+{
+ "fabric": {
+  "areal_g_m2": 280,
+  "id": "trouser",
+  "kind": "woven",
+  "name": "white wool",
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "Fitted breeches: leg hems narrowed to the band, plain band seams."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_trousers",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "870 mm stature",
+  "solved": {
+   "back_crotch_ext_mm": 41.5,
+   "band_mm": 601.7,
+   "crotch_target_mm": 396.6,
+   "cuff_mm": 224.8,
+   "elastic_cut_mm": 515.6,
+   "leg_to_cuff_top_mm": 263.3
+  },
+  "style": {
+   "back_rise_extra": 20,
+   "blouse_drop": 0,
+   "casing_height": 30,
+   "cb_slant": 15,
+   "crotch_ease": 30,
+   "cuff_ease": 20,
+   "cuff_height": 30,
+   "cuff_level": "knee",
+   "elastic_frac": 0.95,
+   "elastic_overlap": 20,
+   "front_ext_frac": 0.065,
+   "fullness": 0,
+   "leg_gather": 1.4,
+   "nappy": false,
+   "rise_ease": 15,
+   "seat_ease": 110
+  },
+  "title": "Hussar breeches"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white wool"
+   },
+   "edges": [
+    {
+     "from": "hem_side",
+     "id": "hem",
+     "to": "hem_in"
+    },
+    {
+     "from": "hem_in",
+     "id": "inseam",
+     "to": "crotch_pt"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.07302,
+        0.18662
+       ],
+       [
+        0.60974,
+        0.15269
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "crotch_pt",
+     "id": "crotch",
+     "to": "cf_hip"
+    },
+    {
+     "from": "cf_hip",
+     "id": "cf",
+     "to": "waist_cf"
+    },
+    {
+     "from": "waist_cf",
+     "id": "waist",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "outseam",
+     "to": "hem_side"
+    }
+   ],
+   "grain": [
+    [
+     98.79275000000001,
+     -203.29999999999995
+    ],
+    [
+     98.79275000000001,
+     -194.4
+    ]
+   ],
+   "id": "tr_front",
+   "material": "trouser",
+   "name": "TROUSER FRONT",
+   "notches": [],
+   "placement": {
+    "part": "leg",
+    "radius_mm": 99.1,
+    "theta_deg": 30.14,
+    "x0": 160.425,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_front",
+   "vertices": {
+    "cf_hip": [
+     160.425,
+     -79.42
+    ],
+    "crotch_pt": [
+     197.586,
+     -174.4
+    ],
+    "hem_in": [
+     151.621,
+     -263.3
+    ],
+    "hem_side": [
+     45.965,
+     -263.3
+    ],
+    "waist_cf": [
+     160.425,
+     0
+    ],
+    "waist_side": [
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white wool"
+   },
+   "edges": [
+    {
+     "from": "hem_in",
+     "id": "hem",
+     "to": "hem_side"
+    },
+    {
+     "from": "hem_side",
+     "id": "outseam",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "waist",
+     "to": "waist_cb"
+    },
+    {
+     "from": "waist_cb",
+     "id": "cb",
+     "to": "cb_hip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.44253,
+        0.11874
+       ],
+       [
+        0.91986,
+        0.18343
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cb_hip",
+     "id": "crotch",
+     "to": "crotch_pt"
+    },
+    {
+     "from": "crotch_pt",
+     "id": "inseam",
+     "to": "hem_in"
+    }
+   ],
+   "grain": [
+    [
+     68.17969920262288,
+     -203.29999999999995
+    ],
+    [
+     68.17969920262288,
+     -194.4
+    ]
+   ],
+   "id": "tr_back",
+   "material": "trouser",
+   "name": "TROUSER BACK",
+   "notches": [],
+   "placement": {
+    "part": "leg",
+    "radius_mm": 99.1,
+    "theta_deg": 149.86,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_back",
+   "vertices": {
+    "cb_hip": [
+     0,
+     -79.42
+    ],
+    "crotch_pt": [
+     -41.495,
+     -174.4
+    ],
+    "hem_in": [
+     8.607500000000005,
+     -262.895
+    ],
+    "hem_side": [
+     127.75150000000001,
+     -262.895
+    ],
+    "waist_cb": [
+     15,
+     20
+    ],
+    "waist_side": [
+     180.425,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 1,
+    "material": "white wool"
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bot_bR",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "bot_fR",
+     "to": "b2"
+    },
+    {
+     "from": "b2",
+     "id": "bot_fL",
+     "to": "b3"
+    },
+    {
+     "from": "b3",
+     "id": "bot_bL",
+     "to": "b4"
+    },
+    {
+     "from": "b4",
+     "id": "end_r",
+     "to": "t4"
+    },
+    {
+     "from": "t4",
+     "id": "top",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     40,
+     20
+    ],
+    [
+     561.7,
+     20
+    ]
+   ],
+   "id": "waistband",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD (elastic casing)",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       601.7,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "WAIST CASING",
+   "notches": [],
+   "note": "Elastic 25 mm wide: cut 516 mm (includes 20 mm overlap)",
+   "placement": {
+    "clearance_mm": 15,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "waistband",
+   "sim_scale": [
+    0.867,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     153.279,
+     0
+    ],
+    "b2": [
+     300.85,
+     0
+    ],
+    "b3": [
+     448.421,
+     0
+    ],
+    "b4": [
+     601.7,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t4": [
+     601.7,
+     60
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white wool"
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bottom",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "end_r",
+     "to": "t1"
+    },
+    {
+     "from": "t1",
+     "id": "top_back",
+     "to": "tm"
+    },
+    {
+     "from": "tm",
+     "id": "top_front",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     15
+    ],
+    [
+     204.8,
+     15
+    ]
+   ],
+   "id": "cuff",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       224.8,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "LEG CUFF",
+   "notches": [],
+   "note": "Fitted band: the leg is not gathered into it.",
+   "placement": {
+    "part": "leg",
+    "radius_mm": 38.6,
+    "theta_deg": -90,
+    "x0": 0,
+    "y0": 30,
+    "y0_landmark": "knee"
+   },
+   "role": "cuff",
+   "sim_scale": [
+    1,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     224.8,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t1": [
+     224.8,
+     60
+    ],
+    "tm": [
+     105.656,
+     60
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "tr_front.R/crotch+cf",
+   "b": "tr_front.L/cf+crotch",
+   "id": "crotch_front_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/inseam",
+   "b": "tr_back.R/inseam",
+   "id": "inseam_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/inseam",
+   "b": "tr_back.L/inseam",
+   "id": "inseam_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/outseam",
+   "b": "tr_back.R/outseam",
+   "id": "outseam_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/outseam",
+   "b": "tr_back.L/outseam",
+   "id": "outseam_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/hem",
+   "b": "cuff.R/top_front",
+   "id": "cuff_front_R",
+   "ratio": 1,
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/hem",
+   "b": "cuff.L/top_front",
+   "id": "cuff_front_L",
+   "ratio": 1,
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/hem",
+   "b": "cuff.R/top_back",
+   "id": "cuff_back_R",
+   "ratio": 1,
+   "reverse": true
+  },
+  {
+   "a": "tr_back.L/hem",
+   "b": "cuff.L/top_back",
+   "id": "cuff_back_L",
+   "ratio": 1,
+   "reverse": true
+  },
+  {
+   "a": "cuff.R/end_r",
+   "b": "cuff.R/end_l",
+   "id": "cuff_end_R",
+   "reverse": true
+  },
+  {
+   "a": "cuff.L/end_r",
+   "b": "cuff.L/end_l",
+   "id": "cuff_end_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/cb+crotch",
+   "b": "tr_back.L/crotch+cb",
+   "id": "crotch_back",
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/waist",
+   "b": "waistband/bot_bR",
+   "id": "casing_bot_bR",
+   "kind": "gather",
+   "ratio": 1.087,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/waist",
+   "b": "waistband/bot_fR",
+   "id": "casing_bot_fR",
+   "kind": "gather",
+   "ratio": 1.087,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/waist",
+   "b": "waistband/bot_fL",
+   "id": "casing_bot_fL",
+   "kind": "gather",
+   "ratio": 1.087,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_back.L/waist",
+   "b": "waistband/bot_bL",
+   "id": "casing_bot_bL",
+   "kind": "gather",
+   "ratio": 1.087,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "waistband/end_r",
+   "b": "waistband/end_l",
+   "id": "casing_cb",
+   "reverse": true
+  }
+ ],
+ "style": "HUSSAR_BREECHES",
+ "units": "mm"
+}

@@ -1,0 +1,700 @@
+{
+ "fabric": {
+  "areal_g_m2": 380,
+  "bending_Nm": 0.00012,
+  "id": "shell",
+  "kind": "woven",
+  "name": "dark blue wool",
+  "sim_note": "lined-jacket composite (UNCERTAIN)",
+  "tensile_N_m": 10000,
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "Sleeveless vest from the bolero block: 16 mm button overlap, five buttons, closer chest."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_bolero",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "1100 mm stature",
+  "solved": {
+   "armhole_mm": 316.2,
+   "cap_height_mm": 116.3,
+   "cap_target_mm": 330.4,
+   "cap_top_offset_mm": 4.2,
+   "neck_scale": 1.1494
+  },
+  "style": {
+   "across_back_ease": 25,
+   "armhole_drop": 22,
+   "back_neck_rise": 12,
+   "back_shoulder_ease": 4,
+   "back_slope_deg": 16,
+   "bicep_ease": 50,
+   "cap_ease": 0.045,
+   "chest_ease": 60,
+   "cuff_ease": 25,
+   "front_belly_mm": 0,
+   "front_cutaway": 0,
+   "front_gap_mm": -16,
+   "front_neck_extra": 12,
+   "front_slope_deg": 20,
+   "hem_y": -15,
+   "motif": 0,
+   "neck_ease": 5,
+   "neckline_ease": 62,
+   "sleeve_band": 35,
+   "sleeve_extra": 15,
+   "soutache": false,
+   "soutache_inset": 12,
+   "soutache_width": 3
+  },
+  "title": "5th New York Zouave vest"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "dark blue wool"
+   },
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.02285,
+        0.16518
+       ],
+       [
+        0.61956,
+        0.1684
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.1603,
+        0.30263
+       ],
+       [
+        0.56916,
+        0.09087
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [],
+   "note": "Vest: armholes and hem faced; buttons on the right front, buttonholes on the left.",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0,
+     -15
+    ],
+    "cbn": [
+     0,
+     265
+    ],
+    "side_hem": [
+     165,
+     -15
+    ],
+    "snp": [
+     56.893,
+     277
+    ],
+    "tip": [
+     149.175,
+     250.539
+    ],
+    "ua": [
+     170,
+     100
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "dark blue wool"
+   },
+   "edges": [
+    {
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.03523,
+        0
+       ],
+       [
+        0.45,
+        0
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.29518,
+        0.27426
+       ],
+       [
+        0.72734,
+        0.13956
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.36855,
+        0.19342
+       ],
+       [
+        0.98232,
+        0.13089
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     120,
+     0
+    ],
+    [
+     120,
+     150
+    ]
+   ],
+   "id": "front",
+   "internal": [
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "5 buttons, R front",
+     "pts": [
+      [
+       166.5,
+       192.38
+      ],
+      [
+       165.63,
+       195.63
+      ],
+      [
+       163.25,
+       198.01
+      ],
+      [
+       160,
+       198.88
+      ],
+      [
+       156.75,
+       198.01
+      ],
+      [
+       154.37,
+       195.63
+      ],
+      [
+       153.5,
+       192.38
+      ],
+      [
+       154.37,
+       189.13
+      ],
+      [
+       156.75,
+       186.75
+      ],
+      [
+       160,
+       185.88
+      ],
+      [
+       163.25,
+       186.75
+      ],
+      [
+       165.63,
+       189.13
+      ],
+      [
+       166.5,
+       192.38
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "5 buttonholes, L front",
+     "pts": [
+      [
+       163,
+       192.38
+      ],
+      [
+       147,
+       192.38
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       166.5,
+       146.78
+      ],
+      [
+       165.63,
+       150.03
+      ],
+      [
+       163.25,
+       152.41
+      ],
+      [
+       160,
+       153.28
+      ],
+      [
+       156.75,
+       152.41
+      ],
+      [
+       154.37,
+       150.03
+      ],
+      [
+       153.5,
+       146.78
+      ],
+      [
+       154.37,
+       143.53
+      ],
+      [
+       156.75,
+       141.16
+      ],
+      [
+       160,
+       140.28
+      ],
+      [
+       163.25,
+       141.16
+      ],
+      [
+       165.63,
+       143.53
+      ],
+      [
+       166.5,
+       146.78
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       163,
+       146.78
+      ],
+      [
+       147,
+       146.78
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       166.5,
+       101.19
+      ],
+      [
+       165.63,
+       104.44
+      ],
+      [
+       163.25,
+       106.82
+      ],
+      [
+       160,
+       107.69
+      ],
+      [
+       156.75,
+       106.82
+      ],
+      [
+       154.37,
+       104.44
+      ],
+      [
+       153.5,
+       101.19
+      ],
+      [
+       154.37,
+       97.94
+      ],
+      [
+       156.75,
+       95.56
+      ],
+      [
+       160,
+       94.69
+      ],
+      [
+       163.25,
+       95.56
+      ],
+      [
+       165.63,
+       97.94
+      ],
+      [
+       166.5,
+       101.19
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       163,
+       101.19
+      ],
+      [
+       147,
+       101.19
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       166.5,
+       55.59
+      ],
+      [
+       165.63,
+       58.84
+      ],
+      [
+       163.25,
+       61.22
+      ],
+      [
+       160,
+       62.09
+      ],
+      [
+       156.75,
+       61.22
+      ],
+      [
+       154.37,
+       58.84
+      ],
+      [
+       153.5,
+       55.59
+      ],
+      [
+       154.37,
+       52.34
+      ],
+      [
+       156.75,
+       49.97
+      ],
+      [
+       160,
+       49.09
+      ],
+      [
+       163.25,
+       49.97
+      ],
+      [
+       165.63,
+       52.34
+      ],
+      [
+       166.5,
+       55.59
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       163,
+       55.59
+      ],
+      [
+       147,
+       55.59
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       166.5,
+       10
+      ],
+      [
+       165.63,
+       13.25
+      ],
+      [
+       163.25,
+       15.63
+      ],
+      [
+       160,
+       16.5
+      ],
+      [
+       156.75,
+       15.63
+      ],
+      [
+       154.37,
+       13.25
+      ],
+      [
+       153.5,
+       10
+      ],
+      [
+       154.37,
+       6.75
+      ],
+      [
+       156.75,
+       4.37
+      ],
+      [
+       160,
+       3.5
+      ],
+      [
+       163.25,
+       4.37
+      ],
+      [
+       165.63,
+       6.75
+      ],
+      [
+       166.5,
+       10
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       163,
+       10
+      ],
+      [
+       147,
+       10
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [],
+   "note": "Vest: armholes and hem faced; buttons on the right front, buttonholes on the left.",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 7.639437268410976,
+    "x0": 176,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     176,
+     212.061
+    ],
+    "front_hem": [
+     176,
+     -15
+    ],
+    "side_hem": [
+     5,
+     -15
+    ],
+    "snp": [
+     106.107,
+     277
+    ],
+    "tip": [
+     19.655,
+     245.534
+    ],
+    "ua": [
+     0,
+     100
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "front.R/side",
+   "b": "back/side.R",
+   "id": "side_R",
+   "reverse": true
+  },
+  {
+   "a": "front.L/side",
+   "b": "back/side.L",
+   "id": "side_L",
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.R",
+   "b": "front.R/shoulder",
+   "id": "shoulder_R",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.L",
+   "b": "front.L/shoulder",
+   "id": "shoulder_L",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  }
+ ],
+ "style": "ZOUAVE_VEST_5NY",
+ "units": "mm"
+}

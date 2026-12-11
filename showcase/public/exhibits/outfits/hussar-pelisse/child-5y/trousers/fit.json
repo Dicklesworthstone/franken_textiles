@@ -75,15 +75,15 @@
       "body": "foot_pass",
       "id": "hem_pass",
       "kind": "path",
-      "label": "Trouser hem passes the foot",
+      "label": "Trouser hem passes the foot (a straight leg)",
       "refs": [
         "tr_front.R/hem",
         "tr_back.R/hem"
       ],
       "target_mm": [
         15.0,
-        35.0,
-        60.0
+        100.0,
+        150.0
       ]
     }
   ],

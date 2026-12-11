@@ -1,0 +1,1355 @@
+{
+ "fabric": {
+  "areal_g_m2": 280,
+  "id": "trouser",
+  "kind": "woven",
+  "name": "yellow satin",
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "8 panes per leg over the puff, knee band, garters."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_trousers",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "1100 mm stature",
+  "solved": {
+   "back_crotch_ext_mm": 54.9,
+   "band_mm": 707.1,
+   "crotch_target_mm": 457.4,
+   "cuff_mm": 254.4,
+   "elastic_cut_mm": 552,
+   "leg_to_cuff_top_mm": 377.9
+  },
+  "style": {
+   "back_rise_extra": 20,
+   "blouse_drop": 40,
+   "casing_height": 30,
+   "cb_slant": 15,
+   "crotch_ease": 30,
+   "cuff_ease": 25,
+   "cuff_height": 30,
+   "cuff_level": "knee",
+   "elastic_frac": 0.95,
+   "elastic_overlap": 20,
+   "front_ext_frac": 0.065,
+   "fullness": 110,
+   "leg_gather": 1.8,
+   "nappy": false,
+   "rise_ease": 15,
+   "seat_ease": 80
+  },
+  "title": "Landsknecht Pluderhose"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "qty": 2,
+    "material": "yellow satin"
+   },
+   "edges": [
+    {
+     "from": "hem_side",
+     "id": "hem",
+     "to": "hem_in"
+    },
+    {
+     "from": "hem_in",
+     "id": "inseam",
+     "to": "crotch_pt"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.07238,
+        0.18593
+       ],
+       [
+        0.60922,
+        0.15213
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "crotch_pt",
+     "id": "crotch",
+     "to": "cf_hip"
+    },
+    {
+     "from": "cf_hip",
+     "id": "cf",
+     "to": "waist_cf"
+    },
+    {
+     "from": "waist_cf",
+     "id": "waist",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "outseam",
+     "to": "hem_side"
+    }
+   ],
+   "grain": [
+    [
+     160.8,
+     -317.9
+    ],
+    [
+     160.8,
+     -220.8
+    ]
+   ],
+   "id": "tr_front",
+   "material": "trouser",
+   "name": "TROUSER FRONT",
+   "notches": [],
+   "note": "The yellow puff: full, gathered into the waist casing and the knee band.",
+   "placement": {
+    "part": "leg",
+    "radius_mm": 107.1,
+    "theta_deg": 31.47,
+    "x0": 280,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_front",
+   "vertices": {
+    "cf_hip": [
+     280,
+     -93.94
+    ],
+    "crotch_pt": [
+     321.6,
+     -200.8
+    ],
+    "hem_in": [
+     268.411,
+     -377.9
+    ],
+    "hem_side": [
+     53.189,
+     -377.9
+    ],
+    "waist_cf": [
+     280,
+     0
+    ],
+    "waist_side": [
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "yellow satin"
+   },
+   "edges": [
+    {
+     "from": "hem_in",
+     "id": "hem",
+     "to": "hem_side"
+    },
+    {
+     "from": "hem_side",
+     "id": "outseam",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "waist",
+     "to": "waist_cb"
+    },
+    {
+     "from": "waist_cb",
+     "id": "cb",
+     "to": "cb_hip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.41875,
+        0.14984
+       ],
+       [
+        0.89561,
+        0.20322
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cb_hip",
+     "id": "crotch",
+     "to": "crotch_pt"
+    },
+    {
+     "from": "crotch_pt",
+     "id": "inseam",
+     "to": "hem_in"
+    }
+   ],
+   "grain": [
+    [
+     121.5261925478908,
+     -317.9
+    ],
+    [
+     121.5261925478908,
+     -220.8
+    ]
+   ],
+   "id": "tr_back",
+   "material": "trouser",
+   "name": "TROUSER BACK",
+   "notches": [],
+   "note": "The yellow puff: full, gathered into the waist casing and the knee band.",
+   "placement": {
+    "part": "leg",
+    "radius_mm": 107.1,
+    "theta_deg": 148.53,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_back",
+   "vertices": {
+    "cb_hip": [
+     0,
+     -93.94
+    ],
+    "crotch_pt": [
+     -54.892,
+     -200.8
+    ],
+    "hem_in": [
+     0.177,
+     -377.327
+    ],
+    "hem_side": [
+     242.875,
+     -377.327
+    ],
+    "waist_cb": [
+     15,
+     20
+    ],
+    "waist_side": [
+     300,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "material": "red wool",
+    "qty": 1
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bot_bR",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "bot_fR",
+     "to": "b2"
+    },
+    {
+     "from": "b2",
+     "id": "bot_fL",
+     "to": "b3"
+    },
+    {
+     "from": "b3",
+     "id": "bot_bL",
+     "to": "b4"
+    },
+    {
+     "from": "b4",
+     "id": "end_r",
+     "to": "t4"
+    },
+    {
+     "from": "t4",
+     "id": "top",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     40,
+     20
+    ],
+    [
+     667.1261156790413,
+     20
+    ]
+   ],
+   "id": "waistband",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD (elastic casing)",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       707.1261156790413,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "WAIST CASING",
+   "notches": [],
+   "note": "Elastic 25 mm wide: cut 552 mm (includes 20 mm overlap)",
+   "placement": {
+    "clearance_mm": 15,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "waistband",
+   "sim_scale": [
+    0.7919,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     178.563,
+     0
+    ],
+    "b2": [
+     353.563,
+     0
+    ],
+    "b3": [
+     528.563,
+     0
+    ],
+    "b4": [
+     707.126,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t4": [
+     707.126,
+     60
+    ]
+   }
+  },
+  {
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bottom",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "end_r",
+     "to": "t1"
+    },
+    {
+     "from": "t1",
+     "id": "top_back",
+     "to": "tm"
+    },
+    {
+     "from": "tm",
+     "id": "top_front",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     15
+    ],
+    [
+     234.4,
+     15
+    ]
+   ],
+   "id": "cuff",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       254.4,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "LEG CUFF",
+   "notches": [],
+   "note": "Knee band: R red, L blue.",
+   "placement": {
+    "part": "leg",
+    "radius_mm": 42.5,
+    "theta_deg": -90,
+    "x0": 0,
+    "y0": 30,
+    "y0_landmark": "knee"
+   },
+   "role": "cuff",
+   "sim_scale": [
+    1,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     254.4,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t1": [
+     254.4,
+     60
+    ],
+    "tm": [
+     119.568,
+     60
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      12.6,
+      0
+     ],
+     [
+      57.4,
+      0
+     ],
+     [
+      97.31,
+      -377.9
+     ],
+     [
+      62.87,
+      -377.9
+     ]
+    ],
+    "piece": "tr_front"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.2998313485285
+    ],
+    [
+     0,
+     -68.32495783713215
+    ]
+   ],
+   "id": "pane_f1",
+   "material": "shell",
+   "name": "PANE FRONT 1",
+   "note": "R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -14.946,
+     -341.625
+    ],
+    "p1": [
+     14.946,
+     -341.625
+    ],
+    "p2": [
+     35,
+     0
+    ],
+    "p3": [
+     -35,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      82.6,
+      0
+     ],
+     [
+      127.4,
+      0
+     ],
+     [
+      151.12,
+      -377.9
+     ],
+     [
+      116.68,
+      -377.9
+     ]
+    ],
+    "piece": "tr_front"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.2998313485285
+    ],
+    [
+     0,
+     -68.32495783713215
+    ]
+   ],
+   "id": "pane_f2",
+   "material": "shell",
+   "name": "PANE FRONT 2",
+   "note": "R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -14.946,
+     -341.625
+    ],
+    "p1": [
+     14.946,
+     -341.625
+    ],
+    "p2": [
+     35,
+     0
+    ],
+    "p3": [
+     -35,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      152.6,
+      0
+     ],
+     [
+      197.4,
+      0
+     ],
+     [
+      204.92,
+      -377.9
+     ],
+     [
+      170.48,
+      -377.9
+     ]
+    ],
+    "piece": "tr_front"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.2998313485285
+    ],
+    [
+     0,
+     -68.32495783713215
+    ]
+   ],
+   "id": "pane_f3",
+   "material": "shell",
+   "name": "PANE FRONT 3",
+   "note": "R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -14.946,
+     -341.625
+    ],
+    "p1": [
+     14.946,
+     -341.625
+    ],
+    "p2": [
+     35,
+     0
+    ],
+    "p3": [
+     -35,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      222.6,
+      0
+     ],
+     [
+      267.4,
+      0
+     ],
+     [
+      258.73,
+      -377.9
+     ],
+     [
+      224.29,
+      -377.9
+     ]
+    ],
+    "piece": "tr_front"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.2998313485285
+    ],
+    [
+     0,
+     -68.32495783713215
+    ]
+   ],
+   "id": "pane_f4",
+   "material": "shell",
+   "name": "PANE FRONT 4",
+   "note": "R leg red, L leg blue; 70 mm at the waist, 30 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -14.946,
+     -341.625
+    ],
+    "p1": [
+     14.946,
+     -341.625
+    ],
+    "p2": [
+     35,
+     0
+    ],
+    "p3": [
+     -35,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      287.18,
+      0.9
+     ],
+     [
+      241.57,
+      4.1
+     ],
+     [
+      193.12,
+      -377.33
+     ],
+     [
+      231.95,
+      -377.33
+     ]
+    ],
+    "piece": "tr_back"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.3013520352637
+    ],
+    [
+     0,
+     -68.32533800881592
+    ]
+   ],
+   "id": "pane_b1",
+   "material": "shell",
+   "name": "PANE BACK 1",
+   "note": "R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -16.854,
+     -341.627
+    ],
+    "p1": [
+     16.854,
+     -341.627
+    ],
+    "p2": [
+     35.713,
+     0
+    ],
+    "p3": [
+     -35.713,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      215.93,
+      5.9
+     ],
+     [
+      170.33,
+      9.1
+     ],
+     [
+      132.45,
+      -377.33
+     ],
+     [
+      171.28,
+      -377.33
+     ]
+    ],
+    "piece": "tr_back"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.3013520352637
+    ],
+    [
+     0,
+     -68.32533800881592
+    ]
+   ],
+   "id": "pane_b2",
+   "material": "shell",
+   "name": "PANE BACK 2",
+   "note": "R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -16.854,
+     -341.627
+    ],
+    "p1": [
+     16.854,
+     -341.627
+    ],
+    "p2": [
+     35.713,
+     0
+    ],
+    "p3": [
+     -35.713,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      144.67,
+      10.9
+     ],
+     [
+      99.08,
+      14.1
+     ],
+     [
+      71.77,
+      -377.33
+     ],
+     [
+      110.6,
+      -377.33
+     ]
+    ],
+    "piece": "tr_back"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.3013520352637
+    ],
+    [
+     0,
+     -68.32533800881592
+    ]
+   ],
+   "id": "pane_b3",
+   "material": "shell",
+   "name": "PANE BACK 3",
+   "note": "R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -16.854,
+     -341.627
+    ],
+    "p1": [
+     16.854,
+     -341.627
+    ],
+    "p2": [
+     35.713,
+     0
+    ],
+    "p3": [
+     -35.713,
+     0
+    ]
+   }
+  },
+  {
+   "applied_on": {
+    "outline": [
+     [
+      73.42,
+      15.9
+     ],
+     [
+      27.82,
+      19.1
+     ],
+     [
+      11.1,
+      -377.33
+     ],
+     [
+      49.93,
+      -377.33
+     ]
+    ],
+    "piece": "tr_back"
+   },
+   "cut": {
+    "material": "red wool / blue wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "p0",
+     "id": "e0",
+     "to": "p1"
+    },
+    {
+     "from": "p1",
+     "id": "e1",
+     "sa": 0,
+     "to": "p2"
+    },
+    {
+     "from": "p2",
+     "id": "e2",
+     "to": "p3"
+    },
+    {
+     "from": "p3",
+     "id": "e3",
+     "sa": 0,
+     "to": "p0"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -273.3013520352637
+    ],
+    [
+     0,
+     -68.32533800881592
+    ]
+   ],
+   "id": "pane_b4",
+   "material": "shell",
+   "name": "PANE BACK 4",
+   "note": "R leg red, L leg blue; 71 mm at the waist, 34 at the knee band, 342 long (40 shorter than the puff, so it shows between); long edges bound (no allowance).",
+   "sim": false,
+   "vertices": {
+    "p0": [
+     -16.854,
+     -341.627
+    ],
+    "p1": [
+     16.854,
+     -341.627
+    ],
+    "p2": [
+     35.713,
+     0
+    ],
+    "p3": [
+     -35.713,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "material": "blue wool / red wool",
+    "qty": 2
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     70,
+     22
+    ],
+    [
+     630,
+     22
+    ]
+   ],
+   "id": "garter",
+   "material": "shell",
+   "name": "GARTER",
+   "note": "Folded to 22 mm; R blue, L red; tied in a bow at the outer knee over the band.",
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     700,
+     0
+    ],
+    "tl": [
+     0,
+     44
+    ],
+    "tr": [
+     700,
+     44
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "tr_front.R/crotch+cf",
+   "b": "tr_front.L/cf+crotch",
+   "id": "crotch_front_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/inseam",
+   "b": "tr_back.R/inseam",
+   "id": "inseam_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/inseam",
+   "b": "tr_back.L/inseam",
+   "id": "inseam_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/outseam",
+   "b": "tr_back.R/outseam",
+   "id": "outseam_R",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/outseam",
+   "b": "tr_back.L/outseam",
+   "id": "outseam_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/hem",
+   "b": "cuff.R/top_front",
+   "id": "cuff_front_R",
+   "kind": "gather",
+   "ratio": 1.8,
+   "ratio_band": [
+    1.4,
+    2.4
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/hem",
+   "b": "cuff.L/top_front",
+   "id": "cuff_front_L",
+   "kind": "gather",
+   "ratio": 1.8,
+   "ratio_band": [
+    1.4,
+    2.4
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/hem",
+   "b": "cuff.R/top_back",
+   "id": "cuff_back_R",
+   "kind": "gather",
+   "ratio": 1.8,
+   "ratio_band": [
+    1.4,
+    2.4
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_back.L/hem",
+   "b": "cuff.L/top_back",
+   "id": "cuff_back_L",
+   "kind": "gather",
+   "ratio": 1.8,
+   "ratio_band": [
+    1.4,
+    2.4
+   ],
+   "reverse": true
+  },
+  {
+   "a": "cuff.R/end_r",
+   "b": "cuff.R/end_l",
+   "id": "cuff_end_R",
+   "reverse": true
+  },
+  {
+   "a": "cuff.L/end_r",
+   "b": "cuff.L/end_l",
+   "id": "cuff_end_L",
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/cb+crotch",
+   "b": "tr_back.L/crotch+cb",
+   "id": "crotch_back",
+   "reverse": true
+  },
+  {
+   "a": "tr_back.R/waist",
+   "b": "waistband/bot_bR",
+   "id": "casing_bot_bR",
+   "kind": "gather",
+   "ratio": 1.6,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_front.R/waist",
+   "b": "waistband/bot_fR",
+   "id": "casing_bot_fR",
+   "kind": "gather",
+   "ratio": 1.6,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_front.L/waist",
+   "b": "waistband/bot_fL",
+   "id": "casing_bot_fL",
+   "kind": "gather",
+   "ratio": 1.6,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "tr_back.L/waist",
+   "b": "waistband/bot_bL",
+   "id": "casing_bot_bL",
+   "kind": "gather",
+   "ratio": 1.6,
+   "ratio_band": [
+    1,
+    2
+   ],
+   "reverse": true
+  },
+  {
+   "a": "waistband/end_r",
+   "b": "waistband/end_l",
+   "id": "casing_cb",
+   "reverse": true
+  }
+ ],
+ "style": "PLUDERHOSE",
+ "units": "mm"
+}

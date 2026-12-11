@@ -1,0 +1,345 @@
+{
+ "fabric": {
+  "areal_g_m2": 380,
+  "bending_Nm": 0.00012,
+  "id": "shell",
+  "kind": "woven",
+  "name": "dark brown wool",
+  "sim_note": "lined-jacket composite (UNCERTAIN)",
+  "tensile_N_m": 10000,
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "Closed front on the fold, laced/tied neck slit, sleeveless."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_bolero",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "870 mm stature",
+  "solved": {
+   "armhole_mm": 306.6,
+   "cap_height_mm": 97.1,
+   "cap_target_mm": 320.4,
+   "cap_top_offset_mm": 14.7,
+   "neck_scale": 1.2371
+  },
+  "style": {
+   "across_back_ease": 25,
+   "armhole_drop": 30,
+   "back_neck_rise": 12,
+   "back_shoulder_ease": 4,
+   "back_slope_deg": 16,
+   "bicep_ease": 90,
+   "cap_ease": 0.045,
+   "chest_ease": 120,
+   "cuff_ease": 25,
+   "front_belly_mm": 0,
+   "front_cutaway": 0,
+   "front_gap_mm": 0,
+   "front_neck_extra": 12,
+   "front_slope_deg": 20,
+   "hem_y": -437,
+   "motif": 0,
+   "neck_ease": 5,
+   "neckline_ease": 60,
+   "sleeve_band": 35,
+   "sleeve_extra": 15,
+   "soutache": false,
+   "soutache_inset": 12,
+   "soutache_width": 3
+  },
+  "title": "Viking under-tunic"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "dark brown wool"
+   },
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.11979,
+        0.50346
+       ],
+       [
+        0.64397,
+        0.20048
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16055,
+        0.30243
+       ],
+       [
+        0.56933,
+        0.09125
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [],
+   "note": "Dark brown wool; plain; a tie at the neck slit.",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0,
+     -437
+    ],
+    "cbn": [
+     0,
+     212.5
+    ],
+    "side_hem": [
+     160.825,
+     -437
+    ],
+    "snp": [
+     56.639,
+     224.5
+    ],
+    "tip": [
+     134.213,
+     202.256
+    ],
+    "ua": [
+     165.825,
+     69.4
+    ]
+   }
+  },
+  {
+   "cut": {
+    "on_fold": "front_edge",
+    "qty": 1,
+    "material": "dark brown wool"
+   },
+   "edges": [
+    {
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.2216,
+        0.26977
+       ],
+       [
+        0.67202,
+        0.11551
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.34241,
+        0.22366
+       ],
+       [
+        0.96126,
+        0.16581
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     115.82499999999999,
+     0
+    ],
+    [
+     115.82499999999999,
+     150
+    ]
+   ],
+   "id": "front",
+   "internal": [
+    {
+     "kind": "cut",
+     "label": "neck slit at CF",
+     "pts": [
+      [
+       155.82,
+       159.2
+      ],
+      [
+       155.82,
+       109.2
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [],
+   "note": "Dark brown wool; plain; a tie at the neck slit.",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 0,
+    "x0": 155.825,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     155.825,
+     159.201
+    ],
+    "front_hem": [
+     155.825,
+     -437
+    ],
+    "side_hem": [
+     5,
+     -437
+    ],
+    "snp": [
+     102.186,
+     224.5
+    ],
+    "tip": [
+     30.111,
+     198.267
+    ],
+    "ua": [
+     0,
+     69.4
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "front/side.R",
+   "b": "back/side.R",
+   "id": "side_R",
+   "reverse": true
+  },
+  {
+   "a": "front/side.L",
+   "b": "back/side.L",
+   "id": "side_L",
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.R",
+   "b": "front/shoulder.R",
+   "id": "shoulder_R",
+   "kind": "ease",
+   "ratio": 1.0522,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.L",
+   "b": "front/shoulder.L",
+   "id": "shoulder_L",
+   "kind": "ease",
+   "ratio": 1.0522,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  }
+ ],
+ "style": "VIKING_UNDERTUNIC",
+ "units": "mm"
+}

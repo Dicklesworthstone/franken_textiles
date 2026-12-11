@@ -1,0 +1,1247 @@
+{
+ "fabric": {
+  "areal_g_m2": 380,
+  "bending_Nm": 0.00012,
+  "id": "shell",
+  "kind": "woven",
+  "name": "white cotton",
+  "sim_note": "lined-jacket composite (UNCERTAIN)",
+  "tensile_N_m": 10000,
+  "width_mm": 1500
+ },
+ "meta": {
+  "history": [
+   {
+    "op": "hand-author",
+    "why": "Shirt from the bolero block: 5 buttons over a 14 mm overlap, a stand collar 18 mm with a 12 mm frill; gathered sleeves into wrist bands."
+   }
+  ],
+  "origin": "DRAFT",
+  "program": "drafting.zouave_bolero",
+  "round": 0,
+  "sa_mm": 10,
+  "size_label": "1100 mm stature",
+  "solved": {
+   "armhole_mm": 321.4,
+   "cap_height_mm": 104.7,
+   "cap_target_mm": 335.9,
+   "cap_top_offset_mm": 9.5,
+   "neck_scale": 1.146
+  },
+  "style": {
+   "across_back_ease": 25,
+   "armhole_drop": 12,
+   "back_neck_rise": 12,
+   "back_shoulder_ease": 4,
+   "back_slope_deg": 16,
+   "bicep_ease": 80,
+   "cap_ease": 0.045,
+   "chest_ease": 150,
+   "cuff_ease": 80,
+   "front_belly_mm": 0,
+   "front_cutaway": 0,
+   "front_gap_mm": -14,
+   "front_neck_extra": 12,
+   "front_slope_deg": 20,
+   "hem_y": -154,
+   "motif": 0.035,
+   "neck_ease": 5,
+   "neckline_ease": 58,
+   "sleeve_band": 35,
+   "sleeve_extra": 10,
+   "soutache": false,
+   "soutache_inset": 12,
+   "soutache_width": 3
+  },
+  "title": "Shirt, white cotton"
+ },
+ "pieces": [
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.11074,
+        0.35784
+       ],
+       [
+        0.66425,
+        0.21967
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16047,
+        0.30249
+       ],
+       [
+        0.56928,
+        0.09111
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_back_arm",
+     "s": 0.45,
+     "type": "double"
+    }
+   ],
+   "note": "",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0,
+     -154
+    ],
+    "cbn": [
+     0,
+     265
+    ],
+    "side_hem": [
+     187.5,
+     -154
+    ],
+    "snp": [
+     56.727,
+     277
+    ],
+    "tip": [
+     149.008,
+     250.539
+    ],
+    "ua": [
+     192.5,
+     110
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.02184,
+        0
+       ],
+       [
+        0.45,
+        0
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.28736,
+        0.27472
+       ],
+       [
+        0.72119,
+        0.13772
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.31874,
+        0.24318
+       ],
+       [
+        0.94501,
+        0.17611
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     142.5,
+     0
+    ],
+    [
+     142.5,
+     150
+    ]
+   ],
+   "id": "front",
+   "internal": [
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "5 buttons, R front",
+     "pts": [
+      [
+       187.5,
+       200.13
+      ],
+      [
+       186.83,
+       202.63
+      ],
+      [
+       185,
+       204.46
+      ],
+      [
+       182.5,
+       205.13
+      ],
+      [
+       180,
+       204.46
+      ],
+      [
+       178.17,
+       202.63
+      ],
+      [
+       177.5,
+       200.13
+      ],
+      [
+       178.17,
+       197.63
+      ],
+      [
+       180,
+       195.8
+      ],
+      [
+       182.5,
+       195.13
+      ],
+      [
+       185,
+       195.8
+      ],
+      [
+       186.83,
+       197.63
+      ],
+      [
+       187.5,
+       200.13
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "5 buttonholes, L front",
+     "pts": [
+      [
+       185.5,
+       200.13
+      ],
+      [
+       173.5,
+       200.13
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       187.5,
+       126.6
+      ],
+      [
+       186.83,
+       129.1
+      ],
+      [
+       185,
+       130.93
+      ],
+      [
+       182.5,
+       131.6
+      ],
+      [
+       180,
+       130.93
+      ],
+      [
+       178.17,
+       129.1
+      ],
+      [
+       177.5,
+       126.6
+      ],
+      [
+       178.17,
+       124.1
+      ],
+      [
+       180,
+       122.26
+      ],
+      [
+       182.5,
+       121.6
+      ],
+      [
+       185,
+       122.26
+      ],
+      [
+       186.83,
+       124.1
+      ],
+      [
+       187.5,
+       126.6
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       185.5,
+       126.6
+      ],
+      [
+       173.5,
+       126.6
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       187.5,
+       53.06
+      ],
+      [
+       186.83,
+       55.56
+      ],
+      [
+       185,
+       57.39
+      ],
+      [
+       182.5,
+       58.06
+      ],
+      [
+       180,
+       57.39
+      ],
+      [
+       178.17,
+       55.56
+      ],
+      [
+       177.5,
+       53.06
+      ],
+      [
+       178.17,
+       50.56
+      ],
+      [
+       180,
+       48.73
+      ],
+      [
+       182.5,
+       48.06
+      ],
+      [
+       185,
+       48.73
+      ],
+      [
+       186.83,
+       50.56
+      ],
+      [
+       187.5,
+       53.06
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       185.5,
+       53.06
+      ],
+      [
+       173.5,
+       53.06
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       187.5,
+       -20.47
+      ],
+      [
+       186.83,
+       -17.97
+      ],
+      [
+       185,
+       -16.14
+      ],
+      [
+       182.5,
+       -15.47
+      ],
+      [
+       180,
+       -16.14
+      ],
+      [
+       178.17,
+       -17.97
+      ],
+      [
+       177.5,
+       -20.47
+      ],
+      [
+       178.17,
+       -22.97
+      ],
+      [
+       180,
+       -24.8
+      ],
+      [
+       182.5,
+       -25.47
+      ],
+      [
+       185,
+       -24.8
+      ],
+      [
+       186.83,
+       -22.97
+      ],
+      [
+       187.5,
+       -20.47
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       185.5,
+       -20.47
+      ],
+      [
+       173.5,
+       -20.47
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       187.5,
+       -94
+      ],
+      [
+       186.83,
+       -91.5
+      ],
+      [
+       185,
+       -89.67
+      ],
+      [
+       182.5,
+       -89
+      ],
+      [
+       180,
+       -89.67
+      ],
+      [
+       178.17,
+       -91.5
+      ],
+      [
+       177.5,
+       -94
+      ],
+      [
+       178.17,
+       -96.5
+      ],
+      [
+       180,
+       -98.33
+      ],
+      [
+       182.5,
+       -99
+      ],
+      [
+       185,
+       -98.33
+      ],
+      [
+       186.83,
+       -96.5
+      ],
+      [
+       187.5,
+       -94
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       185.5,
+       -94
+      ],
+      [
+       173.5,
+       -94
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_front_arm",
+     "s": 0.55,
+     "type": "V"
+    }
+   ],
+   "note": "",
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 6.684507609859605,
+    "x0": 196.5,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     196.5,
+     212.252
+    ],
+    "front_hem": [
+     196.5,
+     -154
+    ],
+    "side_hem": [
+     5,
+     -154
+    ],
+    "snp": [
+     128.773,
+     277
+    ],
+    "tip": [
+     42.322,
+     245.534
+    ],
+    "ua": [
+     0,
+     110
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "curve": {
+      "c": [
+       [
+        0.32988,
+        0.00873
+       ],
+       [
+        0.67012,
+        0.00873
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "hem_b",
+     "id": "hem",
+     "to": "hem_f"
+    },
+    {
+     "from": "hem_f",
+     "id": "under_f",
+     "to": "ua_f"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16746,
+        0.14501
+       ],
+       [
+        0.771,
+        -0.20914
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua_f",
+     "id": "cap_f",
+     "to": "top"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.29734,
+        -0.23305
+       ],
+       [
+        0.83566,
+        0.12193
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "top",
+     "id": "cap_b",
+     "to": "ua_b"
+    },
+    {
+     "from": "ua_b",
+     "id": "under_b",
+     "to": "hem_b"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -124.73114732680244
+    ],
+    [
+     0,
+     -360
+    ]
+   ],
+   "id": "sleeve",
+   "internal": [
+    {
+     "kind": "cut",
+     "label": "slit 50 mm, faced with a bias strip",
+     "pts": [
+      [
+       -35,
+       -388.61
+      ],
+      [
+       -35,
+       -338.61
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "SLEEVE",
+   "notches": [
+    {
+     "edge": "cap_f",
+     "id": "n_cap_f",
+     "s": 0.45,
+     "type": "V"
+    },
+    {
+     "edge": "cap_b",
+     "id": "n_cap_b",
+     "s": 0.55,
+     "type": "double"
+    }
+   ],
+   "note": "",
+   "placement": {
+    "part": "arm",
+    "radius_mm": 39.51817236971762,
+    "theta_deg": -90,
+    "x0": 9.474,
+    "y0_landmark": "shoulder_tip"
+   },
+   "role": "sleeve",
+   "vertices": {
+    "hem_b": [
+     -116.6,
+     -390
+    ],
+    "hem_f": [
+     116.6,
+     -390
+    ],
+    "top": [
+     9.474,
+     0
+    ],
+    "ua_b": [
+     -124.15,
+     -104.731
+    ],
+    "ua_f": [
+     124.15,
+     -104.731
+    ]
+   }
+  },
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "from": "cb_bot",
+     "id": "neck_back",
+     "to": "sn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.49875,
+        -0.02498
+       ]
+      ],
+      "type": "quad"
+     },
+     "from": "sn",
+     "id": "neck_front",
+     "to": "fe_bot"
+    },
+    {
+     "from": "fe_bot",
+     "id": "front_end",
+     "to": "fe_top"
+    },
+    {
+     "from": "fe_top",
+     "id": "top",
+     "to": "cb_top"
+    },
+    {
+     "from": "cb_top",
+     "id": "cb",
+     "to": "cb_bot"
+    }
+   ],
+   "grain": [
+    [
+     10,
+     4
+    ],
+    [
+     10,
+     14
+    ]
+   ],
+   "id": "collar",
+   "material": "shell",
+   "name": "COLLAR",
+   "notches": [
+    {
+     "edge": "neck_back",
+     "id": "n_collar_sn",
+     "s": 1,
+     "type": "V"
+    }
+   ],
+   "note": "Stand collar: white cotton, cut 2 (outer + facing) on the fold, lightly interfaced; its ends lap with the fronts and button at CF. The frill is gathered into its top seam.",
+   "placement": {
+    "clearance_mm": 12,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "snp"
+   },
+   "role": "collar",
+   "vertices": {
+    "cb_bot": [
+     0,
+     0
+    ],
+    "cb_top": [
+     0,
+     18
+    ],
+    "fe_bot": [
+     162.334,
+     5
+    ],
+    "fe_top": [
+     160.539,
+     22.91
+    ],
+    "sn": [
+     62.518,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 1,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     57.800000000000004,
+     12
+    ],
+    [
+     520.2,
+     12
+    ]
+   ],
+   "id": "frill",
+   "material": "shell",
+   "name": "FRILL",
+   "note": "White cotton lawn, folded in half lengthwise to 12 mm; gathered to the collar's top edge (321 mm) and caught in its seam, ends turned in at CF.",
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     578,
+     0
+    ],
+    "tl": [
+     0,
+     24
+    ],
+    "tr": [
+     578,
+     24
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "white cotton"
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     16.3,
+     24
+    ],
+    [
+     146.70000000000002,
+     24
+    ]
+   ],
+   "id": "wrist_band",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "fold",
+     "pts": [
+      [
+       0,
+       24
+      ],
+      [
+       163,
+       24
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "button",
+     "pts": [
+      [
+       12.5,
+       12
+      ],
+      [
+       11.83,
+       14.5
+      ],
+      [
+       10,
+       16.33
+      ],
+      [
+       7.5,
+       17
+      ],
+      [
+       5,
+       16.33
+      ],
+      [
+       3.17,
+       14.5
+      ],
+      [
+       2.5,
+       12
+      ],
+      [
+       3.17,
+       9.5
+      ],
+      [
+       5,
+       7.67
+      ],
+      [
+       7.5,
+       7
+      ],
+      [
+       10,
+       7.67
+      ],
+      [
+       11.83,
+       9.5
+      ],
+      [
+       12.5,
+       12
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "buttonhole",
+     "pts": [
+      [
+       158.5,
+       12
+      ],
+      [
+       146.5,
+       12
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "WRIST BAND",
+   "note": "White cotton, interfaced; folded in half to 24 mm. The sleeve hem is gathered to 148 mm into it; 15 mm overlap, one button.",
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     163,
+     0
+    ],
+    "tl": [
+     0,
+     48
+    ],
+    "tr": [
+     163,
+     48
+    ]
+   }
+  }
+ ],
+ "schema": "fabric-pattern/1",
+ "seams": [
+  {
+   "a": "front.R/side",
+   "b": "back/side.R",
+   "id": "side_R",
+   "reverse": true
+  },
+  {
+   "a": "front.L/side",
+   "b": "back/side.L",
+   "id": "side_L",
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.R",
+   "b": "front.R/shoulder",
+   "id": "shoulder_R",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "back/shoulder.L",
+   "b": "front.L/shoulder",
+   "id": "shoulder_L",
+   "kind": "ease",
+   "ratio": 1.0435,
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_f",
+   "b": "front.R/armhole",
+   "id": "armhole_f_R",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_f",
+   "b": "front.L/armhole",
+   "id": "armhole_f_L",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/cap_b",
+   "b": "back/armhole.R",
+   "id": "armhole_b_R",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/cap_b",
+   "b": "back/armhole.L",
+   "id": "armhole_b_L",
+   "kind": "ease",
+   "ratio_band": [
+    1,
+    1.08
+   ],
+   "reverse": true
+  },
+  {
+   "a": "sleeve.R/under_f",
+   "b": "sleeve.R/under_b",
+   "id": "underarm_R",
+   "reverse": true
+  },
+  {
+   "a": "sleeve.L/under_f",
+   "b": "sleeve.L/under_b",
+   "id": "underarm_L",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_back.R",
+   "b": "back/neck.R",
+   "id": "collar_back_R",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_back.L",
+   "b": "back/neck.L",
+   "id": "collar_back_L",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_front.R",
+   "b": "front.R/neck",
+   "id": "collar_front_R",
+   "reverse": true
+  },
+  {
+   "a": "collar/neck_front.L",
+   "b": "front.L/neck",
+   "id": "collar_front_L",
+   "reverse": true
+  }
+ ],
+ "style": "ZOUAVE_SHIRT",
+ "units": "mm"
+}

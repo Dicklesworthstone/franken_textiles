@@ -1,1 +1,350 @@
-{}
+{
+ "zouave": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/zouave/toddler-2y/outfit/drape-bac70c8cb3f7",
+   "recording": {
+    "sourcePc2Sha256": "3ebb34244bf702f3471155425ac7cb8640c10779da7256cac583850f0d800fb5",
+    "layoutIntegrity": "sha256-VOVlLDngplPWg/Wr2D9yhuFtuyZkmBAE7tgxiHlv4zo=",
+    "geometryIntegrity": "sha256-5DlogWcHNS9S9EImIPBLxhKlpyzKbCibFwb9urVZbPo="
+   },
+   "garments": [
+    "zouave_trousers",
+    "zouave_bolero"
+   ],
+   "cloths": {
+    "colours": {
+     "brown leather": "#6b4226",
+     "madder red wool": "#8c1f1c",
+     "royal blue wool": "#2346a0"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/zouave/child-5y/outfit/drape-1b5552bbb16d",
+   "recording": {
+    "sourcePc2Sha256": "ffbb0a2967909f6b79105904da13235a0a90de4a1ee851fb0e7bc9b4627a958e",
+    "layoutIntegrity": "sha256-i2t+9dwt7g+IxGWMnC8QMEr0qJCKNLtiYgQr2CkY0eo=",
+    "geometryIntegrity": "sha256-3UDEoSxqBwiYGRsr4UHT/PTpRP3v/n+3ajhaHrFP5SI="
+   },
+   "garments": [
+    "zouave_trousers",
+    "zouave_bolero"
+   ],
+   "cloths": {
+    "colours": {
+     "brown leather": "#6b4226",
+     "dark blue wool": "#1d2747",
+     "madder red wool": "#8c1f1c",
+     "red wool": "#b0262a"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "zouave-turban": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/zouave-turban/toddler-2y/outfit/drape-6b21626b8d9e",
+   "recording": {
+    "sourcePc2Sha256": "7af14bde948ebca33644bfee1b267c2f1a4a6fd7f06d41a3683f80dd833258d3",
+    "layoutIntegrity": "sha256-JOEcDstWv3JcmIGjn67k2hL+8dT3PLj0h46EZsOpu10=",
+    "geometryIntegrity": "sha256-7YMH84TmVBl3ugSzr3OFt4Y7REZqriOiahpbuSYBf6w="
+   },
+   "garments": [
+    "trousers",
+    "jacket"
+   ],
+   "cloths": {
+    "colours": {
+     "dark blue wool": "#1d2747",
+     "madder red wool": "#8c1f1c",
+     "mid blue wool": "#2a3c78",
+     "tan leather": "#a8835a"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "hussar-dolman": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/hussar-dolman/toddler-2y/outfit/drape-9684396cf066",
+   "recording": {
+    "sourcePc2Sha256": "5e5a257fabddf0f6d6c70db863af5c8d98669f8d0568c10ba08076c611049bd9",
+    "layoutIntegrity": "sha256-cdF1Iml1dUu47kS2PFtAUKUwUNOk04PDrFyHv3vsM7U=",
+    "geometryIntegrity": "sha256-TJa8bujdJsAyjx8xTRFFcK13/DYcM1pSeNaZXjOa05E="
+   },
+   "garments": [
+    "breeches",
+    "dolman"
+   ],
+   "cloths": {
+    "colours": {
+     "black velvet": "#141214",
+     "teal wool": "#1d5c63",
+     "white wool": "#ece6d6"
+    },
+    "trims": {
+     "soutache": "#d8dcd8",
+     "embroidery": "#d8dcd8"
+    }
+   }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/hussar-dolman/child-5y/outfit/drape-abcb5249447a",
+   "recording": {
+    "sourcePc2Sha256": "e1aafbdc843791a2c505b58303f9c62081551af34d0f4c7909b0eeff63201e5d",
+    "layoutIntegrity": "sha256-tQjSVeISsnqvfPjcZOvIovdBrctOrdeNLfFGkCf3DR4=",
+    "geometryIntegrity": "sha256-ZVELvGGX9RdItUi2ktTg7w/mDSnoedCqHByTZFWIA7U="
+   },
+   "garments": [
+    "breeches",
+    "dolman"
+   ],
+   "cloths": {
+    "colours": {
+     "black wool": "#1b1b1f",
+     "white wool": "#ece6d6"
+    },
+    "trims": {
+     "soutache": "#d9b45a",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "hussar-pelisse": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/outfit/drape-c7319a2b9db5",
+   "recording": {
+    "sourcePc2Sha256": "bec1c541c55c9a8b0da12225359e96b9d6e5e010dffdd9e2c2e50563df45cb84",
+    "layoutIntegrity": "sha256-eGt8mBhnfBdbm6VX1ysM9SiJoWYnTuJP1eDSyK65Bks=",
+    "geometryIntegrity": "sha256-5P2N4/cD6cAw7yOXr5uJMzaxG0AQIs0oLEsBoxHqXjg="
+   },
+   "garments": [
+    "trousers",
+    "pelisse"
+   ],
+   "cloths": {
+    "colours": {
+     "dark blue wool": "#1d2747",
+     "dark brown fur": "#3b2a20",
+     "red wool": "#b0262a"
+    },
+    "trims": {
+     "soutache": "#d9b45a",
+     "embroidery": "#d9b45a"
+    }
+   }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/hussar-pelisse/child-5y/outfit/drape-9afb919ab030",
+   "recording": {
+    "sourcePc2Sha256": "0c711b3956b849b8700654ec50f3f2b2f2747cc6515bb724f4dd9c57519bbd42",
+    "layoutIntegrity": "sha256-sn9HyXZJcNtOWZ86f7jRBdeRQVKHuLZs1T/ZXX9Pkvo=",
+    "geometryIntegrity": "sha256-Ajh5oxlxmP/ahfC66wT+6ebp/JUYh3Ky4VNr6R9S9lI="
+   },
+   "garments": [
+    "trousers",
+    "pelisse"
+   ],
+   "cloths": {
+    "colours": {
+     "brown fur": "#7a5a3c",
+     "dark blue wool": "#1d2747",
+     "gold brocade": "#a8823a"
+    },
+    "trims": {
+     "soutache": "#d9b45a",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "prussian-tunic": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/prussian-tunic/toddler-2y/outfit/drape-1943983eb4ca",
+   "recording": {
+    "sourcePc2Sha256": "c368e92b163dba5fb7f81888c68dc51e89a2477e7779b99e70f8dadd747d8778",
+    "layoutIntegrity": "sha256-ww3pM5Fmy/AeNc+rydm+BbOJQw9sWv2o+TWP95X/u3c=",
+    "geometryIntegrity": "sha256-1L+nYqxbhsDh6c2BfR5HKOcUwI5AUbxP0fYT8Gx45pA="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "brown leather": "#6b4226",
+     "dark blue wool": "#1d2747",
+     "dark green wool": "#2f4636"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/prussian-tunic/child-5y/outfit/drape-eb087fe882be",
+   "recording": {
+    "sourcePc2Sha256": "e73f0492f6b6a6a070332e96506da96eb0987fc5fe1aae2823873a1dac662090",
+    "layoutIntegrity": "sha256-ToisMoV3X5huowE81iA1LhDXebtVdv1MaP5y7MnVS4w=",
+    "geometryIntegrity": "sha256-pZzH29exzqoUFl06wnnXvCI9ulQp7AFKihRtmeu8UIQ="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "brown leather": "#6b4226",
+     "dark blue wool": "#1d2747",
+     "dark green wool": "#2f4636",
+     "scarlet wool": "#c02a2a"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "generals-tunic": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/generals-tunic/toddler-2y/outfit/drape-6a07b16df8a8",
+   "recording": {
+    "sourcePc2Sha256": "7e53221f6785d26e48612e4ccbacaaff4481247cdafba362bbf97feb35d4da28",
+    "layoutIntegrity": "sha256-eGLfJvkPcphethE90oAkjdNrPDG9zS+C4y+Exj39dmw=",
+    "geometryIntegrity": "sha256-xkPUt+yrISCvPLLwCdpNIgKhi4xO5l4AiPqDrhtuDs0="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "dark blue wool": "#1d2747",
+     "gold lace": "#d9b45a",
+     "scarlet wool": "#c02a2a",
+     "silver lace": "#d4d8d4"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "dress-tunic": {
+  "toddler-2y": {
+   "source": "/exhibits/outfits/dress-tunic/toddler-2y/outfit/drape-9be869a05b65",
+   "recording": {
+    "sourcePc2Sha256": "a0faa040b577afe89dcf684e1599402138091ea3e5066ed9eefaf4be83294523",
+    "layoutIntegrity": "sha256-qBcI3a3eeFqk31X1i0jkWF5sxYrVyIwwYrTHW/2nd/Q=",
+    "geometryIntegrity": "sha256-CY6s5YUkQ2vB7/hCiN3WdjvAW91jZxnUAU07tjxwxqo="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "black wool": "#1b1b1f",
+     "crimson wool": "#7a1f2b",
+     "dark green wool": "#2f4636",
+     "gold lace": "#d9b45a",
+     "scarlet wool": "#c02a2a"
+    },
+    "trims": {
+     "soutache": "#2f4636",
+     "embroidery": "#d9b45a"
+    }
+   }
+  },
+  "child-5y": {
+   "source": "/exhibits/outfits/dress-tunic/child-5y/outfit/drape-32ef98902a1e",
+   "recording": {
+    "sourcePc2Sha256": "3f4d46aa419bf08e6c28d17b623ae023d62933234153744e8a9b63825a8f3768",
+    "layoutIntegrity": "sha256-JzLpn34vj/hZCUgvzmudQPqJCK/OHkGmqsKDVPZa67s=",
+    "geometryIntegrity": "sha256-7hwv91YFtSX+YztrCVcUbifJ3ir81bExOeH2GLjdZRk="
+   },
+   "garments": [
+    "trousers",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "black wool": "#1b1b1f",
+     "dark green wool": "#2f4636",
+     "gold lace": "#d9b45a",
+     "scarlet wool": "#c02a2a"
+    },
+    "trims": {
+     "soutache": "#c8322e",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "landsknecht": {
+  "child-5y": {
+   "source": "/exhibits/outfits/landsknecht/child-5y/outfit/drape-d619f3f1e59a",
+   "recording": {
+    "sourcePc2Sha256": "2fb8b4a338aeef79ff51c2313797a66b853e75654abab30a2ef9bcc446e78772",
+    "layoutIntegrity": "sha256-zPcr663NQr4zFQ2V4/qqymub+vCskxonv6yYg+JRLxU=",
+    "geometryIntegrity": "sha256-bOXatt2zgsxwaMzJZrY7Tk8VEAB3aGERLtHtWTERn3w="
+   },
+   "garments": [
+    "pluderhose",
+    "doublet"
+   ],
+   "cloths": {
+    "colours": {
+     "blue wool": "#2a4aa0",
+     "red wool": "#b0262a",
+     "yellow satin": "#e8c050",
+     "yellow wool": "#d9a62a"
+    },
+    "trims": {
+     "soutache": "#d9b45a",
+     "embroidery": "#d9b45a"
+    }
+   }
+  }
+ },
+ "renaissance-dress": {},
+ "viking": {
+  "child-5y": {
+   "source": "/exhibits/outfits/viking/child-5y/outfit/drape-dc10ec825918",
+   "recording": {
+    "sourcePc2Sha256": "43642bcf706347fd6b0f05ed4e1132b2e47f198c5ce5d73974d2997d37b08ed1",
+    "layoutIntegrity": "sha256-fFFpmQfJWHHHPDlZLJli6LRKGOw3iqTEuf38iaZD85k=",
+    "geometryIntegrity": "sha256-NHzQqQRcPM9xya+KbBhRG8SAhxWRxKJp2TTm375HgdM="
+   },
+   "garments": [
+    "undertunic",
+    "tunic"
+   ],
+   "cloths": {
+    "colours": {
+     "dark brown leather": "#3e2a1c",
+     "dark brown wool": "#4a3628",
+     "suede": "#7a6550"
+    },
+    "trims": {
+     "soutache": "#3a2a1e",
+     "embroidery": "#3a2a1e"
+    }
+   }
+  }
+ }
+}

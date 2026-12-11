@@ -1,0 +1,1987 @@
+{
+ "schema": "fabric-pattern/1",
+ "units": "mm",
+ "style": "JOINT_OUTFIT",
+ "meta": {
+  "title": "zouave-turban (trousers, jacket)"
+ },
+ "fabric": {
+  "areal_g_m2": 280,
+  "id": "trouser",
+  "kind": "woven",
+  "name": "madder red wool",
+  "width_mm": 1500
+ },
+ "pieces": [
+  {
+   "cut": {
+    "qty": 2,
+    "material": "madder red wool"
+   },
+   "edges": [
+    {
+     "from": "hem_side",
+     "id": "hem",
+     "to": "hem_in"
+    },
+    {
+     "from": "hem_in",
+     "id": "inseam",
+     "to": "crotch_pt"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.07302,
+        0.18662
+       ],
+       [
+        0.60974,
+        0.15269
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "crotch_pt",
+     "id": "crotch",
+     "to": "cf_hip"
+    },
+    {
+     "from": "cf_hip",
+     "id": "cf",
+     "to": "waist_cf"
+    },
+    {
+     "from": "waist_cf",
+     "id": "waist",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "outseam",
+     "to": "hem_side"
+    }
+   ],
+   "grain": [
+    [
+     145.04275,
+     -328.65999999999997
+    ],
+    [
+     145.04275,
+     -194.4
+    ]
+   ],
+   "id": "trousers::tr_front",
+   "material": "trouser",
+   "name": "TROUSER FRONT",
+   "notches": [],
+   "placement": {
+    "part": "leg",
+    "radius_mm": 98.6,
+    "theta_deg": 30.3,
+    "x0": 252.925,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_front",
+   "vertices": {
+    "cf_hip": [
+     252.925,
+     -79.42
+    ],
+    "crotch_pt": [
+     290.086,
+     -174.4
+    ],
+    "hem_in": [
+     239.71,
+     -388.66
+    ],
+    "hem_side": [
+     50.375,
+     -388.66
+    ],
+    "waist_cf": [
+     252.925,
+     0
+    ],
+    "waist_side": [
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "madder red wool"
+   },
+   "edges": [
+    {
+     "from": "hem_in",
+     "id": "hem",
+     "to": "hem_side"
+    },
+    {
+     "from": "hem_side",
+     "id": "outseam",
+     "to": "waist_side"
+    },
+    {
+     "from": "waist_side",
+     "id": "waist",
+     "to": "waist_cb"
+    },
+    {
+     "from": "waist_cb",
+     "id": "cb",
+     "to": "cb_hip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.44253,
+        0.11874
+       ],
+       [
+        0.91986,
+        0.18343
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cb_hip",
+     "id": "crotch",
+     "to": "crotch_pt"
+    },
+    {
+     "from": "crotch_pt",
+     "id": "inseam",
+     "to": "hem_in"
+    }
+   ],
+   "grain": [
+    [
+     115.71525,
+     -328.65999999999997
+    ],
+    [
+     115.71525,
+     -194.4
+    ]
+   ],
+   "id": "trousers::tr_back",
+   "material": "trouser",
+   "name": "TROUSER BACK",
+   "notches": [],
+   "placement": {
+    "part": "leg",
+    "radius_mm": 98.6,
+    "theta_deg": 149.7,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "pant_back",
+   "vertices": {
+    "cb_hip": [
+     0,
+     -79.42
+    ],
+    "crotch_pt": [
+     -41.495,
+     -174.4
+    ],
+    "hem_in": [
+     8.963,
+     -388.66
+    ],
+    "hem_side": [
+     222.468,
+     -388.66
+    ],
+    "waist_cb": [
+     15,
+     20
+    ],
+    "waist_side": [
+     272.925,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 1,
+    "material": "madder red wool"
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bot_bR",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "bot_fR",
+     "to": "b2"
+    },
+    {
+     "from": "b2",
+     "id": "bot_fL",
+     "to": "b3"
+    },
+    {
+     "from": "b3",
+     "id": "bot_bL",
+     "to": "b4"
+    },
+    {
+     "from": "b4",
+     "id": "end_r",
+     "to": "t4"
+    },
+    {
+     "from": "t4",
+     "id": "top",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     40,
+     20
+    ],
+    [
+     599.5303213771939,
+     20
+    ]
+   ],
+   "id": "trousers::waistband",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD (elastic casing)",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       639.5303213771939,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "WAIST CASING",
+   "notches": [],
+   "note": "Elastic 25 mm wide: cut 516 mm (includes 20 mm overlap)",
+   "placement": {
+    "clearance_mm": 15,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "waistband",
+   "sim_scale": [
+    0.8158,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     161.687,
+     0
+    ],
+    "b2": [
+     319.765,
+     0
+    ],
+    "b3": [
+     477.843,
+     0
+    ],
+    "b4": [
+     639.53,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t4": [
+     639.53,
+     60
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "madder red wool"
+   },
+   "edges": [
+    {
+     "from": "b0",
+     "id": "bottom",
+     "to": "b1"
+    },
+    {
+     "from": "b1",
+     "id": "end_r",
+     "to": "t1"
+    },
+    {
+     "from": "t1",
+     "id": "top_back",
+     "to": "tm"
+    },
+    {
+     "from": "tm",
+     "id": "top_front",
+     "to": "t0"
+    },
+    {
+     "from": "t0",
+     "id": "end_l",
+     "to": "b0"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     15
+    ],
+    [
+     203.8,
+     15
+    ]
+   ],
+   "id": "trousers::cuff",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "FOLD",
+     "pts": [
+      [
+       0,
+       30
+      ],
+      [
+       223.8,
+       30
+      ]
+     ]
+    }
+   ],
+   "material": "trouser",
+   "name": "LEG CUFF",
+   "notches": [],
+   "placement": {
+    "part": "leg",
+    "radius_mm": 37.6,
+    "theta_deg": -90,
+    "x0": 0,
+    "y0": 30,
+    "y0_landmark": "calf"
+   },
+   "role": "cuff",
+   "sim_scale": [
+    1,
+    0.5
+   ],
+   "vertices": {
+    "b0": [
+     0,
+     0
+    ],
+    "b1": [
+     223.8,
+     0
+    ],
+    "t0": [
+     0,
+     60
+    ],
+    "t1": [
+     223.8,
+     60
+    ],
+    "tm": [
+     105.186,
+     60
+    ]
+   }
+  },
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "dark blue wool"
+   },
+   "decor": [
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       0,
+       -49.5
+      ],
+      [
+       155.82,
+       -49.5
+      ]
+     ],
+     "width_mm": 7
+    }
+   ],
+   "edges": [
+    {
+     "from": "cb_hem",
+     "id": "hem",
+     "to": "side_hem"
+    },
+    {
+     "from": "side_hem",
+     "id": "side",
+     "to": "ua"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.12055,
+        0.48032
+       ],
+       [
+        0.64753,
+        0.20423
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua",
+     "id": "armhole",
+     "to": "tip"
+    },
+    {
+     "from": "tip",
+     "id": "shoulder",
+     "to": "snp"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16275,
+        0.30055
+       ],
+       [
+        0.57087,
+        0.09462
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "snp",
+     "id": "neck",
+     "to": "cbn"
+    },
+    {
+     "from": "cbn",
+     "id": "cb",
+     "to": "cb_hem"
+    }
+   ],
+   "grain": [
+    [
+     20,
+     0
+    ],
+    [
+     20,
+     150
+    ]
+   ],
+   "id": "jacket::back",
+   "material": "shell",
+   "name": "BACK",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_back_arm",
+     "s": 0.45,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_back",
+   "vertices": {
+    "cb_hem": [
+     0,
+     -55
+    ],
+    "cbn": [
+     0,
+     212.5
+    ],
+    "side_hem": [
+     155.825,
+     -55
+    ],
+    "snp": [
+     54.425,
+     224.5
+    ],
+    "tip": [
+     131.998,
+     202.256
+    ],
+    "ua": [
+     160.825,
+     87.4
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "dark blue wool"
+   },
+   "decor": [
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       161.32,
+       160.02
+      ],
+      [
+       161.32,
+       -99.31
+      ],
+      [
+       158.98,
+       -99.16
+      ],
+      [
+       155.17,
+       -98.74
+      ],
+      [
+       151.42,
+       -98.18
+      ],
+      [
+       147.74,
+       -97.47
+      ],
+      [
+       144.09,
+       -96.63
+      ],
+      [
+       140.49,
+       -95.66
+      ],
+      [
+       136.93,
+       -94.57
+      ],
+      [
+       133.38,
+       -93.36
+      ],
+      [
+       129.86,
+       -92.06
+      ],
+      [
+       126.36,
+       -90.65
+      ],
+      [
+       122.86,
+       -89.16
+      ],
+      [
+       119.37,
+       -87.59
+      ],
+      [
+       115.87,
+       -85.95
+      ],
+      [
+       112.36,
+       -84.25
+      ],
+      [
+       108.84,
+       -82.49
+      ],
+      [
+       105.3,
+       -80.69
+      ],
+      [
+       101.73,
+       -78.85
+      ],
+      [
+       98.13,
+       -76.99
+      ],
+      [
+       94.5,
+       -75.11
+      ],
+      [
+       90.82,
+       -73.22
+      ],
+      [
+       87.09,
+       -71.34
+      ],
+      [
+       83.3,
+       -69.47
+      ],
+      [
+       79.46,
+       -67.63
+      ],
+      [
+       75.54,
+       -65.81
+      ],
+      [
+       71.56,
+       -64.04
+      ],
+      [
+       67.49,
+       -62.32
+      ],
+      [
+       63.34,
+       -60.67
+      ],
+      [
+       59.1,
+       -59.09
+      ],
+      [
+       54.77,
+       -57.59
+      ],
+      [
+       50.33,
+       -56.19
+      ],
+      [
+       45.79,
+       -54.89
+      ],
+      [
+       41.13,
+       -53.71
+      ],
+      [
+       36.36,
+       -52.65
+      ],
+      [
+       31.47,
+       -51.73
+      ],
+      [
+       26.45,
+       -50.95
+      ],
+      [
+       21.29,
+       -50.33
+      ],
+      [
+       16,
+       -49.88
+      ],
+      [
+       10.57,
+       -49.6
+      ],
+      [
+       5.09,
+       -49.5
+      ]
+     ],
+     "width_mm": 7
+    },
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       140.32,
+       166.77
+      ],
+      [
+       140.32,
+       -18
+      ],
+      [
+       140.04,
+       -20.93
+      ],
+      [
+       139.18,
+       -23.74
+      ],
+      [
+       137.8,
+       -26.33
+      ],
+      [
+       135.93,
+       -28.61
+      ],
+      [
+       133.66,
+       -30.47
+      ],
+      [
+       131.07,
+       -31.86
+      ],
+      [
+       128.25,
+       -32.71
+      ],
+      [
+       125.32,
+       -33
+      ],
+      [
+       4.38,
+       -9.88
+      ]
+     ],
+     "width_mm": 7
+    }
+   ],
+   "edges": [
+    {
+     "curve": {
+      "c": [
+       [
+        0.41078,
+        0.12692
+       ],
+       [
+        0.6805,
+        -0.09872
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "side_hem",
+     "id": "hem",
+     "to": "front_hem"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.02999,
+        0
+       ],
+       [
+        0.45,
+        0
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "front_hem",
+     "id": "front_edge",
+     "to": "cfn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.29474,
+        0.27429
+       ],
+       [
+        0.72699,
+        0.13945
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "cfn",
+     "id": "neck",
+     "to": "snp"
+    },
+    {
+     "from": "snp",
+     "id": "shoulder",
+     "to": "tip"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.33869,
+        0.22713
+       ],
+       [
+        0.95452,
+        0.1845
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "tip",
+     "id": "armhole",
+     "to": "ua"
+    },
+    {
+     "from": "ua",
+     "id": "side",
+     "to": "side_hem"
+    }
+   ],
+   "grain": [
+    [
+     110.82499999999999,
+     0
+    ],
+    [
+     110.82499999999999,
+     150
+    ]
+   ],
+   "id": "jacket::front",
+   "internal": [
+    {
+     "closed": true,
+     "kind": "draw",
+     "label": "6 buttons, R front",
+     "pts": [
+      [
+       157.12,
+       134.19
+      ],
+      [
+       156.28,
+       137.34
+      ],
+      [
+       153.97,
+       139.65
+      ],
+      [
+       150.82,
+       140.49
+      ],
+      [
+       147.67,
+       139.65
+      ],
+      [
+       145.37,
+       137.34
+      ],
+      [
+       144.52,
+       134.19
+      ],
+      [
+       145.37,
+       131.04
+      ],
+      [
+       147.67,
+       128.74
+      ],
+      [
+       150.82,
+       127.89
+      ],
+      [
+       153.97,
+       128.74
+      ],
+      [
+       156.28,
+       131.04
+      ],
+      [
+       157.12,
+       134.19
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       157.12,
+       92.94
+      ],
+      [
+       156.28,
+       96.09
+      ],
+      [
+       153.97,
+       98.4
+      ],
+      [
+       150.82,
+       99.24
+      ],
+      [
+       147.67,
+       98.4
+      ],
+      [
+       145.37,
+       96.09
+      ],
+      [
+       144.52,
+       92.94
+      ],
+      [
+       145.37,
+       89.79
+      ],
+      [
+       147.67,
+       87.49
+      ],
+      [
+       150.82,
+       86.64
+      ],
+      [
+       153.97,
+       87.49
+      ],
+      [
+       156.28,
+       89.79
+      ],
+      [
+       157.12,
+       92.94
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       157.12,
+       51.69
+      ],
+      [
+       156.28,
+       54.84
+      ],
+      [
+       153.97,
+       57.15
+      ],
+      [
+       150.82,
+       57.99
+      ],
+      [
+       147.67,
+       57.15
+      ],
+      [
+       145.37,
+       54.84
+      ],
+      [
+       144.52,
+       51.69
+      ],
+      [
+       145.37,
+       48.54
+      ],
+      [
+       147.67,
+       46.24
+      ],
+      [
+       150.82,
+       45.39
+      ],
+      [
+       153.97,
+       46.24
+      ],
+      [
+       156.28,
+       48.54
+      ],
+      [
+       157.12,
+       51.69
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       157.12,
+       10.44
+      ],
+      [
+       156.28,
+       13.59
+      ],
+      [
+       153.97,
+       15.9
+      ],
+      [
+       150.82,
+       16.74
+      ],
+      [
+       147.67,
+       15.9
+      ],
+      [
+       145.37,
+       13.59
+      ],
+      [
+       144.52,
+       10.44
+      ],
+      [
+       145.37,
+       7.29
+      ],
+      [
+       147.67,
+       4.99
+      ],
+      [
+       150.82,
+       4.14
+      ],
+      [
+       153.97,
+       4.99
+      ],
+      [
+       156.28,
+       7.29
+      ],
+      [
+       157.12,
+       10.44
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       157.12,
+       -30.81
+      ],
+      [
+       156.28,
+       -27.66
+      ],
+      [
+       153.97,
+       -25.35
+      ],
+      [
+       150.82,
+       -24.51
+      ],
+      [
+       147.67,
+       -25.35
+      ],
+      [
+       145.37,
+       -27.66
+      ],
+      [
+       144.52,
+       -30.81
+      ],
+      [
+       145.37,
+       -33.96
+      ],
+      [
+       147.67,
+       -36.26
+      ],
+      [
+       150.82,
+       -37.11
+      ],
+      [
+       153.97,
+       -36.26
+      ],
+      [
+       156.28,
+       -33.96
+      ],
+      [
+       157.12,
+       -30.81
+      ]
+     ]
+    },
+    {
+     "closed": true,
+     "kind": "draw",
+     "pts": [
+      [
+       157.12,
+       -72.06
+      ],
+      [
+       156.28,
+       -68.91
+      ],
+      [
+       153.97,
+       -66.6
+      ],
+      [
+       150.82,
+       -65.76
+      ],
+      [
+       147.67,
+       -66.6
+      ],
+      [
+       145.37,
+       -68.91
+      ],
+      [
+       144.52,
+       -72.06
+      ],
+      [
+       145.37,
+       -75.21
+      ],
+      [
+       147.67,
+       -77.51
+      ],
+      [
+       150.82,
+       -78.36
+      ],
+      [
+       153.97,
+       -77.51
+      ],
+      [
+       156.28,
+       -75.21
+      ],
+      [
+       157.12,
+       -72.06
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "6 buttonholes, L front",
+     "pts": [
+      [
+       153.82,
+       134.19
+      ],
+      [
+       139.82,
+       134.19
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       153.82,
+       92.94
+      ],
+      [
+       139.82,
+       92.94
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       153.82,
+       51.69
+      ],
+      [
+       139.82,
+       51.69
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       153.82,
+       10.44
+      ],
+      [
+       139.82,
+       10.44
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       153.82,
+       -30.81
+      ],
+      [
+       139.82,
+       -30.81
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "pts": [
+      [
+       153.82,
+       -72.06
+      ],
+      [
+       139.82,
+       -72.06
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "CF",
+     "pts": [
+      [
+       150.82,
+       162.19
+      ],
+      [
+       150.82,
+       -96.06
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "FRONT",
+   "notches": [
+    {
+     "edge": "armhole",
+     "id": "n_front_arm",
+     "s": 0.55,
+     "type": "V"
+    }
+   ],
+   "placement": {
+    "clearance_mm": 20,
+    "part": "torso",
+    "theta_deg": 7.639437268410976,
+    "x0": 166.825,
+    "y0_landmark": "waist"
+   },
+   "role": "bodice_front",
+   "vertices": {
+    "cfn": [
+     166.825,
+     161.754
+    ],
+    "front_hem": [
+     166.825,
+     -105
+    ],
+    "side_hem": [
+     5,
+     -55
+    ],
+    "snp": [
+     99.4,
+     224.5
+    ],
+    "tip": [
+     27.326,
+     198.267
+    ],
+    "ua": [
+     0,
+     87.4
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 2,
+    "material": "dark blue wool"
+   },
+   "decor": [
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       -86.84,
+       -273.3
+      ],
+      [
+       86.84,
+       -273.3
+      ]
+     ],
+     "width_mm": 7
+    },
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       -40,
+       -273.3
+      ],
+      [
+       -40,
+       -313.85
+      ]
+     ],
+     "width_mm": 7
+    }
+   ],
+   "edges": [
+    {
+     "curve": {
+      "c": [
+       [
+        0.32901,
+        0.02551
+       ],
+       [
+        0.67099,
+        0.02551
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "hem_b",
+     "id": "hem",
+     "to": "hem_f"
+    },
+    {
+     "from": "hem_f",
+     "id": "under_f",
+     "to": "ua_f"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.16407,
+        0.1377
+       ],
+       [
+        0.78589,
+        -0.20996
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "ua_f",
+     "id": "cap_f",
+     "to": "top"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.30106,
+        -0.2321
+       ],
+       [
+        0.8277,
+        0.11274
+       ]
+      ],
+      "type": "cubic"
+     },
+     "from": "top",
+     "id": "cap_b",
+     "to": "ua_b"
+    },
+    {
+     "from": "ua_b",
+     "id": "under_b",
+     "to": "hem_b"
+    }
+   ],
+   "grain": [
+    [
+     0,
+     -107.40327345212168
+    ],
+    [
+     0,
+     -288.3
+    ]
+   ],
+   "id": "jacket::sleeve",
+   "material": "shell",
+   "name": "SLEEVE",
+   "notches": [
+    {
+     "edge": "cap_f",
+     "id": "n_cap_f",
+     "s": 0.45,
+     "type": "V"
+    },
+    {
+     "edge": "cap_b",
+     "id": "n_cap_b",
+     "s": 0.55,
+     "type": "double"
+    }
+   ],
+   "placement": {
+    "part": "arm",
+    "radius_mm": 33.91179814474114,
+    "theta_deg": -90,
+    "x0": 12.12,
+    "y0_landmark": "shoulder_tip"
+   },
+   "role": "sleeve",
+   "vertices": {
+    "hem_b": [
+     -83.35,
+     -318.3
+    ],
+    "hem_f": [
+     83.35,
+     -318.3
+    ],
+    "top": [
+     12.12,
+     0
+    ],
+    "ua_b": [
+     -101.25,
+     -87.403
+    ],
+    "ua_f": [
+     101.25,
+     -87.403
+    ]
+   }
+  },
+  {
+   "cut": {
+    "on_fold": "cb",
+    "qty": 1,
+    "material": "dark blue wool"
+   },
+   "decor": [
+    {
+     "kind": "soutache",
+     "pts": [
+      [
+       0,
+       21
+      ],
+      [
+       149.87,
+       28.67
+      ],
+      [
+       153.91,
+       8
+      ]
+     ],
+     "width_mm": 7
+    }
+   ],
+   "edges": [
+    {
+     "from": "cb_bot",
+     "id": "neck_back",
+     "to": "sn"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.49668,
+        -0.04061
+       ]
+      ],
+      "type": "quad"
+     },
+     "from": "sn",
+     "id": "neck_front",
+     "to": "fe_bot"
+    },
+    {
+     "from": "fe_bot",
+     "id": "front_end",
+     "to": "fe_top"
+    },
+    {
+     "curve": {
+      "c": [
+       [
+        0.68351,
+        0
+       ]
+      ],
+      "type": "quad"
+     },
+     "from": "fe_top",
+     "id": "top",
+     "to": "cb_top"
+    },
+    {
+     "from": "cb_top",
+     "id": "cb",
+     "to": "cb_bot"
+    }
+   ],
+   "grain": [
+    [
+     10,
+     4
+    ],
+    [
+     10,
+     21
+    ]
+   ],
+   "id": "jacket::collar",
+   "material": "shell",
+   "name": "COLLAR",
+   "notches": [
+    {
+     "edge": "neck_back",
+     "id": "n_collar_sn",
+     "s": 1,
+     "type": "V"
+    }
+   ],
+   "note": "Stand collar; cut 2 (outer + facing) on the fold, interfaced. Braided along the top and the front end.",
+   "placement": {
+    "clearance_mm": 12,
+    "part": "torso",
+    "theta_deg": 180,
+    "x0": 0,
+    "y0": 0,
+    "y0_landmark": "snp"
+   },
+   "role": "collar",
+   "vertices": {
+    "cb_bot": [
+     0,
+     0
+    ],
+    "cb_top": [
+     0,
+     25
+    ],
+    "fe_bot": [
+     157.908,
+     8
+    ],
+    "fe_top": [
+     153.873,
+     32.672
+    ],
+    "sn": [
+     60.064,
+     0
+    ]
+   }
+  },
+  {
+   "cut": {
+    "qty": 1,
+    "material": "mid blue wool"
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     75,
+     129.8
+    ],
+    [
+     75,
+     1168.2
+    ]
+   ],
+   "id": "sash::sash",
+   "material": "shell",
+   "name": "SASH",
+   "note": "Mid-blue wool. Hem both long edges; fold in thirds lengthwise to about 50 mm; wind twice round the waist (522 mm) over the trouser casing and tuck the end in at the left side.",
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     150,
+     0
+    ],
+    "tl": [
+     0,
+     1298
+    ],
+    "tr": [
+     150,
+     1298
+    ]
+   },
+   "applied_on": [
+    {
+     "piece": "trousers::tr_front",
+     "outline": [
+      [
+       -2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       14.423076923076923
+      ],
+      [
+       -2000,
+       14.423076923076923
+      ]
+     ]
+    },
+    {
+     "piece": "trousers::tr_back",
+     "outline": [
+      [
+       -2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       14.423076923076923
+      ],
+      [
+       -2000,
+       14.423076923076923
+      ]
+     ]
+    },
+    {
+     "piece": "trousers::waistband",
+     "outline": [
+      [
+       -2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       -43.269230769230774
+      ],
+      [
+       2000,
+       14.423076923076923
+      ],
+      [
+       -2000,
+       14.423076923076923
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "cut": {
+    "material": "tan leather",
+    "qty": 1
+   },
+   "edges": [
+    {
+     "from": "bl",
+     "id": "bottom",
+     "to": "br"
+    },
+    {
+     "from": "br",
+     "id": "right",
+     "to": "tr"
+    },
+    {
+     "from": "tr",
+     "id": "top",
+     "to": "tl"
+    },
+    {
+     "from": "tl",
+     "id": "left",
+     "to": "bl"
+    }
+   ],
+   "grain": [
+    [
+     92.2,
+     22.5
+    ],
+    [
+     829.8000000000001,
+     22.5
+    ]
+   ],
+   "id": "gear::belt",
+   "internal": [
+    {
+     "kind": "draw",
+     "label": "stitch line",
+     "pts": [
+      [
+       4,
+       3
+      ],
+      [
+       918,
+       3
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "stitch line",
+     "pts": [
+      [
+       4,
+       42
+      ],
+      [
+       918,
+       42
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "fold here round both rings; stitch 10 mm in",
+     "pts": [
+      [
+       40,
+       0
+      ],
+      [
+       40,
+       45
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "the tail: drawn through both rings and back through one, 200 mm left hanging",
+     "pts": [
+      [
+       662,
+       0
+      ],
+      [
+       662,
+       45
+      ]
+     ]
+    },
+    {
+     "kind": "draw",
+     "label": "tip: square, stitched across",
+     "pts": [
+      [
+       918,
+       3
+      ],
+      [
+       918,
+       42
+      ]
+     ]
+    }
+   ],
+   "material": "shell",
+   "name": "BELT",
+   "note": "Tan leather, 45 mm wide, edges bevelled and burnished, stitched 3 mm from each edge. Round the waist (522 mm) over 40 mm of clothing, 360 mm to fasten.",
+   "sa": 0,
+   "sim": false,
+   "vertices": {
+    "bl": [
+     0,
+     0
+    ],
+    "br": [
+     922,
+     0
+    ],
+    "tl": [
+     0,
+     45
+    ],
+    "tr": [
+     922,
+     45
+    ]
+   },
+   "applied_on": [
+    {
+     "piece": "trousers::tr_front",
+     "outline": [
+      [
+       -2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       8.076923076923077
+      ],
+      [
+       -2000,
+       8.076923076923077
+      ]
+     ]
+    },
+    {
+     "piece": "trousers::tr_back",
+     "outline": [
+      [
+       -2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       8.076923076923077
+      ],
+      [
+       -2000,
+       8.076923076923077
+      ]
+     ]
+    },
+    {
+     "piece": "trousers::waistband",
+     "outline": [
+      [
+       -2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       -36.92307692307692
+      ],
+      [
+       2000,
+       8.076923076923077
+      ],
+      [
+       -2000,
+       8.076923076923077
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "seams": []
+}
