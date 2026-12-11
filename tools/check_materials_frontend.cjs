@@ -324,7 +324,7 @@ async function workerModule({ failFold = false, failExport = false, trap = false
         zip: () => new Uint8Array([1, 2]), zip_name: () => 'round.zip', free: () => freed.push('round') };
     }
   };
-  const context = vm.createContext({ Uint8Array, TextEncoder, WebAssembly, JSON, Error, URL, self: {}, postMessage: m => sent.push(m) });
+  const context = vm.createContext({ Uint8Array, TextEncoder, WebAssembly, JSON, Error, URL, atob, self: {}, postMessage: m => sent.push(m) });
   const stub = new vm.SyntheticModule(Object.keys(imports), function () {
     for (const [name, value] of Object.entries(imports)) this.setExport(name, value);
   }, { context });
@@ -347,6 +347,73 @@ async function workerModule({ failFold = false, failExport = false, trap = false
   };
   return { send, sent, called, freed };
 }
+
+// Transport double only; the Rust materials test generates the actual worksheets and certificates.
+function benchTrioDownload() {
+  const archetypes=['woven_linen','bovine_leather','performance_knit'];
+  const files=archetypes.flatMap(key=>['worksheet.json','gauge_checklist.svg','observations_template.json','fisher_design_certificate.json']
+    .map(name=>({name:`${key}/${name}`,text:name.endsWith('.svg')?`<svg>${key}</svg>`:` {"archetype":"${key}","value":1.0}\n`,sha256:'01'.repeat(32)})));
+  const manifest={schema:'ftx-bench-trio-binder/1',preset:'plan-25-trio',archetype_count:3,all_full_rank_7_of_7:true,
+    archetypes:archetypes.map(archetype=>({archetype,fisher_rank:7})),planning_prior_only:true,
+    real_specimen_qualified:false,fit_claim:false,empirical_validation_claim:false};
+  files.push({name:'binder_manifest.json',text:JSON.stringify(manifest,null,2)+'\n',sha256:'02'.repeat(32)});
+  return {...manifest,download:{files,archive_base64:Buffer.from([80,75,3,4,1,2,3]).toString('base64'),archive_sha256:'03'.repeat(32)}};
+}
+
+test('complete bench binder worker preserves all three exact worksheets, certificates and one ZIP',async()=>{
+  const bundle=benchTrioDownload(),request=' {"preset":"plan-25-trio"}\n',calls=[];
+  const w=await workerModule({bindings:{default:async()=>{},material_bench_kit:input=>{calls.push(input);return JSON.stringify(bundle);}}});
+  const r=await w.send({type:'benchKit',request:1,benchRequest:request});
+  assert.equal(r.type,'result',r.message);assert.deepEqual(calls,[request]);
+  assert.equal(r.files.length,14);assert.equal(r.files[0].name,'plan-25-trio-bench-kit.zip');
+  assert.equal(r.files[0].mime,'application/zip');assert.deepEqual([...r.files[0].bytes],[80,75,3,4,1,2,3]);
+  for(const expected of bundle.download.files){
+    const actual=r.files.find(file=>file.name===expected.name);assert.equal(actual.text,expected.text);
+    assert.equal(actual.mime,expected.name.endsWith('.svg')?'image/svg+xml':'application/json');
+  }
+  assert.equal(r.result.download,undefined,'binary/duplicate payloads do not clutter the displayed report');
+  assert.equal(r.result.archive_sha256,bundle.download.archive_sha256);
+  assert.equal(r.result.planning_prior_only,true);assert.equal(r.result.fit_claim,false);
+});
+
+test('complete bench binder refuses old or incomplete WASM packets without publishing partial files',async()=>{
+  const missing=benchTrioDownload();missing.download.files.pop();
+  const duplicate=benchTrioDownload();duplicate.download.files[1]=duplicate.download.files[0];
+  const wrongPath=benchTrioDownload();wrongPath.download.files[0].name='../worksheet.json';
+  const invalidArchive=benchTrioDownload();invalidArchive.download.archive_base64='!!invalid!!';
+  for(const output of [{gauge_checklist_svg:'<svg/>'},missing,duplicate,wrongPath,invalidArchive]){
+    const w=await workerModule({bindings:{default:async()=>{},material_bench_kit:()=>JSON.stringify(output)}});
+    const r=await w.send({type:'benchKit',request:1,benchRequest:'{"preset":"plan-25-trio"}'});
+    assert.equal(r.type,'error');assert.equal(r.files,undefined);assert.equal(r.fatal,false);
+  }
+  const missingEngine=await workerModule({bindings:{default:async()=>{}}});
+  assert.equal((await missingEngine.send({type:'benchKit',request:1,benchRequest:'{"preset":"plan-25-trio"}'})).type,'error');
+});
+
+test('bench preset controls choose the full binder explicitly and withdraw stale downloads',async()=>{
+  const p=await pageModule();
+  assert.equal(p.e.benchKit.disabled,true);
+  p.select('benchKitRequest',' {"custom":"worksheet"}\n');p.e.benchKitRequest.handlers.change();
+  p.select('benchCheckDesignRequest',' {"custom":"design"}\n');p.e.benchCheckDesignRequest.handlers.change();
+  p.e.benchKitPreset.value='plan-25-trio';p.e.benchKitPreset.handlers.change();
+  assert.equal(p.e.benchKit.disabled,false);assert.match(p.e.benchKit.textContent,/all three/);
+  assert.equal(p.e.benchKitRequest.disabled,true);assert.equal(p.e.benchCheckDesignRequest.disabled,true);
+  assert.equal(p.e.benchCheckDesign.disabled,true,'the complete binder already includes all certificates');
+  await p.e.benchKit.onclick();
+  assert.equal(p.current().messages.at(-1).benchRequest,'{"preset":"plan-25-trio"}');
+  const w=await workerModule({bindings:{default:async()=>{},material_bench_kit:()=>JSON.stringify(benchTrioDownload())}});
+  const r=await w.send(p.current().messages.at(-1));assert.equal(r.type,'result',r.message);p.current().emit(r);
+  assert.ok(p.live.size>0);
+  p.e.benchKitPreset.value='woven_linen';p.e.benchKitPreset.handlers.change();
+  assert.equal(p.live.size,0);assert.equal(p.e.benchCheckDesign.disabled,false);
+  await p.e.benchCheckDesign.onclick();
+  assert.equal(p.current().messages.at(-1).benchRequest,'{"preset":"woven_linen"}');
+  p.emit({schema:'ftx-doe-design-report/1'});
+  p.e.benchKitPreset.value='';p.e.benchKitPreset.handlers.change();
+  assert.equal(p.e.benchKitRequest.disabled,false);assert.equal(p.e.benchCheckDesignRequest.disabled,false);
+  await p.e.benchKit.onclick();
+  assert.equal(p.current().messages.at(-1).benchRequest,' {"custom":"worksheet"}\n');
+});
 
 test('GarmentCode worker retains optional annotations and exact native pattern, review and fit bytes', async () => {
   for (const annotated of [false,true]) {

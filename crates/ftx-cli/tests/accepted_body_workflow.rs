@@ -3,6 +3,8 @@
 
 #[path = "accepted_body_workflow/adaptive.rs"]
 mod adaptive;
+#[path = "support/bench_observations.rs"]
+mod bench_observations;
 #[path = "accepted_body_workflow/consumer_adaptive.rs"]
 mod consumer_adaptive;
 #[path = "accepted_body_workflow/drafting.rs"]
@@ -17,8 +19,6 @@ mod outfit;
 mod surface_water;
 #[path = "accepted_body_workflow/thermal_bridges.rs"]
 mod thermal_bridges;
-#[path = "support/bench_observations.rs"]
-mod bench_observations;
 
 #[test]
 fn finite_grid_linked_vertex_moves_reach_native_and_portable_selected_body_workflows() {
@@ -3023,7 +3023,11 @@ fn bench_trio_replays_actual_fixed_body_drapes_and_retains_budget_refusals() {
             &["--json", "materials"][..],
             "trio-ftx",
         ),
-        (env!("CARGO_BIN_EXE_ftx-materials"), &[][..], "trio-companion"),
+        (
+            env!("CARGO_BIN_EXE_ftx-materials"),
+            &[][..],
+            "trio-companion",
+        ),
     ] {
         let summary = run(binary, prefix, out_dir);
         assert_eq!(summary["all_simulation_ready"], true);
@@ -3040,7 +3044,10 @@ fn bench_trio_replays_actual_fixed_body_drapes_and_retains_budget_refusals() {
             false
         );
         let saved = std::fs::read(dir.join(out_dir).join("scenario_study.json")).unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap(), *simulation);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&saved).unwrap(),
+            *simulation
+        );
         assert_eq!(summary["simulation"]["report_sha256"], sha256_hex(&saved));
 
         let rows: BTreeMap<_, _> = simulation["simulations"]
@@ -3080,7 +3087,10 @@ fn bench_trio_replays_actual_fixed_body_drapes_and_retains_budget_refusals() {
             let result = &rows[key]["result"];
             let mass = result["metrics"]["cloth_mass_kg"].as_f64().unwrap();
             let density_ratio = row["mechanics"]["areal_density_g_m2"].as_f64().unwrap() / 200.0;
-            assert!((mass / baseline_mass - density_ratio).abs() < 1e-10, "{key}");
+            assert!(
+                (mass / baseline_mass - density_ratio).abs() < 1e-10,
+                "{key}"
+            );
             assert_ne!(
                 mass, baseline_mass,
                 "{key} must reach the real inertia model"

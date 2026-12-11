@@ -233,7 +233,18 @@ pub(super) fn run(args: &Args) -> Result<(Value, i32, String), Refusal> {
         return Ok((result, 0, text));
     }
     if action == "bench-ingest-trio" {
-        known_options(args, "materials", &["pattern", "measurements", "out", "scenario", "model", "nedo-weights"])?;
+        known_options(
+            args,
+            "materials",
+            &[
+                "pattern",
+                "measurements",
+                "out",
+                "scenario",
+                "model",
+                "nedo-weights",
+            ],
+        )?;
         let [dir] = &args.positional[2..] else {
             return Err(bad_input(
                 "usage: ftx materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH] [--json]",

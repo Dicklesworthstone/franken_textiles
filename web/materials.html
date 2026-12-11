@@ -338,14 +338,17 @@ never promotes pressure-specific <code>reported_thickness</code> to unloaded con
 missing body friction, unobserved permanent-deformation properties or clamp-slip mechanics.</p>
 </details>
 <details><summary>Self-serve bench characterization protocol &amp; D-optimal excitation advisor</summary>
-<label>Plan §25.1 archetype preset <select id="benchKitPreset"><option value="">Custom JSON file</option><option value="woven_linen">Woven linen (0° warp / 90° weft / 45° bias)</option><option value="bovine_leather">Bovine leather (0° backbone / 90° belly / 45° bias)</option><option value="performance_knit">Performance knit (0° wale / 90° course / 45° bias)</option></select></label>
+<label>Plan §25.1 archetype preset <select id="benchKitPreset"><option value="">Custom JSON file</option><option value="plan-25-trio">All three materials — complete bench binder &amp; certificates (ZIP)</option><option value="woven_linen">Woven linen (0° warp / 90° weft / 45° bias)</option><option value="bovine_leather">Bovine leather (0° backbone / 90° belly / 45° bias)</option><option value="performance_knit">Performance knit (0° wale / 90° course / 45° bias)</option></select></label>
 <label>Bench kit request JSON (<code>ftx-bench-kit/1</code> worksheet + printable SVG ruler) <input id="benchKitRequest" type="file" accept=".json,application/json"></label>
 <button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
 <label>Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>
 <button id="benchCheckDesign" data-command="benchCheckDesign" disabled>Check Fisher-information excitation (D-optimal)</button>
 <label>Measured bench observations JSON (<code>ftx-bench-observations/1</code>) <input id="benchIngestRequest" type="file" accept=".json,application/json"></label>
 <button id="benchIngest" data-command="benchIngest" disabled>Ingest bench measurements into frozen selection</button>
-<p class="note">Generate a printable 100 mm calibration scale + ASTM D1388 Peirce 41.5° cantilever incline checklist locally before cutting swatches.
+<p class="note">Choose all three materials to download one ZIP with linen, leather and knit worksheets, printable checklists,
+blank observations and all three Fisher certificates. Each certificate checks a planning protocol; it does not contain measured fabric properties.
+The full binder includes the excitation checks automatically. Individual material presets and custom requests can also be checked separately below.
+Generate a printable 100 mm calibration scale + ASTM D1388 Peirce 41.5° cantilever incline checklist locally before cutting swatches.
 Run the Fisher-information advisor (<code>F = J^T Σ^{-1} J</code>) to catch unidentifiable protocols (such as warp/weft-only tests lacking a 45° bias cut)
 and see per-parameter Cramér–Rao bounds before cutting. Ingestion enforces conditioning metadata, repeat counts, held-out CHECK residuals,
 unloaded stack-caliper thickness (refusing presser-foot loads), strict units (<code>g/m2</code> vs <code>mg/cm2</code>, <code>deg</code> vs <code>rad</code>),

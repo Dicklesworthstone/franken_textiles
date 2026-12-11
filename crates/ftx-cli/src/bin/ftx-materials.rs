@@ -465,7 +465,9 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                     }
                     "--out" => {
                         let Some(v) = rest.get(i + 1) else {
-                            return Err(invalid("bench-kit --out requires a file or directory path"));
+                            return Err(invalid(
+                                "bench-kit --out requires a file or directory path",
+                            ));
                         };
                         out = Some(v);
                         i += 2;
@@ -531,21 +533,28 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                     }
                     "--measurements" => {
                         let Some(v) = rest.get(i + 1) else {
-                            return Err(invalid("bench-ingest-trio --measurements requires a path"));
+                            return Err(invalid(
+                                "bench-ingest-trio --measurements requires a path",
+                            ));
                         };
                         measurements = Some(v);
                         i += 2;
                     }
                     "--out" => {
                         let Some(v) = rest.get(i + 1) else {
-                            return Err(invalid("bench-ingest-trio --out requires a new directory"));
+                            return Err(invalid(
+                                "bench-ingest-trio --out requires a new directory",
+                            ));
                         };
                         out = Some(v);
                         i += 2;
                     }
                     "--scenario" | "--model" | "--nedo-weights" => {
                         let Some(v) = rest.get(i + 1).filter(|v| !v.starts_with("--")) else {
-                            return Err(invalid(format!("bench-ingest-trio {} requires a path", rest[i])));
+                            return Err(invalid(format!(
+                                "bench-ingest-trio {} requires a path",
+                                rest[i]
+                            )));
                         };
                         match rest[i] {
                             "--scenario" => scenario = Some(v),
@@ -575,7 +584,15 @@ fn run(args: &[String]) -> Result<Value, Refusal> {
                     "usage: ftx-materials bench-ingest-trio DIR --pattern PATTERN.json --measurements BODY.json --out NEW_DIR [--scenario SCENARIO.json --model MODEL.ftxbody] [--nedo-weights PATH]",
                 ));
             };
-            bench::bench_ingest_trio(dir, pattern, measurements, out, scenario, model, nedo_weights)
+            bench::bench_ingest_trio(
+                dir,
+                pattern,
+                measurements,
+                out,
+                scenario,
+                model,
+                nedo_weights,
+            )
         }
         ["freeze", id] | ["freeze", id, "--allow-estimates"] => {
             let snapshot = catalog()?.resolve(&Selection {

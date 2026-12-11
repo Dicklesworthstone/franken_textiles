@@ -662,7 +662,11 @@ function controls() {
   for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
   const benchPreset = $("benchKitPreset")?.value || "";
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
-  $("benchCheckDesign").disabled ||= !benchPreset && !has("benchCheckDesignRequest");
+  $("benchCheckDesign").disabled ||= benchPreset === "plan-25-trio" || (!benchPreset && !has("benchCheckDesignRequest"));
+  $("benchKitRequest").disabled = !!benchPreset;
+  $("benchCheckDesignRequest").disabled = !!benchPreset;
+  $("benchKit").textContent = benchPreset === "plan-25-trio" ?
+    "Generate all three bench kits & certificates (ZIP)" : "Generate bench worksheet & SVG checklist";
   const studyReady = guided ? $("guidedDesign").checked ? has("fit") : studyCandidates.length > 0 : has("studyRequest");
   const combinationsReady = guided || !$("combinationMode").checked || combinationGroups.size > 0;
   const studyInputsReady = !!source && studyReady && combinationsReady &&
@@ -8358,7 +8362,7 @@ async function execute(op, studio = null) {
     else if (["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"].includes(op)) msg.stripRequest = await read(`${op}Request`);
     else if (op === "benchKit" || op === "benchCheckDesign") {
       const preset = $("benchKitPreset")?.value || "";
-      msg.benchRequest = has(`${op}Request`) ? await read(`${op}Request`) : JSON.stringify({ preset });
+      msg.benchRequest = preset ? JSON.stringify({ preset }) : await read(`${op}Request`);
     }
     else if (op === "benchIngest") msg.benchRequest = await read("benchIngestRequest");
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?

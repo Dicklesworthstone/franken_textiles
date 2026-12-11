@@ -23,18 +23,13 @@ fn ftx_materials_bin() -> &'static str {
 }
 
 fn fresh_temp_dir(tag: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!(
-        "ftx_bench_trio_{tag}_{}",
-        std::process::id()
-    ));
+    let base = std::env::temp_dir().join(format!("ftx_bench_trio_{tag}_{}", std::process::id()));
     let mut candidate = base.clone();
     let mut n = 0usize;
     while candidate.exists() {
         n += 1;
-        candidate = std::env::temp_dir().join(format!(
-            "ftx_bench_trio_{tag}_{}_{n}",
-            std::process::id()
-        ));
+        candidate =
+            std::env::temp_dir().join(format!("ftx_bench_trio_{tag}_{}_{n}", std::process::id()));
     }
     candidate
 }
@@ -165,7 +160,10 @@ fn plan_25_trio_binder_emits_deterministic_7of7_rank_certificates_and_refuses_ov
         ])
         .output()
         .unwrap();
-    assert!(!overwrite.status.success(), "existing --out dir must refuse");
+    assert!(
+        !overwrite.status.success(),
+        "existing --out dir must refuse"
+    );
 
     // Negative control: unknown preset refuses fail-closed.
     let bad_preset = Command::new(ftx_bin())
@@ -240,7 +238,10 @@ fn bench_ingest_trio_prepares_fixed_jacket_inputs_and_enforces_negative_controls
         (&pat_path, "source_pattern.json"),
         (&meas_path, "body_input.json"),
     ] {
-        assert_eq!(std::fs::read(source).unwrap(), std::fs::read(out_synth.join(output)).unwrap());
+        assert_eq!(
+            std::fs::read(source).unwrap(),
+            std::fs::read(out_synth.join(output)).unwrap()
+        );
     }
     let study_bytes = std::fs::read(out_synth.join("study_request.json")).unwrap();
     assert_eq!(res["study_request_sha256"], sha256_hex(&study_bytes));
@@ -262,37 +263,80 @@ fn bench_ingest_trio_prepares_fixed_jacket_inputs_and_enforces_negative_controls
             ("observations.json", "observations_file_sha256"),
             ("ingest_report.json", "ingest_report_sha256"),
         ] {
-            assert_eq!(row[digest], sha256_hex(&std::fs::read(out_synth.join(archetype).join(file)).unwrap()));
+            assert_eq!(
+                row[digest],
+                sha256_hex(&std::fs::read(out_synth.join(archetype).join(file)).unwrap())
+            );
         }
-        let bound: Value = serde_json::from_slice(&std::fs::read(out_synth.join(archetype).join("bound_pattern.json")).unwrap()).unwrap();
+        let bound: Value = serde_json::from_slice(
+            &std::fs::read(out_synth.join(archetype).join("bound_pattern.json")).unwrap(),
+        )
+        .unwrap();
         let source: Value = serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
         assert_eq!(bound["pieces"], source["pieces"]);
-        assert_eq!(study["variants"].as_array().unwrap().iter().find(|v| v["key"] == archetype).unwrap()["changes"]["default"], bound["fabric"]["material"]);
+        assert_eq!(
+            study["variants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["key"] == archetype)
+                .unwrap()["changes"]["default"],
+            bound["fabric"]["material"]
+        );
     }
 
     // Both entry points refuse incomplete replay options before reading a scenario or writing.
-    for (binary, prefix) in [(ftx_bin(), vec!["materials"]), (ftx_materials_bin(), vec![])] {
+    for (binary, prefix) in [
+        (ftx_bin(), vec!["materials"]),
+        (ftx_materials_bin(), vec![]),
+    ] {
         for option in ["--scenario", "--model", "--nedo-weights"] {
             let bad_out = work.join(format!("out_partial_{}_{}", prefix.len(), &option[2..]));
-            let output = Command::new(binary).args(&prefix).args([
-                "bench-ingest-trio", synth_dir.to_str().unwrap(), "--pattern", pat_path.to_str().unwrap(),
-                "--measurements", meas_path.to_str().unwrap(), "--out", bad_out.to_str().unwrap(), option, "missing-input",
-            ]).output().unwrap();
-            assert!(!output.status.success(), "{option} requires the complete replay input set");
+            let output = Command::new(binary)
+                .args(&prefix)
+                .args([
+                    "bench-ingest-trio",
+                    synth_dir.to_str().unwrap(),
+                    "--pattern",
+                    pat_path.to_str().unwrap(),
+                    "--measurements",
+                    meas_path.to_str().unwrap(),
+                    "--out",
+                    bad_out.to_str().unwrap(),
+                    option,
+                    "missing-input",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                !output.status.success(),
+                "{option} requires the complete replay input set"
+            );
             assert!(!bad_out.exists());
         }
     }
 
     // Default replacement must not hide a malformed explicit lining/cuff assignment.
-    let mut invalid_pattern: Value = serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
-    invalid_pattern["pieces"][0]["fabric"] = serde_json::json!({"material":{"id":"missing-retained-piece-material"}});
+    let mut invalid_pattern: Value =
+        serde_json::from_slice(&std::fs::read(&pat_path).unwrap()).unwrap();
+    invalid_pattern["pieces"][0]["fabric"] =
+        serde_json::json!({"material":{"id":"missing-retained-piece-material"}});
     let invalid_path = work.join("invalid-piece-pattern.json");
     std::fs::write(&invalid_path, serde_json::to_vec(&invalid_pattern).unwrap()).unwrap();
     let invalid_out = work.join("out_invalid_piece");
-    let output = Command::new(ftx_materials_bin()).args([
-        "bench-ingest-trio", synth_dir.to_str().unwrap(), "--pattern", invalid_path.to_str().unwrap(),
-        "--measurements", meas_path.to_str().unwrap(), "--out", invalid_out.to_str().unwrap(),
-    ]).output().unwrap();
+    let output = Command::new(ftx_materials_bin())
+        .args([
+            "bench-ingest-trio",
+            synth_dir.to_str().unwrap(),
+            "--pattern",
+            invalid_path.to_str().unwrap(),
+            "--measurements",
+            meas_path.to_str().unwrap(),
+            "--out",
+            invalid_out.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
     assert!(!output.status.success());
     assert!(!invalid_out.exists());
 
@@ -374,7 +418,8 @@ fn bench_ingest_trio_prepares_fixed_jacket_inputs_and_enforces_negative_controls
         obs.form = ftx_pattern::materials::Form::Hide;
     });
     mutate_and_expect_refusal("mislabeled_archetype", &|obs| {
-        obs.structure.insert("archetype".into(), "bovine_leather".into());
+        obs.structure
+            .insert("archetype".into(), "bovine_leather".into());
     });
 
     // 4. Non-synthetic mock physical trio sets all_real_specimen_qualified=true, fit_claim=false.

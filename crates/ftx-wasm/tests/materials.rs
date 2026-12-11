@@ -38,6 +38,99 @@ fn changes(default: Value) -> Value {
 }
 
 #[test]
+fn complete_bench_binder_downloads_shared_worksheets_and_rank_certificates() {
+    use ftx_core::receipt::sha256_hex;
+    use ftx_pattern::material_bench_kit::{generate_bench_kit, plan_25_trio_specs};
+
+    let request = r#"{"preset":"plan-25-trio"}"#;
+    let raw = materials::bench_kit(request).unwrap();
+    assert_eq!(raw, materials::bench_kit(request).unwrap());
+    let mut binder: Value = serde_json::from_str(&raw).unwrap();
+    let download = binder.as_object_mut().unwrap().remove("download").unwrap();
+    assert_eq!(binder["schema"], "ftx-bench-trio-binder/1");
+    assert_eq!(binder["archetype_count"], 3);
+    assert_eq!(binder["planning_prior_only"], true);
+    assert_eq!(binder["real_specimen_qualified"], false);
+    assert_eq!(binder["fit_claim"], false);
+    assert_eq!(binder["empirical_validation_claim"], false);
+    let files = download["files"].as_array().unwrap();
+    assert_eq!(files.len(), 13);
+    let text = |name: &str| {
+        files.iter().find(|entry| entry["name"] == name).unwrap()["text"]
+            .as_str()
+            .unwrap()
+    };
+    let parsed = |name: &str| -> Value { serde_json::from_str(text(name)).unwrap() };
+    assert_eq!(parsed("binder_manifest.json"), binder);
+    for file in files {
+        assert_eq!(
+            file["sha256"],
+            sha256_hex(file["text"].as_str().unwrap().as_bytes())
+        );
+    }
+    let certificates = ftx_drape::strip::doe::check_plan_25_trio_designs().unwrap();
+    for (spec, (key, certificate)) in plan_25_trio_specs().into_iter().zip(certificates) {
+        assert_eq!(spec.archetype, key);
+        let worksheet = generate_bench_kit(&spec.request).unwrap();
+        let row = binder["archetypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["archetype"] == key)
+            .unwrap();
+        assert_eq!(row["fisher_rank"], 7);
+        assert_eq!(row["fisher_parameter_count"], 7);
+        assert_eq!(row["fisher_identifiable"], true);
+        assert_eq!(
+            parsed(&format!("{key}/worksheet.json")),
+            serde_json::to_value(&worksheet).unwrap()
+        );
+        assert_eq!(
+            text(&format!("{key}/gauge_checklist.svg")),
+            worksheet.gauge_checklist_svg
+        );
+        assert_eq!(
+            parsed(&format!("{key}/observations_template.json")),
+            serde_json::to_value(&worksheet.observation_template).unwrap()
+        );
+        assert_eq!(
+            parsed(&format!("{key}/fisher_design_certificate.json")),
+            serde_json::to_value(certificate).unwrap()
+        );
+        for (path_key, digest_key) in [
+            ("worksheet_json", "worksheet_sha256"),
+            ("gauge_checklist_svg", "gauge_checklist_svg_sha256"),
+            ("observations_template_json", "observations_template_sha256"),
+            (
+                "fisher_design_certificate_json",
+                "fisher_design_certificate_sha256",
+            ),
+        ] {
+            assert_eq!(
+                row["files"][digest_key],
+                sha256_hex(text(row["files"][path_key].as_str().unwrap()).as_bytes())
+            );
+        }
+        // Single-sheet presets remain usable and serialize the exact same worksheet.
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &materials::bench_kit(&json!({"preset":key}).to_string()).unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(worksheet).unwrap()
+        );
+    }
+    assert!(
+        download["archive_base64"]
+            .as_str()
+            .unwrap()
+            .starts_with("UEsDB")
+    );
+    assert_eq!(download["archive_sha256"].as_str().unwrap().len(), 64);
+    assert!(materials::bench_kit(r#"{"preset":"unsupported"}"#).is_err());
+}
+
+#[test]
 fn fixed_liquid_inspection_qualifies_wet_thickness_and_keeps_capabilities_independent() {
     let inspect = |selected: &Value| -> Value {
         serde_json::from_str(&materials::inspect(&selected.to_string()).unwrap()).unwrap()

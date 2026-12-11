@@ -9,11 +9,11 @@ use ftx_core::{Refusal, RefusalCode, det, receipt::sha256_hex};
 use ftx_drape::strip::doe;
 use ftx_export::material_study::{Request as StudyRequest, Variant};
 use ftx_pattern::Pattern;
-use ftx_pattern::material_binding::Changes;
 use ftx_pattern::material_bench_kit::{
     BENCH_TRIO_BINDER_SCHEMA, BenchKitRequest, BenchObservations, GRAVITY_M_S2,
     PLAN_25_TRIO_PRESET, generate_bench_kit, ingest_bench_observations, plan_25_trio_specs,
 };
+use ftx_pattern::material_binding::Changes;
 use ftx_pattern::textile_import::catalog;
 use serde_json::{Value, json};
 
@@ -44,7 +44,9 @@ fn create_new_dir(out_dir: &str) -> Result<(), Refusal> {
     if p.exists() {
         return Err(Refusal::new(
             RefusalCode::Io,
-            format!("{out_dir}: output directory already exists; every round must write to a new directory"),
+            format!(
+                "{out_dir}: output directory already exists; every round must write to a new directory"
+            ),
         ));
     }
     if let Some(parent) = p.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -255,10 +257,14 @@ pub(super) fn bench_ingest_trio(
     nedo_weights_path: Option<&str>,
 ) -> Result<Value, Refusal> {
     if scenario_path.is_some() != model_path.is_some() {
-        return Err(invalid("bench-ingest-trio replay requires both --scenario and --model"));
+        return Err(invalid(
+            "bench-ingest-trio replay requires both --scenario and --model",
+        ));
     }
     if nedo_weights_path.is_some() && scenario_path.is_none() {
-        return Err(invalid("bench-ingest-trio --nedo-weights requires --scenario and --model"));
+        return Err(invalid(
+            "bench-ingest-trio --nedo-weights requires --scenario and --model",
+        ));
     }
     let mut remaining = 64 * 1024 * 1024;
     let pattern_raw_text = read_with_budget(pattern_path, &mut remaining)?;
@@ -288,14 +294,20 @@ pub(super) fn bench_ingest_trio(
     let mut variants = Vec::with_capacity(specs.len() + 1);
     variants.push(Variant {
         key: "baseline".into(),
-        changes: Changes { schema: "ftx-material-bindings/1".into(), ..Changes::default() },
+        changes: Changes {
+            schema: "ftx-material-bindings/1".into(),
+            ..Changes::default()
+        },
     });
     for spec in &specs {
         let obs_path = find_archetype_observations(in_dir, &spec.archetype)?;
         let raw = read_with_budget(&obs_path, &mut remaining)?;
         let obs: BenchObservations = serde_json::from_str(&raw).map_err(invalid)?;
         if obs.form != spec.request.form
-            || obs.structure.get("archetype").is_some_and(|key| key != &spec.archetype)
+            || obs
+                .structure
+                .get("archetype")
+                .is_some_and(|key| key != &spec.archetype)
         {
             return Err(invalid(format!(
                 "{obs_path}: observations do not match '{}' (expected {:?} form and matching declared archetype)",
@@ -321,7 +333,10 @@ pub(super) fn bench_ingest_trio(
             ftx_drape::material::resolve(&bound, &ftx_drape::run::DrapeOptions::default())
                 .map(|_| ())
         });
-        variants.push(Variant { key: spec.archetype.clone(), changes });
+        variants.push(Variant {
+            key: spec.archetype.clone(),
+            changes,
+        });
         let peirce_bending_length_mm =
             det::cbrt(mechanics.bending_nm / (mechanics.areal_kg_m2 * GRAVITY_M_S2)) * 1000.0;
         ingested.push((
@@ -370,7 +385,10 @@ pub(super) fn bench_ingest_trio(
     // No outputs are published until all observations, bindings and requested study admission pass.
     create_new_dir(out_dir)?;
     let root = Path::new(out_dir);
-    write_bytes(&root.join("source_pattern.json"), pattern_raw_text.as_bytes())?;
+    write_bytes(
+        &root.join("source_pattern.json"),
+        pattern_raw_text.as_bytes(),
+    )?;
     write_bytes(&root.join("body_input.json"), meas_raw_text.as_bytes())?;
     let study_sha256 = write_pretty_json(&root.join("study_request.json"), &study_input)?;
     if let Some(raw) = scenario_raw_text {
@@ -384,16 +402,8 @@ pub(super) fn bench_ingest_trio(
     let mut all_real_specimen_qualified = true;
     let mut any_synthetic_lab_only = false;
 
-    for (
-        archetype,
-        obs_path,
-        obs_raw,
-        report,
-        readiness,
-        mechanics,
-        peirce_len_mm,
-        binding,
-    ) in ingested
+    for (archetype, obs_path, obs_raw, report, readiness, mechanics, peirce_len_mm, binding) in
+        ingested
     {
         let sim_ready = readiness.is_ok();
         all_simulation_ready &= sim_ready;
@@ -409,7 +419,8 @@ pub(super) fn bench_ingest_trio(
         let rep_sha = write_pretty_json(&sub.join("ingest_report.json"), &rep_val)?;
         let obs_sha = write_bytes(&sub.join("observations.json"), obs_raw.as_bytes())?;
         let binding_sha = write_pretty_json(&sub.join("binding_report.json"), &binding)?;
-        let bound_pattern_sha = write_pretty_json(&sub.join("bound_pattern.json"), &binding["pattern"])?;
+        let bound_pattern_sha =
+            write_pretty_json(&sub.join("bound_pattern.json"), &binding["pattern"])?;
 
         rows.push(json!({
             "archetype": archetype,
