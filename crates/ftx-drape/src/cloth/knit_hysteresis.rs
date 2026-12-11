@@ -221,6 +221,41 @@ impl Field {
 }
 
 impl Solver {
+    /// Admission freezes the actual source play banks without resetting their accepted state.
+    /// An active field on any other triangle, or a substituted bank, cannot be qualified merely
+    /// by retaining the material report from which the original solver was constructed.
+    pub(crate) fn check_source_knit_hysteresis(
+        &self,
+        laws: &[Option<KnitHysteresisBank>],
+    ) -> Result<(), Refusal> {
+        if laws.len() != self.model.membranes.len() {
+            return Err(bad(
+                "liquid knit history needs one source selector per triangle",
+            ));
+        }
+        let Some(field) = &self.knit_hysteresis else {
+            return if laws.iter().all(Option::is_none) {
+                Ok(())
+            } else {
+                Err(bad(
+                    "liquid knit history is missing its qualified source play banks",
+                ))
+            };
+        };
+        field.check(&self.model, &self.x)?;
+        if field
+            .entries
+            .iter()
+            .zip(laws)
+            .any(|(bound, law)| bound.as_ref().map(|b| &b.bank) != law.as_ref())
+        {
+            return Err(bad(
+                "liquid knit history differs from its qualified source play banks",
+            ));
+        }
+        Ok(())
+    }
+
     /// Bind optional parallel additive Prandtl–Ishlinskii knit yarn-slip hysteresis play banks to
     /// retained material triangles (`FTX-K09`).
     ///

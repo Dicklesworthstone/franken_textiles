@@ -1586,11 +1586,12 @@ impl Sink {
 }
 
 impl Solver {
-    pub(crate) fn liquid_history_kinds(&self) -> [bool; 3] {
+    pub(crate) fn liquid_history_kinds(&self) -> [bool; 4] {
         [
             self.relaxation.is_some(),
             self.plasticity.is_some(),
             self.membrane_plasticity.is_some(),
+            self.knit_hysteresis.is_some(),
         ]
     }
 
@@ -6202,12 +6203,6 @@ impl Solver {
                 "Rayleigh bending damping does not implement asymmetric knit bending panels",
             )
             .repair("Set rayleigh_bending_s = 0.0 when using AsymmetricKnitBending panels."));
-        }
-        if self.liquid_mass.is_some() && self.knit_hysteresis.is_some() {
-            return Err(Refusal::new(
-                RefusalCode::InvalidDocument,
-                "liquid-mass binding is not admitted alongside knit hysteresis history",
-            ));
         }
         Ok(())
     }

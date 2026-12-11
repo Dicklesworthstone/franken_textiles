@@ -51,8 +51,34 @@ Competing membrane laws, mismatched source states and missing physical inputs
 refuse. Unsupported scalar/tabulated consumers explicitly refuse a selected
 coupled law instead of silently using its origin stiffness. Asymmetric bending
 refuses DiscreteShells and Rayleigh bending damping; knit hysteresis refuses
-unsupported integrators and static solves. Retained-liquid mechanical binding is
-not admitted for these selected knit records.
+unsupported integrators and static solves.
+
+### Retained and exchanging liquid
+
+The shared mechanical mass authority supports fixed co-moving liquid in both
+ordinary sewn panels and saved stitch-graph drapes. Every active knit component,
+mass observation and contact property must independently qualify the exact
+retained loading and conditioning; see [attached mass](attached-mass.md).
+
+Ordinary sewn-panel motion also accepts the existing source-qualified
+`motion.transient_surface.mechanical_coupling` models. Evaporation, prescribed
+supply, condensation and drainage change the same welded vertex masses used by
+the coupled knit solver. Qualified incoming velocities and outgoing recoil use
+the ordinary momentum-transfer ledger. No scalar membrane substitute is used.
+
+The qualification must bind the complete material/interface report and cover
+the full loading and temperature domains. Admission checks the actual nonlinear
+knit membrane, strain support, asymmetric bending and each yarn-slip play bank
+against their canonical source records. Accepted implicit-Euler steps retain
+the knit history; mass exchange does not reset it. A failed coupled motion rolls
+back water, cloth and history together. Materials already carrying fixed liquid
+cannot also opt into changing liquid mass.
+
+See [textile surface water](textile-surface-water.md) for the existing request
+fields and transfer models. This is frozen, independently qualified wet
+mechanics on sewn pattern panels. It does not infer water-dependent yarn laws,
+wet equilibrium, runoff or physical garment fit, or add motion studies to the
+separate saved-stitch-graph drape command.
 
 ## Drape a saved stitch graph
 

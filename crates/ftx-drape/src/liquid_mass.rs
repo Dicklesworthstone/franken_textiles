@@ -542,7 +542,7 @@ pub(crate) struct Binding {
     original: ClothModel,
     contact: Option<FrozenPolicy>,
     gravity: Vec3,
-    history_kinds: [bool; 3],
+    history_kinds: [bool; 4],
     expected_mass: Vec<f64>,
     domains: Vec<MaterialDomain>,
     initial: Vec<f64>,
@@ -956,6 +956,8 @@ fn bind_checked(
     let mut domains = Vec::with_capacity(assignments.len());
     let mut sheets = Vec::with_capacity(assignments.len());
     let mut bending = Vec::with_capacity(assignments.len());
+    let mut knit_bending = Vec::with_capacity(assignments.len());
+    let mut knit_hysteresis = Vec::with_capacity(assignments.len());
     let mut dry_mass = vec![0.; solver.model.mass.len()];
     for (i, &column) in assignments.iter().enumerate() {
         let record = &records[column];
@@ -963,6 +965,16 @@ fn bind_checked(
         let id = &run.scene.mesh.instances[run.scene.triangle_owner[i]];
         let domain = &qualification.bindings[id];
         let mechanics = record.mechanics_for_contacts(self_contact)?;
+        let knit = record
+            .coupled_knit()?
+            .as_ref()
+            .map(crate::material::KnitMaterial::from_compiled)
+            .transpose()?;
+        let response = if knit.is_some() {
+            None
+        } else {
+            record.membrane_response()?
+        };
         let reference = Membrane::orthotropic(
             mechanics.warp_n_m,
             mechanics.weft_n_m,
@@ -974,7 +986,10 @@ fn bind_checked(
         if domain.material_sha256 != record.sha256()
             || solver.model.material(i).q != reference.q
             || solver.model.material(i).transition != reference.transition
-            || solver.model.membrane_response(i) != record.membrane_response()?.as_ref()
+            || solver.model.membrane_response(i) != response.as_ref()
+            || solver.model.coupled_knit_membrane(i) != knit.as_ref().map(|law| &law.membrane)
+            || solver.model.membrane_domain(i)
+                != ftx_pattern::material_calibration::fitted_domain(record.material())?
         {
             return Err(invalid(
                 "liquid mechanics differs from the qualified material law",
@@ -986,12 +1001,17 @@ fn bind_checked(
             areal_kg_m2: mechanics.areal_kg_m2,
         });
         bending.push(record.bending_response()?);
+        knit_bending.push(knit.as_ref().and_then(|law| law.bending));
+        knit_hysteresis.push(knit.and_then(|law| law.hysteresis));
         for &v in &e.v {
             dry_mass[v] += mechanics.areal_kg_m2 * e.area / 3.;
         }
         domains.push(domain.clone());
     }
-    solver.model.check_source_bending(&sheets, &bending)?;
+    solver
+        .model
+        .check_source_bending(&sheets, &bending, &knit_bending)?;
+    solver.check_source_knit_hysteresis(&knit_hysteresis)?;
     check_source_contact(solver, material, &records, &assignments)?;
     if let Some(attached) = solver.model.attached_mass_report()? {
         for group in &attached.groups {

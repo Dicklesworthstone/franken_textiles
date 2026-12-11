@@ -706,6 +706,18 @@ inventory and every accepted transfer, with bulk mechanical energy separate from
 See `docs/textile-surface-water.md`, `tests/material_scenario/liquid_mass.rs`, the private
 late-failure rollback test and the CLI accepted-body surface-water workflow.
 
+Changing-liquid binding also accepts source-qualified coupled knit on ordinary sewn panels,
+including heterogeneous knit/woven garments. The canonical source replay checks the complete
+nonlinear membrane and fitted strain domain, scalar seam and asymmetric panel bending, and
+each active yarn-slip hysteresis bank before changing any mass. The existing implicit-Euler
+accepted-state history continues through the same mass/momentum transfers; no origin-tangent
+substitution or history reset is allowed. Frozen-mechanics identity includes the knit history
+kind, and the existing complete motion transaction restores it on failure. Fixed retained liquid
+cannot be combined with this changing inventory. This adds neither a water-dependent material
+law nor a motion-study entry point for standalone KnitDoc drapes. Software coverage is in
+`coupled_knit_materials`; source-qualified wet behavior and empirical fit remain separate
+requirements.
+
 The separate `ftx-coupled-liquid-mechanics/1` / `co_moving_mass_exchange_frozen_mechanics/1`
 qualification extends the SAME frozen binding and accepted-step seam to water `/1`, `/2` and `/3`.
 Exact thermal supplied/condensed/evaporated triangle increments update reference-owned lumped

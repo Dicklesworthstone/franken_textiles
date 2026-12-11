@@ -1,6 +1,8 @@
 //! Explicit synthetic knit records through the ordinary sewn-garment and motion paths.
 //! These tests establish software binding and transactional behavior, not physical calibration.
+use ftx_core::receipt::sha256_hex;
 use ftx_core::{RefusalCode, Vec3};
+use ftx_drape::liquid_mass::{Qualification, bind};
 use ftx_drape::material::resolve;
 use ftx_drape::motion::{MotionOptions, advance_body};
 use ftx_drape::run::{DrapeBody, DrapeOptions, DrapeRun, drape};
@@ -192,6 +194,272 @@ fn sewn_pattern_run(pattern: Pattern) -> DrapeRun {
         |_| {},
     )
     .unwrap()
+}
+
+fn liquid_qualification(run: &DrapeRun) -> Qualification {
+    let bindings: serde_json::Map<String, Value> = run.report["material"]["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|piece| {
+            (
+                piece["piece_id"].as_str().unwrap().to_owned(),
+                json!({
+                    "material_sha256":piece["record_sha256"],
+                    "maximum_liquid_loading_kg_m2":0.2,"temperature_range_c":[0.0,50.0]
+                }),
+            )
+        })
+        .collect();
+    serde_json::from_value(json!({
+        "schema":"ftx-evaporating-liquid-mechanics/1",
+        "model":"co_moving_evaporation_frozen_mechanics/1",
+        "material_report_sha256":sha256_hex(&serde_json::to_vec(&run.report["material"]).unwrap()),
+        "bindings":bindings,
+        "source":{"reference":"test:changing-liquid-knit","accessed_on":"2026-12-11",
+            "note":"Synthetic invariant mixed-sheet mechanics, no measured wet-knit claim"},
+        "evidence":"estimate","allow_estimates":true,
+        "method":"Independent synthetic liquid retention and invariant-law closure",
+        "qualification":"Exact membrane, bending, yarn-slip and contact laws apply over [0,0.2] kg/m2 and [0,50] C"
+    }))
+    .unwrap()
+}
+
+#[test]
+fn changing_liquid_retains_mixed_knit_mechanics_momentum_and_accepted_history() {
+    let mut run = sewn_run();
+    let original = run.scene.solver.clone();
+    let qualification = liquid_qualification(&run);
+    let initial: Vec<_> = original
+        .model
+        .membranes
+        .iter()
+        .zip(&run.scene.triangle_owner)
+        .map(|(element, &owner)| {
+            element.area
+                * if run.scene.mesh.instances[owner] == "front" {
+                    0.1
+                } else {
+                    0.05
+                }
+        })
+        .collect();
+    let temperatures = vec![vec![20.0]; initial.len()];
+    let before_history = original.knit_hysteresis_report().unwrap();
+    bind(&mut run, &qualification, &initial, &temperatures).unwrap();
+    let solver = &mut run.scene.solver;
+    assert_eq!(solver.x, original.x);
+    assert_eq!(solver.v, original.v);
+    assert_eq!(solver.knit_hysteresis_report().unwrap(), before_history);
+    let expected_mass = |water: &[f64]| {
+        let mut mass = original.model.mass.clone();
+        for (element, water) in original.model.membranes.iter().zip(water) {
+            for vertex in element.v {
+                mass[vertex] += water / 3.0;
+            }
+        }
+        mass
+    };
+    assert_eq!(solver.model.mass, expected_mass(&initial));
+    let prior_mass = solver.model.mass.clone();
+    let remaining: Vec<_> = initial.iter().map(|mass| mass * 0.5).collect();
+    let ledger = solver.evaporate_liquid(&remaining, &temperatures).unwrap();
+    assert_eq!(solver.model.mass, expected_mass(&remaining));
+    assert_eq!(solver.x, original.x);
+    assert_eq!(solver.v, original.v);
+    assert_eq!(solver.knit_hysteresis_report().unwrap(), before_history);
+    let mut exported_momentum = Vec3::ZERO;
+    let mut exported_kinetic = 0.0;
+    let mut exported_gravitational = 0.0;
+    for (vertex, (before, after)) in prior_mass.iter().zip(&solver.model.mass).enumerate() {
+        let removed = before - after;
+        exported_momentum += original.v[vertex] * removed;
+        exported_kinetic += 0.5 * removed * original.v[vertex].norm2();
+        exported_gravitational -= removed * original.gravity.dot(original.x[vertex]);
+    }
+    assert!((ledger.exported_momentum_kg_m_s - exported_momentum).norm() < 1e-15);
+    assert!((ledger.exported_kinetic_energy_j - exported_kinetic).abs() < 1e-15);
+    assert!((ledger.exported_gravitational_energy_j - exported_gravitational).abs() < 1e-15);
+    assert!(ledger.mass_balance_residual_kg.abs() < 1e-15);
+    let before = format!("{solver:?}");
+    assert!(
+        solver
+            .evaporate_liquid(&remaining, &vec![vec![51.0]; remaining.len()])
+            .is_err()
+    );
+    assert_eq!(format!("{solver:?}"), before);
+
+    let target = solver.contact.as_ref().unwrap().body.vertices.clone();
+    let options = MotionOptions {
+        max_step_s: 0.0001,
+        ..MotionOptions::default()
+    };
+    let moved = advance_body(solver, &target, 0.0002, options).unwrap();
+    let accepted = solver.knit_hysteresis_report().unwrap().unwrap();
+    assert_eq!(
+        accepted["accepted_steps"].as_u64().unwrap(),
+        before_history.unwrap()["accepted_steps"].as_u64().unwrap() + moved.samples.len() as u64
+    );
+    for i in 0..original.model.membranes.len() {
+        assert_eq!(
+            solver.model.coupled_knit_membrane(i),
+            original.model.coupled_knit_membrane(i)
+        );
+    }
+    for i in 0..original.model.panel_bending_patches().len() {
+        assert_eq!(
+            solver.model.panel_knit_bending(i),
+            original.model.panel_knit_bending(i)
+        );
+    }
+    solver.integrator = TimeIntegrator::GeneralizedAlpha { rho_inf: 0.8 };
+    let before = format!("{solver:?}");
+    assert!(solver.step(0.0001).is_err());
+    assert_eq!(format!("{solver:?}"), before);
+    solver.integrator = TimeIntegrator::ImplicitEuler;
+    let max_newton = solver.max_newton;
+    solver.max_newton = 0;
+    let before = format!("{solver:?}");
+    assert!(
+        advance_body(
+            solver,
+            &target,
+            0.0001,
+            MotionOptions {
+                max_trials: 1,
+                ..options
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(format!("{solver:?}"), before);
+    solver.max_newton = max_newton;
+    let mut replay = solver.clone();
+    advance_body(solver, &target, 0.0001, options).unwrap();
+    advance_body(&mut replay, &target, 0.0001, options).unwrap();
+    assert_eq!(solver.x, replay.x);
+    assert_eq!(solver.v, replay.v);
+    assert_eq!(
+        solver.knit_hysteresis_report().unwrap(),
+        replay.knit_hysteresis_report().unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(solver.liquid_mass_report().unwrap()).unwrap(),
+        serde_json::to_value(replay.liquid_mass_report().unwrap()).unwrap()
+    );
+
+    // Admitting zero water must retain the exact ordinary dry trajectory and play updates.
+    run.scene.solver = original.clone();
+    bind(
+        &mut run,
+        &qualification,
+        &vec![0.0; initial.len()],
+        &temperatures,
+    )
+    .unwrap();
+    let mut dry = original;
+    advance_body(&mut dry, &target, 0.0002, options).unwrap();
+    advance_body(&mut run.scene.solver, &target, 0.0002, options).unwrap();
+    assert_eq!(run.scene.solver.x, dry.x);
+    assert_eq!(run.scene.solver.v, dry.v);
+    assert_eq!(
+        run.scene.solver.knit_hysteresis_report().unwrap(),
+        dry.knit_hysteresis_report().unwrap()
+    );
+}
+
+#[test]
+fn changing_liquid_refuses_substituted_knit_sources_and_loading_atomically() {
+    let mut run = sewn_run();
+    let qualification = liquid_qualification(&run);
+    let original = run.scene.solver.clone();
+    let n = original.model.membranes.len();
+    let initial: Vec<_> = original
+        .model
+        .membranes
+        .iter()
+        .map(|element| element.area * 0.1)
+        .collect();
+    let temperatures = vec![vec![20.0]; n];
+    for mutation in 0..7 {
+        run.scene.solver = original.clone();
+        let solver = &mut run.scene.solver;
+        match mutation {
+            0 | 1 => {
+                let laws: Vec<_> = (0..n)
+                    .map(|i| {
+                        solver
+                            .model
+                            .coupled_knit_membrane(i)
+                            .copied()
+                            .and_then(|mut law| {
+                                law.c1111 *= 1.1;
+                                (mutation == 0).then_some(law)
+                            })
+                    })
+                    .collect();
+                solver.model.set_coupled_knit_membranes(&laws).unwrap();
+            }
+            2 => solver
+                .model
+                .apply_knit_panel_zone_multipliers(&vec![1.1; n])
+                .unwrap(),
+            3 => {
+                let domain =
+                    ftx_pattern::material_response::StrainDomain::new([[-0.5, 0.5]; 3]).unwrap();
+                solver
+                    .model
+                    .set_membrane_domains(&vec![Some(domain); n])
+                    .unwrap();
+            }
+            4..=6 => {
+                let mut fresh = Solver::new(
+                    original.model.clone(),
+                    original.x.clone(),
+                    &vec![[false; 3]; original.x.len()],
+                    original.gravity,
+                );
+                fresh.contact = original.contact.clone();
+                if mutation != 4 {
+                    let mut bank: ftx_drape::knit::KnitHysteresisBank = serde_json::from_value(
+                        json!(selection())["record"]["knit_response"]["hysteresis"]["parameters"]
+                            .clone(),
+                    )
+                    .unwrap();
+                    if mutation == 5 {
+                        bank.weights[0] *= 1.1;
+                    }
+                    let laws: Vec<_> = (0..n)
+                        .map(|i| {
+                            (mutation == 6 || original.model.coupled_knit_membrane(i).is_some())
+                                .then(|| bank.clone())
+                        })
+                        .collect();
+                    fresh = fresh.with_knit_hysteresis(&laws).unwrap();
+                }
+                *solver = fresh;
+            }
+            _ => unreachable!(),
+        }
+        let before = format!("{:?}", run.scene.solver);
+        assert!(
+            bind(&mut run, &qualification, &initial, &temperatures).is_err(),
+            "mutation {mutation}"
+        );
+        assert_eq!(format!("{:?}", run.scene.solver), before);
+    }
+    run.scene.solver = original;
+    let before = format!("{:?}", run.scene.solver);
+    for (masses, temperatures) in [
+        (
+            initial.iter().map(|mass| mass * 3.0).collect::<Vec<_>>(),
+            temperatures.clone(),
+        ),
+        (initial.clone(), vec![vec![51.0]; n]),
+    ] {
+        assert!(bind(&mut run, &qualification, &masses, &temperatures).is_err());
+        assert_eq!(format!("{:?}", run.scene.solver), before);
+    }
 }
 
 #[test]
