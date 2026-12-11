@@ -1539,9 +1539,18 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
         if (!ended) throw new Error("Unexpected EOF in FTGV DCT channel");
         prevQ[pi][c] = curQ;
         const deq = new Float64Array(blockLen);
-        for (let i = 0; i < blockLen; i++) deq[i] = curQ[i] * qStep;
+        for (let i = 0; i < blockLen; i++) {
+          const v = curQ[i] * qStep;
+          if (!Number.isFinite(v)) {
+            throw new Error("Non-finite dequantized DCT coefficient in FTGV stream");
+          }
+          deq[i] = v;
+        }
         const rec = idct2d(deq, p.w, p.h);
         for (let i = 0; i < blockLen; i++) {
+          if (!Number.isFinite(rec[i])) {
+            throw new Error("Non-finite reconstructed texel in FTGV stream");
+          }
           rec[i] = Math.round(Math.max(0, Math.min(1, rec[i])) * levels) * invLevels;
         }
         writePanelBlock(recChannels[c], width, p, rec);

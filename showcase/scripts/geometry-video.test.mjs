@@ -244,6 +244,11 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
   assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(2, 65535, 65535, codec.FLAG_EMBED_FLAT_UV)), /out of supported range/);
   assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(99, 64, 64, codec.FLAG_EMBED_FLAT_UV)), /Unsupported FTGV version/);
   assert.throws(() => codec.decodeStandaloneStream(meta, makeHeader(2, 64, 64, codec.FLAG_EMBED_FLAT_UV | 0x80)), /Unsupported FTGV header flags/);
+  // Hostile huge qStep (1e308) overflowing curQ * qStep -> Inf -> NaN must throw instead of emitting NaN vertices.
+  const boleroRaw = inflateSync(await readFile(join(showcaseRoot, "public/exhibits/bolero.ftxgv")));
+  const hostileQStep = new Uint8Array(boleroRaw);
+  new DataView(hostileQStep.buffer, hostileQStep.byteOffset, hostileQStep.byteLength).setFloat64(40, 1e308, true);
+  assert.throws(() => codec.decodeStandaloneStream(meta, hostileQStep), /Non-finite/);
   assert.equal(gpu.f32ToF16(Number.NaN), 0);
   assert.equal(gpu.f32ToF16(-0.5), 0);
   assert.equal(gpu.f32ToF16(1.0), 0x3c00);

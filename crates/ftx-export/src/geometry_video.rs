@@ -451,10 +451,23 @@ pub fn compute_bbox(frames: &[Vec<[f64; 3]>]) -> Result<BBox3, GeometryVideoErro
     }
     let pad = 1e-4;
     for c in 0..3 {
-        let lo = (min[c] - pad) as f32 as f64;
-        let hi = ((max[c] + pad).max(lo + 2.0 * pad)) as f32 as f64;
-        min[c] = lo;
-        max[c] = hi;
+        let lo_f32 = (min[c] - pad) as f32;
+        let mut hi_f32 = ((max[c] + pad).max(f64::from(lo_f32) + 2.0 * pad)) as f32;
+        if !lo_f32.is_finite() || !hi_f32.is_finite() {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "vertex coordinates exceed f32 bounding-box range".to_string(),
+            ));
+        }
+        if hi_f32 <= lo_f32 {
+            hi_f32 = lo_f32.next_up();
+            if !hi_f32.is_finite() {
+                return Err(GeometryVideoError::InvalidDimensions(
+                    "vertex coordinates exceed f32 bounding-box range".to_string(),
+                ));
+            }
+        }
+        min[c] = f64::from(lo_f32);
+        max[c] = f64::from(hi_f32);
     }
     Ok(BBox3 { min, max })
 }
@@ -1062,8 +1075,14 @@ fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &Garmen
     }
     let u0 = u_min as f32;
     let v0 = v_min as f32;
-    let u1 = (u_max.max(u_min + 1e-5)) as f32;
-    let v1 = (v_max.max(v_min + 1e-5)) as f32;
+    let mut u1 = (u_max.max(u_min + 1e-5)) as f32;
+    let mut v1 = (v_max.max(v_min + 1e-5)) as f32;
+    if u1 <= u0 {
+        u1 = u0.next_up();
+    }
+    if v1 <= v0 {
+        v1 = v0.next_up();
+    }
     let span_u = f64::from(u1) - f64::from(u0);
     let span_v = f64::from(v1) - f64::from(v0);
 
@@ -1386,10 +1405,10 @@ pub fn encode_sequence(
     let bbox = compute_bbox(frames)?;
     let levels = ((1_u32 << options.bits) - 1) as f64;
     let q_step = match options.dct_quant_step {
-        Some(q) if q.is_finite() && q > 0.0 => q,
+        Some(q) if q.is_finite() && q >= 1e-12 => q,
         Some(q) => {
             return Err(GeometryVideoError::InvalidOptions(format!(
-                "dct_quant_step must be finite and > 0, got {q}"
+                "dct_quant_step must be finite and >= 1e-12, got {q}"
             )));
         }
         None => 2.0 / levels,
@@ -1493,13 +1512,23 @@ pub fn encode_sequence(
                     let q = if ku + kv > 0 && nu * nu + nv * nv > cutoff_sq {
                         0
                     } else {
-                        (dct[idx] / q_step).round() as i64
+                        let scaled = (dct[idx] / q_step).round();
+                        if !scaled.is_finite() || scaled.abs() > (1_i64 << 52) as f64 {
+                            return Err(GeometryVideoError::InvalidOptions(format!(
+                                "quantized DCT coefficient overflows exact integer range for q_step {q_step}"
+                            )));
+                        }
+                        scaled as i64
                     };
                     cur_q[idx] = q;
                     let delta = if fi == 0 {
                         q
                     } else {
-                        q - prev_q[pi][axis][idx]
+                        q.checked_sub(prev_q[pi][axis][idx]).ok_or_else(|| {
+                            GeometryVideoError::InvalidOptions(
+                                "temporal DCT delta overflow".to_string(),
+                            )
+                        })?
                     };
                     total_coeffs += 1;
                     if delta == 0 {
@@ -1793,14 +1822,29 @@ fn decode_sequence_at_offset(
                         s += 1;
                     }
                 }
-                let deq: Vec<f64> = cur_q.iter().map(|&q| q as f64 * q_step).collect();
+                let mut deq = Vec::with_capacity(block_len);
+                for &q in &cur_q {
+                    let v = q as f64 * q_step;
+                    if !v.is_finite() {
+                        return Err(GeometryVideoError::CorruptStream(
+                            "non-finite dequantized DCT coefficient".to_string(),
+                        ));
+                    }
+                    deq.push(v);
+                }
                 prev_q[pi][axis] = cur_q;
                 let rec = idct2d(&deq, p.w, p.h);
                 for ly in 0..p.h {
                     let dst_off = (p.y0 + ly) * width + p.x0;
                     let src_off = ly * p.w;
                     for lx in 0..p.w {
-                        let q_val = (rec[src_off + lx].clamp(0.0, 1.0) * levels).round();
+                        let val = rec[src_off + lx];
+                        if !val.is_finite() {
+                            return Err(GeometryVideoError::CorruptStream(
+                                "non-finite reconstructed texel".to_string(),
+                            ));
+                        }
+                        let q_val = (val.clamp(0.0, 1.0) * levels).round();
                         ch[axis][dst_off + lx] = q_val * inv_levels;
                     }
                 }
@@ -2497,5 +2541,74 @@ mod tests {
             assert_eq!(read_signed_varint(&buf, &mut pos).unwrap(), val);
             assert_eq!(pos, buf.len());
         }
+
+        // Hostile huge q_step (1e308) causing cur_q * q_step -> Inf -> NaN must refuse instead of
+        // propagating NaN through f64::clamp into decoded vertices.
+        let mut hostile_qstep =
+            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&ts_bytes, MAX_FTGV_RAW_BYTES)
+                .unwrap();
+        hostile_qstep[40..48].copy_from_slice(&1e308_f64.to_le_bytes());
+        let hostile_qstep_zlib = miniz_oxide::deflate::compress_to_vec_zlib(&hostile_qstep, 1);
+        assert!(matches!(
+            decode_standalone_zlib(&mesh, &hostile_qstep_zlib),
+            Err(GeometryVideoError::CorruptStream(_))
+        ));
+
+        // Sub-picometer dct_quant_step must fail closed instead of saturating i64 / panicking.
+        let tiny_opts = GeometryVideoOptions {
+            dct_quant_step: Some(1e-300),
+            ..GeometryVideoOptions::default()
+        };
+        assert!(matches!(
+            encode_sequence(&atlas, &mesh, &frames, tiny_opts),
+            Err(GeometryVideoError::InvalidOptions(_))
+        ));
+
+        // Large world offsets where 1e-5 < 1 ULP(f32) must still produce strictly positive f32 spans.
+        let shifted_uv: Vec<[f64; 2]> = atlas
+            .flat_uv
+            .iter()
+            .map(|&[u, v]| [10_000.0 + u * 1e-6, 10_000.0 + v * 1e-6])
+            .collect();
+        let shifted_frames: Vec<Vec<[f64; 3]>> = frames
+            .iter()
+            .map(|f| {
+                f.iter()
+                    .map(|&[x, y, z]| {
+                        [
+                            10_000.0 + x * 1e-6,
+                            10_000.0 + y * 1e-6,
+                            10_000.0 + z * 1e-6,
+                        ]
+                    })
+                    .collect()
+            })
+            .collect();
+        let bbox = compute_bbox(&shifted_frames).unwrap();
+        for c in 0..3 {
+            assert!(bbox.max[c] > bbox.min[c]);
+        }
+        let shifted_atlas = build_pattern_atlas(
+            &mesh,
+            &shifted_uv,
+            24,
+            16,
+            shifted_frames.last().map(Vec::as_slice),
+        )
+        .unwrap();
+        let (encoded, _) = encode_and_verify_sequence(
+            &shifted_atlas,
+            &mesh,
+            &shifted_frames,
+            GeometryVideoOptions::default(),
+        )
+        .unwrap();
+        let (_, dec_shifted) = decode_standalone_zlib(&mesh, &encoded).unwrap();
+        assert!(
+            dec_shifted
+                .iter()
+                .flat_map(|f| f.iter().flatten())
+                .all(|v| v.is_finite())
+        );
     }
 }
