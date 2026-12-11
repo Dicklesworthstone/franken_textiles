@@ -98,7 +98,7 @@ const GIRTH_RESIDUAL_GATE_FLOOR_MM: f64 = 25.0;
 /// Relative girth-residual sanity gate fraction of mean shell girth (`8%`).
 const GIRTH_RESIDUAL_GATE_REL: f64 = 0.08;
 /// Viterbi DP band half-width around unconstrained rounded stitch counts (in logical wales).
-const VITERBI_HALF_BAND: i32 = 18;
+const VITERBI_HALF_BAND: i32 = 28;
 /// Total-variation tie-break weight (`mm^2 / wale`) preventing unnecessary 1-wale chatter.
 const VITERBI_TV_WEIGHT: f64 = 0.5;
 /// Quartic soft-minimax weight (`1 / mm^2`) suppressing peak residual outliers inside additive DP.
@@ -112,12 +112,33 @@ fn viterbi_girth_cost(width_logical: i32, target_girth_mm: f64, wale_pitch_mm: f
     e2 + VITERBI_QUARTIC_WEIGHT * (e2 * e2)
 }
 
-/// Computes the exact maximum logical half-gauge width contraction per round that keeps every
-/// loop within `<= 2` loops/hook, `<= ±max_racking_quarter_pitches`, and the machine's live
-/// racking-strain envelope (`SF >= 2.0`), routed in 2 hops through empty opposite-bed hooks.
-fn max_half_gauge_shrink_logical(profile: &MachineProfile) -> i32 {
+/// Exact half-gauge shaping envelope combining needle-bed racking strain (`SF >= 2.0`), `<= 2`
+/// loops/hook, and child-wearer interior turnaround float bounds (`<= profile.child_float_cap_mm`).
+#[derive(Clone, Copy, Debug)]
+struct HalfGaugeShapingEnvelope {
+    /// Max logical shift per edge staying within 2-hop racking strain.
+    max_shift_logical: i32,
+    /// Max inward (rightward) shift of the left edge so the Back->Front turnaround float stays
+    /// within `child_float_cap_mm` for child wearers (and within `max_shift_logical`).
+    max_shift_left_in: i32,
+    /// Max outward (leftward) widening shift of the left edge per round.
+    max_shift_left_out: i32,
+    /// Max total logical width contraction per round (`max_shift_left_in + max_shift_logical`).
+    max_shrink: i32,
+}
+
+fn half_gauge_shaping_envelope(
+    profile: &MachineProfile,
+    gauge: &GaugeSpec,
+    wearer_age_class: WearerAgeClass,
+) -> HalfGaugeShapingEnvelope {
     if profile.max_loops_per_hook < 2 {
-        return 0;
+        return HalfGaugeShapingEnvelope {
+            max_shift_logical: 0,
+            max_shift_left_in: 0,
+            max_shift_left_out: 0,
+            max_shrink: 0,
+        };
     }
     let max_pitch_cap = (profile.max_racking_quarter_pitches / 4).max(0);
     let unstretched = profile.bed_gap_mm + 2.2 * profile.needle_pitch_mm;
@@ -137,7 +158,26 @@ fn max_half_gauge_shrink_logical(profile: &MachineProfile) -> i32 {
     // an empty same-parity opposite hook in two hops of 2*floor(shift/2) and 2*ceil(shift/2)
     // physical pitches; both stay <= max_hop_pitches iff shift <= 2*(max_hop_pitches/2).
     let max_shift_logical = 2 * (max_hop_pitches / 2);
-    2 * max_shift_logical
+    // Left-edge turnaround goes from Back (2*prev_left + 1) to Front (2*left_new).
+    // - Inward shift s = left_new - prev_left >= 1 spans 2*s - 2 skipped physical needles.
+    // - Outward shift g = prev_left - left_new >= 1 spans 2*g skipped physical needles.
+    // Right-edge turnaround (Front 2*right -> Back 2*right + 1) always spans 0 needles.
+    let (max_shift_left_in, max_shift_left_out) = if wearer_age_class.is_child() {
+        let eff_pitch_mm = profile.needle_pitch_mm.max(gauge.blocked_wale_pitch_mm());
+        let max_span = ((profile.child_float_cap_mm / eff_pitch_mm) + 1e-9).floor() as i32;
+        (
+            (1 + max_span / 2).clamp(0, max_shift_logical),
+            (max_span / 2).clamp(0, 1),
+        )
+    } else {
+        (max_shift_logical, 1)
+    };
+    HalfGaugeShapingEnvelope {
+        max_shift_logical,
+        max_shift_left_in,
+        max_shift_left_out,
+        max_shrink: max_shift_left_in + max_shift_logical,
+    }
 }
 
 /// Fail-closed girth-residual sanity gate refusing severely distorted knit schedules
@@ -210,6 +250,15 @@ pub(crate) fn solve_annular_viterbi_widths(
             (r - VITERBI_HALF_BAND).max(4),
             (r + VITERBI_HALF_BAND).min(max_per_bed),
         ));
+    }
+    // Expand bands with forward/backward reachability so steep tapers never truncate valid
+    // rate-limited trajectories before the bind-off constraint is applied.
+    for k in 1..t_len {
+        let min_reachable_hi = (bands[k - 1].1 - max_decrease_per_round)
+            .max(4)
+            .min(max_per_bed);
+        bands[k].1 = bands[k].1.max(min_reachable_hi);
+        bands[k].0 = bands[k].0.min(bands[k - 1].0);
     }
     // Ensure terminal and penultimate bands share the union of their windows so bind-off
     // `w[T-1] == w[T-2]` always finds the exact optimal compromise width.
@@ -1197,7 +1246,8 @@ fn draft_autoknit_merge_tree(
     let final_end_course = finish_course[&tree.root_branch];
 
     let max_per_bed = (profile.needle_count / 2) as i32;
-    let max_shrink = max_half_gauge_shrink_logical(profile);
+    let shaping = half_gauge_shaping_envelope(profile, gauge, cfg.wearer_age_class);
+    let max_shrink = shaping.max_shrink;
     let target_logical_width = |girth_mm: f64| -> Result<i32, Refusal> {
         let per_bed = (girth_mm / (2.0 * wale_pitch_mm)).round();
         if !per_bed.is_finite() || per_bed > f64::from(max_per_bed) {
@@ -1286,6 +1336,18 @@ fn draft_autoknit_merge_tree(
                 hi = we;
             }
             bands.push((lo, hi));
+        }
+        // Forward reachability expansion: never truncate a valid `max_shrink` descent or flat hold
+        // across steep geometric steps (such as saddle yokes or blocky voxel transitions).
+        let expand_end = if fixed_exit.is_some() {
+            t_len.saturating_sub(1)
+        } else {
+            t_len
+        };
+        for k in 1..expand_end {
+            let min_reachable_hi = (bands[k - 1].1 - max_shrink).max(4).min(w_ceiling);
+            bands[k].1 = bands[k].1.max(min_reachable_hi);
+            bands[k].0 = bands[k].0.min(bands[k - 1].0.min(w_ceiling));
         }
         if require_bind_off_equal && t_len >= 2 {
             let u_lo = bands[t_len - 2].0.min(bands[t_len - 1].0);
@@ -1712,7 +1774,10 @@ fn draft_autoknit_merge_tree(
                     let w_old: i32 = child_specs.iter().map(|&(_, w, _)| w).sum();
                     let slot_0 = child_specs[0].0;
                     let d = w_old - width;
-                    let left_new = slot_0 + d / 2;
+                    let shift_left = (d / 2)
+                        .max(d - shaping.max_shift_logical)
+                        .clamp(0, shaping.max_shift_left_in);
+                    let left_new = slot_0 + shift_left;
                     let joined = map_saddle_join_contraction(&child_specs, left_new, width);
                     branch_span.insert(bid, (left_new, width));
                     if bid == tree.root_branch {
@@ -1728,10 +1793,15 @@ fn draft_autoknit_merge_tree(
                     ));
                     joined
                 } else if local == 0 {
-                    // Leaf cast-on round: center `width` inside its allocated contiguous bed slot.
+                    // Leaf cast-on round: left-align when coarse child float caps forbid leftward
+                    // widening; otherwise center inside its allocated contiguous bed slot.
                     let (bound_lo, bound_hi) = branch_bounds[&bid];
                     let slot_w = bound_hi - bound_lo + 1;
-                    let left = bound_lo + (slot_w - width) / 2;
+                    let left = if shaping.max_shift_left_out == 0 {
+                        bound_lo
+                    } else {
+                        bound_lo + (slot_w - width) / 2
+                    };
                     branch_span.insert(bid, (left, width));
                     let mut map: BTreeMap<(Bed, i32), Vec<u32>> = BTreeMap::new();
                     for bed in [Bed::Front, Bed::Back] {
@@ -1757,7 +1827,10 @@ fn draft_autoknit_merge_tree(
                         prev_left
                     } else if width < prev_w {
                         let d = prev_w - width;
-                        let left_new = prev_left + d / 2;
+                        let shift_left = (d / 2)
+                            .max(d - shaping.max_shift_logical)
+                            .clamp(0, shaping.max_shift_left_in);
+                        let left_new = prev_left + shift_left;
                         for bed in [Bed::Front, Bed::Back] {
                             map_monotonic_contraction(
                                 prev_m,
@@ -1771,23 +1844,30 @@ fn draft_autoknit_merge_tree(
                         }
                         left_new
                     } else {
-                        // Connected widening by +1 or +2 logical wales within `[bound_lo..=bound_hi]`.
+                        // Connected widening by +1 or +2 logical wales within `[bound_lo..=bound_hi]`,
+                        // respecting child-wearer left-turnaround float caps when widening outward.
                         let g = width - prev_w;
                         let left_space = prev_left - bound_lo;
                         let right_space = bound_hi - prev_right;
-                        let left_new = if g == 1 {
-                            if left_space >= right_space {
-                                prev_left - 1
+                        let max_left_grow = left_space.min(shaping.max_shift_left_out).min(g);
+                        let left_grow = if g == 1 {
+                            if max_left_grow >= 1 && left_space > right_space {
+                                1
+                            } else if right_space >= 1 {
+                                0
                             } else {
-                                prev_left
+                                max_left_grow
                             }
-                        } else if left_space >= 1 && right_space >= 1 {
-                            prev_left - 1
-                        } else if left_space >= g {
-                            prev_left - g
+                        } else if max_left_grow == 0 && right_space >= g {
+                            0
+                        } else if max_left_grow >= 1 && right_space >= g - 1 {
+                            1
+                        } else if max_left_grow >= g {
+                            g
                         } else {
-                            prev_left
+                            (g - right_space).clamp(0, left_space)
                         };
+                        let left_new = prev_left - left_grow;
                         let right_new = left_new + width - 1;
                         for bed in [Bed::Front, Bed::Back] {
                             for wale in left_new..=right_new {
@@ -2837,6 +2917,15 @@ mod tests {
         cfg.name = "toddler_reeb_pullover".to_string();
         cfg.wearer_age_class = WearerAgeClass::InfantUnder3;
 
+        // Blocky 90-degree voxel roof drops ~280 mm across one course step: fail-closed sanity
+        // gate must refuse this extreme synthetic cliff when `allow_excess_girth_residual` is false.
+        let gate_err = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap_err();
+        assert_eq!(gate_err.code, RefusalCode::MachineStateInfeasible);
+        assert!(gate_err.message.contains("sanity gate"));
+
+        // With explicit diagnostic override, verify full Reeb merge-tree topology, V-bed VM,
+        // underarm decreases, EN 14682 drawstring refusal, and carrier-count refusal.
+        cfg.allow_excess_girth_residual = true;
         let rep = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap();
         assert_eq!(
             rep.doc.metadata.get("pathway").map(String::as_str),
@@ -2903,11 +2992,19 @@ mod tests {
     #[test]
     fn autoknit_orients_one_to_n_split_shell_top_down_and_refuses_mixed_or_high_genus() {
         let prof = MachineProfile::kniterate_7e();
-        let (gauge, cfg) = settings(&prof);
+        let (gauge, mut cfg) = settings(&prof);
 
-        // 1. 1-start -> 3-end split shell (e.g. sleeveless torso): oriented top-down via harmonic
-        //    duality (1 - t) and verified through the full V-bed VM.
+        // 1. 1-start -> 3-end split shell (e.g. sleeveless torso): blocky 90-deg voxel roof trips
+        //    the fail-closed sanity gate without override, and compiles cleanly top-down under
+        //    harmonic duality (1 - t) when explicitly overridden for synthetic topology testing.
         let split_shell = three_branch_pullover_shell(true);
+        assert_eq!(
+            draft_autoknit_from_shell(&split_shell, &gauge, &prof, &cfg)
+                .unwrap_err()
+                .code,
+            RefusalCode::MachineStateInfeasible
+        );
+        cfg.allow_excess_girth_residual = true;
         let split_rep = draft_autoknit_from_shell(&split_shell, &gauge, &prof, &cfg).unwrap();
         assert_eq!(
             split_rep
@@ -2983,7 +3080,8 @@ mod tests {
             }
         }
         let hand = MachineProfile::hand_knit(4.0);
-        let (hand_gauge, hand_cfg) = settings(&hand);
+        let (hand_gauge, mut hand_cfg) = settings(&hand);
+        hand_cfg.allow_excess_girth_residual = true;
         let torso_rep =
             draft_autoknit_from_shell(&torso_shell, &hand_gauge, &hand, &hand_cfg).unwrap();
         assert_eq!(
@@ -3150,5 +3248,126 @@ mod tests {
 
         // Explicit diagnostic override permits inspection without silently hiding the residual.
         enforce_girth_residual_gate(&courses, true).unwrap();
+    }
+
+    #[test]
+    fn smooth_raglan_pullover_drafts_on_default_kniterate_7e_under_strict_gate_and_child_safety() {
+        // Toddler-scale genus-0 3-branch pullover with narrow anatomical armpit gussets and a
+        // smooth sloped raglan yoke (no 90 deg flat voxel roof cliff).
+        let xs = [
+            -0.19, -0.135, -0.085, -0.075, 0.0, 0.075, 0.085, 0.135, 0.19,
+        ];
+        let zs = [0.00, 0.04, 0.08, 0.12, 0.16, 0.20, 0.24, 0.28, 0.32];
+        let mut cells = std::collections::BTreeSet::new();
+        for z in 0..=3 {
+            // Right sleeve (cols 0..=1), torso (cols 3..=4), left sleeve (cols 6..=7).
+            cells.insert((0, z));
+            cells.insert((1, z));
+            cells.insert((3, z));
+            cells.insert((4, z));
+            cells.insert((6, z));
+            cells.insert((7, z));
+        }
+        // Yoke: all columns 0..=7 merged across z = 4..=7.
+        for z in 4..=7 {
+            for x in 0..=7 {
+                cells.insert((x, z));
+            }
+        }
+        let mut open_caps = vec![
+            (2, 0, 0, "right_wrist_cuff", true),
+            (2, 1, 0, "right_wrist_cuff", true),
+            (2, 3, 0, "waist_hem", true),
+            (2, 4, 0, "waist_hem", true),
+            (2, 6, 0, "left_wrist_cuff", true),
+            (2, 7, 0, "left_wrist_cuff", true),
+        ];
+        for x in 0..=7 {
+            open_caps.push((3, x, 7, "neck", false));
+        }
+        let mut shell = voxel_shell(
+            &xs,
+            &zs,
+            0.010,
+            &cells,
+            &open_caps,
+            "synthetic-smooth-raglan-toddler",
+        );
+        // Smoothly taper the raglan yoke above the underarm gusset (z = 0.20..0.32 m) so the
+        // perimeter descends continuously to the neck without a horizontal roof cliff.
+        for v in &mut shell.vertices_m {
+            if v[2] > 0.20 {
+                let u = ((v[2] - 0.20) / 0.12).clamp(0.0, 1.0);
+                let scale_x = 1.0 - 0.62 * u;
+                v[0] *= scale_x;
+            }
+        }
+        for ring in &mut shell.boundary_rings {
+            let mut perim = 0.0;
+            for i in 0..ring.vertices.len() {
+                let a = Vec3::from(shell.vertices_m[ring.vertices[i] as usize]);
+                let b = Vec3::from(
+                    shell.vertices_m[ring.vertices[(i + 1) % ring.vertices.len()] as usize],
+                );
+                perim += (b - a).norm();
+            }
+            ring.perimeter_m = perim;
+        }
+
+        // Draft on default Kniterate 7E using profile-native uncalibrated gauge AND strict gate ON.
+        let prof = MachineProfile::kniterate_7e();
+        let gauge = prof.default_uncalibrated_gauge();
+        let mut cfg = settings(&prof).1;
+        cfg.name = "toddler_raglan_7e".to_string();
+        cfg.wearer_age_class = WearerAgeClass::InfantUnder3;
+        cfg.allow_excess_girth_residual = false;
+
+        let rep = draft_autoknit_from_shell(&shell, &gauge, &prof, &cfg).unwrap();
+        assert_eq!(
+            rep.doc.metadata.get("width_scheduler").map(String::as_str),
+            Some("viterbi_dp_rate_limited")
+        );
+        assert!(
+            rep.max_abs_girth_residual_mm <= 20.0,
+            "smooth raglan on default kniterate-7e must track girth within 20 mm (got {:.2} mm)",
+            rep.max_abs_girth_residual_mm
+        );
+        // Production machine compilation must refuse unwashed default_uncalibrated_gauge() fail-closed.
+        let mut qual = qualification(&prof, &gauge);
+        qual.wales_per_100mm = gauge.wales_per_100mm;
+        qual.courses_per_100mm = gauge.courses_per_100mm;
+        assert_eq!(
+            compile_knit_doc(
+                &rep.doc,
+                &prof,
+                Some(&qual),
+                Some(&qual.material_sha256),
+                None,
+            )
+            .unwrap_err()
+            .code,
+            RefusalCode::UnqualifiedProcess
+        );
+        // Once calibrated from a washed & blocked 7E swatch at the same gauge, full V-bed VM
+        // compilation succeeds with child-safety interior float <= 12.0 mm.
+        let mut washed_gauge = gauge.clone();
+        washed_gauge.relaxed_after_wash = true;
+        let rep_washed = draft_autoknit_from_shell(&shell, &washed_gauge, &prof, &cfg).unwrap();
+        assert!(rep_washed.max_abs_girth_residual_mm <= 20.0);
+        let compiled = compile_knit_doc(
+            &rep_washed.doc,
+            &prof,
+            Some(&qual),
+            Some(&qual.material_sha256),
+            None,
+        )
+        .unwrap();
+        assert!(compiled.vm_report.total_transfers > 0);
+        assert!(
+            compiled.vm_report.max_float_mm <= prof.child_float_cap_mm,
+            "child float {:.2} mm exceeded cap {:.2} mm",
+            compiled.vm_report.max_float_mm,
+            prof.child_float_cap_mm
+        );
     }
 }

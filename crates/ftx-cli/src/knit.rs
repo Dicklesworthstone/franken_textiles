@@ -88,6 +88,7 @@ pub(super) const BOOLEAN_OPTIONS: &[&str] = &[
     "trap-floats",
     "no-tile-wales",
     "no-tile-courses",
+    "allow-excess-girth-residual",
 ];
 
 fn parse_machine(id: &str) -> Result<MachineProfile, Refusal> {
