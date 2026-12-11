@@ -1730,3 +1730,24 @@ fn a_later_display_crossing_still_returns_the_recorded_frame() {
     );
     assert_eq!(state.positions, *expected.1);
 }
+
+/// A garment's applied piece left out of the simulation (`sim: false`, such as a trouser stripe) is not meshed in a
+/// standalone drape, so its legacy waistband casing carries no load on it; composed into an outfit, the casing must
+/// still compose and load only the meshed instances.
+#[test]
+fn legacy_casing_beside_an_unsimulated_piece_loads_only_meshed_instances() {
+    use ftx_drape::scene::elastic_casings;
+    let mut input = casing_outfit();
+    let pieces = input.garments[1].pattern["pieces"].as_array_mut().unwrap();
+    let mut stripe = pieces[0].clone();
+    stripe["id"] = json!("stripe");
+    stripe["sim"] = json!(false);
+    let object = stripe.as_object_mut().unwrap();
+    object.remove("placement");
+    object.remove("role");
+    pieces.push(stripe);
+    let prepared = prepare(&input, &options()).unwrap();
+    let casings = elastic_casings(prepared.pattern(), options().elastic_ea).unwrap();
+    assert_eq!(casings.len(), 2);
+    assert_eq!(casings[1].load_instances, ["outer::waistband"]);
+}

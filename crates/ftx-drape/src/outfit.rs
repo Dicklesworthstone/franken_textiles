@@ -225,10 +225,19 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
             )));
         }
         for casing in casings {
+            // The legacy casing loads every instance of its garment; a standalone drape meshes only the
+            // active placed ones, so a `sim: false` piece (an applied stripe, a trim) never carries load.
+            // An explicit casing may name only active placed instances: keep exactly the meshed ones.
+            let active = |id: &String| {
+                pattern.instance(id).is_some_and(|i| {
+                    let piece = &original["pieces"][i.piece_index];
+                    piece["sim"] != false && ftx_pattern::truthy(&piece["placement"])
+                })
+            };
             let mut declared = json!({
                 "instance":format!("{}::{}", garment.id, casing.instance),
                 "relaxed_m":casing.length,
-                "load_instances":casing.load_instances.iter()
+                "load_instances":casing.load_instances.iter().filter(|id| active(id))
                     .map(|id| format!("{}::{id}", garment.id)).collect::<Vec<_>>()
             });
             if let Some(material) = &casing.material {
