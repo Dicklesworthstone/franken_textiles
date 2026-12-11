@@ -3241,6 +3241,8 @@ pub(crate) mod tests {
                 start_backtracked_from: None,
                 start_leg_separation: None,
                 start_lap_separation: None,
+                start_layer_separation: None,
+                start_repairs_refused: Vec::new(),
                 target_thickness: material.options.contact.thickness,
                 solver: s,
                 elastic_rings: vec![],

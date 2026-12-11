@@ -1022,6 +1022,9 @@ fn start_scene(
                         ));
                     }
                 }
+                refusal
+                    .repairs
+                    .extend(scene.start_repairs_refused.iter().cloned());
                 let start_fallback = scene
                     .start_backtracked_from
                     .map(|rejected| (scene.start.relax_iterations, rejected));
@@ -2251,6 +2254,23 @@ fn add_run_fields(
         scene.start_leg_separation,
         scene.start_lap_separation,
     );
+    if let Some((moves, max_mm)) = scene.start_layer_separation {
+        // Only a layered outfit request reaches this repair; it is recorded beside any other start repair.
+        o.insert(
+            "start_layer_repair".into(),
+            json!({
+                "basis": "declared_outfit_layer_separation",
+                "welded_vertex_moves": moves,
+                "maximum_displacement_mm": max_mm,
+            }),
+        );
+        o.get_mut("flags")
+            .and_then(Value::as_array_mut)
+            .expect("metrics flags exist")
+            .push(json!(
+                "outfit garments separated into their declared layers in the starting placement"
+            ));
+    }
     o.insert(
         "frames".into(),
         json!({"sew": opts.sew_steps, "drape": opts.drape_steps}),

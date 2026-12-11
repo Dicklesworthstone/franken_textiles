@@ -38,6 +38,12 @@ pub struct Input {
     /// Additional exact-snapshot contact pairs. Internal garment pairs are retained automatically.
     #[serde(default)]
     pub interfaces: Vec<Value>,
+    /// The garments are listed from the innermost out (trousers, then the tunic worn over them). Where a start
+    /// would cross, each outer garment's torso panels are lifted radially outside the inner garments' cloth
+    /// (`scene`'s layered start repair). Without it garment order implies no layering, and overlapping
+    /// starts refuse rather than invent an order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layered: bool,
 }
 
 /// A frozen composed pattern and its source correspondence. No numerical state exists until drape.
@@ -334,6 +340,13 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
             let id = source["id"]
                 .as_str()
                 .ok_or_else(|| invalid("source piece needs a string ID"))?;
+            if source.get(crate::scene::OUTFIT_LAYER).is_some() {
+                return Err(invalid(format!(
+                    "{}: `{}` is set by a layered outfit request, never by a source piece",
+                    name(id),
+                    crate::scene::OUTFIT_LAYER
+                )));
+            }
             if source.get("sim") != Some(&Value::Bool(false)) {
                 if !source["placement"].is_object()
                     || source["placement"]
@@ -357,6 +370,10 @@ pub fn prepare(input: &Input, options: &DrapeOptions) -> Result<Prepared, Refusa
             let mut piece = source.clone();
             piece["id"] = json!(name(id));
             piece["fabric"] = frozen;
+            if input.layered {
+                // the garment's place from the inside out, read by the layered start repair
+                piece[crate::scene::OUTFIT_LAYER] = json!(index);
+            }
             source_map.insert(id.to_owned(), name(id));
             pieces.push(piece);
         }

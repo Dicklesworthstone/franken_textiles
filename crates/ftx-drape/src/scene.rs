@@ -701,6 +701,11 @@ pub struct Scene {
     pub start_leg_separation: Option<(usize, f64)>,
     /// Lapped mirrored torso layer start repair, as moved welded vertices and max displacement in mm.
     pub start_lap_separation: Option<(usize, f64)>,
+    /// A layered outfit's garment-layer start repair (lapped fronts included), as welded-vertex moves summed over
+    /// its passes and the largest single displacement in mm.
+    pub start_layer_separation: Option<(usize, f64)>,
+    /// Start repairs that were tried and refused, in words, for the refusal of the start they could not replace.
+    pub start_repairs_refused: Vec<String>,
     /// The cloth offset the contact ramps up to (m).
     pub target_thickness: f64,
     /// The solver (positions are the welded vertices).
@@ -1249,12 +1254,8 @@ fn separate_leg_positions(
 
 /// Reapply the wrap's own-side placement only where every source of a weld belongs to one leg,
 /// returning first the `x = 0` candidate and (when distinct) the shared-seam-midline candidate.
-fn separated_leg_starts(
-    scene: &Scene,
-    clearance_m: f64,
-    spacing_m: f64,
-    plain: &[(usize, usize)],
-) -> Vec<(StartState, usize, f64)> {
+/// Each welded vertex's leg (right, left, neither), or `None` when the scene has no pair of opposing legs.
+fn leg_side_owners(scene: &Scene) -> Option<Vec<[bool; 3]>> {
     let mut owners = vec![[false; 3]; scene.solver.x.len()];
     let mut legs = [false; 2];
     for (&owner, &weld) in scene.mesh.owner.iter().zip(&scene.weld) {
@@ -1268,9 +1269,18 @@ fn separated_leg_starts(
         };
         owners[weld][side] = true;
     }
-    if legs != [true, true] {
+    (legs == [true, true]).then_some(owners)
+}
+
+fn separated_leg_starts(
+    scene: &Scene,
+    clearance_m: f64,
+    spacing_m: f64,
+    plain: &[(usize, usize)],
+) -> Vec<(StartState, usize, f64)> {
+    let Some(owners) = leg_side_owners(scene) else {
         return Vec::new();
-    }
+    };
     separate_leg_position_candidates(&scene.solver.x, &owners, clearance_m, spacing_m)
         .into_iter()
         .filter_map(|(positions, moved, max_move)| {
@@ -1355,6 +1365,7 @@ fn separate_lapped_torso_positions(
     gap_m: f64,
     spacing_m: f64,
     tree: &NearestTree,
+    tuck_inner: bool,
 ) -> Option<(Vec<Vec3>, usize, f64)> {
     use std::f64::consts::TAU;
     let n_weld = input.len();
@@ -1439,6 +1450,7 @@ fn separate_lapped_torso_positions(
 
     // Pass 1: Tuck unsewn overhanging `inner` vertices inward behind `outer` whenever `inner`
     // sticks out ahead of `outer`, stopping at `RELAX_CLEARANCE` outside the collision body.
+    // Skipped (`tuck_inner` false) where the inner panel already lies on a layer it must not cross.
     let outer_cyl: Vec<(f64, f64, f64)> = pos
         .iter()
         .map(|&p| {
@@ -1447,7 +1459,7 @@ fn separate_lapped_torso_positions(
         })
         .collect();
     for (w, owner) in owners.iter().enumerate() {
-        if *owner != [true, false, false] {
+        if !tuck_inner || *owner != [true, false, false] {
             continue;
         }
         let (th_v, h_v, r_v, er_v) = cyl(pos[w]);
@@ -1547,15 +1559,12 @@ fn separate_lapped_torso_positions(
     (moved > 0).then_some((pos, moved, max_move))
 }
 
-fn separated_lapped_torso_start(
-    scene: &Scene,
-    pattern: &Pattern,
-    clearance_m: f64,
-    spacing_m: f64,
-    tree: &NearestTree,
-    plain: &[(usize, usize)],
-) -> Option<(StartState, usize, f64)> {
-    // Identify lapped mirrored torso pairs (the same pairs `layer_lapped_pairs` offset at wrap).
+/// The piece key a layered outfit request (`outfit::Input::layered`) sets on each composed piece: its garment's place
+/// from the innermost out (0 innermost). A source piece never carries it.
+pub const OUTFIT_LAYER: &str = "outfit_layer";
+
+/// The lapped mirrored torso pairs (inner, outer instance): the same pairs `layer_lapped_pairs` offset at wrap.
+fn lapped_torso_pairs(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     for (k, id) in scene.mesh.instances.iter().enumerate() {
         let Some(inst) = pattern.instance(id) else {
@@ -1577,34 +1586,135 @@ fn separated_lapped_torso_start(
             pairs.push((k, j));
         }
     }
+    pairs
+}
+
+fn separated_lapped_torso_start(
+    scene: &Scene,
+    pattern: &Pattern,
+    clearance_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+    plain: &[(usize, usize)],
+) -> Option<(StartState, usize, f64)> {
+    let pairs: Vec<_> = lapped_torso_pairs(scene, pattern)
+        .into_iter()
+        .map(|(inner, outer)| (inner, outer, inner, true))
+        .collect();
+    separated_start(scene, &pairs, clearance_m, spacing_m, tree, plain)
+}
+
+/// A layered outfit's start passes (pieces carrying [`OUTFIT_LAYER`]), as (inner, outer, frame instance, tuck the
+/// inner): each outer garment's torso panels lifted radially outside every inner garment's cloth across their
+/// overlap, and inner torso cloth sticking out ahead of them tucked behind, in the outer panel's own torso frame and from
+/// the innermost layer out; then each lapped front lifted outside its mirror without tucking the mirror inward (it
+/// already lies on the garments under it, and tucked it would cross them). Empty for an unlayered pattern.
+fn outfit_layer_passes(scene: &Scene, pattern: &Pattern) -> Vec<(usize, usize, usize, bool)> {
+    let piece = |k: usize| {
+        pattern
+            .instance(&scene.mesh.instances[k])
+            .map(|i| &pattern.raw()["pieces"][i.piece_index])
+    };
+    let layer = |k: usize| piece(k).and_then(|p| p[OUTFIT_LAYER].as_u64());
+    let torso =
+        |k: usize| piece(k).is_some_and(|p| p["placement"]["part"].as_str() == Some("torso"));
+    let count = scene.mesh.instances.len();
+    let mut layered = Vec::new();
+    for outer in (0..count).filter(|&k| torso(k)) {
+        let Some(outer_layer) = layer(outer) else {
+            continue;
+        };
+        for inner in 0..count {
+            if layer(inner).is_some_and(|l| l < outer_layer) {
+                layered.push((outer_layer, inner, outer));
+            }
+        }
+    }
+    if layered.is_empty() {
+        return Vec::new();
+    }
+    layered.sort_unstable();
+    // Only an inner torso panel is tucked: the tuck moves cloth toward the torso's axis, which for a leg or a
+    // sleeve means into the other leg or the body's side.
+    let mut passes: Vec<_> = layered
+        .iter()
+        .map(|&(_, inner, outer)| (inner, outer, outer, torso(inner)))
+        .collect();
+    passes.extend(
+        lapped_torso_pairs(scene, pattern)
+            .into_iter()
+            .map(|(inner, outer)| (inner, outer, inner, false)),
+    );
+    passes
+}
+
+/// Separate (inner, outer, frame instance, tuck the inner) pairs in order on the welded start positions, each in the
+/// cylindrical frame of its third instance, and re-record the start's strain; `None` when there is nothing to move.
+fn separated_start(
+    scene: &Scene,
+    pairs: &[(usize, usize, usize, bool)],
+    clearance_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+    plain: &[(usize, usize)],
+) -> Option<(StartState, usize, f64)> {
+    let (positions, moved, max_move) = separated_positions(
+        scene,
+        pairs,
+        clearance_m,
+        spacing_m,
+        tree,
+        scene.solver.x.clone(),
+    )?;
+    let start = start_with_positions(&scene.start, scene, &positions, plain)?;
+    Some((start, moved, max_move / MM))
+}
+
+/// The pairs separated in order on welded `positions`: the moved positions, the welded-vertex moves summed over the
+/// pairs and the largest single move (m); `None` when there is nothing to move.
+fn separated_positions(
+    scene: &Scene,
+    pairs: &[(usize, usize, usize, bool)],
+    clearance_m: f64,
+    spacing_m: f64,
+    tree: &NearestTree,
+    mut positions: Vec<Vec3>,
+) -> Option<(Vec<Vec3>, usize, f64)> {
     if pairs.is_empty() {
         return None;
     }
     let gap_m = (clearance_m * 2.0).max(LAP_GAP_MM * MM);
-    let mut positions = scene.solver.x.clone();
     let mut total_moved = 0usize;
     let mut max_move = 0.0_f64;
-    for (inner_inst, outer_inst) in pairs {
+    for &(inner_inst, outer_inst, frame_inst, tuck_inner) in pairs {
         if let Some((next_pos, moved, mm_max)) = separate_lapped_torso_positions(
             &positions,
             &scene.weld,
             &scene.mesh,
-            &scene.placements[inner_inst].frame,
+            &scene.placements[frame_inst].frame,
             inner_inst,
             outer_inst,
             gap_m,
             spacing_m,
             tree,
+            tuck_inner,
         ) {
             positions = next_pos;
             total_moved += moved;
             max_move = max_move.max(mm_max);
         }
     }
-    if total_moved == 0 {
-        return None;
-    }
-    let mut start = scene.start.clone();
+    (total_moved > 0).then_some((positions, total_moved, max_move))
+}
+
+/// `base` with its relaxed positions replaced by welded `positions` and its last block's strain re-recorded.
+fn start_with_positions(
+    base: &StartState,
+    scene: &Scene,
+    positions: &[Vec3],
+    plain: &[(usize, usize)],
+) -> Option<StartState> {
+    let mut start = base.clone();
     start.relaxed = scene.weld.iter().map(|&w| positions[w]).collect();
     let strain: Vec<_> = crate::start::edge_strain(&start.relaxed, &scene.mesh.verts2d, plain)
         .into_iter()
@@ -1615,7 +1725,7 @@ fn separated_lapped_torso_start(
     } else {
         ftx_core::np::percentile(&strain, 95.0)
     };
-    Some((start, total_moved, max_move / MM))
+    Some(start)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1765,8 +1875,120 @@ pub(crate) fn build_scene_resolved_with_options(
                             Err(refusal) => return Err(refusal),
                         }
                     }
+                    // A layered outfit: its garments' torso panels lifted over the garments under them, on the
+                    // opposing legs as they lie and as the leg separation would part them (a garment draped alone
+                    // can need either), first on the relaxed start, then on each earlier relaxation checkpoint
+                    // (latest admitted wins), as a garment's own start can need one from before its legs crossed.
+                    let passes = outfit_layer_passes(&scene, pattern);
+                    let mut layer_refusal = None;
+                    if next_scene.is_none() && !passes.is_empty() {
+                        let clearance = params.thickness + params.dhat;
+                        let spacing = material.options.spacing * MM;
+                        let legs = leg_side_owners(&scene);
+                        let mut layered =
+                            |base: &StartState,
+                             welded: Vec<Vec3>|
+                             -> Result<(Scene, usize, f64), Refusal> {
+                                let mut bases = vec![(welded.clone(), 0usize, 0.0_f64)];
+                                if let Some(owners) = &legs {
+                                    bases.extend(separate_leg_position_candidates(
+                                        &welded, owners, clearance, spacing,
+                                    ));
+                                }
+                                let mut last = Refusal::new(
+                                    RefusalCode::IntersectingStart,
+                                    "no outfit layer to separate",
+                                );
+                                for (positions, leg_moved, leg_max) in bases {
+                                    let (positions, moved, max_move) = match separated_positions(
+                                        &scene,
+                                        &passes,
+                                        clearance,
+                                        spacing,
+                                        &tree,
+                                        positions.clone(),
+                                    ) {
+                                        Some(found) => found,
+                                        None if leg_moved > 0 => (positions, 0, 0.0),
+                                        None => continue,
+                                    };
+                                    let Some(start) =
+                                        start_with_positions(base, &scene, &positions, &plain)
+                                    else {
+                                        continue;
+                                    };
+                                    match rebuild(&start) {
+                                        Ok(built) => {
+                                            return Ok((
+                                                built,
+                                                moved + leg_moved,
+                                                max_move.max(leg_max) / MM,
+                                            ));
+                                        }
+                                        Err(refusal)
+                                            if matches!(
+                                                refusal.code,
+                                                RefusalCode::IntersectingStart
+                                                    | RefusalCode::IntersectingTrajectory
+                                            ) =>
+                                        {
+                                            last = refusal;
+                                        }
+                                        Err(refusal) => return Err(refusal),
+                                    }
+                                }
+                                Err(last)
+                            };
+                        match layered(&scene.start, scene.solver.x.clone()) {
+                            Ok((mut candidate, moved, max_mm)) => {
+                                candidate.start_backtracked_from = scene.start_backtracked_from;
+                                candidate.start_layer_separation = Some((moved, max_mm));
+                                next_scene = Some(candidate);
+                            }
+                            Err(refusal)
+                                if matches!(
+                                    refusal.code,
+                                    RefusalCode::IntersectingStart
+                                        | RefusalCode::IntersectingTrajectory
+                                ) =>
+                            {
+                                layer_refusal = Some(format!(
+                                    "The start lifted into its declared outfit layers was refused too: {}",
+                                    refusal.message
+                                ));
+                            }
+                            Err(refusal) => return Err(refusal),
+                        }
+                        if next_scene.is_none() {
+                            let found = earlier_relaxed_start(
+                                &scene.mesh,
+                                &scene.start,
+                                rejected,
+                                &tree,
+                                &mut relaxation,
+                                |checkpoint: &StartState| {
+                                    let mut welded = scene.solver.x.clone();
+                                    for (v, &w) in scene.weld.iter().enumerate() {
+                                        welded[w] = checkpoint.relaxed[v];
+                                    }
+                                    layered(checkpoint, welded)
+                                },
+                            )?;
+                            if let Some((_, (mut candidate, moved, max_mm))) = found {
+                                candidate.start_backtracked_from = Some(rejected);
+                                candidate.start_layer_separation = Some((moved, max_mm));
+                                next_scene = Some(candidate);
+                            } else if let Some(note) = layer_refusal.as_mut() {
+                                note.push_str(
+                                    " The same layers on each earlier relaxation checkpoint were refused too.",
+                                );
+                            }
+                        }
+                    }
                     if let Some(candidate) = next_scene {
                         scene = candidate;
+                    } else {
+                        scene.start_repairs_refused.extend(layer_refusal);
                     }
                 }
             }
@@ -2387,6 +2609,8 @@ fn build_scene_inner(
         start_backtracked_from,
         start_leg_separation: None,
         start_lap_separation: None,
+        start_layer_separation: None,
+        start_repairs_refused: Vec::new(),
         target_thickness: contact.thickness,
         solver,
         elastic_rings,
@@ -3117,6 +3341,8 @@ mod grain_tests {
             start_backtracked_from: None,
             start_leg_separation: None,
             start_lap_separation: None,
+            start_layer_separation: None,
+            start_repairs_refused: Vec::new(),
             target_thickness: 0.,
             solver,
             elastic_rings: vec![],
@@ -6206,7 +6432,7 @@ mod grain_tests {
         };
         let weld: Vec<usize> = (0..11).collect();
         let (out, moved, _) = separate_lapped_torso_positions(
-            &input, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree,
+            &input, &weld, &mesh, &frame, 0, 1, 0.006, 0.012, &tree, true,
         )
         .expect("must separate inverted lapped pair");
         assert!(moved > 0);

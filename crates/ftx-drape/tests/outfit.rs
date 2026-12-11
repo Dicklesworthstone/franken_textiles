@@ -40,6 +40,7 @@ fn input() -> Input {
             },
         ],
         interfaces: vec![],
+        layered: false,
     }
 }
 fn options() -> DrapeOptions {
@@ -1750,4 +1751,43 @@ fn legacy_casing_beside_an_unsimulated_piece_loads_only_meshed_instances() {
     let casings = elastic_casings(prepared.pattern(), options().elastic_ea).unwrap();
     assert_eq!(casings.len(), 2);
     assert_eq!(casings[1].load_instances, ["outer::waistband"]);
+}
+
+/// A layered request lists its garments from the innermost out. The coincident starts that refuse unlayered are
+/// lifted apart (the outer garment's torso panel radially outside the inner one's cloth), admitted and recorded; the
+/// composed pieces carry their layer, and a source piece may not claim one.
+#[test]
+fn layered_garment_starts_are_lifted_apart_in_their_declared_order() {
+    let mut input = input();
+    input.garments[1].pattern = input.garments[0].pattern.clone();
+    input.layered = true;
+    let prepared = prepare(&input, &options()).unwrap();
+    let raw = prepared.pattern().raw();
+    assert_eq!(raw["pieces"][0]["outfit_layer"], 0);
+    assert_eq!(raw["pieces"][1]["outfit_layer"], 1);
+    let skin = skin();
+    let run = prepared
+        .drape(&json!({}), &body(&skin), &options(), |_| {})
+        .unwrap();
+    assert_eq!(
+        run.report["start_layer_repair"]["basis"],
+        "declared_outfit_layer_separation"
+    );
+    assert!(
+        run.report["flags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f.as_str().is_some_and(|f| f.contains("declared layers")))
+    );
+    run.scene
+        .solver
+        .contact
+        .as_ref()
+        .unwrap()
+        .audit_self_contact(&run.scene.solver.x)
+        .unwrap();
+    let mut claimed = input.clone();
+    claimed.garments[0].pattern["pieces"][0]["outfit_layer"] = json!(3);
+    assert!(prepare(&claimed, &options()).is_err());
 }
