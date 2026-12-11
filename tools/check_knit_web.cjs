@@ -1878,6 +1878,254 @@ await elMap.runExport.handlers.click();
 assert.equal(posted.at(-1).payload.config.name, "synthetic-shape");
 assert.equal(Object.hasOwn(posted.at(-1).payload, "gauge"), false, "advanced config also admits the native optional gauge");
 
+// Exp-3 records require authored physical observations; native template guesses are never measurements.
+const nativeSwatchTemplate = {
+  id: "swatch-kniterate-7e-synthetic-yarn", material_sha256: "a".repeat(64), machine_sha256: "e".repeat(64),
+  yarn_lot_id: "FILL_IN_YARN_LOT_ID", was_washed_and_blocked: false,
+  wales_per_100mm: 16.5, courses_per_100mm: 22, thickness_mm: 2, cam_stitch_setting: 5,
+  evidence: "estimate", source: {
+    reference: "local:unmeasured_template", accessed_on: "YYYY-MM-DD",
+    note: "Replace with measured washed swatch values before production knitting",
+  },
+  method: "Exp-3 stepped cam calibration swatch",
+  conditioning: { protocol: "knit -> wash per yarn care -> dry flat 24h -> measure 100mm wales/courses & Exp-3 stripe drift" },
+  allow_estimates: false,
+};
+const originalSwatchTemplate = JSON.stringify(nativeSwatchTemplate);
+const recordingKit = { ...kcodeResult, qualification_template: nativeSwatchTemplate };
+const recordValues = {
+  swatchRecordId: "synthetic-observation-1", swatchRecordLot: "synthetic-lot-1",
+  swatchRecordWales: "21.25", swatchRecordCourses: "29.75", swatchRecordThickness: "1.6", swatchRecordCam: "7",
+  swatchRecordDate: "2026-12-10", swatchRecordReference: "synthetic:swatch-recorder-contract",
+  swatchRecordMethod: "Synthetic VM serialization test; no physical measurement performed.",
+  swatchRecordConditioning: "Synthetic fixture only; no observed conditioning.",
+  swatchRecordNote: "Synthetic software test, not physical qualification evidence.",
+};
+const fillSwatchRecord = () => {
+  for (const [id, value] of Object.entries(recordValues)) elMap[id].value = value;
+  elMap.swatchRecordWashed.checked = true;
+};
+const replyRecordingKit = (template = nativeSwatchTemplate) => {
+  elMap.runSwatch.handlers.click();
+  workerInstance.onmessage({ data: {
+    type: "result", kind: "swatch", request: posted.at(-1).request,
+    result: { ...recordingKit, qualification_template: template },
+  } });
+};
+elMap.swatchMachine.value = "kniterate-7e";
+elMap.swatchYarn.value = "synthetic-yarn";
+elMap.swatchCams.value = "5.0,7.0";
+elMap.swatchMaterialSha256.value = "a".repeat(64);
+replyRecordingKit();
+for (const id of Object.keys(recordValues)) assert.equal(elMap[id].value, "", `${id} must not inherit template guesses`);
+assert.equal(elMap.swatchRecordWashed.checked, false);
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0, "an unmeasured template cannot become a measured record");
+fillSwatchRecord();
+for (const [id, invalid] of [
+  ["swatchRecordId", ""], ["swatchRecordLot", ""], ["swatchRecordReference", ""],
+  ["swatchRecordMethod", ""], ["swatchRecordDate", "2026-02-31"],
+  ["swatchRecordWales", "0"], ["swatchRecordCourses", ""], ["swatchRecordThickness", "-1"],
+]) {
+  elMap[id].value = invalid;
+  await elMap.createSwatchRecord.handlers.click();
+  assert.equal(elMap.swatchRecordDownloads.children.length, 0, `${id} must be an explicit valid observation`);
+  elMap[id].value = recordValues[id];
+}
+elMap.swatchRecordWashed.checked = false;
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0, "numeric inputs alone do not declare a washed and blocked observation");
+elMap.swatchRecordWashed.checked = true;
+await elMap.createSwatchRecord.handlers.click();
+const authoredRecordLink = elMap.swatchRecordDownloads.children[0];
+assert(authoredRecordLink, "an explicitly authored observation must be downloadable");
+const authoredRecordJson = await blobByUrl.get(authoredRecordLink.href).text();
+const authoredRecord = JSON.parse(authoredRecordJson);
+assert.deepEqual(authoredRecord, {
+  id: recordValues.swatchRecordId, material_sha256: nativeSwatchTemplate.material_sha256,
+  machine_sha256: nativeSwatchTemplate.machine_sha256, yarn_lot_id: recordValues.swatchRecordLot,
+  was_washed_and_blocked: true, wales_per_100mm: 21.25, courses_per_100mm: 29.75,
+  thickness_mm: 1.6, cam_stitch_setting: 7, evidence: "measured", allow_estimates: false,
+  source: { reference: recordValues.swatchRecordReference, accessed_on: "2026-12-10", note: recordValues.swatchRecordNote },
+  method: recordValues.swatchRecordMethod, conditioning: { operator_notes: recordValues.swatchRecordConditioning },
+});
+assert.equal(JSON.stringify(nativeSwatchTemplate), originalSwatchTemplate, "recording must not mutate the native unmeasured template");
+assert.match(elMap.swatchRecordStatus.textContent, /authored/i);
+elMap.exportKind.value = "saved";
+elMap.exportKind.handlers.change();
+elMap.exportPattern.files = [localFile(rawPattern)];
+elMap.exportMaterialSha256.value = "";
+elMap.useSwatchRecordForExport.handlers.click();
+assert.equal(elMap.exportQualificationHandoff.hidden, false);
+assert.equal(elMap.exportMaterialSha256.value, "", "a record must not fill its own independent source-material check");
+elMap.exportMaterialSha256.value = "b".repeat(64);
+await elMap.runExport.handlers.click();
+const recordedExport = posted.at(-1);
+assert.equal(recordedExport.payload.qualification_json, authoredRecordJson, "handoff must retain the exact downloadable authored record");
+assert.equal(recordedExport.payload.material_sha256, "b".repeat(64));
+workerInstance.onmessage({ data: {
+  type: "refusal", kind: "export", request: recordedExport.request,
+  code: "verification_mismatch", message: "Recorded swatch material does not match the independently selected material.",
+} });
+assert.equal(elMap.exportDownloads.children.length, 0, "authoring a record cannot bypass native qualification checks");
+assert.match(elMap.error.textContent, /independently selected material/);
+elMap.exportMaterialSha256.value = "a".repeat(64);
+await elMap.runExport.handlers.click();
+const acceptedRecordExport = posted.at(-1);
+replyExport(acceptedRecordExport.request);
+const recordExportUrl = elMap.exportDownloads.children[0].href;
+elMap.swatchRecordWales.value = "22";
+elMap.swatchRecordWales.handlers.input();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0);
+assert(!activeUrls.has(authoredRecordLink.href));
+assert.equal(elMap.exportQualificationHandoff.hidden, true);
+assert(!activeUrls.has(recordExportUrl));
+replyExport(acceptedRecordExport.request);
+assert.equal(elMap.exportDownloads.children.length, 0, "changed observations retire old exports and late responses");
+assert.equal(elMap.exportMaterialSha256.value, "a".repeat(64), "independent source selection remains intact");
+
+// Bad imports preserve the current source, entered observations, authored record and handoff atomically.
+fillSwatchRecord();
+await elMap.createSwatchRecord.handlers.click();
+elMap.useSwatchRecordForExport.handlers.click();
+const retainedRecordUrl = elMap.swatchRecordDownloads.children[0].href;
+for (const badTemplate of ["{", JSON.stringify({ ...nativeSwatchTemplate, material_sha256: "browser-unqualified-yarn-placeholder" })]) {
+  elMap.swatchTemplateFile.files = [localFile(badTemplate)];
+  await elMap.swatchTemplateFile.handlers.change();
+  assert.equal(elMap.swatchRecordDownloads.children[0].href, retainedRecordUrl);
+  assert.equal(elMap.swatchRecordLot.value, recordValues.swatchRecordLot);
+  assert.equal(elMap.exportQualificationHandoff.hidden, false);
+}
+
+// A manual qualification file takes ownership; editing the recorder must not disturb it.
+elMap.exportQualification.files = [localFile(rawQualification)];
+elMap.exportQualification.handlers.change();
+assert.equal(elMap.exportQualificationHandoff.hidden, true);
+await elMap.runExport.handlers.click();
+const manualQualificationExport = posted.at(-1);
+assert.equal(manualQualificationExport.payload.qualification_json, rawQualification);
+replyExport(manualQualificationExport.request);
+const manualQualificationUrl = elMap.exportDownloads.children[0].href;
+elMap.swatchRecordMethod.value += " Updated fixture note.";
+elMap.swatchRecordMethod.handlers.input();
+assert.equal(elMap.exportDownloads.children[0].href, manualQualificationUrl);
+assert.equal(await elMap.exportQualification.files[0].text(), rawQualification);
+
+// Imported templates contribute source identities only; optional estimate fields remain unknown.
+const importedTemplate = {
+  ...nativeSwatchTemplate, material_sha256: "d".repeat(64), allow_estimates: true,
+  wick_dispersion_mm: 4, shrinkage_axial_pct: 3, yarn_intake_drift_eps: 0.02, yarn_intake_drift_sigma_eta: 0.1,
+};
+elMap.swatchTemplateFile.files = [localFile(JSON.stringify(importedTemplate))];
+await elMap.swatchTemplateFile.handlers.change();
+for (const id of Object.keys(recordValues)) assert.equal(elMap[id].value, "", "a replacement template must not reuse a different swatch's observations");
+assert.equal(elMap.swatchRecordWashed.checked, false);
+fillSwatchRecord();
+elMap.swatchRecordConditioning.value = "";
+elMap.swatchRecordNote.value = "";
+await elMap.createSwatchRecord.handlers.click();
+const importedRecordJson = await blobByUrl.get(elMap.swatchRecordDownloads.children[0].href).text();
+const importedRecord = JSON.parse(importedRecordJson);
+assert.equal(importedRecord.material_sha256, importedTemplate.material_sha256);
+assert.equal(importedRecord.machine_sha256, nativeSwatchTemplate.machine_sha256);
+assert.equal(importedRecord.allow_estimates, false);
+assert.deepEqual(importedRecord.conditioning, {});
+assert.equal(importedRecord.source.note, "");
+for (const field of ["wick_dispersion_mm", "shrinkage_axial_pct", "yarn_intake_drift_eps", "yarn_intake_drift_sigma_eta"]) {
+  assert.equal(Object.hasOwn(importedRecord, field), false, `${field} must not be promoted from a template estimate`);
+}
+elMap.exportMachine.value = "hand-knit";
+elMap.exportMachine.handlers.change();
+elMap.useSwatchRecordForExport.handlers.click();
+assert.equal(elMap.exportMachine.value, "hand-knit", "an imported hash does not authorize guessing a target machine");
+
+// A saved observation belongs to its imported source, not to unrelated kit controls or worker lifetime.
+const importedObservationUrl = elMap.swatchRecordDownloads.children[0].href;
+elMap.swatchNeedles.value = "36";
+elMap.swatchNeedles.handlers.input();
+assert.equal(elMap.swatchRecordDownloads.children[0]?.href, importedObservationUrl,
+  "editing a future kit must not erase imported observations");
+assert.equal(elMap.swatchRecordLot.value, recordValues.swatchRecordLot);
+assert.equal(elMap.exportQualificationHandoff.hidden, false);
+workerInstance.onerror({ message: "synthetic worker failure during independent observation recording" });
+assert.equal(elMap.swatchRecordDownloads.children[0]?.href, importedObservationUrl,
+  "an engine failure must not erase an authored local observation");
+elMap.cancelExport.handlers.click();
+workerInstance.onmessage({ data: { type: "ready" } });
+assert.equal(elMap.swatchRecordDownloads.children[0]?.href, importedObservationUrl);
+assert.equal(elMap.swatchRecordWashed.checked, true);
+
+// A kit started earlier cannot replace a newer saved template and the observations entered for it.
+elMap.runSwatch.handlers.click();
+const delayedRecordingKit = posted.at(-1);
+elMap.swatchTemplateFile.files = [localFile(JSON.stringify({ ...importedTemplate, material_sha256: "c".repeat(64) }))];
+await elMap.swatchTemplateFile.handlers.change();
+fillSwatchRecord();
+elMap.swatchRecordLot.value = "synthetic-newer-import-lot";
+await elMap.createSwatchRecord.handlers.click();
+elMap.useSwatchRecordForExport.handlers.click();
+const newerObservationUrl = elMap.swatchRecordDownloads.children[0].href;
+workerInstance.onmessage({ data: {
+  type: "result", kind: "swatch", request: delayedRecordingKit.request, result: recordingKit,
+} });
+assert.equal(elMap.swatchRecordDownloads.children[0]?.href, newerObservationUrl,
+  "a late kit must not replace the newer imported source or its record");
+assert.equal(elMap.swatchRecordLot.value, "synthetic-newer-import-lot");
+assert.equal(elMap.exportQualificationHandoff.hidden, false);
+
+// Superseded imports cannot replace later source choices or fresh manual observations.
+let finishOldTemplate;
+elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishOldTemplate = resolve; }) }];
+const oldTemplateRead = elMap.swatchTemplateFile.handlers.change();
+elMap.swatchTemplateFile.files = [localFile(JSON.stringify(nativeSwatchTemplate))];
+await elMap.swatchTemplateFile.handlers.change();
+finishOldTemplate(JSON.stringify(importedTemplate));
+await oldTemplateRead;
+fillSwatchRecord();
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(JSON.parse(await blobByUrl.get(elMap.swatchRecordDownloads.children[0].href).text()).material_sha256, nativeSwatchTemplate.material_sha256);
+let finishEditedTemplate;
+elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishEditedTemplate = resolve; }) }];
+const editedTemplateRead = elMap.swatchTemplateFile.handlers.change();
+elMap.swatchRecordWales.value = "23.5";
+elMap.swatchRecordWales.handlers.input();
+finishEditedTemplate(JSON.stringify(importedTemplate));
+await editedTemplateRead;
+assert.equal(elMap.swatchRecordWales.value, "23.5");
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(JSON.parse(await blobByUrl.get(elMap.swatchRecordDownloads.children[0].href).text()).material_sha256, nativeSwatchTemplate.material_sha256);
+
+// Generating another kit retires any pending import and cannot reuse an unbound material placeholder.
+const priorImportedObservationUrl = elMap.swatchRecordDownloads.children[0].href;
+replyRecordingKit();
+assert.equal(elMap.swatchRecordDownloads.children[0]?.href, priorImportedObservationUrl,
+  "a newly completed kit must await an explicit choice before replacing imported observations");
+assert.equal(elMap.useGeneratedSwatchTemplate.disabled, false);
+elMap.useGeneratedSwatchTemplate.handlers.click();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0);
+assert.equal(elMap.swatchRecordLot.value, "");
+assert.equal(elMap.swatchRecordWashed.checked, false);
+let finishPreKitTemplate;
+elMap.swatchTemplateFile.files = [{ size: 16, text: () => new Promise(resolve => { finishPreKitTemplate = resolve; }) }];
+const preKitTemplateRead = elMap.swatchTemplateFile.handlers.change();
+elMap.swatchMaterialSha256.value = "";
+replyRecordingKit({ ...nativeSwatchTemplate, material_sha256: "browser-unqualified-yarn-placeholder" });
+finishPreKitTemplate(JSON.stringify(importedTemplate));
+await preKitTemplateRead;
+fillSwatchRecord();
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0, "a placeholder material cannot be replaced with a measured source identity");
+assert.equal(elMap.createSwatchRecord.disabled, true);
+assert(elMap.swatchDownloads.children.some(link => link.download === "swatch_qualification_template.json"), "an unmeasured kit remains downloadable");
+elMap.swatchMaterialSha256.value = "a".repeat(64);
+replyRecordingKit({ ...nativeSwatchTemplate, machine_sha256: "f".repeat(64) });
+fillSwatchRecord();
+await elMap.createSwatchRecord.handlers.click();
+assert.equal(elMap.swatchRecordDownloads.children.length, 0, "generated template identity must match its native machine certificate");
+elMap.exportQualification.files = [];
+elMap.exportQualification.handlers.change();
+elMap.exportMaterialSha256.value = "";
+
 elMap.exportKind.value = "measured";
 elMap.exportKind.handlers.change();
 assert.equal(elMap.exportMachine.disabled, true, "measured source file owns the machine choice");
@@ -1916,6 +2164,16 @@ await elMap.runExport.handlers.click();
 const exportBeforePagehide = posted.at(-1);
 replyExport(exportBeforePagehide.request);
 
+// Rebuild representative downloads after the recorder's worker-restart checks.
+// Imported observations survive those restarts, but their Blob URLs must still retire on pagehide.
+elMap.swatchTemplateFile.files = [localFile(JSON.stringify(importedTemplate))];
+await elMap.swatchTemplateFile.handlers.change();
+fillSwatchRecord();
+await elMap.createSwatchRecord.handlers.click();
+const importedPagehideUrl = elMap.swatchRecordDownloads.children[0].href;
+replyRecordingKit();
+assert(activeUrls.has(importedPagehideUrl));
+
 // pagehide revokes ALL Blob URLs cleanly; delayed responses cannot recreate those URLs.
 assert(activeUrls.size >= 9);
 elMap.saveBodyDesign.handlers.click();
@@ -1923,6 +2181,8 @@ assert.equal(elMap.bodyDesignDownloads.children.length, 1);
 windowHandlers.pagehide();
 assert.equal(elMap.bodyDesignDownloads.children.length, 0, "pagehide must revoke standalone design downloads");
 assert.equal(activeUrls.size, 0, "pagehide must revoke download URLs");
+assert.equal(elMap.swatchRecordDownloads.children.length, 0, "pagehide must retire an imported observation's download");
+assert.equal(elMap.swatchRecordLot.value, recordValues.swatchRecordLot, "pagehide retains the entered imported observation");
 replyExport(exportBeforePagehide.request);
 assert.equal(activeUrls.size, 0, "a stale response after pagehide must not recreate a download");
 

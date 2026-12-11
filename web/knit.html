@@ -103,6 +103,42 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
       </div>
     </div>
   </div>
+  <div id="swatchRecorder">
+    <h3>Record a Washed Swatch</h3>
+    <p>Use the current kit or import its saved qualification template after knitting, washing and blocking. Enter your actual observations below. The authored record remains unverified until the native garment workflow checks it; recording measurements does not authorize hardware execution or establish wearer fit.</p>
+    <div class="row">
+      <label>Saved Swatch Qualification Template <input id="swatchTemplateFile" type="file" accept=".json,application/json"></label>
+      <button id="useGeneratedSwatchTemplate" type="button" disabled>Use Current Kit for Measurements</button>
+    </div>
+    <p>Imported observations stay separate from the kit generator. Selecting a different template or choosing the current kit clears the observation form and its authored record.</p>
+    <p id="swatchRecordSource">Generate a kit with an exact source material digest, or import a saved template.</p>
+    <fieldset id="swatchRecordFields" disabled>
+      <legend>Measurements and observation source</legend>
+      <div class="row">
+        <label>Observation ID <input id="swatchRecordId" type="text"></label>
+        <label>Yarn Lot / Batch <input id="swatchRecordLot" type="text"></label>
+        <label>Measured Wales per 100 mm <input id="swatchRecordWales" type="number" min="0" step="any"></label>
+        <label>Measured Courses per 100 mm <input id="swatchRecordCourses" type="number" min="0" step="any"></label>
+        <label>Measured Relaxed Thickness (mm) <input id="swatchRecordThickness" type="number" min="0" step="any"></label>
+        <label>Cam Setting of Measured Zone <input id="swatchRecordCam" type="number" step="any"></label>
+      </div>
+      <div class="row">
+        <label>Observation Date <input id="swatchRecordDate" type="date"></label>
+        <label>Observation Reference <input id="swatchRecordReference" type="text" placeholder="Your local swatch or notebook reference"></label>
+        <label>Measurement and Wash / Block Method <textarea id="swatchRecordMethod" rows="3"></textarea></label>
+        <label>Conditioning Notes (optional) <textarea id="swatchRecordConditioning" rows="3"></textarea></label>
+        <label>Other Observation Notes (optional) <textarea id="swatchRecordNote" rows="3"></textarea></label>
+      </div>
+      <label><input id="swatchRecordWashed" type="checkbox"> I measured these values on this swatch after washing and blocking it.</label>
+    </fieldset>
+    <div class="row">
+      <button id="createSwatchRecord" type="button" disabled>Create Measurement Record</button>
+      <button id="useSwatchRecordForExport" type="button" disabled>Use Record in Section 4</button>
+      <div id="swatchRecordDownloads" class="downloads"></div>
+    </div>
+    <p id="swatchRecordStatus"></p>
+    <details><summary>Authored qualification JSON</summary><pre id="swatchRecordPre"></pre></details>
+  </div>
 </section>
 
 <section id="panelSection">
@@ -563,6 +599,10 @@ th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid rgba(130,
   <p id="exportPatternHandoff" hidden>
     <span id="exportPatternHandoffText"></span>
     <button id="clearExportPatternHandoff" type="button">Clear handed-off pattern</button>
+  </p>
+  <p id="exportQualificationHandoff" hidden>
+    <span id="exportQualificationHandoffText"></span>
+    <button id="clearExportQualificationHandoff" type="button">Clear authored swatch record</button>
   </p>
   <div id="exportShapeInputs" hidden>
     <p>Choose a local <code>shell.json</code> file or extract one in Section 8 below, then choose the wearer, yarn and gauge. Sleeves, tubes and supported branching body shells use the same shaping engine; source geometry, available carriers and machine limits determine which designs are admitted for shaping and export.</p>

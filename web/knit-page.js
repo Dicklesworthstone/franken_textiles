@@ -4,6 +4,10 @@ const statusEl = document.getElementById("knitStatus");
 const errorEl = document.getElementById("error");
 const runSwatchBtn = document.getElementById("runSwatch");
 const useSwatchForDyeBtn = document.getElementById("useSwatchForDyeBtn");
+const createSwatchRecordBtn = document.getElementById("createSwatchRecord");
+const useGeneratedSwatchTemplateBtn = document.getElementById("useGeneratedSwatchTemplate");
+const useSwatchRecordForExportBtn = document.getElementById("useSwatchRecordForExport");
+const clearExportQualificationHandoffBtn = document.getElementById("clearExportQualificationHandoff");
 const runPanelBtn = document.getElementById("runPanel");
 const usePanelForExportBtn = document.getElementById("usePanelForExportBtn");
 const usePanelForDrapeBtn = document.getElementById("usePanelForDrapeBtn");
@@ -90,6 +94,16 @@ const DEFAULT_AIR_DRAG = Object.freeze({
 let surfaceMesh = null;
 let drapeMesh = null;
 let latestSwatchKnit = null;
+let latestSwatchTemplate = null;
+let latestGeneratedSwatchTemplate = null;
+let latestSwatchRecord = null;
+let handedOffSwatchQualification = null;
+let swatchTemplateRevision = 0;
+const SWATCH_RECORD_INPUT_IDS = [
+  "swatchRecordId", "swatchRecordLot", "swatchRecordWales", "swatchRecordCourses",
+  "swatchRecordThickness", "swatchRecordCam", "swatchRecordDate", "swatchRecordReference",
+  "swatchRecordMethod", "swatchRecordConditioning", "swatchRecordNote", "swatchRecordWashed",
+];
 let latestPanelKnit = null;
 let latestOutlineKnit = null;
 let handedOffExportPattern = null;
@@ -371,7 +385,130 @@ function invalidateDrape() {
   }
 }
 
+function updateExportQualificationHandoffUi() {
+  const box = document.getElementById("exportQualificationHandoff");
+  box.hidden = handedOffSwatchQualification === null;
+  document.getElementById("exportQualificationHandoffText").textContent = handedOffSwatchQualification
+    ? `Using authored swatch record ${handedOffSwatchQualification.id} from Section 1. Choose the matching machine and independently selected source material digest. Native garment checks have not yet run. Select a local qualification file to replace this record.`
+    : "";
+}
+
+function clearExportQualificationHandoff() {
+  const hadHandoff = handedOffSwatchQualification !== null;
+  handedOffSwatchQualification = null;
+  updateExportQualificationHandoffUi();
+  return hadHandoff;
+}
+
+function invalidateSwatchRecord() {
+  swatchTemplateRevision += 1;
+  latestSwatchRecord = null;
+  useSwatchRecordForExportBtn.disabled = true;
+  clearDownloads(document.getElementById("swatchRecordDownloads"));
+  document.getElementById("swatchRecordStatus").textContent = "";
+  document.getElementById("swatchRecordPre").textContent = "";
+  if (clearExportQualificationHandoff()) {
+    invalidateExport();
+    selectExportMode();
+  }
+}
+
+function resetSwatchRecordSource() {
+  invalidateSwatchRecord();
+  latestSwatchTemplate = null;
+  createSwatchRecordBtn.disabled = true;
+  document.getElementById("swatchRecordFields").disabled = true;
+  for (const id of SWATCH_RECORD_INPUT_IDS) {
+    const input = document.getElementById(id);
+    input.value = "";
+    input.checked = false;
+    input.disabled = true;
+  }
+  document.getElementById("swatchRecordSource").textContent =
+    "Generate a kit with an exact source material digest, or import a saved template.";
+}
+
+function swatchTemplateSource(template, label, machine = null, camSettings = null, origin = "imported") {
+  if (!template || typeof template !== "object" || Array.isArray(template) ||
+      typeof template.machine_sha256 !== "string" || typeof template.material_sha256 !== "string" ||
+      !/^[a-fA-F0-9]{64}$/.test(template.machine_sha256 || "") ||
+      !/^[a-fA-F0-9]{64}$/.test(template.material_sha256 || "")) {
+    throw new Error("Swatch recording requires the template's exact 64-character machine and material SHA-256 identities. A placeholder material cannot be recorded as measured.");
+  }
+  // Templates supply identities only; their numbers, dates and protocols are not observations.
+  return Object.freeze({
+    machine_sha256: template.machine_sha256,
+    material_sha256: template.material_sha256,
+    label, machine, origin,
+    cam_settings: camSettings ? Object.freeze([...camSettings]) : null,
+  });
+}
+
+function adoptSwatchTemplate(source) {
+  latestSwatchTemplate = source;
+  createSwatchRecordBtn.disabled = false;
+  document.getElementById("swatchRecordFields").disabled = false;
+  for (const id of SWATCH_RECORD_INPUT_IDS) document.getElementById(id).disabled = false;
+  document.getElementById("swatchRecordSource").textContent =
+    `${source.label} · machine SHA-256 ${source.machine_sha256} · material SHA-256 ${source.material_sha256}` +
+    (source.cam_settings ? ` · generated cam zones: ${source.cam_settings.join(", ")}` : " · imported source identities await native checks") +
+    ". All measurements and observation metadata must be entered independently.";
+}
+
+function authoredSwatchRecord() {
+  if (!latestSwatchTemplate) throw new Error("Generate or import a swatch template with exact machine and material identities first.");
+  const requiredText = (id, label) => {
+    const value = document.getElementById(id).value.trim();
+    if (!value) throw new Error(`${label} is required.`);
+    return value;
+  };
+  const positive = (id, label) => {
+    const value = parseFiniteInput(id, label);
+    if (value <= 0) throw new Error(`${label} must be positive.`);
+    return value;
+  };
+  if (!document.getElementById("swatchRecordWashed").checked) {
+    throw new Error("Confirm that these are actual measurements of the washed and blocked swatch.");
+  }
+  const lot = requiredText("swatchRecordLot", "Yarn Lot / Batch");
+  const reference = requiredText("swatchRecordReference", "Observation Reference");
+  if (lot === "FILL_IN_YARN_LOT_ID" || reference === "local:unmeasured_template") {
+    throw new Error("Replace the template's yarn-lot and observation-source placeholders with your actual observation.");
+  }
+  const date = requiredText("swatchRecordDate", "Observation Date");
+  const parsedDate = new Date(`${date}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsedDate.getTime()) ||
+      parsedDate.toISOString().slice(0, 10) !== date) {
+    throw new Error("Observation Date must be a real calendar date in YYYY-MM-DD form.");
+  }
+  const cam = parseFiniteInput("swatchRecordCam", "Cam Setting of Measured Zone");
+  if (latestSwatchTemplate.cam_settings && !latestSwatchTemplate.cam_settings.includes(cam)) {
+    throw new Error("The measured cam setting must identify one of this kit's generated cam zones.");
+  }
+  const conditioning = document.getElementById("swatchRecordConditioning").value.trim();
+  return {
+    id: requiredText("swatchRecordId", "Observation ID"),
+    material_sha256: latestSwatchTemplate.material_sha256,
+    machine_sha256: latestSwatchTemplate.machine_sha256,
+    yarn_lot_id: lot,
+    was_washed_and_blocked: true,
+    wales_per_100mm: positive("swatchRecordWales", "Measured Wales per 100 mm"),
+    courses_per_100mm: positive("swatchRecordCourses", "Measured Courses per 100 mm"),
+    thickness_mm: positive("swatchRecordThickness", "Measured Relaxed Thickness"),
+    cam_stitch_setting: cam,
+    evidence: "measured",
+    source: { reference, accessed_on: date, note: document.getElementById("swatchRecordNote").value.trim() },
+    method: requiredText("swatchRecordMethod", "Measurement and Wash / Block Method"),
+    conditioning: conditioning ? { operator_notes: conditioning } : {},
+    allow_estimates: false,
+  };
+}
+
 function clearSwatchResult() {
+  latestGeneratedSwatchTemplate = null;
+  useGeneratedSwatchTemplateBtn.disabled = true;
+  if (latestSwatchTemplate?.origin === "imported") swatchTemplateRevision += 1;
+  else resetSwatchRecordSource();
   latestSwatchKnit = null;
   useSwatchForDyeBtn.disabled = true;
   clearDownloads(document.getElementById("swatchDownloads"));
@@ -519,7 +656,7 @@ function shapeDesignMode() {
 
 function selectShapeDesignMode() {
   const guided = (document.getElementById("exportShapeMode").value || "guided") === "guided";
-  const hasQualification = Boolean(document.getElementById("exportQualification").files[0]);
+  const hasQualification = Boolean(document.getElementById("exportQualification").files[0] || handedOffSwatchQualification);
   const manual = document.getElementById("shapeGaugeMode").value === "manual" && !hasQualification;
   document.getElementById("shapeControls").hidden = !guided;
   document.getElementById("shapeFileInputs").hidden = guided;
@@ -587,6 +724,7 @@ function selectExportMode() {
   selectBodyDesignMode();
   selectShapeDesignMode();
   updateExportPatternHandoffUi();
+  updateExportQualificationHandoffUi();
 }
 
 function updateShellHandoffUi() {
@@ -784,6 +922,9 @@ function renderSwatch(res, swatchContext) {
   const svgBox = document.getElementById("swatchSvgBox");
   const pre = document.getElementById("swatchPre");
   // Retire prior downloads even when an outdated engine's response is refused.
+  latestGeneratedSwatchTemplate = null;
+  useGeneratedSwatchTemplateBtn.disabled = true;
+  if (latestSwatchTemplate?.origin !== "imported") resetSwatchRecordSource();
   latestSwatchKnit = null;
   useSwatchForDyeBtn.disabled = true;
   clearDownloads(dl);
@@ -875,6 +1016,27 @@ function renderSwatch(res, swatchContext) {
     useSwatchForDyeBtn.disabled = false;
   }
   out.hidden = false;
+  try {
+    const source = swatchTemplateSource(
+      res.qualification_template, "Current generated swatch kit", swatchContext?.machine || null,
+      swatchContext?.cam_settings || null, "generated",
+    );
+    if (source.machine_sha256 !== res.cert.machine_sha256 ||
+        (swatchContext?.material_sha256 && source.material_sha256 !== swatchContext.material_sha256)) {
+      throw new Error("The qualification template does not match this kit's source identities.");
+    }
+    latestGeneratedSwatchTemplate = source;
+    useGeneratedSwatchTemplateBtn.disabled = false;
+    if (latestSwatchTemplate?.origin !== "imported") {
+      document.getElementById("swatchTemplateFile").value = "";
+      adoptSwatchTemplate(source);
+    }
+  } catch (error) {
+    if (latestSwatchTemplate?.origin !== "imported") {
+      document.getElementById("swatchRecordSource").textContent =
+        `The kit remains available. Measurement recording is unavailable: ${String(error?.message || error)}`;
+    }
+  }
 }
 
 function clearPanelResult() {
@@ -2382,6 +2544,7 @@ function startWorker() {
 
 runSwatchBtn.addEventListener("click", () => {
   clearError();
+  if (latestSwatchTemplate?.origin !== "imported") document.getElementById("swatchTemplateFile").value = "";
   invalidateSwatch();
   if (!engineReady) {
     statusEl.textContent = "Engine unavailable.";
@@ -2410,7 +2573,7 @@ runSwatchBtn.addEventListener("click", () => {
   const machine = document.getElementById("swatchMachine").value;
   const materialSha256 = document.getElementById("swatchMaterialSha256").value.trim();
   const request = latestRequestByKind.swatch;
-  swatchContextByRequest.set(request, { machine });
+  swatchContextByRequest.set(request, { machine, material_sha256: materialSha256, cam_settings: [...cams] });
   statusEl.textContent = "Generating verified calibration swatch kit…";
   worker.postMessage({
     type: "swatch",
@@ -2425,6 +2588,102 @@ runSwatchBtn.addEventListener("click", () => {
     },
   });
 });
+
+document.getElementById("swatchTemplateFile").addEventListener("change", async () => {
+  clearError();
+  const file = document.getElementById("swatchTemplateFile").files[0];
+  const revision = ++swatchTemplateRevision;
+  latestRequestByKind.swatch = ++reqId;
+  swatchContextByRequest.clear();
+  if (!file) return;
+  try {
+    if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("A saved swatch template must be a nonempty JSON file no larger than 4 MiB.");
+    }
+    statusEl.textContent = "Reading saved swatch template; the current observation remains available…";
+    const text = await file.text();
+    if (revision !== swatchTemplateRevision) return;
+    if (new TextEncoder().encode(text).byteLength > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("The saved swatch template exceeds the 4 MiB budget.");
+    }
+    const source = swatchTemplateSource(JSON.parse(text), `Saved template ${file.name || "JSON"}`);
+    // Commit a replacement only after source admission; a malformed file preserves current work.
+    invalidateSwatch();
+    resetSwatchRecordSource();
+    adoptSwatchTemplate(source);
+    statusEl.textContent = "Swatch template loaded. Enter your actual washed and blocked observations.";
+  } catch (error) {
+    if (revision !== swatchTemplateRevision) return;
+    showError(`Swatch template import refused: ${String(error?.message || error)}`);
+    statusEl.textContent = "Template import refused. The current observation was preserved.";
+  }
+});
+
+useGeneratedSwatchTemplateBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestGeneratedSwatchTemplate) {
+    showError("Generate a kit with exact source identities before using it for measurements.");
+    return;
+  }
+  resetSwatchRecordSource();
+  document.getElementById("swatchTemplateFile").value = "";
+  adoptSwatchTemplate(latestGeneratedSwatchTemplate);
+  statusEl.textContent = "Selected the current generated kit. Enter its actual washed and blocked observations.";
+});
+
+createSwatchRecordBtn.addEventListener("click", () => {
+  clearError();
+  invalidateSwatchRecord();
+  try {
+    const record = authoredSwatchRecord();
+    const text = JSON.stringify(record, null, 2) + "\n";
+    if (new TextEncoder().encode(text).byteLength > MAX_EXPORT_INPUT_BYTES) {
+      throw new Error("The authored swatch record exceeds the 4 MiB budget.");
+    }
+    latestSwatchRecord = Object.freeze({ id: record.id, qualification_json: text, machine: latestSwatchTemplate.machine });
+    makeDownload(document.getElementById("swatchRecordDownloads"), "swatch_qualification.json", text, "application/json");
+    document.getElementById("swatchRecordPre").textContent = text;
+    document.getElementById("swatchRecordStatus").textContent =
+      `Authored observation ${record.id}. Native garment checks have not yet run; this record is not a sealed certificate or independent physical validation.`;
+    useSwatchRecordForExportBtn.disabled = false;
+    statusEl.textContent = "Measured swatch record prepared from your observations.";
+  } catch (error) {
+    showError(String(error?.message || error));
+    statusEl.textContent = "Swatch measurement record refused.";
+  }
+});
+
+useSwatchRecordForExportBtn.addEventListener("click", () => {
+  clearError();
+  swatchTemplateRevision += 1;
+  if (!latestSwatchRecord) {
+    showError("Create a complete swatch measurement record before sending it to Section 4.");
+    return;
+  }
+  handedOffSwatchQualification = latestSwatchRecord;
+  document.getElementById("exportQualification").value = "";
+  if (latestSwatchRecord.machine && Object.hasOwn(PANEL_MACHINE_DEFAULTS, latestSwatchRecord.machine)) {
+    document.getElementById("exportMachine").value = latestSwatchRecord.machine;
+    applyShapeMachineDefaults();
+  }
+  invalidateExport();
+  selectExportMode();
+  statusEl.textContent = "Authored swatch record loaded in Section 4. Select the matching material digest and garment inputs, then run native verification.";
+});
+
+clearExportQualificationHandoffBtn.addEventListener("click", () => {
+  swatchTemplateRevision += 1;
+  clearExportQualificationHandoff();
+  invalidateExport();
+  selectExportMode();
+  clearError();
+  statusEl.textContent = "Cleared the authored swatch record from Section 4.";
+});
+
+for (const id of SWATCH_RECORD_INPUT_IDS) {
+  document.getElementById(id).addEventListener("input", invalidateSwatchRecord);
+  document.getElementById(id).addEventListener("change", invalidateSwatchRecord);
+}
 
 useSwatchForDyeBtn.addEventListener("click", () => {
   clearError();
@@ -2449,8 +2708,12 @@ useSwatchForDyeBtn.addEventListener("click", () => {
 
 for (const id of ["swatchMachine", "swatchYarn", "swatchMaterialSha256", "swatchNeedles", "swatchCourses", "swatchCams"]) {
   const control = document.getElementById(id);
-  control.addEventListener("input", invalidateSwatch);
-  control.addEventListener("change", invalidateSwatch);
+  const changed = () => {
+    if (latestSwatchTemplate?.origin !== "imported") document.getElementById("swatchTemplateFile").value = "";
+    invalidateSwatch();
+  };
+  control.addEventListener("input", changed);
+  control.addEventListener("change", changed);
 }
 
 runPanelBtn.addEventListener("click", async () => {
@@ -3331,9 +3594,11 @@ runExportBtn.addEventListener("click", async () => {
       ? guidedBodyDesignText()
       : null;
     const qualification = document.getElementById("exportQualification").files[0];
+    const snapshotQualificationJson = qualification ? null : (handedOffSwatchQualification?.qualification_json ?? null);
+    const hasQualification = Boolean(qualification || snapshotQualificationJson);
     const drapeReceipt = document.getElementById("exportDrapeReceipt").files[0];
     const shapeMode = kind === "shape" ? shapeDesignMode() : null;
-    const shapeChoices = shapeMode === "guided" ? guidedShapeChoices(machine, Boolean(qualification)) : null;
+    const shapeChoices = shapeMode === "guided" ? guidedShapeChoices(machine, hasQualification) : null;
     const shapeGaugeFile = shapeMode === "file" ? document.getElementById("exportShapeGauge").files[0] : null;
     const useHandedOffPattern = kind === "saved" && handedOffExportPattern !== null;
     const snapshotPatternJson = useHandedOffPattern ? handedOffExportPattern.pattern_json : null;
@@ -3369,6 +3634,7 @@ runExportBtn.addEventListener("click", async () => {
     const handedOffBytes =
       (guidedDesign !== null ? encoder.encode(guidedDesign).byteLength : 0) +
       (shapeChoices !== null ? encoder.encode(JSON.stringify(shapeChoices)).byteLength : 0) +
+      (snapshotQualificationJson !== null ? encoder.encode(snapshotQualificationJson).byteLength : 0) +
       (snapshotPatternJson !== null ? encoder.encode(snapshotPatternJson).byteLength : 0) +
       (snapshotShellJson !== null ? encoder.encode(snapshotShellJson).byteLength : 0);
     const files = Object.values(sources);
@@ -3393,6 +3659,7 @@ runExportBtn.addEventListener("click", async () => {
       ...(kind === "measured" ? {} : { machine }),
       ...texts,
       ...(shapeChoices !== null ? shapeChoices : {}),
+      ...(snapshotQualificationJson !== null ? { qualification_json: snapshotQualificationJson } : {}),
       ...(guidedDesign !== null ? { input_json: guidedDesign } : {}),
       ...(snapshotPatternJson !== null ? { pattern_json: snapshotPatternJson } : {}),
       ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
@@ -3402,10 +3669,10 @@ runExportBtn.addEventListener("click", async () => {
     if (shapeMode === "file") {
       payload.config = JSON.parse(texts.config);
       if (shapeGaugeFile) payload.gauge = JSON.parse(texts.gauge);
-    } else if (shapeChoices !== null && qualification) {
+    } else if (shapeChoices !== null && hasQualification) {
       let parsedQualification;
       try {
-        parsedQualification = JSON.parse(texts.qualification_json);
+        parsedQualification = JSON.parse(payload.qualification_json);
       } catch {
         throw new Error("Swatch qualification must contain valid JSON.");
       }
@@ -3509,6 +3776,7 @@ for (const id of [
   const changed = () => {
     if (id === "exportPattern") clearExportPatternHandoff();
     if (id === "exportShell") clearShellHandoff();
+    if (id === "exportQualification") clearExportQualificationHandoff();
     if (id === "shapeCarrier" || id === "shapeCam") editedShapeSettings.add(id);
     if (id === "exportMachine") applyShapeMachineDefaults();
     invalidateExport();
@@ -4726,6 +4994,7 @@ for (const id of ["inspectPattern", "inspectGauge", "inspectQualification", "ins
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("pagehide", () => {
     invalidateSwatch();
+    invalidateSwatchRecord();
     invalidatePanel();
     invalidateOutline();
     invalidatePullover();
@@ -4742,6 +5011,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 
 applyOutlinePreset();
 applyShapeMachineDefaults();
+resetSwatchRecordSource();
 selectExportMode();
 selectDyeMode();
 selectDyeExportMode();
