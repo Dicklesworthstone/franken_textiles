@@ -69,6 +69,48 @@ fn inputs() -> (String, Value, Value) {
     (pattern, study, single)
 }
 
+fn coupled_knit_inputs() -> (String, Value, Value) {
+    let (pattern, mut study, mut single) = inputs();
+    let mut material: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/materials/synthetic-coupled-knit.json"
+    ))
+    .unwrap();
+    // Isolate water exchange on the same sewn cylinder. The nonlinear membrane, asymmetric
+    // directional bending and complete frictional history remain active source-bound knit laws.
+    material["record"]["knit_response"]["bending"]["parameters"]["kappa0"] = json!([0.0, 0.0, 0.0]);
+    let original = &study["variants"][0]["changes"]["default"]["record"];
+    material["record"]["sources"]["test"] = original["sources"]["test"].clone();
+    for key in [
+        "thermal_conductivity",
+        "specific_heat",
+        "vapor_resistance",
+        "width",
+    ] {
+        material["record"]["properties"][key] = original["properties"][key].clone();
+    }
+    let selected: Selection = serde_json::from_value(material.clone()).unwrap();
+    let lock = Catalog::builtin()
+        .unwrap()
+        .resolve(&selected)
+        .unwrap()
+        .sha256()
+        .to_owned();
+    let mut missing = material.clone();
+    missing["record"]["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("vapor_resistance");
+    study["variants"][0]["changes"]["default"] = material;
+    study["variants"][1]["changes"]["default"] = missing;
+    single["motion"]["transient_surface"]["surface_water"]["bindings"]["band"]["material_sha256"] =
+        json!(lock);
+    // The directional bending law needs a resolved quadratic patch across the 20 mm panel.
+    single["options"]["spacing"] = json!(10.0);
+    single["options"]["sew_steps"] = json!(6);
+    single["options"]["step"] = json!(0.0001);
+    (pattern, study, single)
+}
+
 #[test]
 fn prescribed_compression_heat_replays_native_portable_and_named_case_decisions() {
     prescribed_compression_workflow(false, false, false, false);
@@ -1872,7 +1914,10 @@ fn qualify_mechanics(pattern: &str, study: &Value, single: &mut Value, exchange:
     .unwrap();
     let selected = &keyed(&baseline["simulations"], "qualified")["evaluation"]["result"];
     let material = &selected["drape"]["material"];
-    assert!(material.is_object());
+    assert!(
+        material.is_object(),
+        "selected-body drape refused: {selected}"
+    );
     let heat = &mut single["motion"]["transient_surface"];
     heat["mechanical_coupling"] = json!({
         "schema":if exchange { "ftx-coupled-liquid-mechanics/1" } else { "ftx-evaporating-liquid-mechanics/1" },
@@ -1889,15 +1934,36 @@ fn qualify_mechanics(pattern: &str, study: &Value, single: &mut Value, exchange:
 
 #[test]
 fn evaporating_mechanical_water_replays_in_native_portable_and_named_case_decisions() {
-    let (pattern, study, mut single) = inputs();
+    replay_evaporating_mechanical_water(false);
+}
+
+#[test]
+fn coupled_knit_evaporation_replays_native_portable_and_named_case_decisions() {
+    replay_evaporating_mechanical_water(true);
+}
+
+fn replay_evaporating_mechanical_water(coupled_knit: bool) {
+    let (pattern, study, mut single) = if coupled_knit {
+        coupled_knit_inputs()
+    } else {
+        inputs()
+    };
     qualify_mechanics(&pattern, &study, &mut single, false);
     replay(
         &pattern,
         &study,
         single,
-        "FTX_EVAPORATING_MECHANICS_REPLAY",
+        if coupled_knit {
+            "FTX_KNIT_EVAPORATING_MECHANICS_REPLAY"
+        } else {
+            "FTX_EVAPORATING_MECHANICS_REPLAY"
+        },
         |report| {
             let simulated = &keyed(&report["simulations"], "qualified")["evaluation"]["result"];
+            if coupled_knit {
+                assert!(simulated["drape"]["material"]["knit_response"].is_object());
+                assert!(simulated["drape"]["knit_shell"]["hysteresis"].is_object());
+            }
             let motion = &simulated["motion"]["result"];
             let heat = &motion["transient_surface"]["result"];
             let mechanics = &motion["liquid_mechanics"];
@@ -1958,13 +2024,26 @@ fn outgoing_water_recoil_replays_native_portable_and_named_case_decisions() {
     replay_incoming_mechanical_water(6);
 }
 
+#[test]
+fn coupled_knit_phase_exchange_replays_native_portable_and_named_case_decisions() {
+    replay_incoming_mechanical_water_with_material(6, true);
+}
+
 fn replay_incoming_mechanical_water(version: u8) {
+    replay_incoming_mechanical_water_with_material(version, false);
+}
+
+fn replay_incoming_mechanical_water_with_material(version: u8, coupled_knit: bool) {
     let prescribed_velocity = version >= 2;
     let phase_specific = version >= 4;
     let scheduled = matches!(version, 3 | 5 | 6);
     let recoil = version == 6;
     for condensation in [false, true] {
-        let (pattern, mut study, mut single) = inputs();
+        let (pattern, mut study, mut single) = if coupled_knit {
+            coupled_knit_inputs()
+        } else {
+            inputs()
+        };
         single["motion"]["keyframes"] = json!([
             {"time_s":0.0005,"arm_abduction_deg":35.},
             {"time_s":0.001,"arm_abduction_deg":35.}]);
@@ -2102,7 +2181,11 @@ fn replay_incoming_mechanical_water(version: u8) {
             &pattern,
             &study,
             single,
-            if recoil && condensation {
+            if coupled_knit && condensation {
+                "FTX_KNIT_CONDENSING_EXCHANGE_REPLAY"
+            } else if coupled_knit {
+                "FTX_KNIT_SUPPLIED_EXCHANGE_REPLAY"
+            } else if recoil && condensation {
                 "FTX_CONDENSING_OUTGOING_RECOIL_REPLAY"
             } else if recoil {
                 "FTX_OUTGOING_RECOIL_REPLAY"
@@ -2130,6 +2213,10 @@ fn replay_incoming_mechanical_water(version: u8) {
             |report| {
                 let simulation =
                     &keyed(&report["simulations"], "qualified")["evaluation"]["result"];
+                if coupled_knit {
+                    assert!(simulation["drape"]["material"]["knit_response"].is_object());
+                    assert!(simulation["drape"]["knit_shell"]["hysteresis"].is_object());
+                }
                 let motion = &simulation["motion"]["result"];
                 let heat = &motion["transient_surface"]["result"];
                 let mechanics = &motion["liquid_mechanics"];

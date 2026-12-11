@@ -3081,6 +3081,93 @@ fn explicit_temperature_evaporation_balances_dry_and_liquid_sensible_plus_vapor_
 }
 
 #[test]
+fn coincident_evaporation_dryouts_conserve_complete_inventory_and_heat() {
+    let base = fixture(5e-8, 1e-4);
+    let record = water_material(&base);
+    let model = Surface::new(
+        vec![DryThermalModel::new(vec![record.clone()], vec![], 1).unwrap()],
+        6,
+        vec![
+            Patch {
+                vertices: [0, 1, 2],
+                reference_area_m2: 0.5,
+                column: 0,
+            },
+            Patch {
+                vertices: [3, 4, 5],
+                reference_area_m2: 0.5,
+                column: 0,
+            },
+        ],
+    )
+    .unwrap();
+    let water = Water::from_materials(
+        base.request.surface_water.clone().unwrap(),
+        &model,
+        &[record],
+        &["sheet".into()],
+        &[0, 0],
+        &[20., 20.],
+    )
+    .unwrap();
+    let mut history = SurfaceHistory::new(base.request, model).unwrap();
+    history.water = Some(water);
+    fixed_pressure(&mut history, 1000.);
+    let positions = [
+        Vec3::ZERO,
+        Vec3::new(1., 0., 0.),
+        Vec3::new(0., 1., 0.),
+        Vec3::new(0., 0., 1.),
+        Vec3::new(1. - f64::EPSILON, 0., 1.),
+        Vec3::new(0., 1., 1.),
+    ];
+    // Each reference patch owns 2.5e-8 kg. Constant pressure gives .015 kg/s on the
+    // first patch; the second's area differs by one epsilon, separating dryout by
+    // two time ulps. Subtracting rate*seconds leaves ~6.6e-24 kg whose positive Cp
+    // vanishes next to the dry 200 J/(m² K). The event must export it, never drop it.
+    let water = history.water.as_ref().unwrap();
+    let plan = water
+        .plan(&history.model, &history.state, &positions, 0, 1e-4)
+        .unwrap();
+    assert_eq!(plan.seconds, water.initial[0] / 0.015);
+    assert_eq!(plan.remaining, vec![0., 0.]);
+    assert_eq!(plan.evaporated, water.initial);
+    assert_eq!(plan.capacity_j_k, vec![0., 0.]);
+    assert_eq!(plan.dryout_events, 2);
+    history.water.as_mut().unwrap().begin_mechanical_interval();
+    history
+        .advance(&positions, 1e-4, 0, 0, None, None, None)
+        .unwrap();
+    let water = history.water.as_ref().unwrap();
+    assert_eq!(water.remaining, vec![0., 0.]);
+    assert_eq!(water.evaporated, water.initial);
+    assert_eq!(
+        water.mechanical_flow.as_ref().unwrap().outgoing,
+        water.initial
+    );
+    assert_eq!(water.dryout_events, 2);
+    assert_eq!(history.thermal_steps, 2);
+    near(water.latent_j, 5e-4);
+    near(water.exported_sensible_j, 1e-3);
+    near(history.balance_error_j(), 0.);
+    let report = history.finish("path", "initial", 1e-4).unwrap();
+    assert_eq!(report["surface_water"]["mass_balance_error_kg"], 0.);
+}
+
+#[test]
+fn evaporation_dryout_roundoff_keeps_a_genuinely_later_event_wet() {
+    let mut history = fixture(0.015 + 1e-8, 0.125);
+    fixed_pressure(&mut history, 1000.);
+    advance(&mut history, 0.5, 0.5).unwrap();
+    let water = history.water.as_ref().unwrap();
+    assert!((water.remaining[0] - 5e-9).abs() < 1e-16);
+    assert_eq!(water.dryout_events, 0);
+    assert!(water.remaining[0] > 0.);
+    near(water.evaporated[0], 0.0075);
+    near(history.balance_error_j(), 0.);
+}
+
+#[test]
 fn dryout_splits_exact_time_then_uses_the_unchanged_dry_heat_authority() {
     let mut history = fixture(0.015, 1.);
     // 0.0075 kg / 0.015 kg/s = exactly 0.5 s, leaving 0.5 s dry.

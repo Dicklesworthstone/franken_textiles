@@ -115,6 +115,46 @@ function name(value, label) {
 function nonnegative(value, label) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw Error(`${label} must be finite and nonnegative.`);
 }
+
+// This authors allowances and work limits only. Rust owns source widths, grain and placement.
+export function buildRollCutOptions(input) {
+  object(input, ["copies", "gap_mm", "edge_margin_mm", "end_margin_mm", "seam_allowance_mm",
+    "width_basis", "maximum_marker_length_m", "nesting"],
+  ["copies", "gap_mm", "edge_margin_mm", "end_margin_mm"], "Roll planning options");
+  const integer = (value, label, maximum) => {
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum) {
+      throw Error(`${label} must be an integer from 1 to ${maximum}.`);
+    }
+  };
+  integer(input.copies, "Garment copies", 4096);
+  for (const key of ["gap_mm", "edge_margin_mm", "end_margin_mm"]) nonnegative(input[key], key);
+  if (own(input, "seam_allowance_mm")) nonnegative(input.seam_allowance_mm, "Seam allowance");
+  if (own(input, "width_basis") && !["nominal", "reported_lower_bound"].includes(input.width_basis)) {
+    throw Error("Choose nominal roll width or the source-reported lower width bound.");
+  }
+  if (own(input, "maximum_marker_length_m")) {
+    const maximum = input.maximum_marker_length_m;
+    if (typeof maximum !== "number" || !Number.isFinite(maximum) || maximum <= 0 ||
+        maximum <= 2 * input.end_margin_mm * 0.001) {
+      throw Error("Maximum marker length must be finite, positive and greater than both end margins.");
+    }
+  }
+  if (own(input, "nesting")) {
+    const nesting = object(input.nesting, ["passes", "work_limit", "consolidate_markers"],
+      ["passes", "work_limit"], "Roll nesting options");
+    integer(nesting.passes, "Nesting passes", 8);
+    integer(nesting.work_limit, "Nesting work limit", 20000000);
+    if (own(nesting, "consolidate_markers")) {
+      if (!own(input, "maximum_marker_length_m")) {
+        throw Error("Whole-marker consolidation requires an explicit maximum marker length.");
+      }
+      const consolidation = object(nesting.consolidate_markers, ["work_limit"], ["work_limit"], "Marker consolidation");
+      integer(consolidation.work_limit, "Marker consolidation work limit", 20000000);
+    }
+  }
+  return JSON.stringify(input);
+}
+
 function temperature(value, label) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < -273.15) {
     throw Error(`${label} must be finite and at least -273.15 °C.`);

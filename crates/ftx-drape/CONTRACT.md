@@ -708,6 +708,18 @@ inventory and every accepted transfer, with bulk mechanical energy separate from
 See `docs/textile-surface-water.md`, `tests/material_scenario/liquid_mass.rs`, the private
 late-failure rollback test and the CLI accepted-body surface-water workflow.
 
+Changing-liquid binding also accepts source-qualified coupled knit on ordinary sewn panels,
+including heterogeneous knit/woven garments. The canonical source replay checks the complete
+nonlinear membrane and fitted strain domain, scalar seam and asymmetric panel bending, and
+each active yarn-slip hysteresis bank before changing any mass. The existing implicit-Euler
+accepted-state history continues through the same mass/momentum transfers; no origin-tangent
+substitution or history reset is allowed. Frozen-mechanics identity includes the knit history
+kind, and the existing complete motion transaction restores it on failure. Fixed retained liquid
+cannot be combined with this changing inventory. This adds neither a water-dependent material
+law nor a motion-study entry point for standalone KnitDoc drapes. Software coverage is in
+`coupled_knit_materials`; source-qualified wet behavior and empirical fit remain separate
+requirements.
+
 The separate `ftx-coupled-liquid-mechanics/1` / `co_moving_mass_exchange_frozen_mechanics/1`
 qualification extends the SAME frozen binding and accepted-step seam to water `/1`, `/2` and `/3`.
 Exact thermal supplied/condensed/evaporated triangle increments update reference-owned lumped
@@ -1446,7 +1458,10 @@ and [0, maximum loading] domains. Missing evidence or Ret refuses this heat cons
 mechanical coupling is selected it also refuses the dependent motion.
 The inner thermal cell and its free liquid share temperature. Each substep samples pressure and
 vapor sensible outflow at the old temperature using the canonical retained Ret flux authority.
-The earliest exact mass-depletion time splits the step. The existing implicit dry heat/exterior
+The earliest exact mass-depletion time splits the step. Patch events within 64 machine epsilons of
+relative event-time roundoff share that dryout; their complete inventories enter the outgoing mass,
+latent/sensible heat and selected mechanical ledgers. A genuinely later event remains wet.
+The existing implicit dry heat/exterior
 solver advances with remaining-liquid sensible capacity and signed latent energy; after dryout its
 dry remainder uses the same solver. Dry storage + liquid storage change + exported vapor sensible
 energy + latent energy balances signed boundary input plus separately opted-in mechanical heat.
@@ -1847,6 +1862,21 @@ The browser retains the explicit model version, mixed branch identities and sepa
 four-parameter recovery, CHECK isolation, unexcited plasticity, source admission and subsequent
 single-family refits; their execution is separate evidence. Empirical specimen/garment validation,
 missing laws, damage and inside-clamp mechanics remain outside these schemas.
+
+Opt-in `ftx-cylinder-calibration/6` identifies selected `bending_warp`, `bending_weft`,
+`bending_coupling` and `bending_twist` coefficients of an existing complete source-qualified panel
+tensor. One to five coordinates may include scalar membrane moduli; scalar seam rigidity and
+history coefficients are not targets of this schema. The entire declared parameter box must be
+positive definite, including signed coupling bounds. Every finite-difference trial preserves the
+original vector-Hessian or normal-projected kinematics, preferred curvature, unselected bending
+observations and scalar seam rigidity, and uses the ordinary production forward model. The existing
+three-start, excitation, residual, doubled-mesh and held-out CHECK gates remain required.
+Selected bending observations become estimates under a shared panel-bending receipt; jointly fitted
+scalar membrane coefficients retain the same FIT-only Green-strain domain. The ordinary material
+resolver rejects missing or inconsistent receipt metadata and intersects independently fitted
+support. These strain bounds do not qualify a curvature range. Synthetic independent torque
+recovery, source/parameter-box refusal and exact public-forward replay are separate software checks;
+they supply neither empirical bending calibration nor a garment-fit claim.
 
 **Material-frame strain consumer** (`study::strain`, `ftx-ds2`). Optional scenario `material_strain`
 requests raw `[E11, E22, 2E12]` on explicitly selected retained instances or the whole retained garment.

@@ -71,6 +71,24 @@ impl BendingTensor {
         self.matrix_nm
     }
 
+    /// Replace only the four stiffness coefficients, preserving curvature kinematics and targets.
+    ///
+    /// # Errors
+    /// Non-finite or unstable coefficients, or overflowing energy at the retained preferred curvature.
+    pub fn with_stiffness(
+        mut self,
+        warp: f64,
+        weft: f64,
+        coupling: f64,
+        twist: f64,
+    ) -> Result<Self, Refusal> {
+        self.matrix_nm = Self::new(warp, weft, coupling, twist)?.matrix_nm;
+        if let Some(curvature) = self.preferred_curvature_m_inv {
+            self = self.with_preferred_curvature(curvature)?;
+        }
+        Ok(self)
+    }
+
     /// Use normal-projected curvature instead of the quasi-isometric vector Hessian.
     /// The independent constitutive matrix is unchanged; this does not infer stretch-dependent D.
     #[must_use]

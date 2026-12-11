@@ -1155,13 +1155,12 @@ impl Water {
                 .as_ref()
                 .map_or(supply_rate * seconds, |masses| masses[i]);
             let condensed = condensation_rate * seconds;
-            // Repeated inventory updates can place the same dryout a few ulps after a regular
-            // or finite-source boundary. Reconcile only that event using complete inventory;
-            // a genuinely later event retains its liquid. Existing unlimited, undrained
-            // supply keeps its original arithmetic.
+            // Geometry and inventory arithmetic can put coincident patch dryouts a few ulps
+            // apart, including pure evaporation. Reconcile only that event with the complete
+            // inventory booked to outflow; a genuinely later event retains its liquid.
+            // Leaving roundoff stock here can make its capacity unrepresentable beside dry Cp.
             let at_dryout = dry_times[i] == seconds
-                || ((drainage_rate > 0. || supply_step.is_some())
-                    && dry_times[i].is_finite()
+                || (dry_times[i].is_finite()
                     && dry_times[i] - seconds <= 64. * f64::EPSILON * dry_times[i].max(seconds));
             let (evaporated, drained) = if drainage_rate > 0. {
                 let available = self.remaining[i] + (supplied + condensed);

@@ -25,6 +25,7 @@ impl ClothModel {
         &self,
         materials: &[super::SheetMaterial],
         laws: &[Option<BendingTensor>],
+        knit: &[Option<AsymmetricKnitBending>],
     ) -> Result<(), Refusal> {
         let bad = || {
             Refusal::new(
@@ -34,6 +35,7 @@ impl ClothModel {
         };
         if materials.len() != self.membranes.len()
             || laws.len() != materials.len()
+            || knit.len() != materials.len()
             || self.hinges.len() != self.hinge_support.len()
         {
             return Err(bad());
@@ -50,14 +52,30 @@ impl ClothModel {
         {
             return Err(bad());
         }
-        if self
-            .panel_bending
-            .as_ref()
-            .is_some_and(|p| p.knit_laws.is_some())
-        {
-            return Err(bad());
-        }
-        let triangles: Vec<_> = laws
+        let tensors = laws
+            .iter()
+            .zip(knit)
+            .map(|(ordinary, knit)| {
+                if ordinary.is_some() && knit.is_some() {
+                    return Err(bad());
+                }
+                if let Some(law) = knit {
+                    law.validate()?;
+                    Ok(Some(
+                        BendingTensor::new(
+                            0.5 * (law.d_plus[0] + law.d_minus[0]),
+                            0.5 * (law.d_plus[1] + law.d_minus[1]),
+                            law.d12,
+                            law.d66,
+                        )?
+                        .normal_projected(),
+                    ))
+                } else {
+                    Ok(*ordinary)
+                }
+            })
+            .collect::<Result<Vec<_>, Refusal>>()?;
+        let triangles: Vec<_> = tensors
             .iter()
             .enumerate()
             .filter_map(|(i, law)| law.map(|_| i))
@@ -68,8 +86,10 @@ impl ClothModel {
                 .panel_bending_patches()
                 .iter()
                 .zip(triangles)
-                .any(|(patch, i)| {
-                    Some(patch.tensor()) != laws[i]
+                .enumerate()
+                .any(|(index, (patch, i))| {
+                    Some(patch.tensor()) != tensors[i]
+                        || self.panel_knit_bending(index).copied() != knit[i]
                         || patch.reference_area() != self.membranes[i].area
                 })
         {

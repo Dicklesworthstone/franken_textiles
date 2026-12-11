@@ -24,6 +24,7 @@ const cancelPulloverBtn = document.getElementById("cancelPullover");
 const runExportBtn = document.getElementById("runExport");
 const cancelExportBtn = document.getElementById("cancelExport");
 const clearExportPatternHandoffBtn = document.getElementById("clearExportPatternHandoff");
+const clearExportDrapeReceiptHandoffBtn = document.getElementById("clearExportDrapeReceiptHandoff");
 const useExportedForDrapeBtn = document.getElementById("useExportedForDrapeBtn");
 const useExportedForDyeBtn = document.getElementById("useExportedForDyeBtn");
 const useExportedForInspectBtn = document.getElementById("useExportedForInspectBtn");
@@ -32,6 +33,7 @@ const runSurfaceBtn = document.getElementById("runSurface");
 const runDrapeBtn = document.getElementById("runDrape");
 const cancelDrapeBtn = document.getElementById("cancelDrape");
 const useDrapedForDyeBtn = document.getElementById("useDrapedForDyeBtn");
+const useDrapedForExportBtn = document.getElementById("useDrapedForExportBtn");
 const runDyeBtn = document.getElementById("runDye");
 const cancelDyeBtn = document.getElementById("cancelDye");
 const clearDyePatternHandoffBtn = document.getElementById("clearDyePatternHandoff");
@@ -257,6 +259,23 @@ function updateExportPatternHandoffUi() {
     text.textContent = "";
     box.hidden = true;
   }
+  updateExportDrapeReceiptHandoffUi();
+}
+
+function usesDrapedExportPattern() {
+  return (document.getElementById("exportKind").value || "saved") === "saved" &&
+    !document.getElementById("exportPattern").files[0] &&
+    handedOffExportPattern?.source_section === "Section 5";
+}
+
+function updateExportDrapeReceiptHandoffUi() {
+  const active = usesDrapedExportPattern() && Boolean(handedOffExportPattern.receipt_json);
+  document.getElementById("exportDrapeReceiptHandoff").hidden = !active;
+  document.getElementById("exportDrapeReceiptHandoffText").textContent = active
+    ? (document.getElementById("exportDrapeReceipt").files[0]
+      ? "Your local Drape Receipt JSON overrides the returned Section 5 receipt. Native checks will verify it against the selected pattern and material."
+      : "Using the original sealed drape receipt with its exact Section 5 pattern. Choose the machine, measured swatch qualification and source material independently, then verify again. Physical knitting and wearer fit remain unqualified.")
+    : "";
 }
 
 function clearExportPatternHandoff() {
@@ -301,11 +320,11 @@ function clearExportResult() {
   document.getElementById("exportPre").textContent = "";
 }
 
-function invalidateExport() {
+function invalidateExport({ preserveDrapeInput = false } = {}) {
   latestRequestByKind.export = ++reqId;
   exportPatternByRequest.clear();
   clearExportResult();
-  if (handedOffDrapePattern?.source_section === "Section 4" && clearDrapePatternHandoff()) {
+  if (!preserveDrapeInput && handedOffDrapePattern?.source_section === "Section 4" && clearDrapePatternHandoff()) {
     invalidateSurface();
     invalidateDrape();
   }
@@ -368,6 +387,7 @@ function clearDrapeResult() {
   drapeMesh = null;
   latestDrapedKnit = null;
   useDrapedForDyeBtn.disabled = true;
+  useDrapedForExportBtn.disabled = true;
   clearDownloads(document.getElementById("drapeDownloads"));
   document.getElementById("drapeOut").hidden = true;
   document.getElementById("drapeSummary").textContent = "";
@@ -379,6 +399,11 @@ function invalidateDrape() {
   latestRequestByKind.drape = ++reqId;
   drapePatternByRequest.clear();
   clearDrapeResult();
+  if (handedOffExportPattern?.source_section === "Section 5" && clearExportPatternHandoff()) {
+    // A changed drape retires its return, while its original pattern remains an input
+    // for the next solve. Invalidating that input would create a Section 4/5 cycle.
+    invalidateExport({ preserveDrapeInput: true });
+  }
   if (handedOffDyePattern?.source_section === "Section 5" && clearDyePatternHandoff()) {
     invalidateDye();
     selectDyeMode();
@@ -1056,10 +1081,12 @@ function invalidatePanel() {
   latestRequestByKind.panel = ++reqId;
   panelContextByRequest.clear();
   clearPanelResult();
-  if (handedOffExportPattern?.source_section === "Section 2" && clearExportPatternHandoff()) {
+  if ((handedOffExportPattern?.source_section === "Section 2" ||
+       handedOffExportPattern?.source_pattern_section === "Section 2") && clearExportPatternHandoff()) {
     invalidateExport();
   }
-  if (handedOffDrapePattern?.source_section === "Section 2" && clearDrapePatternHandoff()) {
+  if ((handedOffDrapePattern?.source_section === "Section 2" ||
+       handedOffDrapePattern?.source_pattern_section === "Section 2") && clearDrapePatternHandoff()) {
     invalidateSurface();
     invalidateDrape();
   }
@@ -1230,10 +1257,12 @@ function invalidateOutline() {
   latestRequestByKind.outline = ++reqId;
   outlineContextByRequest.clear();
   clearOutlineResult();
-  if (handedOffExportPattern?.source_section === "Section 2b" && clearExportPatternHandoff()) {
+  if ((handedOffExportPattern?.source_section === "Section 2b" ||
+       handedOffExportPattern?.source_pattern_section === "Section 2b") && clearExportPatternHandoff()) {
     invalidateExport();
   }
-  if (handedOffDrapePattern?.source_section === "Section 2b" && clearDrapePatternHandoff()) {
+  if ((handedOffDrapePattern?.source_section === "Section 2b" ||
+       handedOffDrapePattern?.source_pattern_section === "Section 2b") && clearDrapePatternHandoff()) {
     invalidateSurface();
     invalidateDrape();
   }
@@ -1548,6 +1577,7 @@ function renderExport(res, exportContext) {
       pattern_name: patternName,
       wearer_age_class: parsedAgeClass,
       source_section: "Section 4",
+      source_pattern_section: exportContext?.source_pattern_section ?? null,
     };
     useExportedForDrapeBtn.disabled = false;
     useExportedForDyeBtn.disabled = false;
@@ -1965,8 +1995,10 @@ function renderDrape(res, drapeContext) {
       pattern_name: typeof report.pattern_name === "string" && report.pattern_name ? report.pattern_name : "pattern.knit.json",
       wearer_age_class: parsedAgeClass,
       source_section: "Section 5",
+      source_pattern_section: drapeContext?.source_pattern_section ?? null,
     };
     useDrapedForDyeBtn.disabled = false;
+    useDrapedForExportBtn.disabled = false;
   }
   document.getElementById("drapeOut").hidden = false;
   drawDrapeMesh();
@@ -3576,7 +3608,9 @@ for (const id of [
 
 runExportBtn.addEventListener("click", async () => {
   clearError();
-  invalidateExport();
+  // Re-exporting the returned immutable pattern must not retire the drape that
+  // supplied it. Changes to the original pattern sources still cascade normally.
+  invalidateExport({ preserveDrapeInput: usesDrapedExportPattern() });
   const request = latestRequestByKind.export;
   let dispatched = false;
   try {
@@ -3600,8 +3634,15 @@ runExportBtn.addEventListener("click", async () => {
     const shapeMode = kind === "shape" ? shapeDesignMode() : null;
     const shapeChoices = shapeMode === "guided" ? guidedShapeChoices(machine, hasQualification) : null;
     const shapeGaugeFile = shapeMode === "file" ? document.getElementById("exportShapeGauge").files[0] : null;
-    const useHandedOffPattern = kind === "saved" && handedOffExportPattern !== null;
+    const useHandedOffPattern = kind === "saved" &&
+      !document.getElementById("exportPattern").files[0] && handedOffExportPattern !== null;
     const snapshotPatternJson = useHandedOffPattern ? handedOffExportPattern.pattern_json : null;
+    const snapshotPatternSection = useHandedOffPattern
+      ? (handedOffExportPattern.source_pattern_section ?? handedOffExportPattern.source_section)
+      : null;
+    const snapshotDrapeReceiptJson = useHandedOffPattern && !drapeReceipt
+      ? (handedOffExportPattern.receipt_json ?? null)
+      : null;
     const useHandedOffShell = kind === "shape" && handedOffShell !== null;
     const snapshotShellJson = useHandedOffShell ? handedOffShell.shell_json : null;
     const sources = kind === "saved"
@@ -3636,6 +3677,7 @@ runExportBtn.addEventListener("click", async () => {
       (shapeChoices !== null ? encoder.encode(JSON.stringify(shapeChoices)).byteLength : 0) +
       (snapshotQualificationJson !== null ? encoder.encode(snapshotQualificationJson).byteLength : 0) +
       (snapshotPatternJson !== null ? encoder.encode(snapshotPatternJson).byteLength : 0) +
+      (snapshotDrapeReceiptJson !== null ? encoder.encode(snapshotDrapeReceiptJson).byteLength : 0) +
       (snapshotShellJson !== null ? encoder.encode(snapshotShellJson).byteLength : 0);
     const files = Object.values(sources);
     if (files.some((file) => !Number.isSafeInteger(file.size) || file.size < 0) ||
@@ -3662,6 +3704,7 @@ runExportBtn.addEventListener("click", async () => {
       ...(snapshotQualificationJson !== null ? { qualification_json: snapshotQualificationJson } : {}),
       ...(guidedDesign !== null ? { input_json: guidedDesign } : {}),
       ...(snapshotPatternJson !== null ? { pattern_json: snapshotPatternJson } : {}),
+      ...(snapshotDrapeReceiptJson !== null ? { drape_receipt_json: snapshotDrapeReceiptJson } : {}),
       ...(snapshotShellJson !== null ? { shell_json: snapshotShellJson } : {}),
       ...(materialSha256 ? { material_sha256: materialSha256 } : {}),
       ...(created ? { created } : {}),
@@ -3696,6 +3739,7 @@ runExportBtn.addEventListener("click", async () => {
     exportPatternByRequest.set(request, {
       kind,
       saved_pattern_json: kind === "saved" ? (snapshotPatternJson ?? texts.pattern_json) : null,
+      source_pattern_section: snapshotPatternSection,
       body_design_json: kind === "measured" ? payload.input_json : null,
     });
     statusEl.textContent = "Verifying the saved pattern and building local export artifacts…";
@@ -3774,12 +3818,15 @@ for (const id of [
 ]) {
   const input = document.getElementById(id);
   const changed = () => {
+    const preserveDrapeInput = usesDrapedExportPattern() && [
+      "exportMachine", "exportQualification", "exportDrapeReceipt", "exportMaterialSha256", "exportCreated",
+    ].includes(id);
     if (id === "exportPattern") clearExportPatternHandoff();
     if (id === "exportShell") clearShellHandoff();
     if (id === "exportQualification") clearExportQualificationHandoff();
     if (id === "shapeCarrier" || id === "shapeCam") editedShapeSettings.add(id);
     if (id === "exportMachine") applyShapeMachineDefaults();
-    invalidateExport();
+    invalidateExport({ preserveDrapeInput });
     selectExportMode();
     clearError();
     statusEl.textContent = engineReady
@@ -3844,14 +3891,28 @@ document.getElementById("saveBodyDesign").addEventListener("click", () => {
 });
 
 clearExportPatternHandoffBtn.addEventListener("click", () => {
+  const preserveDrapeInput = usesDrapedExportPattern();
   const clearedSource = handedOffExportPattern?.source_section
     ? `${handedOffExportPattern.source_section} knit pattern`
     : "knit pattern";
   clearExportPatternHandoff();
-  invalidateExport();
+  invalidateExport({ preserveDrapeInput });
   clearError();
   statusEl.textContent = engineReady
     ? `Cleared ${clearedSource} handoff. Choose a local Pattern JSON file to verify and export.`
+    : "Waiting for the local engine…";
+});
+
+clearExportDrapeReceiptHandoffBtn.addEventListener("click", () => {
+  const preserveDrapeInput = usesDrapedExportPattern();
+  if (handedOffExportPattern?.source_section === "Section 5") {
+    handedOffExportPattern.receipt_json = null;
+  }
+  updateExportDrapeReceiptHandoffUi();
+  invalidateExport({ preserveDrapeInput });
+  clearError();
+  statusEl.textContent = engineReady
+    ? "Cleared the returned Section 5 drape receipt. Any selected local receipt remains available for native verification."
     : "Waiting for the local engine…";
 });
 
@@ -4123,7 +4184,13 @@ runDrapeBtn.addEventListener("click", async () => {
     if (useNedo && (!nedoWeightsSummary || nedoWeightsRequest !== expectedNedoWeightsRequest)) {
       throw new Error("NeDO weights changed or were cleared while preparing the drape. Re-run drape once weights are validated.");
     }
-    drapePatternByRequest.set(request, { pattern_json: resolvedPatternJson, requested_settings: settings });
+    drapePatternByRequest.set(request, {
+      pattern_json: resolvedPatternJson,
+      requested_settings: settings,
+      source_pattern_section: snapshotDrapePattern
+        ? (snapshotDrapePattern.source_pattern_section ?? snapshotDrapePattern.source_section)
+        : null,
+    });
     statusEl.textContent = "Simulating the source stitch surface with the selected material…";
     worker.postMessage(
       {
@@ -4227,6 +4294,23 @@ document.getElementById("surfaceTilt").addEventListener("input", drawSurfaceMesh
 document.getElementById("surfaceBoundary").addEventListener("change", drawSurfaceMesh);
 document.getElementById("drapeFrame").addEventListener("input", drawDrapeMesh);
 document.getElementById("drapeView").addEventListener("input", drawDrapeMesh);
+
+useDrapedForExportBtn.addEventListener("click", () => {
+  clearError();
+  if (!latestDrapedKnit) {
+    showError("Simulate a knit garment in Section 5 before returning its pattern and sealed receipt for export.");
+    return;
+  }
+  handedOffExportPattern = { ...latestDrapedKnit };
+  document.getElementById("exportKind").value = "saved";
+  document.getElementById("exportPattern").value = "";
+  // The pattern and receipt are frozen inputs now. Keep the existing Section 5
+  // source so export verification and subsequent drape edits can use that pair.
+  invalidateExport({ preserveDrapeInput: true });
+  selectExportMode();
+  statusEl.textContent =
+    `Returned ${handedOffExportPattern.pattern_name} and its original sealed drape receipt to Section 4. Check the independently selected machine, swatch qualification and material, then Verify & Build ZIP. A selected local receipt takes precedence.`;
+});
 
 useDrapedForDyeBtn.addEventListener("click", () => {
   clearError();

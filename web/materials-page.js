@@ -5,10 +5,11 @@ import { buildMaterialStudyRequest, buildMaterialMotionRequest, buildMaterialSce
   hasTextileWaterPolicy, hasTextileWaterMechanicsPolicy, buildMaterialSurfaceConditions,
   buildMaterialVaporSurfaceConditions, buildMaterialCoverageRequest, buildMaterialCoverageTopology,
   buildMaterialExteriorExchange, buildMicroclimateRequest, buildMicroclimateExteriorExchange,
-  buildViscoLoweringRequest,
+  buildViscoLoweringRequest, buildRollCutOptions,
   buildWorkbenchStudyBundle, parseWorkbenchStudyBundle,
   MAX_WORKBENCH_STUDY_BYTES } from "./materials-study-builder.js";
 import { buildMaterialScreenRequest } from "./materials-screen-builder.js";
+import { BENCH_FIELDS, MAX_BENCH_OBSERVATION_BYTES, openBenchObservations, buildBenchObservations } from "./materials-bench-builder.js";
 
 const $ = id => document.getElementById(id);
 const commands = [...document.querySelectorAll("[data-command]")];
@@ -49,6 +50,8 @@ let interfaceChange = null, interfaceRead = 0, interfaceReady = true;
 let calibratedPair = null;
 let sewingPreviewSource = null;
 let selectedStockRequest = null;
+let benchObservationSource = null, benchObservationRead = 0;
+let benchGeneratedTemplates = [];
 const pieceChanges = new Map(), urls = new Map();
 const combinationGroups = new Map();
 const studyCandidates = [];
@@ -106,6 +109,8 @@ const microclimateFields = ["Temperature", "Pressure", "Humidity", "Correlation"
   "Exterior", "Min", "Max", "AllowEstimates"];
 const viscoFields = ["E0", "EInf", "Alpha", "TauS", "FLoHz", "FHiHz", "NTerms", "RelTol",
   "ReplayEnabled", "ReplayDt", "ReplayStrains"];
+const rollOptionFields = ["Copies", "Gap", "Edge", "End", "Allowance", "WidthBasis", "MaximumLength",
+  "Nesting", "NestingPasses", "NestingWork", "Consolidate", "ConsolidationWork"];
 const microclimateTargets = { heatExterior: "steady sheet heat", guidedCoverageExterior: "steady body/layer heat",
   guidedMotionHeatExterior: "moving sheet heat", guidedMotionCoverageExterior: "moving covered-cloth heat",
   guidedMotionExposedExterior: "moving exposed-cloth heat" };
@@ -659,7 +664,8 @@ function controls() {
   $("calibrate").disabled ||= !has("calibrationRequest");
   $("stageInterface").disabled ||= !source || !interfaceReady || !calibratedPair;
   $("replaceCalibratedInterface").disabled = !!pending || !calibratedPair;
-  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit", "benchIngest"]) $(op).disabled ||= !has(`${op}Request`);
+  for (const op of ["stripAcquisition", "stripExperiment", "stripHistory", "cylinderExperiment", "stripFit", "cylinderFit"]) $(op).disabled ||= !has(`${op}Request`);
+  benchObservationControls();
   const benchPreset = $("benchKitPreset")?.value || "";
   $("benchKit").disabled ||= !benchPreset && !has("benchKitRequest");
   $("benchCheckDesign").disabled ||= benchPreset === "plan-25-trio" || (!benchPreset && !has("benchCheckDesignRequest"));
@@ -688,13 +694,14 @@ function controls() {
   $("fold").disabled ||= has("bodyFitFile") && !$("bodyFitConsent").checked;
   $("clearBodyFit").disabled = !has("bodyFitFile");
   $("selfContact").disabled = !!outfit;
-  $("cut").disabled ||= !has("cutOptions");
+  rollOptionControls();
+  $("cut").disabled ||= rollOptionsMode() !== "form" && !has("cutOptions");
   $("stock").disabled ||= !has("stockRequest");
   $("stockIdentities").disabled ||= !has("stockRequest");
   $("stockPrice").disabled ||= !has("stockRequest") || !has("stockPricing");
   $("clearStockRequest").disabled = !has("stockRequest");
   $("cutJob").disabled ||= !has("cutJobRequest");
-  $("price").disabled ||= !has("cutOptions") || !has("quotes") || !has("market");
+  $("price").disabled ||= (rollOptionsMode() !== "form" && !has("cutOptions")) || !has("quotes") || !has("market");
   $("sew").disabled ||= !has("sewOptions");
   $("sewPreview").disabled ||= !currentSewingPreviewOperation();
   const previewBlocked = !!pending && pending.op !== "sewPreview";
@@ -749,6 +756,11 @@ function clear(keys) {
       bound = null; $("boundSummary").textContent = "No current bound pattern."; $("bindFiles").replaceChildren();
     }
     if (key === "treatment") preparedTreatment = null;
+    if (key === "benchKit") setBenchGeneratedTemplates([]);
+    if (key === "benchObservationSave") {
+      $("benchObservationFiles").replaceChildren(); $("benchObservationSaveStatus").textContent = "";
+    }
+    if (key === "rollOptionsDraft") $("rollOptionsFiles").replaceChildren();
     if (key === "microclimate") {
       microclimateExterior = null; microclimateExteriorProblem = ""; $("microclimateReplace").checked = false;
     }
@@ -763,6 +775,104 @@ function clear(keys) {
       $("replaceCalibratedInterface").checked = false;
     }
   }
+}
+function rollOptionsMode() { return $("rollOptionsMode").value || "file"; }
+function rollOptionControls() {
+  const form = rollOptionsMode() === "form", nesting = form && $("rollNesting").checked;
+  $("rollOptionsForm").hidden = !form;
+  for (const suffix of rollOptionFields) $("roll" + suffix).disabled = !form;
+  for (const suffix of ["NestingPasses", "NestingWork", "Consolidate"]) $("roll" + suffix).disabled = !nesting;
+  $("rollConsolidationWork").disabled = !nesting || !$("rollConsolidate").checked;
+  $("saveRollOptions").disabled = !form;
+}
+function authoredRollOptions() {
+  const number = (suffix, label) => {
+    const field = $("roll" + suffix), text = field.value.trim(), value = Number(text);
+    if (field.validity?.badInput || !text || !Number.isFinite(value)) throw Error(`Supply a finite ${label}.`);
+    return value;
+  };
+  const options = {
+    copies: number("Copies", "garment copy count"), gap_mm: number("Gap", "piece gap in millimetres"),
+    edge_margin_mm: number("Edge", "side margin in millimetres"), end_margin_mm: number("End", "end margin in millimetres"),
+    width_basis: $("rollWidthBasis").value,
+  };
+  if ($("rollAllowance").value.trim() || $("rollAllowance").validity?.badInput) options.seam_allowance_mm = number("Allowance", "seam allowance in millimetres");
+  if ($("rollMaximumLength").value.trim() || $("rollMaximumLength").validity?.badInput) options.maximum_marker_length_m = number("MaximumLength", "maximum marker length in metres");
+  if ($("rollNesting").checked) {
+    options.nesting = { passes: number("NestingPasses", "nesting pass count"), work_limit: number("NestingWork", "nesting work limit") };
+    if ($("rollConsolidate").checked) options.nesting.consolidate_markers = { work_limit: number("ConsolidationWork", "marker consolidation work limit") };
+  }
+  return buildRollCutOptions(options);
+}
+function benchObservationMode() { return $("benchObservationMode").value || "file"; }
+function benchObservationControls() {
+  const form = benchObservationMode() === "form";
+  $("benchObservationForm").hidden = !form; $("benchIngestFileField").hidden = form;
+  $("benchIngestRequest").disabled = form;
+  $("benchIngest").disabled ||= form ? !benchObservationSource || !$("benchObservedConsent").checked : !has("benchIngestRequest");
+  $("benchGeneratedTemplate").disabled = !benchGeneratedTemplates.length;
+  $("benchUseGenerated").disabled = !form || !benchGeneratedTemplates.length;
+  $("benchOpenSource").disabled = !form || !has("benchObservationSource");
+  $("benchSaveObservations").disabled = !form || !benchObservationSource;
+  for (const [key] of BENCH_FIELDS) $("bench" + key).disabled = !form || !benchObservationSource;
+  $("benchObservedConsent").disabled = !form || !benchObservationSource;
+}
+function benchObservationFields() {
+  return Object.fromEntries(BENCH_FIELDS.map(([key]) => [key, $("bench" + key).value]));
+}
+function invalidateBenchObservations(resetConsent = true) {
+  ++benchObservationRead;
+  if (resetConsent) $("benchObservedConsent").checked = false;
+  clear(["benchObservationSave"]);
+  if (preparedBy === "benchIngest") {
+    resetOriginSource(); ++selectionRead; preparedBy = null; inspected = null;
+    $("selection").value = ""; $("detail").textContent = ""; $("capabilities").replaceChildren();
+    clear(["thermalPoint"]);
+  }
+  invalidate(["benchIngest"], true);
+}
+function setBenchGeneratedTemplates(files) {
+  benchGeneratedTemplates = files.filter(f => typeof f.text === "string" &&
+    /(?:^|\/)(?:bench-observations-template|observations_template)\.json$/.test(f.name));
+  $("benchGeneratedTemplate").replaceChildren();
+  benchGeneratedTemplates.forEach((f, index) => {
+    const option = document.createElement("option"); option.value = String(index); option.textContent = f.name;
+    $("benchGeneratedTemplate").append(option);
+  });
+  $("benchGeneratedTemplate").value = benchGeneratedTemplates.length ? "0" : "";
+}
+function installBenchObservations(next) {
+  // Parse and validate a candidate before replacing a user's partially recorded specimen.
+  invalidateBenchObservations(); benchObservationSource = next;
+  for (const [key] of BENCH_FIELDS) $("bench" + key).value = next.fields[key];
+  $("benchObservationMode").value = "form";
+  const d = next.document;
+  $("benchObservationIdentity").textContent = `${d.name} (${d.material_id}); ${d.form}. ` +
+    (d.synthetic_lab_only === true ? "Synthetic-lab record retained; no real-specimen qualification. " : "Caller-recorded observations; native checks pending. ") +
+    `Evidence: ${["mass", "thickness", "bending", "friction_skin", "friction_self", "membrane_strips"].map(k => `${k}: ${d[k].evidence}`).join("; ")}. ` +
+    `${d.unlike_friction?.length || 0} existing unlike-material friction series retained unchanged.`;
+  $("benchObservationUnits").textContent = `Retained units: mass ${d.mass.unit}; stack height ${d.thickness.unit}; ` +
+    `cantilever overhang ${d.bending.overhang_unit}; body/form angles ${d.friction_skin.angle_unit}; ` +
+    `self angles ${d.friction_self.angle_unit}; strip lengths ${d.membrane_strips.length_unit}; loads N. ` +
+    `Thickness pressure declaration: ${d.thickness.applied_pressure_kpa == null ? "unspecified" : `${d.thickness.applied_pressure_kpa} kPa`}; native ingestion refuses a nonzero value.`;
+  clear(["benchObservationSource"]); $("benchObservationSourceFiles").replaceChildren();
+  link("benchObservationSource", $("benchObservationSourceFiles"),
+    { name: "bench-original-observations-source.json", text: next.raw, mime: "application/json" });
+  controls();
+}
+async function loadBenchObservations() {
+  const file = $("benchObservationSource").files[0], kind = $("benchOpenKind").value || "template";
+  if (!file) return;
+  const rev = ++benchObservationRead;
+  try {
+    if (file.size > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
+    const bytes = await file.arrayBuffer();
+    if (rev !== benchObservationRead) return;
+    if (bytes.byteLength > MAX_BENCH_OBSERVATION_BYTES) throw Error("Bench observations are limited to 4 MiB.");
+    const raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const next = openBenchObservations(raw, kind);
+    if (rev === benchObservationRead) installBenchObservations(next);
+  } catch (e) { if (rev === benchObservationRead) { error(String(e.message || e)); controls(); } }
 }
 function error(message) { $("error").textContent = message; $("error").hidden = false; }
 function invalidateThermalPoint() {
@@ -5061,7 +5171,7 @@ function measuredMechanicsResult(parent, r) {
 }
 function calibrationResult(parent, r) {
   if (r.calibration?.schema === "ftx-strip-calibration-report/1") return stripCalibrationResult(parent, r);
-  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2", "ftx-cylinder-calibration-report/3", "ftx-cylinder-calibration-report/4", "ftx-cylinder-calibration-report/5"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
+  if (["ftx-cylinder-calibration-report/1", "ftx-cylinder-calibration-report/2", "ftx-cylinder-calibration-report/3", "ftx-cylinder-calibration-report/4", "ftx-cylinder-calibration-report/5", "ftx-cylinder-calibration-report/6"].includes(r.calibration?.schema)) return cylinderCalibrationResult(parent, r);
   if (r.calibration?.schema === "ftx-membrane-plasticity-calibration-report/1") return permanentStretchResult(parent, r);
   if (["ftx-swatch-calibration-report/1", "ftx-bending-calibration-report/1", "ftx-friction-calibration-report/1"].includes(r.calibration?.schema)) {
     return measuredMechanicsResult(parent, r);
@@ -5310,6 +5420,7 @@ function cylinderCalibrationResult(parent, r) {
   const fixedPlasticity = c.schema === "ftx-cylinder-calibration-report/3";
   const identifiedPlasticity = c.schema === "ftx-cylinder-calibration-report/4";
   const jointHistory = c.schema === "ftx-cylinder-calibration-report/5";
+  const panelBending = c.schema === "ftx-cylinder-calibration-report/6";
   const parallel = fixedPlasticity || identifiedPlasticity || jointHistory;
   const history = parallel || c.schema === "ftx-cylinder-calibration-report/2";
   const errors = table(parent, "Observed cylindrical-holder channel errors — independent partitions",
@@ -5319,6 +5430,7 @@ function cylinderCalibrationResult(parent, r) {
       metric(quality?.rms_scaled), metric(quality?.peak_scaled)]);
   }
   const params = table(parent, jointHistory ? "Jointly identified permanent stretch and Maxwell recovery" :
+    panelBending ? "Identified directional panel-bending coefficients" :
     identifiedPlasticity ? "Identified directional yield and hardening" :
     history ? "Identified canonical shell and Maxwell branch parameters" : "Identified canonical shell parameters",
     ["Property", ...(history && !identifiedPlasticity ? ["Maxwell branch"] : []), "Unit", "Lower bound", "Candidate value", "Upper bound"]);
@@ -5382,6 +5494,9 @@ function cylinderCalibrationResult(parent, r) {
   const note = document.createElement("p");
   note.textContent = "Each prediction solves the 3D wrapped cylindrical shell with isometric polygon chord radius, " +
     "explicit pretension offset, tare subtraction and prescribed axial/twist holder trajectories. " +
+    (panelBending ? "Selected directional panel-bending coefficients use the original bending model and preferred curvature. " +
+      "The complete declared stiffness box remains positive definite, and unselected bending observations and scalar seam rigidity stay fixed. " +
+      "Finite-difference identification retains independent FIT/CHECK and mesh-refinement gates; no curvature validity range is inferred. " : "") +
     (history ? (jointHistory ? "Selected permanent-set and Maxwell recovery coefficients are jointly identified from the complete cyclic holder history. The elastic tensor, network qualification and all unselected observations remain unchanged. Both families share one source receipt and the same FIT-only support. Plastic and Maxwell dissipation remain separate; neither is automatically converted to heat. " :
       identifiedPlasticity ? "The independently qualified generalized-Maxwell recovery law remains fixed. " : "Rate-dependent coefficients retain the explicitly supplied generalized-Maxwell branches. ") +
       (identifiedPlasticity ? "Only the selected directional yield and hardening coefficients are identified from the complete cyclic holder history. Unselected plastic observations, the equilibrium tensor and recovery sources remain unchanged. " +
@@ -5403,6 +5518,7 @@ function cylinderCalibrationResult(parent, r) {
     ...(fixedPlasticity ? { permanent_stretch_law: "Preserved; not identified" } : {}),
     ...(identifiedPlasticity ? { permanent_stretch_law: "Selected yield and hardening identified", recovery_law: "Preserved; not identified" } : {}),
     ...(jointHistory ? { permanent_stretch_law: "Jointly identified selected yield and hardening", recovery_law: "Jointly identified selected Maxwell coefficients" } : {}),
+    ...(panelBending ? { panel_bending: "Selected directional stiffnesses identified; kinematics and preferred curvature preserved" } : {}),
     ...(c.input?.policy?.sensitivity === "adjoint" ? { sensitivity: "adjoint" } : {}),
     ...(c.adjoint_solves > 0 ? { adjoint_solves: c.adjoint_solves } : {}),
     ...(c.temporal_refinement ? { temporal_refinement: c.temporal_refinement } : {}),
@@ -5516,6 +5632,7 @@ function show(op, msg, request) {
     $("interfacesSummary").textContent = `Staged calibrated pair in ${JSON.parse(r.interfaces_json).length} retained contact pair(s). Freeze selections & bind to apply.`;
   } else {
     const pairCalibration = op === "calibrate" && r.binding?.kind === "interface";
+    if (op === "benchKit") setBenchGeneratedTemplates(msg.files);
     if (op === "treatment") preparedTreatment = typeof r.pattern_json === "string" ? r.pattern_json : null;
     if (pairCalibration) {
       calibratedPair = r.interface_json;
@@ -8369,7 +8486,9 @@ async function execute(op, studio = null) {
       const preset = $("benchKitPreset")?.value || "";
       msg.benchRequest = preset ? JSON.stringify({ preset }) : await read(`${op}Request`);
     }
-    else if (op === "benchIngest") msg.benchRequest = await read("benchIngestRequest");
+    else if (op === "benchIngest") msg.benchRequest = benchObservationMode() === "form" ?
+      buildBenchObservations(benchObservationSource, benchObservationFields(), { confirmed: $("benchObservedConsent").checked }) :
+      await read("benchIngestRequest");
     else if (op === "screen") msg.screenRequest = guidedScreenMode() ?
       buildMaterialScreenRequest(guidedScreenInput()) : await read("screenRequest");
     else if (op === "study" || op === "scenario") {
@@ -8457,7 +8576,7 @@ async function execute(op, studio = null) {
           if (has("coverageBridges")) msg.thermalBridges = await read("coverageBridges");
         }
       }
-      if (op === "cut" || op === "price") msg.options = await read("cutOptions");
+      if (op === "cut" || op === "price") msg.options = rollOptionsMode() === "form" ? authoredRollOptions() : await read("cutOptions");
       if (op === "cut") {
         const marker = Number($("rollPreview").value || "1");
         if (!Number.isSafeInteger(marker) || marker < 1) throw Error("Preview marker number must be a positive integer.");
@@ -9480,6 +9599,7 @@ async function loadStudioExample() {
     transfer.items.add(new File([JSON.stringify({copies: 1, gap_mm: 4, edge_margin_mm: 10, end_margin_mm: 10,
       nesting: {passes: 2, work_limit: 2500000}})], "bolero-roll-options.json", {type: "application/json"}));
     $("cutOptions").files = transfer.files;
+    $("rollOptionsMode").value = "file"; clear(["rollOptionsDraft"]);
     $("query").value = "linen";
     $("selection").value = text({id: studioLinen, allow_estimates: false});
     controls();
@@ -9647,8 +9767,48 @@ for (const id of [...originDomainFields.flat(), ...originRationaleFields, "origi
     invalidate(["linearizeOrigin"], true);
   });
 }
+$("benchOpenSource").onclick = loadBenchObservations;
+$("benchUseGenerated").onclick = () => {
+  const file = benchGeneratedTemplates[Number($("benchGeneratedTemplate").value)];
+  if (!file) return;
+  try { installBenchObservations(openBenchObservations(file.text, "template")); }
+  catch (e) { error(String(e.message || e)); }
+};
+$("benchSaveObservations").onclick = () => {
+  try {
+    const raw = buildBenchObservations(benchObservationSource, benchObservationFields(), { complete: false });
+    clear(["benchObservationSave"]);
+    link("benchObservationSave", $("benchObservationFiles"), { name: "bench-observations.json", text: raw, mime: "application/json" });
+    $("benchObservationSaveStatus").textContent = "Saved current readings. Blank fields remain incomplete; native ingestion has not qualified this record.";
+  } catch (e) { error(String(e.message || e)); }
+};
+$("benchObservationMode").addEventListener("change", () => invalidateBenchObservations());
+$("benchIngestRequest").addEventListener("change", () => {
+  $("benchObservationMode").value = "file"; invalidateBenchObservations();
+});
+for (const id of ["benchObservationSource", "benchOpenKind"]) $(id).addEventListener("change", () => {
+  ++benchObservationRead; controls();
+});
+for (const [key] of BENCH_FIELDS) for (const event of ["input", "change"]) {
+  $("bench" + key).addEventListener(event, () => invalidateBenchObservations());
+}
+$("benchObservedConsent").addEventListener("change", () => invalidateBenchObservations(false));
+$("rollOptionsMode").addEventListener("change", () => { clear(["rollOptionsDraft"]); invalidate(["cut", "price"], true); });
+for (const suffix of rollOptionFields) for (const event of ["input", "change"]) {
+  $("roll" + suffix).addEventListener(event, () => {
+    clear(["rollOptionsDraft"]);
+    if (rollOptionsMode() === "form") invalidate(["cut", "price"], true); else controls();
+  });
+}
+$("saveRollOptions").onclick = () => {
+  try {
+    const text = authoredRollOptions();
+    clear(["rollOptionsDraft"]);
+    link("rollOptionsDraft", $("rollOptionsFiles"), { name: "roll-options.json", text, mime: "application/json" });
+  } catch (e) { error(String(e.message || e)); }
+};
 for (const [id, operation] of [["compressionRequest", "pressure"], ["compressionLayer", "pressure"], ["calibrationRequest", "calibrate"],
-  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"], ["benchIngestRequest", "benchIngest"]]) {
+  ["calibrationMode", "calibrate"], ["calibrationEstimates", "calibrate"], ["stripFitRequest", "stripFit"], ["cylinderFitRequest", "cylinderFit"]]) {
   $(id).addEventListener(id === "compressionLayer" ? "input" : "change", () => {
     if (preparedBy === operation) {
       resetOriginSource();
@@ -9741,6 +9901,7 @@ for (const [id, keys] of Object.entries({ measurements:["bodyCheck","exports","f
       $("selectedStockFiles").replaceChildren(); $("selectedStockNote").hidden = true;
     }
     if (id === "studyRequest") $("studyMode").value = "file";
+    if (id === "cutOptions") { $("rollOptionsMode").value = "file"; clear(["rollOptionsDraft"]); }
     if (id === "microclimateRequest") $("microclimateMode").value = "file";
     if (id === "viscoRequest") $("viscoMode").value = "file";
     if (id === "screenRequest") $("screenMode").value = "file";
@@ -10010,5 +10171,6 @@ if (roundToken && /^[0-9a-f]{32}$/.test(roundToken) && roundOrigin !== "null" &&
   sender.postMessage({ type: `${handoffType}-ready`, token: roundToken }, roundOrigin);
 } else roundToken = null;
 window.addEventListener("pagehide", () => { clearPhotoEvidence(); clearRoundSources(); resetGuidedFit(); ++savedStudyRead;
-  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy"]); });
+  ++benchObservationRead;
+  pending = null; ++epoch; worker?.terminate(); clear(["bind", ...operations, "studySave", "savedStudy", "benchObservationSource", "benchObservationSave", "rollOptionsDraft"]); });
 start();

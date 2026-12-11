@@ -489,7 +489,8 @@ self.onmessage = async ({ data: msg }) => {
             "ftx-cylinder-calibration/2": "ftx-cylinder-calibration-report/2",
             "ftx-cylinder-calibration/3": "ftx-cylinder-calibration-report/3",
             "ftx-cylinder-calibration/4": "ftx-cylinder-calibration-report/4",
-            "ftx-cylinder-calibration/5": "ftx-cylinder-calibration-report/5"
+            "ftx-cylinder-calibration/5": "ftx-cylinder-calibration-report/5",
+            "ftx-cylinder-calibration/6": "ftx-cylinder-calibration-report/6"
           }[json(msg.stripRequest).schema];
           if (!expectedSchema || result.calibration?.schema !== expectedSchema || typeof result.calibration.accepted !== "boolean") {
             throw Error("Rebuild web/pkg: cylinder calibration decision does not match the requested model.");

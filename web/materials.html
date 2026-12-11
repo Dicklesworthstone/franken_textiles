@@ -312,7 +312,7 @@ This dedicated control uses the request's <code>allow_estimates</code> value to 
 Review candidate coefficients, held-out residuals, local sensitivity, mesh changes and any rejection reasons below.
 Only an accepted result publishes a frozen selection for section 2. These planar ideal-grip calculations do not identify
 wrinkling, grip slip, bending, rate dependence or hysteresis.</p>
-<label>Inverse cylindrical-holder request JSON (<code>ftx-cylinder-calibration/1</code>, <code>/2</code>, <code>/3</code>, <code>/4</code> or <code>/5</code>) <input id="cylinderFitRequest" type="file" accept=".json,application/json"></label>
+<label>Inverse cylindrical-holder request JSON (<code>ftx-cylinder-calibration/1</code> through <code>/6</code>; <code>/6</code> identifies directional panel bending) <input id="cylinderFitRequest" type="file" accept=".json,application/json"></label>
 <button id="cylinderFit" data-command="cylinderFit" disabled>Identify a candidate from cylindrical-holder cycles</button>
 <p class="note">Identify caller-selected canonical orthotropic membrane and isotropic hinge-bending parameters against the
 3D cylindrical-holder shell model with isometric polygon chord radius, pretension offset, tare subtraction and held-out
@@ -343,7 +343,85 @@ missing body friction, unobserved permanent-deformation properties or clamp-slip
 <button id="benchKit" data-command="benchKit" disabled>Generate bench worksheet &amp; SVG checklist</button>
 <label>Protocol design JSON (<code>ftx-doe-design/1</code>, <code>ftx-strip-calibration/1</code>, or bench request) <input id="benchCheckDesignRequest" type="file" accept=".json,application/json"></label>
 <button id="benchCheckDesign" data-command="benchCheckDesign" disabled>Check Fisher-information excitation (D-optimal)</button>
-<label>Measured bench observations JSON (<code>ftx-bench-observations/1</code>) <input id="benchIngestRequest" type="file" accept=".json,application/json"></label>
+<label>Enter bench observations <select id="benchObservationMode"><option value="file">Use a complete observations file (advanced)</option>
+<option value="form">Record or edit observations here</option></select></label>
+<label id="benchIngestFileField">Measured bench observations JSON (<code>ftx-bench-observations/1</code>) <input id="benchIngestRequest" type="file" accept=".json,application/json"></label>
+<div id="benchObservationForm" hidden>
+<h4>Record actual specimen measurements</h4>
+<label>Current generated kit <select id="benchGeneratedTemplate" disabled></select></label>
+<button id="benchUseGenerated" type="button" disabled>Start a blank record from this kit</button>
+<label>Open as <select id="benchOpenKind"><option value="template">New observations from a template; clear planned values</option>
+<option value="observations">Reopen my recorded observations or incomplete draft</option></select></label>
+<label>Observation template or saved record <input id="benchObservationSource" type="file" accept=".json,application/json"></label>
+<button id="benchOpenSource" type="button" disabled>Open in recorder</button>
+<p class="note">Generate a kit above, or open its <code>observations_template.json</code>. New records start with blank measurements,
+conditioning, instrument uncertainties and CHECK limits. Reopen mode retains your recorded values, evidence classes and synthetic-data flag;
+it does not verify them. Opening a valid source explicitly replaces the current draft. Invalid files leave your draft intact.</p>
+<p id="benchObservationIdentity" role="status">No specimen template selected.</p>
+<p id="benchObservationUnits" class="note"></p>
+<div id="benchObservationSourceFiles" class="links"></div>
+<fieldset><legend>Actual specimen and conditioning</legend><div class="study-fields">
+<label>Lot / batch <input id="benchLot" type="text" maxlength="2048"></label>
+<label>Supplier / specimen source <input id="benchSupplier" type="text" maxlength="2048"></label>
+<label>Observation date <input id="benchDate" type="date"></label>
+<label>Relative humidity (%) <input id="benchHumidity" type="text" inputmode="decimal"></label>
+<label>Temperature (°C) <input id="benchTemperature" type="text" inputmode="decimal"></label>
+<label>Conditioning duration (hours) <input id="benchHours" type="text" inputmode="decimal"></label>
+<label>Relative operator uncertainty (fraction) <input id="benchOperatorSigma" type="text" inputmode="decimal"></label>
+</div><p class="note">Use material and apparatus identifiers only; do not enter a wearer's name or other personal information.
+Uncertainty and acceptance limits are your explicit acquisition protocol. A fraction of 0.02 means 2%; the recorder supplies no default.</p></fieldset>
+<fieldset><legend>Areal mass</legend><div class="study-fields">
+<label>Instrument uncertainty (source mass unit) <input id="benchMassSigma" type="text" inputmode="decimal"></label>
+<label>Maximum relative CHECK residual <input id="benchMassLimit" type="text" inputmode="decimal"></label>
+<label>FIT readings, at least three <textarea id="benchMassFit" rows="2"></textarea></label>
+<label>Independent CHECK readings, at least one <textarea id="benchMassCheck" rows="2"></textarea></label>
+</div></fieldset>
+<fieldset><legend>Unloaded stack-caliper thickness</legend><div class="study-fields">
+<label>Number of plies <input id="benchPlies" type="text" inputmode="numeric"></label>
+<label>Instrument uncertainty on total stack height <input id="benchThicknessSigma" type="text" inputmode="decimal"></label>
+<label>Maximum relative CHECK residual <input id="benchThicknessLimit" type="text" inputmode="decimal"></label>
+<label>FIT total stack heights, at least three <textarea id="benchThicknessFit" rows="2"></textarea></label>
+<label>Independent CHECK total stack heights <textarea id="benchThicknessCheck" rows="2"></textarea></label>
+</div><p class="note">Record total stack heights in the retained unit. Native ingestion divides by the actual ply count.
+Presser-foot or otherwise pressure-loaded thickness cannot qualify unloaded contact thickness.</p></fieldset>
+<fieldset><legend>Peirce cantilever observations</legend><div class="study-fields">
+<label>Actual incline angle (degrees) <input id="benchBendingAngle" type="text" inputmode="decimal"></label>
+<label>Overhang reading uncertainty <input id="benchBendingSigma" type="text" inputmode="decimal"></label>
+<label>Maximum relative CHECK residual <input id="benchBendingLimit" type="text" inputmode="decimal"></label>
+</div><label>One sample per line: sample ID, direction in degrees, overhang, FIT or CHECK
+<textarea id="benchBendingRows" rows="6" spellcheck="false"></textarea></label>
+<p class="note">Use at least three FIT samples covering 0° and 90°, plus an independent CHECK. A 45° bending sample is optional.
+Every sample needs a unique ID. Commas or tabs separate table columns; IDs cannot contain either.</p></fieldset>
+<fieldset><legend>Inclined-plane slip observations</legend><div class="study-fields">
+<label>Actual body / form counterface <input id="benchBodyCounterface" type="text" maxlength="2048"></label>
+<label>Body / form angle uncertainty <input id="benchBodySigma" type="text" inputmode="decimal"></label>
+<label>Maximum absolute body / form CHECK residual in μ <input id="benchBodyLimit" type="text" inputmode="decimal"></label>
+<label>Body / form FIT angles, at least three <textarea id="benchBodyFit" rows="2"></textarea></label>
+<label>Body / form independent CHECK angles <textarea id="benchBodyCheck" rows="2"></textarea></label>
+<label>Actual self-friction counterface <input id="benchSelfCounterface" type="text" maxlength="2048"></label>
+<label>Self-friction angle uncertainty <input id="benchSelfSigma" type="text" inputmode="decimal"></label>
+<label>Maximum absolute self-friction CHECK residual in μ <input id="benchSelfLimit" type="text" inputmode="decimal"></label>
+<label>Self-friction FIT angles, at least three <textarea id="benchSelfFit" rows="2"></textarea></label>
+<label>Self-friction independent CHECK angles <textarea id="benchSelfCheck" rows="2"></textarea></label>
+</div></fieldset>
+<fieldset><legend>Directional weighted-strip observations</legend><div class="study-fields">
+<label>Force uncertainty (N) <input id="benchStripForceSigma" type="text" inputmode="decimal"></label>
+<label>Length / width uncertainty (source length unit) <input id="benchStripLengthSigma" type="text" inputmode="decimal"></label>
+<label>Maximum relative CHECK force residual <input id="benchStripLimit" type="text" inputmode="decimal"></label>
+</div><label>One load station per line: strip ID, direction in degrees, original width, original gauge length, FIT or CHECK, load N, extension, measured mid-gauge width (optional)
+<textarea id="benchStripRows" rows="8" spellcheck="false"></textarea></label>
+<p class="note">Repeat a strip ID for its successive load stations, preserving its direction, original dimensions and FIT/CHECK role.
+Supply 0°, 90° and 45° FIT strips and an independent CHECK strip. At least one axial FIT station needs an actual mid-gauge width reading.
+Leave the final column empty when width was not measured. No force, extension or width is calculated by this form.</p></fieldset>
+<p class="note">Scalar reading lists accept commas, spaces or newlines. Keep FIT and held-out CHECK readings independent.
+The source's material identity, composition, construction and evidence classes are retained. Existing unlike-material friction and
+apparatus notes survive reopening unchanged; use the complete-file workflow to author those optional fields.</p>
+<label><input id="benchObservedConsent" type="checkbox"> I checked these recorded observations, their units, uncertainty and independent CHECK limits; stack thickness was measured unloaded</label>
+<button id="benchSaveObservations" type="button" disabled>Save current observations / incomplete draft</button>
+<p id="benchObservationSaveStatus" class="note" role="status"></p><div id="benchObservationFiles" class="links"></div>
+<p class="note">A draft preserves blank numeric fields as <code>null</code> and cannot be ingested until completed.
+Saving a record does not qualify a material. The existing native ingestion performs reduction and held-out checks before returning a frozen selection.</p>
+</div>
 <button id="benchIngest" data-command="benchIngest" disabled>Ingest bench measurements into frozen selection</button>
 <p class="note">Choose all three materials to download one ZIP with linen, leather and knit worksheets, printable checklists,
 blank observations and all three Fisher certificates. Each certificate checks a planning protocol; it does not contain measured fabric properties.
@@ -591,7 +669,35 @@ Elastic hold window is report-only over the last N accepted gravity steps on the
 <button id="fold" data-command="fold" disabled>Re-drape on this body</button>
 </div><div>
 <h3>Cutting, purchasing and sewing</h3>
+<label>Roll-planning source <select id="rollOptionsMode"><option value="file">Use an options file (advanced)</option>
+<option value="form">Set roll planning here</option></select></label>
+<div id="rollOptionsForm" hidden>
+<div class="study-fields">
+<label>Complete garment copies <input id="rollCopies" type="number" min="1" max="4096" step="1" value="1"></label>
+<label>Gap between cut outlines (mm) <input id="rollGap" type="number" min="0" step="any" value="2"></label>
+<label>Unused margin at each selvage (mm) <input id="rollEdge" type="number" min="0" step="any" value="5"></label>
+<label>Unused margin at each marker end (mm) <input id="rollEnd" type="number" min="0" step="any" value="10"></label>
+<label>Optional seam allowance override (mm) <input id="rollAllowance" type="number" min="0" step="any" placeholder="Keep the pattern's allowances"></label>
+<label>Planning width <select id="rollWidthBasis"><option value="nominal">Nominal source width</option>
+<option value="reported_lower_bound">Source-reported lower width bound</option></select></label>
+<label>Maximum length of each marker (m, optional) <input id="rollMaximumLength" type="number" min="0" step="any" placeholder="No marker-length limit"></label>
+<label><input id="rollNesting" type="checkbox"> Compact cut outlines with bounded nesting</label>
+<label>Nesting passes <input id="rollNestingPasses" type="number" min="1" max="8" step="1" value="3" disabled></label>
+<label>Nesting work per marker <input id="rollNestingWork" type="number" min="1" max="20000000" step="1" value="1000000" disabled></label>
+<label><input id="rollConsolidate" type="checkbox" disabled> Try combining complete bounded markers</label>
+<label>Shared marker-consolidation work <input id="rollConsolidationWork" type="number" min="1" max="20000000" step="1" value="1000000" disabled></label>
+</div>
+<p class="note">These declared allowances feed Plan rolls and Compare whole-order costs for the current bound garment.
+Each material supplies its own qualified width; a requested lower bound must be present in its source.
+Marker limits include both end margins and never split a physical pattern piece.
+Whole-marker consolidation requires nesting and an explicit marker-length limit. Bounded search retains a complete layout;
+its report distinguishes calculated layout savings from a proof of optimality.</p>
+<button id="saveRollOptions" type="button">Download these roll settings</button><div id="rollOptionsFiles" class="links"></div>
+</div>
 <label>Roll-planning options JSON <input id="cutOptions" type="file" accept=".json,application/json"></label>
+<p class="note">Selecting a file switches direct roll planning to that original file and preserves the form draft.
+Use the file path for exact material-specific grain-reversal permissions or a qualified knife program.
+Material-comparison studies retain their independently chosen roll policy.</p>
 <p class="note">Set <code>maximum_marker_length_m</code> in the options to place complete pieces across separate markers within a cutting-table or continuous-cut limit. Purchasing normally combines markers of the same material into one order; optional supplier allocation can distribute whole markers across qualified offers.</p>
 <p class="note">To fill unused space across those markers, add <code>nesting.consolidate_markers: {"work_limit":100000}</code>
 to the nesting options. The bounded search tries to absorb a complete later marker into an earlier same-material marker without

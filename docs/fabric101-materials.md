@@ -559,6 +559,42 @@ execution is required to establish those numerical results; source review alone 
 calibration. This increment does not close raw Fabric-101 acquisition, damage, grip-slip,
 physical coupon or garment-fit qualification.
 
+### Identify directional panel bending (`/6`)
+
+An explicit `"schema": "ftx-cylinder-calibration/6"` request identifies selected
+`bending_warp`, `bending_weft`, `bending_coupling` and `bending_twist` coefficients of an
+existing complete `orthotropic_quadratic_patch/1` or `orthotropic_normal_patch/1` material.
+Each selected coefficient must already have a source-qualified observation and requires
+`replace_existing: true`; the inverse model does not invent a missing tensor or its kinematics.
+Optional scalar membrane targets can share the same five-parameter budget, retaining the existing
+scalar fitter's complete-tensor estimate and shared-domain publication. History laws and
+scalar seam-rigidity targets remain outside this version.
+
+All trial tensors must be positive definite throughout the declared search box: direct and twist
+stiffness bounds are strictly positive, while signed coupling is bounded by the smallest admitted
+direct stiffnesses. Finite-difference sensitivity is required. Every trial retains the original
+normal/vector bending model, preferred-curvature values and untouched source observations; scalar
+seam rigidity is fixed. The ordinary production cylinder solver supplies reactions and deformation.
+
+For example, the target portion of a complete source-bearing request can be:
+
+```json
+"targets": [
+  {"parameter": "bending_warp", "bounds": [0.001, 0.008]},
+  {"parameter": "bending_coupling", "bounds": [-0.0005, 0.0005]}
+]
+```
+
+The original three-start, excitation, doubled-mesh, independent CHECK and FIT-only strain replay
+gates still decide publication. Only selected bending observations become estimates under the
+calibration source; unselected tensor coefficients and preferred curvature remain unchanged.
+The ordinary material authority enforces the selected quantities' FIT-only Green-strain support,
+intersecting earlier identified limits; missing or mismatched source/domain metadata refuses.
+The original bending-law applicability remains a separate limit: this strain receipt is not a newly
+qualified curvature range. Native commands, the portable API and the materials workbench use the same `/6` request and
+report, including refused decisions and exact downloads. The numerical model does not establish
+measured Fabric-101 calibration, damaged-material behavior, clamp mechanics or physical garment fit.
+
 ## Focused checks
 
 `crates/ftx-pattern/tests/fabric101_catalog.rs` verifies the 96-row subset, exact representative
