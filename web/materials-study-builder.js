@@ -2547,14 +2547,15 @@ function workbenchStudyBundle(value) {
         throw Error("Supplemental accepted-fit replay requires original primary measurements and a valid arm angle.");
       }
       if (own(request, "measurementAcceptedPose")) {
-        const pose = object(request.measurementAcceptedPose, ["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "hand_pose", "thumb_pose"], [], "Supplemental accepted-fit pose");
+        const pose = object(request.measurementAcceptedPose, ["arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"], [], "Supplemental accepted-fit pose");
         if (!Object.keys(pose).length
           || (own(pose, "legs") && !["standing", "seated", "squat"].includes(pose.legs))
           || (own(pose, "leg_fraction") && (!Number.isFinite(pose.leg_fraction) || pose.leg_fraction < 0 || pose.leg_fraction > 1))
           || (own(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning))
           || (own(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider))
+          || (own(pose, "foot_collider") && !["convex", "ankle"].includes(pose.foot_collider))
           || (own(pose, "hand_pose") && !["open", "tucked"].includes(pose.hand_pose))) {
-          throw Error("Supplemental accepted-fit pose needs valid leg, skinning, hand-collider, hand-pose and thumb-pose settings.");
+          throw Error("Supplemental accepted-fit pose needs valid leg, skinning, hand-collider, foot-collider, hand-pose and thumb-pose settings.");
         }
         if (own(pose, "thumb_pose")) checkedThumbPose(pose.thumb_pose);
         if (own(pose, "arm_pose")) checkedArmPose(pose.arm_pose);
@@ -2563,7 +2564,7 @@ function workbenchStudyBundle(value) {
       throw Error("Supplemental accepted-fit pose metadata requires an accepted body-fit source.");
     }
     if (own(request, "measurementPose")) {
-      const pose = object(request.measurementPose, ["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "hand_pose", "thumb_pose"],
+      const pose = object(request.measurementPose, ["arm_abduction_deg", "arm_pose", "legs", "leg_fraction", "skinning", "hand_collider", "foot_collider", "hand_pose", "thumb_pose"],
         ["arm_abduction_deg", "legs", "leg_fraction"], "Supplemental preview pose");
       if (!own(request, "measurementPrimary") || own(request, "measurementAcceptedFit")
         || !Number.isFinite(pose.arm_abduction_deg) || pose.arm_abduction_deg < 0 || pose.arm_abduction_deg > 180
@@ -2571,8 +2572,9 @@ function workbenchStudyBundle(value) {
         || pose.leg_fraction < 0 || pose.leg_fraction > 1
         || (own(pose, "skinning") && !["lbs", "dqs"].includes(pose.skinning))
         || (own(pose, "hand_collider") && !["convex", "wrist", "palm", "knuckle", "full"].includes(pose.hand_collider))
+        || (own(pose, "foot_collider") && !["convex", "ankle"].includes(pose.foot_collider))
         || (own(pose, "hand_pose") && !["open", "tucked"].includes(pose.hand_pose))) {
-        throw Error("Supplemental preview pose needs original primary measurements, valid arm, leg, skinning, hand-collider, hand-pose and thumb-pose settings, and no accepted fit.");
+        throw Error("Supplemental preview pose needs original primary measurements, valid arm, leg, skinning, hand-collider, foot-collider, hand-pose and thumb-pose settings, and no accepted fit.");
       }
       if (own(pose, "thumb_pose")) checkedThumbPose(pose.thumb_pose);
       if (own(pose, "arm_pose")) checkedArmPose(pose.arm_pose);

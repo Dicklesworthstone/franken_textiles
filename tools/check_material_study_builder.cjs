@@ -5136,10 +5136,12 @@ test('saved study accepted-fit pose metadata validates, freezes and refuses inva
   delete previewBase.measurementAcceptedFit;delete previewBase.measurementArmDeg;
   const previewSaved=parse(build({...previewBase,measurementPose:{arm_abduction_deg:40,legs:'standing',leg_fraction:1,hand_collider:'palm'}},workbenchModel()));
   assert.equal(previewSaved.request.measurementPose.hand_collider,'palm');
-  const fullAccepted=parse(build({...base,measurementAcceptedPose:{hand_collider:'full'}},workbenchModel()));
+  const fullAccepted=parse(build({...base,measurementAcceptedPose:{hand_collider:'full',foot_collider:'convex'}},workbenchModel()));
   assert.equal(fullAccepted.request.measurementAcceptedPose.hand_collider,'full');
-  const fullPreview=parse(build({...previewBase,measurementPose:{arm_abduction_deg:40,legs:'standing',leg_fraction:1,hand_collider:'full'}},workbenchModel()));
+  assert.equal(fullAccepted.request.measurementAcceptedPose.foot_collider,'convex');
+  const fullPreview=parse(build({...previewBase,measurementPose:{arm_abduction_deg:40,legs:'standing',leg_fraction:1,hand_collider:'full',foot_collider:'convex'}},workbenchModel()));
   assert.equal(fullPreview.request.measurementPose.hand_collider,'full');
+  assert.equal(fullPreview.request.measurementPose.foot_collider,'convex');
   const thumbPose={left_rotation_vector_rad:[0,-0.35,0],right_rotation_vector_rad:[0,0.35,0]};
   const thumbAccepted=parse(build({...base,measurementAcceptedPose:{hand_collider:'full',thumb_pose:thumbPose}},workbenchModel()));
   assert.deepEqual(JSON.parse(JSON.stringify(thumbAccepted.request.measurementAcceptedPose.thumb_pose)),thumbPose);
@@ -5172,6 +5174,8 @@ test('saved study accepted-fit pose metadata validates, freezes and refuses inva
     {...base,measurementAcceptedPose:{skinning:'hybrid'}},
     {...base,measurementAcceptedPose:{hand_collider:'mitten'}},
     {...previewBase,measurementPose:{arm_abduction_deg:40,legs:'standing',leg_fraction:1,hand_collider:'mitten'}},
+    {...base,measurementAcceptedPose:{foot_collider:'shoe'}},
+    {...previewBase,measurementPose:{arm_abduction_deg:40,legs:'standing',leg_fraction:1,foot_collider:'shoe'}},
     {...base,measurementAcceptedPose:{thumb_pose:null}},
     {...base,measurementAcceptedPose:{thumb_pose:{left_rotation_vector_rad:[0,0,0]}}},
     {...base,measurementAcceptedPose:{thumb_pose:{left_rotation_vector_rad:[0,0,0],right_rotation_vector_rad:[0,0,0],extra:1}}},

@@ -216,6 +216,10 @@ onmessage = async (ev) => {
       if (!["convex", "wrist", "palm", "knuckle", "full"].includes(handCollider)) {
         throw new Error("Choose convex, wrist, palm, knuckle or full hand collider.");
       }
+      const footCollider = msg.footCollider ?? "convex";
+      if (!["convex", "ankle"].includes(footCollider)) {
+        throw new Error("Choose convex or ankle foot collider.");
+      }
       const handPose = msg.handPose ?? "open";
       if (!["open", "tucked"].includes(handPose)) {
         throw new Error("Choose open or tucked hand pose.");
@@ -225,6 +229,7 @@ onmessage = async (ev) => {
         leg_fraction: msg.legFraction ?? 1, max_settle_steps: msg.maxSettleSteps ?? 0,
         ...(skinning !== "lbs" ? { skinning } : {}),
         ...(handCollider !== "convex" ? { hand_collider: handCollider } : {}),
+        ...(footCollider !== "convex" ? { foot_collider: footCollider } : {}),
         ...(handPose !== "open" ? { hand_pose: handPose } : {}),
         ...(msg.thumbPose !== undefined ? { thumb_pose: checkedThumbPose(msg.thumbPose) } : {}),
         ...(msg.armPose !== undefined ? { arm_pose: checkedArmPose(msg.armPose) } : {}) };
@@ -542,7 +547,7 @@ onmessage = async (ev) => {
       }
       const configured = (!imported && armDeg !== 35) ||
         settings.legs !== "standing" || settings.leg_fraction !== 1 || skinning !== "lbs" ||
-        handCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
+        handCollider !== "convex" || footCollider !== "convex" || handPose !== "open" || settings.thumb_pose !== undefined || settings.arm_pose !== undefined ||
         settings.max_settle_steps !== 0 || settings.elastic_hold_steps !== undefined || settings.time_subdivision !== undefined ||
         settings.newton_strategy !== undefined || settings.integrator !== undefined ||
         settings.step_s !== undefined || settings.sew_steps !== undefined ||

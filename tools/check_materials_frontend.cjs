@@ -1519,7 +1519,7 @@ async function pageModule({roundToken=null,traceToken=null}={}) {
   const e = Object.fromEntries(ids.map(id => [id, new Element()]));
   for(const id of ['studyPieces','guidedDesignPieces','guidedDesignVertices','guidedDesignCurveControls','guidedDesignAfterSeams','guidedDesignMaterials'])
     Object.defineProperty(e[id],'selectedOptions',{get:()=>e[id].children.filter(option=>option.selected)});
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='8';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -2221,7 +2221,7 @@ test('material body handoff retains exact model, report and pose until explicit 
   p.e.studyBodySource.value='accepted';p.e.studyBodySource.handlers.change();
   await p.e.scenario.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+raw+',"arm_abduction_deg":50,"hand_collider":"convex"}');
+    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+raw+',"arm_abduction_deg":50,"hand_collider":"convex","foot_collider":"convex"}');
   assert.deepEqual([...new Uint8Array(p.current().messages.at(-1).bytes)],[3,5,7]);p.emit(scenarioReport());
   p.e.body.files=[new Blob([new Uint8Array([11])])];p.e.body.handlers.change();
   assert.equal(p.e.bodyFitConsent.checked,false);assert.equal(p.e.fold.disabled,true);
@@ -2722,7 +2722,7 @@ test('preview-pose tape studies retain exact measurements and explicit arm and l
     assert.equal(p.e[op].disabled,false,'The explicit preview-pose source needs no hand-authored body request');
     await p.e[op].onclick();const msg=p.current().messages.at(-1);
     assert.equal(msg.measurements,'{"schema":"ftx-scenario-body/1","measurements":'+raw+
-      ',"arm_abduction_deg":'+angle+',"legs":"seated","leg_fraction":0.25,"hand_collider":"convex"}');
+      ',"arm_abduction_deg":'+angle+',"legs":"seated","leg_fraction":0.25,"hand_collider":"convex","foot_collider":"convex"}');
     assert.equal(msg.measurementAcceptedFit,undefined);
   }
 });
@@ -2769,7 +2769,7 @@ test('supplemental fusion retains a preview tape pose and refuses malformed pose
   const p=await pageModule();await p.load();scenarioInputs(p);p.e.studyBodySource.value='preview';p.e.studyBodySource.handlers.change();
   p.e.supplementalFiles.files=[new Blob(['{"records":[]}'])];p.e.supplementalConsent.checked=true;
   p.e.bodyArmDeg.value='0';p.e.drapeLegs.value='seated';p.e.drapeLegFraction.value='0.25';await p.e.scenario.onclick();
-  const msg=p.current().messages.at(-1);assert.deepEqual(plain(msg.measurementPose),{...pose,hand_collider:'convex'});assert.equal(msg.measurementPrimary,'{"length":10.0}');
+  const msg=p.current().messages.at(-1);assert.deepEqual(plain(msg.measurementPose),{...pose,hand_collider:'convex',foot_collider:'convex'});assert.equal(msg.measurementPrimary,'{"length":10.0}');
 });
 test('compiled WASM preview-pose studies fuse real evidence and reproduce native manufacturing and scenario reports',
   {skip:process.env.FTX_REAL_WASM!=='1'||!process.env.FTX_PREVIEW_STUDY_DIR||!process.env.FTX_ANNY_MODEL},async()=>{
@@ -2820,7 +2820,7 @@ test('selected accepted body supplies the same exact source to manufacturing, si
   assert.equal(p.e.study.disabled,false);assert.equal(p.e.scenario.disabled,false);
   p.select('scenarioBody','{}');p.e.scenarioBody.files[0].arrayBuffer=()=>{throw Error('unused request read');};
   const expected='{"schema":"ftx-scenario-body/1","measurements":'+measurements+
-    ',"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex"}',calls=[],freed=[];
+    ',"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex","foot_collider":"convex"}',calls=[],freed=[];
   let result;
   const w=await workerModule({bindings:{default:async()=>{},
     WebBody:class {constructor(bytes){assert.deepEqual([...bytes],[3,5,7]);}free(){freed.push('body');}},
@@ -2843,7 +2843,7 @@ test('selected accepted body supplies the same exact source to manufacturing, si
   p.e.bodyFitConsent.checked=true;p.e.bodyFitConsent.handlers.change();
   await p.e.scenario.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex"}');
+    '{"schema":"ftx-scenario-body/1","measurements":{},"accepted_body_fit":'+fit+',"arm_abduction_deg":50,"hand_collider":"convex","foot_collider":"convex"}');
 });
 
 test('selected accepted studies refuse missing association, malformed sources and invalid pose without falling back', async () => {
@@ -6185,7 +6185,7 @@ function draftingPage({traceToken=null,materialToken=null,photoToken=null,bodyTo
   const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
   assert.equal(new Set(ids).size,ids.length,'index.html must not contain duplicate element IDs');
   const e=Object.fromEntries(ids.map(id=>[id,new Element()]));
-  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
+  e.drapeLegs.value='standing';e.drapeLegFraction.value='1';e.drapeSkinning.value='lbs';e.drapeHands.value='convex';if(e.drapeFeet)e.drapeFeet.value='convex';if(e.drapeHandPose)e.drapeHandPose.value='open';e.drapeNewtonStrategy.value='projected';e.drapeNedoIterations.value='30';e.drapeIntegrator.value='implicit_euler';e.drapeRhoInf.value='0';e.maxSettleSteps.value='0';e.elasticHoldSteps.value='0';
   e.bodyArmDeg.value='35'; // Match the actual HTML default; explicit blank inputs still refuse.
   e.drapeArmLeft.value='35';e.drapeArmRight.value='35';
   e.timeMaxHalvings.value='8';e.timeMaxTrials.value='4096';
@@ -22703,7 +22703,7 @@ test('selected-body design saves preserve the live request and unfused measureme
   assert.equal(JSON.parse(bundle.request.studyRequest).schema,'ftx-design-study/1');assert.equal(bundle.request.onBody,true);
   assert.equal(bundle.request.measurementPrimary,primary);
   assert.equal(bundle.request.measurementSources,JSON.stringify([supplemental]));assert.equal(bundle.request.measurementConsent,true);
-  assert.deepEqual(bundle.request.measurementPose,{arm_abduction_deg:50,arm_pose:{left_abduction_deg:15,right_abduction_deg:85},legs:'seated',leg_fraction:0.25,hand_collider:'convex'});
+  assert.deepEqual(bundle.request.measurementPose,{arm_abduction_deg:50,arm_pose:{left_abduction_deg:15,right_abduction_deg:85},legs:'seated',leg_fraction:0.25,hand_collider:'convex',foot_collider:'convex'});
   assert.deepEqual(bundle.body_model,{sha256:require('node:crypto').createHash('sha256').update(Buffer.from([1,3,5])).digest('hex'),byte_length:3});
   await p.e.study.onclick();const sent=p.current().messages.at(-1);
   assert.deepEqual(savedMessageInputs(sent),bundle.request,'Save and Run must assemble identical sources');
@@ -24506,7 +24506,7 @@ test('opt-in DQS skinning routes through fold_up_configured, invalidates stale d
   st.e.supplementalFiles.files = [new Blob([extra])]; st.e.supplementalFiles.handlers.change();
   st.e.supplementalConsent.checked = true; st.e.supplementalConsent.handlers.change();
   const { bundle } = await savedStudyDownload(st);
-  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex' });
+  assert.deepEqual(bundle.request.measurementPose, { arm_abduction_deg: 35, legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
   assert.equal(JSON.parse(bundle.request.measurements).skinning, 'dqs');
   await st.e.study.onclick();
   const studyMsg = st.current().messages.at(-1);
@@ -25236,7 +25236,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   // Default standing / 1 / lbs / convex emits canonical convex hand collider on scenario body wire JSON.
   await p.e.study.onclick();
   assert.equal(p.current().messages.at(-1).measurements,
-    '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit + ',"arm_abduction_deg":40,"hand_collider":"convex"}');
+    '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit + ',"arm_abduction_deg":40,"hand_collider":"convex","foot_collider":"convex"}');
   p.emit({ alternatives: [] }, [{ name: 'body-input.json', text: '{}' }]);
   assert.equal(p.live.size, 1);
 
@@ -25249,7 +25249,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   const nonDefaultMsg = p.current().messages.at(-1);
   assert.equal(nonDefaultMsg.measurements,
     '{"schema":"ftx-scenario-body/1","measurements":' + primary + ',"accepted_body_fit":' + fit +
-    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex"}');
+    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex","foot_collider":"convex"}');
   const inFlight = p.current();
   p.e.drapeSkinning.value = 'lbs'; p.e.drapeSkinning.handlers.change();
   assert.equal(inFlight.dead, true, 'changing drapeSkinning must cancel in-flight accepted-fit study worker');
@@ -25261,7 +25261,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   p.e.supplementalConsent.checked = true; p.e.supplementalConsent.handlers.change();
   p.e.bodyFitConsent.checked = true; p.e.bodyFitConsent.handlers.change();
   const { bundle } = await savedStudyDownload(p);
-  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex' });
+  assert.deepEqual(bundle.request.measurementAcceptedPose, { legs: 'seated', leg_fraction: 0.5, skinning: 'dqs', hand_collider: 'convex', foot_collider: 'convex' });
 
   const calls = [], merged = '{"schema":"fabric-measurements/1","fused":{"chest":{"value_mm":540}}}';
   const w = await workerModule({ bindings: {
@@ -25274,7 +25274,7 @@ test('accepted-fit study body preserves default wire JSON, forwards non-default 
   assert.equal(ok.type, 'result', ok.message);
   assert.equal(calls.at(-1),
     '{"schema":"ftx-scenario-body/1","measurements":' + merged + ',"accepted_body_fit":' + fit +
-    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex"}');
+    ',"arm_abduction_deg":40,"legs":"seated","leg_fraction":0.5,"skinning":"dqs","hand_collider":"convex","foot_collider":"convex"}');
   const bad = await w.send({ ...bundle.request, request: 702, bytes: new ArrayBuffer(8), measurementAcceptedPose: { skinning: 'bogus' } });
   assert.equal(bad.type, 'error');
   assert.match(bad.message, /accepted-fit pose/i);
@@ -26006,7 +26006,7 @@ test('study body source forwards opt-in hand_collider in preview and accepted mo
   await p.e.scenario.onclick();
   assert.equal(p.e.error.hidden, true);
   const supMsg = p.current().messages.at(-1);
-  assert.deepEqual(plain(supMsg.measurementAcceptedPose), { hand_collider: 'full' });
+  assert.deepEqual(plain(supMsg.measurementAcceptedPose), { hand_collider: 'full', foot_collider: 'convex' });
 
   // Worker accepts valid hand_collider on both measurementPose and measurementAcceptedPose, and refuses mitten.
   const calls = [], merged = '{"schema":"fabric-measurements/1","fused":{"chest":{"value_mm":540}}}';
@@ -26035,6 +26035,115 @@ test('study body source forwards opt-in hand_collider in preview and accepted mo
     measurementAcceptedPose: { hand_collider: 'full' } });
   assert.equal(okAcc.type, 'result', okAcc.message);
   assert.equal(JSON.parse(calls.at(-1)).hand_collider, 'full');
+});
+
+test('opt-in foot_collider wires fail-closed across both workbenches, workers, handoffs and study body requests', async () => {
+  // 1. Material workbench fold: default convex omits footCollider; ankle dispatches, renders and invalidates.
+  const p = await pageModule(); await p.load(); await p.bind(); p.select('measurements'); p.select('fit');
+  p.e.body.files = [new Blob([new Uint8Array([1])])];
+  await p.e.fold.onclick();
+  assert.equal(p.current().messages.at(-1).footCollider, undefined);
+  p.emit({ settled: true, foot_collider: 'convex', body: { legs: 'standing', leg_fraction: 1 } },
+    [{ name: 'sim_report.json', text: '{}', mime: 'application/json' }]);
+  const fSec = section(p, 'fold');
+  assert.equal(JSON.parse(fSec.children[1].textContent).foot_collider, 'convex');
+
+  p.e.drapeFeet.value = 'ankle'; p.e.drapeFeet.handlers.change();
+  assert.equal(fSec.hidden, true, 'changing drapeFeet must invalidate prior fold');
+  await p.e.fold.onclick();
+  assert.equal(p.current().messages.at(-1).footCollider, 'ankle');
+
+  p.e.drapeFeet.value = 'shoe';
+  const beforeBad = p.current().messages.length;
+  await p.e.fold.onclick();
+  assert.equal(p.current().messages.length, beforeBad);
+  assert.match(p.e.error.textContent, /foot collider/i);
+
+  // 2. Materials worker routes convex -> legacy fold_up, ankle -> fold_up_configured, refuses shoe.
+  const calls = [];
+  const mw = await workerModule({ bindings: {
+    default: () => Promise.resolve(),
+    WebBody: class { free() {} },
+    fold_up: () => { calls.push({ path: 'legacy' }); return { report: () => '{"settled":true}', viewer: () => '<html/>', free() {} }; },
+    fold_up_configured: (_b, _p, _m, _f, settings) => {
+      calls.push({ path: 'configured', settings: JSON.parse(settings) });
+      return { report: () => '{"settled":true}', viewer: () => '<html/>', free() {} };
+    },
+  } });
+  const baseFold = { type: 'fold', request: 1, bytes: new Uint8Array([1]).buffer, pattern: '{}', measurements: '{}', fit: '{}', selfContactMm: 2, twoStart: false, armDeg: 35 };
+  assert.equal((await mw.send(baseFold)).type, 'result');
+  assert.equal(calls.at(-1).path, 'legacy');
+  assert.equal((await mw.send({ ...baseFold, request: 2, bytes: new Uint8Array([1]).buffer, footCollider: 'ankle' })).type, 'result');
+  assert.equal(calls.at(-1).path, 'configured');
+  assert.equal(calls.at(-1).settings.foot_collider, 'ankle');
+  const badRes = await mw.send({ ...baseFold, request: 3, bytes: new Uint8Array([1]).buffer, footCollider: 'shoe' });
+  assert.equal(badRes.type, 'error');
+  assert.match(badRes.message, /foot collider/i);
+
+  // 3. Pattern workbench (index.html): dispatches ankle, renders Foot collider line, invalidates, preserves bidirectional handoffs.
+  const idx = draftingPage();
+  idx.worker.onmessage({ data: { type: 'ready', info: { zouave_bolero: { title: 'Bolero', style: {} } }, sheetDictionaries: [], dxf: 'built in', version: 'wasm' } });
+  idx.e.bodyFile.files = [new Blob([new Uint8Array([1])])];
+  await idx.e.bodyFile.handlers.change();
+  idx.worker.onmessage({ data: { type: 'bodyReady', request: idx.messages.findLast(m => m.type === 'body').request } });
+  await idx.e.go.handlers.click();
+  idx.worker.onmessage({ data: { type: 'result', request: idx.messages.findLast(m => m.type === 'run').request,
+    res: { title: 'Bolero', status: 'CONVERGED', basis: {}, zip: 'r.zip' }, blobs: {}, foldable: true, bodyCheckable: true,
+    roundSources: { pattern: '{}', measurements: '{}', fit: '{}' } } });
+  idx.e.drapeFeet.value = 'ankle'; idx.e.drapeFeet.handlers.change();
+  idx.e.foldGo.handlers.click();
+  const foldMsg = idx.messages.findLast(m => m.type === 'fold');
+  assert.equal(foldMsg.footCollider, 'ankle');
+  const convexRep = { settled: true, flags: [], foot_collider: 'convex' };
+  idx.worker.onmessage({ data: { type: 'folded', request: foldMsg.request, report: convexRep, reportText: JSON.stringify(convexRep), viewer: '<html/>' } });
+  assert.match(idx.e.foldSummary.innerHTML, /Foot collider: convex/);
+  idx.e.drapeFeet.value = 'convex'; idx.e.drapeFeet.handlers.change();
+  assert.equal(idx.e.foldSummary.textContent, '', 'changing drapeFeet on index.html must invalidate prior fold');
+
+  const hToken = 'e'.repeat(32);
+  const hq = await pageModule({ roundToken: hToken });
+  const hFiles = { pattern: new Blob(['{"pieces":[{"id":"front"}]}']), measurements: new Blob(['{}']), fit: new Blob(['{}']) };
+  await hq.windowEvents.message({ origin: 'https://unit.invalid', source: hq.opener, data: {
+    type: 'ftx-round-sources', token: hToken, files: hFiles, bodySource: { model: new Blob([new Uint8Array([1])]) },
+    drapeSettings: { self_contact_mm: 2, two_start: false, arm_abduction_deg: 35, legs: 'standing', leg_fraction: 1, max_settle_steps: 0, foot_collider: 'ankle' } } });
+  assert.equal(hq.e.drapeFeet.value, 'ankle');
+
+  const revToken = 'f'.repeat(32);
+  const rev = draftingPage({ materialToken: revToken });
+  rev.worker.onmessage({ data: { type: 'ready', info: { zouave_bolero: { title: 'Bolero', style: {} } }, sheetDictionaries: [], dxf: 'built in', version: 'wasm' } });
+  await rev.windowEvents.message({ origin: 'https://unit.invalid', source: rev.opener, data: {
+    type: 'ftx-material-pattern', token: revToken, pattern: new Blob(['{"pieces":[]}']), source_sha256: '7'.repeat(64),
+    evaluatedInputs: { fit: new Blob(['{}']), measurements: new Blob(['{}']), model: new Blob([new Uint8Array([1])]),
+      drapeSettings: { self_contact_mm: 2, two_start: false, arm_abduction_deg: 35, legs: 'standing', leg_fraction: 1, max_settle_steps: 0, foot_collider: 'ankle' } } } });
+  assert.equal(rev.e.drapeFeet.value, 'ankle');
+
+  const badRevToken = '1'.repeat(32);
+  const badRev = draftingPage({ materialToken: badRevToken });
+  badRev.worker.onmessage({ data: { type: 'ready', info: { zouave_bolero: { title: 'Bolero', style: {} } }, sheetDictionaries: [], dxf: 'built in', version: 'wasm' } });
+  await badRev.windowEvents.message({ origin: 'https://unit.invalid', source: badRev.opener, data: {
+    type: 'ftx-material-pattern', token: badRevToken, pattern: new Blob(['{"pieces":[]}']), source_sha256: '8'.repeat(64),
+    evaluatedInputs: { fit: new Blob(['{}']), measurements: new Blob(['{}']), model: new Blob([new Uint8Array([1])]),
+      drapeSettings: { self_contact_mm: 2, two_start: false, arm_abduction_deg: 35, legs: 'standing', leg_fraction: 1, max_settle_steps: 0, foot_collider: 'shoe' } } } });
+  assert.equal(badRev.e.drapeFeet.value, 'convex');
+  assert.match(badRev.e.traceImportText.textContent, /incomplete/i);
+
+  // 4. Scenario study body request: default convex emits foot_collider='convex', ankle omits it, shoe refuses.
+  const sp = await pageModule(); await sp.load(); scenarioInputs(sp);
+  sp.e.studyBodySource.value = 'preview'; sp.e.studyBodySource.handlers.change();
+  await sp.e.scenario.onclick();
+  assert.equal(JSON.parse(sp.current().messages.at(-1).measurements).foot_collider, 'convex');
+  sp.emit(scenarioReport());
+  const scenSection = section(sp, 'Fresh drape and heat alternatives');
+  assert.equal(scenSection.hidden, false);
+  sp.e.drapeFeet.value = 'ankle'; sp.e.drapeFeet.handlers.change();
+  assert.equal(scenSection.hidden, true);
+  await sp.e.scenario.onclick();
+  assert.equal(Object.hasOwn(JSON.parse(sp.current().messages.at(-1).measurements), 'foot_collider'), false);
+  sp.e.drapeFeet.value = 'shoe';
+  const beforeBadScen = sp.current().messages.length;
+  await sp.e.scenario.onclick();
+  assert.equal(sp.current().messages.length, beforeBadScen);
+  assert.match(sp.e.error.textContent, /foot collider/i);
 });
 
 test('strip history, cylinder experiment and fold summaries surface opt-in exact_exponential relaxation without altering defaults', async () => {
