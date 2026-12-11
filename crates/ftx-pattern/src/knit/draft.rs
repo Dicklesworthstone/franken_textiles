@@ -1269,6 +1269,17 @@ pub fn draft_seamless_raglan_tube(
     }
     let est_loop_mm = 2.6 * wale_pitch;
     let emit_passes = half_gauge || spec.back_neck_short_row_pairs > 0;
+    let effective_wale_pitch_mm = profile.needle_pitch_mm.max(wale_pitch);
+    // On half-gauge child tubes, widening the left edge leftward (`left = prev_left - 1`)
+    // jumps the Back->Front turnaround from `b(2*prev_left + 1)` to `f(2*(prev_left - 1))`,
+    // creating a 2-needle skipped interior float (`2 * effective_wale_pitch_mm`). Whenever that
+    // exceeds `profile.child_float_cap_mm` (coarse 7E/hand-knit gauges with pitch > 6.0 mm),
+    // keep `left` pinned at `-(chest_st / 4)` so widening grows strictly on the right edge
+    // (turnaround span 0, knit/tuck step span <= 1) while staying within the same `required_span`.
+    let pin_left_for_child_float = half_gauge
+        && spec.wearer_age_class.is_child()
+        && 2.0 * effective_wale_pitch_mm > profile.child_float_cap_mm;
+    let pinned_left = -((chest_st / 2) / 2);
 
     let mut stitches = Vec::new();
     let mut passes = Vec::new();
@@ -1288,7 +1299,11 @@ pub fn draft_seamless_raglan_tube(
                       next_id: &mut u32|
      -> Result<(), Refusal> {
         let half = per_bed / 2;
-        let left = -half;
+        let left = if pin_left_for_child_float {
+            pinned_left
+        } else {
+            -half
+        };
         let right = left + per_bed - 1;
         let mut cur_front = BTreeMap::new();
         let mut cur_back = BTreeMap::new();
@@ -2157,6 +2172,14 @@ pub fn draft_branched_raglan_pullover(
         stitches: Vec::new(),
         passes: Vec::new(),
     };
+    let effective_wale_pitch_mm = profile.needle_pitch_mm.max(pitch);
+    // On coarse-gauge half-gauge child sleeves (`2 * effective_wale_pitch_mm > child_float_cap_mm`),
+    // widening leftward produces a 2-needle Back->Front turnaround float above the 12 mm cap.
+    // When right-edge-only growth stays within <= 1 logical wale/round (so connected split
+    // increases remain single-edge), pin each sleeve's left edge at `branch.left`.
+    let pin_left_for_child_float = torso.wearer_age_class.is_child()
+        && 2.0 * effective_wale_pitch_mm > profile.child_float_cap_mm
+        && arm_width - cuff_st / 2 <= sleeve_growth_rounds as i32;
     let mut previous: [BTreeMap<(Bed, i32), u32>; 3] = std::array::from_fn(|_| BTreeMap::new());
     for course in 0..=lower_rounds {
         for (index, branch) in branches.iter().enumerate() {
@@ -2167,7 +2190,11 @@ pub fn draft_branched_raglan_pullover(
             let t = f64::from(local.saturating_sub(branch.rib + 1)) / f64::from(branch.growth);
             let width = branch.initial_width
                 + (f64::from(branch.width - branch.initial_width) * t).round() as i32;
-            let left = branch.left + (branch.width - width) / 2;
+            let left = if pin_left_for_child_float {
+                branch.left
+            } else {
+                branch.left + (branch.width - width) / 2
+            };
             let mut parents = BTreeMap::new();
             for bed in [Bed::Front, Bed::Back] {
                 for wale in left..left + width {
@@ -2213,12 +2240,26 @@ pub fn draft_branched_raglan_pullover(
     )?;
     let joined_width = full_width - 2;
     let neck_width = neck_st / 2;
+    let child_coarse_half_gauge = torso.wearer_age_class.is_child()
+        && 2.0 * effective_wale_pitch_mm > profile.child_float_cap_mm;
+    let mut prev_yoke_left = 1_i32;
+    let mut prev_yoke_width = joined_width;
     for step in 1..yoke_courses {
         let reduction = (f64::from(joined_width - neck_width) * f64::from(step)
             / f64::from(yoke_courses - 1))
         .round() as i32;
         let width = joined_width - reduction;
-        let left = 1 + reduction / 2;
+        let left = if child_coarse_half_gauge {
+            // Keep left-edge inward shift <= 1 logical wale/round so Back->Front turnaround
+            // `b(2*prev_left + 1) -> f(2*left)` stays span 0 (`|2*delta - 1| - 1 == 0`) instead of
+            // jumping 2+ skipped needles across `profile.child_float_cap_mm`.
+            let d = (prev_yoke_width - width).max(0);
+            (1 + reduction / 2).clamp(prev_yoke_left, prev_yoke_left + d.min(1))
+        } else {
+            1 + reduction / 2
+        };
+        prev_yoke_left = left;
+        prev_yoke_width = width;
         let right = left + width - 1;
         let mut parents = BTreeMap::new();
         for bed in [Bed::Front, Bed::Back] {
@@ -3694,6 +3735,126 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<RibKind>("\"rib2x2\"").unwrap(),
             RibKind::Rib2x2
+        );
+    }
+
+    #[test]
+    fn coarse_gauge_child_half_gauge_rib_and_pullover_respect_child_float_cap() {
+        use crate::knit::{KnitSwatchQualification, compile_knit_doc};
+        use crate::materials::{Evidence, Source};
+
+        // Hand-knit (4 mm pitch -> uncalibrated 15 w/100mm -> 6.67 mm wale pitch) and Kniterate 7E
+        // (16.5 w/100mm -> 6.06 mm wale pitch) both have `2 * wale_pitch > 12.0 mm`; child
+        // half-gauge ribbed tubes and branched pullovers must avoid 2-needle leftward turnaround
+        // floats so they compile cleanly within the 12.0 mm child-safety finger-snag cap.
+        let hand = MachineProfile::hand_knit(4.0);
+        let hand_gauge = hand.default_uncalibrated_gauge();
+        let rib_spec = RaglanPulloverSpec {
+            name: "child_hand_rib".to_string(),
+            wearer_age_class: WearerAgeClass::Child3To14,
+            neck_girth_mm: 200.0,
+            chest_girth_mm: 320.0,
+            yoke_depth_mm: 60.0,
+            body_length_below_arm_mm: 80.0,
+            collar_rib_courses: 8,
+            hem_rib_courses: 8,
+            rib_kind: RibKind::Rib1x1,
+            back_neck_short_row_pairs: 0,
+            cam_setting: 7.0,
+            yarn_id: "merino-2ply".to_string(),
+            carrier_id: CarrierId("1".to_string()),
+            has_hood_or_neck_drawstring: false,
+        };
+        let rib_doc = draft_seamless_raglan_tube(&rib_spec, &hand_gauge, &hand).unwrap();
+        let rib_bundle = compile_knit_doc(&rib_doc, &hand, None, None, None).unwrap();
+        assert!(
+            rib_bundle.vm_report.max_float_mm <= hand.child_float_cap_mm,
+            "hand-knit child rib max_float_mm {:.2} exceeded {:.2}",
+            rib_bundle.vm_report.max_float_mm,
+            hand.child_float_cap_mm
+        );
+
+        let k7 = MachineProfile::kniterate_7e();
+        let mut k7_gauge = k7.default_uncalibrated_gauge();
+        k7_gauge.relaxed_after_wash = true;
+        let k7_qual = KnitSwatchQualification {
+            id: "sw-merino-7e".to_string(),
+            material_sha256: "a".repeat(64),
+            machine_sha256: k7.canonical_sha256().unwrap(),
+            yarn_lot_id: "lot-7e".to_string(),
+            was_washed_and_blocked: true,
+            wales_per_100mm: k7_gauge.wales_per_100mm,
+            courses_per_100mm: k7_gauge.courses_per_100mm,
+            thickness_mm: 2.0,
+            cam_stitch_setting: 7.0,
+            wick_dispersion_mm: None,
+            shrinkage_axial_pct: None,
+            yarn_intake_drift_eps: Some(0.002),
+            yarn_intake_drift_sigma_eta: Some(0.015),
+            evidence: Evidence::Measured,
+            source: Source {
+                reference: "local:sw-merino-7e".to_string(),
+                accessed_on: "2026-12-11".to_string(),
+                note: "washed 7e test swatch".to_string(),
+            },
+            method: "flat dry 24h".to_string(),
+            conditioning: BTreeMap::new(),
+            allow_estimates: false,
+        };
+        let k7_rib_doc = draft_seamless_raglan_tube(&rib_spec, &k7_gauge, &k7).unwrap();
+        let k7_rib_bundle = compile_knit_doc(
+            &k7_rib_doc,
+            &k7,
+            Some(&k7_qual),
+            Some(&k7_qual.material_sha256),
+            None,
+        )
+        .unwrap();
+        assert!(
+            k7_rib_bundle.vm_report.max_float_mm <= k7.child_float_cap_mm,
+            "kniterate-7e child rib max_float_mm {:.2} exceeded {:.2}",
+            k7_rib_bundle.vm_report.max_float_mm,
+            k7.child_float_cap_mm
+        );
+
+        let pullover_spec = BranchedPulloverSpec {
+            torso: RaglanPulloverSpec {
+                name: "child_7e_pullover".to_string(),
+                wearer_age_class: WearerAgeClass::Child3To14,
+                neck_girth_mm: 240.0,
+                chest_girth_mm: 520.0,
+                yoke_depth_mm: 110.0,
+                body_length_below_arm_mm: 180.0,
+                collar_rib_courses: 4,
+                hem_rib_courses: 4,
+                rib_kind: RibKind::Rib1x1,
+                back_neck_short_row_pairs: 0,
+                cam_setting: 7.0,
+                yarn_id: "merino-7e".to_string(),
+                carrier_id: CarrierId("2".to_string()),
+                has_hood_or_neck_drawstring: false,
+            },
+            sleeve_cuff_girth_mm: 130.0,
+            sleeve_upper_arm_girth_mm: 190.0,
+            sleeve_length_mm: 200.0,
+            cuff_rib_courses: 4,
+            left_sleeve_carrier: CarrierId("1".to_string()),
+            right_sleeve_carrier: CarrierId("3".to_string()),
+        };
+        let po_doc = draft_branched_raglan_pullover(&pullover_spec, &k7_gauge, &k7).unwrap();
+        let po_bundle = compile_knit_doc(
+            &po_doc,
+            &k7,
+            Some(&k7_qual),
+            Some(&k7_qual.material_sha256),
+            None,
+        )
+        .unwrap();
+        assert!(
+            po_bundle.vm_report.max_float_mm <= k7.child_float_cap_mm,
+            "kniterate-7e child pullover max_float_mm {:.2} exceeded {:.2}",
+            po_bundle.vm_report.max_float_mm,
+            k7.child_float_cap_mm
         );
     }
 }
