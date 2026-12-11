@@ -329,6 +329,9 @@ pub fn plane_truncation_t(
 ) -> f64 {
     let s0 = normal.dot(v - plane) - min_dist;
     let s1 = s0 + normal.dot(dv);
+    if !s0.is_finite() || !s1.is_finite() || !gamma.is_finite() {
+        return 0.0;
+    }
     if s0 < 0.0 {
         return if s1 >= s0 { 1.0 } else { 0.0 };
     }
@@ -903,5 +906,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn plane_truncation_t_fails_closed_on_non_finite_inputs() {
+        let v = Vec3::new(0.0, 0.0, 0.01);
+        let normal = Vec3::new(0.0, 0.0, 1.0);
+        let plane = Vec3::ZERO;
+        assert_eq!(
+            plane_truncation_t(
+                v,
+                Vec3::new(0.0, 0.0, f64::NAN),
+                normal,
+                plane,
+                DEFAULT_DAT_GAMMA,
+                1e-3,
+            ),
+            0.0
+        );
+        assert_eq!(
+            plane_truncation_t(
+                v,
+                Vec3::new(0.0, 0.0, f64::NEG_INFINITY),
+                normal,
+                plane,
+                DEFAULT_DAT_GAMMA,
+                1e-3,
+            ),
+            0.0
+        );
+        assert_eq!(
+            plane_truncation_t(v, Vec3::new(0.0, 0.0, -0.02), normal, plane, f64::NAN, 1e-3,),
+            0.0
+        );
+        // Finite approaching step still truncates cleanly to gamma * s0 / (s0 - s1).
+        let t = plane_truncation_t(
+            v,
+            Vec3::new(0.0, 0.0, -0.018),
+            normal,
+            plane,
+            DEFAULT_DAT_GAMMA,
+            1e-3,
+        );
+        assert!((t - 0.5 * DEFAULT_DAT_GAMMA).abs() < 1e-12);
     }
 }

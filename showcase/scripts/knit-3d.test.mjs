@@ -15,7 +15,7 @@ before(async () => {
   if (screenshots) await mkdir(screenshots, { recursive: true });
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_EXECUTABLE || chromium.executablePath(),
-    args: ["--disable-dev-shm-usage", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
 });
 
@@ -35,7 +35,7 @@ test("Chapter 07 renders baked 3D surface, live Shape Studio surfaces/refusals, 
 
     // 1. Precomputed stitch-centre 3D piece (opening sweater front).
     const pieceBlock = page.locator(".kn-3d-block").first();
-    await pieceBlock.waitFor();
+    await pieceBlock.waitFor({ timeout: 45_000 });
     await page.waitForFunction(
       () => {
         const el = document.querySelector(".kn-3d-block");

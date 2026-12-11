@@ -19,6 +19,31 @@ export const FLAG_SIMULATE_420 = 0x04;
 export const FLAG_EMBED_FLAT_UV = 0x08;
 const KNOWN_FLAGS_MASK = FLAG_HARMONIC_GUTTER | FLAG_WELD_SEAMS | FLAG_SIMULATE_420 | FLAG_EMBED_FLAT_UV;
 export const MAX_ATLAS_DIM = 2048;
+const MAX_SAFE_DCT_INT = 4503599627370496; // 2^52, matching Rust `(1_i64 << 52)`
+
+const _f32ScratchBuf = new ArrayBuffer(4);
+const _f32Scratch = new Float32Array(_f32ScratchBuf);
+const _u32Scratch = new Uint32Array(_f32ScratchBuf);
+
+function nextUpF32(x: number): number {
+  const f = Math.fround(x);
+  if (Number.isNaN(f) || f === Infinity) return f;
+  if (f === 0) return 1.401298464324817e-45;
+  _f32Scratch[0] = f;
+  const bits = _u32Scratch[0];
+  _u32Scratch[0] = f > 0 ? bits + 1 : bits - 1;
+  return _f32Scratch[0];
+}
+
+function nextDownF32(x: number): number {
+  const f = Math.fround(x);
+  if (Number.isNaN(f) || f === -Infinity) return f;
+  if (f === 0) return -1.401298464324817e-45;
+  _f32Scratch[0] = f;
+  const bits = _u32Scratch[0];
+  _u32Scratch[0] = f < 0 ? bits + 1 : bits - 1;
+  return _f32Scratch[0];
+}
 
 export interface SeamPairList {
   side_a: number[];
@@ -269,29 +294,45 @@ export function idct2d(coeff: Float64Array, w: number, h: number, dst?: Float32A
 
 /** Compute `f32`-snapped padded 3D axis-aligned bounding box across frames (matches Rust `compute_bbox`). */
 export function computeSequenceBBox(frames: ArrayLike<number>[], vertices: number): BBox3 {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  if (frames.length === 0 || vertices <= 0) {
+    throw new Error("computeSequenceBBox requires non-empty frames and vertices > 0");
+  }
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   for (const frame of frames) {
+    if (frame.length < vertices * 3) {
+      throw new Error("Frame buffer shorter than vertices * 3");
+    }
     for (let i = 0; i < vertices * 3; i += 3) {
-      const x = frame[i], y = frame[i + 1], z = frame[i + 2];
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z;
-      if (z > maxZ) maxZ = z;
+      for (let c = 0; c < 3; c++) {
+        const v = frame[i + c];
+        if (!Number.isFinite(v)) {
+          throw new Error("Non-finite vertex coordinate in computeSequenceBBox");
+        }
+        if (v < min[c]) min[c] = v;
+        if (v > max[c]) max[c] = v;
+      }
     }
   }
   const pad = 1e-4;
-  const loX = Math.fround(minX - pad), loY = Math.fround(minY - pad), loZ = Math.fround(minZ - pad);
-  return {
-    min: [loX, loY, loZ],
-    max: [
-      Math.fround(Math.max(maxX + pad, loX + 2 * pad)),
-      Math.fround(Math.max(maxY + pad, loY + 2 * pad)),
-      Math.fround(Math.max(maxZ + pad, loZ + 2 * pad)),
-    ],
-  };
+  const outMin: [number, number, number] = [0, 0, 0];
+  const outMax: [number, number, number] = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    let lo = Math.fround(min[c] - pad);
+    let hi = Math.fround(Math.max(max[c] + pad, lo + 2 * pad));
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      throw new Error("Vertex coordinates exceed f32 bounding-box range");
+    }
+    if (lo > min[c]) lo = nextDownF32(lo);
+    if (hi < max[c]) hi = nextUpF32(hi);
+    if (hi <= lo) hi = nextUpF32(lo);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
+      throw new Error("Vertex coordinates exceed f32 bounding-box range");
+    }
+    outMin[c] = lo;
+    outMax[c] = hi;
+  }
+  return { min: outMin, max: outMax };
 }
 
 /** Extract flat 2D `(u, v) = (x, z)` metres array from a frame-0 cutting-board 3D buffer. */
@@ -1105,6 +1146,9 @@ export function analyzeWrinkleSpectrum(
 }
 
 function pushSignedVarint(out: number[], val: number) {
+  if (!Number.isSafeInteger(val) || Math.abs(val) > MAX_SAFE_DCT_INT) {
+    throw new Error(`Signed varint value out of safe integer range: ${val}`);
+  }
   let u = val >= 0 ? val * 2 : -val * 2 - 1;
   while (u >= 0x80) {
     out.push((u % 0x80) | 0x80);
@@ -1122,6 +1166,7 @@ function readSignedVarint(buf: Uint8Array, cur: { pos: number }): number {
     if (shift >= 53) throw new Error("Varint overflow in FTGV stream");
     const b = buf[cur.pos++];
     u += (b & 0x7f) * mul;
+    if (!Number.isSafeInteger(u)) throw new Error("Varint overflow in FTGV stream");
     if ((b & 0x80) === 0) break;
     mul *= 128;
     shift += 7;
@@ -1146,17 +1191,38 @@ export function buildZigzagOrder(width: number, height: number): Int32Array {
 
 function pushEmbeddedFlatUv(out: number[], atlas: PatternAtlas, mesh: GarmentMeshDescriptor) {
   const { flatUv, vertices, panels } = atlas;
+  if (vertices <= 0 || vertices > 0xffffffff) {
+    throw new Error(`Embedded flat_uv vertex count out of range: ${vertices}`);
+  }
+  if (panels.length > 0xffff || atlas.seamReversed.length > 0xffff) {
+    throw new Error("Embedded panel or seam count exceeds u16 limit");
+  }
   let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
   for (let v = 0; v < vertices; v++) {
     const u = flatUv[v * 2], w = flatUv[v * 2 + 1];
+    if (!Number.isFinite(u) || !Number.isFinite(w)) {
+      throw new Error("Non-finite flat_uv coordinate");
+    }
     if (u < uMin) uMin = u;
     if (u > uMax) uMax = u;
     if (w < vMin) vMin = w;
     if (w > vMax) vMax = w;
   }
-  const u0 = Math.fround(uMin), v0 = Math.fround(vMin);
-  const u1 = Math.fround(Math.max(uMax, uMin + 1e-5));
-  const v1 = Math.fround(Math.max(vMax, vMin + 1e-5));
+  let u0 = Math.fround(uMin), v0 = Math.fround(vMin);
+  let u1 = Math.fround(Math.max(uMax, uMin + 1e-5));
+  let v1 = Math.fround(Math.max(vMax, vMin + 1e-5));
+  if (!Number.isFinite(u0) || !Number.isFinite(v0) || !Number.isFinite(u1) || !Number.isFinite(v1)) {
+    throw new Error("flat_uv coordinates exceed f32 range");
+  }
+  if (u0 > uMin) u0 = nextDownF32(u0);
+  if (v0 > vMin) v0 = nextDownF32(v0);
+  if (u1 < uMax) u1 = nextUpF32(u1);
+  if (v1 < vMax) v1 = nextUpF32(v1);
+  if (u1 <= u0) u1 = nextUpF32(u0);
+  if (v1 <= v0) v1 = nextUpF32(v0);
+  if (!Number.isFinite(u0) || !Number.isFinite(v0) || !Number.isFinite(u1) || !Number.isFinite(v1)) {
+    throw new Error("flat_uv coordinates exceed f32 range");
+  }
   const spanU = u1 - u0, spanV = v1 - v0;
 
   const sortedNames = Object.keys(mesh.panels).sort(cmpCodeUnit);
@@ -1339,11 +1405,25 @@ export function encodeSequenceStream(
   options: EncodeOptions,
 ): EncodedSequenceStream {
   const { width, height, vertices, panels } = atlas;
+  if (frames.length === 0) throw new Error("encodeSequenceStream requires at least one frame");
+  if (options.bits !== 8 && options.bits !== 10 && options.bits !== 12 && options.bits !== 16) {
+    throw new Error(`Unsupported FTGV bit depth ${options.bits}`);
+  }
+  if (!Number.isFinite(options.freqCutoff)) {
+    throw new Error(`Non-finite freqCutoff ${options.freqCutoff}`);
+  }
   const bbox = computeSequenceBBox(frames, vertices);
   const levels = (1 << options.bits) - 1;
   const cutoff = Math.max(0.02, Math.min(1, options.freqCutoff));
   const cutoffSq = cutoff >= 0.9999 ? Infinity : 2 * cutoff * cutoff;
-  const qStep = options.dctQuantStep && options.dctQuantStep > 0 ? options.dctQuantStep : 2.0 / levels;
+  let qStep: number;
+  if (options.dctQuantStep === undefined || options.dctQuantStep === 0) {
+    qStep = 2.0 / levels;
+  } else if (Number.isFinite(options.dctQuantStep) && options.dctQuantStep >= 1e-12) {
+    qStep = options.dctQuantStep;
+  } else {
+    throw new Error(`dctQuantStep must be finite and >= 1e-12, got ${options.dctQuantStep}`);
+  }
   const embedFlatUv = options.embedFlatUv ?? false;
   const panelScans = panels.map(p => buildZigzagOrder(p.w, p.h));
 
@@ -1375,10 +1455,10 @@ export function encodeSequenceStream(
   const maskBytes = options.weldSeams ? Math.ceil(pairCount / 8) : 0;
   const prevSeamMask = new Uint8Array(maskBytes);
 
-  const prevQ: [Int32Array, Int32Array, Int32Array][] = panels.map(p => [
-    new Int32Array(p.w * p.h),
-    new Int32Array(p.w * p.h),
-    new Int32Array(p.w * p.h),
+  const prevQ: [Float64Array, Float64Array, Float64Array][] = panels.map(p => [
+    new Float64Array(p.w * p.h),
+    new Float64Array(p.w * p.h),
+    new Float64Array(p.w * p.h),
   ]);
   let totalCoeffsAll = 0;
   let zeroDeltasAll = 0;
@@ -1406,7 +1486,7 @@ export function encodeSequenceStream(
       for (let c = 0; c < 3; c++) {
         const block = extractPanelBlock(channels[c], width, p);
         const dct = dct2d(block, p.w, p.h);
-        const curQ = new Int32Array(blockLen);
+        const curQ = new Float64Array(blockLen);
         let zeroRun = 0;
         for (let s = 0; s < blockLen; s++) {
           const idx = scanOrder[s];
@@ -1414,9 +1494,18 @@ export function encodeSequenceStream(
           const kv = (idx - ku) / p.w;
           const nu = ku / Math.max(1, p.w - 1);
           const nv = kv / Math.max(1, p.h - 1);
-          const q = (ku + kv > 0 && nu * nu + nv * nv > cutoffSq) ? 0 : roundHalfAway(dct[idx] / qStep);
+          let q = 0;
+          if (!(ku + kv > 0 && nu * nu + nv * nv > cutoffSq)) {
+            q = roundHalfAway(dct[idx] / qStep);
+            if (!Number.isSafeInteger(q) || Math.abs(q) > MAX_SAFE_DCT_INT) {
+              throw new Error(`Quantized DCT coefficient overflows exact integer range for qStep ${qStep}`);
+            }
+          }
           curQ[idx] = q;
           const delta = fi === 0 ? q : q - prevQ[pi][c][idx];
+          if (!Number.isSafeInteger(delta) || Math.abs(delta) > MAX_SAFE_DCT_INT) {
+            throw new Error("Temporal DCT delta overflow");
+          }
           totalCoeffsAll++;
           if (delta === 0) {
             zeroDeltasAll++;
@@ -1500,10 +1589,10 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
   const maskBytes = weldSeams ? Math.ceil(pairCount / 8) : 0;
   const seamMask = new Uint8Array(maskBytes);
 
-  const prevQ: [Int32Array, Int32Array, Int32Array][] = panels.map(p => [
-    new Int32Array(p.w * p.h),
-    new Int32Array(p.w * p.h),
-    new Int32Array(p.w * p.h),
+  const prevQ: [Float64Array, Float64Array, Float64Array][] = panels.map(p => [
+    new Float64Array(p.w * p.h),
+    new Float64Array(p.w * p.h),
+    new Float64Array(p.w * p.h),
   ]);
 
   const outFrames: Float32Array[] = [];
@@ -1518,7 +1607,7 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
       const blockLen = p.w * p.h;
       const scanOrder = panelScans[pi];
       for (let c = 0; c < 3; c++) {
-        const curQ = fi === 0 ? new Int32Array(blockLen) : new Int32Array(prevQ[pi][c]);
+        const curQ = fi === 0 ? new Float64Array(blockLen) : new Float64Array(prevQ[pi][c]);
         let s = 0;
         let ended = false;
         while (cur.pos < bytes.length) {
@@ -1532,7 +1621,11 @@ function decodeSequenceInternal(atlas: PatternAtlas, bytes: Uint8Array, startPos
             if (s >= blockLen) throw new Error("Corrupt FTGV DCT coefficient overflow");
             const delta = readSignedVarint(bytes, cur);
             const idx = scanOrder[s];
-            curQ[idx] = (fi === 0 ? 0 : prevQ[pi][c][idx]) + delta;
+            const next = (fi === 0 ? 0 : prevQ[pi][c][idx]) + delta;
+            if (!Number.isSafeInteger(next) || Math.abs(next) > MAX_SAFE_DCT_INT) {
+              throw new Error("DCT coefficient accumulator overflow in FTGV stream");
+            }
+            curQ[idx] = next;
             s++;
           }
         }

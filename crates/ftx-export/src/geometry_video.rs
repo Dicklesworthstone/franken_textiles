@@ -451,20 +451,26 @@ pub fn compute_bbox(frames: &[Vec<[f64; 3]>]) -> Result<BBox3, GeometryVideoErro
     }
     let pad = 1e-4;
     for c in 0..3 {
-        let lo_f32 = (min[c] - pad) as f32;
+        let mut lo_f32 = (min[c] - pad) as f32;
         let mut hi_f32 = ((max[c] + pad).max(f64::from(lo_f32) + 2.0 * pad)) as f32;
         if !lo_f32.is_finite() || !hi_f32.is_finite() {
             return Err(GeometryVideoError::InvalidDimensions(
                 "vertex coordinates exceed f32 bounding-box range".to_string(),
             ));
         }
+        if f64::from(lo_f32) > min[c] {
+            lo_f32 = lo_f32.next_down();
+        }
+        if f64::from(hi_f32) < max[c] {
+            hi_f32 = hi_f32.next_up();
+        }
         if hi_f32 <= lo_f32 {
             hi_f32 = lo_f32.next_up();
-            if !hi_f32.is_finite() {
-                return Err(GeometryVideoError::InvalidDimensions(
-                    "vertex coordinates exceed f32 bounding-box range".to_string(),
-                ));
-            }
+        }
+        if !lo_f32.is_finite() || !hi_f32.is_finite() {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "vertex coordinates exceed f32 bounding-box range".to_string(),
+            ));
         }
         min[c] = f64::from(lo_f32);
         max[c] = f64::from(hi_f32);
@@ -1061,32 +1067,76 @@ fn weld_seams_from_mask(pos: &mut [[f64; 3]], seam_pairs: &[(usize, usize)], act
     }
 }
 
-fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &GarmentMeshInput) {
+fn write_embedded_flat_uv(
+    out: &mut Vec<u8>,
+    atlas: &PatternAtlas,
+    mesh: &GarmentMeshInput,
+) -> Result<(), GeometryVideoError> {
     let flat_uv = &atlas.flat_uv;
+    if flat_uv.is_empty() {
+        return Err(GeometryVideoError::EmptyInput("flat_uv"));
+    }
+    let vert_count = u32::try_from(flat_uv.len()).map_err(|_| {
+        GeometryVideoError::InvalidDimensions("flat_uv vertex count exceeds u32::MAX".to_string())
+    })?;
+    let panel_count = u16::try_from(atlas.panels.len()).map_err(|_| {
+        GeometryVideoError::InvalidDimensions("panel count exceeds u16::MAX".to_string())
+    })?;
+    let seam_count = u16::try_from(atlas.seam_reversed.len()).map_err(|_| {
+        GeometryVideoError::InvalidDimensions("seam count exceeds u16::MAX".to_string())
+    })?;
+
     let mut u_min = f64::INFINITY;
     let mut u_max = f64::NEG_INFINITY;
     let mut v_min = f64::INFINITY;
     let mut v_max = f64::NEG_INFINITY;
     for &[u, v] in flat_uv {
+        if !u.is_finite() || !v.is_finite() {
+            return Err(GeometryVideoError::InvalidDimensions(
+                "non-finite flat_uv coordinate".to_string(),
+            ));
+        }
         u_min = u_min.min(u);
         u_max = u_max.max(u);
         v_min = v_min.min(v);
         v_max = v_max.max(v);
     }
-    let u0 = u_min as f32;
-    let v0 = v_min as f32;
+    let mut u0 = u_min as f32;
+    let mut v0 = v_min as f32;
     let mut u1 = (u_max.max(u_min + 1e-5)) as f32;
     let mut v1 = (v_max.max(v_min + 1e-5)) as f32;
+    if !u0.is_finite() || !v0.is_finite() || !u1.is_finite() || !v1.is_finite() {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "flat_uv coordinates exceed f32 range".to_string(),
+        ));
+    }
+    if f64::from(u0) > u_min {
+        u0 = u0.next_down();
+    }
+    if f64::from(v0) > v_min {
+        v0 = v0.next_down();
+    }
+    if f64::from(u1) < u_max {
+        u1 = u1.next_up();
+    }
+    if f64::from(v1) < v_max {
+        v1 = v1.next_up();
+    }
     if u1 <= u0 {
         u1 = u0.next_up();
     }
     if v1 <= v0 {
         v1 = v0.next_up();
     }
+    if !u0.is_finite() || !v0.is_finite() || !u1.is_finite() || !v1.is_finite() {
+        return Err(GeometryVideoError::InvalidDimensions(
+            "flat_uv coordinates exceed f32 range".to_string(),
+        ));
+    }
     let span_u = f64::from(u1) - f64::from(u0);
     let span_v = f64::from(v1) - f64::from(v0);
 
-    out.extend_from_slice(&(flat_uv.len() as u32).to_le_bytes());
+    out.extend_from_slice(&vert_count.to_le_bytes());
     out.extend_from_slice(&u0.to_le_bytes());
     out.extend_from_slice(&v0.to_le_bytes());
     out.extend_from_slice(&u1.to_le_bytes());
@@ -1100,7 +1150,7 @@ fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &Garmen
     // Embed exact packed tile coordinates in encoder order so standalone decoders never suffer
     // floating-point tie-breaks on symmetric left/right panels.
     let sorted_names: Vec<&String> = mesh.panels.keys().collect();
-    out.extend_from_slice(&(atlas.panels.len() as u16).to_le_bytes());
+    out.extend_from_slice(&panel_count.to_le_bytes());
     for p in &atlas.panels {
         let name_idx = sorted_names.iter().position(|k| **k == p.name).unwrap_or(0) as u16;
         out.extend_from_slice(&name_idx.to_le_bytes());
@@ -1111,9 +1161,8 @@ fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &Garmen
     }
     // Embed 1 orientation bit per sorted seam (`1` = side_b reversed, `0` = forward) so
     // standalone decoding preserves both forward and reversed sewn seams identically.
-    let seam_count = atlas.seam_reversed.len();
-    out.extend_from_slice(&(seam_count as u16).to_le_bytes());
-    let orient_bytes = seam_count.div_ceil(8);
+    out.extend_from_slice(&seam_count.to_le_bytes());
+    let orient_bytes = (seam_count as usize).div_ceil(8);
     let mut orient = vec![0_u8; orient_bytes];
     for (idx, &rev) in atlas.seam_reversed.iter().enumerate() {
         if rev {
@@ -1121,6 +1170,7 @@ fn write_embedded_flat_uv(out: &mut Vec<u8>, atlas: &PatternAtlas, mesh: &Garmen
         }
     }
     out.extend_from_slice(&orient);
+    Ok(())
 }
 
 type EmbeddedLayout = (
@@ -1180,10 +1230,13 @@ fn read_embedded_flat_uv(
             "invalid embedded flat_uv bounds".to_string(),
         ));
     }
-    let need = n.checked_mul(4).ok_or_else(|| {
-        GeometryVideoError::CorruptStream("embedded flat_uv overflow".to_string())
-    })?;
-    if *pos + need + 2 > bytes.len() {
+    let need = n
+        .checked_mul(4)
+        .and_then(|v| v.checked_add(2))
+        .ok_or_else(|| {
+            GeometryVideoError::CorruptStream("embedded flat_uv overflow".to_string())
+        })?;
+    if bytes.len().saturating_sub(*pos) < need {
         return Err(GeometryVideoError::CorruptStream(
             "truncated embedded flat_uv payload".to_string(),
         ));
@@ -1202,7 +1255,7 @@ fn read_embedded_flat_uv(
     let tile_bytes = panel_count.checked_mul(10).ok_or_else(|| {
         GeometryVideoError::CorruptStream("embedded panel count overflow".to_string())
     })?;
-    if *pos + tile_bytes > bytes.len() {
+    if bytes.len().saturating_sub(*pos) < tile_bytes {
         return Err(GeometryVideoError::CorruptStream(
             "truncated embedded panel tiles".to_string(),
         ));
@@ -1217,7 +1270,7 @@ fn read_embedded_flat_uv(
         *pos += 10;
         tiles.push((name_idx, x0, y0, w, h));
     }
-    if *pos + 2 > bytes.len() {
+    if bytes.len().saturating_sub(*pos) < 2 {
         return Err(GeometryVideoError::CorruptStream(
             "truncated embedded seam orientation header".to_string(),
         ));
@@ -1225,7 +1278,7 @@ fn read_embedded_flat_uv(
     let seam_count = u16::from_le_bytes([bytes[*pos], bytes[*pos + 1]]) as usize;
     *pos += 2;
     let orient_bytes = seam_count.div_ceil(8);
-    if *pos + orient_bytes > bytes.len() {
+    if bytes.len().saturating_sub(*pos) < orient_bytes {
         return Err(GeometryVideoError::CorruptStream(
             "truncated embedded seam orientation bitmask".to_string(),
         ));
@@ -1450,7 +1503,7 @@ pub fn encode_sequence(
     debug_assert_eq!(out.len(), FTGV_HEADER_BYTES);
 
     if options.embed_flat_uv {
-        write_embedded_flat_uv(&mut out, atlas, mesh);
+        write_embedded_flat_uv(&mut out, atlas, mesh)?;
     }
 
     let panel_scans: Vec<Vec<usize>> = atlas
@@ -1765,7 +1818,7 @@ fn decode_sequence_at_offset(
     let mut out_frames = Vec::with_capacity(frame_count.min(4096));
     for fi in 0..frame_count {
         if weld_seams && mask_bytes > 0 {
-            if pos + mask_bytes > bytes.len() {
+            if bytes.len().saturating_sub(pos) < mask_bytes {
                 return Err(GeometryVideoError::CorruptStream(
                     "truncated seam mask".to_string(),
                 ));
@@ -1803,7 +1856,12 @@ fn decode_sequence_at_offset(
                                 "negative zero-run length".to_string(),
                             ));
                         }
-                        s = s.saturating_add(run as usize);
+                        let run_usize = usize::try_from(run).map_err(|_| {
+                            GeometryVideoError::CorruptStream(
+                                "DCT zero-run exceeds panel block size".to_string(),
+                            )
+                        })?;
+                        s = s.saturating_add(run_usize);
                         if s > block_len {
                             return Err(GeometryVideoError::CorruptStream(
                                 "DCT zero-run exceeds panel block size".to_string(),
@@ -1818,7 +1876,11 @@ fn decode_sequence_at_offset(
                         let delta = read_signed_varint(bytes, &mut pos)?;
                         let idx = scan[s];
                         let base = if fi == 0 { 0 } else { prev_q[pi][axis][idx] };
-                        cur_q[idx] = base.saturating_add(delta);
+                        cur_q[idx] = base.checked_add(delta).ok_or_else(|| {
+                            GeometryVideoError::CorruptStream(
+                                "DCT coefficient accumulator overflow".to_string(),
+                            )
+                        })?;
                         s += 1;
                     }
                 }
@@ -2587,6 +2649,11 @@ mod tests {
         let bbox = compute_bbox(&shifted_frames).unwrap();
         for c in 0..3 {
             assert!(bbox.max[c] > bbox.min[c]);
+            for f in &shifted_frames {
+                for p in f {
+                    assert!(bbox.min[c] <= p[c] && p[c] <= bbox.max[c]);
+                }
+            }
         }
         let shifted_atlas = build_pattern_atlas(
             &mesh,
@@ -2610,5 +2677,18 @@ mod tests {
                 .flat_map(|f| f.iter().flatten())
                 .all(|v| v.is_finite())
         );
+
+        // Flat UVs exceeding f32 range must refuse cleanly when embedding instead of writing Inf/NaN.
+        let mut huge_uv_atlas = shifted_atlas.clone();
+        huge_uv_atlas.flat_uv[0] = [1e300, 0.0];
+        assert!(matches!(
+            encode_sequence(
+                &huge_uv_atlas,
+                &mesh,
+                &shifted_frames,
+                GeometryVideoOptions::default(),
+            ),
+            Err(GeometryVideoError::InvalidDimensions(_))
+        ));
     }
 }

@@ -273,7 +273,13 @@ function KnitMeshCanvas({
     light.frame(centre, radius);
 
     let aspect = 1;
+    let lastW = 0;
+    let lastH = 0;
+    let suppressOrbitDraw = false;
     const draw = () => renderer.render(scene, camera);
+    const onOrbitChange = () => {
+      if (!suppressOrbitDraw) draw();
+    };
     const project = () => {
       const half = Math.max(size.y * 0.6, (Math.max(size.x, size.z) * 0.6) / Math.max(aspect, 0.4), 0.08);
       camera.left = -half * aspect;
@@ -282,14 +288,16 @@ function KnitMeshCanvas({
       camera.bottom = -half;
       camera.updateProjectionMatrix();
     };
-    const resize = () => {
+    const resize = (paint = true) => {
       const w = container.clientWidth;
       const h = container.clientHeight;
-      if (!w || !h) return;
+      if (!w || !h || (w === lastW && h === lastH)) return;
+      lastW = w;
+      lastH = h;
       aspect = w / h;
       renderer.setSize(w, h, false);
       project();
-      draw();
+      if (paint) draw();
     };
     const turn = (name: PieceView) => {
       const { yaw, lift } = PIECE_VIEWS[name];
@@ -301,20 +309,25 @@ function KnitMeshCanvas({
       camera.position
         .set(dist * Math.sin(yaw) * Math.cos(lift), dist * Math.sin(lift), dist * Math.cos(yaw) * Math.cos(lift))
         .add(centre);
-      orbit.update();
+      suppressOrbitDraw = true;
+      try {
+        orbit.update();
+      } finally {
+        suppressOrbitDraw = false;
+      }
       draw();
     };
     const view3d = fullControls(orbit, canvas, { paint: draw, home: () => turn(viewRef.current) });
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => resize(true));
     observer.observe(container);
-    orbit.addEventListener("change", draw);
+    orbit.addEventListener("change", onOrbitChange);
     const lost = (e: Event) => {
       e.preventDefault();
       setWebglFailed(true);
     };
     canvas.addEventListener("webglcontextlost", lost);
 
-    resize();
+    resize(false);
     turn(viewRef.current);
     onRenderMsRef.current?.(Math.round((performance.now() - t0) * 10) / 10);
 
@@ -331,7 +344,7 @@ function KnitMeshCanvas({
       controlsRef.current = null;
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
-      orbit.removeEventListener("change", draw);
+      orbit.removeEventListener("change", onOrbitChange);
       view3d.dispose();
       orbit.dispose();
       light.dispose();
@@ -610,9 +623,16 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
 
     const disposables: { dispose(): void }[] = [];
     let aspect = 1;
+    let lastW = 0;
+    let lastH = 0;
     let half = 0.48;
+    let sceneReady = false;
+    let suppressOrbitDraw = false;
     const centre = new T.Vector3(0, 0.55, 0);
     const draw = () => renderer.render(scene, camera);
+    const onOrbitChange = () => {
+      if (!suppressOrbitDraw && sceneReady) draw();
+    };
     const project = () => {
       camera.left = -half * aspect;
       camera.right = half * aspect;
@@ -620,14 +640,16 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
       camera.bottom = -half;
       camera.updateProjectionMatrix();
     };
-    const resize = () => {
+    const resize = (paint = true) => {
       const w = container.clientWidth;
       const h = container.clientHeight;
-      if (!w || !h) return;
+      if (!w || !h || (w === lastW && h === lastH)) return;
+      lastW = w;
+      lastH = h;
       aspect = w / h;
       renderer.setSize(w, h, false);
       project();
-      draw();
+      if (paint && sceneReady) draw();
     };
     const turn = (name: DrapeView) => {
       const { yaw, lift } = DRAPE_VIEWS[name];
@@ -638,13 +660,18 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
       camera.position
         .set(3.2 * Math.sin(yaw) * Math.cos(lift), 3.2 * Math.sin(lift), 3.2 * Math.cos(yaw) * Math.cos(lift))
         .add(centre);
-      orbit.update();
+      suppressOrbitDraw = true;
+      try {
+        orbit.update();
+      } finally {
+        suppressOrbitDraw = false;
+      }
       draw();
     };
     const view3d = fullControls(orbit, canvas, { paint: draw, home: () => turn(viewRef.current) });
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => resize(true));
     observer.observe(container);
-    orbit.addEventListener("change", draw);
+    orbit.addEventListener("change", onOrbitChange);
     const lost = (e: Event) => {
       e.preventDefault();
       setWebglFailed(true);
@@ -752,19 +779,20 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
         light.frame(centre, size.length() * 0.5);
 
         let shownFrame = -1;
-        const show = (f: number) => {
+        const show = (f: number, paint = true) => {
           const clamped = Math.max(0, Math.min(frameCount - 1, Math.round(f)));
           if (clamped === shownFrame) return;
           shownFrame = clamped;
           toThree(decoded.subarray(clamped * n * 3, (clamped + 1) * n * 3), clothPos);
           (clothGeom.getAttribute("position") as T.BufferAttribute).needsUpdate = true;
           clothGeom.computeVertexNormals();
-          draw();
+          if (paint) draw();
         };
 
-        stageRef.current = { show, turn };
-        resize();
-        show(frameRef.current);
+        stageRef.current = { show: f => show(f, true), turn };
+        sceneReady = true;
+        resize(false);
+        show(frameRef.current, false);
         turn(viewRef.current);
         setLoadMs(Math.round((performance.now() - t0) * 10) / 10);
       })
@@ -777,7 +805,7 @@ export function KnitChildDrape3D({ manifest }: { manifest: ChildKnitDrapeManifes
       abort.abort();
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", lost);
-      orbit.removeEventListener("change", draw);
+      orbit.removeEventListener("change", onOrbitChange);
       view3d.dispose();
       orbit.dispose();
       light.dispose();

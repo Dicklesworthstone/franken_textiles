@@ -252,6 +252,36 @@ test("hostile FTGV headers and NaN f16 inputs refuse cleanly without OOM or NaN 
   assert.equal(gpu.f32ToF16(Number.NaN), 0);
   assert.equal(gpu.f32ToF16(-0.5), 0);
   assert.equal(gpu.f32ToF16(1.0), 0x3c00);
+
+  // Sub-picometer dctQuantStep and non-finite coordinates must fail closed instead of Int32Array wraparound / NaN.
+  const { frames } = await loadExhibit("bolero");
+  const boleroAtlas = codec.buildPatternAtlas(meta, frames[0], 32, 32, frames[frames.length - 1]);
+  assert.throws(
+    () => codec.encodeSequenceStream(boleroAtlas, meta, frames.slice(0, 2), {
+      freqCutoff: 1.0, bits: 12, harmonicGutter: true, simulate420: false, weldSeams: true, dctQuantStep: 1e-300,
+    }),
+    /dctQuantStep/,
+  );
+  // Large world offset (>= 10_000 m where 1e-4 < 1 ULP(f32)) must keep strict bbox containment and finite decode.
+  const shiftedFrames = frames.slice(0, 2).map((f) => {
+    const out = new Float32Array(f.length);
+    for (let i = 0; i < f.length; i++) out[i] = 10_000 + f[i] * 1e-6;
+    return out;
+  });
+  const shiftedBbox = codec.computeSequenceBBox(shiftedFrames, meta.vertices);
+  for (let c = 0; c < 3; c++) assert.ok(shiftedBbox.max[c] > shiftedBbox.min[c]);
+  const shiftedUv = new Float32Array(meta.vertices * 2);
+  for (let v = 0; v < meta.vertices; v++) {
+    shiftedUv[v * 2] = 10_000 + boleroAtlas.flatUv[v * 2] * 1e-6;
+    shiftedUv[v * 2 + 1] = 10_000 + boleroAtlas.flatUv[v * 2 + 1] * 1e-6;
+  }
+  const shiftedAtlas = codec.buildPatternAtlasFromUv(meta, shiftedUv, 32, 32, shiftedFrames[1]);
+  const encShifted = codec.encodeSequenceStream(shiftedAtlas, meta, shiftedFrames, {
+    freqCutoff: 0.7, bits: 12, harmonicGutter: true, simulate420: false, weldSeams: true, embedFlatUv: true,
+  });
+  const decShifted = codec.decodeStandaloneStream(meta, encShifted.bytes);
+  assert.equal(decShifted.frames.length, 2);
+  assert.ok(decShifted.packed.every((v) => Number.isFinite(v)));
 });
 
 test("TS 2D-DCT satisfies Parseval energy conservation and all 10 showcase costumes carry PDFs + settled drapes", async () => {

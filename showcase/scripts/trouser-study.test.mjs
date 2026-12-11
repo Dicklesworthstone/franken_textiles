@@ -37,7 +37,8 @@ test("posture, elastic and cutaway views follow their own native results",async(
     assert.equal(await page.locator('[data-contour="body"]').count(),1);
     assert.equal(await page.locator(".ts-films video").count(),3);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    const pdf=await page.request.get(await page.locator(".ts-download").getAttribute("href").then(p=>new URL(p,origin).href));
+    const pdf=await page.request.get(await page.locator(".ts-download[download]").getAttribute("href").then(p=>new URL(p,origin).href));
     assert.equal((await pdf.body()).subarray(0,5).toString(),"%PDF-");
+    assert.equal(await page.locator('.ts-download[href="/live/?garment=trousers"]').count(),1);
   }finally{await browser.close();}
 });
