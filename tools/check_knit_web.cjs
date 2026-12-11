@@ -128,6 +128,7 @@ assert(html.includes('id="pulloverFrontNeckDepth"') && html.includes('id="pullov
 assert(html.includes('id="useSwatchForDyeBtn"') && html.includes('id="usePanelForExportBtn"') && html.includes('id="usePanelForDrapeBtn"') && html.includes('id="usePanelForDyeBtn"') && html.includes('id="exportPatternHandoff"') && html.includes('id="clearExportPatternHandoff"'), "web/knit.html missing Section 1/2 -> Section 4/5/6 handoff controls");
 assert(seenIds.has("panelZoneStart") && seenIds.has("panelZoneEnd"), "web/knit.html missing Section 2 panelZoneStart/panelZoneEnd controls");
 assert(html.includes('id="useExportedForDrapeBtn"') && html.includes('id="useExportedForDyeBtn"') && html.includes('id="drapePatternHandoff"') && html.includes('id="clearDrapePatternHandoff"'), "web/knit.html missing Section 4 -> Section 5/6 knit pattern handoff controls");
+assert(html.includes('id="useDrapedForExportBtn"') && html.includes('id="exportDrapeReceiptHandoff"') && html.includes('id="clearExportDrapeReceiptHandoff"'), "web/knit.html missing the source-bound drape -> export return");
 assert(html.includes('id="drapeAdaptiveBarrier"') && html.includes('id="drapeTimeSubdivision"'), "web/knit.html missing Section 5 adaptive_barrier and time_subdivision controls");
 assert(
   html.includes('id="drapeNewtonStrategy"') &&
@@ -2592,6 +2593,36 @@ const drapeResult = {
 const replyDrape = (request, result = drapeResult) => workerInstance.onmessage({
   data: { type: "result", kind: "drape", request, result },
 });
+const exerciseReturnedPatternAncestor = async (expectedPattern) => {
+  const qualification = localFile(rawQualification);
+  const receipt = localFile(rawReceipt);
+  elMap.exportQualification.files = [qualification];
+  elMap.exportDrapeReceipt.files = [receipt];
+  elMap.exportMaterialSha256.value = "a".repeat(64);
+  elMap.drapeMaterial.files = [localFile('{"material":"synthetic"}')];
+  elMap.drapeMeasurements.files = [localFile('{"records":[]}')];
+  elMap.drapeModel.files = [localFile("ANNY")];
+  elMap.drapeBodyFit.value = "";
+  elMap.drapePatch.value = "";
+  elMap.drapePatchRung1.value = "";
+  await elMap.runExport.handlers.click();
+  assert.equal(posted.at(-1).payload.pattern_json, expectedPattern);
+  replyExport(posted.at(-1).request);
+  for (let round = 0; round < 2; round++) {
+    elMap.useExportedForDrapeBtn.handlers.click();
+    await elMap.runDrape.handlers.click();
+    assert.equal(posted.at(-1).payload.pattern_json, expectedPattern);
+    replyDrape(posted.at(-1).request);
+    assert.equal(elMap.useDrapedForExportBtn.disabled, false);
+    elMap.useDrapedForExportBtn.handlers.click();
+    await elMap.runExport.handlers.click();
+    assert.equal(posted.at(-1).payload.pattern_json, expectedPattern);
+    assert.equal(posted.at(-1).payload.drape_receipt_json, rawReceipt);
+    replyExport(posted.at(-1).request);
+    assert.equal(elMap.exportOut.hidden, false);
+  }
+  return { qualification, receipt, request: posted.at(-1).request };
+};
 replyDrape(drapeReq.request);
 replyDrape(adaptiveDrapeReq.request);
 replyDrape(dqsDrapeReq.request);
@@ -3726,6 +3757,159 @@ assert.equal(elMap.dyePatternHandoff.hidden, true, "cascading Section 4 invalida
 assert.equal(elMap.dyeMode.value, "circular");
 elMap.dyeAgeClass.value = "calibration_swatch_only";
 
+// Complete Section 4 -> Section 5 -> Section 4 round trip, including source retirement.
+{
+  const restoredInputs = Object.fromEntries([
+    "exportKind", "exportMachine", "exportPattern", "exportQualification", "exportDrapeReceipt",
+    "exportMaterialSha256", "exportCreated", "drapeArm",
+  ].map(id => [id, { value: elMap[id].value, files: elMap[id].files }]));
+  const returnedPattern = '{\n "schema":"ftx-knit/1", "name":"returned-garment", "wearer_age_class":"adult", "raw":1.0000000000000001\n}\r\n';
+  const returnedReceipt = '{\n "payload_sha256":"native-seal", "material_sha256":"' + "b".repeat(64) + '", "residual":1.234567890123456789e-12\n}\r\n';
+  const returnResult = { ...exportResult, pattern_sha256: "7".repeat(64) };
+  elMap.exportKind.value = "saved";
+  elMap.exportMachine.value = "hand-knit";
+  elMap.exportPattern.files = [localFile(returnedPattern)];
+  const independentQualification = localFile(rawQualification);
+  elMap.exportQualification.files = [independentQualification];
+  elMap.exportDrapeReceipt.value = "";
+  elMap.exportMaterialSha256.value = "a".repeat(64);
+  await elMap.runExport.handlers.click();
+  replyExport(posted.at(-1).request, returnResult);
+  elMap.useExportedForDrapeBtn.handlers.click();
+  const completeReturnDrape = async (receipt = returnedReceipt) => {
+    await elMap.runDrape.handlers.click();
+    const request = posted.at(-1);
+    assert.equal(request.type, "drape");
+    assert.equal(request.payload.pattern_json, returnedPattern);
+    replyDrape(request.request, {
+      ...drapeResult, receipt_json: receipt,
+      report: { settled: false, gating: ["Unsettled"], pattern_sha256: "7".repeat(64), pattern_name: "returned-garment" },
+    });
+    assert.equal(elMap.useDrapedForExportBtn.disabled, false);
+    elMap.useDrapedForExportBtn.handlers.click();
+    assert.equal(elMap.exportKind.value, "saved");
+    assert.equal(elMap.exportPattern.files.length, 0);
+    assert.equal(elMap.exportPatternHandoff.hidden, false);
+    assert.equal(elMap.exportDrapeReceiptHandoff.hidden, false);
+    assert.equal(elMap.drapePatternHandoff.hidden, false, "return must preserve its original Section 4 pattern input");
+    assert.equal(elMap.drapeOut.hidden, false, "return must not invalidate its source drape");
+  };
+  await completeReturnDrape();
+  assert.equal(elMap.exportMachine.value, "hand-knit", "machine choice stays independent of the drape");
+  assert.equal(elMap.exportMaterialSha256.value, "a".repeat(64), "receipt material is never substituted for the independent expected digest");
+  assert.equal(elMap.exportQualification.files[0], independentQualification);
+  assert.match(elMap.exportDrapeReceiptHandoffText.textContent, /Physical knitting and wearer fit remain unqualified/);
+  await elMap.runExport.handlers.click();
+  const returnedExport = posted.at(-1);
+  assert.equal(returnedExport.type, "export");
+  assert.equal(returnedExport.payload.pattern_json, returnedPattern);
+  assert.equal(returnedExport.payload.drape_receipt_json, returnedReceipt, "the sealed receipt must retain exact original bytes");
+  assert.equal(returnedExport.payload.qualification_json, rawQualification);
+  assert.equal(returnedExport.payload.material_sha256, "a".repeat(64));
+  assert.equal(returnedExport.payload.machine, "hand-knit");
+  // A failed native gate remains a refusal, even when the browser can carry the source pair.
+  workerInstance.onmessage({ data: { type: "refusal", kind: "export", request: returnedExport.request,
+    code: "unqualified_process", message: "drape is unsettled" } });
+  assert.equal(elMap.exportOut.hidden, true);
+  assert.match(elMap.error.textContent, /drape is unsettled/);
+  assert.equal(elMap.drapeOut.hidden, false);
+  await elMap.runExport.handlers.click();
+  replyExport(posted.at(-1).request, returnResult);
+  assert.equal(elMap.exportOut.hidden, false);
+
+  // Independent export choices can be corrected without destroying the draped source.
+  elMap.exportMachine.value = "kniterate-7e";
+  elMap.exportMachine.handlers.change();
+  assert.equal(elMap.exportDrapeReceiptHandoff.hidden, false);
+  assert.equal(elMap.drapeOut.hidden, false);
+  const manualReceipt = localFile(rawReceipt);
+  elMap.exportDrapeReceipt.files = [manualReceipt];
+  elMap.exportDrapeReceipt.handlers.change();
+  assert.match(elMap.exportDrapeReceiptHandoffText.textContent, /local Drape Receipt JSON overrides/);
+  await elMap.runExport.handlers.click();
+  assert.equal(posted.at(-1).payload.drape_receipt_json, rawReceipt);
+  assert.equal(posted.at(-1).payload.pattern_json, returnedPattern);
+  assert.equal(posted.at(-1).payload.machine, "kniterate-7e");
+  elMap.clearExportDrapeReceiptHandoff.handlers.click();
+  assert.equal(elMap.exportDrapeReceipt.files[0], manualReceipt, "clearing the return must preserve a manually selected receipt");
+  assert.equal(elMap.exportPatternHandoff.hidden, false);
+  assert.equal(elMap.exportDrapeReceiptHandoff.hidden, true);
+  await elMap.runExport.handlers.click();
+  assert.equal(posted.at(-1).payload.drape_receipt_json, rawReceipt);
+  elMap.exportDrapeReceipt.value = "";
+  await elMap.runExport.handlers.click();
+  assert.equal("drape_receipt_json" in posted.at(-1).payload, false, "an explicitly cleared return must not revive");
+
+  // Source edits retire the return and an in-flight export, without deleting the drape input.
+  elMap.useDrapedForExportBtn.handlers.click();
+  await elMap.runExport.handlers.click();
+  const retiredExport = posted.at(-1);
+  elMap.drapeArm.value = "43";
+  elMap.drapeArm.handlers.input();
+  assert.equal(elMap.exportPatternHandoff.hidden, true);
+  assert.equal(elMap.exportDrapeReceiptHandoff.hidden, true);
+  assert.equal(elMap.exportOut.hidden, true);
+  assert.equal(elMap.drapePatternHandoff.hidden, false, "drape edit retains its original pattern for the next solve");
+  replyExport(retiredExport.request, returnResult);
+  assert.equal(elMap.exportOut.hidden, true, "retired export reply must not resurrect a download");
+  await completeReturnDrape();
+  let releaseReturnRead;
+  elMap.exportQualification.files = [{ size: 32, text: () => new Promise(resolve => { releaseReturnRead = resolve; }) }];
+  const beforeReturnRead = posted.length;
+  const pendingReturn = elMap.runExport.handlers.click();
+  elMap.drapeArm.handlers.change();
+  releaseReturnRead(rawQualification);
+  await pendingReturn;
+  assert.equal(posted.length, beforeReturnRead, "source edits during asynchronous export reads must prevent dispatch");
+  elMap.exportQualification.files = [independentQualification];
+
+  // The returned source strings participate in both the raw and encoded request budgets.
+  for (const [receipt, message] of [
+    [returnedReceipt + " ".repeat(4 * 1024 * 1024), /combined 4 MiB budget/],
+    [returnedReceipt + "\n".repeat(3 * 1024 * 1024), /encoded source and evidence request exceeds the 4 MiB budget/],
+  ]) {
+    await completeReturnDrape(receipt);
+    const beforeBudget = posted.length;
+    await elMap.runExport.handlers.click();
+    assert.equal(posted.length, beforeBudget);
+    assert.match(elMap.error.textContent, message);
+  }
+
+  // A local pattern always owns its request, even before its change event is delivered.
+  await completeReturnDrape();
+  elMap.exportPattern.files = [localFile(rawPattern)];
+  elMap.exportDrapeReceipt.files = [manualReceipt];
+  await elMap.runExport.handlers.click();
+  assert.equal(posted.at(-1).payload.pattern_json, rawPattern);
+  assert.equal(posted.at(-1).payload.drape_receipt_json, rawReceipt);
+  assert.equal(elMap.exportPatternHandoff.hidden, true);
+  elMap.exportPattern.handlers.change();
+  elMap.drapeArm.handlers.change();
+  assert.equal(elMap.exportDrapeReceipt.files[0], manualReceipt);
+
+  // Recreate the actual round trip, then cancel its export and reject replies from the retired worker.
+  elMap.exportPattern.files = [localFile(returnedPattern)];
+  await elMap.runExport.handlers.click();
+  replyExport(posted.at(-1).request, returnResult);
+  elMap.useExportedForDrapeBtn.handlers.click();
+  await completeReturnDrape();
+  await elMap.runExport.handlers.click();
+  const cancelledReturn = posted.at(-1);
+  const oldReturnWorker = workerInstance;
+  elMap.cancelExport.handlers.click();
+  assert.equal(elMap.exportPatternHandoff.hidden, true);
+  assert.equal(elMap.exportDrapeReceiptHandoff.hidden, true);
+  assert.equal(elMap.useDrapedForExportBtn.disabled, true);
+  assert.equal(elMap.exportDrapeReceipt.files[0], manualReceipt);
+  oldReturnWorker.onmessage({ data: { type: "result", kind: "export", request: cancelledReturn.request, result: returnResult } });
+  assert.equal(elMap.exportOut.hidden, true);
+  workerInstance.onmessage({ data: { type: "ready" } });
+  for (const [id, saved] of Object.entries(restoredInputs)) {
+    elMap[id].value = saved.value;
+    elMap[id].files = saved.files;
+  }
+}
+
 // Explicit source anatomy mode forwards untouched raw JSON to shell_explicit.
 const rawExplicitAnatomy = ' {\n  "vertices_m": [[0,0,0]],\n  "exact": 1.0000000000000001\n}\n';
 elMap.shellKind.value = "explicit";
@@ -3902,28 +4086,53 @@ elMap.panelTexture.value = "stockinette";
 elMap.panelIncreases.value = "cast_on";
 await elMap.runPanel.handlers.click();
 const s2PanelReq = posted.at(-1);
+const panelHandoffResult = {
+  pattern_json: panelHandoffJson,
+  doc_sha256: panelHandoffSha,
+  stitch_count: 88,
+  short_row_turns: 0,
+  chart_svg: "<svg></svg>",
+  instructions_text: "Knit flat.",
+  svg_checks_passed: true,
+  fit_claimed: false,
+  metadata: { pathway: "measured_fully_fashioned_panel" },
+};
 workerInstance.onmessage({
   data: {
     type: "result",
     kind: "panel",
     request: s2PanelReq.request,
-    result: {
-      pattern_json: panelHandoffJson,
-      doc_sha256: panelHandoffSha,
-      stitch_count: 88,
-      short_row_turns: 0,
-      chart_svg: "<svg></svg>",
-      instructions_text: "Knit flat.",
-      svg_checks_passed: true,
-      fit_claimed: false,
-      metadata: { pathway: "measured_fully_fashioned_panel" },
-    },
+    result: panelHandoffResult,
   },
 });
 assert.equal(elMap.panelOut.hidden, false);
 assert.equal(elMap.usePanelForExportBtn.disabled, false);
 assert.equal(elMap.usePanelForDrapeBtn.disabled, false);
 assert.equal(elMap.usePanelForDyeBtn.disabled, false);
+
+// An unrelated active panel handoff must not become an ancestor of a manually sourced drape.
+elMap.drapePattern.files = [localFile(rawPattern)];
+elMap.drapePattern.handlers.change();
+elMap.drapePatch.value = "";
+elMap.drapePatchRung1.value = "";
+await elMap.runDrape.handlers.click();
+assert.equal(posted.at(-1).payload.pattern_json, rawPattern);
+replyDrape(posted.at(-1).request);
+elMap.usePanelForExportBtn.handlers.click();
+assert.equal(elMap.drapeOut.hidden, false);
+elMap.useDrapedForExportBtn.handlers.click();
+elMap.panelChest.handlers.input();
+assert.equal(elMap.exportPatternHandoff.hidden, false, "unrelated panel edits preserve the manually sourced return");
+assert.equal(elMap.exportDrapeReceiptHandoff.hidden, false);
+elMap.exportDrapeReceipt.value = "";
+await elMap.runExport.handlers.click();
+assert.equal(posted.at(-1).payload.pattern_json, rawPattern);
+assert.equal(posted.at(-1).payload.drape_receipt_json, drapeResult.receipt_json);
+replyExport(posted.at(-1).request);
+elMap.clearExportPatternHandoff.handlers.click();
+elMap.drapePattern.handlers.change();
+await elMap.runPanel.handlers.click();
+workerInstance.onmessage({ data: { type: "result", kind: "panel", request: posted.at(-1).request, result: panelHandoffResult } });
 
 // Section 2 -> Section 4 (Export ZIP): sets saved mode + machine, hides on mode switch, forwards exact pattern_json, and enables S4 -> S5/S6.
 elMap.usePanelForExportBtn.handlers.click();
@@ -3986,6 +4195,7 @@ assert.equal(posted.at(-1).payload.knitout_text, undefined);
 assert.equal(posted.at(-1).payload.knit_machine, undefined);
 
 // Editing a Section 2 input cascades cleanly across Section 4, Section 5, and Section 6 handoffs.
+const returnedPanelAncestor = await exerciseReturnedPatternAncestor(panelHandoffJson);
 elMap.panelChest.value = "240";
 elMap.panelChest.handlers.input();
 assert.equal(elMap.panelOut.hidden, true);
@@ -3996,6 +4206,12 @@ assert.equal(elMap.exportPatternHandoff.hidden, true, "Section 2 edit must clear
 assert.equal(elMap.drapePatternHandoff.hidden, true, "Section 2 edit must clear Section 2 -> Section 5 handoff");
 assert.equal(elMap.dyePatternHandoff.hidden, true, "Section 2 edit must clear Section 2 -> Section 6 handoff");
 assert.equal(elMap.dyeMode.value, "circular");
+assert.equal(elMap.exportDrapeReceiptHandoff.hidden, true, "panel ancestor edit retires a twice-returned drape receipt");
+assert.equal(elMap.exportOut.hidden, true, "panel ancestor edit retires the returned export");
+assert.equal(elMap.exportQualification.files[0], returnedPanelAncestor.qualification);
+assert.equal(elMap.exportDrapeReceipt.files[0], returnedPanelAncestor.receipt);
+replyExport(returnedPanelAncestor.request);
+assert.equal(elMap.exportOut.hidden, true, "panel ancestor edit retires the returned request identity");
 
 // Panel render refusal clears panelOut, downloads, and panel handoff buttons fail-closed.
 await elMap.runPanel.handlers.click();
@@ -4436,6 +4652,7 @@ workerInstance.onmessage({
 assert.equal(elMap.cancelInspect.disabled, true);
 
 // Changing Section 2b gauge invalidates outline result and all Section 2b handoffs.
+const returnedOutlineAncestor = await exerciseReturnedPatternAncestor(outlineDocJson);
 elMap.outlineWales.value = "24";
 elMap.outlineWales.handlers.input();
 assert.equal(elMap.outlineOut.hidden, true, "editing outline input must hide stale outlineOut");
@@ -4443,6 +4660,12 @@ assert.equal(elMap.exportPatternHandoff.hidden, true, "editing outline input mus
 assert.equal(elMap.drapePatternHandoff.hidden, true, "editing outline input must clear Section 2b drape handoff");
 assert.equal(elMap.dyePatternHandoff.hidden, true, "editing outline input must clear Section 2b dye handoff");
 assert.equal(elMap.inspectPatternHandoff.hidden, true, "editing outline input must clear Section 2b inspect handoff");
+assert.equal(elMap.exportDrapeReceiptHandoff.hidden, true, "outline ancestor edit retires a twice-returned drape receipt");
+assert.equal(elMap.exportOut.hidden, true, "outline ancestor edit retires the returned export");
+assert.equal(elMap.exportQualification.files[0], returnedOutlineAncestor.qualification);
+assert.equal(elMap.exportDrapeReceipt.files[0], returnedOutlineAncestor.receipt);
+replyExport(returnedOutlineAncestor.request);
+assert.equal(elMap.exportOut.hidden, true, "outline ancestor edit retires the returned request identity");
 assert.equal(activeUrls.size, 0, "invalidating outline must revoke all blob URLs");
 
 // Tampered outline claim flag must refuse render.
