@@ -1246,8 +1246,10 @@ tangential resistance on touchdown. The 116 cm left front hem rise drops from 17
 All three sizes pass the ±15 mm bound. Independent anatomy and empirical garment qualification remain open.
 In KAT 10 the 92 cm bolero sewn in 12 and 18 steps has equal final hem heights, landmark
 clearances and seam strains at the report's precision. Fitted KAT 9 hashes the body parameters
-and final garment positions after three sewing and three gravity steps. The current native release
-result differs from its historical cross-target pin. See `FEATURE_PARITY.md` for the digests.
+and final garment positions after three sewing and three gravity steps; its re-certified pin
+(`9887c34a...`, after exact-Hessian re-probing `67f0225c` and bounded CCD sweeps `00bb77d0`) matches
+bit-identically across native debug and native release (`wasm32-wasip1` was not run in that pass).
+See `FEATURE_PARITY.md` for the digests and prior `66abc1ee` pin.
 
 **Lifted code** (frankensim `93fc9b26`, MIT + rider, provenance headers): `sparse/` (CSR assembly and the
 multifrontal LDLᵀ with AMD and inertia; adds `analyze_with_permutation`; assembly orders triplets by a

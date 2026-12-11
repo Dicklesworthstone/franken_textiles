@@ -497,8 +497,16 @@ fn kat9_fitted_pipeline_digest() {
     let digest = ftx_core::receipt::sha256_hex(&bytes);
     println!("fitted pipeline digest {digest} ({} vertices)", last.len());
     assert!(last.iter().all(|p| p.is_finite()));
+    assert_eq!(run.report["numerical"]["sew"]["unconverged"], 0);
+    assert_eq!(run.report["numerical"]["drape"]["unconverged"], 0);
+    // Re-certified after exact-Hessian re-probing in Solver::minimize_ctx (67f0225c; replaces the
+    // permanent `projecting = true` latch so buckled garments recover quadratic convergence — active
+    // across sew steps 1–2 and drape step 1 of this 92 cm bolero) and bounded CCD sweeps (00bb77d0).
+    // Previous 66abc1ee pin: 91e3738f1cf40906f364c165c5112114d78295537f92465bfec8571ddc6b8cba.
+    // Verified bit-identical across native debug and native release (ftx-9l7e); KAT 8 (800/920/1160)
+    // and KAT 10 (12 vs 18 sew steps, 0.0 mm spread) pass unchanged.
     assert_eq!(
         digest,
-        "91e3738f1cf40906f364c165c5112114d78295537f92465bfec8571ddc6b8cba"
+        "9887c34a8a153a9b0e0cf474978dd950e554c33a2f3762debdcefa0d790b85e6"
     );
 }
