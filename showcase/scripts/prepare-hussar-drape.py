@@ -112,6 +112,18 @@ def resample(points, step):
     return np.array(out)
 
 
+BUTTON_MM, STATION_MM = 18.0, 8.0
+
+
+def is_button(mark):
+    """A drawn mark that stands for a button: a closed one no wider than BUTTON_MM (a button's circle) or an open one
+    no longer than STATION_MM (a button station, a toggle). Buttonholes, slits, slashes, the outlines of plates, medals
+    and patches and placement lines are longer or larger, and are not buttons."""
+    pts = np.array(mark["pts"], dtype=float)
+    span = max(float(np.linalg.norm(a - b)) for a in pts for b in pts)
+    return span <= (BUTTON_MM if mark.get("closed") else STATION_MM)
+
+
 def locate(points, flat, triangles):
     """Triangle index and barycentric weights of each 2D point on a flat mesh (nearest triangle if outside)."""
     a, b, c = (flat[triangles[:, i]] for i in range(3))
@@ -172,7 +184,7 @@ def package(source, pattern_path, destination, name, drape_args=(), section=None
         if not piece.get("decor"):
             continue
         lines = [(d, "cord") for d in piece["decor"]] + \
-                [(d, "button") for d in piece.get("internal", []) if d.get("kind") == "draw"]
+                [(d, "button") for d in piece.get("internal", []) if d.get("kind") == "draw" and is_button(d)]
         # Pattern millimetres to board metres for this instance, from its named corners (a mirrored
         # copy comes out with a reflection; nothing is assumed about the board layout).
         corners = [(piece["vertices"][c.split(":", 1)[1]], i) for c, i in mesh["corners"].items()
