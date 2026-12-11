@@ -24,10 +24,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-ef3bdceb429d",
+     "source": "/exhibits/outfits/zouave/toddler-2y/zouave_bolero/drape-8ad037119589",
      "recording": {
       "sourcePc2Sha256": "ef3bdceb429ddb788fa36cb7cc1c689a396a6c76182bfe685eea3981e8b18527",
-      "layoutIntegrity": "sha256-6py2AA/TJX5LkzOHYLC4QQ+3XnqtxMCjhDpE/kmq64w=",
+      "layoutIntegrity": "sha256-N57JC1FjSf5qJUpayd7HZ5VGqxn9UZYZb/n14KtsIBc=",
       "geometryIntegrity": "sha256-WLxWLNIK/lNB02KA4ZwAQ7LgnayoAcjdAuMHYMFFUj0="
      }
     }
@@ -195,10 +195,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-52e298756415",
+     "source": "/exhibits/outfits/zouave/child-5y/zouave_bolero/drape-bdec8b8feab2",
      "recording": {
       "sourcePc2Sha256": "52e2987564156ce3794b3592845b466dbb65e267893c393be9006ac1289987fd",
-      "layoutIntegrity": "sha256-rO4aZnAQz8C6FtGRMWwTo24wML4Cjg9gcUNIcasOCgk=",
+      "layoutIntegrity": "sha256-dbNnuMnkBJLuKHzUa1I11hywDRWdwBCLSR9o2NBNjpA=",
       "geometryIntegrity": "sha256-kS4cIgsaXQ01aNwdETguUznACQAHuY1NvHM0UTvmNX0="
      }
     }
@@ -368,10 +368,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-3b90ceb149dd",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/jacket/drape-595168b8fe57",
      "recording": {
       "sourcePc2Sha256": "3b90ceb149dd784fb58fb57c9817f55880c1436ca90bd01228641dc0b37a17ba",
-      "layoutIntegrity": "sha256-arRmCGkyOvakth7FtXLY1nfYbz9QP9gEgrSg+27wkc8=",
+      "layoutIntegrity": "sha256-kQju6WGKfRO+6E7hdf6kEXVjRCEALfQjP5m8qfhOaCQ=",
       "geometryIntegrity": "sha256-YLm/qf+ook6QLDj82oorqOQtSTtb2U9+uTVQ8hAFkP8="
      }
     }
@@ -422,7 +422,7 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-15313f74ed1a",
+     "source": "/exhibits/outfits/zouave-turban/toddler-2y/trousers/drape-fbcfb5f82195",
      "recording": {
       "sourcePc2Sha256": "15313f74ed1a11983fa0b1397ce53c2fc1a7aba3ca8a68ef619b0b0c120ef140",
       "layoutIntegrity": "sha256-S1xjJvXy+OMHPsYa6UZNfw2DDrZCwwwdoKeAfdeejP4=",
@@ -549,10 +549,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-f99eeb25a822",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/dolman/drape-cf8445197a54",
      "recording": {
       "sourcePc2Sha256": "f99eeb25a82217fbcfdbd78d0753fabd4f9212f33d7ad6b56298ba35837ed178",
-      "layoutIntegrity": "sha256-rXMws3MM0UdZRrztlTUH3dZhlJ1h1koKJ5trJzwTEz0=",
+      "layoutIntegrity": "sha256-VFcjv1ERn5uhz18MPOR3XjuiYWx9h+TFHlSBHDSmcBY=",
       "geometryIntegrity": "sha256-ysDx9TgwP0P3PZjDovCnx1aYlgaIxJXSyi2jQDtCDvM="
      }
     }
@@ -580,10 +580,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/drape-4b7bdcd2c536",
+     "source": "/exhibits/outfits/hussar-dolman/toddler-2y/pelisse/drape-e64c279aae37",
      "recording": {
       "sourcePc2Sha256": "4b7bdcd2c536e97ea20a5f7f01c3695942a52c07250f366f25b142fa5935d8d3",
-      "layoutIntegrity": "sha256-nPtxO69hiYBGw1RlYIdfw/K8fKrQIqG2FQWekJkzcJo=",
+      "layoutIntegrity": "sha256-14Es85vDw7JdPOdDa8w4xcNFiXKUqrE8mhzaiamfYH4=",
       "geometryIntegrity": "sha256-QJmbcTO4Sy6VJLdmOMbbFkfHLjBWicLfa1iqvSVYqws="
      }
     }
@@ -659,10 +659,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-f6d9d49afe43",
+     "source": "/exhibits/outfits/hussar-dolman/child-5y/dolman/drape-a2f06161db79",
      "recording": {
       "sourcePc2Sha256": "f6d9d49afe43b0d15699d19adb0e9bc54b6dd94e91cf8d23558250d87c63bc68",
-      "layoutIntegrity": "sha256-tuHbjnvwsO3KlQ22tK+vHku65ydndsU9JaJfRS5r2+I=",
+      "layoutIntegrity": "sha256-fMrl6KkjC1fYhzhIiYw+S2QNpsv8utLCWmxFDPC1bU0=",
       "geometryIntegrity": "sha256-Qog8jBPMJJ1B8AnV4WVyB7pzFRpAZVU15r9w7Sw+OAk="
      }
     }
@@ -690,10 +690,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/drape-679e59a06d90",
+     "source": "/exhibits/outfits/hussar-dolman/child-5y/pelisse/drape-f2b788f18763",
      "recording": {
       "sourcePc2Sha256": "679e59a06d9072652f8d96dc6c8e59e90ee672f640e3eadac932fe5258a3f98e",
-      "layoutIntegrity": "sha256-3bkly1pLRvRy2WOfs608BDaJf3LMVCCRS4k/8hvommU=",
+      "layoutIntegrity": "sha256-iCy995TXQHyLxugN5NfsDY4k64MbfNOqC7mFN+V6JY0=",
       "geometryIntegrity": "sha256-kcfiqtttZUJ78YKqDMYUsPay8GxC7I0xtpNmZCc+r7k="
      }
     }
@@ -794,10 +794,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-15a1a5df6885",
+     "source": "/exhibits/outfits/hussar-pelisse/toddler-2y/pelisse/drape-c5bb4ea8f7e9",
      "recording": {
       "sourcePc2Sha256": "15a1a5df6885d58775aaff7226f7474adc540a9a582f5565948a44099ea7601c",
-      "layoutIntegrity": "sha256-KEbfRknoWDApbAZFrLWc7cIBbkojY+ZSIceXbpDIZi0=",
+      "layoutIntegrity": "sha256-FJSrCHuraJgRITV8A91fgd63RBorV1m1jk19Jy1Dt/E=",
       "geometryIntegrity": "sha256-mXWe+HRT/PhHtGQbFf0UUGcfp3T4q+FGALL41yzzEbw="
      }
     }
@@ -850,10 +850,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-53a169b924b7",
+     "source": "/exhibits/outfits/hussar-pelisse/child-5y/pelisse/drape-3c6c542a7583",
      "recording": {
       "sourcePc2Sha256": "53a169b924b796981923720bf81754a8e2bd1125aa2898380755aa39a261682d",
-      "layoutIntegrity": "sha256-t2YNHTBzxMUO105iviOeUl7npNopN/vZgqYUze0U6fE=",
+      "layoutIntegrity": "sha256-uLXX7kvFW8WneaD5Xximm/L8k1W/kFPm28/0FTsORsg=",
       "geometryIntegrity": "sha256-1QYCuelqLBzvNHkhKFLlrGs0CCf+0RDi+MCYojmn8Oo="
      }
     }
@@ -931,10 +931,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-6c8cce13703b",
+     "source": "/exhibits/outfits/prussian-tunic/toddler-2y/tunic/drape-a9a73c0d9271",
      "recording": {
       "sourcePc2Sha256": "6c8cce13703bf60782e990b441f12ce50e613f2ee4d2af7bbe4e9b9104055239",
-      "layoutIntegrity": "sha256-R+JxSQ1uLpaGkQJvsHP9SU9MV8YrAwxvz/2gB3Tb2U0=",
+      "layoutIntegrity": "sha256-s14XHdI0Sl58VNlQwbGzHowiy5x3ugJ/sDOVf2caWfg=",
       "geometryIntegrity": "sha256-XkBkK5Ov96nu0mXct/J35q7vBiD6Wfoba1BFMO/0cO8="
      }
     }
@@ -1033,10 +1033,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-c6c5f73df931",
+     "source": "/exhibits/outfits/prussian-tunic/child-5y/tunic/drape-6ed662eb8b67",
      "recording": {
       "sourcePc2Sha256": "c6c5f73df931bf53a641537a0b9748e53c20b37b2c0da1e586b48c68e227def9",
-      "layoutIntegrity": "sha256-NwxMwqGAbamLfA2Z4FpvVhFAgLzoJljeW1yIFd4Ar0g=",
+      "layoutIntegrity": "sha256-f3ejVx8A2iC1axlx9iERO0AR2/tlzKUQFS6UErNklrE=",
       "geometryIntegrity": "sha256-yspSQWRnSdpCC4Gn0BBOGps95ZxyqAKAL+vebT9XRLI="
      }
     }
@@ -1137,10 +1137,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-7b54738edf55",
+     "source": "/exhibits/outfits/generals-tunic/toddler-2y/tunic/drape-bb960f2e646f",
      "recording": {
       "sourcePc2Sha256": "7b54738edf55b1abe97beac4119ef82e07bb26df68951e2172184a64ff14c8e3",
-      "layoutIntegrity": "sha256-QtzSsK7QdK8klQGggbou+YSknb8CibwIm14N+MRzHrM=",
+      "layoutIntegrity": "sha256-v1Za3AxtxVHRW6NqhN2pNoHf4cqNtzDZ9bwPRtN6Jw0=",
       "geometryIntegrity": "sha256-ARHQgnNbB/qvXOuRwcRPXrv640ydElE/kdksdmy3+/k="
      }
     }
@@ -1193,10 +1193,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-72ab5fadb80f",
+     "source": "/exhibits/outfits/generals-tunic/child-5y/tunic/drape-6f63a0e0e5c8",
      "recording": {
       "sourcePc2Sha256": "72ab5fadb80f146ea88d7b904dc363ae7a3ce7082c23a23615bce75e7fec676e",
-      "layoutIntegrity": "sha256-Le9EaK1+mQl2l8DvMf5rsH6gtmGtxNBpBlw1SBgUBB4=",
+      "layoutIntegrity": "sha256-PKek2tWMU/QlGo1MjCMYMUOIO10Z2yqlDlWkbgKC4hk=",
       "geometryIntegrity": "sha256-FBnppEdfgq4XYDe3VLDSTEAfkEpfIqtqkkTlHvpOsqY="
      }
     }
@@ -1251,10 +1251,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-661101e07ad9",
+     "source": "/exhibits/outfits/dress-tunic/toddler-2y/tunic/drape-06bac9bc1e60",
      "recording": {
       "sourcePc2Sha256": "661101e07ad9db5be2ed12074067843622d78dd273256d48bc9d4556077e6f2e",
-      "layoutIntegrity": "sha256-0BfvXzahtn1VqShMvKua+ptwezbrhB5IIA5N666Q2GU=",
+      "layoutIntegrity": "sha256-a+28OvLrQrLRGxTinV92b4n6DNWDmzY2JAylKVt37JU=",
       "geometryIntegrity": "sha256-4FDCu/EeF2u5ICyKRbMCl1XncDecfx8BdGg3/BOtyuI="
      }
     }
@@ -1307,10 +1307,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-fb9e2bbc1e54",
+     "source": "/exhibits/outfits/dress-tunic/child-5y/tunic/drape-06a46883ae54",
      "recording": {
       "sourcePc2Sha256": "fb9e2bbc1e54afbaa03aae952b86f664829dad630191443ea615d5365f263c90",
-      "layoutIntegrity": "sha256-1L0FP8rgj7gWGZpF/Na7Ycx1TU6NgC8IydVZZc29WA8=",
+      "layoutIntegrity": "sha256-ICS/gsMONn0Tq8D18opYtahKtQkiy7voGy97W1O8+fc=",
       "geometryIntegrity": "sha256-RKiF2NMRI8P7bQcVmRQ7ccL0p9Cp1ReIcmfN/C3nVec="
      }
     }
@@ -1365,10 +1365,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-aa01ead72ec1",
+     "source": "/exhibits/outfits/landsknecht/child-5y/doublet/drape-f8e71886a538",
      "recording": {
       "sourcePc2Sha256": "aa01ead72ec1b074a6635b3df1d377f74ea47fe0a35282e5dfc060efeeca6ab7",
-      "layoutIntegrity": "sha256-e3ML5cQDMbCz/q+w33Zc4FJjTTz0qh2hUFbpSo3rLTc=",
+      "layoutIntegrity": "sha256-YIwb2h4A0gWDjrVk6KlKQ82Xh/U7koxmx66FYr7+wzo=",
       "geometryIntegrity": "sha256-IHzUj6Nn8lgNOetXg843Vz87qiKSyF1ibLyaWvNkgj4="
      }
     }
@@ -1492,10 +1492,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-3d89841b221c",
+     "source": "/exhibits/outfits/renaissance-dress/toddler-2y/dress/drape-d300ccd56a21",
      "recording": {
       "sourcePc2Sha256": "3d89841b221cb1bbe9a3f4ac7d74cb386870d4fde6b61d889798250a5c737270",
-      "layoutIntegrity": "sha256-JyjpK2oS1Sdy9G5tZsJ9Ekti+NWaXa1ekBVB2gmo5A0=",
+      "layoutIntegrity": "sha256-l2g45U8+5tgfOjQGZaYiYKGt/ZQOpxhjvWP2Ko+bAJ0=",
       "geometryIntegrity": "sha256-IkYjYKW4nuA0Xm3QNQFOwqWQS4NjRL8CFDCJW+SdPaU="
      }
     }
@@ -1550,10 +1550,10 @@
     },
     "drape": {
      "closed": false,
-     "source": "/exhibits/outfits/viking/toddler-2y/tunic/drape-330742679370",
+     "source": "/exhibits/outfits/viking/toddler-2y/tunic/drape-45eccd92a921",
      "recording": {
       "sourcePc2Sha256": "330742679370ad2c288c52bfc3f81fdd3485c3bc9cbe9e5d97e9c8119029b0d4",
-      "layoutIntegrity": "sha256-W4BIF4f6+BvCkhbrQF3Wj2sWftk29+52Xvf24fXvBp4=",
+      "layoutIntegrity": "sha256-e63crxCO8IWYKu1n365439pVwAmNlZvKTI0wu4d9nyM=",
       "geometryIntegrity": "sha256-PwbD8AlUwTgrG0PNoD+bUROY2QLOjjVuuXecONb6IZc="
      }
     }

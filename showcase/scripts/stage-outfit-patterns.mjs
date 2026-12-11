@@ -167,16 +167,22 @@ for (const [outfit, { ws: wsOf, garments }] of Object.entries(OUTFITS)) {
         sim = null;
       }
       if (sim) {
-        // Packed under a name from the recording's hash (the packer never overwrites a different drape): a new drape
-        // of the same garment gets new files, and one already packed from this very recording is kept (packing
-        // re-runs the contact check, about a minute).
+        // The cords and buttons on the stage are located from the pattern it is packed with: this round's pieces (the
+        // same outlines as the drape's, by drapeKey, carrying this round's braid, marks and notes) on the drape's own
+        // seams, so the figure wears what the sheet beside it shows. Packed under a name from the recording, that
+        // pattern and the packer (which never overwrites a different drape): a new drape, a re-marked round or a
+        // changed packer gets new files, and one already packed from all three is kept (packing re-runs the contact
+        // check, about a minute).
         const recorded = createHash("sha256").update(readFileSync(path.join(sim, "fold.pc2"))).digest("hex");
-        const name = `drape-${recorded.slice(0, 12)}`;
+        const own = json(pattern);
+        const packing = JSON.stringify(scrub({ ...own, meta: flatPattern.meta, pieces: flatPattern.pieces }), null, 1) + "\n";
+        const name = `drape-${createHash("sha256").update(recorded).update(packing)
+          .update(readFileSync(path.join(SITE, "scripts/prepare-hussar-drape.py"))).digest("hex").slice(0, 12)}`;
         const packed = path.join(out, `${name}-summary.json`);
         if (!existsSync(packed)) {
           const clean = path.join(TMP, `${outfit}-${wearer}-${garment}.pattern.json`);
-          writeFileSync(clean, JSON.stringify(scrub(json(pattern)), null, 1) + "\n");
-          if (mentionsPhoto(clean)) throw new Error(`${pattern}: the scrub left a photo mention; reword it in the workspace`);
+          writeFileSync(clean, packing);
+          if (mentionsPhoto(clean)) throw new Error(`${flat}/pattern.json: the scrub left a photo mention; reword it in the workspace`);
           const pack = spawnSync("python3", ["-c", PACK, sim, clean, out, name], { stdio: ["ignore", "inherit", "inherit"],
             env: { ...process.env, FTX_BIN: process.env.FTX_BIN ?? "ftx" } });
           if (pack.status !== 0) throw new Error(`${sim}: packing failed`);
