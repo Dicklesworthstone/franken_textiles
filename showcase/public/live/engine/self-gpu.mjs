@@ -503,10 +503,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let base = S.mask + 2u;
   let j1 = min(grid[b + 1u], S.capacity);
 
-  // Slot 0: tightest approaching non-incident cloth triangle (ranked by signed clearance so any slightly crossed
-  // sheet preserved by coherentNormal strictly outranks uncrossed sheets).
+  // Single-pass 2-slot search: Slot 0 = tightest approaching non-incident cloth triangle (ranked by signed clearance
+  // so any slightly crossed sheet preserved by coherentNormal strictly outranks uncrossed sheets); Slot 1 = tightest
+  // distinct-normal triangle (dot < 0.75, opposing wall of a sandwich fold / armpit / gather) so pushing away from
+  // Slot 0 never drives a vertex straight through a second cloth layer.
   var bestClear0 = S.query; var bestSigned0 = S.query; var bestR0 = S.penaltyR;
   var nrm0 = vec3f(0.0); var found0 = false; var bt0 = vec3u(0u); var bw0 = vec3f(0.0);
+  var bestClear1 = S.query; var bestSigned1 = S.query; var bestR1 = S.penaltyR;
+  var nrm1 = vec3f(0.0); var found1 = false; var bt1 = vec3u(0u); var bw1 = vec3f(0.0);
   for (var j = grid[b]; j < j1; j++) {
     let v = tri[grid[base + j]].xyz;
     if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
@@ -516,41 +520,28 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (d >= S.query) { continue; }
     let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
     let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
-    let rPair = clamp(dRest, 5e-4, S.penaltyR);
+    let rPair = clamp(dRest, 1.0e-3, S.penaltyR);
     let fnorm = featureCross(bb - a, c - a);
     let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
     if (dot(candN, candN) <= 0.0) { continue; }
     let signedD = dot(candN, p - cq);
     let clear = signedD - rPair;
     if (!found0 || clear < bestClear0) {
-      bestClear0 = clear; bestSigned0 = signedD; bestR0 = rPair; found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
-    }
-  }
-
-  // Slot 1: tightest distinct-normal triangle (opposing wall of a sandwich fold / armpit / gather) so pushing
-  // away from slot 0 never drives a vertex straight through a second cloth layer.
-  var bestClear1 = S.query; var bestSigned1 = S.query; var bestR1 = S.penaltyR;
-  var nrm1 = vec3f(0.0); var found1 = false; var bt1 = vec3u(0u); var bw1 = vec3f(0.0);
-  if (found0) {
-    for (var j = grid[b]; j < j1; j++) {
-      let v = tri[grid[base + j]].xyz;
-      if (any(v == vec3u(ea)) || any(v == vec3u(eb))) { continue; }
-      if (v.x == bt0.x && v.y == bt0.y && v.z == bt0.z) { continue; }
-      let a = xPrev[v.x].xyz; let bb = xPrev[v.y].xyz; let c = xPrev[v.z].xyz;
-      let cq = closestOnTri(a, bb, c, p);
-      let d = length(p - cq);
-      if (d >= S.query) { continue; }
-      let ra = xRest[v.x].xyz; let rb = xRest[v.y].xyz; let rc = xRest[v.z].xyz;
-      let dRest = length(pRest - closestOnTri(ra, rb, rc, pRest));
-      let rPair = clamp(dRest, 5e-4, S.penaltyR);
-      let fnorm = featureCross(bb - a, c - a);
-      let candN = coherentNormal(p, cq, d, fnorm, v, oldOk0, oldN0, oldT0, oldOk1, oldN1, oldT1);
-      if (dot(candN, candN) <= 0.0 || dot(candN, nrm0) >= 0.75) { continue; }
-      let signedD = dot(candN, p - cq);
-      let clear = signedD - rPair;
-      if (!found1 || clear < bestClear1) {
-        bestClear1 = clear; bestSigned1 = signedD; bestR1 = rPair; found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
+      if (found0) {
+        if (dot(nrm0, candN) < 0.75) {
+          if (!found1 || dot(nrm1, candN) >= 0.75 || bestClear0 < bestClear1) {
+            bestClear1 = bestClear0; bestSigned1 = bestSigned0; bestR1 = bestR0;
+            found1 = true; bt1 = bt0; bw1 = bw0; nrm1 = nrm0;
+          }
+        } else if (found1 && dot(nrm1, candN) >= 0.75) {
+          found1 = false; bestClear1 = S.query;
+        }
       }
+      bestClear0 = clear; bestSigned0 = signedD; bestR0 = rPair;
+      found0 = true; bt0 = v; bw0 = baryOf(a, bb, c, cq); nrm0 = candN;
+    } else if (dot(candN, nrm0) < 0.75 && (!found1 || clear < bestClear1)) {
+      bestClear1 = clear; bestSigned1 = signedD; bestR1 = rPair;
+      found1 = true; bt1 = v; bw1 = baryOf(a, bb, c, cq); nrm1 = candN;
     }
   }
 

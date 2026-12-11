@@ -24,7 +24,7 @@ import { meshEdges } from "./cloth-mesh.mjs";
 import { SelfContact, SELF_LIST_CAP, SELF_SLOTS } from "./self-gpu.mjs";
 
 /** Block-descent sweeps per substep by default (docs/live-cloth-plan.md, "Why block descent"). */
-export const VBD_ITERATIONS = 16;
+export const VBD_ITERATIONS = 14;
 
 // flags: 1 = principal-strain compression softening (CompressionModel::Principal), 2 = Discrete Shells hinges
 // (BendingModel::DiscreteShells), 4 = cloth-cloth contact (self-gpu.mjs), 8 = vertex block descent (the step starts
@@ -114,6 +114,21 @@ fn principalSoften(e: vec3f, r: f32, delta: f32) -> Soft {
   }
   return Soft(vec3f(a + slope * diff, a - slope * diff, slope * e.z), jac);
 }
+// Value-only principal compression softening Φ(e) (no Jacobian or Gauss quadrature) for xPrev Rayleigh reference strain.
+fn principalSoftenEff(e: vec3f, r: f32, delta: f32) -> vec3f {
+  let mean = 0.5 * (e.x + e.y);
+  let diff = 0.5 * (e.x - e.y);
+  let shear = 0.5 * e.z;
+  let radius = length(vec2f(diff, shear));
+  let lo = mean - radius; let hi = mean + radius;
+  if (r >= 1.0 || lo >= 0.0) { return e; }
+  let lower = blend(lo, r, delta);
+  if (radius == 0.0) { return vec3f(lower.x, lower.x, 0.0); }
+  let upper = blend(hi, r, delta);
+  let a = 0.5 * (lower.x + upper.x);
+  let s = select(lower.y, 0.5 * (upper.x - lower.x) / radius, radius > 1e-5 * delta);
+  return vec3f(a + s * diff, a - s * diff, s * e.z);
+}
 `;
 
 const TRI = STRUCTS + PRINCIPAL + /* wgsl */ `
@@ -132,7 +147,7 @@ fn triStrainPrev(v: vec3u, g1: vec2f, g2: vec2f, m0w: f32, m1w: f32, delta: f32)
   let e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
   if ((C.flags & 1u) != 0u) {
     let r = select(sqrt(sqrt(m0w)) * sqrt(sqrt(m1w)), sqrt(m0w), m0w == m1w);
-    return principalSoften(e, r, delta).eff;
+    return principalSoftenEff(e, r, delta);
   }
   var eff = e;
   let comp = vec2f(m0w, m1w);
@@ -445,7 +460,7 @@ fn vbdTriStrainPrev(v: vec3u, g1: vec2f, g2: vec2f, m0w: f32, m1w: f32, delta: f
   let e = vec3f(0.5 * (dot(f1, f1) - 1.0), 0.5 * (dot(f2, f2) - 1.0), dot(f1, f2));
   if ((C.flags & 1u) != 0u) {
     let r = select(sqrt(sqrt(m0w)) * sqrt(sqrt(m1w)), sqrt(m0w), m0w == m1w);
-    return principalSoften(e, r, delta).eff;
+    return principalSoftenEff(e, r, delta);
   }
   var eff = e;
   let comp = vec2f(m0w, m1w);

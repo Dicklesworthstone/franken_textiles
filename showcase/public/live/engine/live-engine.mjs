@@ -172,15 +172,15 @@ export async function webGpuAdapter() {
 // to rigid body motion, cloth-gpu.mjs) dissipates high-frequency stretch/bend oscillation without molasses drag.
 function defaultFabricDamping(stats) {
   const damping = Math.min(8.0, Math.max(2.6, 3.6 * Math.sqrt(0.20 / Math.max(stats.areal, 0.03))));
-  const rayleighMem = stats.stiffRatio > 1e5 ? 0.0008 : 0.0018;
-  const rayleighBend = stats.isLeather ? 0.008 : stats.isHeavy ? 0.004 : stats.bending < 1e-5 ? 0.0008 : 0.002;
+  const rayleighMem = stats.stiffRatio > 1e5 ? 0.0012 : 0.0018;
+  const rayleighBend = stats.isLeather ? 0.008 : stats.isHeavy ? 0.004 : stats.bending < 1e-5 ? 0.0012 : 0.002;
   return { damping, rayleighMem, rayleighBend };
 }
 
 function defaultSweeps(model, stats) {
-  if (model.n <= 1500 && stats.stiffRatio > 1e5) return 24;
-  if (model.n <= 1500) return 18;
-  return 16;
+  if (model.n <= 1500 && stats.stiffRatio > 1e5) return 18;
+  if (model.n <= 1500) return 14;
+  return 12;
 }
 
 export class LiveEngine {
@@ -225,9 +225,10 @@ export class LiveEngine {
     // about ε_v: the production session's ε_v (1 mm/s for these garments). NeDO used to keep the 1 cm/s it was trained
     // with (upstream friction_eps 0.01), and a held garment crept at up to that speed.
     const frictionEpsV = o.frictionEpsV ?? contact.friction_eps_v_m_s ?? 0.01;
+    const defaultSelfK = Math.max(20000, Math.round(2.5 * stats.q00));
     const selfContact = o.selfContact === false || o.selfContact === null
       ? null
-      : { penaltyRadius: 3e-3, penaltyStiffness: 20000, ...o.selfContact };
+      : { penaltyRadius: 3e-3, penaltyStiffness: defaultSelfK, ...o.selfContact };
     this.sim = new ClothSim(device, this.model, {
       solver: this.solver, dt: this.dt,
       iterations: o.iterations ?? (this.solver === "vbd" ? sweeps : undefined),
